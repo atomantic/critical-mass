@@ -1063,4 +1063,160 @@ describe('LogViewer triage toolbar, export, scroll-pause pill, and plain labels'
     expect(region.scrollTop).toBe(26000 - 200 * 26)
     expect(within(region).getByText('Entry 1000 wrapped payload')).toBeTruthy()
   })
+
+  it('does not let a pending rAF scroll snapshot overwrite a newer anchor after eviction, filter change, or resize', () => {
+    const rafQueue = new Map()
+    let nextRafId = 1
+    vi.spyOn(globalThis, 'requestAnimationFrame').mockImplementation((cb) => {
+      const id = nextRafId++
+      rafQueue.set(id, cb)
+      return id
+    })
+    vi.spyOn(globalThis, 'cancelAnimationFrame').mockImplementation((id) => {
+      rafQueue.delete(id)
+    })
+    const flushRaf = () => {
+      const entries = Array.from(rafQueue.entries())
+      rafQueue.clear()
+      for (const [, cb] of entries) {
+        cb(performance.now())
+      }
+    }
+
+    const OriginalResizeObserver = globalThis.ResizeObserver
+    const observers = []
+    class FakeResizeObserver {
+      constructor(callback) {
+        this.callback = callback
+        this.targets = new Set()
+        observers.push(this)
+      }
+      observe(target) { this.targets.add(target) }
+      unobserve(target) { this.targets.delete(target) }
+      disconnect() { this.targets.clear() }
+      trigger(entries) { this.callback(entries, this) }
+    }
+    globalThis.ResizeObserver = FakeResizeObserver
+
+    try {
+      const makeEntry = (id) => ({
+        id,
+        timestamp: '2026-12-24T19:00:01.104Z',
+        formattedTime: '19:00:01.104',
+        type: id % 20 === 0 ? 'stderr' : 'stdout',
+        line: `Entry ${String(id).padStart(4, '0')} wrapped payload`,
+        lineLower: `entry ${String(id).padStart(4, '0')} wrapped payload`,
+      })
+
+      let currentLogs = Array.from({ length: 2000 }, (_, i) => makeEntry(i + 1))
+      stream.logs = currentLogs
+      stream.errorCount = 100
+      stream.evictedCount = 0
+
+      let currentWidth = 400
+      const { rerender } = render(
+        <ToastProvider>
+          <LogViewer processName="critical-mass-coinbase" exchange="coinbase" />
+        </ToastProvider>,
+      )
+
+      fireEvent.click(screen.getByRole('button', { name: 'Wrap' }))
+      const region = screen.getByRole('region', { name: 'Coinbase exchange engine log output' })
+      Object.defineProperty(region, 'scrollHeight', { value: 52022, configurable: true })
+      Object.defineProperty(region, 'clientHeight', { value: 512, configurable: true })
+      Object.defineProperty(region, 'clientWidth', { get: () => currentWidth, configurable: true })
+
+      // Seed initial width on the container ResizeObserver and give mounted rows a measured height
+      const mockRowHeights = () => {
+        for (const row of region.querySelectorAll('[data-log-row]')) {
+          row.getBoundingClientRect = () => ({ top: 0, bottom: 24, height: 24, left: 0, right: currentWidth, width: currentWidth, x: 0, y: 0, toJSON: () => {} })
+        }
+      }
+      mockRowHeights()
+      act(() => {
+        for (const obs of observers) {
+          if (obs.targets.has(region)) obs.trigger([{ target: region }])
+        }
+      })
+
+      // 1. Interleaving: pause at #900 (leading scroll arms rAF), then scroll to #1000
+      //    (queued in pendingScrollRef), then evict 200 rows BEFORE the rAF callback fires.
+      region.scrollTop = 900 * 26
+      fireEvent.scroll(region)
+      expect(screen.getByRole('button', { name: 'Paused · Jump to latest' })).toBeTruthy()
+      mockRowHeights()
+
+      // Second scroll within the same frame -> stored in pendingScrollRef (row #1000, scrollTop = 26000)
+      region.scrollTop = 1000 * 26
+      fireEvent.scroll(region)
+      expect(rafQueue.size).toBeGreaterThan(0)
+
+      // Evict 200 rows (IDs 1..200 removed; IDs 201..2200 remain) before rAF flushes
+      currentLogs = Array.from({ length: 2000 }, (_, i) => makeEntry(i + 201))
+      stream.logs = currentLogs
+      stream.evictedCount = 200
+      rerender(
+        <ToastProvider>
+          <LogViewer processName="critical-mass-coinbase" exchange="coinbase" />
+        </ToastProvider>,
+      )
+
+      // Layout effect re-anchored to Entry 1000 (now at index 799 -> scrollTop = 26000 - 200 * 26 = 20800)
+      expect(region.scrollTop).toBe(20800)
+      expect(within(region).getByText('Entry 1000 wrapped payload')).toBeTruthy()
+
+      // Flushing the stale rAF callback must NOT jump to Entry 1200 (scrollTop 26000)
+      act(() => { flushRaf() })
+      expect(region.scrollTop).toBe(20800)
+      expect(within(region).getByText('Entry 1000 wrapped payload')).toBeTruthy()
+      expect(within(region).queryByText('Entry 1200 wrapped payload')).toBeNull()
+
+      // 2. Interleaving: pending scroll at row #1100 (outside #900's overscan window)
+      //    followed by container width resize before rAF fires.
+      act(() => { flushRaf() })
+      // Leading scroll arms rAF at index 699 (Entry 900)
+      region.scrollTop = 699 * 26 + 12
+      fireEvent.scroll(region)
+      mockRowHeights()
+      // Trailing scroll queued for Entry 1100 (index 899 in [201..2200] -> scrollTop = 899 * 26 + 12 = 23386)
+      region.scrollTop = 899 * 26 + 12
+      fireEvent.scroll(region)
+
+      // Container resizes before rAF fires (clears wrappedHeightsRef and triggers re-anchor)
+      currentWidth = 900
+      act(() => {
+        for (const obs of observers) {
+          if (obs.targets.has(region)) obs.trigger([{ target: region }])
+        }
+      })
+      // Flush any pending rAF after resize
+      act(() => { flushRaf() })
+      expect(screen.getByRole('button', { name: 'Paused · Jump to latest' })).toBeTruthy()
+      expect(within(region).getByText('Entry 1100 wrapped payload')).toBeTruthy()
+
+      // 3. Interleaving: pending scroll followed by filter change that shrinks the list
+      //    so auto-scroll resumes; flushing the stale rAF must NOT re-pause the viewer.
+      act(() => { flushRaf() })
+      // Leading scroll arms rAF
+      region.scrollTop = 800 * 26
+      fireEvent.scroll(region)
+      mockRowHeights()
+      // Trailing scroll queued in pendingScrollRef
+      region.scrollTop = 700 * 26
+      fireEvent.scroll(region)
+
+      // Search for a single entry so visibleLogs shrinks to 1 row and auto-scroll resumes
+      Object.defineProperty(region, 'scrollHeight', { value: 48, configurable: true })
+      const searchInput = screen.getByLabelText('Search logs')
+      fireEvent.change(searchInput, { target: { value: 'Entry 2100' } })
+      expect(screen.queryByRole('button', { name: /Paused/ })).toBeNull()
+
+      // Flushing stale rAF must NOT overwrite the resumed auto-scroll state
+      act(() => { flushRaf() })
+      expect(screen.queryByRole('button', { name: /Paused/ })).toBeNull()
+      expect(within(region).getByText('Entry 2100 wrapped payload')).toBeTruthy()
+    } finally {
+      globalThis.ResizeObserver = OriginalResizeObserver
+    }
+  })
 })

@@ -97,6 +97,34 @@ const findWrappedRowIndexAtOffset = (offsets, count, y) => {
   return lo
 }
 
+const computeScrollAnchor = (scrollTop, logs, isWrap, offsets, filterKey, processName) => {
+  if (logs.length === 0) return null
+  if (isWrap && offsets) {
+    const anchorIdx = findWrappedRowIndexAtOffset(
+      offsets,
+      logs.length,
+      Math.max(0, scrollTop - CONTAINER_PADDING_TOP),
+    )
+    return {
+      id: logs[anchorIdx].id,
+      subRowOffset: scrollTop - (CONTAINER_PADDING_TOP + offsets[anchorIdx]),
+      measured: true,
+      filterKey,
+      processName,
+    }
+  }
+  const anchorIdx = Math.min(
+    logs.length - 1,
+    Math.floor(Math.max(0, scrollTop - CONTAINER_PADDING_TOP) / ROW_STRIDE),
+  )
+  return {
+    id: logs[anchorIdx].id,
+    subRowOffset: scrollTop - anchorIdx * ROW_STRIDE,
+    filterKey,
+    processName,
+  }
+}
+
 const measureRowElementHeight = (row) => {
   if (!row) return 0
   const rectHeight = row.getBoundingClientRect().height
@@ -228,6 +256,9 @@ export default function LogViewer({ processName, exchange, engineOffline }) {
   const rowResizeObserverRef = useRef(null)
   const scrollRafRef = useRef(null)
   const pendingScrollRef = useRef(null)
+  const layoutGenRef = useRef(0)
+  const containerGenRef = useRef(0)
+  const observedContainerRef = useRef(null)
   const renderedWindowRef = useRef({ startIndex: 0, endIndex: 0 })
   const latestLayoutRef = useRef({
     visibleLogs: [],
@@ -240,7 +271,14 @@ export default function LogViewer({ processName, exchange, engineOffline }) {
   })
   const highWaterRef = useRef({ processName, width: 0 })
   const widthScanRef = useRef({ processName, filterKey: '', lastId: -Infinity, maxChars: 0 })
-  const renderScrollRef = useRef({ effectiveScrollTop: 0, resolvedAnchorStatus: 'none', totalScrollHeight: 0, startIndex: 0, endIndex: 0 })
+  const renderScrollRef = useRef({
+    effectiveScrollTop: 0,
+    resolvedAnchorStatus: 'none',
+    totalScrollHeight: 0,
+    startIndex: 0,
+    endIndex: 0,
+    promotedPendingAnchor: null,
+  })
   const fullscreenRef = useRef(fullscreen)
   const feedbackIdRef = useRef(0)
   const fullscreenButtonRef = useRef(null)
@@ -287,10 +325,45 @@ export default function LogViewer({ processName, exchange, engineOffline }) {
   const effectiveViewportHeight = viewportHeight > 0 ? viewportHeight : DEFAULT_VIEWPORT_HEIGHT
   const maxScrollTop = Math.max(0, totalScrollHeight - effectiveViewportHeight)
 
+  // Advance layout generation whenever list, offsets, filter, process, wrap mode,
+  // or scroll geometry changes so deferred rAF scroll snapshots captured against
+  // an earlier layout cannot overwrite a newer anchor.
+  const prevLayout = latestLayoutRef.current
+  const layoutChanged = (
+    prevLayout.visibleLogs !== visibleLogs
+    || prevLayout.wrapLines !== wrapLines
+    || prevLayout.wrapOffsets !== wrapOffsets
+    || prevLayout.maxScrollTop !== maxScrollTop
+    || prevLayout.effectiveViewportHeight !== effectiveViewportHeight
+    || prevLayout.filterKey !== filterKey
+    || prevLayout.processName !== processName
+  )
+  if (layoutChanged) {
+    layoutGenRef.current += 1
+  }
+
+  // If a paused scroll event is pending in the current rAF queue for the same
+  // filter/process/container generation, promote its event-time anchor during
+  // render so evictions or layout updates reconcile against the user's latest
+  // scrolled row before the stale raw scrollTop snapshot is discarded.
+  const pendingScroll = pendingScrollRef.current
+  const promotedPendingAnchor = (
+    scrollPaused
+    && !autoScrollRef.current
+    && pendingScroll
+    && !pendingScroll.atBottom
+    && pendingScroll.anchor
+    && pendingScroll.containerGen === containerGenRef.current
+    && pendingScroll.anchor.filterKey === filterKey
+    && pendingScroll.anchor.processName === processName
+  )
+    ? pendingScroll.anchor
+    : null
+
   // Resolve the paused scroll offset during render using binary search over
   // monotonic entry IDs so Render 1 mounts the exact anchored row window
   // without a synchronous setScrollTop re-render in useLayoutEffect.
-  const activeScrollAnchor = scrollAnchorRef.current ?? scrollAnchor
+  const activeScrollAnchor = promotedPendingAnchor ?? scrollAnchorRef.current ?? scrollAnchor
   const activeScrollTop = scrollTopRef.current || scrollTop
   let effectiveScrollTop = maxScrollTop
   let resolvedAnchorStatus = 'none'
@@ -356,7 +429,14 @@ export default function LogViewer({ processName, exchange, engineOffline }) {
     }
   }
   const windowedLogs = visibleLogs.slice(startIndex, endIndex)
-  renderScrollRef.current = { effectiveScrollTop, resolvedAnchorStatus, totalScrollHeight, startIndex, endIndex }
+  renderScrollRef.current = {
+    effectiveScrollTop,
+    resolvedAnchorStatus,
+    totalScrollHeight,
+    startIndex,
+    endIndex,
+    promotedPendingAnchor,
+  }
   renderedWindowRef.current = { startIndex, endIndex }
   latestLayoutRef.current = {
     visibleLogs,
@@ -468,12 +548,30 @@ export default function LogViewer({ processName, exchange, engineOffline }) {
     }
   }, [wrapLines])
 
+  const promotePendingAnchorIfValid = useCallback((expectedContainer = containerRef.current) => {
+    const pending = pendingScrollRef.current
+    if (
+      !autoScrollRef.current
+      && pending
+      && !pending.atBottom
+      && pending.anchor
+      && pending.layoutGen === layoutGenRef.current
+      && pending.containerGen === containerGenRef.current
+      && (!pending.container || pending.container === expectedContainer)
+      && pending.anchor.filterKey === latestLayoutRef.current.filterKey
+      && pending.anchor.processName === latestLayoutRef.current.processName
+    ) {
+      scrollAnchorRef.current = pending.anchor
+    }
+  }, [])
+
   const getRowResizeObserver = useCallback(() => {
     if (typeof ResizeObserver === 'undefined') return null
     if (rowResizeObserverRef.current) return rowResizeObserverRef.current
     const observer = new ResizeObserver((entries) => {
       const { visibleLogs: currentLogs, wrapLines: isWrap } = latestLayoutRef.current
       if (!isWrap || currentLogs.length === 0) return
+      promotePendingAnchorIfValid()
       const anchor = scrollAnchorRef.current
       const anchorIndex = !autoScrollRef.current && anchor
         ? findLogIndexById(currentLogs, anchor.id)
@@ -504,6 +602,8 @@ export default function LogViewer({ processName, exchange, engineOffline }) {
         }
       }
       if (!anyChanged) return
+      layoutGenRef.current += 1
+      pendingScrollRef.current = null
       if (!autoScrollRef.current && heightDeltaAboveAnchor !== 0 && containerRef.current) {
         const nextScrollTop = Math.max(0, containerRef.current.scrollTop + heightDeltaAboveAnchor)
         containerRef.current.scrollTop = nextScrollTop
@@ -513,7 +613,7 @@ export default function LogViewer({ processName, exchange, engineOffline }) {
     })
     rowResizeObserverRef.current = observer
     return observer
-  }, [])
+  }, [promotePendingAnchorIfValid])
 
   const measureRowRef = useCallback((node) => {
     if (!node || typeof ResizeObserver === 'undefined') return undefined
@@ -558,20 +658,36 @@ export default function LogViewer({ processName, exchange, engineOffline }) {
   useLayoutEffect(() => {
     const el = containerRef.current
     if (!el) return
+    if (observedContainerRef.current !== null && observedContainerRef.current !== el) {
+      promotePendingAnchorIfValid(observedContainerRef.current)
+      containerGenRef.current += 1
+      pendingScrollRef.current = null
+    }
+    observedContainerRef.current = el
     const updateViewportMetrics = () => {
+      let metricsChanged = false
       const nextHeight = el.clientHeight > 0 ? el.clientHeight : DEFAULT_VIEWPORT_HEIGHT
       if (viewportHeightRef.current !== nextHeight) {
         viewportHeightRef.current = nextHeight
+        metricsChanged = true
         setViewportHeight(nextHeight)
       }
       const nextWidth = el.clientWidth
       if (nextWidth > 0 && containerWidthRef.current !== nextWidth) {
         const hadWidth = containerWidthRef.current > 0
         containerWidthRef.current = nextWidth
-        if (hadWidth && wrappedHeightsRef.current.size > 0) {
-          wrappedHeightsRef.current.clear()
-          setWrapMeasureVersion((v) => v + 1)
+        if (hadWidth) {
+          metricsChanged = true
+          if (wrappedHeightsRef.current.size > 0) {
+            wrappedHeightsRef.current.clear()
+            setWrapMeasureVersion((v) => v + 1)
+          }
         }
+      }
+      if (metricsChanged) {
+        promotePendingAnchorIfValid(el)
+        containerGenRef.current += 1
+        pendingScrollRef.current = null
       }
     }
     updateViewportMetrics()
@@ -579,7 +695,7 @@ export default function LogViewer({ processName, exchange, engineOffline }) {
     const observer = new ResizeObserver(updateViewportMetrics)
     observer.observe(el)
     return () => observer.disconnect()
-  }, [fullscreen])
+  }, [fullscreen, promotePendingAnchorIfValid])
 
   // Fire exactly one toast (or inline banner in fullscreen) per completed flush —
   // success or failure — and never for a duplicate/stale/disconnect-abandoned response (#451).
@@ -611,7 +727,15 @@ export default function LogViewer({ processName, exchange, engineOffline }) {
       resolvedAnchorStatus: anchorStatus,
       totalScrollHeight: targetTotalScrollHeight,
       startIndex: committedStartIndex,
+      promotedPendingAnchor: committedPendingAnchor,
     } = renderScrollRef.current
+
+    // Any pending rAF scroll captured before this layout commit is either
+    // reconciled via committedPendingAnchor or superseded by the new layout.
+    if (committedPendingAnchor && !autoScrollRef.current && !filterChanged) {
+      scrollAnchorRef.current = committedPendingAnchor
+    }
+    pendingScrollRef.current = null
 
     // Incrementally measure only uncached mounted wrapped rows after commit.
     let activeOffsets = wrapOffsets
@@ -676,32 +800,14 @@ export default function LogViewer({ processName, exchange, engineOffline }) {
       el.scrollTop = clampedScrollTop
       scrollTopRef.current = clampedScrollTop
       currentScrollTop = clampedScrollTop
-      let nextAnchor
-      if (wrapLines) {
-        const anchorIdx = findWrappedRowIndexAtOffset(
-          activeOffsets,
-          visibleLogs.length,
-          Math.max(0, clampedScrollTop - CONTAINER_PADDING_TOP),
-        )
-        nextAnchor = {
-          id: visibleLogs[anchorIdx].id,
-          subRowOffset: clampedScrollTop - (CONTAINER_PADDING_TOP + activeOffsets[anchorIdx]),
-          measured: true,
-          filterKey,
-          processName,
-        }
-      } else {
-        const anchorIdx = Math.min(
-          visibleLogs.length - 1,
-          Math.floor(Math.max(0, clampedScrollTop - CONTAINER_PADDING_TOP) / ROW_STRIDE),
-        )
-        nextAnchor = {
-          id: visibleLogs[anchorIdx].id,
-          subRowOffset: clampedScrollTop - anchorIdx * ROW_STRIDE,
-          filterKey,
-          processName,
-        }
-      }
+      const nextAnchor = computeScrollAnchor(
+        clampedScrollTop,
+        visibleLogs,
+        wrapLines,
+        activeOffsets,
+        filterKey,
+        processName,
+      )
       scrollAnchorRef.current = nextAnchor
       setScrollAnchor(nextAnchor)
       setScrollTop((prev) => (prev === clampedScrollTop ? prev : clampedScrollTop))
@@ -718,6 +824,10 @@ export default function LogViewer({ processName, exchange, engineOffline }) {
       }
       scrollTopRef.current = reconciledTarget
       currentScrollTop = reconciledTarget
+      if (reconciledTarget > 0 && anchorEvictedRef.current) {
+        anchorEvictedRef.current = false
+        setAnchorEvicted(false)
+      }
       if (wrapLines && scrollAnchorRef.current && !scrollAnchorRef.current.measured) {
         const nextAnchor = {
           id: scrollAnchorRef.current.id,
@@ -748,32 +858,14 @@ export default function LogViewer({ processName, exchange, engineOffline }) {
       el.scrollTop = restoredScrollTop
       scrollTopRef.current = restoredScrollTop
       currentScrollTop = restoredScrollTop
-      let nextAnchor
-      if (wrapLines) {
-        const anchorIdx = findWrappedRowIndexAtOffset(
-          activeOffsets,
-          visibleLogs.length,
-          Math.max(0, restoredScrollTop - CONTAINER_PADDING_TOP),
-        )
-        nextAnchor = {
-          id: visibleLogs[anchorIdx].id,
-          subRowOffset: restoredScrollTop - (CONTAINER_PADDING_TOP + activeOffsets[anchorIdx]),
-          measured: true,
-          filterKey,
-          processName,
-        }
-      } else {
-        const anchorIdx = Math.min(
-          visibleLogs.length - 1,
-          Math.floor(Math.max(0, restoredScrollTop - CONTAINER_PADDING_TOP) / ROW_STRIDE),
-        )
-        nextAnchor = {
-          id: visibleLogs[anchorIdx].id,
-          subRowOffset: restoredScrollTop - anchorIdx * ROW_STRIDE,
-          filterKey,
-          processName,
-        }
-      }
+      const nextAnchor = computeScrollAnchor(
+        restoredScrollTop,
+        visibleLogs,
+        wrapLines,
+        activeOffsets,
+        filterKey,
+        processName,
+      )
       scrollAnchorRef.current = nextAnchor
       setScrollAnchor(nextAnchor)
       setScrollTop((prev) => (prev === restoredScrollTop ? prev : restoredScrollTop))
@@ -810,6 +902,16 @@ export default function LogViewer({ processName, exchange, engineOffline }) {
   }, [fullscreen])
 
   const applyScrollSnapshot = useCallback((snapshot) => {
+    // Discard stale snapshots captured against an older layout, container
+    // resize/remount generation, or unmounted container element.
+    if (
+      snapshot.layoutGen !== layoutGenRef.current
+      || snapshot.containerGen !== containerGenRef.current
+      || (snapshot.container && snapshot.container !== containerRef.current)
+    ) {
+      return
+    }
+
     const {
       visibleLogs: currentLogs,
       wrapLines: isWrap,
@@ -831,11 +933,11 @@ export default function LogViewer({ processName, exchange, engineOffline }) {
 
     let offsets = currentOffsets
     let effectiveMaxScrollTop = currentMaxScrollTop
+    let anySynced = false
     if (isWrap && currentLogs.length > 0 && wrappedHeightsRef.current.size === 0 && wrappedListRef.current) {
       // One-time lazy sync when rows were laid out/mocked after commit (e.g. jsdom).
       const rows = wrappedListRef.current.children
       const committedStart = renderedWindowRef.current.startIndex
-      let anySynced = false
       for (let i = 0; i < rows.length; i += 1) {
         const entry = currentLogs[committedStart + i]
         if (!entry) continue
@@ -893,31 +995,16 @@ export default function LogViewer({ processName, exchange, engineOffline }) {
 
     let nextAnchor = null
     if (currentLogs.length > 0) {
-      if (isWrap && offsets) {
-        const anchorIdx = findWrappedRowIndexAtOffset(
+      nextAnchor = !anySynced && snapshot.anchor
+        ? snapshot.anchor
+        : computeScrollAnchor(
+          nextScrollTop,
+          currentLogs,
+          isWrap,
           offsets,
-          currentLogs.length,
-          Math.max(0, nextScrollTop - CONTAINER_PADDING_TOP),
+          currentFilterKey,
+          currentProcessName,
         )
-        nextAnchor = {
-          id: currentLogs[anchorIdx].id,
-          subRowOffset: nextScrollTop - (CONTAINER_PADDING_TOP + offsets[anchorIdx]),
-          measured: true,
-          filterKey: currentFilterKey,
-          processName: currentProcessName,
-        }
-      } else {
-        const anchorIdx = Math.min(
-          currentLogs.length - 1,
-          Math.floor(Math.max(0, nextScrollTop - CONTAINER_PADDING_TOP) / ROW_STRIDE),
-        )
-        nextAnchor = {
-          id: currentLogs[anchorIdx].id,
-          subRowOffset: nextScrollTop - anchorIdx * ROW_STRIDE,
-          filterKey: currentFilterKey,
-          processName: currentProcessName,
-        }
-      }
       scrollAnchorRef.current = nextAnchor
       if (nextScrollTop > 0 && anchorEvictedRef.current) {
         anchorEvictedRef.current = false
@@ -959,12 +1046,37 @@ export default function LogViewer({ processName, exchange, engineOffline }) {
   const handleScroll = () => {
     const el = containerRef.current
     if (!el) return
+    const layout = latestLayoutRef.current
+    const rawScrollTop = el.scrollTop
+    const rawScrollHeight = el.scrollHeight
+    const rawClientHeight = el.clientHeight
+    const atBottom = rawScrollHeight - rawScrollTop - rawClientHeight < 50
+    const effectiveMaxScrollTop = layout.wrapLines && wrappedHeightsRef.current.size === 0
+      ? Math.max(
+        layout.maxScrollTop,
+        Math.max(0, rawScrollHeight - (rawClientHeight > 0 ? rawClientHeight : layout.effectiveViewportHeight)),
+      )
+      : layout.maxScrollTop
+    const clampedScrollTop = Math.min(Math.max(0, rawScrollTop), effectiveMaxScrollTop)
     const snapshot = {
-      scrollTop: el.scrollTop,
-      scrollHeight: el.scrollHeight,
-      clientHeight: el.clientHeight,
+      scrollTop: rawScrollTop,
+      scrollHeight: rawScrollHeight,
+      clientHeight: rawClientHeight,
+      atBottom,
+      anchor: atBottom
+        ? null
+        : computeScrollAnchor(
+          clampedScrollTop,
+          layout.visibleLogs,
+          layout.wrapLines,
+          layout.wrapOffsets,
+          layout.filterKey,
+          layout.processName,
+        ),
+      layoutGen: layoutGenRef.current,
+      containerGen: containerGenRef.current,
+      container: el,
     }
-    const atBottom = snapshot.scrollHeight - snapshot.scrollTop - snapshot.clientHeight < 50
     const pauseTransition = atBottom !== autoScrollRef.current
     if (scrollRafRef.current === null || pauseTransition) {
       pendingScrollRef.current = null
@@ -978,6 +1090,7 @@ export default function LogViewer({ processName, exchange, engineOffline }) {
   }
 
   const jumpToLatest = useCallback(() => {
+    layoutGenRef.current += 1
     pendingScrollRef.current = null
     autoScrollRef.current = true
     scrollAnchorRef.current = null
@@ -1002,6 +1115,7 @@ export default function LogViewer({ processName, exchange, engineOffline }) {
   }, [])
 
   const handleClear = useCallback(() => {
+    layoutGenRef.current += 1
     pendingScrollRef.current = null
     autoScrollRef.current = true
     scrollAnchorRef.current = null
