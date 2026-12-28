@@ -575,7 +575,10 @@ function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = nul
         onDiscard={handleReset}
         saveLabel="Save Configuration"
         hint={presetStaged ? `${presetLabel} preset staged` : undefined}
-        containerClassName="mt-4"
+        // Tight below sm so the two buttons share a row and the bar stays under 100px.
+        containerClassName="mt-4 max-sm:px-2 max-sm:py-2"
+        className="max-sm:gap-1"
+        actionsClassName="max-sm:gap-1.5"
       />
     </div>
   )
