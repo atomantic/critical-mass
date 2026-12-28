@@ -67,6 +67,75 @@ describe('UpDown SignalBanner and TimeframeGrid InfoTooltips and inline risk sub
     assertNoNonFocusableTitleAttrs(container)
   })
 
+  it('renders all nine SignalPill variants with expected borders, risk tags, wrappers, and InfoTooltip labels', () => {
+    const baseIndicators = {
+      type: 'BUY',
+      action: 'HOLD',
+      source: 'composite-hold',
+      score: 18,
+      confidence: 0.72,
+      timeframes: {},
+      flushSetup: { phase: 'armed', flushLow: 49200, armedMetrics: { dropPct: 2.1, belowDailyPct: 3.4, rsi: 19 } },
+      compositeHold: { entryPrice: 50000, targetPrice: 50400, since: 1 },
+      confluence: { agreeing: 4, totalDirectional: 9, quality: 'selective' },
+      trendFilter: { trendBias: 'bullish' },
+      trendGate: { open: false, reason: 'bearish tape' },
+      dailySMA: { sma50: 51000, sma100: 50000, sma200: 49000, priceVsSMA200: 2.5, trend: 'bullish', goldenCross: true },
+      volatility: { ratio: 1.8 },
+    }
+    const { rerender } = render(<SignalBanner signal={null} indicators={baseIndicators} />)
+
+    // Non-risk pills: StatusBadge border + default wrapper gap-1 + InfoTooltip label
+    for (const [text, badgeClass, tooltipLabel] of [
+      ['FLUSH ARMED', 'font-bold', 'Flush armed details'],
+      ['4 TF · Selective', 'font-bold', 'Confluence details'],
+      ['BULL', 'font-bold', 'Trend bias details'],
+      ['Golden Cross', 'font-medium', 'Golden Cross details'],
+      ['1.8x High', 'font-mono', 'Volatility details'],
+    ]) {
+      const badge = screen.getByText(text)
+      expect(badge.tagName).toBe('SPAN')
+      expect(badge.className).toContain('border')
+      expect(badge.className).toContain(badgeClass)
+      expect(badge.parentElement.className).toBe('inline-flex items-center gap-1')
+      expect(screen.getByRole('button', { name: tooltipLabel })).toBeTruthy()
+    }
+
+    // Risk-tagged pills: red (No stop loss) and amber (No new UP entries) with gap-1.5 flex-wrap
+    const holdingTag = screen.getByText('No stop loss')
+    expect(holdingTag.className).toContain('border-red-600/60')
+    expect(holdingTag.parentElement.className).toBe('inline-flex items-center gap-1.5 flex-wrap')
+    expect(screen.getByRole('button', { name: 'Holding details' })).toBeTruthy()
+
+    const gateTag = screen.getByText('No new UP entries')
+    expect(gateTag.className).toContain('border-amber-600/60')
+    expect(gateTag.parentElement.className).toBe('inline-flex items-center gap-1.5 flex-wrap')
+    expect(screen.getByRole('button', { name: 'Long gate closed details' })).toBeTruthy()
+
+    // Remaining pill variants: DIP BUY (amber Unproven) and FLAT trend bias
+    rerender(
+      <SignalBanner
+        signal={null}
+        indicators={{
+          ...baseIndicators,
+          flushSetup: { phase: 'active', flushLow: 49200, entryPrice: 49800, targetPrice: 50400, stopPrice: 49400 },
+          trendFilter: { trendBias: 'neutral' },
+        }}
+      />,
+    )
+
+    const unprovenTag = screen.getByText('Unproven')
+    expect(unprovenTag.className).toContain('border-amber-600/60')
+    expect(unprovenTag.parentElement.className).toBe('inline-flex items-center gap-1.5 flex-wrap')
+    expect(screen.getByRole('button', { name: 'Dip buy details' })).toBeTruthy()
+
+    const flatBadge = screen.getByText('FLAT')
+    expect(flatBadge.tagName).toBe('SPAN')
+    expect(flatBadge.className).toContain('border')
+    expect(flatBadge.parentElement.className).toBe('inline-flex items-center gap-1')
+    expect(screen.getByRole('button', { name: 'Trend bias details' })).toBeTruthy()
+  })
+
   it('replaces hover-only titles in TimeframeGrid with InfoTooltips', () => {
     const indicators = {
       timeframes: {

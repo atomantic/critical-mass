@@ -1,5 +1,4 @@
 import { quoteFormatters } from '../../utils/format.mjs'
-import React from 'react'
 import { plural } from '../../utils/plural.mjs'
 import StatusBadge from '../ui/StatusBadge'
 import { ConfigTooltip } from './RegimeHelp'

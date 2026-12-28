@@ -191,7 +191,7 @@ export default function useRegimeDashboardActions({ exchange, pairQuery, addToas
   const handleSetTp = useCallback(async (mode) => {
     if (isLocked('tp') || !tpEditModal) return // synchronous re-entry guard: rapid Enter presses bypass disabled state before re-render
     const value = parseFloat(mode === 'pct' ? tpEditModal.inputValue : tpEditModal.priceValue)
-    if (isNaN(value) || value <= 0) return
+    if (Number.isNaN(value) || value <= 0) return
     if (mode === 'price' && value <= (tpEditModal.avgPrice || 0)) {
       // Mirror the "Set Price" button's disabled guard: never allow a TP at or below avg cost.
       setTpError('Limit price must be above average cost')

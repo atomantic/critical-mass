@@ -32,7 +32,9 @@ export default function AppHeader({ mobileMenuOpen, onToggleMobileMenu, onMobile
   useEffect(() => {
     if (!mobileMenuOpen) return
     const handleKeyDown = (event) => {
-      if (event.key === 'Escape') {
+      // Escape inside an open dialog belongs to that dialog (it closes it and
+      // returns focus to the menu link); leave the menu open.
+      if (event.key === 'Escape' && !(event.target instanceof Element && event.target.closest('dialog'))) {
         event.preventDefault()
         menuButtonRef.current?.focus()
         onToggleMobileMenu()
@@ -119,7 +121,7 @@ export default function AppHeader({ mobileMenuOpen, onToggleMobileMenu, onMobile
                 to={to}
                 active={activeFor(to)}
                 onNavigate={() => onMobileSection(to)}
-                className={({ isActive }) => `min-h-11 px-3 py-2 text-sm hover:text-white hover:bg-gray-700 rounded-sm transition-colors flex items-center ${isActive ? 'text-white bg-gray-700' : 'text-gray-400'}`}
+                className={({ isActive }) => `min-h-11 px-3 py-2 text-sm hover:text-white hover:bg-gray-700 rounded-sm transition-colors flex items-center ${isActive ? 'text-white bg-gray-700 forced-colors:underline' : 'text-gray-400'}`}
               >
                 {label}
               </NavLink>

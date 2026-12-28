@@ -137,10 +137,11 @@ describe('StatusBadge', () => {
       </StatusBadge>,
     )
     const badge = screen.getByText('Running')
-    expect(badge.className).toContain('animate-pulse')
+    expect(badge.className).not.toContain('animate-pulse')
     const dot = badge.querySelector('span[aria-hidden="true"]')
     expect(dot).toBeTruthy()
     expect(dot.className).toContain(STATUS_BADGE_TONES.running.dot)
+    expect(dot.className).toContain('animate-bounded-pulse')
   })
 
   it('falls back to muted styling for unknown tone values', () => {

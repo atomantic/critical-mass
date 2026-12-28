@@ -165,7 +165,7 @@ describe('app Simple DCA banner', () => {
   })
 
   it('says when global.simpleDcaEnabled is still set, with or without affected funds', async () => {
-    const flagLine = 'global.simpleDcaEnabled is still set in config.json. It no longer does anything. Set it to false once every fund is converted.'
+    const flagLine = 'global.simpleDcaEnabled is still set in data/config.json. It no longer does anything. Once every fund is converted, stop the stack, then set it to false in data/config.json.'
     let funds = []
     mockApi({ 'GET /api/legacy-dca': () => Response.json({ success: true, funds, simpleDcaEnabled: true }) })
     renderBanner()

@@ -170,6 +170,31 @@ describe('Sentinel AI provider selection and cancellation', () => {
   });
 });
 
+describe('Sentinel AI provider without a Default Model', () => {
+  afterEach(() => mock.reset());
+  it('sends no request, charges no hourly budget, and names the setting to change', async () => {
+    const warnings = [];
+    const fixture = loadClassifier({ warn: (message) => warnings.push(message) });
+    fixture.setProviders({ test: { enabled: true, type: 'api', endpoint: 'https://provider.example', defaultModel: null } });
+    const deadline = new AbortController();
+    const status = { recordError: mock.fn(), recordSuccess: mock.fn() };
+    for (let i = 0; i < 25; i++) {
+      assert.equal(await fixture.classifier.classifyByAI({ ...item, guid: String(i) }, aiConfig, deadline.signal, status), null);
+    }
+    assert.equal(fixture.dispatchCount(), 0);
+    assert.equal(warnings.length, 1);
+    assert.match(warnings[0], /no Default Model; choose one in AI Providers/);
+    assert.deepEqual([...new Set(status.recordError.mock.calls.map((call) => call.arguments[0]))], [
+      'the active AI provider has no Default Model; choose one in AI Providers',
+    ]);
+    assert.equal(status.recordSuccess.mock.callCount(), 0);
+
+    fixture.setProviders({ test: { enabled: true, type: 'api', endpoint: 'https://provider.example', defaultModel: 'test' } });
+    for (let i = 0; i < 25; i++) await fixture.classifier.classifyByAI({ ...item, guid: `ok-${i}` }, aiConfig);
+    assert.equal(fixture.dispatchCount(), 10, 'the full hourly budget is still available once a Default Model is set');
+  });
+});
+
 describe('Sentinel process-local hourly AI attempt budget', () => {
   afterEach(() => mock.reset());
   for (const [outcome, fetch] of [
@@ -198,14 +223,14 @@ describe('Sentinel process-local hourly AI attempt budget', () => {
     fixture.setProviders({ test: { enabled: false, type: 'api' } });
     for (let i = 0; i < 25; i++) await fixture.classifier.classifyByAI(item, aiConfig);
     assert.equal(fixture.dispatchCount(), 0);
-    fixture.setProviders({ test: { enabled: true, type: 'api', endpoint: 'https://provider.example' } });
+    fixture.setProviders({ test: { enabled: true, type: 'api', endpoint: 'https://provider.example', defaultModel: 'test' } });
     for (let i = 0; i < 25; i++) await fixture.classifier.classifyByAI(item, aiConfig);
     assert.equal(fixture.dispatchCount(), 10, 'local provider failures must leave the budget intact');
   });
 
   it('does not charge endpoints rejected before dispatch', async () => {
     const fixture = loadClassifier();
-    const provider = { enabled: true, type: 'api', endpoint: 'file:///fixture' };
+    const provider = { enabled: true, type: 'api', endpoint: 'file:///fixture', defaultModel: 'test' };
     fixture.setProviders({ test: provider });
     for (let i = 0; i < 25; i++) await fixture.classifier.classifyByAI(item, aiConfig);
     assert.equal(fixture.dispatchCount(), 0);

@@ -22,6 +22,7 @@ import { useState, useRef, useMemo } from 'react'
 import { equalSettings, useDraftConfig } from '../hooks/useDraftConfig'
 import { useOwnedResource } from '../hooks/useOwnedResource'
 import { useQueryTab } from '../hooks/useQueryTab'
+import { useStickyHeight } from '../hooks/useStickyHeight'
 import useRealtimeRefresh from '../hooks/useRealtimeRefresh'
 import StickySaveBar from './ui/StickySaveBar'
 import StatusBadge from './ui/StatusBadge'
@@ -93,6 +94,7 @@ function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = nul
   const [activeTab, setActiveTab] = useQueryTab(CONFIG_TAB_IDS, 'core')
   const [searchQuery, setSearchQuery] = useState('')
   const [showEngineHelp, setShowEngineHelp] = useState(false)
+  const actionBarRef = useStickyHeight('--sticky-top-height')
   // Both write paths share a synchronous lock.
   const writing = useRef(false)
   // Per config URL, the payload written to disk that the live engine did not
@@ -321,7 +323,7 @@ function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = nul
     <div>
       {configRetry}
       {/* Sticky utility bar: instant Dry Run toggle and cross-tab setting filter */}
-      <div className="sticky top-0 z-10 bg-gray-800 border border-gray-700 rounded-lg px-4 py-3 mb-4">
+      <div ref={actionBarRef} data-sticky-toolbar="" className="[@media(min-height:480px)]:sticky [@media(min-height:480px)]:top-0 z-10 bg-gray-800 border border-gray-700 rounded-lg px-4 py-3 mb-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-3">
             <ToggleSwitch

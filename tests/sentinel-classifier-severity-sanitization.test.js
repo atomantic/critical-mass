@@ -85,7 +85,7 @@ describe('Sentinel AI reply parsing', () => {
       fetch: async () => { throw new Error(`Rejected ${apiKey} and Bearer opaque-token`); },
       warn: (message, context) => warnings.push({ message, context }),
     });
-    setProviders({ test: { enabled: true, type: 'api', endpoint: 'https://provider.example', apiKey } });
+    setProviders({ test: { enabled: true, type: 'api', endpoint: 'https://provider.example', apiKey, defaultModel: 'test' } });
     const item = { title: 'Trading halt', description: 'Trading paused', source: 'test' };
     assert.equal(await classifier.classifyByAI(item, { enabled: true, maxPerHour: 10 }), null);
     assert.equal(warnings.length, 1);

@@ -251,12 +251,24 @@ const parseExpiresOn = (raw) => {
  */
 const applyExpiry = (extracted, now = Date.now()) => {
   if (typeof extracted.expiresIn === 'string' && extracted.expiresIn) {
-    const match = extracted.expiresIn.match(/(?:(\d+)d)?\s*(?:(\d+)h)?\s*(?:(\d+)m)?/);
-    if (match && (match[1] || match[2] || match[3])) {
-      const days = parseInt(match[1] || '0', 10);
-      const hours = parseInt(match[2] || '0', 10);
-      const minutes = parseInt(match[3] || '0', 10);
-      const expiryMs = now + days * 86400000 + hours * 3600000 + minutes * 60000;
+    // Each unit is read on its own, anywhere in the text, so "in 6h 20m",
+    // "6 hours 20 minutes" and "6H 20M" all work. The lookahead keeps a date
+    // such as "28 Dec" from reading as 28 days. Any decimal or signed number
+    // makes the whole text unreadable, so "20m" is not taken from "1.5h 20m".
+    const text = extracted.expiresIn;
+    // A unit that appears twice ("1h 2h") is ambiguous, so nothing is read.
+    let repeated = false;
+    const readUnit = pattern => {
+      const matches = [...text.matchAll(pattern)];
+      if (matches.length > 1) repeated = true;
+      return matches.length ? Number(matches[0][1]) : null;
+    };
+    const days = readUnit(/(\d+)\s*(?:days?|d)(?![a-z])/gi);
+    const hours = readUnit(/(\d+)\s*(?:hours?|hrs?|h)(?![a-z])/gi);
+    const minutes = readUnit(/(\d+)\s*(?:minutes?|mins?|m)(?![a-z])/gi);
+    const hasFractionSignOrChoice = /\.\d|[+-]\s*\d|\bor\b/i.test(text);
+    if (!hasFractionSignOrChoice && !repeated && (days !== null || hours !== null || minutes !== null)) {
+      const expiryMs = now + (days ?? 0) * 86400000 + (hours ?? 0) * 3600000 + (minutes ?? 0) * 60000;
       const expiryDate = new Date(expiryMs);
       if (Number.isFinite(expiryMs) && Number.isFinite(expiryDate.getTime())) {
         extracted.expiryMs = expiryMs;

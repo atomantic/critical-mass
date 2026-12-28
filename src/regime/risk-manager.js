@@ -580,7 +580,6 @@ const createRiskManager = (exchange, config, productId) => {
     updateDrawdown,
     checkAllCaps,
     canPlaceEntry,
-    getUtilization,
     getSummary,
     resetCycleTracking,
     getState,

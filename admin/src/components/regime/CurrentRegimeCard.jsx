@@ -1,5 +1,4 @@
 import { formatDateTime } from '../../utils/format.mjs'
-import React from 'react'
 import StatusBadge from '../ui/StatusBadge'
 import { AGGRESSIVENESS_BADGE_TONES, HEALTH_BADGE_TONES, MACRO_BADGE_TONES } from '../ui/statusBadgeTones.mjs'
 import { ConfigTooltip } from './RegimeHelp'

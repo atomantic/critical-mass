@@ -1,12 +1,16 @@
 import React from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor, within, cleanup as unmountRendered } from '@testing-library/react'
-import { BrowserRouter } from '../src/lib/router'
+import { BrowserRouter, Route, Routes } from '../src/lib/router'
 import UpDownDashboard from '../src/components/updown/Dashboard.jsx'
-import { mockApi } from './fixtures/vitestApi'
+import ScorecardAnalysis from '../src/components/updown/ScorecardAnalysis.jsx'
+import { mockApi, scorecardRoute } from './fixtures/vitestApi'
 import { fakeRealtime } from './fixtures/fakeRealtime'
 
-beforeEach(() => { fakeRealtime({ shared: true, startConnected: true }) })
+beforeEach(() => {
+  window.history.replaceState(null, '', '/updown')
+  fakeRealtime({ shared: true, startConnected: true })
+})
 const socket = vi.hoisted(() => ({ signal: null, tick: null, indicators: null, tickListeners: new Set(), indicatorListeners: new Set() }))
 const subscribeTicks = callback => {
   socket.tickListeners.add(callback)
@@ -48,6 +52,7 @@ vi.mock('../src/components/updown/UpDipPanel', () => ({
 }))
 
 afterEach(() => {
+  window.history.replaceState(null, '', '/updown')
   socket.signal = null
   socket.tick = null
   socket.indicators = null
@@ -55,30 +60,36 @@ afterEach(() => {
   socket.indicatorListeners.clear()
 })
 
-it('defaults to Manual Trading tab with manual panels, hides experimental signals, and switches cleanly to Experimental Signals', async () => {
+it('defaults to Manual Trading tab without experimental controls in the top bar, scopes them to Experimental Signals, and syncs ?tab=signals', async () => {
   mockApi([
     'GET /api/updown/config',
     'GET /api/updown/status',
     'GET /api/updown/up-dip',
   ], async () => Response.json({ running: false, priceSource: 'coinbase' }))
   render(<BrowserRouter><UpDownDashboard /></BrowserRouter>)
-  await screen.findByRole('link', { name: 'Analysis' })
+  const manualTab = await screen.findByRole('tab', { name: 'Manual Trading' })
   expect(screen.getAllByRole('heading', { level: 1 }).map(el => el.textContent)).toEqual(['UpDown BTC Perp Longs'])
 
-  const manualTab = screen.getByRole('tab', { name: 'Manual Trading' })
   const signalsTab = screen.getByRole('tab', { name: /Experimental Signals/ })
   expect(manualTab.getAttribute('aria-selected')).toBe('true')
   expect(signalsTab.getAttribute('aria-selected')).toBe('false')
+  expect(window.location.search).toBe('')
   expect(screen.getByRole('tabpanel').getAttribute('aria-labelledby')).toBe('updown-tab-manual')
+
+  // Default tab keeps the header clean: no Analysis link and no audio toggle button.
+  expect(screen.queryByRole('link', { name: /Analysis/ })).toBeNull()
+  expect(screen.queryByRole('button', { name: /audio/i })).toBeNull()
+  expect(screen.getByRole('button', { name: 'Start' })).toBeTruthy()
 
   // Default tab shows manual trading tools and hides unproven signal note and experimental panels.
   expect(screen.queryByRole('note')).toBeNull()
   const manualOrder = within(screen.getByRole('tabpanel')).getAllByTestId('panel').map(el => el.textContent)
   expect(manualOrder).toEqual(['TradeHistory', 'SecondChart', 'PriceChart', 'ContractSetup', 'PositionTracker'])
 
-  // Switching to Experimental Signals shows the unproven note, SignalBanner, and experimental panels,
-  // while keeping the manual panel mounted (hidden + inert) and unmounting heavy charts.
+  // Switching to Experimental Signals syncs ?tab=signals, shows the scoped action row, unproven note,
+  // SignalBanner, and experimental panels, while keeping the manual panel mounted (hidden + inert) and unmounting heavy charts.
   fireEvent.click(signalsTab)
+  expect(window.location.search).toBe('?tab=signals')
   expect(manualTab.getAttribute('aria-selected')).toBe('false')
   expect(signalsTab.getAttribute('aria-selected')).toBe('true')
   const signalsPanel = screen.getByRole('tabpanel')
@@ -89,6 +100,16 @@ it('defaults to Manual Trading tab with manual panels, hides experimental signal
   expect(screen.queryByText('SecondChart')).toBeNull()
   expect(screen.queryByText('PriceChart')).toBeNull()
   expect(screen.getByRole('note').textContent).toContain('has not yet proven as good as human intuition')
+
+  const audioToggle = within(signalsPanel).getByRole('button', { name: 'Paper-fill audio' })
+  expect(audioToggle.getAttribute('aria-pressed')).toBe('false')
+  fireEvent.click(audioToggle)
+  expect(audioToggle.getAttribute('aria-pressed')).toBe('true')
+
+  const analysisLink = within(signalsPanel).getByRole('link', { name: 'Analysis' })
+  expect(analysisLink.getAttribute('href')).toBe('/updown/analysis')
+  expect(within(signalsPanel).getByText('Analysis').className).not.toContain('sr-only')
+
   const signalsOrder = within(signalsPanel).getAllByTestId('panel').map(el => el.textContent)
   expect(signalsOrder).toEqual(['SignalBanner', 'TimeframeGrid', 'SignalPanel', 'UpDipPanel'])
 
@@ -103,16 +124,55 @@ it('defaults to Manual Trading tab with manual panels, hides experimental signal
   const tickCountOnSignals = socket.tickListeners.size
   fireEvent.keyDown(signalsTab, { key: 'ArrowLeft' })
   expect(manualTab.getAttribute('aria-selected')).toBe('true')
+  expect(window.location.search).toBe('')
   const tickCountOnManual = socket.tickListeners.size
   fireEvent.keyDown(manualTab, { key: 'ArrowRight' })
   expect(signalsTab.getAttribute('aria-selected')).toBe('true')
+  expect(window.location.search).toBe('?tab=signals')
   expect(socket.tickListeners.size).toBe(tickCountOnSignals - 1) // ScorecardPanel starts collapsed on remount
   fireEvent.keyDown(signalsTab, { key: 'ArrowLeft' })
   expect(socket.tickListeners.size).toBe(tickCountOnManual)
+  expect(screen.queryByRole('link', { name: /Analysis/ })).toBeNull()
+  expect(screen.queryByRole('button', { name: /audio/i })).toBeNull()
+})
 
-  const analysisLink = screen.getByRole('link', { name: /Analysis/ })
-  expect(analysisLink.getAttribute('href')).toBe('/updown/analysis')
-  expect(screen.getByText('Analysis').className).not.toContain('sr-only')
+it('initializes on Experimental Signals when loaded at /updown?tab=signals and returns there from ScorecardAnalysis', async () => {
+  window.history.replaceState(null, '', '/updown?tab=signals')
+  mockApi([
+    'GET /api/updown/config',
+    'GET /api/updown/status',
+    'GET /api/updown/up-dip',
+    scorecardRoute(7),
+  ], async url => {
+    if (url.startsWith('/api/updown/scorecard-analysis')) {
+      return Response.json({ summary: null })
+    }
+    return Response.json({ running: false, priceSource: 'coinbase' })
+  })
+  render(
+    <BrowserRouter>
+      <Routes>
+        <Route path="/updown" element={<UpDownDashboard />} />
+        <Route path="/updown/analysis" element={<ScorecardAnalysis />} />
+      </Routes>
+    </BrowserRouter>,
+  )
+
+  const signalsTab = await screen.findByRole('tab', { name: /Experimental Signals/ })
+  expect(signalsTab.getAttribute('aria-selected')).toBe('true')
+  const signalsPanel = screen.getByRole('tabpanel')
+  expect(signalsPanel.getAttribute('aria-labelledby')).toBe('updown-tab-signals')
+
+  fireEvent.click(within(signalsPanel).getByRole('link', { name: 'Analysis' }))
+  const backLink = await screen.findByRole('link', { name: 'Back to Experimental Signals' })
+  expect(window.location.pathname).toBe('/updown/analysis')
+  expect(backLink.getAttribute('href')).toBe('/updown?tab=signals')
+
+  fireEvent.click(backLink)
+  const restoredSignalsTab = await screen.findByRole('tab', { name: /Experimental Signals/ })
+  expect(window.location.pathname).toBe('/updown')
+  expect(window.location.search).toBe('?tab=signals')
+  expect(restoredSignalsTab.getAttribute('aria-selected')).toBe('true')
 })
 
 it('announces only new fills, including successive same-action fills, with audio disabled', async () => {
@@ -135,7 +195,7 @@ it('announces only new fills, including successive same-action fills, with audio
   emit('OPEN', 100)
   expect(region.textContent).toBe('UpDown paper fill: OPEN')
   resolveStatus(Response.json({ running: true, priceSource: 'coinbase', latestSignal: { action: 'CLOSE', filled: true } }))
-  await screen.findByRole('link', { name: 'Analysis' })
+  await screen.findByRole('tab', { name: 'Manual Trading' })
   expect(container.querySelector('[aria-live="polite"][aria-atomic="true"]')).toBe(region)
   emit('OPEN', 200, false)
   expect(region.textContent).toBe('UpDown paper fill: OPEN')
@@ -176,12 +236,14 @@ it('annotates and plays audio for consecutive fills once per event', async () =>
   })
   const dashboard = () => <BrowserRouter><UpDownDashboard /></BrowserRouter>
   const { rerender } = render(dashboard())
-  await screen.findByRole('link', { name: 'Analysis' })
-  fireEvent.click(screen.getByRole('button', { name: /enable audio/i }))
+  await screen.findByRole('tab', { name: 'Manual Trading' })
+  fireEvent.click(screen.getByRole('tab', { name: /Experimental Signals/ }))
+  fireEvent.click(screen.getByRole('button', { name: 'Paper-fill audio' }))
   for (const [action, timestamp] of [['OPEN', 100], ['CLOSE', 200], ['CLOSE', 200]]) {
     socket.signal = { type: action === 'CLOSE' ? 'SELL' : 'BUY', action, filled: true, timestamp }
     rerender(dashboard())
   }
+  fireEvent.click(screen.getByRole('tab', { name: 'Manual Trading' }))
   expect(screen.getByLabelText('Chart annotations').textContent).toBe('OPEN:100,CLOSE:200')
   expect(start).toHaveBeenCalledTimes(2)
 })
@@ -197,10 +259,12 @@ it('does not crash when AudioContext throws on fill alert', async () => {
   })
   const dashboard = () => <BrowserRouter><UpDownDashboard /></BrowserRouter>
   const { rerender } = render(dashboard())
-  await screen.findByRole('link', { name: 'Analysis' })
-  fireEvent.click(screen.getByRole('button', { name: /enable audio/i }))
+  await screen.findByRole('tab', { name: 'Manual Trading' })
+  fireEvent.click(screen.getByRole('tab', { name: /Experimental Signals/ }))
+  fireEvent.click(screen.getByRole('button', { name: 'Paper-fill audio' }))
   socket.signal = { type: 'BUY', action: 'OPEN', filled: true, timestamp: 500 }
   expect(() => rerender(dashboard())).not.toThrow()
+  fireEvent.click(screen.getByRole('tab', { name: 'Manual Trading' }))
   expect(screen.getByLabelText('Chart annotations').textContent).toBe('OPEN:500')
 })
 
@@ -212,7 +276,7 @@ it('uses one Up Dip read for both the dashboard chart and panel across tabs', as
     'GET /api/updown/up-dip',
   ], async url => Response.json(url === '/api/updown/up-dip' ? { success: true, held } : { running: false }))
   render(<BrowserRouter><UpDownDashboard /></BrowserRouter>)
-  await screen.findByRole('link', { name: 'Analysis' })
+  await screen.findByRole('tab', { name: 'Manual Trading' })
   await waitFor(() => {
     expect(screen.getByText('SecondChart').getAttribute('data-floor')).toBe('59800')
   })
@@ -234,7 +298,7 @@ it('mounts no chart before status names the price source', async () => {
   expect(screen.getByText('Loading UpDown dashboard...')).toBeTruthy()
   expect(screen.queryByText('PriceChart')).toBeNull()
   answer(Response.json({ running: true, priceSource: null, stateSource: 'coinbase', pauseReason: 'setting-unreadable' }))
-  await screen.findByRole('link', { name: 'Analysis' })
+  await screen.findByRole('tab', { name: 'Manual Trading' })
   expect(screen.queryByText('PriceChart')).toBeNull()
   expect(screen.getByText('Charts load once the price source setting can be read.')).toBeTruthy()
 })
@@ -249,7 +313,7 @@ it('the live dot says paused while a price source hold is in place', async () =>
       'GET /api/updown/up-dip',
     ], async () => Response.json({ running: true, priceSource: 'cryptocom', stateSource: 'coinbase', pauseReason }))
     render(<BrowserRouter><UpDownDashboard /></BrowserRouter>)
-    await screen.findByRole('link', { name: 'Analysis' })
+    await screen.findByRole('tab', { name: 'Manual Trading' })
     expect(screen.getByText('Paused: price source')).toBeTruthy()
     expect(screen.queryByText('Data live')).toBeNull()
     unmountRendered()
@@ -260,7 +324,7 @@ it('the live dot says paused while a price source hold is in place', async () =>
     'GET /api/updown/up-dip',
   ], async () => Response.json({ running: true, priceSource: 'cryptocom', stateSource: 'cryptocom', pauseReason: null }))
   render(<BrowserRouter><UpDownDashboard /></BrowserRouter>)
-  await screen.findByRole('link', { name: 'Analysis' })
+  await screen.findByRole('tab', { name: 'Manual Trading' })
   expect(screen.getByText('Data live')).toBeTruthy()
 })
 
@@ -273,7 +337,7 @@ it('header shows source and gap', async () => {
     'GET /api/updown/up-dip',
   ], async () => Response.json({ running: true, priceSource: 'cryptocom', stateSource: 'cryptocom' }))
   render(<BrowserRouter><UpDownDashboard /></BrowserRouter>)
-  await screen.findByRole('link', { name: 'Analysis' })
+  await screen.findByRole('tab', { name: 'Manual Trading' })
   expect(screen.getByText('BTC $90,000.00 · Crypto.com index')).toBeTruthy()
   expect(screen.getByText('Coinbase -$5.60')).toBeTruthy()
   expect(screen.getByText('PriceChart').getAttribute('data-source')).toBe('cryptocom')
@@ -282,13 +346,13 @@ it('header shows source and gap', async () => {
   // A stale other venue shows no gap; a higher one is signed plus.
   socket.tick = { ...socket.tick, priceSource: 'coinbase', overlay: { source: 'cryptocom', price: 90_010, at: now - 120_000 } }
   render(<BrowserRouter><UpDownDashboard /></BrowserRouter>)
-  await screen.findByRole('link', { name: 'Analysis' })
+  await screen.findByRole('tab', { name: 'Manual Trading' })
   expect(screen.getByText('BTC $90,000.00 · Coinbase')).toBeTruthy()
   expect(screen.queryByText(/Crypto\.com index [+−]/)).toBeNull()
   unmountRendered()
   socket.tick = { ...socket.tick, overlay: { source: 'cryptocom', price: 90_010, at: now } }
   render(<BrowserRouter><UpDownDashboard /></BrowserRouter>)
-  await screen.findByRole('link', { name: 'Analysis' })
+  await screen.findByRole('tab', { name: 'Manual Trading' })
   expect(screen.getByText('Crypto.com index +$10.00')).toBeTruthy()
 })
 

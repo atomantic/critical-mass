@@ -131,7 +131,7 @@ describe('UpDownDashboard indicator subscription isolation', () => {
       </BrowserRouter>,
     )
 
-    await screen.findByRole('link', { name: 'Analysis' })
+    await screen.findByRole('tab', { name: 'Manual Trading' })
     await act(async () => { await new Promise(r => setTimeout(r, 20)) })
 
     // Emit an initial indicator packet and flush its 250ms throttle.
@@ -203,7 +203,7 @@ describe('UpDownDashboard indicator subscription isolation', () => {
     })
 
     render(<BrowserRouter><UpDownDashboard /></BrowserRouter>)
-    await screen.findByRole('link', { name: 'Analysis' })
+    await screen.findByRole('tab', { name: 'Manual Trading' })
 
     // Switch to Experimental Signals tab and open scorecard disclosure
     fireEvent.click(screen.getByRole('tab', { name: /Experimental Signals/ }))

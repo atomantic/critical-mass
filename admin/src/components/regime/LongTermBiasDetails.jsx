@@ -1,5 +1,4 @@
 import { formatDateTime } from '../../utils/format.mjs'
-import React from 'react'
 
 // The depression score and its components. Information only: the recommended
 // level comes from the long-term trend, not from this score.

@@ -588,6 +588,34 @@ const isBlockingPlacementIntent = (intent) => {
 };
 
 /**
+ * Load placement intents for a fund, returning a synthetic unreadable-intent
+ * fallback row instead of throwing when the file is corrupt or unreadable.
+ * @param {string} exchange - Exchange name
+ * @param {string|undefined} pair - Pair name
+ * @param {number} timestamp - Timestamp for the synthetic row
+ * @returns {{ intents: Array<Object> } | { unreadableRow: Object }}
+ */
+const loadPlacementIntentsOrUnreadableRow = (exchange, pair, timestamp) => {
+  try {
+    return { intents: loadPlacementIntents(exchange, pair) };
+  } catch (err) {
+    return {
+      unreadableRow: {
+        id: 'unreadable-intent-file',
+        status: PLACEMENT_INTENT_STATUS.UNRESOLVED,
+        exchange,
+        pair: pair ?? null,
+        action: 'unknown',
+        reason: err.message,
+        createdAt: timestamp,
+        updatedAt: timestamp,
+        clientOrderId: null,
+      },
+    };
+  }
+};
+
+/**
  * Intents that must block any new placement for this fund right now.
  * A corrupt/unreadable intent file yields a synthetic blocking row rather than
  * throwing, so the caller fails closed (refuse to place) instead of crashing a
@@ -599,23 +627,9 @@ const isBlockingPlacementIntent = (intent) => {
  */
 const getBlockingPlacementIntents = (exchange = 'coinbase', pair) => {
   flushDeferredIntentRemovals(exchange, pair);
-  let intents;
-  try {
-    intents = loadPlacementIntents(exchange, pair);
-  } catch (err) {
-    return [{
-      id: 'unreadable-intent-file',
-      status: PLACEMENT_INTENT_STATUS.UNRESOLVED,
-      exchange,
-      pair: pair ?? null,
-      action: 'unknown',
-      reason: err.message,
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
-      clientOrderId: null,
-    }];
-  }
-  return intents.filter(isBlockingPlacementIntent);
+  const result = loadPlacementIntentsOrUnreadableRow(exchange, pair, Date.now());
+  if ('unreadableRow' in result) return [result.unreadableRow];
+  return result.intents.filter(isBlockingPlacementIntent);
 };
 
 /**
@@ -630,27 +644,17 @@ const getBlockingPlacementIntents = (exchange = 'coinbase', pair) => {
  * @returns {Array<Object>} Annotated intents
  */
 const describePlacementIntents = (exchange = 'coinbase', pair, now = Date.now()) => {
-  let intents;
-  try {
-    intents = loadPlacementIntents(exchange, pair);
-  } catch (err) {
+  const result = loadPlacementIntentsOrUnreadableRow(exchange, pair, now);
+  if ('unreadableRow' in result) {
     return [{
-      id: 'unreadable-intent-file',
-      status: PLACEMENT_INTENT_STATUS.UNRESOLVED,
-      exchange,
-      pair: pair ?? null,
-      action: 'unknown',
-      reason: err.message,
-      createdAt: now,
-      updatedAt: now,
-      clientOrderId: null,
+      ...result.unreadableRow,
       ageMs: 0,
       needsAttention: true,
       recoveryHint: 'Repair or move aside the placement-intents.json file for this fund; placements stay blocked until it parses.',
     }];
   }
 
-  return intents.map((intent) => ({
+  return result.intents.map((intent) => ({
     ...intent,
     ageMs: Math.max(0, now - (intent?.createdAt ?? now)),
     needsAttention: isBlockingPlacementIntent(intent),

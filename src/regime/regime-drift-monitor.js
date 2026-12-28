@@ -325,9 +325,7 @@ const createDriftMonitor = ({ ctx, getManualTradeStore }) => {
   };
 
   return {
-    computeLedgerCoverage,
     checkPositionCoverage,
-    fundKnowsOrder,
     sweepLedgerDrift,
     getFillDrift: () => fillDrift,
     getPositionCoverage: () => positionCoverage,

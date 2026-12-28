@@ -21,6 +21,7 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { useOwnedResource } from '../../hooks/useOwnedResource'
 import { useRealtimeConnection } from '../../hooks/useRealtimeConnection'
 import { useDraftConfig } from '../../hooks/useDraftConfig'
+import { useMutationLocks } from '../../hooks/useMutationLocks'
 import { apiFetch, apiGet, apiPost, apiPut, apiDelete, formatMutationFailure } from '../../utils/apiClient'
 import { describeActionFailure } from '../../utils/actionFailure.mjs'
 import { formatOperatorErrorText } from '../../utils/formatOperatorError.mjs'
@@ -202,7 +203,7 @@ function OpportunityCard({ alert, onDismiss, dismissing = false }) {
             </StatusBadge>
             <span className="text-white font-semibold">{alert.venueLabel}</span>
             <span className="text-gray-300">{alert.pair}</span>
-            {!open && <span className="text-xs text-gray-400">closed</span>}
+            {!open && <span className="text-xs text-gray-400">closed{alert.closeReason ? `: ${alert.closeReason}` : ''}</span>}
           </div>
           {isOpportunity ? (
             <p className="mt-1 text-sm text-gray-200">
@@ -453,15 +454,11 @@ export default function ArbitrageDashboard() {
   const [activeTab, setActiveTab] = useState('monitor')
   const [polling, setPolling] = useState(false)
   const [clearHistoryOpen, setClearHistoryOpen] = useState(false)
-  const [clearingHistory, setClearingHistory] = useState(false)
   const [clearHistoryError, setClearHistoryError] = useState('')
-  const clearingHistoryRef = useRef(false)
-  const [configWriting, setConfigWriting] = useState(false)
-  const configWriteActive = useRef(false)
+  const { isLocked, isBusy, runLocked } = useMutationLocks()
   const confirmedConfig = useRef(null)
   const [configWarning, setConfigWarning] = useState(null)
   const [showDismissed, setShowDismissed] = useState(false)
-  const [dismissingIds, setDismissingIds] = useState(() => new Set())
   const [touched, setTouched] = useState(() => new Set())
   const [attemptedSave, setAttemptedSave] = useState(false)
 
@@ -575,28 +572,22 @@ export default function ArbitrageDashboard() {
   }
 
   const config = status?.config
-  const saveConfig = async updates => {
-    if (configWriteActive.current) throw new Error('Configuration is already being saved.')
-    configWriteActive.current = true
-    setConfigWriting(true)
+  const saveConfig = async updates => runLocked('config', async () => {
     setConfigWarning(null)
-    try {
-      const result = await apiPut('/api/arbitrage/config', updates)
-      const confirmed = result.ok && result.data?.config
-      if (!confirmed) throw new Error(formatMutationFailure(result, 'Could not save settings'))
-      setConfigWarning(result.data.warning || null)
-      confirmedConfig.current = confirmed
-      setMonitorData(prev => ({ ...prev, status: { ...prev?.status, config: confirmed } }))
-      await reloadMonitor()
-      return confirmedConfig.current ?? confirmed
-    } finally {
-      configWriteActive.current = false
-      setConfigWriting(false)
-    }
-  }
+    const result = await apiPut('/api/arbitrage/config', updates)
+    const confirmed = result.ok && result.data?.config
+    if (!confirmed) throw new Error(formatMutationFailure(result, 'Could not save settings'))
+    setConfigWarning(result.data.warning || null)
+    confirmedConfig.current = confirmed
+    setMonitorData(prev => ({ ...prev, status: { ...prev?.status, config: confirmed } }))
+    await reloadMonitor()
+    return confirmedConfig.current ?? confirmed
+  }, {
+    onLocked: () => { throw new Error('Configuration is already being saved.') },
+  })
 
   const { run: toggleEnabled, busy: toggling } = useServiceAction(async () => {
-    if (configWriteActive.current) return
+    if (isLocked('config')) return
     try {
       await saveConfig({ enabled: !config.enabled })
     } catch (error) {
@@ -615,46 +606,24 @@ export default function ArbitrageDashboard() {
     }
   }
 
-  const handleDismiss = async (id) => {
-    setDismissingIds(prev => {
-      const next = new Set(prev)
-      next.add(id)
-      return next
-    })
-    try {
-      const result = await apiPost(`/api/arbitrage/dismiss/${encodeURIComponent(id)}`)
-      if (!result.ok) notify('error', formatMutationFailure(result, 'Could not dismiss'))
-      await refreshAll()
-    } finally {
-      setDismissingIds(prev => {
-        if (!prev.has(id)) return prev
-        const next = new Set(prev)
-        next.delete(id)
-        return next
-      })
-    }
-  }
+  const handleDismiss = (id) => runLocked(`dismiss:${id}`, async () => {
+    const result = await apiPost(`/api/arbitrage/dismiss/${encodeURIComponent(id)}`)
+    if (!result.ok) notify('error', formatMutationFailure(result, 'Could not dismiss'))
+    await refreshAll()
+  })
 
-  const handleClearHistory = async () => {
-    if (clearingHistoryRef.current) return
-    clearingHistoryRef.current = true
-    setClearingHistory(true)
+  const handleClearHistory = () => runLocked('clear-history', async () => {
     setClearHistoryError('')
-    try {
-      const result = await apiDelete('/api/arbitrage/alerts')
-      if (!result.ok) {
-        const message = formatMutationFailure(result, 'Could not clear history')
-        setClearHistoryError(message)
-        return
-      }
-      alertPagesRef.current = 1
-      setClearHistoryOpen(false)
-      await refreshAll()
-    } finally {
-      clearingHistoryRef.current = false
-      setClearingHistory(false)
+    const result = await apiDelete('/api/arbitrage/alerts')
+    if (!result.ok) {
+      const message = formatMutationFailure(result, 'Could not clear history')
+      setClearHistoryError(message)
+      return
     }
-  }
+    alertPagesRef.current = 1
+    setClearHistoryOpen(false)
+    await refreshAll()
+  })
 
   const saveSettings = async (draft, baseline) => {
     const errors = validateArbitrageDraft(draft, baseline)
@@ -802,7 +771,7 @@ export default function ArbitrageDashboard() {
             <Button onClick={handlePoll} disabled={!enabled} loading={polling} variant="primary" size="compact" touchTarget="always">
               Poll now
             </Button>
-            <Button onClick={toggleEnabled} disabled={!toggling && (!config || configWriting || saving)} loading={toggling} variant={enabled ? 'warning' : 'success'} size="compact" touchTarget="always">
+            <Button onClick={toggleEnabled} disabled={!toggling && (!config || isBusy('config') || saving)} loading={toggling} variant={enabled ? 'warning' : 'success'} size="compact" touchTarget="always">
               {enabled ? 'Disable monitor' : 'Enable monitor'}
             </Button>
           </>}
@@ -812,7 +781,7 @@ export default function ArbitrageDashboard() {
               <span>Polls: {status.pollCount}</span>
               <span>Last poll: {status.lastPollAt ? formatDateTime(status.lastPollAt, 'local') : '-'}</span>
               <span>Open opportunities: <span className={status.openOpportunities ? 'text-green-300 font-semibold' : ''}>{status.openOpportunities}</span></span>
-              {status.referenceFx?.enabled && <span>Reference FX: {status.referenceFx.error ? 'unavailable' : status.referenceFx.fetchedAt ? formatDateTime(status.referenceFx.fetchedAt, 'local') : '-'}</span>}
+              {status.referenceFx?.enabled && <span>Reference FX: {status.referenceFx.error ? `unavailable (${status.referenceFx.error})` : status.referenceFx.fetchedAt ? formatDateTime(status.referenceFx.fetchedAt, 'local') : '-'}</span>}
             </div>
           ) : !monitorError ? (
             <div aria-hidden="true" className="flex flex-wrap items-center gap-3">
@@ -844,7 +813,7 @@ export default function ArbitrageDashboard() {
             <h2 className="text-lg font-semibold text-white">Open opportunities</h2>
             {!alerts && !alertsError && <LoadingState variant="card" message="Loading open opportunities..." />}
             {alerts && openOpportunities.length === 0 && <p className="text-sm text-gray-400">No executable cross-pair opportunities right now.</p>}
-            {openOpportunities.map(a => <OpportunityCard key={a.id} alert={a} onDismiss={handleDismiss} dismissing={dismissingIds.has(a.id)} />)}
+            {openOpportunities.map(a => <OpportunityCard key={a.id} alert={a} onDismiss={handleDismiss} dismissing={isBusy(`dismiss:${a.id}`)} />)}
           </section>
 
           <section className="space-y-3">
@@ -878,7 +847,7 @@ export default function ArbitrageDashboard() {
             <section className="space-y-3">
               <h2 className="text-sm font-semibold text-gray-300">Watch only ({openDislocations.length})</h2>
               <p className="text-xs text-gray-400">Pairs with no round trip on their exchange whose book is still tight. Informational, not actionable.</p>
-              {openDislocations.map(a => <OpportunityCard key={a.id} alert={a} onDismiss={handleDismiss} dismissing={dismissingIds.has(a.id)} />)}
+              {openDislocations.map(a => <OpportunityCard key={a.id} alert={a} onDismiss={handleDismiss} dismissing={isBusy(`dismiss:${a.id}`)} />)}
             </section>
           )}
 
@@ -889,7 +858,7 @@ export default function ArbitrageDashboard() {
               confirmLabel="Clear History"
               busyLabel="Clearing…"
               touchTarget="always"
-              busy={clearingHistory}
+              busy={isBusy('clear-history')}
               error={clearHistoryError}
               onConfirm={handleClearHistory}
               onClose={() => setClearHistoryOpen(false)}
@@ -898,11 +867,11 @@ export default function ArbitrageDashboard() {
           <section className="space-y-3">
             <div className="flex items-center justify-between">
               <h2 className="text-lg font-semibold text-white">History</h2>
-              {history.length + dismissed.filter(a => a.status !== 'open').length > 0 && <Button onClick={() => { setClearHistoryError(''); setClearHistoryOpen(true) }} disabled={clearingHistory} variant="quiet-danger" size="xs" touchTarget="always">Clear history</Button>}
+              {history.length + dismissed.filter(a => a.status !== 'open').length > 0 && <Button onClick={() => { setClearHistoryError(''); setClearHistoryOpen(true) }} disabled={isBusy('clear-history')} variant="quiet-danger" size="xs" touchTarget="always">Clear history</Button>}
             </div>
             {!alerts && !alertsError && <LoadingState variant="list" rows={2} message="Loading alert history..." />}
             {alerts && history.length === 0 && <p className="text-sm text-gray-400">No closed alerts yet.</p>}
-            {history.map(a => <OpportunityCard key={a.id} alert={a} onDismiss={handleDismiss} dismissing={dismissingIds.has(a.id)} />)}
+            {history.map(a => <OpportunityCard key={a.id} alert={a} onDismiss={handleDismiss} dismissing={isBusy(`dismiss:${a.id}`)} />)}
             {alerts && alertTotal > alerts.length && (
               <div className="flex flex-wrap items-center gap-3">
                 <span className="text-sm text-gray-400">Showing {alerts.length} of {alertTotal} alerts</span>
@@ -944,7 +913,7 @@ export default function ArbitrageDashboard() {
               </div>
               {draft ? (
                 <>
-                  <fieldset disabled={configWriting || saving} className="min-w-0 space-y-4">
+                  <fieldset disabled={isBusy('config') || saving} className="min-w-0 space-y-4">
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                       <FormInput label="Home currency" type="text" autoCapitalize="characters" value={draft.homeCurrency}
                         error={validationErrors.homeCurrency}
@@ -1035,7 +1004,7 @@ export default function ArbitrageDashboard() {
             <StickySaveBar
               dirty={dirty}
               saving={saving}
-              disabled={configWriting}
+              disabled={isBusy('config')}
               saveDisabled={hasVisibleErrors}
               showDiscard={true}
               onSave={handleSaveSettings}

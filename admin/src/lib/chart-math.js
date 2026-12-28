@@ -3,6 +3,8 @@
 // d3-shape 3.2, d3-path 3.1, d3-time 3.1) so the charts draw exactly what they drew
 // before. tests/fixtures/d3-parity.json is the frozen d3 output this module must match.
 
+import { pad2 } from '../utils/format.mjs'
+
 // ---------------------------------------------------------------- arrays
 
 // [min, max] of the non-null, non-NaN values (d3.extent); [undefined, undefined] when none.
@@ -516,7 +518,6 @@ export function areaPath(data, { x = (d) => d[0], y0 = 0, y1 = (d) => d[1], defi
 
 // ---------------------------------------------------------------- time format
 
-const pad2 = (n) => String(n).padStart(2, '0')
 const TIME_FIELDS = { H: (date) => pad2(date.getHours()), M: (date) => pad2(date.getMinutes()) }
 
 // Local-time formatter for the strftime patterns the charts use (%H, %M).

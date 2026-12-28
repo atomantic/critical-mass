@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const os = require('node:os');
 
 const { createArbitrageService } = require('../src/arbitrage/arbitrage-service');
+const { fetchReferenceFx } = require('../src/arbitrage/venue-sources');
 const { createArbitrageSettings, ARBITRAGE_CONFIG_SCHEMA, ARBITRAGE_DEFAULTS } = require('../src/config/settings/arbitrage');
 const { tradeEvents } = require('../src/trade-events');
 const { validateConfigUpdate } = require('../src/schema-validate');
@@ -1051,6 +1052,27 @@ describe('arbitrage service episodes', () => {
     assert.equal(open[0].severity, 'info');
     assert.match(capture.events.find(({ type }) => type === 'arbitrage_dislocation').message, /^Price dislocation \(watch only\) Kraken BTC\/EUR/);
   });
+
+  for (const home of ['USD', 'USDC']) {
+    it(`opens the watch-only BTC/EUR alert with a ${home} home currency`, async () => {
+      const markets = [...MARKETS, { symbol: 'USDCUSD', base: 'USDC', quote: 'USD' }, { symbol: 'BTCEUR', base: 'BTC', quote: 'EUR' }];
+      const requests = [];
+      const fetchJson = async (url) => {
+        requests.push(url);
+        return { rates: { EUR: 1 / 1.1 } };
+      };
+      const { service, setBooks } = makeService({
+        markets,
+        configOverrides: { homeCurrency: home },
+        fx: (currency) => fetchReferenceFx(currency, fetchJson),
+      });
+      setBooks({ ...HEALTHY, USDCUSD: { bids: [[0.9999, 1e7]], asks: [[1.0001, 1e7]] }, BTCEUR: { bids: [[91_000, 1]], asks: [[91_050, 1]] } });
+      await service.forcePoll();
+      await service.forcePoll();
+      assert.deepEqual(requests, ['https://api.frankfurter.app/latest?from=USD']);
+      assert.deepEqual(service.getAlerts({ status: 'open' }).map((a) => `${a.type}:${a.pair}`), ['dislocation:BTC/EUR']);
+    });
+  }
 
   it('does nothing while disabled', async () => {
     const { service, writes } = makeService({ configOverrides: { enabled: false } });
