@@ -39,6 +39,7 @@ function OpenOrdersTable({
   dryRunFilled,
   isDryRun,
   celestialBodies,
+  bodyBuys,
   asset,
   isRunning,
   openSearchId,
@@ -98,7 +99,7 @@ function OpenOrdersTable({
   }
 
   const ordersWithCalcs = deriveOpenOrderRows(pendingOrdersList, {
-    bodyLookup, index: relationIndex, bodies: celestialBodies,
+    bodyLookup, index: relationIndex, bodies: celestialBodies, bodyBuys,
   })
 
   // Find highest body TP price for roll-up button visibility
@@ -203,7 +204,7 @@ function OpenOrdersTable({
             const isExpanded = expandedOrders.has(order.orderId)
             const detailsId = `${disclosureId}-open-${encodeURIComponent(order.orderId)}`
             const isTp = isTpOrderType(order.type)
-            const hasBuys = order.relatedBuys.length > 0
+            const hasBuys = order.buyCount > 0
 
             return (
               <React.Fragment key={order.orderId}>
@@ -222,7 +223,7 @@ function OpenOrdersTable({
                   </td>
                   <td className="py-2 pr-2 font-mono text-gray-400 text-xs">
                     {isUncovered(order) ? `Body ${order.orderId.slice(-8)}` : order.orderId}
-                    {hasBuys && <span className="text-gray-400 ml-1">({plural(order.relatedBuys.length, 'buy')})</span>}
+                    {hasBuys && <span className="text-gray-400 ml-1">({plural(order.buyCount, 'buy')})</span>}
                   </td>
                   <td className="py-2 pr-2">
                     {(() => {
@@ -336,7 +337,7 @@ function OpenOrdersTable({
                       const bodyData = bodyLookup.get(order.orderId)
                       if (!isBodyTp || !isRunning || hasPartialFill || !bodyData) return null
                       const bodyLabel = `${bodyData.id?.slice(-8)} (${formatMoney(bodyData.costBasis, { decimals: 0 })})`
-                      const canSplit = setSplitTp && (bodyData.buyOrders?.length || 0) >= 2
+                      const canSplit = setSplitTp && bodyData.buyOrderCount >= 2
                       const canRollUp = celestialBodies.length >= 2 && order.price < highestBodyTpPrice
                       const targetBody = canRollUp
                         ? celestialBodies
@@ -384,6 +385,12 @@ function OpenOrdersTable({
                 </tbody>
                 <tbody id={detailsId} hidden={!isExpanded}>
                 {/* Buy sub-rows */}
+                {isExpanded && order.buysUnread && (
+                  <tr className="border-b border-gray-700/30 bg-gray-700/20">
+                    <td className="py-1 pr-1"></td>
+                    <td colSpan={10} className="py-1 pl-4 text-xs text-gray-400">Buy rows are not loaded yet.</td>
+                  </tr>
+                )}
                 {isExpanded && order.relatedBuys.map((buy, idx) => (
                   <tr key={`${order.orderId}-buy-${buy.orderId}-${idx}`} className="border-b border-gray-700/30 bg-gray-700/20">
                     <td className="py-1 pr-1"></td>

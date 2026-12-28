@@ -231,7 +231,7 @@ describe('CelestialDataTable', () => {
       tpPercent: '6.67',
       tpOrderId: 'tp-sun',
       targetMode: 'markup',
-      buyOrders: [{ orderId: 'o1' }, { orderId: 'o2' }],
+      buyOrderCount: 2,
       createdAt: Date.now() - 2 * 3_600_000,
     },
     {
@@ -244,7 +244,7 @@ describe('CelestialDataTable', () => {
       tpPercent: '3.33',
       targetMode: 'recovery',
       recovery: { source: 'stranded' },
-      buyOrders: [{ orderId: 'o3' }],
+      buyOrderCount: 1,
       createdAt: Date.now() - 3 * 86_400_000,
     },
   ]

@@ -36,7 +36,7 @@ describe('live tooltip lines', () => {
     tpOrderId: 'tp-1',
     targetMode: 'recovery',
     recovery: { source: 'stranded' },
-    buyOrders: [{ orderId: 'b1' }, { orderId: 'b2' }, { orderId: 'b3' }],
+    buyOrderCount: 3,
     createdAt: NOW - 3 * 86_400_000 - 3_600_000,
   }
 
@@ -51,7 +51,7 @@ describe('live tooltip lines', () => {
 
   it('follows the live price and says when the price is at target', () => {
     const live = createLivePrice(49000)
-    render(<CelestialTooltip body={{ ...liveBody, targetMode: 'manual', buyOrders: [{ orderId: 'b1' }], createdAt: NOW - 2 * 3_600_000 }} livePrice={live} />)
+    render(<CelestialTooltip body={{ ...liveBody, targetMode: 'manual', buyOrderCount: 1, createdAt: NOW - 2 * 3_600_000 }} livePrice={live} />)
     expect(screen.getByText('Unrealized:').textContent).toContain('-$10.00')
     expect(screen.getByText(/Target:/).textContent).toContain('Manual')
     expect(screen.getByText('1 buy · age 2h')).toBeTruthy()
@@ -61,7 +61,7 @@ describe('live tooltip lines', () => {
   })
 
   it('keeps the age current while the price stays flat', () => {
-    render(<CelestialTooltip body={{ ...liveBody, buyOrders: [], createdAt: NOW - 50 * 60_000 }} livePrice={createLivePrice(51000)} />)
+    render(<CelestialTooltip body={{ ...liveBody, buyOrderCount: 0, createdAt: NOW - 50 * 60_000 }} livePrice={createLivePrice(51000)} />)
     expect(screen.getByText('age 50m')).toBeTruthy()
     act(() => { vi.advanceTimersByTime(20 * 60_000) })
     expect(screen.getByText('age 1h')).toBeTruthy()

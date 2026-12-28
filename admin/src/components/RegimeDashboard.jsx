@@ -16,6 +16,7 @@ import AuthDeniedBanner from './regime/AuthDeniedBanner'
 import StoppedBanner from './regime/StoppedBanner'
 import { useToast } from './useToast'
 import { useQueryTab } from '../hooks/useQueryTab'
+import { useOwnedResource } from '../hooks/useOwnedResource'
 import { getBaseCurrency, getQuoteCurrency } from '../utils/productId.mjs'
 import { pairQuery as buildPairQuery } from '../utils/api'
 import RegimePriceChart from './charts/RegimePriceChart'
@@ -122,6 +123,15 @@ function RegimeDashboard({ exchange = 'coinbase', pair, onStart, starting = fals
     [realizedReturn, unattributedReturn, reservesValue, priceUnknown, lastPrice])
   // The celestial scene reads the price from a stable cell, so ticks never re-render it.
   const celestialPrice = useLivePrice(lastPrice)
+  // The status frame carries buy counts only. Read the rows while Open Orders is
+  // on screen, and again only when a body changes.
+  const bodies = status?.celestial?.bodies || EMPTY_BODIES
+  const bodySignature = bodies.map(b => `${b.id}:${b.buyOrderCount}:${b.costBasis}`).join('|')
+  const bodyBuysRead = useOwnedResource(`/api/${exchange}/regime/body-buys${pairQuery}`, {
+    refreshKey: bodySignature,
+    enabled: activeTab === 'orders' && bodies.some(b => b.buyOrderCount > 0),
+    errorMessage: 'Could not load the buys behind each sell order.',
+  })
   // Clicking a body filters Open Orders to its take-profit and opens the Orders & Execution tab.
   const selectCelestialBody = useCallback((body) => {
     if (!body?.tpOrderId) return
@@ -429,7 +439,16 @@ function RegimeDashboard({ exchange = 'coinbase', pair, onStart, starting = fals
         fetchStatus={fetchStatus}
         onSingleOrders={handleCancelLadder}
       />
+      {bodyBuysRead.error && (
+        <RetryBanner
+          message={formatOperatorErrorText(bodyBuysRead.error, { exchange })}
+          onRetry={bodyBuysRead.reload}
+          size="inline"
+          buttonVariant="link"
+        />
+      )}
       <OpenOrdersTable
+        bodyBuys={bodyBuysRead.data?.bodyBuys}
         quoteCurrency={quoteCurrency}
         fillsLoading={fillsLoading}
         pendingOrdersList={pendingOrdersList}
@@ -437,7 +456,7 @@ function RegimeDashboard({ exchange = 'coinbase', pair, onStart, starting = fals
         openFillsTruncated={fillAggregates?.openFillsTruncated}
         dryRunFilled={dryRunState?.filledOrders}
         isDryRun={isDryRun}
-        celestialBodies={status?.celestial?.bodies || EMPTY_BODIES}
+        celestialBodies={bodies}
         asset={asset}
         isRunning={isRunning}
         openSearchId={openSearchId}
@@ -603,7 +622,7 @@ function RegimeDashboard({ exchange = 'coinbase', pair, onStart, starting = fals
 
               <OpenOrdersSummaryStrip
                 pendingOrdersList={pendingOrdersList}
-                celestialBodies={status?.celestial?.bodies || EMPTY_BODIES}
+                celestialBodies={bodies}
                 isDryRun={Boolean(isDryRun)}
                 unresolvedCount={unresolvedCount}
                 onOpenOrders={openOrdersTab}

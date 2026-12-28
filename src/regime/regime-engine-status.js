@@ -167,7 +167,7 @@ const buildRegimeEngineStatus = ({
     isRunning,
     isDryRun,
     market: marketState,
-    position: positionState,
+    position: celestialHierarchy.omitBodyHistory(positionState),
     activeCycleId: fillLedger.getCurrentCycleId?.() ?? positionState.activeCycleId ?? null,
     regime: regimeDetector.getState(),
     macro: macroRegime ? {
