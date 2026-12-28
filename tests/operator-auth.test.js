@@ -1041,6 +1041,26 @@ describe('operator authentication resource bounds', () => {
     });
   });
 
+  it('reports setup-required before an empty-password 400 and spends no attempts', async () => {
+    // No password is seeded, so the gateway is still bootstrapping.
+    await withServer({ authFile: tmpAuthFile(), readJSON, writeJSON, now: () => 0 }, async ({ baseUrl }) => {
+      for (let i = 0; i < 6; i++) {
+        assert.equal((await send(baseUrl, '/api/auth/session', 'POST', {})).status, 401);
+      }
+    });
+  });
+
+  it('reports an unreadable auth file as 503 before an empty-password 400', async (t) => {
+    const authFile = tmpAuthFile();
+    fs.writeFileSync(authFile, '{not json');
+    t.mock.method(console, 'error', () => {});
+    await withServer({ authFile, readJSON, writeJSON }, async ({ baseUrl }) => {
+      for (let i = 0; i < 3; i++) {
+        assert.equal((await send(baseUrl, '/api/auth/session', 'POST', {})).status, 503);
+      }
+    });
+  });
+
   it('still limits five wrong non-empty passwords after empty submissions', async () => {
     const authFile = tmpAuthFile();
     seedPassword(authFile);
