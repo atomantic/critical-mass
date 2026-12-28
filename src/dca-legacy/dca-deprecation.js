@@ -9,7 +9,7 @@ const { fundLabel } = require('../shared-utils');
 const { PLACEMENT_INTENTS_FILENAME, parsePlacementIntentsDocument } = require('../storage/placement-intent-document');
 const { LEGACY_DCA_ORDER_STATUSES, countLegacyDcaRecords, hasLegacyDcaRecords, isDcaPlacementIntent } = require('../../shared/legacy-dca.mjs');
 
-const FLAG_SET_WARNING = 'global.simpleDcaEnabled is set, but Simple DCA has been removed: nothing schedules, places or tracks Simple DCA orders. Open Simple DCA sells stay on the exchange until you cancel them or convert the fund. Use Convert DCA on each fund listed below. Once every fund is converted, stop the stack, then set global.simpleDcaEnabled to false in data/config.json.';
+const FLAG_SET_WARNING = 'global.simpleDcaEnabled is set, but Simple DCA has been removed: nothing schedules, places or tracks Simple DCA orders. Open Simple DCA sells stay on the exchange until you cancel them; converting a fund does not cancel them. Use Convert DCA on each fund listed below. Once every fund is converted, stop the stack, then set global.simpleDcaEnabled to false in data/config.json.';
 /** @typedef {{exchange: string, pair: string}} Fund */
 /** @typedef {{label: string, file?: string}} Source */
 

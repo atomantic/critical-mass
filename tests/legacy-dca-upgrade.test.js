@@ -43,7 +43,7 @@ const GEMINI = { exchange: 'gemini', pair: 'ETHUSD' };
 const CRYPTOCOM = { exchange: 'cryptocom', pair: 'CRO_USD' };
 const COINBASE_COUNTS = { ...COINBASE, orders: 4, sells: 1, pendingBuy: 0, placements: 2 };
 const GEMINI_COUNTS = { ...GEMINI, orders: 0, sells: 1, pendingBuy: 1, placements: 0 };
-const FLAG_WARNING = 'global.simpleDcaEnabled is set, but Simple DCA has been removed: nothing schedules, places or tracks Simple DCA orders. Open Simple DCA sells stay on the exchange until you cancel them or convert the fund. Use Convert DCA on each fund listed below. Once every fund is converted, stop the stack, then set global.simpleDcaEnabled to false in data/config.json.';
+const FLAG_WARNING = 'global.simpleDcaEnabled is set, but Simple DCA has been removed: nothing schedules, places or tracks Simple DCA orders. Open Simple DCA sells stay on the exchange until you cancel them; converting a fund does not cancel them. Use Convert DCA on each fund listed below. Once every fund is converted, stop the stack, then set global.simpleDcaEnabled to false in data/config.json.';
 
 for (const generation of GENERATIONS) {
   describe(`upgrading from ${generation} with unconverted Simple DCA records`, () => {

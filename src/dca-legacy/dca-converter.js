@@ -983,7 +983,7 @@ const stageMerge = (exchange, pair, importId) => {
       skippedExisting++;
       continue;
     }
-    // Sell orders were canceled — regime engine will place new ones on start
+    // Conversion does not cancel old DCA sells; the operator cancels them on the exchange first. Regime engine will place new ones on start
     const body = createPendingOrderBody(fillLedger, order, maxUsdcDeployed);
     if (body) newBodies.push({ order, body });
   }
