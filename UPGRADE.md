@@ -71,6 +71,10 @@ daemon, coordinate other apps' log rotation before removing the global module.
 
 **Docker Compose**
 
+First, open **Backups** in the dashboard, press **Create Backup Now** and note
+the archive's name. The Compose commands do not make a backup, and you need one
+from before the upgrade to [roll back](#roll-back-to-the-previous-release).
+
 Compose builds from the local checkout. Choose the target tag from the
 [published releases](https://github.com/atomantic/critical-mass/releases), then
 replace `vX.Y.Z` with that tag before running:
@@ -93,6 +97,89 @@ the exchange engines. That keeps the engines available for commands the gateway
 already admitted. It starts the engines before the gateway so IPC is available
 when the gateway starts. Check expected fund status on the dashboard after the
 upgrade. See [PM2 architecture](docs/pm2-architecture.md) for shutdown timing.
+
+## Roll back to the previous release
+
+Do not trade with the old release on the upgraded data
+([why](#rollback-over-newer-trading-data-is-not-supported-v2280)). Restore the
+backup from before the upgrade, then change the code. Going back also removes
+these steps from your local copy of this file, so keep them open elsewhere.
+
+1. With the new version still running, open **Backups** and restore the archive
+   made before the upgrade. On a native install, `npm run upgrade` printed its
+   name (`Backed up data to ...`). A successful restore leaves every fund
+   stopped. Do not press **Start** yet. If the new version will not start, see
+   below instead.
+2. Replace `vX.Y.Z` with the release you ran before the upgrade, and run the
+   commands for your install one at a time. Stop if one fails.
+
+   **Native (PM2)**
+
+   ```bash
+   npm run pm2:stop
+   git fetch origin tag vX.Y.Z
+   git switch --detach refs/tags/vX.Y.Z
+   npm run install:all
+   npm run build
+   npm start
+   ```
+
+   **Docker Compose**
+
+   ```bash
+   git fetch origin tag vX.Y.Z
+   git switch --detach refs/tags/vX.Y.Z
+   docker compose up -d --build
+   ```
+
+3. Compare each fund's open orders and recent fills with the exchange. A restore
+   does not undo orders or fills at the exchange, and the restored data does not
+   know about orders placed after the backup was made. Leave a fund stopped until
+   you have resolved every difference, then press **Start** on it. Check the
+   exchange for orders from funds you created after the backup too: the restored
+   dashboard does not show those funds.
+
+**If the new version will not start**, its Backups page cannot be used. A fund
+that was running still has a `regime-engine-running.json` file in its fund
+folder, and the old release would resume it on the newer data as soon as it
+starts. From the repository folder:
+
+1. Stop everything: `npm run pm2:stop` (native) or `docker compose stop`
+   (Docker Compose).
+2. Rename those files. The names show which funds were running. If your data
+   directory is not `data/`, use its path instead, and use `sudo` if the files
+   belong to another user.
+
+   ```bash
+   for flag in data/*/*/regime-engine-running.json; do mv "$flag" "$flag.off"; done
+   ```
+
+3. Run the commands in step 2 above to start the old release.
+   If the old release refuses to start because the UpDown state was "written by a
+   newer build", rename `data/updown-state.json` (the restore brings back the
+   backup's copy) and run `npm start` (native) or `docker compose up -d` again.
+   For any other startup refusal, keep the funds stopped and return to the newer
+   release.
+4. Restore the backup from its **Backups** page, then continue with step 3 above.
+
+**Upgrading again after a rollback.** The checkout is left detached, and
+`npm run upgrade` refuses to run there. On a native install, do not just run
+`git switch main` and then `npm run upgrade`: if `main` has not moved since the
+rolled-back upgrade, the command reports `Already up to date.` and installs,
+builds and backs up nothing. Instead, create a backup on the **Backups** page,
+then run these one at a time (use your own branch name if it is not `main`):
+
+```bash
+npm run pm2:stop
+git switch main
+git pull --ff-only
+npm run install:all
+npm run build
+npm start
+```
+
+Later upgrades can use `npm run upgrade` again. With Docker Compose, follow the
+Compose upgrade steps above (run `git switch main` first if you track `main`).
 
 ## Simple DCA Removed (v3.3.0)
 
@@ -194,9 +281,10 @@ installation.
   `coinbase-keys.json.bak` or `config.json.backup-1`), so check an old archive
   before sharing it, or delete it from the Backups page.
 - **Rollback.** Restore a backup taken before the upgrade rather than starting
-  an older build on the upgraded data. An older build reads the complete file
-  as a partial override, so a fund you deleted that its root `config.json`
-  still defines comes back.
+  an older build on the upgraded data
+  ([steps](#roll-back-to-the-previous-release)). An older build reads the
+  complete file as a partial override, so a fund you deleted that its root
+  `config.json` still defines comes back.
 
 ---
 
@@ -366,6 +454,8 @@ load normally.
 To roll back, restore a backup taken **before** the upgrade rather than pointing the
 older image at the current `data/` directory. Builds older than this change cannot
 check the marker, so the guard only protects rollbacks from this release onward.
+See [Roll back to the previous release](#roll-back-to-the-previous-release) for
+the commands.
 
 ---
 
