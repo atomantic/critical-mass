@@ -33,7 +33,7 @@ const TESTS_DIR = __dirname;
  */
 const REPO_DATA_RES = [
   /__dirname\s*,\s*(?:(['"])\.\.\1\s*,\s*)+(['"])data\2/,
-  /__dirname\s*,\s*(['"])(?:\.\.[\\/])+data\1/,
+  /__dirname\s*,\s*(['"])(?:\.\.[\\/])+data(?:[\\/][^'"]*)?\1/,
 ];
 
 /**
@@ -60,8 +60,9 @@ describe('tests never target the repo data directory', () => {
     const deep = "path.join(__dirname, '..', '..', '..', 'data')";
     assert.equal(touchesRepoData(deep), true);
 
-    // One string holding the segments.
+    // One string holding the segments, with a descendant in the same literal.
     assert.equal(touchesRepoData("path.join(__dirname, '../data')"), true);
+    assert.equal(touchesRepoData("path.join(__dirname, '../data/coinbase/BTC-USDC')"), true);
 
     // A line break between arguments still matches.
     assert.equal(touchesRepoData('path.join(__dirname,\n  "..",\n  "data")'), true);
