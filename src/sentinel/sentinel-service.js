@@ -230,6 +230,13 @@ const createSentinelService = (io, deps) => {
     };
   };
 
+  // The event names stay literal so the notification catalog test can see them.
+  /** @param {'critical'|'warning'} severity @param {string} message */
+  const emitSentinelEvent = (severity, message) => {
+    if (severity === 'critical') tradeEvents.emitTradeEvent('sentinel_critical', 'sentinel', message);
+    else tradeEvents.emitTradeEvent('sentinel_warning', 'sentinel', message);
+  };
+
   /** @param {import('../gateway/poll-monitor').PollContext} context */
   const runPoll = async ({ config, isCurrent, getAlertList, emitAlert, finishPoll }) => {
     const seenCountBefore = seenGuids.size;
@@ -309,7 +316,7 @@ const createSentinelService = (io, deps) => {
     // check above, so stop() can persist safely without recording an item whose
     // alert was never committed.
     const alerts = getAlertList();
-    /** @type {Array<{severity: string, type: string, message: string}>} */
+    /** @type {Array<{severity: 'critical'|'warning', message: string}>} */
     const telegramAlerts = [];
     for (const { item, seenKey, keywordResult, aiResult } of candidates) {
       markSeen(seenKey, item);
@@ -335,10 +342,10 @@ const createSentinelService = (io, deps) => {
       const tgTitle = sanitizeForTelegram(alert.title, 200);
       const tgSummary = sanitizeForTelegram(alert.summary, 300);
       if (alert.severity === 'critical') {
-        telegramAlerts.push({ severity: 'critical', type: 'sentinel_critical',
+        telegramAlerts.push({ severity: 'critical',
           message: `NEWS ALERT\n${tgTitle}\n${tgSummary}\n${alert.suggestedAction ? `Action: ${alert.suggestedAction}` : ''}` });
       } else if (alert.severity === 'warning') {
-        telegramAlerts.push({ severity: 'warning', type: 'sentinel_warning',
+        telegramAlerts.push({ severity: 'warning',
           message: `News Warning\n${tgTitle}\n${tgSummary}` });
       }
     }
@@ -347,8 +354,8 @@ const createSentinelService = (io, deps) => {
     // queue and push held trade alerts out. Critical alerts go first; feed order is
     // kept within each severity (Array.sort is stable).
     telegramAlerts.sort((a, b) => (a.severity === b.severity ? 0 : a.severity === 'critical' ? -1 : 1));
-    for (const { type, message } of telegramAlerts.slice(0, MAX_TELEGRAM_ALERTS_PER_POLL)) {
-      tradeEvents.emitTradeEvent(type, 'sentinel', message);
+    for (const { severity, message } of telegramAlerts.slice(0, MAX_TELEGRAM_ALERTS_PER_POLL)) {
+      emitSentinelEvent(severity, message);
     }
     const leftOut = telegramAlerts.slice(MAX_TELEGRAM_ALERTS_PER_POLL);
     if (leftOut.length > 0) {
@@ -357,7 +364,7 @@ const createSentinelService = (io, deps) => {
       const parts = [];
       if (criticalLeftOut > 0) parts.push(`${criticalLeftOut} critical`);
       if (warningLeftOut > 0) parts.push(`${warningLeftOut} news`);
-      tradeEvents.emitTradeEvent(criticalLeftOut > 0 ? 'sentinel_critical' : 'sentinel_warning', 'sentinel',
+      emitSentinelEvent(criticalLeftOut > 0 ? 'critical' : 'warning',
         `${parts.join(' and ')} alerts from this poll were not sent to Telegram individually. All are recorded in Sentinel.`);
     }
 
