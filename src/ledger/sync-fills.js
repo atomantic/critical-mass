@@ -57,7 +57,7 @@ const getUnaccountedFills = async (exchange, fillLedger, manualTradeStore, optio
   }
 
   const startTimestampMs = new Date(startDate).getTime();
-  if (isNaN(startTimestampMs)) {
+  if (Number.isNaN(startTimestampMs)) {
     return { success: false, error: 'Invalid startDate format' };
   }
 
