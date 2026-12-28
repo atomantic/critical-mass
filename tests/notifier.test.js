@@ -462,15 +462,10 @@ describe('createNotifier() integration (fs-mocked config, stubbed fetch)', () =>
   it('keeps trade messages held in quiet hours through a 300-match Sentinel poll (#3420)', async (t) => {
     // Loaded before the fs mocks below, which would block the module read.
     const { createSentinelService } = require('../src/sentinel/sentinel-service');
-    enableBatchTimers(t); // noon, inside the quiet window below
-    setupFsMocks({ ...RUNNING_CONFIG, quietHours: { enabled: true, start: 11, end: 13 } });
-    stubFetch();
-    notifier = createNotifier();
-    notifier.start();
-    for (let i = 0; i < 20; i++) emit('tp_filled', `take profit ${i}`);
+    /** @type {Array<Object>} */
     const items = Array.from({ length: 300 }, (_, i) => ({
       guid: `bulk-${i}`, title: `Selloff ${i}`, description: '', source: 'test',
-      link: `https://example.com/bulk-${i}`, pubDate: new Date().toISOString(),
+      link: `https://example.com/bulk-${i}`, pubDate: new Date(2024, 0, 1, 12).toISOString(),
     }));
     const sentinel = createSentinelService(
       { to: () => ({ emit: () => {} }) },
@@ -485,6 +480,12 @@ describe('createNotifier() integration (fs-mocked config, stubbed fetch)', () =>
         fetchAllFeeds: async () => items,
       },
     );
+    enableBatchTimers(t); // noon, inside the quiet window below
+    setupFsMocks({ ...RUNNING_CONFIG, quietHours: { enabled: true, start: 11, end: 13 } });
+    stubFetch();
+    notifier = createNotifier();
+    notifier.start();
+    for (let i = 0; i < 20; i++) emit('tp_filled', `take profit ${i}`);
     await sentinel.forcePoll();
     // 20 trade messages + 10 news alerts + 1 summary: far under the 200 cap, so none was dropped.
     assert.equal(notifier.getStats().queueDepth, 31);
