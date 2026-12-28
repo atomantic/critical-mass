@@ -8,7 +8,7 @@ const os = require('os');
 // issue #108 — DCA / regime state hardening (formerly state-tracker):
 //  - unguarded JSON.parse on state files (raw SyntaxError at boot / 500s)
 //  - loadState writing from a read path (races the engine save)
-//  - saveFundRegimeState stamping a lower _saveVersion than disk (version regression)
+//  - saveFundRegimeState overwriting an unreadable file without quarantining it
 
 const dcaStatePath = require.resolve('../src/dca-legacy/dca-legacy-state');
 const regimeStateStorePath = require.resolve('../src/regime/regime-state-store');
@@ -206,7 +206,7 @@ describe('state store hardening (issue #108)', () => {
     assert.equal(typeof st.loadRegimeState, 'function');
   });
 
-  it('saves the fresh position over a higher-versioned file without a prior load', () => {
+  it('saves the fresh position over an older file without a prior load', () => {
     const st = freshModule();
     const file = st.getRegimeStateFile('cb', 'BTC-USD');
     fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -214,7 +214,6 @@ describe('state store hardening (issue #108)', () => {
       celestialBodies: [{ id: 'old' }], celestialState: { bodiesCompleted: 42 },
       realizedPnL: 42, realizedAssetPnL: 0.5,
       appliedBuyCorrections: ['old-buy'], appliedSellCorrections: ['old-sell'],
-      _saveVersion: 99,
     };
     fs.writeFileSync(file, JSON.stringify({ position: old, regime: {} }));
     const position = {
@@ -223,7 +222,7 @@ describe('state store hardening (issue #108)', () => {
       realizedPnL: 11, realizedAssetPnL: 0.1,
       appliedBuyCorrections: ['new-buy'], appliedSellCorrections: ['new-sell'],
     };
-    const expected = { ...structuredClone(position), _saveVersion: 100 };
+    const expected = structuredClone(position);
     st.saveFundRegimeState('cb', 'BTC-USD', { position, regime: st.createInitialRegimeState() });
     assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')).position, expected);
     assert.deepEqual(position, expected);
@@ -246,17 +245,16 @@ describe('state store hardening (issue #108)', () => {
     assert.throws(() => st.saveFundRegimeState('cb', 'BTC-USD', { position, regime }),
       /Cannot save regime state.*quarantine.*Repair.*retry/i);
     assert.equal(fs.readFileSync(file, 'utf8'), original, 'the only recovery copy must survive');
-    assert.equal(position._saveVersion, undefined, 'a failed save must not acknowledge a version');
 
     failure.mock.restore();
     st.saveFundRegimeState('cb', 'BTC-USD', { position, regime });
     const quarantined = fs.readdirSync(path.dirname(file)).filter(name => name.includes('.corrupt-'));
     assert.equal(quarantined.length, 1);
     assert.equal(fs.readFileSync(path.join(path.dirname(file), quarantined[0]), 'utf8'), original);
-    assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).position._saveVersion, 1);
+    assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')).position, position);
   });
 
-  it('saveFundRegimeState retries a failed write with the current position and the next committed version', (t) => {
+  it('saveFundRegimeState retries a failed write with the current position', (t) => {
     const st = freshModule();
     const file = st.getRegimeStateFile('cb', 'BTC-USD');
     const position = { ...st.createInitialRegimePositionState(), realizedPnL: 10 };
@@ -269,17 +267,13 @@ describe('state store hardening (issue #108)', () => {
     });
     assert.throws(() => st.saveFundRegimeState('cb', 'BTC-USD', { position, regime }), /disk write failed/);
     failure.mock.restore();
-    assert.equal(position._saveVersion, 1, 'failed write must leave the acknowledged version unchanged');
 
-    // Another writer commits version 2 while the engine still owns version 1.
+    // Another writer changes the file while the engine still owns its position.
     const disk = JSON.parse(fs.readFileSync(file, 'utf8'));
-    disk.position._saveVersion = 2;
     disk.position.realizedPnL = 42;
     fs.writeFileSync(file, JSON.stringify(disk));
     st.saveFundRegimeState('cb', 'BTC-USD', { position, regime });
     const after = JSON.parse(fs.readFileSync(file, 'utf8'));
     assert.equal(after.position.realizedPnL, 10);
-    assert.equal(after.position._saveVersion, 3);
-    assert.equal(position._saveVersion, 3);
   });
 });

@@ -85,33 +85,16 @@ const saveState = (state, exchange = 'coinbase', pair) => {
 };
 
 /**
- * Last-known `_saveVersion` per resolved `regime-state.json` path, paired with
- * the file's stat signature (mtimeNs + ctimeNs + size + ino). Avoids reading
- * and parsing the entire state file on every save when nothing external
- * modified it, while still re-reading and enforcing monotonic versions if
- * another process or operator wrote to the file.
- * @type {Map<string, {signature: string, version: number}>}
+ * Stat signature at which each `regime-state.json` was last known to be
+ * readable. A save re-reads only a file that changed since, so that a damaged
+ * one is quarantined before being overwritten.
+ * @type {Map<string, string>}
  */
-const knownSaveVersion = new Map();
-const MAX_KNOWN_SAVE_VERSIONS = 256;
+const knownGoodSignature = new Map();
 
-/**
- * Record the known on-disk `_saveVersion` for `file` under `signature`.
- * @param {string} file
- * @param {string|null} signature
- * @param {number} version
- */
-const rememberSaveVersion = (file, signature, version) => {
-  if (signature === null) {
-    knownSaveVersion.delete(file);
-    return;
-  }
-  knownSaveVersion.delete(file);
-  if (knownSaveVersion.size >= MAX_KNOWN_SAVE_VERSIONS) {
-    const oldest = knownSaveVersion.keys().next().value;
-    if (oldest !== undefined) knownSaveVersion.delete(oldest);
-  }
-  knownSaveVersion.set(file, { signature, version });
+/** @param {string} file @param {string|null} signature */
+const rememberGoodSignature = (file, signature) => {
+  if (signature !== null) knownGoodSignature.set(file, signature);
 };
 
 /**
@@ -130,7 +113,6 @@ const loadRegimeState = (exchange, pair, {
   const logger = createContextLogger({ exchange, pair });
 
   if (!(fileExists ?? fs.existsSync(stateFile))) {
-    knownSaveVersion.delete(stateFile);
     return {
       position: createInitialRegimePositionState(),
       regime: createInitialRegimeState(),
@@ -143,7 +125,7 @@ const loadRegimeState = (exchange, pair, {
   // signature older than disk, so the next save re-reads rather than skipping.
   const signature = statSignature(stateFile);
   const data = readStateObject(stateFile, 'regime-state');
-  rememberSaveVersion(stateFile, signature, data.position?._saveVersion || 0);
+  rememberGoodSignature(stateFile, signature);
   const legacyMissingDeposited = data.position?.depositedCapital == null;
   migrateLegacyPositionFields(data);
 
@@ -173,19 +155,12 @@ const saveFundRegimeState = (exchange, pair, { position, regime, tpOptimizer = n
 
   fs.mkdirSync(dir, { recursive: true });
 
-  let diskVersion = 0;
-  if (!fs.existsSync(stateFile)) {
-    knownSaveVersion.delete(stateFile);
-  } else {
+  if (fs.existsSync(stateFile)) {
     const signature = statSignature(stateFile);
-    const cached = knownSaveVersion.get(stateFile);
-    if (signature !== null && cached && cached.signature === signature) {
-      diskVersion = cached.version;
-    } else {
+    if (signature === null || knownGoodSignature.get(stateFile) !== signature) {
       try {
-        diskVersion = readStateObject(stateFile, 'regime-state').position?._saveVersion || 0;
+        readStateObject(stateFile, 'regime-state');
       } catch (err) {
-        knownSaveVersion.delete(stateFile);
         const quarantinePath = quarantineFile(stateFile, logger);
         if (!quarantinePath) {
           throw new Error(`Cannot save regime state: unreadable file at ${stateFile} could not be quarantined. Repair the file or quarantine permissions, then retry.`, { cause: err });
@@ -197,8 +172,7 @@ const saveFundRegimeState = (exchange, pair, { position, regime, tpOptimizer = n
     }
   }
 
-  const nextVersion = Math.max(position._saveVersion || 0, diskVersion) + 1;
-  const stateData = { position: { ...position, _saveVersion: nextVersion }, regime };
+  const stateData = { position, regime };
   if (tpOptimizer) {
     stateData.tpOptimizer = tpOptimizer;
   }
@@ -208,8 +182,7 @@ const saveFundRegimeState = (exchange, pair, { position, regime, tpOptimizer = n
 
   atomicWriteSync(stateFile, JSON.stringify(stateData, null, 2));
   readOnlyRegimeCache.delete(stateFile);
-  position._saveVersion = nextVersion;
-  rememberSaveVersion(stateFile, statSignature(stateFile), nextVersion);
+  rememberGoodSignature(stateFile, statSignature(stateFile));
 };
 
 // ---------------------------------------------------------------------------
