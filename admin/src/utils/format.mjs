@@ -3,7 +3,7 @@
 // for prices, formatAsset for base-asset quantities and the 'localStamp'
 // formatDateTime style for fill and order times.
 
-const pad2 = (n) => String(n).padStart(2, '0')
+export const pad2 = (n) => String(n).padStart(2, '0')
 
 const MAX_CACHED_DECIMALS = 20
 const numberFormatters = new Map()

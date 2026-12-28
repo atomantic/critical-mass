@@ -31,6 +31,7 @@
 const fs = require('fs')
 const path = require('path')
 const { setTimeout: pause } = require('node:timers/promises')
+if (require.main === module) require('../src/runtime-env').loadRuntimeEnv()
 const { APP_SOURCE } = require('../src/updown/app-order-history')
 
 const SOURCES = /** @type {const} */ (['coinbase', 'index', 'btcUsd'])

@@ -12,10 +12,31 @@
   :root {
     color-scheme: dark;
     --alert-banner-height: 0px;
+    --sticky-top-height: 0px;
+    --sticky-bottom-height: 0px;
   }
 
   html {
     scroll-padding-bottom: calc(var(--alert-banner-height) + 1rem);
+  }
+
+  /* The Config toolbar and the settings Save bar are only sticky at this height;
+     below it they scroll with the page and need no reserved space. */
+  @media (min-height: 480px) {
+    html {
+      scroll-padding-top: calc(var(--sticky-top-height) + 0.5rem);
+      scroll-padding-bottom: calc(var(--alert-banner-height) + var(--sticky-bottom-height) + 1rem);
+    }
+
+    /* A control inside a stuck bar is already visible. Without these, focusing
+       it or typing in it scrolls the page to move it out of the padding. */
+    html:has([data-sticky-toolbar]:focus-within) {
+      scroll-padding-top: 0px;
+    }
+
+    html:has([data-settings-save-bar]:focus-within) {
+      scroll-padding-bottom: calc(var(--alert-banner-height) + 1rem);
+    }
   }
 
   :focus-visible {

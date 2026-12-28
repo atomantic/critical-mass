@@ -6,6 +6,7 @@
  */
 
 const { roundUSDC } = require('./volatility-utils');
+const { isFiniteNumber } = require('../value-guards');
 
 /** @typedef {import('./trend-level').Level} Level */
 /** @typedef {import('../types').MacroRegimeMode} MacroRegimeMode */
@@ -13,8 +14,6 @@ const { roundUSDC } = require('./volatility-utils');
 const DAY_MS = 86_400_000;
 const LADDER_SHARE = { conservative: 0.25, moderate: 0.4, aggressive: 1, maximum: 1 };
 
-/** @param {number|null|undefined} n @returns {n is number} */
-const isFiniteNumber = (n) => typeof n === 'number' && Number.isFinite(n);
 /** @param {number} n */
 const clamp01 = (n) => Math.min(1, Math.max(0, n));
 

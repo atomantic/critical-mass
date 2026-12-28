@@ -62,7 +62,8 @@ export default function WorkspaceTabs({
               className={`min-h-11 ${TOUCH_TARGET_RESET} shrink-0 whitespace-nowrap inline-flex items-center gap-2 px-2 sm:px-1 pb-2.5 pt-1 text-xs sm:text-sm font-medium border-b-2 transition-colors cursor-pointer focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-400 rounded-t-sm ${
                 isActive
                   ? 'border-blue-500 text-white'
-                  : 'border-transparent text-gray-400 hover:text-gray-200 hover:border-gray-600'
+                  // Forced colors paint the transparent border as a line, so drop it and keep the box height.
+                  : 'border-transparent text-gray-400 hover:text-gray-200 hover:border-gray-600 forced-colors:border-b-0 forced-colors:pb-[calc(0.625rem+2px)]'
               }`}
             >
               <span>{tab.label}</span>

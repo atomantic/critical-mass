@@ -298,7 +298,7 @@ describe('operator authentication bootstrap', { concurrency: true }, () => {
 
   it('rejects cross-origin bootstrap enrollment without bootstrap secret, even when CORS preflight is allowed', async () => {
     const authFile = tmpAuthFile();
-    const foreignOrigin = 'https://void.gateway.example.ts.net';
+    const foreignOrigin = 'https://gateway.example.ts.net';
     const corsMiddleware = createCorsMiddleware(['http://localhost:5570', 'http://localhost:5571', foreignOrigin]);
 
     await withServer({ authFile, readJSON, writeJSON }, async ({ baseUrl, reached }) => {

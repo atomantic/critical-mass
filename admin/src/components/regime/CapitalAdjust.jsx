@@ -4,7 +4,7 @@ import IconButton from '../ui/IconButton'
 import { TOUCH_TARGET_RESET } from '../ui/touchTarget'
 import { describeConfigSaveError } from '../../utils/configSaveError.mjs'
 import { saveFundConfig } from '../../utils/fundConfigSave.mjs'
-import React, { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { capitalHeadroom, computeCapitalAdjustment, overMaxAmount } from '../../utils/capitalAdjustment.mjs'
 
 /**

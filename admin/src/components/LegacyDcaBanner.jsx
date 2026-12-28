@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react'
+import { useEffect } from 'react'
 import { Link } from '../lib/router'
 import { useOwnedResource } from '../hooks/useOwnedResource'
 import { LEGACY_DCA_CHANGED_EVENT, describeLegacyDcaCounts } from '../utils/legacyDca.mjs'
@@ -51,7 +51,7 @@ export default function LegacyDcaBanner() {
         )}
         {flagSet && (
           <p className="text-gray-400 text-xs mt-1">
-            <code className="text-gray-300">global.simpleDcaEnabled</code> is still set in config.json. It no longer does anything. Set it to false once every fund is converted.
+            <code className="text-gray-300">global.simpleDcaEnabled</code> is still set in data/config.json. It no longer does anything. Once every fund is converted, stop the stack, then set it to false in data/config.json.
           </p>
         )}
       </section>

@@ -101,7 +101,7 @@ export default [
     rules: {
       'react-hooks/rules-of-hooks': 'error',
       'react-hooks/exhaustive-deps': 'warn',
-      'no-unused-vars': ['error', { varsIgnorePattern: '^(_|React$)', args: 'none', ignoreRestSiblings: true, caughtErrorsIgnorePattern: '^_' }],
+      'no-unused-vars': ['error', { varsIgnorePattern: '^_', args: 'none', ignoreRestSiblings: true, caughtErrorsIgnorePattern: '^_' }],
     },
   },
   {
@@ -145,6 +145,9 @@ export default [
   {
     files: ['tests/**/*.{js,jsx,mjs}'],
     languageOptions: { globals: { ...globals.browser, ...globals.node, ...globals.vitest } },
+    rules: {
+      'no-unused-vars': ['error', { varsIgnorePattern: '^(_|React$)', args: 'none', ignoreRestSiblings: true, caughtErrorsIgnorePattern: '^_' }],
+    },
   },
   {
     files: ['*.js'],
