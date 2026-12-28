@@ -90,7 +90,8 @@ export default function FundLifecycleDialogs({
           onClose={cancel}
         >
           <p className="text-gray-400 text-xs mb-4">
-            If you want to add this trading pair again later, contact your administrator to archive its previous history first.
+            To add this pair again later, first move or archive its folder on the gateway machine. The path is relative to the app folder:
+            <code className="block font-mono wrap-anywhere text-gray-300 mt-1">data/{currentExchange}/{currentPair}/</code>
           </p>
         </ConfirmDialog>
       )}

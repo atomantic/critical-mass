@@ -137,7 +137,7 @@ export default function FundSubNav({
                 key={tab.path}
                 to={buildPath(tab.path)}
                 aria-current={isActiveTab(tab.path) ? 'page' : undefined}
-                className={`px-3 sm:px-4 py-2.5 sm:py-3 text-xs sm:text-sm font-medium transition-colors whitespace-nowrap border-b-2 ${
+                className={`min-h-11 inline-flex items-center px-3 sm:px-4 py-2.5 sm:py-3 text-xs sm:text-sm font-medium transition-colors whitespace-nowrap border-b-2 ${
                   isActiveTab(tab.path)
                     ? 'text-white border-blue-500'
                     : 'text-gray-400 hover:text-white border-transparent forced-colors:border-b-0 forced-colors:pb-[calc(0.625rem+2px)] sm:forced-colors:pb-[calc(0.75rem+2px)]'

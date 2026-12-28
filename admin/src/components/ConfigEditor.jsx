@@ -332,7 +332,7 @@ function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = nul
       <SetupReturnBanner returnContext={returnContext} saved={hasSaved} className="mb-4" />
       {configRetry}
       {/* Sticky utility bar: instant Dry Run toggle and cross-tab setting filter */}
-      <div ref={actionBarRef} data-sticky-toolbar="" className="[@media(min-height:480px)]:sticky [@media(min-height:480px)]:top-0 z-10 bg-gray-800 border border-gray-700 rounded-lg px-4 py-3 mb-4">
+      <div ref={actionBarRef} data-sticky-toolbar="" className="sm:[@media(min-height:480px)]:sticky sm:[@media(min-height:480px)]:top-0 z-10 bg-gray-800 border border-gray-700 rounded-lg px-4 py-3 mb-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-3">
             <ToggleSwitch
