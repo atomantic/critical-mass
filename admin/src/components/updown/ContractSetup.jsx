@@ -10,6 +10,7 @@ import { memo, useState, useEffect, useRef, useId } from 'react'
 import { FileText } from '../icons'
 import { apiPut, describeMutationFailure } from '../../utils/apiClient'
 import { parseStrictNumber, validateFields } from '../../utils/formValidation.mjs'
+import { pad2 } from '../../utils/format.mjs'
 
 const CONTRACT_RULES = {
   expiry: { type: 'datetime', required: false },
@@ -17,8 +18,6 @@ const CONTRACT_RULES = {
   stop: { type: 'number', min: 0, exclusiveMin: true, required: false },
   range: { type: 'number', min: 1, integer: true, required: false },
 }
-
-const pad2 = n => String(n).padStart(2, '0')
 
 function toDateTimeLocal(value) {
   if (value == null || value === '') return ''
@@ -84,7 +83,7 @@ function getContractRevision(c) {
     const val = c[prop]
     if (val != null) {
       const num = Number(val)
-      return !isNaN(num) ? num : val
+      return !Number.isNaN(num) ? num : val
     }
   }
   return null

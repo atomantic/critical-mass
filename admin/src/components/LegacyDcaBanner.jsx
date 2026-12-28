@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react'
+import { useEffect } from 'react'
 import { Link } from '../lib/router'
 import { useOwnedResource } from '../hooks/useOwnedResource'
 import { BANNER_PRIORITY } from '../utils/bannerPriority.mjs'

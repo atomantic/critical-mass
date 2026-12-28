@@ -97,11 +97,9 @@ export function useChartDataBuffer(status) {
   const [priceHistory, setPriceHistory] = useState([])
   const [atrHistory, setAtrHistory] = useState([])
   const [regimeHistory, setRegimeHistory] = useState([])
-  const [initialized, setInitialized] = useState(false)
-  // Ref mirror of `initialized` so initializeFromCache can guard against
-  // re-init without taking `initialized` as a dep — otherwise the callback's
-  // identity flips on first run, cascading through fetchCachedChartData → the
-  // load effect, which re-runs all 5 fetches and flashes the loading state
+  // Ref guard so initializeFromCache ignores duplicate cache payloads without
+  // state deps — keeping its callback identity stable so fetchCachedChartData →
+  // the load effect doesn't re-run all 5 fetches and flash the loading state
   // every mount (#111).
   const initializedRef = useRef(false)
 
@@ -212,21 +210,6 @@ export function useChartDataBuffer(status) {
   // Pause the flush timer while the tab is hidden; flush once on return.
   useVisibleInterval(flush, FLUSH_INTERVAL_MS)
 
-  // Clear all data
-  const clearData = useCallback(() => {
-    priceRef.current = []
-    atrRef.current = []
-    regimeRef.current = []
-    priceDirtyRef.current = false
-    atrDirtyRef.current = false
-    regimeDirtyRef.current = false
-    setPriceHistory([])
-    setAtrHistory([])
-    setRegimeHistory([])
-    initializedRef.current = false
-    setInitialized(false)
-  }, [])
-
   // Initialize from cached server data
   const initializeFromCache = useCallback((cachedData) => {
     if (initializedRef.current ||
@@ -251,16 +234,13 @@ export function useChartDataBuffer(status) {
     regimeDirtyRef.current = false
 
     initializedRef.current = true
-    setInitialized(true)
   }, [])
 
   return {
     priceHistory,
     atrHistory,
     regimeHistory,
-    clearData,
     initializeFromCache,
-    initialized,
   }
 }
 

@@ -21,10 +21,10 @@
  * records and this week's app countdown both match.
  */
 
+const { round2 } = require('../value-guards');
+
 const FEE_PER_CONTRACT = 1.99;
 const APP_SOURCE = 'app-order-history';
-
-const round2 = (n) => Math.round(n * 100) / 100;
 
 /** Max payout per contract for a range width. */
 const maxPayoutForRange = (range) => (range <= 500 ? 500 : 1000);

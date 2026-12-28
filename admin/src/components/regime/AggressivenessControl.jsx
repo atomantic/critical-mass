@@ -4,7 +4,7 @@ import LoadingState from '../ui/LoadingState'
 import Button from '../ui/Button'
 import { Check } from '../icons'
 import { CONFIG_FIELD_LABELS } from '../../utils/configSaveError.mjs'
-import React, { useState, useMemo } from 'react'
+import { useState, useMemo } from 'react'
 import { buildAggressivenessLevels, detectAggressivenessLevel, computeAggressivenessParams } from './aggressiveness'
 
 const formatInterval = (value) => formatDuration(value, 'interval')

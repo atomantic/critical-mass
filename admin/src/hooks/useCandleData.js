@@ -212,7 +212,6 @@ export default function useCandleData(exchange, options) {
   const [overlayCloses, setOverlayCloses] = useState(NO_CLOSES)
   const [overlayLoading, setOverlayLoading] = useState(false)
   const [overlayError, setOverlayError] = useState(null)
-  const [historySource, setHistorySource] = useState(null)
   const retry = useCallback(() => setRetryNonce(n => n + 1), [])
 
   const sourceCandlesMapRef = useRef(new Map())
@@ -544,7 +543,6 @@ export default function useCandleData(exchange, options) {
       lastProcessedTickRef.current = { price: null, timestamp: null, seriesKey: null }
       liveObservationsMapRef.current = new Map()
       setOverlayCloses(NO_CLOSES)
-      setHistorySource(null)
     }
 
     setIsLoading(true)
@@ -569,7 +567,6 @@ export default function useCandleData(exchange, options) {
       appliedSeq = result.seq
       const candles = result.data?.candles?.[candleTf]
       setOverlayCloses(result.data?.overlay?.closes?.[candleTf] ?? NO_CLOSES)
-      setHistorySource(result.data?.source ?? null)
       if (candles?.length) {
         mergeHistoricalCandlesRef.current(candles, result.requestTime, result.seq)
         dirtyRef.current = true
@@ -796,7 +793,6 @@ export default function useCandleData(exchange, options) {
   return {
     chartData,
     overlayCloses,
-    historySource,
     isLoading,
     error,
     retry,
