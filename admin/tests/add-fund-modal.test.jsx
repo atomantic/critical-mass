@@ -32,8 +32,19 @@ it.each([
   ['coinbase', ['coinbase', 'gemini', 'cryptocom'], 'BTC-USDC'],
   ['cryptocom', ['cryptocom', 'coinbase', 'gemini'], 'BTC_USD'],
 ])('lists configured %s first and can create a fund on an unconfigured exchange', async (configured, order, defaultPair) => {
-  const fetchMock = vi.fn(async () => Response.json({ success: true }, { status: 201 }))
-  mockApi(['POST /api/coinbase/funds', 'POST /api/cryptocom/funds'], fetchMock)
+  const postMock = vi.fn(async () => Response.json({ success: true }, { status: 201 }))
+  mockApi([
+    'GET /api/coinbase/keys',
+    'GET /api/gemini/keys',
+    'GET /api/cryptocom/keys',
+    'GET /api/presets/aggressiveness',
+    'POST /api/coinbase/funds',
+    'POST /api/cryptocom/funds',
+  ], async (url, options) => {
+    if (options?.method === 'POST') return postMock(url, options)
+    if (url.endsWith('/keys')) return Response.json({ configured: false })
+    return Response.json({ presets: {} })
+  })
   const onCreated = vi.fn()
   render(<AddFundModal open exchanges={[{ name: configured }]} onCreated={onCreated} />)
 
@@ -55,15 +66,23 @@ it.each([
 
   fireEvent.click(screen.getByRole('button', { name: 'Create Fund' }))
   await waitFor(() => expect(onCreated).toHaveBeenCalledWith({ exchange: otherExchange, pair: otherPair }))
-  expect(fetchMock).toHaveBeenCalledExactlyOnceWith(`/api/${otherExchange}/funds`, expect.objectContaining({
+  expect(postMock).toHaveBeenCalledExactlyOnceWith(`/api/${otherExchange}/funds`, expect.objectContaining({
     method: 'POST',
     body: JSON.stringify({ pair: otherPair, productId: otherPair, totalAllocation: 5000, dryRun: true }),
   }))
 })
 
 it('submits once and keeps the form busy until the created-fund refresh finishes', async () => {
-  const fetchMock = vi.fn(async () => Response.json({ success: true }, { status: 201 }))
-  mockApi(['POST /api/coinbase/funds'], fetchMock)
+  const postMock = vi.fn(async () => Response.json({ success: true }, { status: 201 }))
+  mockApi([
+    'GET /api/coinbase/keys',
+    'GET /api/presets/aggressiveness',
+    'POST /api/coinbase/funds',
+  ], async (url, options) => {
+    if (options?.method === 'POST') return postMock(url, options)
+    if (url.endsWith('/keys')) return Response.json({ configured: true })
+    return Response.json({ presets: {} })
+  })
   const refresh = Promise.withResolvers()
   const onCreated = vi.fn(() => refresh.promise)
   function Modal() {
@@ -77,19 +96,27 @@ it('submits once and keeps the form busy until the created-fund refresh finishes
     fireEvent.submit(form)
     fireEvent.submit(form)
   })
-  expect(fetchMock).toHaveBeenCalledExactlyOnceWith('/api/coinbase/funds', expect.objectContaining({ method: 'POST' }))
+  expect(postMock).toHaveBeenCalledExactlyOnceWith('/api/coinbase/funds', expect.objectContaining({ method: 'POST' }))
   await waitFor(() => expect(onCreated).toHaveBeenCalledExactlyOnceWith({ exchange: 'coinbase', pair: 'BTC-USDC' }))
   expect(screen.getByLabelText('Pair').readOnly).toBe(true)
   fireEvent.submit(form)
-  expect(fetchMock).toHaveBeenCalledTimes(1)
+  expect(postMock).toHaveBeenCalledTimes(1)
 
   await act(async () => refresh.resolve())
   expect(screen.queryByRole('dialog')).toBeNull()
 })
 
 it('enforces positive Initial Capital (> 0), accepts small positive values, and renders pair and capital errors inline', async () => {
-  const fetchMock = vi.fn(async () => Response.json({ success: false, error: 'Duplicate fund' }, { status: 409 }))
-  mockApi(['POST /api/coinbase/funds'], fetchMock)
+  const postMock = vi.fn(async () => Response.json({ success: false, error: 'Duplicate fund' }, { status: 409 }))
+  mockApi([
+    'GET /api/coinbase/keys',
+    'GET /api/presets/aggressiveness',
+    'POST /api/coinbase/funds',
+  ], async (url, options) => {
+    if (options?.method === 'POST') return postMock(url, options)
+    if (url.endsWith('/keys')) return Response.json({ configured: true })
+    return Response.json({ presets: {} })
+  })
   render(<AddFundModal open exchanges={[{ name: 'coinbase' }]} />)
 
   const pairInput = screen.getByLabelText('Pair')
@@ -104,7 +131,7 @@ it('enforces positive Initial Capital (> 0), accepts small positive values, and 
   fireEvent.change(capitalInput, { target: { value: '0' } })
   fireEvent.click(submitButton)
 
-  expect(fetchMock).not.toHaveBeenCalled()
+  expect(postMock).not.toHaveBeenCalled()
   expect(pairInput.getAttribute('aria-invalid')).toBe('true')
   expect(capitalInput.getAttribute('aria-invalid')).toBe('true')
   expect(screen.getByText('Pair is required.')).toBeTruthy()
@@ -123,7 +150,7 @@ it('enforces positive Initial Capital (> 0), accepts small positive values, and 
 
   fireEvent.click(submitButton)
   expect((await screen.findByRole('alert')).textContent).toContain('Duplicate fund')
-  expect(fetchMock).toHaveBeenCalledExactlyOnceWith('/api/coinbase/funds', expect.objectContaining({
+  expect(postMock).toHaveBeenCalledExactlyOnceWith('/api/coinbase/funds', expect.objectContaining({
     method: 'POST',
     body: JSON.stringify({ pair: 'ETH-BTC', productId: 'ETH-BTC', totalAllocation: 0.5, dryRun: true }),
   }))
@@ -170,6 +197,8 @@ it('closes immediately on Escape or backdrop click when unmodified, and prompts 
 
 it('restores focus to the active input when a delayed API error clears submitting state', async () => {
   mockApi({
+    'GET /api/coinbase/keys': { configured: true },
+    'GET /api/presets/aggressiveness': { presets: {} },
     'POST /api/coinbase/funds': () => new Promise(resolve => {
       setTimeout(() => resolve(Response.json({ error: 'Fund already exists' }, { status: 409 })), 40)
     }),
@@ -181,4 +210,58 @@ it('restores focus to the active input when a delayed API error clears submittin
   const alert = await screen.findByRole('alert')
   expect(alert.textContent).toContain('Fund already exists')
   await waitFor(() => { expect(document.activeElement).toBe(pairInput) })
+})
+
+it('shows exchange key readiness, warns on live mode without keys, and submits the chosen aggressiveness preset in regime', async () => {
+  const presets = {
+    conservative: { kFactor: 0.8, minIntervalMs: 180000 },
+    moderate: { kFactor: 0.65, minIntervalMs: 120000 },
+    aggressive: { kFactor: 0.5, minIntervalMs: 90000 },
+    maximum: { kFactor: 0.3, minIntervalMs: 60000 },
+  }
+  const postMock = vi.fn(async () => Response.json({ success: true }, { status: 201 }))
+  mockApi([
+    'GET /api/coinbase/keys',
+    'GET /api/gemini/keys',
+    'GET /api/presets/aggressiveness',
+    'POST /api/gemini/funds',
+  ], async (url, options) => {
+    if (options?.method === 'POST') return postMock(url, options)
+    if (url === '/api/coinbase/keys') return Response.json({ configured: false })
+    if (url === '/api/gemini/keys') return Response.json({ configured: true })
+    return Response.json({ presets })
+  })
+  const onCreated = vi.fn()
+  render(<AddFundModal open exchanges={[]} onCreated={onCreated} />)
+
+  // Coinbase starts unconfigured with direct link to /keys/coinbase
+  expect(await screen.findByText('Not configured')).toBeTruthy()
+  expect(screen.getByRole('link', { name: 'Configure keys' }).getAttribute('href')).toBe('/keys/coinbase')
+
+  // Unchecking dry-run shows a live-mode warning when keys are not configured
+  const dryRunCheckbox = screen.getByLabelText(/Start in dry-run mode/)
+  fireEvent.click(dryRunCheckbox)
+  expect((await screen.findByRole('alert')).textContent).toContain('Live mode requires configured Coinbase API keys')
+
+  // Switching to Gemini updates key readiness to Configured and clears the warning
+  fireEvent.change(screen.getByLabelText('Exchange'), { target: { value: 'gemini' } })
+  expect(await screen.findByText('Configured')).toBeTruthy()
+  expect(screen.getByRole('link', { name: 'Manage keys' }).getAttribute('href')).toBe('/keys/gemini')
+  expect(screen.queryByRole('alert')).toBeNull()
+
+  // Selecting Aggressive preset sends its parameters in regime
+  fireEvent.click(screen.getByRole('button', { name: 'Aggressive' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Create Fund' }))
+
+  await waitFor(() => expect(onCreated).toHaveBeenCalledWith({ exchange: 'gemini', pair: 'BTCUSD' }))
+  expect(postMock).toHaveBeenCalledExactlyOnceWith('/api/gemini/funds', expect.objectContaining({
+    method: 'POST',
+    body: JSON.stringify({
+      pair: 'BTCUSD',
+      productId: 'BTCUSD',
+      totalAllocation: 5000,
+      dryRun: false,
+      regime: { aggressiveness: 'aggressive', kFactor: 0.5, minIntervalMs: 90000 },
+    }),
+  }))
 })

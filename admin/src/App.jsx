@@ -16,10 +16,11 @@ import RetryBanner from './components/ui/RetryBanner'
 
 import {
   routePaths, ConfigEditor, TransactionsRegime,
-  Overview, KeysConfig, NotificationsConfig, AggressivenessPresets,
+  Overview, ExchangeKeysPage, NotificationsConfig, AggressivenessPresets,
   BackupRestore, RegimeDashboard, Systems, AIProviders, LogViewer, GatewayAccess, UpDownDashboard,
   ScorecardAnalysis, SentinelDashboard, ArbitrageDashboard,
 } from './routeChunks'
+import { buildExchangeKeysPath } from './utils/setupReturn.mjs'
 import AlertBanner from './components/sentinel/AlertBanner'
 import SentinelProvider from './components/sentinel/SentinelProvider'
 import LegacyDcaBanner from './components/LegacyDcaBanner'
@@ -39,6 +40,8 @@ const fundPageTitles = [
 
 const globalRoutes = [
   { path: routePaths.overview, render: props => <Overview {...props} /> },
+  { path: routePaths.globalKeys, render: props => <ExchangeKeysPage funds={props.funds} onSave={props.refreshFunds} /> },
+  { path: routePaths.globalKeysExchange, render: props => <ExchangeKeysPage funds={props.funds} onSave={props.refreshFunds} /> },
   { path: routePaths.presets, Page: AggressivenessPresets },
   { path: routePaths.notifications, Page: NotificationsConfig },
   { path: routePaths.backups, Page: BackupRestore },
@@ -378,8 +381,8 @@ function AppContent() {
                     <Route path={routePaths.costBasis} element={<Navigate to={buildPath('')} replace />} />
                     <Route path={routePaths.config} element={<ConfigEditor key={`${currentExchange}-${currentPair}`} onSave={fetchExchanges} exchange={currentExchange} pair={currentPair} engineRunning={regimeRunning} />} />
 
-                    {/* API Keys - in sub-nav tabs */}
-                    <Route path={routePaths.keys} element={<KeysConfig key={currentExchange} exchange={currentExchange} funds={exchanges.filter(e => e.name === currentExchange)} onSave={fetchExchanges} />} />
+                    {/* Legacy per-fund API Keys route redirects to global Exchange Keys with return context */}
+                    <Route path={routePaths.keys} element={<Navigate to={buildExchangeKeysPath(currentExchange, { exchange: currentExchange, pair: currentPair })} replace />} />
 
                     {/* PM2 Logs - per exchange engine */}
                     <Route path={routePaths.logs} element={<LogViewer key={currentExchange} processName={`critical-mass-${currentExchange}`} exchange={currentExchange} />} />

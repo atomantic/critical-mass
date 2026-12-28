@@ -377,7 +377,11 @@ describe('ManualTrades visible Start Date label, recovery input error, and Statu
 
 describe('StatusAlert adoption across dynamic feedback banners', () => {
   it('renders AddFundModal error banner with role="alert" without stealing focus', async () => {
-    mockApi({ 'POST /api/coinbase/funds': Response.json({ error: 'Fund already exists' }, { status: 409 }) })
+    mockApi({
+      'GET /api/coinbase/keys': { configured: true },
+      'GET /api/presets/aggressiveness': { presets: {} },
+      'POST /api/coinbase/funds': Response.json({ error: 'Fund already exists' }, { status: 409 }),
+    })
     render(<AddFundModal open exchanges={[{ name: 'coinbase' }]} onClose={vi.fn()} onCreated={vi.fn()} />)
     const pairInput = screen.getByLabelText('Pair')
     pairInput.focus()

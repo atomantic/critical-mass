@@ -18,7 +18,10 @@ import {
 } from '../utils/regimeCardState.mjs'
 import { fieldValue } from '../utils/regimeFieldValue.mjs'
 import { buildSavePayload } from '../utils/configSavePayload.mjs'
-import { useState, useRef, useMemo } from 'react'
+import { useContext, useState, useRef, useMemo } from 'react'
+import { RouterContext } from '../lib/routerContext'
+import { parseSetupReturn } from '../utils/setupReturn.mjs'
+import SetupReturnBanner from './shell/SetupReturnBanner'
 import { equalSettings, useDraftConfig } from '../hooks/useDraftConfig'
 import { useOwnedResource } from '../hooks/useOwnedResource'
 import { useQueryTab } from '../hooks/useQueryTab'
@@ -86,6 +89,9 @@ function searchFieldForDisplay(field) {
 }
 
 function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = null }) {
+  const router = useContext(RouterContext)
+  const returnContext = parseSetupReturn(router?.location?.search)
+  const [hasSaved, setHasSaved] = useState(false)
   const [optimisticDryRun, setOptimisticDryRun] = useState(null)
   const notify = useNotify()
   const [fieldErrors, setFieldErrors] = useState({})
@@ -268,6 +274,7 @@ function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = nul
         notify('info', 'Auto-follow is now off.')
       }
       setSavedConfig(confirmed)
+      setHasSaved(true)
       onSave?.()
       return editableFund(confirmed)
     } finally {
@@ -304,6 +311,7 @@ function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = nul
       const { kind, message, config: saved } = await saveFundConfig(exchange, pairQuery, { dryRun: next })
       if (kind === 'applied' || kind === 'notApplied') {
         setSavedConfig(previous => ({ ...previous, dryRun: saved?.dryRun ?? next }))
+        setHasSaved(true)
         onSave?.()
         if (kind === 'applied') notify('success', 'Dry Run saved')
         else notify('warning', 'Dry Run saved, but the live engine is still using the previous setting. Restart the engine to apply it.')
@@ -318,6 +326,7 @@ function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = nul
 
   return (
     <div>
+      <SetupReturnBanner returnContext={returnContext} saved={hasSaved} className="mb-4" />
       {configRetry}
       {/* Sticky action bar: Save/Discard, instant Dry Run toggle, and cross-tab setting filter */}
       <div className="sticky top-0 z-10 bg-gray-800 border border-gray-700 rounded-lg px-4 py-3 mb-4">

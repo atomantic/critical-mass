@@ -719,6 +719,9 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
           + Add Fund
         </Button>
       } />
+      <Link to="/keys" className="mb-4 mr-4 inline-flex min-h-10 items-center text-sm text-blue-300 hover:underline">
+        Exchange Keys
+      </Link>
       <Link to="/presets" className="mb-4 mr-4 inline-flex min-h-10 items-center text-sm text-blue-300 hover:underline">
         Global Aggressiveness Presets
       </Link>
@@ -1018,10 +1021,16 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
               <div className="text-xs text-gray-300 mt-1">Launch adaptive trading from the fund dashboard.</div>
             </li>
           </ol>
-          <div className="mt-6">
+          <div className="mt-6 flex flex-wrap items-center gap-3">
             <Button variant="primary" size="md" className="font-medium" onClick={onAddFund}>
               Add Fund
             </Button>
+            <Link
+              to="/keys"
+              className={`min-h-11 ${TOUCH_TARGET_RESET} inline-flex items-center justify-center rounded-sm border border-gray-600 hover:border-gray-500 hover:bg-gray-700/60 text-gray-200 text-sm font-medium px-4 py-2 transition-colors`}
+            >
+              Exchange Keys
+            </Link>
           </div>
         </section>
       )}

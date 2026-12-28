@@ -9,6 +9,8 @@ export const routePaths = {
   costBasis: '/:exchange/:pair/cost-basis',
   overview: '/',
   presets: '/presets',
+  globalKeys: '/keys',
+  globalKeysExchange: '/keys/:exchange',
   keys: '/:exchange/:pair/keys',
   notifications: '/notifications',
   backups: '/backups',
@@ -33,6 +35,9 @@ export const ConfigEditor = lazyRoute(routePaths.config, () => import('./compone
 export const TransactionsRegime = lazyRoute(routePaths.transactions, () => import('./components/TransactionsRegime'))
 export const Overview = lazyRoute(routePaths.overview, () => import('./components/Overview'))
 export const AggressivenessPresets = lazyRoute(routePaths.presets, () => import('./components/AggressivenessPresets'))
+const loadExchangeKeys = () => import('./components/ExchangeKeysPage')
+export const ExchangeKeysPage = lazyRoute(routePaths.globalKeys, loadExchangeKeys)
+loadChunks.set(routePaths.globalKeysExchange, loadExchangeKeys)
 export const KeysConfig = lazyRoute(routePaths.keys, () => import('./components/KeysConfig'))
 export const NotificationsConfig = lazyRoute(routePaths.notifications, () => import('./components/NotificationsConfig'))
 export const BackupRestore = lazyRoute(routePaths.backups, () => import('./components/BackupRestore'))

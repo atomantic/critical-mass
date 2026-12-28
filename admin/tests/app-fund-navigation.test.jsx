@@ -116,11 +116,15 @@ it('creates a fund from Overview and waits for the shell list before opening the
   const pending = new Promise(resolve => { release = resolve })
   mockApi([
     'GET /api/exchanges',
+    'GET /api/gemini/keys',
+    'GET /api/presets/aggressiveness',
     'GET /api/gemini/regime/status?pair=BTCUSD',
     'GET /api/gemini/regime/status?pair=ETHUSD',
     'POST /api/gemini/funds',
   ], async (url, options) => {
     if (url === '/api/exchanges') return created ? pending : response({ exchanges: [geminiFund] })
+    if (url === '/api/gemini/keys') return response({ configured: true })
+    if (url === '/api/presets/aggressiveness') return response({ presets: {} })
     if (url === '/api/gemini/funds' && options?.method === 'POST') {
       created = true
       return response({ success: true })

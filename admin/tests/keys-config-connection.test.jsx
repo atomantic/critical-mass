@@ -54,9 +54,9 @@ it('says a key save may have been applied when no reply was read', async () => {
   expect((await screen.findAllByText(/may have reached the server/)).length).toBeGreaterThan(0)
 })
 
-it('App keys the route so a failed load on a new exchange shows no stale configured state', async () => {
-  const { default: appSource } = await import('../src/App.jsx?raw')
-  expect(appSource).toMatch(/<KeysConfig key=\{currentExchange\}/)
+it('ExchangeKeysPage keys KeysConfig by exchange so a failed load on a new exchange shows no stale configured state', async () => {
+  const { default: pageSource } = await import('../src/components/ExchangeKeysPage.jsx?raw')
+  expect(pageSource).toMatch(/<KeysConfig[\s\S]*key=\{selectedExchange\}/)
 
   mockApi(['GET /api/gemini/keys', 'GET /api/kraken/keys'], async url => url.includes('/gemini/')
     ? Response.json({ configured: true, fields: {}, createdAt: '2026-01-01T00:00:00Z' })

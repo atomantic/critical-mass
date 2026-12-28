@@ -21,6 +21,7 @@ beforeEach(() => {
   window.history.replaceState({}, '', '/coinbase/BTC-USDC/config')
   created = false
   mockApi([
+    'GET /api/coinbase/keys',
     'GET /api/coinbase/regime/status?pair=BTC-USDC',
     'GET /api/coinbase/config?pair=BTC-USDC',
     'GET /api/exchanges',

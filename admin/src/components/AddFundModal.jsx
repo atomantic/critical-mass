@@ -1,13 +1,27 @@
 import { FormCheckbox, FormInput, FormSelect } from './ui/FormControls'
 import StatusAlert from './ui/StatusAlert'
+import StatusBadge from './ui/StatusBadge'
 import Button from './ui/Button'
-import { useRef, useState } from 'react'
+import { useContext, useRef, useState } from 'react'
 import ModalDialog from './ui/ModalDialog'
-import { apiPost } from '../utils/apiClient'
+import { RouterContext } from '../lib/routerContext'
+import { useOwnedResource } from '../hooks/useOwnedResource'
+import { apiGet, apiPost } from '../utils/apiClient'
 import { parseStrictNumber, validateFields } from '../utils/formValidation.mjs'
 import { formatExchangeName } from './exchangeStyles'
+import { AGGRESSIVENESS_LEVEL_META, computeAggressivenessParams } from './regime/aggressiveness'
+import { buildExchangeKeysPath } from '../utils/setupReturn.mjs'
 
 const INITIAL_CAPITAL_RULE = { type: 'number', min: 0, exclusiveMin: true }
+const DEFAULT_PRESET = 'moderate'
+const PRESET_ENTRIES = Object.entries(AGGRESSIVENESS_LEVEL_META)
+
+const PRESET_ACTIVE_CLASSES = {
+  green: 'bg-green-800 text-white border-green-400',
+  blue: 'bg-blue-600 text-white border-blue-400',
+  yellow: 'bg-yellow-800 text-white border-yellow-400',
+  red: 'bg-red-700 text-white border-red-400',
+}
 
 /**
  * AddFundModal — create a new (exchange, pair) fund.
@@ -79,27 +93,59 @@ function AddFundDialog({ onClose, onCreated, exchanges = [] }) {
     ...(exchanges || []).map(fund => fund.name),
     ...Object.keys(EXCHANGE_FORMATS),
   ]))
+  const router = useContext(RouterContext)
   const initialExchange = exchangeNames[0]
   const [initialValues] = useState(() => ({
     exchange: initialExchange,
     pair: EXCHANGE_FORMATS[initialExchange]?.defaultPair || '',
     totalAllocation: '5000',
     dryRun: true,
+    preset: DEFAULT_PRESET,
   }))
   const [exchange, setExchange] = useState(initialValues.exchange)
   const [pair, setPair] = useState(initialValues.pair)
   const [totalAllocation, setTotalAllocation] = useState(initialValues.totalAllocation)
   const [dryRun, setDryRun] = useState(initialValues.dryRun)
+  const [preset, setPreset] = useState(initialValues.preset)
   const isDirty = (
     exchange !== initialValues.exchange ||
     pair !== initialValues.pair ||
     totalAllocation !== initialValues.totalAllocation ||
-    dryRun !== initialValues.dryRun
+    dryRun !== initialValues.dryRun ||
+    preset !== initialValues.preset
   )
   const submittingRef = useRef(false)
   const [submitting, setSubmitting] = useState(false)
   const [fieldErrors, setFieldErrors] = useState({})
   const [error, setError] = useState(null)
+
+  const keysUrl = `/api/${exchange}/keys`
+  const { data: storedKeys, loading: keysLoading, error: keysError } = useOwnedResource(async options => {
+    const result = await apiGet(keysUrl, { ...options, allowEmpty: true })
+    if (result.ok || result.status === 404) return { ok: true, data: result.ok ? result.data || {} : {} }
+    return { ok: false, error: result.status === 0 ? result.error : 'Failed to load keys' }
+  }, { key: keysUrl })
+  const { data: presetsResponse, loading: presetsLoading } = useOwnedResource('/api/presets/aggressiveness', {
+    errorMessage: 'Presets unavailable',
+  })
+  const presets = presetsResponse?.presets ?? null
+  const keysConfigured = Boolean(storedKeys?.configured)
+  const keysHref = buildExchangeKeysPath(exchange)
+  const keyBadge = keysLoading
+    ? { label: 'Checking', tone: 'muted' }
+    : keysError
+      ? { label: 'Unavailable', tone: 'warning' }
+      : keysConfigured
+        ? { label: 'Configured', tone: 'running' }
+        : { label: 'Not configured', tone: 'warning' }
+
+  const handleOpenKeys = (event) => {
+    if (!router?.navigate) return
+    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.altKey || event.ctrlKey || event.shiftKey) return
+    event.preventDefault()
+    onClose?.()
+    router.navigate(keysHref)
+  }
 
   const fmt = EXCHANGE_FORMATS[exchange] || fallbackFormat
 
@@ -181,12 +227,15 @@ function AddFundDialog({ onClose, onCreated, exchanges = [] }) {
     submittingRef.current = true
     setSubmitting(true)
     try {
-      const res = await apiPost(`/api/${exchange}/funds`, {
+      const presetParams = presets ? computeAggressivenessParams(preset, presets) : null
+      const payload = {
         pair: trimmedPair,
         productId: trimmedPair,
         totalAllocation: allocation,
         dryRun,
-      })
+        ...(presetParams ? { regime: { aggressiveness: preset, ...presetParams } } : {}),
+      }
+      const res = await apiPost(`/api/${exchange}/funds`, payload)
       if (!res.ok) {
         setError(res.error)
         return
@@ -232,6 +281,22 @@ function AddFundDialog({ onClose, onCreated, exchanges = [] }) {
           onKeyDown={submitting ? event => { if (event.key !== 'Tab') event.preventDefault() } : undefined}
         />
 
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-gray-700 bg-gray-900/50 px-3 py-2 text-xs">
+          <div className="flex items-center gap-2">
+            <span className="text-gray-300">{formatExchangeName(exchange)} API keys</span>
+            <StatusBadge tone={keyBadge.tone} appearance="soft" size="compact" role="status">
+              {keyBadge.label}
+            </StatusBadge>
+          </div>
+          <a
+            href={keysHref}
+            onClick={handleOpenKeys}
+            className="text-blue-400 hover:text-blue-300 underline font-medium"
+          >
+            {keysConfigured ? 'Manage keys' : 'Configure keys'}
+          </a>
+        </div>
+
         <FormInput
           id="add-fund-pair"
           label="Pair"
@@ -265,6 +330,38 @@ function AddFundDialog({ onClose, onCreated, exchanges = [] }) {
           readOnly={submitting}
         />
 
+        <fieldset className="space-y-1.5">
+          <legend className="block text-sm font-medium text-gray-300">Aggressiveness Preset</legend>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+            {PRESET_ENTRIES.map(([id, meta]) => {
+              const isSelected = preset === id
+              return (
+                <Button
+                  key={id}
+                  type="button"
+                  variant="secondary"
+                  size="compact"
+                  aria-pressed={isSelected}
+                  disabled={submitting}
+                  onClick={() => setPreset(id)}
+                  className={`w-full justify-center font-medium border ${
+                    isSelected
+                      ? PRESET_ACTIVE_CLASSES[meta.color]
+                      : 'bg-gray-800 text-gray-300 border-gray-600 hover:text-white'
+                  }`}
+                >
+                  {meta.label}
+                </Button>
+              )
+            })}
+          </div>
+          <p className="text-xs text-gray-400">
+            {presetsLoading && !presets
+              ? 'Loading global preset parameters…'
+              : 'Seeds entry spacing and regime scaling from your global preset. You can customize any parameter later.'}
+          </p>
+        </fieldset>
+
         <FormCheckbox
           id="addFundDryRun"
           label="Start in dry-run mode (recommended)"
@@ -274,6 +371,15 @@ function AddFundDialog({ onClose, onCreated, exchanges = [] }) {
           aria-disabled={submitting || undefined}
           controlClassName="aria-disabled:opacity-50"
         />
+
+        {!dryRun && !keysLoading && !keysConfigured && (
+          <StatusAlert tone="warning" className="text-xs rounded-sm">
+            Live mode requires configured {formatExchangeName(exchange)} API keys before starting.{' '}
+            <a href={keysHref} onClick={handleOpenKeys} className="underline font-medium text-amber-200 hover:text-white">
+              Configure {formatExchangeName(exchange)} keys
+            </a>
+          </StatusAlert>
+        )}
 
         {error && (
           <StatusAlert tone="error" className="text-sm rounded-sm">
