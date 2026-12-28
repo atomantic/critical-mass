@@ -229,6 +229,55 @@ describe('read-only regime-state cache (issue #1976)', () => {
     assert.equal(Object.isFrozen(missing.regime), true);
   });
 
+  it('keeps nested stopped-status fields read-only and isolated from cache corruption', () => {
+    writeState({
+      celestialState: { bodiesCompleted: 3, stateVersion: 1 },
+      pendingEntryOrders: [{ orderId: 'entry-1', price: 98000, assetQty: 0.001, sizeUsdc: 98 }],
+      pendingLadderOrders: [{ orderId: 'ladder-1', price: 95000, assetQty: 0.002, sizeUsdc: 190 }],
+      drawdownGuard: { peakEquity: 10500, pausedUntil: null },
+      macroRegime: { bias: 'neutral', updatedAt: 1000 },
+    }, { mode: 'HARVEST', since: 5, meta: { source: 'persisted' } });
+
+    const first = build();
+    const snapshot = structuredClone(first);
+
+    // Nested fields carried through from the frozen cache stay deeply frozen,
+    // so accidental caller mutation fails fast instead of poisoning the cache.
+    assert.equal(Object.isFrozen(first.position.celestialState), true);
+    assert.equal(Object.isFrozen(first.position.pendingEntryOrders), true);
+    assert.equal(Object.isFrozen(first.position.pendingEntryOrders[0]), true);
+    assert.equal(Object.isFrozen(first.position.pendingLadderOrders), true);
+    assert.equal(Object.isFrozen(first.position.drawdownGuard), true);
+    assert.equal(Object.isFrozen(first.position.macroRegime), true);
+    assert.equal(Object.isFrozen(first.regime.meta), true);
+
+    assert.throws(() => {
+      'use strict';
+      first.position.celestialState.bodiesCompleted = 999;
+    }, TypeError);
+    assert.throws(() => {
+      'use strict';
+      first.position.pendingEntryOrders.push({ orderId: 'evil' });
+    }, TypeError);
+    assert.throws(() => {
+      'use strict';
+      first.position.pendingEntryOrders[0].price = 1;
+    }, TypeError);
+    assert.throws(() => {
+      'use strict';
+      first.position.drawdownGuard.peakEquity = 0;
+    }, TypeError);
+    assert.throws(() => {
+      'use strict';
+      first.regime.meta.source = 'mutated';
+    }, TypeError);
+
+    // Serialization (IPC/HTTP/socket) works cleanly with frozen nested references,
+    // and subsequent builds remain identical to the original snapshot.
+    assert.deepEqual(JSON.parse(JSON.stringify(first)), JSON.parse(JSON.stringify(snapshot)));
+    assert.deepEqual(build(), snapshot);
+  });
+
   it('does not cache a corrupt file and recovers once it is repaired', () => {
     fs.writeFileSync(stateFile, '{ not json');
     assert.throws(() => build(), /corrupted/);

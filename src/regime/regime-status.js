@@ -111,6 +111,15 @@ const buildStoppedDryRunStatus = (exchange, pair, options) => {
  * callers, HTTP routes, the realtime stream, and the dashboard hooks that
  * read all three) never need to branch on running vs. stopped.
  *
+ * Ownership: the returned payload is a read-only view for serialization and
+ * inspection. Top-level `position` and `regime` objects are shallow copies
+ * (and `celestial` / `pendingOrders` are freshly assembled), while nested
+ * objects/arrays carried through from the cached `regime-state.json` (e.g.
+ * `position.celestialState`, `position.pendingEntryOrders`,
+ * `position.pendingLadderOrders`, `position.drawdownGuard`,
+ * `position.macroRegime`, or nested fields on `regime`) may share deeply-frozen
+ * references from `loadFundRegimeStateReadOnly` and MUST NOT be mutated.
+ *
  * @param {string} exchange
  * @param {string} pair
  * @param {Object} [options]
@@ -165,8 +174,10 @@ const buildStoppedRegimeStatus = (exchange, pair, options = {}) => {
     throw err;
   }
 
-  // Derived copy: `savedState` may be a caller-supplied or deeply-frozen cached
-  // object and the payload must never write back into it.
+  // Derived shallow copy: `savedState` may be a caller-supplied or deeply-frozen
+  // cached object and this builder enriches top-level scalars (`realizedPnL`,
+  // `unrealizedPnL`) without writing back into it. Nested objects/arrays remain
+  // shared read-only references from the frozen cache.
   const position = savedState?.position ? { ...savedState.position } : null;
   const config = options.config || getRegimeConfig(exchange, pair);
 

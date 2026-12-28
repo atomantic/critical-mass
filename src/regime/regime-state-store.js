@@ -318,7 +318,8 @@ const loadFundRegimeStateReadOnly = (exchange, pair) => {
  * Non-throwing, cached read-only variant for status listings (GET /api/exchanges).
  * One corrupt or unreadable fund must not fail the whole listing, so the error
  * is returned as an operator-facing message instead of thrown. Healthy funds use
- * the stat-keyed read-only cache. Error results are not cached, so a repaired
+ * the stat-keyed read-only cache and return a deeply frozen shared reference
+ * (callers MUST NOT mutate `state`). Error results are not cached, so a repaired
  * file is picked up on the next call.
  * @param {string} exchange
  * @param {string} pair
