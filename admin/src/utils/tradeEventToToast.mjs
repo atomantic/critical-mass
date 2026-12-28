@@ -1,3 +1,5 @@
+import { formatOperatorErrorText } from './formatOperatorError.mjs'
+
 // Trade event types that raise a toast. Regime entries and take-profit fills
 // carry the P&L the operator watches; fund lifecycle changes are informational.
 export const TOAST_TRADE_EVENT_TYPES = new Set([
@@ -10,8 +12,21 @@ export const TOAST_TRADE_EVENT_TYPES = new Set([
   'error',
 ])
 
+export function isBackgroundSystemError(event) {
+  return event?.type === 'error' && String(event?.exchange || '').trim().toLowerCase() === 'system'
+}
+
 // Map trade event types to toast types
 export function tradeEventToToast(event) {
+  if (isBackgroundSystemError(event)) {
+    return {
+      type: 'warning',
+      title: 'Background snapshot warning',
+      message: formatOperatorErrorText(event.message) || event.message,
+      sticky: false,
+    }
+  }
+
   const typeMap = {
     body_tp_filled: { type: 'success', title: 'Take-Profit Filled' },
     tp_filled: { type: 'success', title: 'Take-Profit Filled' },
@@ -23,8 +38,11 @@ export function tradeEventToToast(event) {
   }
 
   const config = typeMap[event.type] || { type: 'info', title: `[${event.exchange}]` }
+  const message = event.type === 'error'
+    ? (formatOperatorErrorText(event.message, { exchange: event.exchange }) || event.message)
+    : event.message
   return {
     ...config,
-    message: event.message,
+    message,
   }
 }

@@ -1,4 +1,5 @@
 import RetryBanner from '../ui/RetryBanner'
+import StatusAlert from '../ui/StatusAlert'
 import React from 'react'
 import { STATUS_SILENCE_MESSAGE } from '../../hooks/useFundStatus'
 
@@ -36,17 +37,21 @@ function StoppedBanner({
   }
   if (!showStopped || !hasStatus || isRunning || !hasPriceOrPosition) return null
   return (
-    <div className="bg-red-900/30 border border-red-700/50 rounded-lg px-4 py-2 flex items-center gap-3">
+    <StatusAlert
+      tone="error"
+      role="status"
+      className="bg-red-900/30 border-red-700/50 px-4 py-2 flex items-center gap-3"
+    >
       <span className="text-red-400 text-lg" aria-hidden="true">■</span>
       <div>
         <span className="text-red-300 font-medium text-sm">Engine Stopped</span>
-        <span className="text-gray-400 text-xs ml-2">
+        <span className="text-gray-300 text-xs ml-2">
           {marketStale
             ? 'Price from the last fill · no live market data'
             : 'Live market data streaming · no trading'}
         </span>
       </div>
-    </div>
+    </StatusAlert>
   )
 }
 

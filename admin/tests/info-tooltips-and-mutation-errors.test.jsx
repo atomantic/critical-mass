@@ -409,7 +409,7 @@ describe('Unified mutation and stream error formatting', () => {
     )
     fireEvent.click(screen.getByRole('button', { name: /discard/i }))
     const dialog = screen.getByRole('dialog')
-    fireEvent.click(within(dialog).getByRole('button', { name: /discard/i }))
+    fireEvent.click(within(dialog).getByRole('button', { name: /clear unresolved order/i }))
     await vi.waitFor(() => {
       expect(addToastIntent).toHaveBeenCalledWith(expect.objectContaining({
         type: 'error',

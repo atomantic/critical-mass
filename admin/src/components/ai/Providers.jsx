@@ -11,7 +11,8 @@ import { DurationInput, FormCheckbox, FormInput, FormSelect } from '../ui/FormCo
 import { useState, useEffect, useRef, useId } from 'react'
 import ModalDialog from '../ui/ModalDialog'
 import DestructiveConfirmation from '../ui/DestructiveConfirmation'
-import { apiGet, apiPost, apiPut, apiDelete, describeMutationFailure } from '../../utils/apiClient'
+import { apiGet, apiPost, apiPut, apiDelete, formatMutationFailure } from '../../utils/apiClient'
+import { formatOperatorErrorText } from '../../utils/formatOperatorError.mjs'
 import { createRequestOwner } from '../../utils/requestOwner.mjs'
 import { useNotify } from '../useToast'
 
@@ -43,7 +44,10 @@ async function readJson(url, label, signal) {
   if (result.data === null) {
     return { error: result.status < 400 ? `Could not load ${label}: the response was unreadable.` : `Could not load ${label} (HTTP ${result.status}).` }
   }
-  const reason = typeof result.data.error === 'string' && result.data.error.trim() ? `: ${result.data.error}` : ` (HTTP ${result.status}).`
+  const rawReason = typeof result.data.error === 'string' && result.data.error.trim()
+    ? formatOperatorErrorText(result.data.error)
+    : ''
+  const reason = rawReason ? `: ${rawReason}` : ` (HTTP ${result.status}).`
   return { error: `Could not load ${label}${reason}` }
 }
 
@@ -64,7 +68,7 @@ async function readSamples({ signal }) {
 // Throws the operator-facing reason when a provider write was not accepted.
 function requireAccepted(result) {
   if (result.ok) return
-  throw new Error(describeMutationFailure(result))
+  throw new Error(formatMutationFailure(result))
 }
 
 export default function AIProviders() {
@@ -147,7 +151,7 @@ export default function AIProviders() {
         requireAccepted(await request())
         onSuccess?.()
       } catch (error) {
-        notify('error', error.message || 'The change could not be saved. Please try again.')
+        notify('error', formatOperatorErrorText(error?.message || 'The change could not be saved. Please try again.'))
         onFailure?.(error)
       }
     })
@@ -160,7 +164,12 @@ export default function AIProviders() {
     setTestResults(prev => ({ ...prev, [id]: { testing: true } }))
     const result = await apiPost(`/api/providers/${id}/test`, undefined, { signal })
     if (!owner.owns(generation)) return
-    setTestResults(prev => ({ ...prev, [id]: result.data && typeof result.data === 'object' ? result.data : { success: false, error: result.error } }))
+    setTestResults(prev => ({
+      ...prev,
+      [id]: result.data && typeof result.data === 'object'
+        ? { ...result.data, ...(result.data.error ? { error: formatOperatorErrorText(result.data.error) } : {}) }
+        : { success: false, error: formatMutationFailure(result, 'Provider test failed') },
+    }))
   }
 
   const handleDelete = async (provider) => {
@@ -562,7 +571,7 @@ function ProviderForm({ provider, onClose, onBeforeSave, onSave }) {
         : await apiPost('/api/providers', data, { allowEmpty: true }))
       onSave(provider?.id)
     } catch (submitError) {
-      setError(submitError.message || 'The provider could not be saved. Please try again.')
+      setError(formatOperatorErrorText(submitError?.message || 'The provider could not be saved. Please try again.'))
     } finally {
       pendingLock.current = false
       setPending(false)
