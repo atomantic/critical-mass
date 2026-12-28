@@ -146,6 +146,11 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
     return { state: closedState, error: null };
   };
 
+  // A dry-run fund's saved position is the paper one; the live file is never opened for it (#2664).
+  const loadStoppedState = (exchange, pair, dryRun) => (dryRun
+    ? { state: dryRunState.peekState(exchange, pair), error: null }
+    : loadFundRegimeStateReadOnlySafe(exchange, pair));
+
   ipcServer.onRequest(IPC_CHANNELS.REGIME_STATUS, async (payload, exchange, pair) => {
     const resolvedPair = resolvePair(exchange, pair);
     const key = fundKey(exchange, resolvedPair);
@@ -164,10 +169,7 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
         );
         return { success: false, exchange, pair: resolvedPair, running: false, status: null, error, startup };
       };
-      // A dry-run fund's saved position is the paper one; the live file is never opened for it (#2664).
-      const { state: savedState, error: stateError } = dryRun
-        ? { state: dryRunState.peekState(exchange, resolvedPair), error: null }
-        : loadFundRegimeStateReadOnlySafe(exchange, resolvedPair);
+      const { state: savedState, error: stateError } = loadStoppedState(exchange, resolvedPair, dryRun);
       if (stateError) return stateErrorResponse(stateError);
       const marketService = getMarketDataService(exchange, resolvedPair);
       const serviceStatus = marketService ? marketService.getStatus() : null;
@@ -204,9 +206,7 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
     const reply = { success: true, exchange, pair: resolvedPair };
     const engine = regimeEngines.get(fundKey(exchange, resolvedPair));
     if (engine) return { ...reply, bodyBuys: engine.getBodyBuyOrders() };
-    const { state, error } = isDryRunFund(exchange, resolvedPair)
-      ? { state: dryRunState.peekState(exchange, resolvedPair), error: null }
-      : loadFundRegimeStateReadOnlySafe(exchange, resolvedPair);
+    const { state, error } = loadStoppedState(exchange, resolvedPair, isDryRunFund(exchange, resolvedPair));
     if (error) return { success: false, exchange, pair: resolvedPair, error };
     const { buildBodyBuyOrders } = require('../regime/celestial-hierarchy');
     return { ...reply, bodyBuys: buildBodyBuyOrders(state?.position) };

@@ -160,6 +160,13 @@ export function buildOpenOrderRelationIndex({ fills, dryRunFilled, isDryRun = fa
   return { isDryRun: false, buysBySellOrderId, fallbackBuys: unconsumedCoreBuys(ledger) }
 }
 
+// The TP's body when it has buys whose rows have not been read yet, else null.
+function unreadBody(order, bodyLookup, bodyBuys) {
+  if (!isTpOrderType(order.type)) return null
+  const body = bodyLookup?.get(order.orderId)
+  return body?.buyOrderCount > 0 && !bodyBuys?.[body.id] ? body : null
+}
+
 /**
  * The buys an open order is resting against (empty for non-TP orders).
  * @param {object} order - open order row ({ orderId, type, ... })
@@ -176,10 +183,10 @@ export function buildOpenOrderRelationIndex({ fills, dryRunFilled, isDryRun = fa
 export function relatedBuysForOrder(order, { bodyLookup, bodyBuys, index, fills, dryRunFilled, isDryRun } = {}) {
   if (!isTpOrderType(order.type)) return []
 
+  if (unreadBody(order, bodyLookup, bodyBuys)) return []
   const bodyData = bodyLookup?.get(order.orderId)
   if (bodyData?.buyOrderCount > 0) {
-    const rows = bodyBuys?.[bodyData.id]
-    if (!rows) return []
+    const rows = bodyBuys[bodyData.id]
     const ownBuys = rows.filter(bo => bo.assetQty > 0 && bo.orderId && bo.orderId !== 'core-migration')
     if (ownBuys.length > 0) return ownBuys
   }
@@ -211,9 +218,8 @@ export function deriveOpenOrderRows(pendingOrders, { bodyLookup, index, bodies =
     .filter(o => o.status === 'open')
     .map(order => {
       const relatedBuys = relatedBuysForOrder(order, { bodyLookup, bodyBuys, index })
-      const body = isTpOrderType(order.type) ? bodyLookup?.get(order.orderId) : null
-      const buysUnread = body?.buyOrderCount > 0 && !bodyBuys?.[body.id]
-      return { ...order, relatedBuys, buysUnread, buyCount: buysUnread ? body.buyOrderCount : relatedBuys.length }
+      const unread = unreadBody(order, bodyLookup, bodyBuys)
+      return { ...order, relatedBuys, buysUnread: Boolean(unread), buyCount: unread ? unread.buyOrderCount : relatedBuys.length }
     })
     .sort((a, b) => (b.price || 0) - (a.price || 0))
   const uncoveredRows = bodies
