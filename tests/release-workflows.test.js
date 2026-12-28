@@ -95,6 +95,16 @@ test('images publish only for a newly created tag, and recovery cannot move late
   assert.throws(() => lookup(128), { status: 128 });
 });
 
+test('the runtime image is rebuilt without cache under the stage name the Dockerfile declares', () => {
+  const dockerfile = fs.readFileSync(path.join(root, 'Dockerfile'), 'utf8');
+  const lastFrom = dockerfile.lastIndexOf('\nFROM ');
+  const finalStage = dockerfile.slice(lastFrom + 1).split('\n')[0].match(/ AS (\S+)$/)?.[1];
+  assert.equal(finalStage, 'runtime');
+  // The upgrade must sit in the final stage, the one that is published.
+  assert.match(dockerfile.slice(lastFrom), /^RUN apk upgrade --no-cache && apk add --no-cache zip unzip$/m);
+  assert.match(job(docker, 'build'), new RegExp(`^          no-cache-filters: ${finalStage}$`, 'm'));
+});
+
 test('write permissions stay on the publication jobs', () => {
   assert.match(release, /^permissions:\n  contents: read$/m);
   assert.match(docker, /^permissions: \{\}$/m);

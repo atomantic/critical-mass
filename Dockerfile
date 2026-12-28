@@ -14,7 +14,7 @@ COPY shared/ ./shared/
 RUN cd admin && npm run build
 
 # ─── Stage 2: Production runtime ──────────────────────────────
-FROM node:26.15.1-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33
+FROM node:26.15.1-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS runtime
 
 WORKDIR /app
 
@@ -32,10 +32,9 @@ ENV PM2_HOME=/opt/pm2-home
 RUN mkdir -p "$PM2_HOME" && chown 1000:1000 "$PM2_HOME"
 
 # zip/unzip are used by src/backup/backup-service.js for archive create/restore.
-# The BusyBox minimums pull in the fix for CVE-2026-124747 ahead of the base image.
-# Drop them only when the pinned base already ships 1.38.0-r12 or newer.
-RUN apk add --no-cache zip unzip \
-    'busybox>=1.38.0-r12' 'busybox-binsh>=1.38.0-r12' 'ssl_client>=1.38.0-r12'
+# Upgrade the base image's Alpine packages so fixes released after the base image ship too.
+# The release build rebuilds this stage without cache (no-cache-filters in docker-build.yml).
+RUN apk upgrade --no-cache && apk add --no-cache zip unzip
 
 # Prepare writable application storage before adding dependencies or code.
 RUN mkdir -p data logs && chown 1000:1000 /app data logs
