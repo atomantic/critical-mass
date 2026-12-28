@@ -304,7 +304,7 @@ const withPlacementIntentsLockAsync = async (file, fn) => {
 };
 
 /**
- * @param {{exchange?: string, pair?: string, productId?: string, action?: string, side?: string, price?: number, size?: number, sizeUsdc?: number, clientOrderId?: string, bodyId?: string, ladderIndex?: number, dcaSellCoverage?: import('../types').DcaSellCoverage}} descriptor
+ * @param {{exchange?: string, pair?: string, productId?: string, action?: string, side?: string, price?: number, size?: number, sizeUsdc?: number, clientOrderId?: string, bodyId?: string, ladderIndex?: number}} descriptor
  */
 const buildPlacementIntentRecord = (descriptor) => {
   const { exchange = 'coinbase', pair, ...rest } = descriptor ?? {};
@@ -339,7 +339,7 @@ const buildPlacementIntentRecord = (descriptor) => {
  * (crash between dispatch and response) this guards against.
  * `mayPassBlocking` lets a caller proceed past blocking intents it has judged
  * harmless for this placement; it is evaluated against the fresh, locked read.
- * @param {{exchange?: string, pair?: string, productId?: string, action?: string, side?: string, price?: number, size?: number, sizeUsdc?: number, clientOrderId?: string, bodyId?: string, ladderIndex?: number, dcaSellCoverage?: import('../types').DcaSellCoverage}} descriptor
+ * @param {{exchange?: string, pair?: string, productId?: string, action?: string, side?: string, price?: number, size?: number, sizeUsdc?: number, clientOrderId?: string, bodyId?: string, ladderIndex?: number}} descriptor
  * @param {{mayPassBlocking?: ((blocking: Array<Object>) => boolean)|null}} [options]
  * @returns {Promise<{blocked: true, blocking: Array<Object>} | {blocked: false, intent: Object, passed: Array<Object>}>}
  */

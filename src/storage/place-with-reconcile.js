@@ -7,7 +7,6 @@ const { sleep } = require('../shared-utils');
 const {
   getBlockingPlacementIntents,
   recordPlacementIntentIfUnblockedAsync,
-  updatePlacementIntentAsync,
   markPlacementIntentUnresolvedAsync,
   retainPlacementIntentInProcess,
   resolvePlacementIntentAsync,
@@ -354,18 +353,6 @@ const placeWithUnknownReconcile = async (adapter, productId, placeFn, options = 
   const handOffAccepted = async (accepted, context) => {
     const clientOrderId = accepted.clientOrderId || intent?.clientOrderId || null;
     const acceptedBaseSize = Number.isFinite(accepted.baseSize) && accepted.baseSize > 0 ? accepted.baseSize : undefined;
-    if (intent?.dcaSellCoverage) {
-      try {
-        await updatePlacementIntentAsync(exchange, pair, intent.id, { orderId: accepted.orderId, clientOrderId });
-      } catch (err) {
-        // The pre-dispatch client id still survives. Let a successful owner
-        // save take over even if writing the accepted id failed.
-        logger.warn(`⚠️ Could not record accepted order ${accepted.orderId} on intent ${intent.id}: ${err.message}`, {
-          intentId: intent.id,
-          orderId: accepted.orderId,
-        });
-      }
-    }
     if (typeof onAccepted === 'function') {
       try {
         await onAccepted(accepted);

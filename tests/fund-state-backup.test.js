@@ -95,6 +95,26 @@ describe('hourly fund-state snapshots', () => {
     assert.equal(fs.existsSync(path.join(fundDir, 'chart-data-buffer.json')), false);
   });
 
+  it('does not let a malformed pending-corrective-buys.json block a backup (#3445)', async (t) => {
+    const fixture = await makeRecoveryFixture(t);
+    writeJson(path.join(fixture.liveDir, 'pending-corrective-buys.json'), { not: 'an array' });
+    const created = await createFundStateBackupAsync({ paths: fixture.paths, now: new Date('2026-10-03'), maxBackups: 10 });
+    assert.equal(created.success, true, created.error);
+    assert.equal(created.funds[0].files.includes('pending-corrective-buys.json'), false);
+  });
+
+  it('restores a snapshot taken before pending-corrective-buys.json was retired (#3445)', async (t) => {
+    const fixture = await makeRecoveryFixture(t);
+    writeJson(path.join(fixture.snapshotDir, 'coinbase', 'BTC-USDC', 'pending-corrective-buys.json'), [{ buyOrderId: 'old-corrective' }]);
+    fixture.manifest.funds[0].files.push('pending-corrective-buys.json');
+    writeJson(fixture.manifestFile, fixture.manifest);
+    writeJson(path.join(fixture.liveDir, 'pending-corrective-buys.json'), [{ buyOrderId: 'live-corrective' }]);
+    const restored = await restoreFundStateBackupAsync(fixture.newer.snapshotId, 'coinbase', 'BTC-USDC', { paths: fixture.paths });
+    assert.equal(restored.success, true, JSON.stringify(restored));
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(fixture.liveDir, 'pending-corrective-buys.json'), 'utf8')), [{ buyOrderId: 'old-corrective' }],
+      'the old file is restored as-is');
+  });
+
   it('restores a snapshot taken before closed-trades.json was retired (#2777)', async (t) => {
     const fixture = await makeRecoveryFixture(t);
     // A pre-#2777 snapshot captured closed-trades.json and lists it.
@@ -147,23 +167,21 @@ describe('hourly fund-state snapshots', () => {
     assert.deepEqual(restoredDryRunState, dryRunState);
   });
 
-  it('restores the recovery-buy records engine startup uses to spare open buys', async () => {
-    // Without these files, startup classifies a manual or corrective recovery
-    // buy still open on the exchange as an orphan and cancels it.
+  it('restores manual-trades.json and leaves the retired pending-corrective-buys.json out (#3445)', async () => {
     const manualTrades = { trades: [{ id: 'mt-1', buyOrderId: 'buy-manual', status: 'buy_pending' }] };
-    const correctiveBuys = [{ buyOrderId: 'buy-corrective', filled: false, cancelled: false }];
     writeJson(path.join(fundDir, 'manual-trades.json'), manualTrades);
-    writeJson(path.join(fundDir, 'pending-corrective-buys.json'), correctiveBuys);
+    writeJson(path.join(fundDir, 'pending-corrective-buys.json'), { not: 'an array' });
 
     const backup = await createFundStateBackupAsync({ paths, now: new Date('2026-09-20T04:00:00.000Z') });
     assert.equal(backup.success, true, JSON.stringify(backup));
+    assert.equal(backup.funds[0].files.includes('pending-corrective-buys.json'), false);
 
     fs.rmSync(fundDir, { recursive: true, force: true });
     const restored = await restoreFundStateBackupAsync(backup.snapshotId, 'coinbase', 'BTC-USDC', { paths });
 
     assert.equal(restored.success, true, JSON.stringify(restored));
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(fundDir, 'manual-trades.json'), 'utf8')), manualTrades);
-    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(fundDir, 'pending-corrective-buys.json'), 'utf8')), correctiveBuys);
+    assert.equal(fs.existsSync(path.join(fundDir, 'pending-corrective-buys.json')), false);
   });
 
   it('rejects path traversal before touching the data directory', async () => {
@@ -502,8 +520,6 @@ describe('recovery-buy sidecar validation (#1893)', () => {
     'null manual-trades.json': ['manual-trades.json', 'null'],
     'malformed manual-trades.json': ['manual-trades.json', '{not json'],
     'row-shape manual-trades.json': ['manual-trades.json', JSON.stringify({ trades: [null] })],
-    'non-array corrective buys': ['pending-corrective-buys.json', '{}'],
-    'null corrective row': ['pending-corrective-buys.json', '[null]'],
   };
 
   for (const [name, [file, bytes]] of Object.entries(invalidSidecars)) {
@@ -521,7 +537,7 @@ describe('recovery-buy sidecar validation (#1893)', () => {
     it(`refuses restore preflight and apply for ${name}, preserving the destination`, async (t) => {
       const fixture = await makeRecoveryFixture(t);
       const valid = { trades: [{ id: 'mt-1', buyOrderId: 'buy-open', status: 'buy_pending' }] };
-      writeJson(path.join(fixture.liveDir, file), file === 'manual-trades.json' ? valid : []);
+      writeJson(path.join(fixture.liveDir, file), valid);
       const created = await createFundStateBackupAsync({ paths: fixture.paths, now: new Date('2026-10-03'), maxBackups: 10 });
       assert.equal(created.success, true, created.error);
       const snapshotFile = path.join(path.dirname(fixture.snapshotDir), created.snapshotId, 'coinbase', 'BTC-USDC', file);
@@ -541,7 +557,6 @@ describe('recovery-buy sidecar validation (#1893)', () => {
   it('keeps absent-sidecar and legacy-empty restore semantics', async (t) => {
     const fixture = await makeRecoveryFixture(t);
     writeJson(path.join(fixture.liveDir, 'manual-trades.json'), {});
-    writeJson(path.join(fixture.liveDir, 'pending-corrective-buys.json'), []);
     const created = await createFundStateBackupAsync({ paths: fixture.paths, now: new Date('2026-10-03'), maxBackups: 10 });
     assert.equal(created.success, true, created.error);
     assert.equal((await restoreFundStateBackupAsync(created.snapshotId, 'coinbase', 'BTC-USDC', { paths: fixture.paths })).success, true);

@@ -59,7 +59,7 @@ function DcaConvertDialog({ preview, busy, onClose, onConfirm }) {
       <p className="text-gray-400 text-xs mb-4">
         {preview.merge
           ? 'This will create backup files and add celestial bodies to the existing regime position. Before starting the regime engine, cancel any remaining DCA sell orders on the exchange and confirm that they are no longer open.'
-          : 'This will disable the DCA engine, create backup files, and build regime state with celestial bodies for each open position. Before starting the regime engine, cancel any remaining DCA sell orders on the exchange and confirm that they are no longer open.'}
+          : 'This will turn off Simple DCA for this fund, create backup files, and build regime state with celestial bodies for each open position. Before starting the regime engine, cancel any remaining DCA sell orders on the exchange and confirm that they are no longer open.'}
       </p>
     </ConfirmDialog>
   )

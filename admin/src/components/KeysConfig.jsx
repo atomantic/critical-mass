@@ -39,7 +39,7 @@ const EXCHANGE_FIELD_CONFIGS = {
   coinbase: {
     title: 'Coinbase Advanced Trade API',
     description: 'Configure your Coinbase Advanced Trade API credentials. Keys must be generated through the Coinbase Developer Platform (CDP) — regular Coinbase API keys are not supported.',
-    portalUrl: 'https://cloud.coinbase.com/access/api',
+    portalUrl: 'https://portal.cdp.coinbase.com/api-keys/secret',
     portalLabel: 'Coinbase Developer Platform (CDP)',
     notice: 'Critical Mass requires Coinbase Advanced API (CDP) credentials. Do NOT use regular or legacy Coinbase API keys from coinbase.com/settings/api — standard API secrets cannot authenticate and will fail. When you create the key, open Advanced settings and set the signature algorithm to ECDSA. The portal\'s default (Ed25519) will not work.',
     fields: [
@@ -59,9 +59,9 @@ const EXCHANGE_FIELD_CONFIGS = {
   },
   cryptocom: {
     title: 'Crypto.com API',
-    description: 'Configure your Crypto.com Exchange API credentials. You can create API keys at https://exchange.crypto.com/settings/api',
-    portalUrl: 'https://exchange.crypto.com/settings/api',
-    portalLabel: 'Crypto.com Exchange API Settings',
+    description: 'Configure your Crypto.com Exchange API credentials. To create a key, sign in at https://crypto.com/exchange, open Profile, then Manage Account, then API Management.',
+    portalUrl: 'https://crypto.com/exchange',
+    portalLabel: 'Crypto.com Exchange',
     fields: [
       { key: 'apiKey', label: 'API Key', type: 'text', placeholder: 'your-api-key', help: 'Your Crypto.com API key' },
       { key: 'apiSecret', label: 'API Secret', type: 'password', placeholder: '••••••••••••••••', help: 'Your Crypto.com API secret' },

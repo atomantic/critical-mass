@@ -450,7 +450,7 @@ function BackupRestore() {
                 value={config.fundStateIntervalMs}
                 onChange={value => setField('fundStateIntervalMs', parseInt(value))}
                 options={FUND_STATE_INTERVAL_OPTIONS}
-                hint="Small recovery copies for ledger, position, and closed-trade state"
+                hint="Small recovery copies of each fund's fills, position, and manual trades"
               />
               <FormInput
                 id="backup-max-count"

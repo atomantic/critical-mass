@@ -110,7 +110,7 @@ The password is stored as a scrypt hash in `data/operator-auth.json`. After sign
 If you forget the operator password, recover it from the gateway host.
 
 1. Stop the gateway. For Docker, stop the container and use its mounted app data directory for the next step.
-2. Delete `data/operator-auth.json` and remove any leftover `data/operator-bootstrap-secret`. If you set `OPERATOR_BOOTSTRAP_SECRET`, unset it before restarting to enroll from the local browser, or replace it with a newly generated secret for intentional remote enrollment.
+2. Delete `data/operator-auth.json` and remove any leftover `data/operator-bootstrap-secret`. If you set `OPERATOR_BOOTSTRAP_SECRET`, unset it before restarting to enroll from the local browser, or replace it with a newly generated secret for intentional remote enrollment. If `HOST` is set to a network address (for example `0.0.0.0`), also remove it until you have chosen the new password: with no password enrolled and no `OPERATOR_BOOTSTRAP_SECRET` set, the gateway refuses to start on a non-loopback `HOST`.
 3. Start the gateway. On a native install, open the setup screen from the gateway host and choose a password. On Docker, the entrypoint generates a new credential at `data/operator-bootstrap-secret`; enter it in the setup screen.
 
 Failed sign-in attempts share one process-wide limit (5 failures per minute); successful sign-ins do not count.
@@ -126,8 +126,6 @@ start:
 ```bash
 sudo ./scripts/prepare-docker-storage.sh
 docker compose up -d --build
-# With node:26-alpine already cached:
-npm run test:docker-storage
 ```
 
 The application container runs as numeric UID/GID `1000:1000`. The preparation
@@ -151,7 +149,7 @@ Create exchange-specific key files in the `data/` directory:
 
 **Coinbase** (`data/coinbase-keys.json`):
 
-> **Important:** Critical Mass requires **Coinbase Advanced API** credentials via the [Coinbase Developer Platform (CDP)](https://cloud.coinbase.com/access/api), **NOT** the regular/legacy Coinbase API (`coinbase.com/settings/api`). Standard Coinbase API keys are incompatible and will fail to authenticate.
+> **Important:** Critical Mass requires **Coinbase Advanced API** credentials via the [Coinbase Developer Platform (CDP)](https://portal.cdp.coinbase.com/api-keys/secret), **NOT** the regular/legacy Coinbase API (`coinbase.com/settings/api`). Standard Coinbase API keys are incompatible and will fail to authenticate.
 
 ```json
 {
@@ -233,8 +231,9 @@ exchange.
 
 1. Check its open orders on the exchange.
 2. Stop the fund, open its dashboard, and use **Convert DCA**.
-3. After checking the exchange, resolve any leftover Simple DCA placements under **Unresolved Placements**.
-4. Once every fund is converted, stop the stack and set `global.simpleDcaEnabled` to `false` in `data/config.json`.
+3. Before you start the fund, cancel its remaining Simple DCA sell orders on the exchange and confirm they are no longer open. Converting does not cancel them.
+4. After checking the exchange, resolve any leftover Simple DCA placements under **Unresolved Placements**.
+5. Once every fund is converted, stop the stack and set `global.simpleDcaEnabled` to `false` in `data/config.json`.
 
 **A buy awaiting fill recovery.** Convert DCA refuses a fund whose Simple DCA
 buy is still awaiting fill recovery. Resolve it first with **Resume buy
@@ -437,6 +436,7 @@ npm test                   # backend suite (npm test -- tests/<file>.test.js to 
 npm run test:admin         # admin (Vitest) suite
 npm run lint:admin         # ESLint on admin/
 npm run typecheck          # TypeScript check (tsc, must report zero errors)
+npm run test:docker-storage # Docker storage check (needs npm on the host and a cached node:26-alpine image)
 ```
 
 Always run tests through `npm test`, not `node --test` directly. Backend tests
@@ -466,9 +466,9 @@ drawdown, and capital checks still apply to new ladders.
 
 ### Coinbase
 
-> **Important:** You must use the **Coinbase Advanced API** via the [Coinbase Developer Platform (CDP)](https://cloud.coinbase.com/access/api), **NOT** the regular/legacy Coinbase API (`coinbase.com/settings/api`). Standard/legacy Coinbase API keys do not support the required EC private key authentication and will fail.
+> **Important:** You must use the **Coinbase Advanced API** via the [Coinbase Developer Platform (CDP)](https://portal.cdp.coinbase.com/api-keys/secret), **NOT** the regular/legacy Coinbase API (`coinbase.com/settings/api`). Standard/legacy Coinbase API keys do not support the required EC private key authentication and will fail.
 
-1. Go to the [Coinbase Developer Platform (CDP) API Keys](https://cloud.coinbase.com/access/api) portal
+1. Go to the [Coinbase Developer Platform (CDP) API Keys](https://portal.cdp.coinbase.com/api-keys/secret) portal
 2. Create a new API key with **View** and **Trade** permissions under Advanced Trade (leave **Transfer** off). Open **Advanced settings** and set the signature algorithm to **ECDSA**. The portal's default (**Ed25519**) will not work.
 3. Add your server's IP to the IP allowlist (recommended)
 4. Download or copy your API credentials:
@@ -492,7 +492,7 @@ drawdown, and capital checks still apply to new ladders.
 
 ### Crypto.com
 
-1. Go to [Crypto.com Exchange API Settings](https://exchange.crypto.com/settings/api)
+1. Go to [Crypto.com Exchange](https://crypto.com/exchange), then open **Profile**, **Manage Account**, **API Management**
 2. Create new API key with **Trade** permissions (leave withdrawals off)
 3. Save the API key and secret via the admin UI (**API Keys** tab) or copy them to `data/cryptocom-keys.json`
 
