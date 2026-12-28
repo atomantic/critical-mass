@@ -232,6 +232,19 @@ it('legacy archives and responses without a funds array do not render the empty-
   expect(within(dialog).queryByText(/This archive restores/)).toBeNull()
 })
 
+it('a legacy archive that unexpectedly carries a funds array still renders no fund preview', async () => {
+  compatibility = {
+    success: true, compatible: true, legacy: true,
+    funds: [{ exchange: 'coinbase', pair: 'ETH-USDC', productId: 'ETH-USDC', totalAllocation: 100, dryRun: true }],
+  }
+  render(<BackupRestore />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Restore' }))
+  const dialog = await screen.findByRole('dialog')
+  expect(await within(dialog).findByText(/restores data files only/)).toBeTruthy()
+  expect(within(dialog).queryByText(/This archive restores/)).toBeNull()
+  expect(within(dialog).queryByText('coinbase/ETH-USDC · dry-run')).toBeNull()
+})
+
 it('full archive Restore confirmation lives in a dialog, returns focus to Restore, and cannot be dismissed while restoring', async () => {
   let release
   writeResponse = () => new Promise(resolve => { release = () => resolve(json(200, { success: true, message: 'Restored 1 files' })) })
