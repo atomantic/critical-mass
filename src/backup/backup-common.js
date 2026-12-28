@@ -89,8 +89,10 @@ const PLACEMENT_INTENT_CONTENDER_PREFIX = `${PLACEMENT_INTENT_LOCK}.new-`;
 const CONFIG_FILENAME = 'config.json';
 const KEY_FILE_SUFFIX = '-keys.json';
 
+// Any sibling of a key file (`.tmp` writer leftovers, or a hand-made `.bak`,
+// `.old`, `.backup-<ts>` copy) carries the same secrets, so all are excluded.
 const isKeyCredentialArtifact = (name) => name.endsWith(KEY_FILE_SUFFIX)
-  || (name.includes(`${KEY_FILE_SUFFIX}.`) && name.endsWith('.tmp'));
+  || name.includes(`${KEY_FILE_SUFFIX}.`);
 
 const RUNNING_FLAG_FILENAME = 'regime-engine-running.json';
 
@@ -114,10 +116,12 @@ const NON_PORTABLE_ARTIFACTS = [
   ].map((name) => {
     const prefix = `${name}.`;
     return {
-      zip: [name, `${prefix}**.tmp`],
+      // Any `<name>.<suffix>` sibling (writer temp, .bak, .old, .backup-<ts>)
+      // holds the same credential or config as the file it was copied from.
+      zip: [name, `${prefix}**`],
       skip: (segment, isRoot, _rel, { legacy, restoresConfig }) => {
         if (!isRoot) return false;
-        if (segment.startsWith(prefix) && segment.endsWith('.tmp')) return true;
+        if (segment.startsWith(prefix)) return true;
         return segment === name && (name !== CONFIG_FILENAME || (legacy && !restoresConfig));
       },
     };
@@ -128,7 +132,7 @@ const NON_PORTABLE_ARTIFACTS = [
   })),
   {
     zip: [`**${KEY_FILE_SUFFIX}`, `**/**${KEY_FILE_SUFFIX}`,
-      `**${KEY_FILE_SUFFIX}.**.tmp`, `**/**${KEY_FILE_SUFFIX}.**.tmp`],
+      `**${KEY_FILE_SUFFIX}.**`, `**/**${KEY_FILE_SUFFIX}.**`],
     skip: isKeyCredentialArtifact,
   },
   {

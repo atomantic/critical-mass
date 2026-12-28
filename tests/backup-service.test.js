@@ -477,6 +477,60 @@ describe('backup-service — credential exclusion', () => {
     assert.ok(entries.includes(ordinaryEntry), 'ordinary state remains archived');
   });
 
+  it('excludes hand-made copies of key and root credential files, and keeps per-fund backup copies', async (t) => {
+    const nestedDir = path.join(DATA_DIR, 'exchange-fixtures');
+    const copies = [
+      'coinbase-keys.json.bak', 'coinbase-keys.json.old', 'coinbase-keys.json.backup-1',
+      'exchange-fixtures/pair/gemini-keys.json.bak',
+      'operator-auth.json.bak', 'operator-auth.json.backup-1',
+      'providers.json.old', 'ipc-secret.bak', 'operator-bootstrap-secret.backup-1',
+      'config.json.bak', 'config.json.backup-1', 'config.json.old',
+    ];
+    const perFundCopy = 'exchange-fixtures/pair/state.json.backup-1';
+    t.after(() => removeAll([nestedDir, ...copies.map((name) => path.join(DATA_DIR, name))]));
+    for (const name of [...copies, perFundCopy]) {
+      const file = path.join(DATA_DIR, name);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, 'synthetic-copy');
+    }
+
+    const result = await createBackup();
+    assert.equal(result.success, true);
+    createdBackups.push(result.filename);
+    const entries = listZipEntries(path.join(BACKUP_DIR, result.filename));
+    for (const name of copies) {
+      assert.ok(!entries.includes(name), `archive should not contain credential copy ${name}`);
+    }
+    assert.ok(entries.includes(perFundCopy), 'per-fund backup copy remains archived');
+  });
+
+  it('does not restore a credential copy that an archive carries, and leaves an existing copy untouched', async (t) => {
+    const existingCopy = path.join(DATA_DIR, 'coinbase-keys.json.bak');
+    t.after(() => removeAll([existingCopy]));
+    // The describe's beforeEach fixture is an exchange-level file with no fund
+    // configured, which a restore cannot place; drop it so only the copy is tested.
+    removeAll([path.join(DATA_DIR, '__backup_service_test_gemini__')]);
+    const created = await createBackup();
+    assert.equal(created.success, true);
+    createdBackups.push(created.filename);
+
+    // Add a copy to the archive itself, as an older or hand-edited archive could carry.
+    const staging = path.join(DATA_DIR, 'copy-staging');
+    t.after(() => removeAll([staging]));
+    fs.mkdirSync(staging, { recursive: true });
+    fs.writeFileSync(path.join(staging, 'coinbase-keys.json.bak'), 'synthetic-archived-copy');
+    fs.writeFileSync(path.join(staging, 'config.json.backup-1'), 'synthetic-archived-copy');
+    const zipPath = path.join(BACKUP_DIR, created.filename);
+    const added = spawnSync('zip', ['-q', zipPath, 'coinbase-keys.json.bak', 'config.json.backup-1'], { cwd: staging });
+    assert.equal(added.status, 0, added.stderr.toString());
+
+    fs.writeFileSync(existingCopy, 'synthetic-existing-copy');
+    const restored = await restoreBackup(created.filename);
+    assert.equal(restored.success, true, restored.error);
+    assert.equal(fs.readFileSync(existingCopy, 'utf8'), 'synthetic-existing-copy');
+    assert.ok(!fs.existsSync(path.join(DATA_DIR, 'config.json.backup-1')), 'archived config copy is not restored');
+  });
+
   it('excludes interrupted credential writer siblings, including a real provider-store crash window', async () => {
     const { createProviderStore } = require('../src/ai/provider-store');
     const store = createProviderStore({ dataDir: DATA_DIR });
