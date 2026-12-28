@@ -103,8 +103,6 @@
 
 /** @typedef {{intentId: string, clientOrderId: string|null, orderId?: string, placedAt?: number}} UnresolvedDcaSell */
 
-/** @typedef {{buyOrderIds: string[]} | {fibonacciCycle: true}} DcaSellCoverage */
-
 /**
  * @typedef {Object} BotState
  * @property {number} initialAllocation - Initial allocation amount
