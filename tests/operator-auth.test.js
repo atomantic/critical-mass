@@ -1046,8 +1046,10 @@ describe('operator authentication resource bounds', () => {
     seedPassword(authFile);
     await withServer({ authFile, readJSON, writeJSON, now: () => 0 }, async ({ baseUrl }) => {
       for (let i = 0; i < 5; i++) {
+        assert.equal((await send(baseUrl, '/api/auth/session', 'POST', {})).status, 400);
         assert.equal((await send(baseUrl, '/api/auth/session', 'POST', { password: 'wrong-password' })).status, 401);
       }
+      assert.equal((await send(baseUrl, '/api/auth/session', 'POST', {})).status, 400);
       assert.equal((await send(baseUrl, '/api/auth/session', 'POST', { password: 'wrong-password' })).status, 429);
     });
   });
