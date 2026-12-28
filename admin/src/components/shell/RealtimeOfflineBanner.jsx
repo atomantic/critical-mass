@@ -1,8 +1,10 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { getRealtimeClient, reconnectRealtimeClient } from '../../lib/realtime'
 import { BANNER_PRIORITY } from '../../utils/bannerPriority.mjs'
 import { useRegisterBanners } from '../ui/bannerStackStore'
 import RetryBanner from '../ui/RetryBanner'
+
+const EMPTY_BANNERS = []
 
 /**
  * Global WebSocket offline banner rendered whenever realtime updates drop after
@@ -52,7 +54,7 @@ export default function RealtimeOfflineBanner({ wsConnected }) {
 
   const visible = hasSettled && !wsConnected
 
-  const handleReconnect = () => {
+  const handleReconnect = useCallback(() => {
     setReconnecting(true)
     ignoringAbortRef.current = true
     try {
@@ -60,9 +62,9 @@ export default function RealtimeOfflineBanner({ wsConnected }) {
     } finally {
       ignoringAbortRef.current = false
     }
-  }
+  }, [])
 
-  const banner = visible ? (
+  const banner = useMemo(() => (visible ? (
     <RetryBanner
       variant="banner"
       tone="warning"
@@ -79,12 +81,14 @@ export default function RealtimeOfflineBanner({ wsConnected }) {
       retryLabel="Reconnect now"
       retryingLabel="Reconnecting..."
     />
-  ) : null
+  ) : null), [visible, handleReconnect, reconnecting])
 
-  const registered = useRegisterBanners(
-    'realtime-offline',
-    banner ? [{ id: 'realtime-offline', priority: BANNER_PRIORITY.REALTIME_OFFLINE, label: 'Live updates paused', element: banner }] : [],
+  const items = useMemo(
+    () => (banner ? [{ id: 'realtime-offline', priority: BANNER_PRIORITY.REALTIME_OFFLINE, label: 'Live updates paused', element: banner }] : EMPTY_BANNERS),
+    [banner],
   )
+
+  const registered = useRegisterBanners('realtime-offline', items)
 
   if (registered || !banner) return null
 

@@ -120,3 +120,83 @@ test('incomplete array marker preserves identity, enumeration, and serialization
   assert.deepEqual(Object.keys(rows), ['0']);
   assert.equal(JSON.stringify(rows), '[{"orderId":"order-a"}]');
 });
+
+test('paginateCursor supports combined findItem and filterItem with early exit and full-scan fallback', async () => {
+  const baseOptions = {
+    itemsKey: 'accounts',
+    maxPages: 10,
+    onMissingCursor: 'throw',
+    onMissingHasNext: 'throw',
+    onBudget: 'throw',
+  };
+
+  // Early exit: stops on page 1 when findItem matches, while still accumulating filterItem matches.
+  const earlyCalls = [];
+  const earlyResult = await paginateCursor(async (cursor) => {
+    earlyCalls.push(cursor);
+    if (!cursor) {
+      return {
+        accounts: [
+          { currency: 'ETH', default: true },
+          { currency: 'BTC', default: false, id: 'btc-1' },
+          { currency: 'BTC', default: true, id: 'btc-default' },
+        ],
+        has_next: true,
+        cursor: 'page-2',
+      };
+    }
+    throw new Error('should not fetch page 2 after findItem match');
+  }, {
+    ...baseOptions,
+    filterItem: a => a.currency === 'BTC',
+    findItem: a => a.currency === 'BTC' && a.default === true,
+  });
+
+  assert.deepEqual(earlyCalls, ['']);
+  assert.equal(earlyResult.match?.id, 'btc-default');
+  assert.deepEqual(earlyResult.items.map(a => a.id), ['btc-1', 'btc-default']);
+
+  // Fallback: when findItem never matches, accumulates filterItem matches across all pages.
+  const fallbackCalls = [];
+  const fallbackResult = await paginateCursor(async (cursor) => {
+    fallbackCalls.push(cursor);
+    if (!cursor) {
+      return {
+        accounts: [
+          { currency: 'ETH', default: true },
+          { currency: 'BTC', default: false, id: 'btc-1' },
+        ],
+        has_next: true,
+        cursor: 'page-2',
+      };
+    }
+    return {
+      accounts: [
+        { currency: 'BTC', default: false, id: 'btc-2' },
+      ],
+      has_next: false,
+      cursor: '',
+    };
+  }, {
+    ...baseOptions,
+    filterItem: a => a.currency === 'BTC',
+    findItem: a => a.currency === 'BTC' && a.default === true,
+  });
+
+  assert.deepEqual(fallbackCalls, ['', 'page-2']);
+  assert.equal(fallbackResult.match, undefined);
+  assert.deepEqual(fallbackResult.items.map(a => a.id), ['btc-1', 'btc-2']);
+
+  // Existing callers passing findItem without filterItem still keep items empty.
+  const findOnlyResult = await paginateCursor(async () => ({
+    accounts: [{ id: 'a' }, { id: 'b' }],
+    has_next: false,
+    cursor: '',
+  }), {
+    ...baseOptions,
+    findItem: a => a.id === 'b',
+  });
+
+  assert.deepEqual(findOnlyResult.match, { id: 'b' });
+  assert.deepEqual(findOnlyResult.items, []);
+});

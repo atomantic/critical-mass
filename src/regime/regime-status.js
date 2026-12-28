@@ -165,9 +165,8 @@ const buildStoppedRegimeStatus = (exchange, pair, options = {}) => {
     throw err;
   }
 
-  // Derived copy: `savedState` may be a caller-supplied object and the
-  // payload must never write back into it. (The cached loader already hands
-  // back a private clone, but the builder does not rely on that.)
+  // Derived copy: `savedState` may be a caller-supplied or deeply-frozen cached
+  // object and the payload must never write back into it.
   const position = savedState?.position ? { ...savedState.position } : null;
   const config = options.config || getRegimeConfig(exchange, pair);
 
@@ -207,7 +206,7 @@ const buildStoppedRegimeStatus = (exchange, pair, options = {}) => {
     // Publish the price the position and APY were valued at: a live market
     // with no ticker yet falls back to the ledger price, marked stale.
     market: market?.lastPrice ? market : (lastPrice ? { ...(market || {}), lastPrice, stale: true } : market),
-    regime: regime || savedState?.regime || null,
+    regime: regime || (savedState?.regime ? { ...savedState.regime } : null),
     pendingOrders,
     apy,
     lifecycle: {

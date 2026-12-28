@@ -189,6 +189,46 @@ describe('read-only regime-state cache (issue #1976)', () => {
     store.evictFundRegimeStateReadOnly(EX, 'ETH-USD');
   });
 
+  it('returns the same deeply frozen reference on cache hits without cloning', () => {
+    writeState();
+    const cloneSpy = mock.method(globalThis, 'structuredClone');
+    const first = store.loadFundRegimeStateReadOnly(EX, PAIR);
+    const second = store.loadFundRegimeStateReadOnly(EX, PAIR);
+
+    assert.equal(first, second, 'consecutive cache hits must reuse the same frozen reference');
+    assert.equal(cloneSpy.mock.calls.length, 0, 'read-only loader must not call structuredClone');
+    assert.equal(Object.isFrozen(first), true);
+    assert.equal(Object.isFrozen(first.position), true);
+    assert.equal(Object.isFrozen(first.position.celestialBodies), true);
+    assert.equal(Object.isFrozen(first.position.celestialBodies[0]), true);
+    assert.equal(Object.isFrozen(first.regime), true);
+
+    assert.throws(() => {
+      'use strict';
+      first.position.realizedPnL = 999;
+    }, TypeError);
+    assert.throws(() => {
+      'use strict';
+      first.position.celestialBodies[0].costBasis = 999;
+    }, TypeError);
+    assert.throws(() => {
+      'use strict';
+      first.position.celestialBodies.push({ id: 'mutated' });
+    }, TypeError);
+    assert.throws(() => {
+      'use strict';
+      first.regime.mode = 'MUTATED';
+    }, TypeError);
+  });
+
+  it('returns a deeply frozen initial state when no state file exists', () => {
+    const missing = store.loadFundRegimeStateReadOnly(EX, PAIR);
+    assert.equal(Object.isFrozen(missing), true);
+    assert.equal(Object.isFrozen(missing.position), true);
+    assert.equal(Object.isFrozen(missing.position.celestialBodies), true);
+    assert.equal(Object.isFrozen(missing.regime), true);
+  });
+
   it('does not cache a corrupt file and recovers once it is repaired', () => {
     fs.writeFileSync(stateFile, '{ not json');
     assert.throws(() => build(), /corrupted/);

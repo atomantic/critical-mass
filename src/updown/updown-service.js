@@ -65,6 +65,42 @@ const isFreshPrice = (price, lastTickAt, now = Date.now(), maxAgeMs = PRICE_STAL
   lastTickAt > 0 && now - lastTickAt >= 0 && now - lastTickAt <= maxAgeMs;
 
 /**
+ * Project per-timeframe signal data down to the compact subset consumed by the
+ * admin UI (TimeframeGrid, SignalBanner, PriceChart) without mutating the
+ * in-process signal engine result.
+ * @param {Record<string, any> | null | undefined} timeframes
+ * @returns {Record<string, any>}
+ */
+const projectTimeframesForWire = (timeframes) => {
+  if (!timeframes || typeof timeframes !== 'object') return {};
+  /** @type {Record<string, any>} */
+  const projected = {};
+  for (const [tf, entry] of Object.entries(timeframes)) {
+    if (!entry || typeof entry !== 'object') {
+      projected[tf] = entry ?? null;
+      continue;
+    }
+    const ind = entry.indicators;
+    projected[tf] = {
+      score: entry.score,
+      candleCount: entry.candleCount,
+      indicators: {
+        volumeSurge: ind?.volumeSurge != null
+          ? { surgeRatio: ind.volumeSurge.surgeRatio }
+          : null,
+        divergence: ind?.divergence != null
+          ? { type: ind.divergence.type, strength: ind.divergence.strength }
+          : null,
+        momentum: ind?.momentum != null
+          ? { acceleration: ind.momentum.acceleration, direction: ind.momentum.direction }
+          : null,
+      },
+    };
+  }
+  return projected;
+};
+
+/**
  * Compute tick-level momentum over fixed elapsed time windows (10s short / 30s long),
  * independent of feed tick rate. Returns neutral/0 when the buffer is stale or sparse.
  * @param {Array<{price: number, timestamp: number}>} ticks
@@ -637,9 +673,9 @@ const createUpDownService = (io, deps) => {
       });
     }
 
-    // Emit full indicator data every cycle (with new fields)
+    // Emit projected indicator data every cycle (UI-consumed timeframe fields only)
     io.to('updown').emit('updown:indicators', {
-      timeframes: result.timeframes,
+      timeframes: projectTimeframesForWire(result.timeframes),
       type: result.type,
       score: result.score,
       confidence: result.confidence,
@@ -664,7 +700,7 @@ const createUpDownService = (io, deps) => {
     });
 
     if (shouldPublishSignal) {
-      // Record signal change for scorecard tracking
+      // Record signal change for scorecard tracking with full in-process result
       if (typeChanged) scorecard.recordPrediction(result, 'signal_change');
 
       io.to('updown').emit('updown:signal', {
@@ -675,19 +711,7 @@ const createUpDownService = (io, deps) => {
         confidence: result.confidence,
         noTradeZone: result.noTradeZone,
         warningZone: result.warningZone,
-        timeframes: result.timeframes,
         timestamp: result.timestamp,
-        trendFilter: result.trendFilter,
-        weeklyTrend: result.weeklyTrend,
-        dailySMA: result.dailySMA,
-        adxRegime: result.adxRegime,
-        volatility: result.volatility,
-        pivotPoints: result.pivotPoints,
-        trendGate: result.trendGate,
-        source: result.source ?? 'composite',
-        flushSetup: result.flushSetup ?? null,
-        compositeHold: result.compositeHold ?? null,
-        perp: perpSnap,
       });
     }
   };
@@ -1134,6 +1158,7 @@ module.exports = {
   createUpDownService,
   isFreshPrice,
   computeTickMomentum,
+  projectTimeframesForWire,
   PRICE_STALE_MS,
   TICK_SHORT_WINDOW_MS,
   TICK_LONG_WINDOW_MS,

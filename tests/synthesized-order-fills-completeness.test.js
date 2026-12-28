@@ -237,8 +237,9 @@ describe('Crypto.com getOrderFills completeness (issue #679)', () => {
       };
       if (method === 'private/get-trades') {
         requestTimes.push(Date.now());
-        // Two fills on separate pages: the walk only ends once both are found.
-        const data = [4, 6].includes(requestTimes.length) ? [{
+        // Attempt 0 walks all 3 daily buckets and finds the first fill on page 3;
+        // retry 1 re-polls only the newest 24h bucket (page 4) and finds the second fill.
+        const data = [3, 4].includes(requestTimes.length) ? [{
           trade_id: `paced-${requestTimes.length}`, order_id: ORDER_ID, traded_quantity: '1',
           traded_price: '10', create_time: Date.now(),
         }] : [];
@@ -249,7 +250,7 @@ describe('Crypto.com getOrderFills completeness (issue #679)', () => {
     const timing = { queuedMs: 0 };
     const fills = await restQueueTiming.run(timing, () => createCryptocomAdapter(writeKeys('cryptocom')).getOrderFills(ORDER_ID));
     assert.equal(fills.length, 2);
-    assert.equal(requestTimes.length, 6);
+    assert.equal(requestTimes.length, 4);
     for (let i = 1; i < requestTimes.length; i++) {
       assert.ok(requestTimes[i] - requestTimes[i - 1] >= 175, 'trade pages must be paced');
     }
@@ -262,6 +263,374 @@ describe('Crypto.com getOrderFills completeness (issue #679)', () => {
     requestTimes.length = 0; // the fixture serves its fills by request count
     await wrapped.getOrderFills(ORDER_ID);
     assert.ok(monitor.getState().healthChecks.avgLatencyMs < 250);
+  });
+
+  it('persists historical buckets across retries and re-polls only the newest 24h bucket on multi-day orders', async () => {
+    const DAY_MS = 24 * 60 * 60 * 1000;
+    const orderNow = Date.now();
+    const created = orderNow - 32 * DAY_MS;
+    const earlyPartialTime = orderNow - 31 * DAY_MS - 60 * 60 * 1000;
+    const newestPartialTime = orderNow - 5_000;
+    const existingRecentTime = orderNow - 2 * 60 * 60 * 1000;
+
+    const earlyFill = {
+      trade_id: 'cdc-early-partial', order_id: ORDER_ID, side: 'SELL', traded_price: '2',
+      traded_quantity: '400', fees: '-0.2', fee_instrument_name: 'USDT',
+      create_time: earlyPartialTime, taker_side: 'MAKER',
+    };
+    const existingRecentFill = {
+      trade_id: 'cdc-recent-existing', order_id: ORDER_ID, side: 'SELL', traded_price: '2',
+      traded_quantity: '100', fees: '-0.05', fee_instrument_name: 'USDT',
+      create_time: existingRecentTime, taker_side: 'MAKER',
+    };
+    const laggingFill = {
+      trade_id: 'cdc-newest-lagging', order_id: ORDER_ID, side: 'SELL', traded_price: '2',
+      traded_quantity: '500', fees: '-0.25', fee_instrument_name: 'USDT',
+      create_time: newestPartialTime, taker_side: 'TAKER',
+    };
+
+    /** @type {Array<{startNs: bigint, endNs: bigint}>} */
+    const windows = [];
+    let newestBucketPolls = 0;
+
+    global.fetch = fetchFixture(async (_url, options) => {
+      const body = parseFixtureJson(options.body);
+      if (body.method === 'private/get-order-detail') {
+        return {
+          ok: true,
+          text: async () => JSON.stringify({
+            code: 0,
+            result: {
+              order_info: {
+                order_id: ORDER_ID,
+                instrument_name: 'BTC_USDT',
+                create_time: created,
+                update_time: orderNow,
+                cumulative_quantity: '1000',
+                status: 'FILLED',
+              },
+            },
+          }),
+        };
+      }
+      if (body.method === 'private/get-trades') {
+        const startNs = BigInt(body.params.start_time);
+        const endNs = BigInt(body.params.end_time);
+        windows.push({ startNs, endNs });
+        const newestTs = BigInt(newestPartialTime) * NS_PER_MS;
+        if (newestTs > startNs && newestTs <= endNs) {
+          newestBucketPolls++;
+        }
+        const pool = newestBucketPolls >= 3
+          ? [earlyFill, existingRecentFill, laggingFill]
+          : [earlyFill, existingRecentFill];
+        const data = pool.filter((t) => {
+          const ts = BigInt(t.create_time) * NS_PER_MS;
+          return ts > startNs && ts <= endNs;
+        });
+        return { ok: true, text: async () => JSON.stringify({ code: 0, result: { data } }) };
+      }
+      throw new Error(`unexpected method ${body.method}`);
+    });
+
+    const adapter = createCryptocomAdapter(writeKeys('cryptocom'));
+    const fills = await adapter.getOrderFills(ORDER_ID);
+
+    // 32 days + 2 min pad = 33 buckets on attempt 0, plus 2 single-bucket tail retries = 35 calls.
+    assert.equal(windows.length, 35);
+    assert.equal(newestBucketPolls, 3, 'newest 24h bucket must be polled once on attempt 0 and once per retry');
+    // Historical buckets (index 1..32) must never be re-queried on retries.
+    const tailWindow = windows[0];
+    assert.deepEqual(windows[33], tailWindow, 'retry 1 must re-poll only the newest 24h bucket');
+    assert.deepEqual(windows[34], tailWindow, 'retry 2 must re-poll only the newest 24h bucket');
+
+    // All three fills returned and deduplicated despite existingRecentFill appearing in every tail poll.
+    assert.equal(fills.length, 3);
+    assert.deepEqual(
+      fills.map((f) => f.tradeId).sort(),
+      ['cdc-early-partial', 'cdc-newest-lagging', 'cdc-recent-existing'],
+    );
+    const totalSize = fills.reduce((sum, f) => sum + f.size, 0);
+    assert.ok(Math.abs(totalSize - 1000) < 1e-9);
+  });
+
+  it('halves a saturated newest bucket on retry and stops early once the lagging fill appears', async () => {
+    const DAY_MS = 24 * 60 * 60 * 1000;
+    const orderNow = Date.now();
+    const created = orderNow - 3 * DAY_MS;
+    const earlyFill = {
+      trade_id: 'cdc-sat-early', order_id: ORDER_ID, side: 'SELL', traded_price: '2',
+      traded_quantity: '300', fees: '-0.15', fee_instrument_name: 'USDT',
+      create_time: orderNow - 2 * DAY_MS - 60 * 60 * 1000, taker_side: 'MAKER',
+    };
+    const laggingFill = {
+      trade_id: 'cdc-sat-late', order_id: ORDER_ID, side: 'SELL', traded_price: '2',
+      traded_quantity: '700', fees: '-0.35', fee_instrument_name: 'USDT',
+      create_time: orderNow - 1000, taker_side: 'TAKER',
+    };
+    // 100 unrelated trades spread across the newest 24h bucket so the full 24h
+    // window hits the 100-row cap while the upper half (12h) stays below 100.
+    const noiseTrades = Array.from({ length: 100 }, (_, i) => ({
+      trade_id: `noise-${i}`, order_id: 'OTHER-ORDER', side: 'BUY', traded_price: '2',
+      traded_quantity: '1', fees: '-0.001', fee_instrument_name: 'USDT',
+      create_time: orderNow - (i + 1) * 14 * 60 * 1000, taker_side: 'MAKER',
+    }));
+
+    let walkedPastNewest = false;
+    let retryStarted = false;
+    /** @type {bigint | null} */
+    let initialEndNs = null;
+    /** @type {bigint[]} */
+    const retrySpans = [];
+
+    global.fetch = fetchFixture(async (_url, options) => {
+      const body = parseFixtureJson(options.body);
+      if (body.method === 'private/get-order-detail') {
+        return {
+          ok: true,
+          text: async () => JSON.stringify({
+            code: 0,
+            result: {
+              order_info: {
+                order_id: ORDER_ID,
+                instrument_name: 'BTC_USDT',
+                create_time: created,
+                update_time: orderNow,
+                cumulative_quantity: '1000',
+                status: 'FILLED',
+              },
+            },
+          }),
+        };
+      }
+      if (body.method === 'private/get-trades') {
+        const startNs = BigInt(body.params.start_time);
+        const endNs = BigInt(body.params.end_time);
+        if (initialEndNs === null) {
+          initialEndNs = endNs;
+        } else if (endNs < initialEndNs) {
+          walkedPastNewest = true;
+        } else if (walkedPastNewest && endNs === initialEndNs) {
+          retryStarted = true;
+        }
+        if (retryStarted) {
+          retrySpans.push(endNs - startNs);
+        }
+        const pool = retryStarted ? [...noiseTrades, earlyFill, laggingFill] : [...noiseTrades, earlyFill];
+        const data = pool.filter((t) => {
+          const ts = BigInt(t.create_time) * NS_PER_MS;
+          return ts > startNs && ts <= endNs;
+        });
+        return { ok: true, text: async () => JSON.stringify({ code: 0, result: { data } }) };
+      }
+      throw new Error(`unexpected method ${body.method}`);
+    });
+
+    const adapter = createCryptocomAdapter(writeKeys('cryptocom'));
+    const fills = await adapter.getOrderFills(ORDER_ID);
+
+    assert.equal(fills.length, 2);
+    assert.deepEqual(fills.map((f) => f.tradeId).sort(), ['cdc-sat-early', 'cdc-sat-late']);
+    // Retry 1 tries full 24h tail (saturated: 101 rows), halves to 12h upper sub-window,
+    // finds laggingFill, and stops early via accountsForOrder without fetching the lower 12h half.
+    assert.equal(retrySpans.length, 2);
+    assert.equal(retrySpans[1], retrySpans[0] / 2n);
+  });
+
+  it('recovers a delayed older-bucket fill via bounded historical fallback without duplicating already-seen fills', async () => {
+    const DAY_MS = 24 * 60 * 60 * 1000;
+    const orderNow = Date.now();
+    const created = orderNow - 3 * DAY_MS;
+    const historicFillTime = orderNow - 2 * DAY_MS - 6 * 60 * 60 * 1000;
+    const newestFillTime = orderNow - 60 * 60 * 1000;
+
+    const historicFill = {
+      trade_id: 'cdc-older-delayed', order_id: ORDER_ID, side: 'SELL', traded_price: '2',
+      traded_quantity: '1', fees: '-0.001', fee_instrument_name: 'USDT',
+      create_time: historicFillTime, taker_side: 'MAKER',
+    };
+    const newestFill = {
+      trade_id: 'cdc-newest-seen', order_id: ORDER_ID, side: 'SELL', traded_price: '2',
+      traded_quantity: '1', fees: '-0.001', fee_instrument_name: 'USDT',
+      create_time: newestFillTime, taker_side: 'TAKER',
+    };
+
+    /** @type {Array<{startNs: bigint, endNs: bigint}>} */
+    const windows = [];
+    let newestBucketPolls = 0;
+
+    global.fetch = fetchFixture(async (_url, options) => {
+      const body = parseFixtureJson(options.body);
+      if (body.method === 'private/get-order-detail') {
+        return {
+          ok: true,
+          text: async () => JSON.stringify({
+            code: 0,
+            result: {
+              order_info: {
+                order_id: ORDER_ID,
+                instrument_name: 'BTC_USDT',
+                create_time: created,
+                update_time: orderNow,
+                cumulative_quantity: '2',
+                status: 'FILLED',
+              },
+            },
+          }),
+        };
+      }
+      if (body.method === 'private/get-trades') {
+        const startNs = BigInt(body.params.start_time);
+        const endNs = BigInt(body.params.end_time);
+        windows.push({ startNs, endNs });
+        const newestTs = BigInt(newestFillTime) * NS_PER_MS;
+        if (newestTs > startNs && newestTs <= endNs) {
+          newestBucketPolls++;
+        }
+        // Historic fill is temporarily not indexed during attempt 0 (poll 1),
+        // then becomes visible on retries (poll >= 2).
+        const pool = newestBucketPolls >= 2 ? [historicFill, newestFill] : [newestFill];
+        const data = pool.filter((t) => {
+          const ts = BigInt(t.create_time) * NS_PER_MS;
+          return ts > startNs && ts <= endNs;
+        });
+        return { ok: true, text: async () => JSON.stringify({ code: 0, result: { data } }) };
+      }
+      throw new Error(`unexpected method ${body.method}`);
+    });
+
+    const adapter = createCryptocomAdapter(writeKeys('cryptocom'));
+    const fills = await adapter.getOrderFills(ORDER_ID);
+
+    // Attempt 0 walks 4 buckets (3d + 2m pad); retry 1 is a 1-bucket fast tail
+    // poll; retry 2 falls back backward across older buckets and stops early
+    // on bucket 3 (the 2.25d-old bucket) once historicFill completes size 2.
+    const tailWindow = windows[0];
+    assert.deepEqual(windows[4], tailWindow, 'retry 1 must remain a fast tail poll of only the newest 24h bucket');
+    assert.deepEqual(windows[5], tailWindow, 'retry 2 starts at the newest 24h bucket before walking historical buckets');
+    assert.equal(windows.length, 8, 'fallback must stop early once the delayed older-bucket fill completes the order');
+    assert.equal(fills.length, 2, 'already-seen newest fill must be deduplicated');
+    assert.deepEqual(fills.map((f) => f.tradeId).sort(), ['cdc-newest-seen', 'cdc-older-delayed']);
+    const totalSize = fills.reduce((sum, f) => sum + f.size, 0);
+    assert.ok(Math.abs(totalSize - 2) < 1e-9);
+  });
+
+  it('recovers a delayed partial fill when terminal cancel update_time is more than 24 hours after the last execution', async () => {
+    const DAY_MS = 24 * 60 * 60 * 1000;
+    const orderNow = Date.now();
+    const created = orderNow - 5 * DAY_MS;
+    const lastPartialTime = orderNow - 2 * DAY_MS - 4 * 60 * 60 * 1000; // >24h before terminal cancel update_time
+
+    const partialFill = {
+      trade_id: 'cdc-canceled-partial', order_id: ORDER_ID, side: 'SELL', traded_price: '2',
+      traded_quantity: '1', fees: '-0.001', fee_instrument_name: 'USDT',
+      create_time: lastPartialTime, taker_side: 'MAKER',
+    };
+
+    /** @type {Array<{startNs: bigint, endNs: bigint}>} */
+    const windows = [];
+    let tailPolls = 0;
+    /** @type {bigint | null} */
+    let initialEndNs = null;
+
+    global.fetch = fetchFixture(async (_url, options) => {
+      const body = parseFixtureJson(options.body);
+      if (body.method === 'private/get-order-detail') {
+        return {
+          ok: true,
+          text: async () => JSON.stringify({
+            code: 0,
+            result: {
+              order_info: {
+                order_id: ORDER_ID,
+                instrument_name: 'BTC_USDT',
+                create_time: created,
+                update_time: orderNow,
+                cumulative_quantity: '1',
+                status: 'CANCELED',
+              },
+            },
+          }),
+        };
+      }
+      if (body.method === 'private/get-trades') {
+        const startNs = BigInt(body.params.start_time);
+        const endNs = BigInt(body.params.end_time);
+        windows.push({ startNs, endNs });
+        if (initialEndNs === null) initialEndNs = endNs;
+        if (endNs === initialEndNs) tailPolls++;
+        // Partial fill was not yet indexed on attempt 0, then appears on retry.
+        const pool = tailPolls >= 2 ? [partialFill] : [];
+        const data = pool.filter((t) => {
+          const ts = BigInt(t.create_time) * NS_PER_MS;
+          return ts > startNs && ts <= endNs;
+        });
+        return { ok: true, text: async () => JSON.stringify({ code: 0, result: { data } }) };
+      }
+      throw new Error(`unexpected method ${body.method}`);
+    });
+
+    const adapter = createCryptocomAdapter(writeKeys('cryptocom'));
+    const fills = await adapter.getOrderFills(ORDER_ID);
+
+    // Attempt 0 walks 6 buckets (5d + 2m pad); retry 1 does 1 fast tail poll;
+    // retry 2 walks newest bucket + 2 older buckets to reach the 2.17d-old partial fill.
+    const tailWindow = windows[0];
+    assert.deepEqual(windows[6], tailWindow, 'retry 1 must perform the fast tail poll');
+    assert.deepEqual(windows[7], tailWindow, 'retry 2 starts at the tail before falling back into older buckets');
+    assert.equal(windows.length, 10, 'historical fallback must stop early once the canceled order partial fill is found');
+    assert.equal(fills.length, 1);
+    assert.equal(fills[0].tradeId, 'cdc-canceled-partial');
+    assert.equal(fills[0].size, 1);
+  });
+
+  it('fails closed when bounded historical fallback exhausts the shared 64-page budget', async () => {
+    const DAY_MS = 24 * 60 * 60 * 1000;
+    const orderNow = Date.now();
+    const created = orderNow - 40 * DAY_MS;
+    const newestFill = {
+      trade_id: 'cdc-budget-newest', order_id: ORDER_ID, side: 'SELL', traded_price: '2',
+      traded_quantity: '1', fees: '-0.001', fee_instrument_name: 'USDT',
+      create_time: orderNow - 60 * 60 * 1000, taker_side: 'TAKER',
+    };
+    let pages = 0;
+
+    global.fetch = fetchFixture(async (_url, options) => {
+      const body = parseFixtureJson(options.body);
+      if (body.method === 'private/get-order-detail') {
+        return {
+          ok: true,
+          text: async () => JSON.stringify({
+            code: 0,
+            result: {
+              order_info: {
+                order_id: ORDER_ID,
+                instrument_name: 'BTC_USDT',
+                create_time: created,
+                update_time: orderNow,
+                cumulative_quantity: '2',
+                status: 'FILLED',
+              },
+            },
+          }),
+        };
+      }
+      if (body.method === 'private/get-trades') {
+        pages++;
+        const startNs = BigInt(body.params.start_time);
+        const endNs = BigInt(body.params.end_time);
+        const ts = BigInt(newestFill.create_time) * NS_PER_MS;
+        const data = ts > startNs && ts <= endNs ? [newestFill] : [];
+        return { ok: true, text: async () => JSON.stringify({ code: 0, result: { data } }) };
+      }
+      throw new Error(`unexpected method ${body.method}`);
+    });
+
+    await assert.rejects(
+      createCryptocomAdapter(writeKeys('cryptocom')).getOrderFills(ORDER_ID),
+      { incompleteFills: true, message: /exceeded 64 pages/ },
+    );
+    assert.equal(pages, 64, 'historical fallback must share the global 64-page request budget');
   });
 
   it('fails closed when a long trade walk reaches its page budget', async () => {

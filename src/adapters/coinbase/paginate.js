@@ -71,7 +71,8 @@ const paginateCursor = async (fetchPage, {
       lastPage = isLegacyLastPage(hasNext, rawCursor, nextCursor);
     }
 
-    if (!findItem) items.push(...(filterItem ? rows.filter(filterItem) : rows));
+    if (filterItem) items.push(...rows.filter(filterItem));
+    else if (!findItem) items.push(...rows);
     if (!lastPage && seenCursors.has(nextCursor)) {
       return stop(onRepeatedCursor, { reason: 'repeated-cursor', cursor: nextCursor });
     }

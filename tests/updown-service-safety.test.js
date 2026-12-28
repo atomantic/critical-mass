@@ -5,6 +5,7 @@ const {
   createUpDownService,
   isFreshPrice,
   computeTickMomentum,
+  projectTimeframesForWire,
   PRICE_STALE_MS,
   TICK_SHORT_WINDOW_MS,
   TICK_LONG_WINDOW_MS,
@@ -467,18 +468,20 @@ describe('UpDown cycle history and side-effect characterization', () => {
     assert.deepEqual(writes, [state])
     assert.deepEqual(service.getStatus().signalHistory, [row])
     assert.deepEqual(calls.find(c => c.name === 'updown:scorecard').payload, metrics)
-    const common = {
+    const signalPayload = {
       type: 'BUY', action: 'OPEN', score: 30, confidence: 0.5, noTradeZone: false, warningZone: null,
-      timeframes: {}, timestamp: ts, trendFilter: { trendBias: /** @type {const} */ ('neutral') }, weeklyTrend: undefined,
+      timestamp: ts,
+    }
+    assert.deepEqual(calls.find(c => c.name === 'updown:indicators').payload, {
+      ...signalPayload,
+      timeframes: {}, trendFilter: { trendBias: /** @type {const} */ ('neutral') }, weeklyTrend: undefined,
       dailySMA: undefined, adxRegime: undefined, volatility: { ratio: 1 }, pivotPoints: undefined,
       trendGate: { open: true }, perp: book,
       source: 'composite', flushSetup: null, compositeHold: null,
-    }
-    assert.deepEqual(calls.find(c => c.name === 'updown:indicators').payload, {
-      ...common, tickMomentum: { direction: 'neutral', magnitude: 0, velocity: 0 }, confluence: undefined,
+      tickMomentum: { direction: 'neutral', magnitude: 0, velocity: 0 }, confluence: undefined,
       contractExpired: false,
     })
-    assert.deepEqual(calls.find(c => c.name === 'updown:signal').payload, { ...common, filled: true })
+    assert.deepEqual(calls.find(c => c.name === 'updown:signal').payload, { ...signalPayload, filled: true })
     assert.deepEqual(calls.find(c => c.name === 'prediction').payload, {
       result: { ...signalResult('BUY'), timestamp: ts, noTradeZone: false, warningZone: null }, source: 'signal_change',
     })
@@ -806,5 +809,118 @@ describe('UpDown signal change survives a state save failure (issue #1503)', () 
     assert.ok(out.some(c => c.name === 'persist'), 'persist was attempted')
     assert.ok(out.some(c => c.name === 'prediction' && c.payload.source === 'signal_change'))
     assert.ok(out.some(c => c.name === 'updown:signal'))
+  })
+})
+
+describe('UpDown WebSocket payload projection', () => {
+  it('projects updown:indicators timeframes, omits timeframes from updown:signal, and keeps full result for scorecard', async t => {
+    const rawTimeframes = {
+      '1m': {
+        score: 28.5,
+        candleCount: 120,
+        scores: { rsi: 50, macd: 40, stochastic: 20, bollinger: 10 },
+        indicators: {
+          rsi: 34.2,
+          stochastic: { k: 18.4, d: 15.1 },
+          macd: { macd: 12.3, signal: 8.1, histogram: 4.2 },
+          bollingerBands: { upper: 91000, middle: 90000, lower: 89000, percentB: 0.25 },
+          atr: 145.6,
+          vwap: 89950,
+          obv: { value: 12345, slope: 0.4 },
+          adx: { adx: 28.1, plusDI: 24, minusDI: 12 },
+          williamsR: -78.5,
+          cci: -110.2,
+          macdDivergence: { type: 'bullish', strength: 0.4 },
+          volumeSurge: { surgeRatio: 2.1, multiplier: 1.25, currentVolume: 500, avgVolume: 238 },
+          divergence: { type: 'bullish', strength: 0.65, lookback: 14 },
+          momentum: { acceleration: 'accelerating', direction: 'up', magnitude: 0.82 },
+        },
+      },
+      '5m': {
+        score: -12,
+        candleCount: 20,
+        scores: { rsi: -10 },
+        indicators: {
+          rsi: 55,
+          volumeSurge: null,
+          divergence: undefined,
+          momentum: null,
+        },
+      },
+    }
+    const { cycle, results } = await cycleHarness(t)
+    const calls = cycle({
+      type: 'BUY',
+      score: 30,
+      confidence: 0.72,
+      noTradeZone: false,
+      warningZone: null,
+      timeframes: rawTimeframes,
+    })
+
+    const indicatorsPayload = calls.find(c => c.name === 'updown:indicators').payload
+    assert.deepEqual(indicatorsPayload.timeframes, {
+      '1m': {
+        score: 28.5,
+        candleCount: 120,
+        indicators: {
+          volumeSurge: { surgeRatio: 2.1 },
+          divergence: { type: 'bullish', strength: 0.65 },
+          momentum: { acceleration: 'accelerating', direction: 'up' },
+        },
+      },
+      '5m': {
+        score: -12,
+        candleCount: 20,
+        indicators: {
+          volumeSurge: null,
+          divergence: null,
+          momentum: null,
+        },
+      },
+    })
+
+    // Guard against raw indicator fields leaking back onto the wire.
+    const tf1m = indicatorsPayload.timeframes['1m']
+    assert.equal('scores' in tf1m, false)
+    for (const stripped of ['rsi', 'stochastic', 'macd', 'bollingerBands', 'atr', 'vwap', 'obv', 'adx', 'williamsR', 'cci', 'macdDivergence']) {
+      assert.equal(stripped in tf1m.indicators, false, `${stripped} must not be emitted on updown:indicators`)
+    }
+    assert.deepEqual(Object.keys(tf1m.indicators.volumeSurge), ['surgeRatio'])
+    assert.deepEqual(Object.keys(tf1m.indicators.divergence), ['type', 'strength'])
+    assert.deepEqual(Object.keys(tf1m.indicators.momentum), ['acceleration', 'direction'])
+
+    // updown:signal omits timeframes and duplicate indicator-regime fields.
+    const signalPayload = calls.find(c => c.name === 'updown:signal').payload
+    assert.deepEqual(Object.keys(signalPayload).sort(), [
+      'action', 'confidence', 'filled', 'noTradeZone', 'score', 'timestamp', 'type', 'warningZone',
+    ])
+    assert.equal('timeframes' in signalPayload, false)
+
+    // scorecard.recordPrediction still receives the complete unprojected result without mutation.
+    const prediction = calls.find(c => c.name === 'prediction').payload
+    assert.equal(prediction.source, 'signal_change')
+    assert.equal(results[0].timeframes, rawTimeframes)
+    assert.deepEqual(prediction.result.timeframes, rawTimeframes)
+    assert.equal(prediction.result.timeframes['1m'].indicators.rsi, 34.2)
+    assert.deepEqual(prediction.result.timeframes['1m'].scores, { rsi: 50, macd: 40, stochastic: 20, bollinger: 10 })
+    assert.equal(prediction.result.timeframes['1m'].indicators.volumeSurge.multiplier, 1.25)
+  })
+
+  it('projectTimeframesForWire safely handles null or missing sub-objects', () => {
+    assert.deepEqual(projectTimeframesForWire(null), {})
+    assert.deepEqual(projectTimeframesForWire(undefined), {})
+    assert.deepEqual(projectTimeframesForWire({}), {})
+    assert.deepEqual(projectTimeframesForWire({
+      '1m': null,
+      '3m': undefined,
+      '5m': { score: 0, candleCount: 0 },
+      '15m': { score: 10, candleCount: 40, indicators: null },
+    }), {
+      '1m': null,
+      '3m': null,
+      '5m': { score: 0, candleCount: 0, indicators: { volumeSurge: null, divergence: null, momentum: null } },
+      '15m': { score: 10, candleCount: 40, indicators: { volumeSurge: null, divergence: null, momentum: null } },
+    })
   })
 })

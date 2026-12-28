@@ -1,8 +1,10 @@
-import { useId, useState, useSyncExternalStore } from 'react'
+import { useId, useMemo, useState, useSyncExternalStore } from 'react'
 import { partitionBanners } from '../../utils/bannerPriority.mjs'
 import { BannerStackContext, createBannerStackStore, useBannerStackStore } from './bannerStackStore'
 import Button from './Button'
 import { Chevron } from './CollapsibleSection'
+
+const EMPTY_PARTITION = { visible: [], hidden: [] }
 
 export function BannerStackProvider({ children }) {
   const [store] = useState(() => createBannerStackStore())
@@ -16,10 +18,13 @@ export function BannerStackProvider({ children }) {
 export function BannerStack({ items, maxVisible = 2, className = 'mb-4' }) {
   const [expanded, setExpanded] = useState(false)
   const overflowId = useId()
+  const { visible, hidden } = useMemo(
+    () => (items && items.length > 0 ? partitionBanners(items, maxVisible) : EMPTY_PARTITION),
+    [items, maxVisible],
+  )
 
-  if (!items || items.length === 0) return null
+  if (visible.length === 0 && hidden.length === 0) return null
 
-  const { visible, hidden } = partitionBanners(items, maxVisible)
   const hiddenCount = hidden.length
   const hiddenSummary = hidden.map(item => item.label).filter(Boolean).join(', ')
 

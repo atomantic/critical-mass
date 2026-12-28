@@ -2,6 +2,48 @@ import { createContext, useContext, useLayoutEffect, useSyncExternalStore } from
 
 export const BannerStackContext = createContext(null)
 
+function shallowEqualProps(a, b) {
+  if (Object.is(a, b)) return true
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false
+  const keysA = Object.keys(a)
+  const keysB = Object.keys(b)
+  if (keysA.length !== keysB.length) return false
+  for (let i = 0; i < keysA.length; i += 1) {
+    const key = keysA[i]
+    if (!Object.prototype.hasOwnProperty.call(b, key) || !Object.is(a[key], b[key])) {
+      return false
+    }
+  }
+  return true
+}
+
+function areElementsEqual(a, b) {
+  if (Object.is(a, b)) return true
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false
+  if (!a.$$typeof || a.$$typeof !== b.$$typeof) return false
+  return a.type === b.type && a.key === b.key && shallowEqualProps(a.props, b.props)
+}
+
+function areBannerItemsEqual(prev, next) {
+  if (prev === next) return true
+  if (!prev || !next || prev.length !== next.length) return false
+  for (let i = 0; i < prev.length; i += 1) {
+    const a = prev[i]
+    const b = next[i]
+    if (a === b) continue
+    if (
+      !a || !b
+      || a.id !== b.id
+      || a.priority !== b.priority
+      || a.label !== b.label
+      || !areElementsEqual(a.element, b.element)
+    ) {
+      return false
+    }
+  }
+  return true
+}
+
 /**
  * External store shared between shell banners and fund dashboard banners.
  * Updating a source notifies only BannerStackSlot (and LegacyDcaBanner when the
@@ -29,6 +71,7 @@ export function createBannerStackStore() {
         if (!sources.has(sourceId)) return
         sources.delete(sourceId)
       } else {
+        if (areBannerItemsEqual(sources.get(sourceId), items)) return
         sources.set(sourceId, items)
       }
       rebuild()
@@ -76,7 +119,7 @@ export function useRegisterBanners(sourceId, items) {
     if (!store) return undefined
     store.setSource(sourceId, items)
     return undefined
-  })
+  }, [store, sourceId, items])
 
   useLayoutEffect(() => {
     if (!store) return undefined

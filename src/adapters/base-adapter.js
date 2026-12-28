@@ -336,6 +336,7 @@ module.exports = {
   restQueueTiming,
   defaultSleep,
   awaitAndAccountQueuedTime,
+  FILL_SCAN_RETRIES,
   collectOrderFillsWithRetry,
   buildFill,
 };

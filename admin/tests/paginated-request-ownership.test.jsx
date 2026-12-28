@@ -44,25 +44,33 @@ it('keeps a post-save list and summary when the old mount page ignores abort', a
 })
 
 it.each([['alerts', SentinelDashboard], ['trades', TradeHistory]])('aborts the entire %s walk on unmount and consumes an abort rejection', async (kind, Component) => {
-  const held = heldPage()
-  let signal
+  const held = []
+  const signals = []
   mockApi([
     'GET /api/sentinel/alerts',
-    'GET /api/sentinel/alerts?offset=1',
+    ...Array.from({ length: 4 }, (_, i) => `GET /api/sentinel/alerts?offset=${i + 1}`),
     'GET /api/sentinel/status',
     'GET /api/updown/trades',
-    'GET /api/updown/trades?offset=1',
+    ...Array.from({ length: 4 }, (_, i) => `GET /api/updown/trades?offset=${i + 1}`),
   ], (url, options) => {
     if (url.includes('/status')) return Promise.resolve(ok({ config: { enabled: true, feeds: [] } }))
-    if (url.includes('offset=')) { signal = options.signal; return held.promise }
-    return Promise.resolve(ok(page([kind === 'alerts' ? alert(1, 'Old') : trade(1, 'Old')], 3)))
+    if (url.includes('offset=')) {
+      signals.push(options.signal)
+      const pending = heldPage()
+      held.push(pending)
+      return pending.promise
+    }
+    return Promise.resolve(ok(page([kind === 'alerts' ? alert(1, 'Old') : trade(1, 'Old')], 6)))
   })
   const mounted = render(<Component />)
-  await waitFor(() => expect(signal).toBeTruthy())
+  await waitFor(() => expect(signals).toHaveLength(4))
   mounted.unmount()
-  expect(signal.aborted).toBe(true)
-  await act(async () => { held.reject(new DOMException('Aborted', 'AbortError')); await Promise.resolve() })
-  expect(fetch.mock.calls.filter(([url]) => url.includes('offset='))).toHaveLength(1)
+  expect(signals.every(signal => signal.aborted)).toBe(true)
+  await act(async () => {
+    held.forEach(pending => pending.reject(new DOMException('Aborted', 'AbortError')))
+    await Promise.resolve()
+  })
+  expect(fetch.mock.calls.filter(([url]) => url.includes('offset='))).toHaveLength(4)
 })
 
 it('clearing alerts invalidates a later page of a refresh even when it ignores abort', async () => {
