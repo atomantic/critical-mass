@@ -615,7 +615,7 @@
  * @property {(...args: any[]) => any} [stopHeartbeat] - Gemini-only: release the order-heartbeat for an owner; callers guard this member
  */
 
-/** @typedef {Map<string, OrderDetails | {lookupError: Error} | null>} PolledOrderStatuses */
+/** @typedef {Map<string, OrderDetails | OpenOrder | {lookupError: Error} | null>} PolledOrderStatuses */
 
 /**
  * Options of an executor's `placeTakerBuy`.

@@ -2978,3 +2978,367 @@ describe('placeTakerBuy — a buy that fills at once, never above a set price', 
     assert.deepEqual(cancelledEntries, []);
   });
 });
+
+describe('checkPendingOrderFills open-orders snapshot-first', () => {
+  const { markIncomplete } = require('../src/adapters/base-adapter');
+
+  /**
+   * @param {Partial<import('../src/types').OpenOrder> & {orderId: string}} fields
+   * @returns {import('../src/types').OpenOrder}
+   */
+  const openOrder = (fields) => ({
+    productId: 'BTC-USDC',
+    side: 'BUY',
+    status: 'OPEN',
+    size: 0.01,
+    originalSize: 0.01,
+    price: 90000,
+    filledSize: 0,
+    createdTime: '2026-01-01T00:00:00.000Z',
+    ...fields,
+  });
+
+  it('satisfies untouched resting entries, ladder rungs, and attached body TPs in 1 getOpenOrders call and 0 getOrder calls across all exchanges', async () => {
+    for (const [exchange, productId] of [['coinbase', 'BTC-USDC'], ['gemini', 'BTC-USD'], ['cryptocom', 'BTC-USD']]) {
+      let openOrdersCalls = 0;
+      const openOrdersArgs = [];
+      const getOrderCalls = [];
+      const openSnapshot = [
+        openOrder({ orderId: 'entry-1', productId, side: 'BUY', size: 0.01, originalSize: 0.01, price: 90000 }),
+        openOrder({ orderId: 'ladder-1', productId, side: 'BUY', size: 0.02, originalSize: 0.02, price: 89000 }),
+        openOrder({ orderId: 'tp-1', productId, side: 'SELL', size: 0.015, originalSize: 0.015, price: 95000 }),
+      ];
+      const adapter = {
+        getOpenOrders: async (pid) => {
+          openOrdersCalls++;
+          openOrdersArgs.push(pid);
+          return openSnapshot;
+        },
+        getOrder: async (orderId) => {
+          getOrderCalls.push(orderId);
+          return { status: 'OPEN', side: 'BUY', filledSize: 0 };
+        },
+        cancelOrder: async () => { throw new Error('cancelOrder should not be called'); },
+        placeLimitBuy: async () => { throw new Error('placeLimitBuy should not be called'); },
+        placeLimitSell: async () => { throw new Error('placeLimitSell should not be called'); },
+        getOrderFills: async () => [],
+      };
+
+      const exec = createOrderExecutor(exchange, baseConfig(), exchangeAdapterFixture(adapter), productId, {
+        isAttachedBodyTp: (id) => id === 'tp-1',
+      });
+      exec.restorePendingOrder('entry-1', { type: 'entry', placedAt: Date.now() });
+      exec.restorePendingOrder('ladder-1', { type: 'ladder_entry', placedAt: Date.now() });
+      exec.restorePendingOrder('tp-1', { type: 'body_tp', placedAt: Date.now() });
+
+      try {
+        const result = await exec.checkPendingOrderFills();
+        assert.equal(openOrdersCalls, 1, `${exchange}: must fetch exactly 1 getOpenOrders snapshot`);
+        assert.deepEqual(openOrdersArgs, [productId], `${exchange}: must pass productId to getOpenOrders`);
+        assert.deepEqual(getOrderCalls, [], `${exchange}: quiet tick must issue 0 getOrder calls`);
+        assert.equal(result.polled, 3, `${exchange}: each snapshot-verified order must increment polled`);
+        assert.equal(result.filled, 0);
+        assert.equal(result.cancelled, 0);
+        assert.deepEqual([...result.statuses.keys()], ['entry-1', 'ladder-1', 'tp-1']);
+        const tpStatus = result.statuses.get('tp-1');
+        assert.ok(tpStatus && 'status' in tpStatus);
+        assert.equal(tpStatus.status, 'OPEN');
+        assert.equal(tpStatus.filledSize, 0);
+      } finally {
+        exec.clearTimers();
+      }
+    }
+  });
+
+  it('fetches targeted getOrder details only for absent, non-open, or advancing-partial orders and books fills from OrderDetails', async () => {
+    let openOrdersCalls = 0;
+    const getOrderCalls = [];
+    const booked = [];
+    const cancelledEntries = [];
+
+    const adapter = {
+      getOpenOrders: async () => {
+        openOrdersCalls++;
+        return [
+          openOrder({ orderId: 'quiet-1', side: 'BUY', size: 0.01, originalSize: 0.01, price: 90000 }),
+          openOrder({ orderId: 'partial-adv', side: 'BUY', size: 0.005, originalSize: 0.01, price: 89500, filledSize: 0.005 }),
+          openOrder({ orderId: 'non-open', side: 'BUY', status: 'CANCELLED', size: 0, originalSize: 0.01, price: 89000 }),
+          openOrder({ orderId: 'quiet-tp', side: 'SELL', size: 0.01, originalSize: 0.01, price: 95000 }),
+        ];
+      },
+      getOrder: async (orderId) => {
+        getOrderCalls.push(orderId);
+        if (orderId === 'absent-filled') {
+          return {
+            orderId,
+            productId: 'BTC-USDC',
+            side: 'BUY',
+            status: 'FILLED',
+            filledSize: 0.01,
+            filledValue: 900,
+            averageFilledPrice: 90000,
+            completionPercentage: 100,
+            totalFees: 1.35,
+            createdTime: '2026-01-01T00:00:00.000Z',
+          };
+        }
+        if (orderId === 'partial-adv') {
+          return {
+            orderId,
+            productId: 'BTC-USDC',
+            side: 'BUY',
+            status: 'PARTIALLY_FILLED',
+            filledSize: 0.005,
+            filledValue: 447.5,
+            averageFilledPrice: 89500,
+            completionPercentage: 50,
+            totalFees: 0.67,
+            createdTime: '2026-01-01T00:00:00.000Z',
+          };
+        }
+        if (orderId === 'non-open') {
+          return {
+            orderId,
+            productId: 'BTC-USDC',
+            side: 'BUY',
+            status: 'CANCELLED',
+            filledSize: 0,
+            filledValue: 0,
+            averageFilledPrice: 0,
+            completionPercentage: 0,
+            totalFees: 0,
+            createdTime: '2026-01-01T00:00:00.000Z',
+          };
+        }
+        throw new Error(`unexpected getOrder(${orderId})`);
+      },
+      cancelOrder: async () => { throw new Error('cancelOrder should not be called'); },
+      placeLimitBuy: async () => { throw new Error('placeLimitBuy should not be called'); },
+      placeLimitSell: async () => { throw new Error('placeLimitSell should not be called'); },
+      getOrderFills: async () => [],
+    };
+
+    const exec = createOrderExecutor('coinbase', baseConfig(), exchangeAdapterFixture(adapter), 'BTC-USDC', {
+      isAttachedBodyTp: (id) => id === 'quiet-tp',
+      onFillDetected: (orderId, fill) => { booked.push({ orderId, fill }); },
+      onEntryCancelled: (orderId, info) => { cancelledEntries.push({ orderId, info }); },
+    });
+
+    const snapshotOrder = ['quiet-1', 'absent-filled', 'partial-adv', 'non-open', 'quiet-tp'];
+    exec.restorePendingOrder('quiet-1', { type: 'ladder_entry', placedAt: Date.now() });
+    exec.restorePendingOrder('absent-filled', { type: 'entry', placedAt: Date.now() });
+    exec.restorePendingOrder('partial-adv', { type: 'ladder_entry', placedAt: Date.now() });
+    exec.restorePendingOrder('non-open', { type: 'entry', placedAt: Date.now() });
+    exec.restorePendingOrder('quiet-tp', { type: 'body_tp', placedAt: Date.now() });
+
+    try {
+      const result = await exec.checkPendingOrderFills();
+      assert.equal(openOrdersCalls, 1);
+      assert.deepEqual(getOrderCalls, ['absent-filled', 'partial-adv', 'non-open']);
+      assert.equal(result.filled, 1);
+      assert.equal(result.cancelled, 1);
+      assert.equal(result.polled, 5);
+      assert.deepEqual([...result.statuses.keys()], snapshotOrder, 'statuses map must preserve snapshot order');
+      assert.equal(booked.length, 2);
+      assert.equal(booked[0].orderId, 'absent-filled');
+      assert.equal(booked[0].fill.filledValue, 900);
+      assert.equal(booked[0].fill.averageFilledPrice, 90000);
+      assert.equal(booked[0].fill.totalFees, 1.35);
+      assert.equal(booked[1].orderId, 'partial-adv');
+      assert.equal(booked[1].fill.isPartialFill, true);
+      assert.equal(booked[1].fill.filledValue, 447.5);
+      assert.equal(booked[1].fill.totalFees, 0.67);
+      assert.deepEqual(cancelledEntries, [{ orderId: 'non-open', info: { filledSize: 0 } }]);
+    } finally {
+      exec.clearTimers();
+    }
+  });
+
+  it('skips getOrder for non-advancing partials unless retryable, and always polls attached body TPs with any partial history', async () => {
+    const getOrderCalls = [];
+    let failEntryRetryOnce = true;
+    let snapshotBodyTpFilled = 0.004;
+    const booked = [];
+
+    const adapter = {
+      getOpenOrders: async () => [
+        openOrder({ orderId: 'entry-settled-partial', side: 'BUY', status: 'PARTIALLY_FILLED', size: 0.006, originalSize: 0.01, price: 90000, filledSize: 0.004 }),
+        openOrder({ orderId: 'entry-retryable', side: 'BUY', status: 'PARTIALLY_FILLED', size: 0.007, originalSize: 0.01, price: 89000, filledSize: 0.003 }),
+        openOrder({ orderId: 'detached-tp', side: 'SELL', status: 'PARTIALLY_FILLED', size: 0.008, originalSize: 0.01, price: 95000, filledSize: 0.002 }),
+        openOrder({ orderId: 'attached-tp', side: 'SELL', status: 'OPEN', size: 0.01 - snapshotBodyTpFilled, originalSize: 0.01, price: 96000, filledSize: snapshotBodyTpFilled }),
+      ],
+      getOrder: async (orderId) => {
+        getOrderCalls.push(orderId);
+        if (orderId === 'entry-settled-partial') return { status: 'PARTIALLY_FILLED', side: 'BUY', filledSize: 0.004, filledValue: 360, averageFilledPrice: 90000, totalFees: 0.5 };
+        if (orderId === 'entry-retryable') return { status: 'PARTIALLY_FILLED', side: 'BUY', filledSize: 0.003, filledValue: 267, averageFilledPrice: 89000, totalFees: 0.4 };
+        if (orderId === 'detached-tp') return { status: 'PARTIALLY_FILLED', side: 'SELL', filledSize: 0.002, filledValue: 190, averageFilledPrice: 95000, totalFees: 0.3 };
+        if (orderId === 'attached-tp') return { status: 'OPEN', side: 'SELL', filledSize: snapshotBodyTpFilled, filledValue: snapshotBodyTpFilled * 96000, averageFilledPrice: 96000, totalFees: 0.2 };
+        throw new Error(`unexpected getOrder(${orderId})`);
+      },
+      cancelOrder: async () => { throw new Error('cancelOrder should not be called'); },
+      placeLimitBuy: async () => { throw new Error('placeLimitBuy should not be called'); },
+      placeLimitSell: async () => { throw new Error('placeLimitSell should not be called'); },
+      getOrderFills: async () => [],
+    };
+
+    const exec = createOrderExecutor('coinbase', baseConfig(), exchangeAdapterFixture(adapter), 'BTC-USDC', {
+      isAttachedBodyTp: (id) => id === 'attached-tp',
+      onFillDetected: (orderId, fill) => {
+        booked.push({ orderId, filledSize: fill.filledSize });
+        if (orderId === 'entry-retryable' && failEntryRetryOnce) {
+          failEntryRetryOnce = false;
+          return Promise.resolve(false);
+        }
+        return Promise.resolve(true);
+      },
+    });
+    exec.restorePendingOrder('entry-settled-partial', { type: 'entry', placedAt: Date.now() });
+    exec.restorePendingOrder('entry-retryable', { type: 'ladder_entry', placedAt: Date.now() });
+    exec.restorePendingOrder('detached-tp', { type: 'body_tp', placedAt: Date.now() });
+    exec.restorePendingOrder('attached-tp', { type: 'body_tp', placedAt: Date.now() });
+
+    try {
+      // Tick 1: all 4 orders have advancing partials (known=0) -> all 4 hit getOrder.
+      await exec.checkPendingOrderFills();
+      await new Promise(setImmediate); // flush async onFillDetected outcomes
+      assert.deepEqual(getOrderCalls, ['entry-settled-partial', 'entry-retryable', 'detached-tp', 'attached-tp']);
+      getOrderCalls.length = 0;
+
+      // Tick 2: entry-settled-partial and detached-tp are non-advancing and NOT retryable -> skip getOrder.
+      // entry-retryable is in retryablePartials -> must call getOrder and retry booking.
+      // attached-tp has known partial > 0 -> must call getOrder even when snapshot under-reports filledSize=0.
+      snapshotBodyTpFilled = 0;
+      const tick2 = await exec.checkPendingOrderFills();
+      await new Promise(setImmediate);
+      assert.deepEqual(getOrderCalls, ['entry-retryable', 'attached-tp']);
+      assert.equal(tick2.polled, 4);
+      const attachedStatus = tick2.statuses.get('attached-tp');
+      assert.ok(attachedStatus && 'filledSize' in attachedStatus);
+      assert.equal(attachedStatus.filledSize, 0.004, 'attached body_tp watermark must survive snapshot under-reporting');
+      getOrderCalls.length = 0;
+
+      // Tick 3: entry-retryable succeeded on tick 2 so only attached-tp (known > 0) needs getOrder.
+      const tick3 = await exec.checkPendingOrderFills();
+      assert.deepEqual(getOrderCalls, ['attached-tp']);
+      assert.equal(tick3.polled, 4);
+      assert.equal(booked.filter(b => b.orderId === 'entry-retryable').length, 2);
+    } finally {
+      exec.clearTimers();
+    }
+  });
+
+  it('logs a warning and falls back to per-order getOrder when getOpenOrders throws or returns a non-array, and keeps polled=0 if fallback fails or pendingOrders is empty', async () => {
+    const warnings = [];
+    const origWarn = console.warn;
+    const origLog = console.log;
+    const capture = (...args) => { warnings.push(args.map(String).join(' ')); };
+    console.warn = capture;
+    console.log = capture;
+    try {
+      // Case 1: getOpenOrders throws -> logs warning, falls back to getOrder, books fill.
+      const booked = [];
+      const throwAdapter = {
+        getOpenOrders: async () => { throw new Error('503 service unavailable'); },
+        getOrder: async () => ({ status: 'FILLED', side: 'BUY', filledSize: 0.01, filledValue: 900, averageFilledPrice: 90000, totalFees: 1 }),
+        cancelOrder: async () => { throw new Error('nope'); },
+        placeLimitBuy: async () => { throw new Error('nope'); },
+        placeLimitSell: async () => { throw new Error('nope'); },
+        getOrderFills: async () => [],
+      };
+      const throwExec = createOrderExecutor('gemini', baseConfig(), exchangeAdapterFixture(throwAdapter), 'BTC-USD', {
+        onFillDetected: (orderId, fill) => { booked.push({ orderId, fill }); },
+      });
+      throwExec.restorePendingOrder('o-throw', { type: 'entry', placedAt: Date.now() });
+      const throwRes = await throwExec.checkPendingOrderFills();
+      throwExec.clearTimers();
+      assert.equal(throwRes.filled, 1);
+      assert.equal(throwRes.polled, 1);
+      assert.equal(booked.length, 1);
+      assert.ok(warnings.some(w => w.includes('getOpenOrders failed')), 'must log warning when getOpenOrders throws');
+
+      // Case 2: getOpenOrders returns non-array -> logs warning, falls back to getOrder.
+      warnings.length = 0;
+      const nonArrayAdapter = {
+        getOpenOrders: async () => ({ orders: [] }),
+        getOrder: async () => ({ status: 'OPEN', side: 'BUY', filledSize: 0 }),
+        cancelOrder: async () => { throw new Error('nope'); },
+        placeLimitBuy: async () => { throw new Error('nope'); },
+        placeLimitSell: async () => { throw new Error('nope'); },
+        getOrderFills: async () => [],
+      };
+      const nonArrayExec = createOrderExecutor('coinbase', baseConfig(), exchangeAdapterFixture(nonArrayAdapter), 'BTC-USDC', {});
+      nonArrayExec.restorePendingOrder('o-non-array', { type: 'entry', placedAt: Date.now() });
+      const nonArrayRes = await nonArrayExec.checkPendingOrderFills();
+      nonArrayExec.clearTimers();
+      assert.equal(nonArrayRes.polled, 1);
+      assert.ok(warnings.some(w => w.includes('returned non-array')), 'must log warning when getOpenOrders returns non-array');
+
+      // Case 3: Both getOpenOrders and fallback getOrder fail -> polled must stay 0.
+      const deadAdapter = {
+        getOpenOrders: async () => { throw new Error('REST down'); },
+        getOrder: async () => { throw new Error('REST down'); },
+        cancelOrder: async () => { throw new Error('nope'); },
+        placeLimitBuy: async () => { throw new Error('nope'); },
+        placeLimitSell: async () => { throw new Error('nope'); },
+        getOrderFills: async () => [],
+      };
+      const deadExec = createOrderExecutor('gemini', baseConfig(), exchangeAdapterFixture(deadAdapter), 'BTC-USD', {});
+      deadExec.restorePendingOrder('o-dead', { type: 'entry', placedAt: Date.now() });
+      const deadRes = await deadExec.checkPendingOrderFills();
+      deadExec.clearTimers();
+      assert.equal(deadRes.polled, 0, 'polled must stay 0 when both getOpenOrders and getOrder fail');
+
+      // Case 4: pendingOrders empty -> neither getOpenOrders nor getOrder is called, polled === 0.
+      let calledEmpty = 0;
+      const emptyAdapter = {
+        getOpenOrders: async () => { calledEmpty++; return []; },
+        getOrder: async () => { calledEmpty++; return null; },
+        cancelOrder: async () => { throw new Error('nope'); },
+        placeLimitBuy: async () => { throw new Error('nope'); },
+        placeLimitSell: async () => { throw new Error('nope'); },
+        getOrderFills: async () => [],
+      };
+      const emptyExec = createOrderExecutor('coinbase', baseConfig(), exchangeAdapterFixture(emptyAdapter), 'BTC-USDC', {});
+      const emptyRes = await emptyExec.checkPendingOrderFills();
+      emptyExec.clearTimers();
+      assert.equal(calledEmpty, 0, 'must not call getOpenOrders or getOrder when pendingOrders is empty');
+      assert.equal(emptyRes.polled, 0);
+    } finally {
+      console.warn = origWarn;
+      console.log = origLog;
+    }
+  });
+
+  it('handles truncated snapshots marked incomplete=true by trusting present untouched orders and verifying absent orders via getOrder', async () => {
+    const getOrderCalls = [];
+    const adapter = {
+      getOpenOrders: async () => markIncomplete([
+        openOrder({ orderId: 'present-1', side: 'BUY', size: 0.01, originalSize: 0.01, price: 90000 }),
+      ], 'budget'),
+      getOrder: async (orderId) => {
+        getOrderCalls.push(orderId);
+        return { orderId, productId: 'BTC-USDC', side: 'BUY', status: 'OPEN', filledSize: 0, filledValue: 0, averageFilledPrice: 0, completionPercentage: 0, createdTime: '2026-01-01T00:00:00.000Z' };
+      },
+      cancelOrder: async () => { throw new Error('nope'); },
+      placeLimitBuy: async () => { throw new Error('nope'); },
+      placeLimitSell: async () => { throw new Error('nope'); },
+      getOrderFills: async () => [],
+    };
+
+    const exec = createOrderExecutor('coinbase', baseConfig(), exchangeAdapterFixture(adapter), 'BTC-USDC', {});
+    exec.restorePendingOrder('present-1', { type: 'ladder_entry', placedAt: Date.now() });
+    exec.restorePendingOrder('truncated-absent', { type: 'ladder_entry', placedAt: Date.now() });
+
+    try {
+      const result = await exec.checkPendingOrderFills();
+      assert.deepEqual(getOrderCalls, ['truncated-absent'], 'only absent order must fall back to getOrder');
+      assert.equal(result.polled, 2);
+      assert.equal(result.filled, 0);
+      assert.equal(result.cancelled, 0);
+      assert.equal(exec.getPendingCounts().total, 2, 'absent order still open on exchange must remain tracked');
+    } finally {
+      exec.clearTimers();
+    }
+  });
+});
+
