@@ -145,6 +145,27 @@ describe('SettingsPageLayout focus scroll padding (#3426)', () => {
   })
 })
 
+describe('SettingsPageLayout first edit (#3426)', () => {
+  it('scrolls the focused field clear when the Save bar mounts over it', () => {
+    const scroll = vi.fn()
+    const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ top: 700, bottom: 740 })
+    HTMLElement.prototype.scrollIntoView = scroll
+    const page = dirty => (
+      <SettingsPageLayout title="Gateway" saveBar={{ dirty, saving: false, onSave: vi.fn(), onDiscard: vi.fn(), saveLabel: 'Save' }}>
+        <input aria-label="Field" />
+      </SettingsPageLayout>
+    )
+
+    const { rerender } = render(page(false))
+    screen.getByLabelText('Field').focus()
+    rerender(page(true))
+
+    expect(scroll).toHaveBeenCalledWith({ block: 'nearest' })
+    delete HTMLElement.prototype.scrollIntoView
+    rect.mockRestore()
+  })
+})
+
 describe('SaveBar loading state', () => {
   it('uses Button loading state without swapping label text to Saving...', () => {
     render(
