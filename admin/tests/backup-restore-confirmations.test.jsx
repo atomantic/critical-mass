@@ -140,7 +140,7 @@ it('fund-state restore blocked by unquiesced writers keeps the dialog open, list
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   expect(writes).toHaveLength(3)
   expect(JSON.parse(writes[2].body)).toEqual({ force: true })
-  expect(await screen.findByText(/Forced restore done — FORCED past 1 unconfirmed writer/)).toBeTruthy()
+  expect(await screen.findByText(/Forced restore done — Forced restore while 1 engine did not confirm shutdown/)).toBeTruthy()
 })
 
 it('Cancel on a blocked fund-state restore clears the blocked list so the next dialog starts clean', async () => {
@@ -181,7 +181,7 @@ it('full archive Restore needs Confirm Restore; Cancel sends nothing; a 409 offe
   const force = screen.getByRole('button', { name: 'Force Restore Anyway' })
   expect(force.disabled).toBe(false)
   fireEvent.click(force)
-  expect(await screen.findByText(/FORCED past 1 unconfirmed writer/)).toBeTruthy()
+  expect(await screen.findByText(/Forced restore while 1 engine did not confirm shutdown/)).toBeTruthy()
   expect(writes).toHaveLength(2)
   expect(JSON.parse(writes[1].body).force).toBe(true)
 })

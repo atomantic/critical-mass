@@ -561,7 +561,7 @@ export default function ArbitrageDashboard() {
       if (items.length > 0) alertPagesRef.current += 1
     } catch (error) {
       if (error?.name !== 'AbortError') {
-        notify('error', error?.message || 'Could not load more alerts')
+        notify('error', formatOperatorErrorText(error?.message || 'Could not load more alerts'))
       }
     } finally {
       if (loadMoreControllerRef.current === controller) {
@@ -591,7 +591,7 @@ export default function ArbitrageDashboard() {
     try {
       await saveConfig({ enabled: !config.enabled })
     } catch (error) {
-      notify('error', error.message)
+      notify('error', formatOperatorErrorText(error?.message || 'Could not save settings'))
     }
   })
 

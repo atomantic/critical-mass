@@ -42,9 +42,10 @@ const toastIcons = {
 function Toast({ id, type, title, message, sticky, onClose, returnFocusRef }) {
   const timerRef = useRef(null)
   const [paused, setPaused] = useState(false)
-  const persistent = type === 'error' || Boolean(sticky)
+  const persistent = sticky !== undefined ? Boolean(sticky) : type === 'error'
 
-  // Errors (and toasts added with `sticky`) stay until dismissed; other toasts auto-close but pause on hover/focus
+  // Errors (unless explicitly marked sticky: false) and sticky toasts stay until dismissed;
+  // other toasts auto-close after 5s and pause on hover/focus.
   useEffect(() => {
     if (persistent || paused) return undefined
     timerRef.current = setTimeout(() => onClose(id), 5000)
@@ -111,7 +112,7 @@ export function ToastProvider({ children }) {
     returnFocusRef.current = from
   }
 
-  const addToast = useCallback(({ type = 'info', title, message, sticky = false }) => {
+  const addToast = useCallback(({ type = 'info', title, message, sticky }) => {
     const id = Date.now() + Math.random()
     setToasts((prev) => [...prev.slice(-4), { id, type, title, message, sticky }])
     return id

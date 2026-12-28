@@ -56,6 +56,10 @@ import useDcaConversion from './regime/useDcaConversion'
 import useRegimeDashboardActions from './regime/useRegimeDashboardActions'
 import { useFundConnectivity, useRegisterFundRetry } from './shell/FundConnectivityContext'
 import { formatOperatorErrorText, isTransportError } from '../utils/formatOperatorError.mjs'
+import { countLegacyDcaRecords, hasLegacyDcaRecords } from '../../../shared/legacy-dca.mjs'
+import { BANNER_PRIORITY } from '../utils/bannerPriority.mjs'
+import BannerStack from './ui/BannerStack'
+import { useRegisterBanners, useReportActiveLegacyDcaFund } from './ui/bannerStackStore'
 
 const CelestialVisualization = lazy(() => import('./celestial/CelestialVisualization'))
 const EMPTY_BODIES = []
@@ -142,18 +146,187 @@ function RegimeDashboard({ exchange = 'coinbase', pair, onStart, starting = fals
   const statusSilent = Boolean(status?.statusSilent)
   const marketStale = Boolean(market.stale)
   const hasPriceOrPosition = Boolean(market.lastPrice > 0 || position.totalAsset > 0)
+  const asset = getBaseCurrency(config?.productId || pair)
+  const quoteCurrency = getQuoteCurrency(config?.productId || pair)
 
+  const legacyDcaCounts = !loading && isRunning === false && dcaState ? countLegacyDcaRecords(dcaState) : null
+  const legacyDcaHasRecords = !loading && isRunning === false && hasLegacyDcaRecords(legacyDcaCounts)
+  const legacyDcaPanelActive = !loading && isRunning === false && Boolean(dcaStateError || legacyDcaHasRecords)
+  const activeLegacyFundKey = legacyDcaHasRecords && exchange && (pair || config?.productId)
+    ? `${String(exchange).toLowerCase()}/${pair || config?.productId}`
+    : null
+  useReportActiveLegacyDcaFund(activeLegacyFundKey)
+
+  const dashboardBanners = []
   if (loading) {
-    return (
-      <>
-        {!shellHandlesOffline && (
+    if (!shellHandlesOffline && unreachable) {
+      dashboardBanners.push({
+        id: 'dashboard-unreachable',
+        priority: BANNER_PRIORITY.ENGINE_UNREACHABLE,
+        label: 'Engine unreachable',
+        element: (
           <StoppedBanner
             hasStatus={hasStatus}
             statusSilent={statusSilent}
             marketStale={marketStale}
             unreachable={unreachable}
           />
-        )}
+        ),
+      })
+    }
+  } else {
+    if (error && !shellCoversError) {
+      dashboardBanners.push({
+        id: 'dashboard-error',
+        priority: BANNER_PRIORITY.DASHBOARD_ERROR,
+        label: 'Status error',
+        element: (
+          <RetryBanner
+            className=""
+            message={<>{formatOperatorErrorText(error, { exchange })}. {stale && 'Showing last good data (stale). '}</>}
+            onRetry={retry}
+            size="inline"
+            buttonVariant="link"
+          />
+        ),
+      })
+    }
+
+    const effectiveUnreachable = shellHandlesOffline ? false : unreachable
+    if (effectiveUnreachable) {
+      dashboardBanners.push({
+        id: 'dashboard-unreachable',
+        priority: BANNER_PRIORITY.ENGINE_UNREACHABLE,
+        label: 'Engine unreachable',
+        element: (
+          <StoppedBanner
+            hasStatus={hasStatus}
+            isRunning={Boolean(isRunning)}
+            statusSilent={statusSilent}
+            marketStale={marketStale}
+            hasPriceOrPosition={hasPriceOrPosition}
+            unreachable
+            showStopped
+          />
+        ),
+      })
+    } else if (hasStatus && !isRunning && hasPriceOrPosition) {
+      dashboardBanners.push({
+        id: 'engine-stopped',
+        priority: BANNER_PRIORITY.ENGINE_STOPPED,
+        label: 'Engine stopped',
+        element: (
+          <StoppedBanner
+            hasStatus={hasStatus}
+            isRunning={false}
+            statusSilent={statusSilent}
+            marketStale={marketStale}
+            hasPriceOrPosition={hasPriceOrPosition}
+            unreachable={false}
+            showStopped
+          />
+        ),
+      })
+    }
+
+    if (health.mode === 'AUTH_DENIED') {
+      dashboardBanners.push({
+        id: 'auth-denied',
+        priority: BANNER_PRIORITY.AUTH_DENIED,
+        label: 'API key denied',
+        element: (
+          <AuthDeniedBanner
+            health={health}
+            handleResumeFromAuthDenied={handleResumeFromAuthDenied}
+            resumingAuth={resumingAuth}
+          />
+        ),
+      })
+    }
+
+    if (buysPaused) {
+      dashboardBanners.push({
+        id: 'buys-paused',
+        priority: BANNER_PRIORITY.BUYS_PAUSED,
+        label: 'Buys paused',
+        element: (
+          <BuysPausedBanner
+            buysPaused={buysPaused}
+            cycleBuys={position.cycleBuys}
+            maxCycleBuys={config?.maxCycleBuys}
+            isRunning={isRunning}
+            isDrainingOrClosed={isDrainingOrClosed}
+            onResetCycle={handleResetCycle}
+            resettingCycle={resettingCycle}
+            cycleResetHours={fieldValue(config, 'cycleResetHours')}
+          />
+        ),
+      })
+    }
+
+    if (risk?.isDrawdownPaused) {
+      dashboardBanners.push({
+        id: 'drawdown-paused',
+        priority: BANNER_PRIORITY.DRAWDOWN_PAUSED,
+        label: 'Drawdown pause',
+        element: (
+          <DrawdownPausedBanner
+            isDrawdownPaused
+            currentDrawdownPercent={risk.currentDrawdownPercent}
+            maxDrawdownPercent={fieldValue(riskConfig, 'maxDrawdownPercent')}
+            equityDepleted={Boolean(risk?.equityDepleted)}
+            drawdownResetHours={risk?.drawdownResetHours}
+            exchange={exchange}
+            pair={pair || config?.productId}
+            onRequestResume={openDrawdownResume}
+          />
+        ),
+      })
+    }
+
+    if (status?.positionCoverage?.hasLedgerGap === true || status?.fillDrift?.own?.orders > 0) {
+      dashboardBanners.push({
+        id: 'position-coverage',
+        priority: BANNER_PRIORITY.POSITION_COVERAGE,
+        label: 'Ledger gap',
+        element: (
+          <PositionCoverageBanner
+            coverage={status?.positionCoverage}
+            fillDrift={status?.fillDrift}
+            asset={asset}
+            exchange={exchange}
+            pair={pair}
+          />
+        ),
+      })
+    }
+
+    if (legacyDcaPanelActive) {
+      dashboardBanners.push({
+        id: 'legacy-dca-panel',
+        priority: BANNER_PRIORITY.LEGACY_DCA_PANEL,
+        label: 'Simple DCA conversion',
+        element: (
+          <PanelErrorBoundary title="Convert DCA">
+            <LegacyDcaPanel
+              isRunning={isRunning}
+              dcaState={dcaState}
+              dcaStateError={dcaStateError}
+              retryDcaState={retryDcaState}
+              handlePreviewConvert={handlePreviewConvert}
+            />
+          </PanelErrorBoundary>
+        ),
+      })
+    }
+  }
+
+  const registeredInParentStack = useRegisterBanners('regime-dashboard', dashboardBanners)
+
+  if (loading) {
+    return (
+      <>
+        {!registeredInParentStack && <BannerStack items={dashboardBanners} />}
         <div className="flex items-center justify-center h-64">
           <LoadingState message="Loading regime engine status..." />
         </div>
@@ -161,8 +334,6 @@ function RegimeDashboard({ exchange = 'coinbase', pair, onStart, starting = fals
     )
   }
 
-  const asset = getBaseCurrency(config?.productId || pair)
-  const quoteCurrency = getQuoteCurrency(config?.productId || pair)
   const priceDecimals = getPriceDecimals(market.lastPrice)
   const isEmptyState = Boolean(status && !error && !isRunning && !market.lastPrice && !position.totalAsset)
   const unresolvedCount = !isDryRun ? placementIntents.length : 0
@@ -285,53 +456,7 @@ function RegimeDashboard({ exchange = 'coinbase', pair, onStart, starting = fals
   return (
     <FundReturnsContext value={fundReturns}>
     <div className="space-y-6">
-      {/* Error display (suppressed when the shell connectivity banner already covers the outage) */}
-      {error && !shellCoversError && (
-        <RetryBanner
-          className=""
-          message={<>{formatOperatorErrorText(error, { exchange })}. {stale && 'Showing last good data (stale). '}</>}
-          onRetry={retry}
-          size="inline"
-          buttonVariant="link"
-        />
-      )}
-
-      <StoppedBanner
-        hasStatus={hasStatus}
-        isRunning={Boolean(isRunning)}
-        statusSilent={statusSilent}
-        marketStale={marketStale}
-        hasPriceOrPosition={hasPriceOrPosition}
-        unreachable={shellHandlesOffline ? false : unreachable}
-        showStopped
-      />
-
-      {/* API-key-denied banner: the exchange rejected the key (commonly the
-          server IP is not on the key's allowlist). New orders are halted until
-          access is restored; live orders are left untouched. */}
-      <AuthDeniedBanner health={health} handleResumeFromAuthDenied={handleResumeFromAuthDenied} resumingAuth={resumingAuth} />
-
-      {/* Buys-paused banner: cycle buy-limit reached, new entries paused */}
-      <BuysPausedBanner buysPaused={buysPaused} cycleBuys={position.cycleBuys} maxCycleBuys={config?.maxCycleBuys} isRunning={isRunning} isDrainingOrClosed={isDrainingOrClosed} onResetCycle={handleResetCycle} resettingCycle={resettingCycle} cycleResetHours={fieldValue(config, 'cycleResetHours')} />
-
-      {/* Drawdown-paused banner: top-level recovery action and risk config link */}
-      <DrawdownPausedBanner
-        isDrawdownPaused={Boolean(risk?.isDrawdownPaused)}
-        currentDrawdownPercent={risk?.isDrawdownPaused ? risk.currentDrawdownPercent : null}
-        maxDrawdownPercent={risk?.isDrawdownPaused ? fieldValue(riskConfig, 'maxDrawdownPercent') : null}
-        equityDepleted={Boolean(risk?.isDrawdownPaused && risk?.equityDepleted)}
-        drawdownResetHours={risk?.drawdownResetHours}
-        exchange={exchange}
-        pair={pair || config?.productId}
-        onRequestResume={openDrawdownResume}
-      />
-
-      <PositionCoverageBanner coverage={status?.positionCoverage} fillDrift={status?.fillDrift} asset={asset} exchange={exchange} pair={pair} />
-
-      {/* Convert DCA whenever the stopped fund still holds Simple DCA records, whatever its position */}
-      <PanelErrorBoundary title="Convert DCA">
-        <LegacyDcaPanel isRunning={isRunning} dcaState={dcaState} dcaStateError={dcaStateError} retryDcaState={retryDcaState} handlePreviewConvert={handlePreviewConvert} />
-      </PanelErrorBoundary>
+      {!registeredInParentStack && <BannerStack items={dashboardBanners} className="mb-0" />}
 
       {isEmptyState ? (
         <>

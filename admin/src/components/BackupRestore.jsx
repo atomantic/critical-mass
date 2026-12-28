@@ -76,7 +76,7 @@ function fundStateRetentionHint(intervalMs) {
 function formatRestoreToast(data, fallback, extra = []) {
   const base = data.message || fallback
   const summary = data.forced
-    ? `${base} — FORCED past ${plural(data.unconfirmed?.length || 0, 'unconfirmed writer')}; verify your data before restarting engines.`
+    ? `${base} — Forced restore while ${plural(data.unconfirmed?.length || 0, 'engine')} did not confirm shutdown; verify your data before restarting engines.`
     : base
   return [summary, ...extra, ...(data.warnings || [])].join(' ')
 }
@@ -103,13 +103,13 @@ function RestoreDialog({ blockedWriters, busy, blocked = false, onRestore, child
         {children}
         {blockedWriters && (
           <StatusAlert tone="error">
-            <p>These writers did not confirm shutdown. No files were changed.</p>
+            <p>These engines did not confirm shutdown. No files were changed.</p>
             <ul className="my-2 list-disc pl-5">
               {blockedWriters.map(w => (
                 <li key={`${w.exchange}:${w.reason}`}>{w.exchange} · {w.reason}{w.error ? ` — ${w.error}` : ''}</li>
               ))}
             </ul>
-            <p>Force only after verifying that these writers have stopped. A live writer can overwrite restored data.</p>
+            <p>Force only after verifying that these engines have stopped. A running engine can overwrite restored data.</p>
           </StatusAlert>
         )}
       </div>
