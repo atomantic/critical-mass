@@ -59,10 +59,10 @@ function Toast({ id, type, title, message, sticky, onClose, returnFocusRef }) {
       const buttons = [...(event.currentTarget.closest('[data-testid="toast-stack"]')?.querySelectorAll('button[aria-label="Dismiss notification"]') ?? [])]
       const index = buttons.indexOf(event.currentTarget)
       const next = buttons[index + 1] ?? buttons[index - 1]
-      const remembered = returnFocusRef?.current
-      if (next) next.focus()
-      else if (remembered?.isConnected) remembered.focus()
-      else document.getElementById('main-content')?.focus()
+      // Take the first candidate that actually accepts focus; a control that
+      // cannot take focus would otherwise leave it on BODY.
+      const candidates = [next, returnFocusRef?.current, document.getElementById('main-content')]
+      candidates.find(el => el?.isConnected && (el.focus(), document.activeElement === el))
     }
     onClose(id)
   }

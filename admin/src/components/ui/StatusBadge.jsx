@@ -21,18 +21,17 @@ export default function StatusBadge({
   const palette = STATUS_BADGE_TONES[tone] ?? STATUS_BADGE_TONES.muted
   const surface = palette[appearance] ?? palette.solid
   const sizeClass = SIZES[size] ?? SIZES.default
-  const classes = [
-    'inline-flex items-center border forced-colors:border-[CanvasText]',
-    dot ? 'gap-1.5' : icon ? 'gap-1' : '',
-    sizeClass,
-    surface,
-    className,
-  ].filter(Boolean).join(' ')
-
   // The text never pulses (it would drop below 4.5:1 contrast on every beat);
   // only the decorative dot does, and it stops after a bounded run.
   const showDot = dot || pulse
   const dotPulse = pulse ? 'animate-bounded-pulse' : ''
+  const classes = [
+    'inline-flex items-center border forced-colors:border-[CanvasText]',
+    showDot ? 'gap-1.5' : icon ? 'gap-1' : '',
+    sizeClass,
+    surface,
+    className,
+  ].filter(Boolean).join(' ')
 
   return (
     <span className={classes} {...rest}>

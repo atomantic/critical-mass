@@ -51,8 +51,9 @@ it('does not reopen the discard prompt behind the form on a non-cancelable cance
   expect(screen.getByRole('button', { name: 'Keep Editing' })).toBeTruthy()
   // Chrome's third Escape: a non-cancelable cancel followed by close.
   act(() => { dialog.dispatchEvent(new Event('cancel', { cancelable: false })) })
-  act(() => { dialog.dispatchEvent(new Event('close')) })
-  expect(screen.getByRole('button', { name: 'Keep Editing' })).toBeTruthy()
+  act(() => { dialog.open = false; dialog.dispatchEvent(new Event('close')) })
+  expect(screen.getAllByRole('button', { name: 'Keep Editing' })).toHaveLength(1)
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Keep Editing' }))
 })
 
 it('moves focus to the invalid Pair field on every invalid submit', () => {
