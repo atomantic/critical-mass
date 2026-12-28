@@ -109,6 +109,7 @@ export default function Button({
       className={classes}
       {...rest}
       onClick={inert ? ignoreClick : onClick}
+      onClickCapture={inert ? undefined : rest.onClickCapture}
     >
       {showSpinner ? (
         <>

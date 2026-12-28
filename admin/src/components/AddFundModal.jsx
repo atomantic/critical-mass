@@ -270,6 +270,7 @@ function AddFundDialog({ onClose, onCreated, exchanges = [] }) {
           label="Start in dry-run mode (recommended)"
           checked={dryRun}
           onChange={submitting ? () => {} : setDryRun}
+          onClick={submitting ? event => event.preventDefault() : undefined}
           aria-disabled={submitting || undefined}
           controlClassName="aria-disabled:opacity-50"
         />

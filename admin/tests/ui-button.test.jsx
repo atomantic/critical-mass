@@ -109,10 +109,11 @@ it('a loading Button stays focusable, ignores activation and blocks its form; di
   const onClick = vi.fn()
   const onSubmit = vi.fn(event => event.preventDefault())
   const onParentClick = vi.fn()
+  const onCapture = vi.fn()
   const form = loading => (
     <div onClick={onParentClick}>
       <form onSubmit={onSubmit}>
-        <Button type="submit" loading={loading} onClick={onClick}>Save</Button>
+        <Button type="submit" loading={loading} onClick={onClick} onClickCapture={onCapture}>Save</Button>
       </form>
       <Button disabled loading={loading}>Locked</Button>
     </div>
@@ -128,6 +129,7 @@ it('a loading Button stays focusable, ignores activation and blocks its form; di
   fireEvent.click(save)
   fireEvent.click(save)
   expect(onClick).not.toHaveBeenCalled()
+  expect(onCapture).not.toHaveBeenCalled()
   expect(onSubmit).not.toHaveBeenCalled()
   expect(onParentClick).not.toHaveBeenCalled()
 

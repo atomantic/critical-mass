@@ -197,9 +197,12 @@ describe('OperatorLogin session expiry', () => {
     }
     fireEvent.change(password, { target: { value: bootstrap ? 'longpassword' : 'secret' } })
     const button = screen.getByRole('button', { name: bootstrap ? 'Create operator password' : 'Sign in' })
+    // fireEvent.click does not move focus the way a pointer press does.
+    button.focus()
     fireEvent.click(button)
     fireEvent.click(button)
     await waitFor(() => expect(button.getAttribute('aria-disabled')).toBe('true'))
+    expect(document.activeElement).toBe(button)
     expect(fetchMock).toHaveBeenCalledTimes(2)
     expect(password.readOnly).toBe(true)
     expect(password.disabled).toBe(false)
