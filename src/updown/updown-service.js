@@ -1118,7 +1118,6 @@ const createUpDownService = (io, deps) => {
     reloadState: loadState,
     handlePriceTick,
     getStatus,
-    getScorecard: () => scorecard.getMetrics(),
     setContract,
     setPosition,
     clearPosition,
