@@ -5,6 +5,7 @@ const DEFAULT_CONCURRENCY = 4
 // Only a complete collection may replace a consumer's last good snapshot.
 export const completePagedItems = async (url, firstPage, { signal, concurrency = DEFAULT_CONCURRENCY } = {}) => {
   if (!Array.isArray(firstPage?.items)) throw new Error('Invalid collection page.')
+  if (firstPage.offset !== undefined && firstPage.offset !== 0) throw new Error('Invalid collection page.')
   const items = [...firstPage.items]
   const total = firstPage.total ?? items.length
   if (!Number.isSafeInteger(total) || total < items.length) throw new Error('Invalid collection total.')
@@ -39,9 +40,11 @@ export const completePagedItems = async (url, firstPage, { signal, concurrency =
       const index = nextIndex
       if (index >= offsets.length) break
       nextIndex += 1
+      const offset = offsets[index]
+      const expectedCount = Math.min(pageSize, total - offset)
       let res
       try {
-        res = await apiGet(`${url}${sep}offset=${offsets[index]}`, { signal: controller.signal })
+        res = await apiGet(`${url}${sep}offset=${offset}`, { signal: controller.signal })
       } catch (err) {
         if (signal?.aborted) throw err
         if (err?.name === 'AbortError' && failed) return
@@ -50,12 +53,23 @@ export const completePagedItems = async (url, firstPage, { signal, concurrency =
         return
       }
       if (signal?.aborted) return
-      if (!res.ok || !Array.isArray(res.data?.items) || res.data.items.length === 0) {
+      const pageItems = res.data?.items
+      const pageOffset = res.data?.offset
+      const pageTotal = res.data?.total
+      const offsetMismatch = pageOffset !== undefined && pageOffset !== offset
+      const totalMismatch = pageTotal !== undefined && pageTotal !== total
+      if (
+        !res.ok
+        || !Array.isArray(pageItems)
+        || pageItems.length !== expectedCount
+        || offsetMismatch
+        || totalMismatch
+      ) {
         failed = true
         controller.abort()
         return
       }
-      pages[index] = res.data.items
+      pages[index] = pageItems
     }
   }
 
@@ -69,10 +83,14 @@ export const completePagedItems = async (url, firstPage, { signal, concurrency =
   checkAbort()
   if (failed) throw new Error('Could not load the complete collection.')
 
-  for (const pageItems of pages) {
-    if (!Array.isArray(pageItems)) throw new Error('Could not load the complete collection.')
+  for (let i = 0; i < pages.length; i += 1) {
+    const pageItems = pages[i]
+    const expectedCount = Math.min(pageSize, total - offsets[i])
+    if (!Array.isArray(pageItems) || pageItems.length !== expectedCount) {
+      throw new Error('Could not load the complete collection.')
+    }
     items.push(...pageItems)
   }
-  if (items.length < total) throw new Error('Could not load the complete collection.')
+  if (items.length !== total) throw new Error('Could not load the complete collection.')
   return items
 }
