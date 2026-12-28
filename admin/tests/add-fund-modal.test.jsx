@@ -2,7 +2,16 @@ import { useState } from 'react'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { expect, it, vi } from 'vitest'
 import AddFundModal from '../src/components/AddFundModal'
+import { BrowserRouter } from '../src/lib/router'
 import { mockApi } from './fixtures/vitestApi'
+
+const TEST_PRESETS = {
+  conservative: { kFactor: 0.8, minIntervalMs: 180000 },
+  moderate: { kFactor: 0.65, minIntervalMs: 120000 },
+  aggressive: { kFactor: 0.5, minIntervalMs: 90000 },
+  maximum: { kFactor: 0.3, minIntervalMs: 60000 },
+}
+const DEFAULT_MODERATE_REGIME = { aggressiveness: 'moderate', ...TEST_PRESETS.moderate }
 
 
 
@@ -43,7 +52,7 @@ it.each([
   ], async (url, options) => {
     if (options?.method === 'POST') return postMock(url, options)
     if (url.endsWith('/keys')) return Response.json({ configured: false })
-    return Response.json({ presets: {} })
+    return Response.json({ presets: TEST_PRESETS })
   })
   const onCreated = vi.fn()
   render(<AddFundModal open exchanges={[{ name: configured }]} onCreated={onCreated} />)
@@ -64,11 +73,13 @@ it.each([
   expect(exchange.value).toBe(otherExchange)
   expect(pair.value).toBe(otherPair)
 
-  fireEvent.click(screen.getByRole('button', { name: 'Create Fund' }))
+  const submitButton = screen.getByRole('button', { name: 'Create Fund' })
+  await waitFor(() => expect(submitButton.disabled).toBe(false))
+  fireEvent.click(submitButton)
   await waitFor(() => expect(onCreated).toHaveBeenCalledWith({ exchange: otherExchange, pair: otherPair }))
   expect(postMock).toHaveBeenCalledExactlyOnceWith(`/api/${otherExchange}/funds`, expect.objectContaining({
     method: 'POST',
-    body: JSON.stringify({ pair: otherPair, productId: otherPair, totalAllocation: 5000, dryRun: true }),
+    body: JSON.stringify({ pair: otherPair, productId: otherPair, totalAllocation: 5000, dryRun: true, regime: DEFAULT_MODERATE_REGIME }),
   }))
 })
 
@@ -81,7 +92,7 @@ it('submits once and keeps the form busy until the created-fund refresh finishes
   ], async (url, options) => {
     if (options?.method === 'POST') return postMock(url, options)
     if (url.endsWith('/keys')) return Response.json({ configured: true })
-    return Response.json({ presets: {} })
+    return Response.json({ presets: TEST_PRESETS })
   })
   const refresh = Promise.withResolvers()
   const onCreated = vi.fn(() => refresh.promise)
@@ -91,7 +102,9 @@ it('submits once and keeps the form busy until the created-fund refresh finishes
   }
   render(<Modal />)
 
-  const form = screen.getByRole('button', { name: 'Create Fund' }).closest('form')
+  const submitButton = screen.getByRole('button', { name: 'Create Fund' })
+  await waitFor(() => expect(submitButton.disabled).toBe(false))
+  const form = submitButton.closest('form')
   act(() => {
     fireEvent.submit(form)
     fireEvent.submit(form)
@@ -115,13 +128,14 @@ it('enforces positive Initial Capital (> 0), accepts small positive values, and 
   ], async (url, options) => {
     if (options?.method === 'POST') return postMock(url, options)
     if (url.endsWith('/keys')) return Response.json({ configured: true })
-    return Response.json({ presets: {} })
+    return Response.json({ presets: TEST_PRESETS })
   })
   render(<AddFundModal open exchanges={[{ name: 'coinbase' }]} />)
 
   const pairInput = screen.getByLabelText('Pair')
   const capitalInput = screen.getByLabelText('Initial Capital (quote currency)')
   const submitButton = screen.getByRole('button', { name: 'Create Fund' })
+  await waitFor(() => expect(submitButton.disabled).toBe(false))
 
   expect(capitalInput.getAttribute('min')).toBe('0')
   expect(screen.queryByText(/Minimum 100/)).toBeNull()
@@ -152,7 +166,7 @@ it('enforces positive Initial Capital (> 0), accepts small positive values, and 
   expect((await screen.findByRole('alert')).textContent).toContain('Duplicate fund')
   expect(postMock).toHaveBeenCalledExactlyOnceWith('/api/coinbase/funds', expect.objectContaining({
     method: 'POST',
-    body: JSON.stringify({ pair: 'ETH-BTC', productId: 'ETH-BTC', totalAllocation: 0.5, dryRun: true }),
+    body: JSON.stringify({ pair: 'ETH-BTC', productId: 'ETH-BTC', totalAllocation: 0.5, dryRun: true, regime: DEFAULT_MODERATE_REGIME }),
   }))
 })
 
@@ -198,15 +212,17 @@ it('closes immediately on Escape or backdrop click when unmodified, and prompts 
 it('restores focus to the active input when a delayed API error clears submitting state', async () => {
   mockApi({
     'GET /api/coinbase/keys': { configured: true },
-    'GET /api/presets/aggressiveness': { presets: {} },
+    'GET /api/presets/aggressiveness': { presets: TEST_PRESETS },
     'POST /api/coinbase/funds': () => new Promise(resolve => {
       setTimeout(() => resolve(Response.json({ error: 'Fund already exists' }, { status: 409 })), 40)
     }),
   })
   render(<AddFundModal open exchanges={[{ name: 'coinbase' }]} onClose={vi.fn()} onCreated={vi.fn()} />)
+  const submitButton = screen.getByRole('button', { name: 'Create Fund' })
+  await waitFor(() => expect(submitButton.disabled).toBe(false))
   const pairInput = screen.getByLabelText('Pair')
   pairInput.focus()
-  fireEvent.click(screen.getByRole('button', { name: 'Create Fund' }))
+  fireEvent.click(submitButton)
   const alert = await screen.findByRole('alert')
   expect(alert.textContent).toContain('Fund already exists')
   await waitFor(() => { expect(document.activeElement).toBe(pairInput) })
@@ -264,4 +280,210 @@ it('shows exchange key readiness, warns on live mode without keys, and submits t
       regime: { aggressiveness: 'aggressive', kFactor: 0.5, minIntervalMs: 90000 },
     }),
   }))
+})
+
+it('blocks fund creation while aggressiveness presets are pending and submits once resolved', async () => {
+  const pendingPresets = Promise.withResolvers()
+  const postMock = vi.fn(async () => Response.json({ success: true }, { status: 201 }))
+  mockApi([
+    'GET /api/coinbase/keys',
+    'GET /api/presets/aggressiveness',
+    'POST /api/coinbase/funds',
+  ], async (url, options) => {
+    if (options?.method === 'POST') return postMock(url, options)
+    if (url.endsWith('/keys')) return Response.json({ configured: true })
+    return pendingPresets.promise
+  })
+  const onCreated = vi.fn()
+  render(<AddFundModal open exchanges={[{ name: 'coinbase' }]} onCreated={onCreated} />)
+
+  const submitButton = screen.getByRole('button', { name: 'Create Fund' })
+  expect(submitButton.disabled).toBe(true)
+  expect(screen.getByText(/Loading global preset parameters/)).toBeTruthy()
+
+  // Even a direct form submit must not fall back to server defaults while presets are pending.
+  fireEvent.submit(submitButton.closest('form'))
+  expect(postMock).not.toHaveBeenCalled()
+
+  await act(async () => {
+    pendingPresets.resolve(Response.json({ presets: TEST_PRESETS }))
+  })
+  await waitFor(() => expect(submitButton.disabled).toBe(false))
+
+  fireEvent.click(submitButton)
+  await waitFor(() => expect(onCreated).toHaveBeenCalledWith({ exchange: 'coinbase', pair: 'BTC-USDC' }))
+  expect(postMock).toHaveBeenCalledExactlyOnceWith('/api/coinbase/funds', expect.objectContaining({
+    method: 'POST',
+    body: JSON.stringify({ pair: 'BTC-USDC', productId: 'BTC-USDC', totalAllocation: 5000, dryRun: true, regime: DEFAULT_MODERATE_REGIME }),
+  }))
+})
+
+it('exposes retry on preset fetch failure and blocks Create until retry succeeds', async () => {
+  let presetAttempts = 0
+  const postMock = vi.fn(async () => Response.json({ success: true }, { status: 201 }))
+  mockApi([
+    'GET /api/coinbase/keys',
+    'GET /api/presets/aggressiveness',
+    'POST /api/coinbase/funds',
+  ], async (url, options) => {
+    if (options?.method === 'POST') return postMock(url, options)
+    if (url.endsWith('/keys')) return Response.json({ configured: true })
+    presetAttempts += 1
+    if (presetAttempts === 1) return Response.json({ error: 'Preset store offline' }, { status: 500 })
+    return Response.json({ presets: TEST_PRESETS })
+  })
+  const onCreated = vi.fn()
+  render(<AddFundModal open exchanges={[{ name: 'coinbase' }]} onCreated={onCreated} />)
+
+  const alert = await screen.findByRole('alert')
+  expect(alert.textContent).toContain('Preset store offline')
+  const submitButton = screen.getByRole('button', { name: 'Create Fund' })
+  expect(submitButton.disabled).toBe(true)
+
+  fireEvent.submit(submitButton.closest('form'))
+  expect(postMock).not.toHaveBeenCalled()
+
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+  await waitFor(() => expect(submitButton.disabled).toBe(false))
+  expect(presetAttempts).toBe(2)
+
+  fireEvent.click(submitButton)
+  await waitFor(() => expect(onCreated).toHaveBeenCalledWith({ exchange: 'coinbase', pair: 'BTC-USDC' }))
+  expect(postMock).toHaveBeenCalledExactlyOnceWith('/api/coinbase/funds', expect.objectContaining({
+    method: 'POST',
+    body: JSON.stringify({ pair: 'BTC-USDC', productId: 'BTC-USDC', totalAllocation: 5000, dryRun: true, regime: DEFAULT_MODERATE_REGIME }),
+  }))
+})
+
+it('blocks Create when the selected aggressiveness preset is missing from the server response', async () => {
+  const postMock = vi.fn(async () => Response.json({ success: true }, { status: 201 }))
+  mockApi([
+    'GET /api/coinbase/keys',
+    'GET /api/presets/aggressiveness',
+    'POST /api/coinbase/funds',
+  ], async (url, options) => {
+    if (options?.method === 'POST') return postMock(url, options)
+    if (url.endsWith('/keys')) return Response.json({ configured: true })
+    return Response.json({ presets: { conservative: TEST_PRESETS.conservative } })
+  })
+  const onCreated = vi.fn()
+  render(<AddFundModal open exchanges={[{ name: 'coinbase' }]} onCreated={onCreated} />)
+
+  // Default Moderate preset is missing -> Create Fund stays blocked with warning and Retry button.
+  const alert = await screen.findByRole('alert')
+  expect(alert.textContent).toContain('Selected preset "Moderate" is unavailable')
+  const submitButton = screen.getByRole('button', { name: 'Create Fund' })
+  expect(submitButton.disabled).toBe(true)
+  expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy()
+
+  fireEvent.submit(submitButton.closest('form'))
+  expect(postMock).not.toHaveBeenCalled()
+
+  // Selecting an available preset (Conservative) enables creation and submits its parameters.
+  fireEvent.click(screen.getByRole('button', { name: 'Conservative' }))
+  expect(submitButton.disabled).toBe(false)
+  fireEvent.click(submitButton)
+  await waitFor(() => expect(onCreated).toHaveBeenCalledWith({ exchange: 'coinbase', pair: 'BTC-USDC' }))
+  expect(postMock).toHaveBeenCalledExactlyOnceWith('/api/coinbase/funds', expect.objectContaining({
+    method: 'POST',
+    body: JSON.stringify({
+      pair: 'BTC-USDC',
+      productId: 'BTC-USDC',
+      totalAllocation: 5000,
+      dryRun: true,
+      regime: { aggressiveness: 'conservative', ...TEST_PRESETS.conservative },
+    }),
+  }))
+})
+
+it('confirms before discarding an edited form when clicking Configure keys', async () => {
+  mockApi({
+    'GET /api/coinbase/keys': { configured: false },
+    'GET /api/presets/aggressiveness': { presets: TEST_PRESETS },
+  })
+  window.history.replaceState({}, '', '/')
+  const onClose = vi.fn()
+  function Modal() {
+    const [open, setOpen] = useState(true)
+    return (
+      <BrowserRouter>
+        <AddFundModal open={open} exchanges={[{ name: 'coinbase' }]} onClose={() => { onClose(); setOpen(false) }} />
+      </BrowserRouter>
+    )
+  }
+  render(<Modal />)
+
+  await screen.findByText('Not configured')
+  fireEvent.change(screen.getByLabelText('Pair'), { target: { value: 'ETH-USDC' } })
+
+  // Clicking Configure keys on an edited form prompts before closing or navigating.
+  fireEvent.click(screen.getByRole('link', { name: 'Configure keys' }))
+  expect(screen.getByRole('dialog', { name: 'Discard Unsaved Changes?' })).toBeTruthy()
+  expect(onClose).not.toHaveBeenCalled()
+  expect(window.location.pathname).toBe('/')
+
+  // Keep Editing preserves the edited draft and stays on the current route.
+  fireEvent.click(screen.getByRole('button', { name: 'Keep Editing' }))
+  expect(screen.queryByRole('dialog', { name: 'Discard Unsaved Changes?' })).toBeNull()
+  expect(screen.getByLabelText('Pair').value).toBe('ETH-USDC')
+  expect(window.location.pathname).toBe('/')
+
+  // Confirming Discard Changes closes the modal and navigates to /keys/coinbase.
+  fireEvent.click(screen.getByRole('link', { name: 'Configure keys' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Discard Changes' }))
+  expect(onClose).toHaveBeenCalledTimes(1)
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(window.location.pathname).toBe('/keys/coinbase')
+})
+
+it('blocks Configure keys navigation synchronously and while fund creation POST is in flight', async () => {
+  const postDeferred = Promise.withResolvers()
+  mockApi([
+    'GET /api/coinbase/keys',
+    'GET /api/presets/aggressiveness',
+    'POST /api/coinbase/funds',
+  ], async (url, options) => {
+    if (options?.method === 'POST') return postDeferred.promise
+    if (url.endsWith('/keys')) return Response.json({ configured: false })
+    return Response.json({ presets: TEST_PRESETS })
+  })
+  window.history.replaceState({}, '', '/')
+  const onClose = vi.fn()
+  const onCreated = vi.fn()
+  function Modal() {
+    const [open, setOpen] = useState(true)
+    return (
+      <BrowserRouter>
+        <AddFundModal open={open} exchanges={[{ name: 'coinbase' }]} onCreated={onCreated} onClose={() => { onClose(); setOpen(false) }} />
+      </BrowserRouter>
+    )
+  }
+  render(<Modal />)
+
+  const submitButton = screen.getByRole('button', { name: 'Create Fund' })
+  await waitFor(() => expect(submitButton.disabled).toBe(false))
+  const form = submitButton.closest('form')
+  const keysLink = screen.getByRole('link', { name: 'Configure keys' })
+
+  // Same-tick synchronous submit + Configure keys click must be blocked by submittingRef.
+  act(() => {
+    fireEvent.submit(form)
+    fireEvent.click(keysLink)
+  })
+  expect(onClose).not.toHaveBeenCalled()
+  expect(window.location.pathname).toBe('/')
+  expect(screen.queryByRole('dialog', { name: 'Discard Unsaved Changes?' })).toBeNull()
+
+  // While POST remains pending after re-render, Configure keys stays aria-disabled and blocked.
+  await waitFor(() => expect(keysLink.getAttribute('aria-disabled')).toBe('true'))
+  fireEvent.click(keysLink)
+  expect(onClose).not.toHaveBeenCalled()
+  expect(window.location.pathname).toBe('/')
+
+  await act(async () => {
+    postDeferred.resolve(Response.json({ success: true }, { status: 201 }))
+  })
+  await waitFor(() => expect(onCreated).toHaveBeenCalledWith({ exchange: 'coinbase', pair: 'BTC-USDC' }))
+  expect(onClose).toHaveBeenCalledTimes(1)
+  expect(window.location.pathname).toBe('/')
 })

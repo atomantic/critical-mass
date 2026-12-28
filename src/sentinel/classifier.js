@@ -160,6 +160,12 @@ const classifyByAI = async (providers, item, aiConfig, deadlineSignal, status) =
     warnProviderConfig('No enabled API provider is configured', deadlineSignal, status);
     return null;
   }
+  // Without a Default Model the provider rejects the request, so stop before the
+  // hourly budget is charged. Keyword severity still applies to the alert.
+  if (!activeProvider.defaultModel) {
+    warnProviderConfig('the active AI provider has no Default Model; choose one in AI Providers', deadlineSignal, status);
+    return null;
+  }
 
   try {
     // Feed content (title/description) is untrusted external input — delimited and

@@ -1,8 +1,9 @@
 import { FormCheckbox, FormInput, FormSelect } from './ui/FormControls'
+import RetryBanner from './ui/RetryBanner'
 import StatusAlert from './ui/StatusAlert'
 import StatusBadge from './ui/StatusBadge'
 import Button from './ui/Button'
-import { useContext, useRef, useState } from 'react'
+import { useContext, useEffect, useRef, useState } from 'react'
 import ModalDialog from './ui/ModalDialog'
 import { RouterContext } from '../lib/routerContext'
 import { useOwnedResource } from '../hooks/useOwnedResource'
@@ -118,6 +119,12 @@ function AddFundDialog({ onClose, onCreated, exchanges = [] }) {
   const [submitting, setSubmitting] = useState(false)
   const [fieldErrors, setFieldErrors] = useState({})
   const [error, setError] = useState(null)
+  const [invalidFocus, setInvalidFocus] = useState(null)
+  const [pendingKeysHref, setPendingKeysHref] = useState(null)
+
+  useEffect(() => {
+    if (invalidFocus) document.getElementById(invalidFocus.id)?.focus()
+  }, [invalidFocus])
 
   const keysUrl = `/api/${exchange}/keys`
   const { data: storedKeys, loading: keysLoading, error: keysError } = useOwnedResource(async options => {
@@ -125,10 +132,30 @@ function AddFundDialog({ onClose, onCreated, exchanges = [] }) {
     if (result.ok || result.status === 404) return { ok: true, data: result.ok ? result.data || {} : {} }
     return { ok: false, error: result.status === 0 ? result.error : 'Failed to load keys' }
   }, { key: keysUrl })
-  const { data: presetsResponse, loading: presetsLoading } = useOwnedResource('/api/presets/aggressiveness', {
-    errorMessage: 'Presets unavailable',
+  const {
+    data: presetsResponse,
+    loading: presetsLoading,
+    error: presetsError,
+    reload: reloadPresets,
+  } = useOwnedResource('/api/presets/aggressiveness', {
+    errorMessage: 'Failed to load aggressiveness presets.',
   })
-  const presets = presetsResponse?.presets ?? null
+  const presets = presetsResponse?.presets && typeof presetsResponse.presets === 'object'
+    ? presetsResponse.presets
+    : null
+  const selectedPresetParams = presets ? computeAggressivenessParams(preset, presets) : null
+  const hasValidSelectedPreset = Boolean(
+    selectedPresetParams &&
+    typeof selectedPresetParams === 'object' &&
+    !Array.isArray(selectedPresetParams) &&
+    Object.keys(selectedPresetParams).length > 0,
+  )
+  const selectedPresetLabel = AGGRESSIVENESS_LEVEL_META[preset]?.label || preset
+  const presetUnavailableMessage = presetsError
+    ? presetsError
+    : !presetsLoading && !hasValidSelectedPreset
+      ? `Selected preset "${selectedPresetLabel}" is unavailable. Retry or choose another preset.`
+      : null
   const keysConfigured = Boolean(storedKeys?.configured)
   const keysHref = buildExchangeKeysPath(exchange)
   const keyBadge = keysLoading
@@ -140,11 +167,35 @@ function AddFundDialog({ onClose, onCreated, exchanges = [] }) {
         : { label: 'Not configured', tone: 'warning' }
 
   const handleOpenKeys = (event) => {
-    if (!router?.navigate) return
+    if (submittingRef.current || submitting) {
+      event.preventDefault()
+      return
+    }
     if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.altKey || event.ctrlKey || event.shiftKey) return
+    if (isDirty) {
+      event.preventDefault()
+      setPendingKeysHref(keysHref)
+      return
+    }
+    if (!router?.navigate) return
     event.preventDefault()
     onClose?.()
     router.navigate(keysHref)
+  }
+
+  const handleConfirmOpenKeys = () => {
+    if (submittingRef.current || submitting) return
+    const targetHref = pendingKeysHref
+    setPendingKeysHref(null)
+    onClose?.()
+    if (targetHref && router?.navigate) {
+      router.navigate(targetHref)
+    }
+  }
+
+  const handleCancel = () => {
+    if (submittingRef.current || submitting) return
+    onClose?.()
   }
 
   const fmt = EXCHANGE_FORMATS[exchange] || fallbackFormat
@@ -219,21 +270,32 @@ function AddFundDialog({ onClose, onCreated, exchanges = [] }) {
 
     const nextFieldErrors = validateAddFund(pair, totalAllocation, exchange)
     setFieldErrors(nextFieldErrors)
-    if (Object.keys(nextFieldErrors).length) return
+    if (Object.keys(nextFieldErrors).length) {
+      // A new object per attempt, so the focus effect runs on every invalid submit.
+      setInvalidFocus({ id: nextFieldErrors.pair ? 'add-fund-pair' : 'add-fund-allocation' })
+      return
+    }
+
+    if (!hasValidSelectedPreset) {
+      setError(presetsLoading
+        ? 'Waiting for aggressiveness presets to finish loading.'
+        : presetUnavailableMessage || `Selected preset "${selectedPresetLabel}" is unavailable.`)
+      return
+    }
 
     const trimmedPair = pair.trim()
     const allocation = parseStrictNumber(totalAllocation)
 
     submittingRef.current = true
     setSubmitting(true)
+    setPendingKeysHref(null)
     try {
-      const presetParams = presets ? computeAggressivenessParams(preset, presets) : null
       const payload = {
         pair: trimmedPair,
         productId: trimmedPair,
         totalAllocation: allocation,
         dryRun,
-        ...(presetParams ? { regime: { aggressiveness: preset, ...presetParams } } : {}),
+        regime: { aggressiveness: preset, ...selectedPresetParams },
       }
       const res = await apiPost(`/api/${exchange}/funds`, payload)
       if (!res.ok) {
@@ -291,7 +353,9 @@ function AddFundDialog({ onClose, onCreated, exchanges = [] }) {
           <a
             href={keysHref}
             onClick={handleOpenKeys}
-            className="text-blue-400 hover:text-blue-300 underline font-medium"
+            aria-disabled={submitting || undefined}
+            tabIndex={submitting ? -1 : undefined}
+            className={`text-blue-400 underline font-medium ${submitting ? 'opacity-50 cursor-not-allowed' : 'hover:text-blue-300'}`}
           >
             {keysConfigured ? 'Manage keys' : 'Configure keys'}
           </a>
@@ -355,11 +419,24 @@ function AddFundDialog({ onClose, onCreated, exchanges = [] }) {
               )
             })}
           </div>
-          <p className="text-xs text-gray-400">
-            {presetsLoading && !presets
-              ? 'Loading global preset parameters…'
-              : 'Seeds entry spacing and regime scaling from your global preset. You can customize any parameter later.'}
-          </p>
+          {presetUnavailableMessage ? (
+            <RetryBanner
+              variant="inline"
+              tone={presetsError ? 'error' : 'warning'}
+              message={presetUnavailableMessage}
+              onRetry={reloadPresets}
+              retrying={presetsLoading}
+              disabled={submitting}
+              size="compact"
+              className="pt-1 text-xs"
+            />
+          ) : (
+            <p className="text-xs text-gray-400">
+              {presetsLoading && !hasValidSelectedPreset
+                ? 'Loading global preset parameters…'
+                : 'Seeds entry spacing and regime scaling from your global preset. You can customize any parameter later.'}
+            </p>
+          )}
         </fieldset>
 
         <FormCheckbox
@@ -375,7 +452,13 @@ function AddFundDialog({ onClose, onCreated, exchanges = [] }) {
         {!dryRun && !keysLoading && !keysConfigured && (
           <StatusAlert tone="warning" className="text-xs rounded-sm">
             Live mode requires configured {formatExchangeName(exchange)} API keys before starting.{' '}
-            <a href={keysHref} onClick={handleOpenKeys} className="underline font-medium text-amber-200 hover:text-white">
+            <a
+              href={keysHref}
+              onClick={handleOpenKeys}
+              aria-disabled={submitting || undefined}
+              tabIndex={submitting ? -1 : undefined}
+              className={`underline font-medium text-amber-200 ${submitting ? 'opacity-50 cursor-not-allowed' : 'hover:text-white'}`}
+            >
               Configure {formatExchangeName(exchange)} keys
             </a>
           </StatusAlert>
@@ -390,7 +473,7 @@ function AddFundDialog({ onClose, onCreated, exchanges = [] }) {
         <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2 pt-2">
           <Button
             type="button"
-            onClick={onClose}
+            onClick={handleCancel}
             disabled={submitting}
             variant="quiet" size="md" touchTarget="always"
           >
@@ -399,12 +482,36 @@ function AddFundDialog({ onClose, onCreated, exchanges = [] }) {
           <Button
             type="submit"
             loading={submitting}
+            disabled={!hasValidSelectedPreset}
             variant="primary" size="md" touchTarget="always" className="font-medium"
           >
             Create Fund
           </Button>
         </div>
       </form>
+      {pendingKeysHref && isDirty && !submitting && (
+        <ModalDialog
+          labelledBy="add-fund-discard-keys-title"
+          describedBy="add-fund-discard-keys-description"
+          maxWidthClassName="max-w-sm"
+          onClose={() => setPendingKeysHref(null)}
+        >
+          <h3 id="add-fund-discard-keys-title" className="text-white text-lg font-medium mb-3">
+            Discard Unsaved Changes?
+          </h3>
+          <p id="add-fund-discard-keys-description" className="text-gray-300 text-sm mb-4">
+            Your unsaved changes will be lost if you leave this dialog to configure API keys.
+          </p>
+          <div className="flex justify-end gap-3">
+            <Button variant="cancel" onClick={() => setPendingKeysHref(null)} data-dialog-initial-focus>
+              Keep Editing
+            </Button>
+            <Button variant="destructive" onClick={handleConfirmOpenKeys}>
+              Discard Changes
+            </Button>
+          </div>
+        </ModalDialog>
+      )}
     </ModalDialog>
   )
 }

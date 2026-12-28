@@ -1,7 +1,7 @@
 import AggressivenessPresets from '../src/components/AggressivenessPresets'
 import React from 'react'
 import { beforeEach, expect, it, vi } from 'vitest'
-import { fireEvent, renderHook, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, renderHook, screen, waitFor } from '@testing-library/react'
 import { renderWithToasts as render } from './renderWithToasts'
 import TransactionsRegime from '../src/components/TransactionsRegime'
 import AggressivenessControl from '../src/components/regime/AggressivenessControl'
@@ -81,8 +81,9 @@ it('transactions uses the fund pair when a separate product ID is unavailable', 
   expect(document.body.textContent).not.toContain('BTC')
 })
 
-it('regime dashboard presets failure surfaces an error, and retry() reloads presets', async () => {
+it('regime dashboard presets failure leaves presets null until retry() reloads them', async () => {
   let down = true
+  let presetRequests = 0
   mockApi([
     'GET /api/coinbase/regime/chart-data?pair=BTC-USD',
     'GET /api/coinbase/candles?pair=BTC-USD&granularity=ONE_MINUTE&limit=60',
@@ -92,16 +93,23 @@ it('regime dashboard presets failure surfaces an error, and retry() reloads pres
     'GET /api/presets/aggressiveness',
   ], async url => {
     url = String(url)
-    if (url.includes('/presets/aggressiveness')) return down ? fail(500) : ok({ presets: PRESETS })
+    if (url.includes('/presets/aggressiveness')) {
+      presetRequests += 1
+      return down ? fail(500) : ok({ presets: PRESETS })
+    }
     return ok({ status: {}, config: {}, detailFills: [] })
   })
   const { result } = renderHook(() => useRegimeDashboardData('coinbase', 'BTC-USD', '?pair=BTC-USD'))
-  await waitFor(() => expect(result.current.presetsError).toContain('Presets unavailable'))
+  await waitFor(() => {
+    expect(result.current.loading).toBe(false)
+    expect(result.current.chartLoading).toBe(false)
+    expect(presetRequests).toBe(1)
+  })
   expect(result.current.presets).toBeNull()
   down = false
-  await result.current.retry()
+  await act(async () => { await result.current.retry() })
   await waitFor(() => expect(result.current.presets).toEqual(PRESETS))
-  expect(result.current.presetsError).toBeNull()
+  expect(presetRequests).toBe(2)
 })
 
 it('aggressiveness control shows Presets unavailable with Retry', () => {

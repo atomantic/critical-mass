@@ -2,6 +2,7 @@
 // Offline check for unconverted Simple DCA state (removed in v3.3.0). Never starts services or queries exchanges.
 const { lstatSync, readdirSync, readFileSync } = require('node:fs');
 const { join } = require('node:path');
+if (require.main === module) require('../src/runtime-env').loadRuntimeEnv();
 const { DATA_DIR } = require('../src/config/paths');
 const { getConfiguredFunds, getGlobalConfig } = require('../src/config/config-utils');
 const { inspectDcaState, stateFilePath } = require('../src/dca-legacy/dca-deprecation');

@@ -17,6 +17,10 @@ keys, never touches an order path and never places, cancels or sizes an order.
 | Kraken (monitor only) | `api.kraken.com/0/public` `AssetPairs`, `Depth` | none |
 
 Reference FX (indicative only) comes from `api.frankfurter.app` (ECB rates).
+It has no stablecoins, so a stablecoin home currency (USDC, USDT, GUSD, PYUSD,
+RLUSD, USDG, DAI; EURC) uses its pegged currency's rates (USD; EUR for EURC) at
+1:1, for reference only. Executable routes still need real conversion markets or
+the venue parity above.
 
 ## How a poll works
 
@@ -44,8 +48,10 @@ Reference FX (indicative only) comes from `api.frankfurter.app` (ECB rates).
 
 ## Book skew
 
-Books are read one at a time at each venue's rate-limit spacing, so a full poll
-can span 30s. Pair edges and routes are evaluated on the whole snapshot. A route
+Each venue's book requests start at least its rate-limit spacing apart
+(`minRequestSpacingMs`). Up to four (`MAX_IN_FLIGHT_BOOKS`) can overlap; when all
+four slots are busy the next start waits for one to finish. The poll then waits
+for every outstanding request before it evaluates the snapshot. Pair edges and routes are evaluated on the whole snapshot. A route
 may only alert from books that are fresh together: its BTC books within 5s and
 all its books within 10s. An alert candidate that is not (`stale`) has just its
 own books re-fetched, FX first, and is re-evaluated (up to three candidates per

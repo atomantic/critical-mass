@@ -286,6 +286,23 @@ it('hides dismissed alerts behind a collapsed toggle', async () => {
   expect(screen.getByRole('button', { name: 'Hide 1 dismissed alert' })).toBeTruthy()
 })
 
+it('shows the close reason on a closed alert and plain "closed" when none was recorded', async () => {
+  const stopped = { ...opportunity, id: 'closed-venue', pair: 'BTC/GBP', status: 'closed', closedAt: new Date().toISOString(), closeReason: 'venue disabled' }
+  const ended = { ...opportunity, id: 'closed-market', pair: 'BTC/JPY', status: 'closed', closedAt: new Date().toISOString() }
+  replyToApi.mockImplementation(async (url) => {
+    if (url === '/api/arbitrage/status') return ok(status)
+    if (url === '/api/arbitrage/snapshot') return ok(snapshot)
+    if (url.startsWith('/api/arbitrage/alerts')) return ok({ success: true, items: [opportunity, stopped, ended] })
+    return ok({ success: true })
+  })
+  render(<ArbitrageDashboard />)
+  const stoppedCard = (await screen.findByText('closed: venue disabled')).closest('.rounded-lg')
+  expect(within(stoppedCard).queryByText('closed', { exact: true })).toBeNull()
+  const endedCard = screen.getByText('BTC/JPY').closest('.rounded-lg')
+  expect(within(endedCard).getByText('closed', { exact: true })).toBeTruthy()
+  expect(within(endedCard).queryByText(/closed:/)).toBeNull()
+})
+
 it('warns when the gateway is newer than this admin build', async () => {
   replyToApi.mockImplementation(async (url) => {
     if (url === '/api/arbitrage/status') return ok({ ...status, dashboardVersion: 99 })
@@ -957,4 +974,55 @@ it('resets loaded alert pages back to 1 after clearing history', async () => {
     .filter(([url, options]) => url.startsWith('/api/arbitrage/alerts') && options?.method !== 'DELETE')
     .map(([url]) => url)
   expect(alertUrlsAfterClear).toEqual(['/api/arbitrage/alerts?limit=500'])
+})
+
+it('shows why Reference FX is unavailable', async () => {
+  const answer = replyToApi.getMockImplementation()
+  replyToApi.mockImplementation(async (url, options) => url === '/api/arbitrage/status'
+    ? ok({ ...status, referenceFx: { enabled: true, error: 'no reference rates for ABCDEF' } })
+    : answer(url, options))
+  render(<ArbitrageDashboard />)
+  expect(await screen.findByText('Reference FX: unavailable (no reference rates for ABCDEF)')).toBeTruthy()
+})
+
+it('dispatches only one dismiss POST on rapid pre-render double clicks and re-enables after error', async () => {
+  const pendingDismiss = Promise.withResolvers()
+  const dismissCalls = []
+  mockApi([
+    'GET /api/arbitrage/alerts?limit=500',
+    'GET /api/arbitrage/snapshot',
+    'GET /api/arbitrage/status',
+    'POST /api/arbitrage/dismiss/opp-1',
+  ], async (url, options) => {
+    if (url === '/api/arbitrage/dismiss/opp-1' && options?.method === 'POST') {
+      dismissCalls.push(url)
+      return pendingDismiss.promise
+    }
+    if (url === '/api/arbitrage/status') return ok(status)
+    if (url === '/api/arbitrage/snapshot') return ok(snapshot)
+    if (url.startsWith('/api/arbitrage/alerts')) return ok({ success: true, items: [opportunity] })
+    return ok({ success: true })
+  })
+
+  render(<ArbitrageDashboard />)
+  expect(await screen.findByText('Opportunity')).toBeTruthy()
+  const dismissBtn = screen.getByRole('button', { name: 'Dismiss' })
+
+  act(() => {
+    fireEvent.click(dismissBtn)
+    fireEvent.click(dismissBtn)
+  })
+
+  expect(dismissCalls).toHaveLength(1)
+  expect(dismissBtn.getAttribute('aria-disabled')).toBe('true')
+  expect(dismissBtn.getAttribute('aria-busy')).toBe('true')
+
+  await act(async () => {
+    pendingDismiss.resolve(Response.json({ error: 'Dismiss unavailable' }, { status: 503 }))
+  })
+  expect((await screen.findByRole('alert')).textContent).toContain('Dismiss unavailable')
+  await waitFor(() => {
+    expect(dismissBtn.getAttribute('aria-disabled')).toBeNull()
+    expect(dismissBtn.getAttribute('aria-busy')).toBeNull()
+  })
 })

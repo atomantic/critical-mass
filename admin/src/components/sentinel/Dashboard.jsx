@@ -17,6 +17,7 @@ import { useState, useRef, useEffect, useLayoutEffect } from 'react'
 import { DurationInput, FormFieldset, FormInput, FormSelect } from '../ui/FormControls'
 import SaveBar from '../ui/SaveBar'
 import { useDraftConfig } from '../../hooks/useDraftConfig'
+import { useMutationLocks } from '../../hooks/useMutationLocks'
 import DestructiveConfirmation from '../ui/DestructiveConfirmation'
 import { useRealtimeConnection } from '../../hooks/useRealtimeConnection'
 import { apiPost, apiPut, apiDelete, describeMutationFailure } from '../../utils/apiClient'
@@ -193,13 +194,12 @@ function SentinelDashboardContent() {
   const [polling, setPolling] = useState(false)
   const [pollIntervalError, setPollIntervalError] = useState('')
   const notify = useNotify()
-  const [configWritePending, setConfigWritePending] = useState(false)
-  const configWriteActive = useRef(false)
+  const { isLocked, isBusy, hasBusy, runLocked } = useMutationLocks()
   const confirmedConfig = useRef(null)
   const configReadbackRequired = useRef(false)
   const [configUncertain, setConfigUncertain] = useState(false)
   const [configWarning, setConfigWarning] = useState(null)
-  const configWriteBlocked = configWritePending || configUncertain
+  const configWriteBlocked = isBusy('config') || configUncertain
   const [togglingFeed, setTogglingFeed] = useState(null)
   const [confirmation, setConfirmation] = useState(null)
   const [confirmationError, setConfirmationError] = useState('')
@@ -208,7 +208,6 @@ function SentinelDashboardContent() {
   // New feed form
   const [newFeedName, setNewFeedName] = useState('')
   const [newFeedUrl, setNewFeedUrl] = useState('')
-  const [dismissingIds, setDismissingIds] = useState(() => new Set())
   const [dismissingAll, setDismissingAll] = useState(false)
   const [showDismissed, setShowDismissed] = useState(false)
 
@@ -263,26 +262,12 @@ function SentinelDashboardContent() {
     }
   }
 
-  const handleDismiss = async (alertId) => {
-    setDismissingIds(prev => {
-      const next = new Set(prev)
-      next.add(alertId)
-      return next
-    })
-    try {
-      if (await request('Could not dismiss alert', () => apiPost(`/api/sentinel/dismiss/${alertId}`))) {
-        setAlerts(prev => prev?.map(a => a.id === alertId ? { ...a, dismissed: true } : a))
-        fetchStatus()
-      }
-    } finally {
-      setDismissingIds(prev => {
-        if (!prev.has(alertId)) return prev
-        const next = new Set(prev)
-        next.delete(alertId)
-        return next
-      })
+  const handleDismiss = (alertId) => runLocked(`dismiss:${alertId}`, async () => {
+    if (await request('Could not dismiss alert', () => apiPost(`/api/sentinel/dismiss/${alertId}`))) {
+      setAlerts(prev => prev?.map(a => a.id === alertId ? { ...a, dismissed: true } : a))
+      fetchStatus()
     }
-  }
+  })
 
   const handleDismissAllActive = async () => {
     const ids = (activeAlerts || []).map(alert => alert.id)
@@ -308,10 +293,8 @@ function SentinelDashboardContent() {
   // A successful save answers with the saved config, plus a warning when only
   // the alert-state write failed.
   const saveConfig = async (updates, options) => {
-    if (configWriteActive.current || configReadbackRequired.current) return null
-    configWriteActive.current = true
-    setConfigWritePending(true)
-    try {
+    if (configReadbackRequired.current) return null
+    return runLocked('config', async () => {
       const result = await apiPut('/api/sentinel/config', updates).catch(error => ({ ok: false, status: 0, error: error.message }))
       // Revoke reads started before the outcome, including polls during the PUT.
       invalidateStatus()
@@ -335,10 +318,7 @@ function SentinelDashboardContent() {
       if (options?.throwOnError) throw new Error(message)
       notify('error', message)
       return null
-    } finally {
-      configWriteActive.current = false
-      setConfigWritePending(false)
-    }
+    }, { onLocked: () => null })
   }
 
   const saveSentinelSettings = async (draft, baseline) => {
@@ -410,7 +390,7 @@ function SentinelDashboardContent() {
   const handleToggleFeed = async (index) => {
     const feeds = [...(status?.config?.feeds || [])]
     // saveConfig drops a write while another runs; do not mark that switch busy.
-    if (!feeds[index] || configWriteActive.current) return
+    if (!feeds[index] || isLocked('config')) return
     feeds[index] = { ...feeds[index], enabled: !feeds[index].enabled }
     setTogglingFeed(index)
     try {
@@ -529,7 +509,7 @@ function SentinelDashboardContent() {
         {!alert.dismissed && (
           <Button
             onClick={() => handleDismiss(alert.id)}
-            loading={dismissingIds.has(alert.id)}
+            loading={isBusy(`dismiss:${alert.id}`)}
             disabled={dismissingAll}
             variant="quiet" size="xs" touchTarget="always" className="shrink-0"
             title="Dismiss"
@@ -665,7 +645,7 @@ function SentinelDashboardContent() {
                   <Button
                     onClick={handleDismissAllActive}
                     loading={dismissingAll}
-                    disabled={dismissingIds.size > 0}
+                    disabled={hasBusy(key => key.startsWith('dismiss:'))}
                     variant="quiet"
                     size="xs"
                     touchTarget="always"

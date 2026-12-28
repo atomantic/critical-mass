@@ -124,7 +124,7 @@ it('creates a fund from Overview and waits for the shell list before opening the
   ], async (url, options) => {
     if (url === '/api/exchanges') return created ? pending : response({ exchanges: [geminiFund] })
     if (url === '/api/gemini/keys') return response({ configured: true })
-    if (url === '/api/presets/aggressiveness') return response({ presets: {} })
+    if (url === '/api/presets/aggressiveness') return response({ presets: { moderate: { kFactor: 0.65, minIntervalMs: 120000 } } })
     if (url === '/api/gemini/funds' && options?.method === 'POST') {
       created = true
       return response({ success: true })
@@ -135,7 +135,9 @@ it('creates a fund from Overview and waits for the shell list before opening the
   fireEvent.click(await screen.findByRole('button', { name: '+ Add Fund' }, { timeout: 5000 }))
   const dialog = screen.getByRole('dialog', { name: 'Add Fund' })
   fireEvent.change(within(dialog).getByLabelText('Pair'), { target: { value: 'ETHUSD' } })
-  fireEvent.click(within(dialog).getByRole('button', { name: 'Create Fund' }))
+  const createButton = within(dialog).getByRole('button', { name: 'Create Fund' })
+  await waitFor(() => expect(createButton.disabled).toBe(false))
+  fireEvent.click(createButton)
   await waitFor(() => expect(created).toBe(true))
   expect(window.location.pathname).toBe('/')
   await act(async () => release(response({ exchanges: [geminiFund, { ...geminiFund, pair: 'ETHUSD', productId: 'ETHUSD' }] })))

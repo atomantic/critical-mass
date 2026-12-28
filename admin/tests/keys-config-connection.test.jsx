@@ -106,3 +106,15 @@ it('guards unsaved key edits against route navigation and page unload until disc
   expect(await screen.findByText('Gateway destination')).toBeTruthy()
   window.history.replaceState({}, '', '/')
 })
+
+it('reserves scroll room for the sticky Save bar and releases it on discard (#3426)', async () => {
+  mockApi(['GET /api/gemini/keys'], async () => Response.json({ configured: false, fields: {} }))
+  render(<KeysConfig exchange="gemini" funds={[]} />)
+  const published = () => document.documentElement.style.getPropertyValue('--sticky-bottom-height')
+  fireEvent.change(await screen.findByLabelText(/API Key/), { target: { value: 'account-abc' } })
+  expect(document.querySelector('[data-settings-save-bar]').className).toContain('[@media(min-height:480px)]:sticky')
+  expect(published()).toMatch(/px$/)
+  document.documentElement.style.setProperty('--sticky-bottom-height', '70px')
+  fireEvent.click(screen.getByRole('button', { name: /discard/i }))
+  await waitFor(() => expect(published()).toBe('0px'))
+})

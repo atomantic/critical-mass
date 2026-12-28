@@ -415,11 +415,20 @@ const registerUpdownRoutes = (app, deps) => {
         action: 'start',
         error: err.message,
       });
-      res.status(500).json({ success: false, error: 'UpDown service failed to start' });
+      const status = SWITCH_REFUSAL_STATUS[err?.code];
+      if (!status) throw err;
+      res.status(status).json({ success: false, error: err.message, code: err.code });
     }
   });
 
   app.post('/api/updown/stop', async (req, res) => {
+    if (updownService.isSwitching()) {
+      return res.status(409).json({
+        success: false,
+        error: 'A price source switch is running; stop UpDown when it finishes',
+        code: 'UPDOWN_SWITCH_BUSY',
+      });
+    }
     await updownService.stop();
     updownRouteLogger('/api/updown/stop').info('ℹ️ 📊 UpDown service stopped via API', { action: 'stop' });
     res.json({ success: true });

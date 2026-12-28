@@ -1,15 +1,4 @@
-const EXCHANGE_LABELS = {
-  coinbase: 'Coinbase',
-  gemini: 'Gemini',
-  cryptocom: 'Crypto.com',
-}
-
-export function formatExchangeName(exchange) {
-  if (!exchange || typeof exchange !== 'string') return 'Exchange'
-  const key = exchange.trim().toLowerCase()
-  if (!key) return 'Exchange'
-  return EXCHANGE_LABELS[key] || `${key[0].toUpperCase()}${key.slice(1)}`
-}
+import { formatExchangeName } from '../components/exchangeStyles.js'
 
 const ENGINE_UNAVAILABLE_PREFIX_RE = /^Engine unavailable:\s*/i
 const ENGINE_ERROR_PREFIX_RE = /^Engine error:\s*/i
@@ -44,7 +33,7 @@ export function formatOperatorError(rawError, {
   const wsClosedMatch = trimmed.match(IPC_WS_CLOSED_RE)
   const timeoutMatch = trimmed.match(IPC_TIMEOUT_RE)
   const matchedExchange = notConnectedMatch?.[1] || wsClosedMatch?.[1] || timeoutMatch?.[1] || exchange
-  const exchangeName = formatExchangeName(matchedExchange)
+  const exchangeName = formatExchangeName(typeof matchedExchange === 'string' ? matchedExchange.trim() : '') || 'Exchange'
 
   if (timeoutMatch) {
     return {

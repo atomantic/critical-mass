@@ -519,7 +519,6 @@ const createMarketDataService = (exchange, pair) => {
     start,
     stop,
     getMarketState,
-    getRegimeState,
     getStatus,
     isConnected: () => isConnected,
     getOpenOrders,

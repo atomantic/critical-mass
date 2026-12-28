@@ -9,7 +9,7 @@ places, modifies or cancels an order.
 ## Data
 
 - Trades: 44 app orders → 51 buy→sell cycles (Feb 19 – Nov 15 2026), 50 wins,
-  1 loss, +$3,638.08. Imported into the trade log by
+  1 loss. Imported into the trade log by
   `scripts/import-updown-app-history.js` (dry run by default).
 - Candles: Coinbase BTC-USD 1m, Jan 15 – Nov 16 2026 (439k bars), fetched from the
   public market endpoint by `scripts/fetch-updown-candles.js`. The backtests use these; the
