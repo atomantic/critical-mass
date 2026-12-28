@@ -42,10 +42,11 @@ const isPerFundFile = (filename) => {
  * @param {string} params.root - Data-directory root holding `<exchange>/`
  * @param {string} params.exchange - Exchange directory name
  * @param {string} params.pair - Destination fund subdirectory
+ * @param {string} [params.liveRoot] - Destination data directory, so a set-aside copy saved there is never replaced
  * @returns {{moved: string[], setAside: string[], skipped: string[]}} File names relocated, set aside and skipped
- * @throws {Error} When the set-aside name is already taken
+ * @throws {Error} When the set-aside name is taken in the tree, or holds different bytes under `liveRoot`
  */
-const normalizeExchangeTreeToPairs = ({ root, exchange, pair }) => {
+const normalizeExchangeTreeToPairs = ({ root, exchange, pair, liveRoot }) => {
   const exchangeDir = path.join(root, exchange);
   if (!fs.existsSync(exchangeDir)) return { moved: [], setAside: [], skipped: [] };
 
@@ -70,8 +71,10 @@ const normalizeExchangeTreeToPairs = ({ root, exchange, pair }) => {
       moved.push(name);
     } else if (PER_FUND_FILES.includes(name)) {
       const aside = `${dst}.exchange-level`;
-      if (fs.existsSync(aside)) {
-        throw new Error(`Cannot set aside ${exchange}/${name}: ${exchange}/${pair}/${name}.exchange-level already exists`);
+      const relative = path.relative(root, aside);
+      const live = liveRoot && path.join(liveRoot, relative);
+      if (fs.existsSync(aside) || (live && fs.existsSync(live) && !filesIdentical(src, live))) {
+        throw new Error(`Cannot set aside ${exchange}/${name}: ${relative} already exists`);
       }
       fs.renameSync(src, aside);
       setAside.push(name);

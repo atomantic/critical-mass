@@ -387,6 +387,29 @@ describe('restoreBackup with a per-fund file at both levels (issue #3444)', () =
   }
 });
 
+describe('restoreBackup keeps a saved .exchange-level copy (issue #3444)', () => {
+  it('allows a repeat restore and refuses to replace different bytes', async () => {
+    const { source, filename } = await makeLegacyLayoutArchive(configWith({ coinbase: 'BTC-USDC' }), {
+      'coinbase/transactions.tsv': 'exchange-tx\n',
+      'coinbase/BTC-USDC/transactions.tsv': 'fund-tx\n',
+    });
+    const dest = makeInstall('dest', configWith({ coinbase: 'BTC-USDC' }));
+    const aside = path.join(dest.dataDir, 'coinbase', 'BTC-USDC', 'transactions.tsv.exchange-level');
+    transferArchive(source, dest, filename);
+    const options = { paths: dest.paths, logger: silentLogger };
+
+    assert.equal((await restoreBackup(filename, options)).success, true);
+    const repeat = await restoreBackup(filename, options);
+    assert.equal(repeat.success, true, repeat.error);
+
+    write(aside, 'earlier-tx\n');
+    const result = await restoreBackup(filename, options);
+    assert.equal(result.success, false);
+    assert.match(String(result.error), /already exists/);
+    assert.equal(read(aside), 'earlier-tx\n');
+  });
+});
+
 /** Strip the manifest to reproduce a pre-v2.24.1 archive. */
 const stripManifest = (source, filename) => {
   require('child_process').spawnSync('zip', ['-q', '-d', path.join(source.dataDir, 'backups', filename), 'backup-manifest.json']);

@@ -320,9 +320,9 @@ const stageRestoreConfig = ({ tempDir, destination, acknowledgements, filename, 
 
 /**
  * Translate legacy files inside the staging tree before collecting the apply set.
- * @param {{ tempDir: string, layout: ReturnType<typeof planLayoutTranslation>, entries: string[], filename: string, logger: {info: Function}}} options
+ * @param {{ tempDir: string, dataDir: string, layout: ReturnType<typeof planLayoutTranslation>, entries: string[], filename: string, logger: {info: Function}}} options
  */
-const translateStagedLegacyLayout = ({ tempDir, layout, entries, filename, logger }) => {
+const translateStagedLegacyLayout = ({ tempDir, dataDir, layout, entries, filename, logger }) => {
   if (layout.unresolvable.length > 0) {
     return { code: 'legacy-layout-unresolvable-pair', error: unresolvableLayoutError(layout.unresolvable) };
   }
@@ -345,7 +345,7 @@ const translateStagedLegacyLayout = ({ tempDir, layout, entries, filename, logge
     return { code: 'legacy-layout-placement-intents-conflict', error: intentCollisionError(intentConflicts) };
   }
   for (const { exchange, pair } of layout.translations) {
-    const { moved, setAside, skipped } = normalizeExchangeTreeToPairs({ root: tempDir, exchange, pair });
+    const { moved, setAside, skipped } = normalizeExchangeTreeToPairs({ root: tempDir, exchange, pair, liveRoot: dataDir });
     logger.info(`ℹ️ 💾 Restore translated legacy layout ${exchange}/ → ${exchange}/${pair}: ${moved.length} file(s) relocated (${moved.join(', ') || 'none'}), ${setAside.length} set aside as .exchange-level (${setAside.join(', ') || 'none'}), ${skipped.length} skipped`, {
       action: 'restore-legacy-layout', filename, exchange, pair, moved: moved.length, setAside: setAside.length, skipped: skipped.length,
     });
@@ -461,7 +461,7 @@ const stageRestore = async (filename, options = {}) => {
     // would shadow. Root accounting uses the same fund paths as its reader.
     const targets = new Map((layout.rootTranslation?.files || []).map(({ name, target }) => [name, target]));
     const compatible = await checkPersistedPayloadsAsync(tempDir, entries, targets);
-    const refusal = translateStagedLegacyLayout({ tempDir, layout, entries, filename, logger });
+    const refusal = translateStagedLegacyLayout({ tempDir, dataDir, layout, entries, filename, logger });
     if (refusal) return { ok: false, ...refusal };
 
     const restoredFunds = restoredArchiveFunds(tempDir, snapshot);
