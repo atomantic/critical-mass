@@ -13,7 +13,11 @@ const { normalizeExchangeBlock } = require('../config/config-utils');
 const { isPerFundFile, legacyRootArtifactTarget, legacyRootArtifactCandidates, PAIR_MIGRATION_CONFLICT_FILES } = require('./backup-legacy-layout');
 const { ROOT_COMPARE_MAX_BYTES, spawnAsync, unzipMember } = require('./backup-common');
 
-const { FUND_STATE_FILENAMES } = require('../config/fund-paths');
+const { FUND_STATE_FILENAMES, PER_FUND_FILES } = require('../config/fund-paths');
+const builtinExchanges = require('../config/exchanges');
+
+/** Built-in exchange names: the same set layout-preflight.js refuses startup for. */
+const BUILTIN_EXCHANGES = new Set(builtinExchanges.map(({ name }) => name));
 
 /**
  * Non-exchange top-level entries a layout scan must never treat as an exchange
@@ -24,9 +28,11 @@ const NON_EXCHANGE_DIRS = new Set(['backups']);
 /**
  * Whether `<root>/<exchange>/` holding exactly `filenames` is a pre-multi-pair
  * exchange tree: it has per-fund files at the exchange level, and it is either
- * a configured exchange or carries an unmistakable fund-state file. The second
- * arm keeps an unconfigured directory that merely holds a price cache from
- * being mistaken for an exchange.
+ * a configured exchange, carries an unmistakable fund-state file, or is a
+ * built-in exchange holding an exact active per-fund file. The last arm matches
+ * layout-preflight.js, so a restore cannot leave a file that blocks startup
+ * with exit 78. Exact names only: `.bak` siblings and price caches under an
+ * unconfigured exchange still do not count.
  *
  * @param {string} exchange
  * @param {string[]} filenames - File names directly under the exchange directory
@@ -35,7 +41,9 @@ const NON_EXCHANGE_DIRS = new Set(['backups']);
  */
 const isLegacyExchangeLayout = (exchange, filenames, knownExchanges) =>
   filenames.some(isPerFundFile)
-  && (knownExchanges.has(exchange) || filenames.some((name) => FUND_STATE_FILENAMES.includes(name)));
+  && (knownExchanges.has(exchange)
+    || filenames.some((name) => FUND_STATE_FILENAMES.includes(name))
+    || (BUILTIN_EXCHANGES.has(exchange) && filenames.some((name) => PER_FUND_FILES.includes(name))));
 
 /**
  * Group an archive's entry paths by top-level directory, keeping only the file

@@ -200,6 +200,54 @@ it('one confirmation acknowledges only the fund removals shown in the compatibil
   })
 })
 
+it('compatible archive lists each fund with its dry-run or live mode inside the Confirm Restore dialog', async () => {
+  compatibility.funds = [
+    { exchange: 'coinbase', pair: 'ETH-USDC', productId: 'ETH-USDC', totalAllocation: 100, dryRun: true },
+    { exchange: 'gemini', pair: 'BTC-USD', productId: 'BTC-USD', totalAllocation: 200, dryRun: false },
+  ]
+  render(<BackupRestore />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Restore' }))
+  const dialog = await screen.findByRole('dialog')
+  expect(await within(dialog).findByText(/This archive restores 2 funds/)).toBeTruthy()
+  expect(within(dialog).getByText('coinbase/ETH-USDC · dry-run')).toBeTruthy()
+  expect(within(dialog).getByText('gemini/BTC-USD · live')).toBeTruthy()
+  expect(within(dialog).queryByText(/carries no configured funds/)).toBeNull()
+})
+
+it('a compatible archive with an explicit empty funds list says it carries no configured funds', async () => {
+  compatibility.funds = []
+  render(<BackupRestore />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Restore' }))
+  const dialog = await screen.findByRole('dialog')
+  expect(await within(dialog).findByText('This archive carries no configured funds.')).toBeTruthy()
+})
+
+it.each([
+  ['a legacy archive', { success: true, compatible: true, legacy: true }, /restores data files only/],
+  ['a compatible response without a funds array', { success: true, compatible: true }, /replaces the fund configuration/],
+])('%s does not render the fund preview or empty-funds notice', async (_name, response, shown) => {
+  compatibility = response
+  render(<BackupRestore />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Restore' }))
+  const dialog = await screen.findByRole('dialog')
+  expect(await within(dialog).findByText(shown)).toBeTruthy()
+  expect(within(dialog).queryByText(/carries no configured funds/)).toBeNull()
+  expect(within(dialog).queryByText(/This archive restores/)).toBeNull()
+})
+
+it('a legacy archive that unexpectedly carries a funds array still renders no fund preview', async () => {
+  compatibility = {
+    success: true, compatible: true, legacy: true,
+    funds: [{ exchange: 'coinbase', pair: 'ETH-USDC', productId: 'ETH-USDC', totalAllocation: 100, dryRun: true }],
+  }
+  render(<BackupRestore />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Restore' }))
+  const dialog = await screen.findByRole('dialog')
+  expect(await within(dialog).findByText(/restores data files only/)).toBeTruthy()
+  expect(within(dialog).queryByText(/This archive restores/)).toBeNull()
+  expect(within(dialog).queryByText('coinbase/ETH-USDC · dry-run')).toBeNull()
+})
+
 it('full archive Restore confirmation lives in a dialog, returns focus to Restore, and cannot be dismissed while restoring', async () => {
   let release
   writeResponse = () => new Promise(resolve => { release = () => resolve(json(200, { success: true, message: 'Restored 1 files' })) })
