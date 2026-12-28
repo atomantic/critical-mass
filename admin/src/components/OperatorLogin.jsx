@@ -19,6 +19,7 @@ export default function OperatorLogin({ children }) {
   const [fieldErrors, setFieldErrors] = useState({})
   const [submitting, setSubmitting] = useState(false)
   const submittingRef = useRef(false)
+  const rejectedFieldRef = useRef(null)
   const sessionProbeRef = useRef(null)
   // True while this component holds realtime paused. A probe that finds the
   // session still valid must resume it, or live updates stop until a reload.
@@ -75,6 +76,18 @@ export default function OperatorLogin({ children }) {
     checkSession()
   }, [])
 
+  // Put focus on a rejected field once its error has rendered, so a correction
+  // can be typed at once even when the submit button was clicked. Focus that
+  // the operator moved to another field stays there.
+  useEffect(() => {
+    const id = rejectedFieldRef.current
+    if (!id) return
+    rejectedFieldRef.current = null
+    const active = document.activeElement
+    if (active && active !== document.body && active.type !== 'submit') return
+    document.getElementById(id)?.focus()
+  }, [fieldErrors])
+
   const clearFieldErrors = (...keys) => {
     setFieldErrors(prev => {
       if (!keys.some(key => prev[key])) return prev
@@ -116,11 +129,9 @@ export default function OperatorLogin({ children }) {
           ? 'That password was not accepted.'
           : `Sign-in failed (HTTP ${result.status}).`
       const message = result.data?.error || fallback
-      // Put focus on the rejected field, so a correction can be typed at once
-      // even when the Sign in button was clicked.
       const rejectField = (field, id) => {
+        rejectedFieldRef.current = id
         setFieldErrors({ [field]: message })
-        document.getElementById(id)?.focus()
       }
       if (!bootstrapRequired && result.status === 401) {
         rejectField('password', 'operator-password')

@@ -203,7 +203,8 @@ describe('OperatorLogin session expiry', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2)
     expect(password.readOnly).toBe(true)
     expect(password.disabled).toBe(false)
-    // Enter in a field submits through the busy button: nothing more is sent.
+    // The form's own guard drops a submit that bypasses the busy button.
+    // (jsdom has no implicit submission; ui-button.test.jsx covers the button.)
     fireEvent.submit(password.closest('form'))
     expect(fetchMock).toHaveBeenCalledTimes(2)
     resolveSubmit(Response.json({}, { status: 401 }))

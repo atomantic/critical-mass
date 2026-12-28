@@ -227,6 +227,9 @@ function AddFundDialog({ onClose, onCreated, exchanges = [] }) {
           onChange={submitting ? () => {} : handleExchangeChange}
           options={exchangeNames.map((name) => ({ value: name, label: formatExchangeName(name) }))}
           aria-disabled={submitting || undefined}
+          // Keep the picker closed too, or it accepts a choice the form discards.
+          onMouseDown={submitting ? event => event.preventDefault() : undefined}
+          onKeyDown={submitting ? event => { if (event.key !== 'Tab') event.preventDefault() } : undefined}
         />
 
         <FormInput
