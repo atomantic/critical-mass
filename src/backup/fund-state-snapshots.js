@@ -20,16 +20,14 @@ const { ensureBackupsDirAsync, FUND_STATE_MANIFEST_FILENAME, readEffectiveConfig
 const { NON_EXCHANGE_DIRS } = require('./backup-layout-translation');
 
 const FUND_STATE_MANIFEST_VERSION = 1;
-// manual-trades.json and pending-corrective-buys.json name the open recovery
-// buys that engine startup must not cancel as orphans; a fund restored without
-// them loses those buys and their sell pairing.
+// manual-trades.json names the sell and recovery-buy pairs the manual trade
+// tracker follows; a fund restored without it loses that pairing.
 const FUND_STATE_SNAPSHOT_FILENAMES = [
   'fill-ledger.json',
   'regime-state.json',
   'state.json',
   'dry-run-state.json',
   'manual-trades.json',
-  'pending-corrective-buys.json',
 ];
 // Placement intents are safety metadata, not accounting: a missing file means
 // "no intents at snapshot time", never "erase the destination's blockers". They
@@ -280,7 +278,7 @@ const validateFundStateSnapshotAsync = async (snapshotDir, snapshotId, stagedMan
         filenames.add(name);
         const file = `${identity}/${name}`;
         const kind = classifyPayloadPath(file) ?? (name === PLACEMENT_INTENTS_FILENAME ? 'placement-intents' : null);
-        if (kind === 'placement-intents' || kind === 'manual-trades' || kind === 'corrective-buys') {
+        if (kind === 'placement-intents' || kind === 'manual-trades') {
           const checked = validatePersistedPayload(file, await openCheckedFile([fund.exchange, fund.pair, name], true), kind);
           if (!checked.ok) throw new Error(checked.error);
         } else {

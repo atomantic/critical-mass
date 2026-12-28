@@ -164,12 +164,13 @@ const NON_PORTABLE_ARTIFACTS = [
 ];
 
 /**
- * Per-fund files the engine no longer uses (issue #2777). New full archives and
+ * Per-fund files the engine no longer uses (closed-trades.json, #2777;
+ * pending-corrective-buys.json, #3445). New full archives and
  * fund-state snapshots leave them out; backups taken before still list them,
  * and restoring one copies the old file back unchanged (nothing reads it). No
  * code deletes a copy already on disk.
  */
-const RETIRED_FUND_STATE_FILENAMES = ['closed-trades.json'];
+const RETIRED_FUND_STATE_FILENAMES = ['closed-trades.json', 'pending-corrective-buys.json'];
 
 const buildZipExcludeArgs = ({ includePriceCache = false, includeTelemetry = false } = {}) => {
   const patterns = NON_PORTABLE_ARTIFACTS.flatMap(({ zip }) => zip);

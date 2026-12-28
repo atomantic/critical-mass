@@ -39,11 +39,11 @@ const exerciseFundRestoreGeneration = async (t, format) => {
   write(path.join(fund, 'fill-ledger.json'), [{ orderId: 'later-sell' }]);
   write(path.join(fund, 'closed-trades.json'), [{ sellOrderId: 'later-sell', pnl: 25 }]);
   write(path.join(fund, 'manual-trades.json'), { trades: [{ buyOrderId: 'later-manual' }] });
-  write(path.join(fund, 'pending-corrective-buys.json'), [{ buyOrderId: 'later-corrective' }]);
   write(path.join(fund, 'state.json'), { laterPosition: true });
   write(path.join(fund, 'dry-run-state.json'), { version: 1, state: { position: { realizedPnL: 25 } } });
   const protectedFiles = [
     path.join(fund, 'chart-data-buffer.json'),
+    path.join(fund, 'pending-corrective-buys.json'),
     path.join(dataDir, 'coinbase', 'ETH-USDC', 'closed-trades.json'),
     path.join(dataDir, 'coinbase', 'ETH-USDC', 'dry-run-state.json'),
     path.join(dataDir, 'coinbase-keys.json'),
@@ -60,7 +60,7 @@ const exerciseFundRestoreGeneration = async (t, format) => {
   assert.deepEqual(ledger, []);
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(fund, 'closed-trades.json'), 'utf8')), [{ sellOrderId: 'later-sell', pnl: 25 }],
     'the retired closed-trades.json is neither backed up nor touched by restore');
-  for (const name of ['manual-trades.json', 'pending-corrective-buys.json', 'state.json']) {
+  for (const name of ['manual-trades.json', 'state.json']) {
     assert.equal(fs.existsSync(path.join(fund, name)), false, `${name} must return to absence`);
   }
   assert.equal(dryRun.loadState('coinbase', 'BTC-USDC'), null, 'cold dry-run reader must see the snapshot reset');
