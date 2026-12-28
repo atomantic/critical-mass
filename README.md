@@ -233,8 +233,9 @@ exchange.
 
 1. Check its open orders on the exchange.
 2. Stop the fund, open its dashboard, and use **Convert DCA**.
-3. After checking the exchange, resolve any leftover Simple DCA placements under **Unresolved Placements**.
-4. Once every fund is converted, stop the stack and set `global.simpleDcaEnabled` to `false` in `data/config.json`.
+3. Before you start the fund, cancel its remaining Simple DCA sell orders on the exchange and confirm they are no longer open. Converting does not cancel them.
+4. After checking the exchange, resolve any leftover Simple DCA placements under **Unresolved Placements**.
+5. Once every fund is converted, stop the stack and set `global.simpleDcaEnabled` to `false` in `data/config.json`.
 
 **A buy awaiting fill recovery.** Convert DCA refuses a fund whose Simple DCA
 buy is still awaiting fill recovery. Resolve it first with **Resume buy

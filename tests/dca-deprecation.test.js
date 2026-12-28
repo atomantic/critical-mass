@@ -41,7 +41,7 @@ it('keeps an unused regime-only install quiet, but warns while simpleDcaEnabled 
   const { lines } = fixture(files, { enabled: true });
   assert.deepEqual(lines, [{
     level: 'WARN',
-    message: 'global.simpleDcaEnabled is set, but Simple DCA has been removed: nothing schedules, places or tracks Simple DCA orders. Open Simple DCA sells stay on the exchange until you cancel them or convert the fund. Use Convert DCA on each fund listed below. Once every fund is converted, stop the stack, then set global.simpleDcaEnabled to false in data/config.json.',
+    message: 'global.simpleDcaEnabled is set, but Simple DCA has been removed: nothing schedules, places or tracks Simple DCA orders. Open Simple DCA sells stay on the exchange until you cancel them; converting a fund does not cancel them. Use Convert DCA on each fund listed below. Once every fund is converted, stop the stack, then set global.simpleDcaEnabled to false in data/config.json.',
   }]);
   // Only `true` counts as set.
   for (const enabled of [undefined, 'true', 1]) {
