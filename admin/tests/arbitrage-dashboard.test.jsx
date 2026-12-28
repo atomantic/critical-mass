@@ -286,6 +286,23 @@ it('hides dismissed alerts behind a collapsed toggle', async () => {
   expect(screen.getByRole('button', { name: 'Hide 1 dismissed alert' })).toBeTruthy()
 })
 
+it('shows the close reason on a closed alert and plain "closed" when none was recorded', async () => {
+  const stopped = { ...opportunity, id: 'closed-venue', pair: 'BTC/GBP', status: 'closed', closedAt: new Date().toISOString(), closeReason: 'venue disabled' }
+  const ended = { ...opportunity, id: 'closed-market', pair: 'BTC/JPY', status: 'closed', closedAt: new Date().toISOString() }
+  replyToApi.mockImplementation(async (url) => {
+    if (url === '/api/arbitrage/status') return ok(status)
+    if (url === '/api/arbitrage/snapshot') return ok(snapshot)
+    if (url.startsWith('/api/arbitrage/alerts')) return ok({ success: true, items: [opportunity, stopped, ended] })
+    return ok({ success: true })
+  })
+  render(<ArbitrageDashboard />)
+  const stoppedCard = (await screen.findByText('closed: venue disabled')).closest('.rounded-lg')
+  expect(within(stoppedCard).queryByText('closed', { exact: true })).toBeNull()
+  const endedCard = screen.getByText('BTC/JPY').closest('.rounded-lg')
+  expect(within(endedCard).getByText('closed', { exact: true })).toBeTruthy()
+  expect(within(endedCard).queryByText(/closed:/)).toBeNull()
+})
+
 it('warns when the gateway is newer than this admin build', async () => {
   replyToApi.mockImplementation(async (url) => {
     if (url === '/api/arbitrage/status') return ok({ ...status, dashboardVersion: 99 })

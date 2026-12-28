@@ -92,7 +92,7 @@ describe('createEngineStatePersistence (issue #1604)', () => {
     assert.equal(live.saveDryRunState(), undefined);
   });
 
-  it('restores a versioned empty live fund and legacy state with durable fields', (t) => {
+  it('restores any saved live state, and nothing when the file is missing', (t) => {
     const stateFile = getRegimeStateFile('coinbase', '__test1604__');
     let saved = null;
     const { existsSync, readFileSync } = fs;
@@ -110,7 +110,7 @@ describe('createEngineStatePersistence (issue #1604)', () => {
     assert.equal(api.loadLiveState(), false);
     assert.equal(applied.length, 0);
     for (const position of [
-      { _saveVersion: 1 },
+      {},
       { realizedPnL: -15 },
       { pendingEntryOrders: [{ orderId: 'resting-entry' }] },
       { lifecycle: 'closed' },
@@ -132,7 +132,7 @@ describe('createEngineStatePersistence (issue #1604)', () => {
     const stateFile = getRegimeStateFile(exchange, pair);
     fs.mkdirSync(path.dirname(stateFile), { recursive: true });
     fs.writeFileSync(stateFile, JSON.stringify({
-      position: { _saveVersion: 1, _cancelOnStartup: ['stale-sell', 'stale-buy'] },
+      position: { _cancelOnStartup: ['stale-sell', 'stale-buy'] },
       regime: {},
     }));
 
@@ -145,17 +145,18 @@ describe('createEngineStatePersistence (issue #1604)', () => {
     saveFundRegimeState(exchange, pair, loaded);
     const saved = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
     assert.equal(Object.hasOwn(saved.position, '_cancelOnStartup'), false);
-    assert.equal(saved.position._saveVersion, 2);
     loadFundRegimeState(exchange, pair);
     assert.equal(warn.mock.callCount(), 1);
   });
 
-  it('drops the retired list of recent buys', () => {
+  it('drops the retired list of recent buys and save counter', () => {
     const [exchange, pair] = ['coinbase', '__testrecentbuys__'];
     const stateFile = getRegimeStateFile(exchange, pair);
     fs.mkdirSync(path.dirname(stateFile), { recursive: true });
     fs.writeFileSync(stateFile, JSON.stringify({ position: { _saveVersion: 1, recentBuys: [{ at: 1, usdc: 5 }] }, regime: {} }));
-    assert.equal(Object.hasOwn(loadFundRegimeState(exchange, pair).position, 'recentBuys'), false);
+    const { position } = loadFundRegimeState(exchange, pair);
+    assert.equal(Object.hasOwn(position, 'recentBuys'), false);
+    assert.equal(Object.hasOwn(position, '_saveVersion'), false);
   });
 
   it('syncActiveCycleIdAfterRecalc translates an existing marker through the rename map', () => {

@@ -90,7 +90,7 @@ describe('dca-converter fund routing (issue #414)', () => {
     }));
     fs.writeFileSync(path.join(dir, 'fill-ledger.json'), '[]');
     fs.writeFileSync(path.join(dir, 'regime-state.json'), JSON.stringify({
-      position: { celestialBodies: [], totalAsset: 0, totalCostBasis: 0, _saveVersion: 1 },
+      position: { celestialBodies: [], totalAsset: 0, totalCostBasis: 0 },
       regime: { currentRegime: 'calm' },
     }));
     return dir;
@@ -303,7 +303,7 @@ describe('dca-converter fund routing (issue #414)', () => {
     const regimePath = path.join(dir, 'regime-state.json');
     fs.writeFileSync(regimePath, JSON.stringify({
       position: {
-        celestialBodies: [], totalAsset: 0, totalCostBasis: 0, _saveVersion: 1,
+        celestialBodies: [], totalAsset: 0, totalCostBasis: 0,
         engineStartTime: day(0),
         depositedCapital: 100000,
         capitalHistory: [{ at: day(0), depositedCapital: 90000 }, { at: day(1), depositedCapital: 100000 }],
@@ -327,7 +327,7 @@ describe('dca-converter fund routing (issue #414)', () => {
     const regimePath = path.join(dir, 'regime-state.json');
     fs.writeFileSync(regimePath, JSON.stringify({
       position: {
-        celestialBodies: [], totalAsset: 0, totalCostBasis: 0, _saveVersion: 1,
+        celestialBodies: [], totalAsset: 0, totalCostBasis: 0,
         depositedCapital: 1000,
         dcaImportedAllocation: 1000,
       },
@@ -342,7 +342,7 @@ describe('dca-converter fund routing (issue #414)', () => {
 
   describe('a regime fund between cycles (#3172)', () => {
     const usedPosition = () => ({
-      celestialBodies: [], totalAsset: 0, totalCostBasis: 0, _saveVersion: 1,
+      celestialBodies: [], totalAsset: 0, totalCostBasis: 0,
       engineStartTime: 1000, depositedCapital: 10000, cyclesCompleted: 8, activeCycleId: 'cycle-9', lifecycle: 'draining',
       capitalHistory: [{ at: 1000, depositedCapital: 8000 }, { at: 2000, depositedCapital: 10000 }],
     });
@@ -950,7 +950,7 @@ describe('dca-converter fund routing (issue #414)', () => {
     const seedIssueFund = (lifecycle) => {
       const dir = seedFund(DEFAULT_PAIR, { orders: [{ ...pendingOrder }] });
       fs.writeFileSync(path.join(dir, 'regime-state.json'), JSON.stringify({
-        position: { lifecycle, celestialBodies: [], totalAsset: 0, totalCostBasis: 0, depositedCapital: 2000, _saveVersion: 1 },
+        position: { lifecycle, celestialBodies: [], totalAsset: 0, totalCostBasis: 0, depositedCapital: 2000 },
         regime: { currentRegime: 'calm' },
       }));
       return dir;

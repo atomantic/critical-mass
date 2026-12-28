@@ -11,6 +11,7 @@
 const fs = require('fs')
 const path = require('path')
 const { setTimeout: delay } = require('node:timers/promises')
+if (require.main === module) require('../src/runtime-env').loadRuntimeEnv()
 const { DATA_DIR } = require('../src/config/paths')
 const { coinbaseAdvancedCandlesUrl } = require('../src/updown/coinbase-candles')
 

@@ -202,7 +202,7 @@ function OpportunityCard({ alert, onDismiss, dismissing = false }) {
             </StatusBadge>
             <span className="text-white font-semibold">{alert.venueLabel}</span>
             <span className="text-gray-300">{alert.pair}</span>
-            {!open && <span className="text-xs text-gray-400">closed</span>}
+            {!open && <span className="text-xs text-gray-400">closed{alert.closeReason ? `: ${alert.closeReason}` : ''}</span>}
           </div>
           {isOpportunity ? (
             <p className="mt-1 text-sm text-gray-200">

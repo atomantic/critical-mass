@@ -72,7 +72,9 @@ function ModalDialog({ onClose, ariaLabel, labelledBy, describedBy, dismissible 
         event.preventDefault()
         return
       }
-      if (dirtyRef.current && !discardApprovedRef.current) {
+      // A non-cancelable cancel (the third Escape in a row) closes the dialog
+      // anyway; handleClose opens the prompt, so do not open it here too.
+      if (dirtyRef.current && !discardApprovedRef.current && event.cancelable) {
         event.preventDefault()
         setConfirmingDiscard(true)
       }

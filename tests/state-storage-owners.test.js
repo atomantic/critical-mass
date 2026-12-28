@@ -79,36 +79,25 @@ describe('state storage owners', () => {
     assert.equal(fs.readFileSync(file, 'utf8'), before);
   });
 
-  it('advances versions across regime store reloads and direct storage saves, per file', () => {
+  it('saves the in-memory position across regime store reloads and over outside edits', () => {
     const file = storage.getRegimeStateFile(EXCHANGE, PAIR);
+    const savedPnL = () => JSON.parse(fs.readFileSync(file, 'utf8')).position.realizedPnL;
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, JSON.stringify({ position: { _saveVersion: 7, realizedPnL: 1 }, regime: {} }));
+    fs.writeFileSync(file, JSON.stringify({ position: { realizedPnL: 1 }, regime: {} }));
     const state = regimeStateStore.loadFundRegimeState(EXCHANGE, PAIR);
     state.position.realizedPnL = 9;
     reloadRegimeStateStore().saveFundRegimeState(EXCHANGE, PAIR, state);
-    assert.equal(state.position.realizedPnL, 9);
-    assert.equal(state.position._saveVersion, 8);
+    assert.equal(savedPnL(), 9);
+    fs.writeFileSync(file, JSON.stringify({ position: { realizedPnL: 21 }, regime: {} }));
     state.position.realizedPnL = 10;
     storage.saveFundRegimeState(EXCHANGE, PAIR, state);
-    assert.equal(state.position.realizedPnL, 10);
-    assert.equal(state.position._saveVersion, 9);
-    const other = regimeStateStore.loadFundRegimeState(EXCHANGE, 'ETH-USDC');
-    regimeStateStore.saveFundRegimeState(EXCHANGE, 'ETH-USDC', other);
-    assert.equal(other.position._saveVersion, 1, 'versions belong to each resolved file');
-    const disk = JSON.parse(fs.readFileSync(file, 'utf8'));
-    disk.position._saveVersion = 20;
-    disk.position.realizedPnL = 21;
-    fs.writeFileSync(file, JSON.stringify(disk));
-    regimeStateStore.saveFundRegimeState(EXCHANGE, PAIR, state);
-    assert.equal(state.position.realizedPnL, 10);
-    assert.equal(state.position._saveVersion, 21);
+    assert.equal(savedPnL(), 10);
   });
 
   it('skips redundant disk read+parse on saveFundRegimeState when regime-state.json was not modified externally', () => {
     const file = storage.getRegimeStateFile(EXCHANGE, PAIR);
     const state = regimeStateStore.loadFundRegimeState(EXCHANGE, PAIR);
     storage.saveFundRegimeState(EXCHANGE, PAIR, state);
-    assert.equal(state.position._saveVersion, 1);
 
     const realReadFileSync = fs.readFileSync;
     let stateReads = 0;
@@ -119,17 +108,14 @@ describe('state storage owners', () => {
 
     state.position.realizedPnL = 42;
     storage.saveFundRegimeState(EXCHANGE, PAIR, state);
-    assert.equal(state.position._saveVersion, 2);
     assert.equal(stateReads, 0, 'saveFundRegimeState should not re-read regime-state.json when its stat signature is unchanged');
 
-    // External modification changes stat signature -> must re-read and honor external _saveVersion.
-    const disk = JSON.parse(realReadFileSync(file, 'utf8'));
-    disk.position._saveVersion = 50;
-    fs.writeFileSync(file, JSON.stringify(disk));
-
+    // An outside edit changes the signature, so the next save checks the file is readable.
+    fs.writeFileSync(file, '{ damaged');
     storage.saveFundRegimeState(EXCHANGE, PAIR, state);
-    assert.equal(state.position._saveVersion, 51);
-    assert.equal(stateReads, 1, 'external modification must trigger one disk read to preserve monotonic _saveVersion');
+    assert.equal(stateReads, 1, 'external modification must trigger one disk read');
+    assert.equal(fs.readdirSync(path.dirname(file)).filter(name => name.includes('.corrupt-')).length, 1);
+    assert.equal(JSON.parse(realReadFileSync(file, 'utf8')).position.realizedPnL, 42);
   });
 
   it('shares retained intent IDs and process identity through the single placement-intent store', async () => {

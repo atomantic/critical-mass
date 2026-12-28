@@ -48,8 +48,10 @@ the venue parity above.
 
 ## Book skew
 
-Books are read one at a time at each venue's rate-limit spacing, so a full poll
-can span 30s. Pair edges and routes are evaluated on the whole snapshot. A route
+Each venue's book requests start at least its rate-limit spacing apart
+(`minRequestSpacingMs`). Up to four (`MAX_IN_FLIGHT_BOOKS`) can overlap; when all
+four slots are busy the next start waits for one to finish. The poll then waits
+for every outstanding request before it evaluates the snapshot. Pair edges and routes are evaluated on the whole snapshot. A route
 may only alert from books that are fresh together: its BTC books within 5s and
 all its books within 10s. An alert candidate that is not (`stale`) has just its
 own books re-fetched, FX first, and is re-evaluated (up to three candidates per
