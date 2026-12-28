@@ -1,4 +1,3 @@
-import React from 'react'
 import { ConfigTooltip } from './RegimeHelp'
 import { REGIME_TOOLTIPS } from './regimeTooltips'
 import { HEALTH_COLORS, MACRO_COLORS } from './regimeStyles'

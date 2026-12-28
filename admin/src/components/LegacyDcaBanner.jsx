@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react'
+import { useEffect } from 'react'
 import { Link } from '../lib/router'
 import { useOwnedResource } from '../hooks/useOwnedResource'
 import { LEGACY_DCA_CHANGED_EVENT, describeLegacyDcaCounts } from '../utils/legacyDca.mjs'
