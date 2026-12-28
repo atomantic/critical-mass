@@ -745,3 +745,39 @@ describe('restore refuses exchange-level and per-fund copies of guarded files (i
     assert.deepEqual(inspectLegacyLayout({ dataDir: dest.dataDir, appRoot: path.dirname(dest.dataDir) }), []);
   });
 });
+
+describe('restore refuses exact per-fund files under an unconfigured built-in exchange (issue #3497)', () => {
+  it('flags and refuses an unconfigured built-in exchange holding a non-state per-fund file', async () => {
+    const { source, filename } = await makeLegacyLayoutArchive(configWith({ coinbase: 'BTC-USDC' }), {
+      'coinbase/BTC-USDC/state.json': '{"generation":"archived"}',
+      'gemini/transactions.tsv': 'stray\n',
+    });
+    const dest = makeInstall('dest', configWith({ coinbase: 'BTC-USDC' }));
+    transferArchive(source, dest, filename);
+
+    const report = await inspectBackup(filename, { paths: dest.paths });
+    assert.equal(report.legacyLayout, true);
+    assert.deepEqual(report.unresolvableLayoutExchanges, ['gemini']);
+
+    const result = await restoreBackup(filename, { paths: dest.paths, logger: silentLogger });
+    assert.equal(result.success, false);
+    assert.equal(result.code, 'legacy-layout-unresolvable-pair');
+    assert.equal(fs.existsSync(path.join(dest.dataDir, 'gemini')), false);
+  });
+
+  it('leaves an unconfigured built-in exchange with only a .bak sibling or price cache unflagged', async () => {
+    const { source, filename } = await makeLegacyLayoutArchive(configWith({ coinbase: 'BTC-USDC' }), {
+      'coinbase/BTC-USDC/state.json': '{"generation":"archived"}',
+      'gemini/transactions.tsv.bak': 'old\n',
+      'gemini/long-term-candles-BTC-USD.json': '[]',
+    });
+    const dest = makeInstall('dest', configWith({ coinbase: 'BTC-USDC' }));
+    transferArchive(source, dest, filename);
+
+    const report = await inspectBackup(filename, { paths: dest.paths });
+    assert.deepEqual(report.unresolvableLayoutExchanges, []);
+
+    const result = await restoreBackup(filename, { paths: dest.paths, logger: silentLogger });
+    assert.equal(result.success, true, result.error);
+  });
+});
