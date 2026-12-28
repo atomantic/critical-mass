@@ -32,40 +32,57 @@ const isPerFundFile = (filename) => {
  * already in per-fund layout has nothing at the exchange level to move, so the
  * call is a no-op and never creates the pair directory.
  *
- * An existing target is never overwritten by this helper.
+ * An existing target is never overwritten by this helper. When the fund already
+ * has an active per-fund file of the same name, the exchange-level copy is set
+ * aside as `<pair>/<name>.exchange-level`, which the startup layout check
+ * ignores; left where it was it would make every process refuse to start.
+ * Colliding `.bak`/`.backup` variants stay where they are.
  *
  * @param {Object} params
  * @param {string} params.root - Data-directory root holding `<exchange>/`
  * @param {string} params.exchange - Exchange directory name
  * @param {string} params.pair - Destination fund subdirectory
- * @returns {{moved: string[], skipped: string[]}} File names relocated and skipped
+ * @param {string} [params.liveRoot] - Destination data directory, so a set-aside copy saved there is never replaced
+ * @returns {{moved: string[], setAside: string[], skipped: string[]}} File names relocated, set aside and skipped
+ * @throws {Error} When the set-aside name is taken in the tree, or holds different bytes under `liveRoot`
  */
-const normalizeExchangeTreeToPairs = ({ root, exchange, pair }) => {
+const normalizeExchangeTreeToPairs = ({ root, exchange, pair, liveRoot }) => {
   const exchangeDir = path.join(root, exchange);
-  if (!fs.existsSync(exchangeDir)) return { moved: [], skipped: [] };
+  if (!fs.existsSync(exchangeDir)) return { moved: [], setAside: [], skipped: [] };
 
   const stragglers = fs.readdirSync(exchangeDir, { withFileTypes: true })
     .filter((entry) => entry.isFile() && isPerFundFile(entry.name))
     .map((entry) => entry.name);
   // Return before resolveFundPath/mkdir so an already-migrated tree is left
   // byte-identical — no empty pair directory conjured as a side effect.
-  if (stragglers.length === 0) return { moved: [], skipped: [] };
+  if (stragglers.length === 0) return { moved: [], setAside: [], skipped: [] };
 
   const fundDir = resolveFundPath(exchangeDir, pair);
   fs.mkdirSync(fundDir, { recursive: true });
 
   const moved = [];
+  const setAside = [];
   const skipped = [];
   for (const name of stragglers) {
+    const src = path.join(exchangeDir, name);
     const dst = path.join(fundDir, name);
-    if (fs.existsSync(dst)) {
+    if (!fs.existsSync(dst)) {
+      fs.renameSync(src, dst);
+      moved.push(name);
+    } else if (PER_FUND_FILES.includes(name)) {
+      const aside = `${dst}.exchange-level`;
+      const relative = path.relative(root, aside);
+      const live = liveRoot && path.join(liveRoot, relative);
+      if (fs.existsSync(aside) || (live && fs.existsSync(live) && !filesIdentical(src, live))) {
+        throw new Error(`Cannot set aside ${exchange}/${name}: ${relative} already exists`);
+      }
+      fs.renameSync(src, aside);
+      setAside.push(name);
+    } else {
       skipped.push(name);
-      continue;
     }
-    fs.renameSync(path.join(exchangeDir, name), dst);
-    moved.push(name);
   }
-  return { moved, skipped };
+  return { moved, setAside, skipped };
 };
 
 /**
