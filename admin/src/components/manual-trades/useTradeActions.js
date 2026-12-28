@@ -11,7 +11,7 @@ import { formatOperatorErrorText } from '../../utils/formatOperatorError.mjs'
  * revokes any older read, and `onHoldReads(run)` holds reads while a resume
  * import runs.
  */
-export function useTradeActions({ exchange, pairQuery, onRefresh, onTradesChange, onHoldReads, disabled = false, onMutation }) {
+export function useTradeActions({ exchange, pairQuery, onRefresh, onTradesChange, onHoldReads, disabled = false, operationLock, onMutation }) {
   // Trade ids with a status check / recovery request in flight. Per trade, so
   // finishing one row's request never re-enables another row mid-request.
   const [checking, setChecking] = useState({})
@@ -24,24 +24,36 @@ export function useTradeActions({ exchange, pairQuery, onRefresh, onTradesChange
   // The trade awaiting its delete confirmation, and the one being deleted.
   const [confirmingDelete, setConfirmingDelete] = useState(null)
   const [deleting, setDeleting] = useState(null)
-  const disabledRef = useRef(disabled)
+  const operationLockRef = useRef(operationLock)
   const onMutationRef = useRef(onMutation)
 
   useEffect(() => {
-    disabledRef.current = disabled
-  }, [disabled])
+    operationLockRef.current = operationLock
+  }, [operationLock])
 
   useEffect(() => {
     onMutationRef.current = onMutation
   }, [onMutation])
 
+  const acquireManualLock = () => {
+    if (operationLockRef.current) {
+      const release = operationLockRef.current.acquire('manual')
+      if (!release) return null
+      onMutationRef.current?.()
+      return release
+    }
+    onMutationRef.current?.()
+    return () => {}
+  }
+
   const setRowNotice = (tradeId, notice) => setRowNotices(prev => ({ ...prev, [tradeId]: notice }))
 
   const handleResumeImport = async (tradeId) => {
-    if (disabledRef.current) return
+    if (disabled) return
     let completed = false
     const ran = await onHoldReads(async () => {
-      onMutationRef.current?.()
+      const release = acquireManualLock()
+      if (!release) return
       setResumingImport(tradeId)
       setRowNotice(tradeId, null)
       try {
@@ -57,6 +69,7 @@ export function useTradeActions({ exchange, pairQuery, onRefresh, onTradesChange
         setRowNotice(tradeId, { error: `${formatOperatorErrorText(err?.message || 'Import recovery failed', { exchange })}. Refresh status or retry this import.` })
       } finally {
         setResumingImport(null)
+        release()
       }
     })
     if (!ran) return
@@ -68,8 +81,9 @@ export function useTradeActions({ exchange, pairQuery, onRefresh, onTradesChange
   }
 
   const handleCheckStatus = async (tradeId) => {
-    if (disabledRef.current) return
-    onMutationRef.current?.()
+    if (disabled) return
+    const release = acquireManualLock()
+    if (!release) return
     setChecking(prev => ({ ...prev, [tradeId]: true }))
     try {
       const result = await apiPost(`/api/${exchange}/regime/manual-trade/${tradeId}/check${pairQuery}`)
@@ -78,6 +92,7 @@ export function useTradeActions({ exchange, pairQuery, onRefresh, onTradesChange
         : { error: mutationError(result, 'Status check failed', { exchange }) })
     } finally {
       setChecking(({ [tradeId]: _done, ...rest }) => rest)
+      release()
     }
     onRefresh()
   }
@@ -88,14 +103,15 @@ export function useTradeActions({ exchange, pairQuery, onRefresh, onTradesChange
   }
 
   const handleContinueRecovery = async () => {
-    if (!recoveryForm || disabledRef.current) return
+    if (!recoveryForm || disabled) return
     const { tradeId, mode, value } = recoveryForm
     const body = mode === 'retry' ? { recoveryBuyPrice: parseFloat(value) } : { existingBuyOrderId: value.trim() }
     if (mode === 'retry' && !(body.recoveryBuyPrice > 0)) {
       setRowNotice(tradeId, { error: 'Recovery buy price must be a positive number' })
       return
     }
-    onMutationRef.current?.()
+    const release = acquireManualLock()
+    if (!release) return
     setRecovering(prev => ({ ...prev, [tradeId]: true }))
     try {
       const result = await apiPost(`/api/${exchange}/regime/manual-trade/${tradeId}/retry${pairQuery}`, body)
@@ -112,12 +128,14 @@ export function useTradeActions({ exchange, pairQuery, onRefresh, onTradesChange
       }
     } finally {
       setRecovering(({ [tradeId]: _done, ...rest }) => rest)
+      release()
     }
   }
 
   const handleDelete = async (tradeId) => {
-    if (disabledRef.current) return
-    onMutationRef.current?.()
+    if (disabled) return
+    const release = acquireManualLock()
+    if (!release) return
     setDeleting(tradeId)
     try {
       const result = await apiDelete(`/api/${exchange}/regime/manual-trade/${encodeURIComponent(tradeId)}${pairQuery}`)
@@ -132,6 +150,7 @@ export function useTradeActions({ exchange, pairQuery, onRefresh, onTradesChange
       setDeleting(null)
       // Another row's confirmation may have been opened meanwhile.
       setConfirmingDelete(prev => (prev === tradeId ? null : prev))
+      release()
     }
   }
 

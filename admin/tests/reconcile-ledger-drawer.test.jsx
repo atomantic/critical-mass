@@ -575,6 +575,158 @@ describe('ReconcileLedgerDrawer cross-operation lock and preview invalidation', 
     expect(screen.getByText('18')).toBeTruthy()
   })
 
+  it('blocks Apply Changes in the same turn when batched right after Dismiss while preview is visible', async () => {
+    const dismissPending = deferred()
+    let applyDispatches = 0
+    let dismissDispatches = 0
+    mockApi([
+      'GET /api/coinbase/regime/manual-trades?pair=BTC-USDC',
+      'POST /api/coinbase/regime/unaccounted-fills?pair=BTC-USDC',
+      'POST /api/coinbase/regime/dismiss-fills?pair=BTC-USDC',
+      'POST /api/coinbase/regime/recalculate?pair=BTC-USDC',
+    ], async (url, init) => {
+      if (url.includes('/manual-trades')) {
+        return { success: true, trades: [], scanStartDate: '2026-12-01T00:00:00Z' }
+      }
+      if (url.includes('/unaccounted-fills')) {
+        return { success: true, pending: false, unaccountedOrders: [sampleOrder] }
+      }
+      if (url.includes('/dismiss-fills')) {
+        dismissDispatches += 1
+        return dismissPending.promise
+      }
+      if (url.includes('/recalculate')) {
+        const body = JSON.parse(init.body)
+        if (body.apply) {
+          applyDispatches += 1
+          return { ...previewResponse(16), applied: true }
+        }
+        return previewResponse(15)
+      }
+      return { success: true }
+    })
+
+    renderWithToasts(
+      <ReconcileLedgerDrawer
+        open
+        onClose={() => {}}
+        exchange="coinbase"
+        pair="BTC-USDC"
+        asset="BTC"
+        quoteCurrency="USDC"
+      />,
+    )
+
+    const dialog = await screen.findByRole('dialog', { name: 'Reconcile Ledger' })
+    await waitFor(() => expect(within(dialog).getByLabelText('Start Date').value).toBe('2026-12-01'))
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Fetch' }))
+    const dismissBtn = await within(dialog).findByRole('button', { name: 'Dismiss' })
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Recalculate from Fills' }))
+    const applyBtn = await within(dialog).findByRole('button', { name: 'Apply Changes' })
+    await waitFor(() => expect(dismissBtn.disabled).toBe(false))
+
+    // Batched same-turn clicks: Dismiss then Apply before any React effect flushes
+    act(() => {
+      dismissBtn.click()
+      applyBtn.click()
+    })
+
+    expect(dismissDispatches).toBe(1)
+    expect(applyDispatches).toBe(0)
+    await waitFor(() => {
+      expect(within(dialog).queryByRole('button', { name: 'Apply Changes' })).toBeNull()
+      expect(within(dialog).getByText(/Manual trade changes invalidated the previous preview/)).toBeTruthy()
+    })
+
+    // Settle Dismiss — lock releases in finally so a fresh preview + apply succeeds
+    await act(async () => {
+      dismissPending.resolve(Response.json({ success: true }))
+    })
+    await waitFor(() => {
+      expect(within(dialog).getByRole('button', { name: 'Recalculate from Fills' }).disabled).toBe(false)
+    })
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Recalculate from Fills' }))
+    const freshApply = await within(dialog).findByRole('button', { name: 'Apply Changes' })
+    fireEvent.click(freshApply)
+    await waitFor(() => expect(applyDispatches).toBe(1))
+  })
+
+  it('blocks manual import in the same turn when batched right after Apply Changes', async () => {
+    const applyPending = deferred()
+    let applyDispatches = 0
+    let importDispatches = 0
+    mockApi([
+      'GET /api/coinbase/regime/manual-trades?pair=BTC-USDC',
+      'POST /api/coinbase/regime/unaccounted-fills?pair=BTC-USDC',
+      'POST /api/coinbase/regime/manual-trade-buy?pair=BTC-USDC',
+      'POST /api/coinbase/regime/recalculate?pair=BTC-USDC',
+    ], async (url, init) => {
+      if (url.includes('/manual-trades')) {
+        return { success: true, trades: [], scanStartDate: '2026-12-01T00:00:00Z' }
+      }
+      if (url.includes('/unaccounted-fills')) {
+        return { success: true, pending: false, unaccountedOrders: [sampleOrder] }
+      }
+      if (url.includes('/manual-trade-buy')) {
+        importDispatches += 1
+        return { success: true }
+      }
+      if (url.includes('/recalculate')) {
+        const body = JSON.parse(init.body)
+        if (body.apply) {
+          applyDispatches += 1
+          return applyPending.promise
+        }
+        return previewResponse(15)
+      }
+      return { success: true }
+    })
+
+    renderWithToasts(
+      <ReconcileLedgerDrawer
+        open
+        onClose={() => {}}
+        exchange="coinbase"
+        pair="BTC-USDC"
+        asset="BTC"
+        quoteCurrency="USDC"
+      />,
+    )
+
+    const dialog = await screen.findByRole('dialog', { name: 'Reconcile Ledger' })
+    await waitFor(() => expect(within(dialog).getByLabelText('Start Date').value).toBe('2026-12-01'))
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Fetch' }))
+    const importRowBtn = await within(dialog).findByRole('button', { name: 'Import' })
+    fireEvent.click(importRowBtn)
+    const submitImportBtn = await within(dialog).findByRole('button', { name: 'Import & Create Body' })
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Recalculate from Fills' }))
+    const applyBtn = await within(dialog).findByRole('button', { name: 'Apply Changes' })
+    await waitFor(() => expect(submitImportBtn.disabled).toBe(false))
+
+    // Batched same-turn clicks: Apply Changes then Import before any React effect flushes
+    act(() => {
+      applyBtn.click()
+      submitImportBtn.click()
+    })
+
+    expect(applyDispatches).toBe(1)
+    expect(importDispatches).toBe(0)
+
+    // Settle Apply — lock releases in finally so subsequent manual import works
+    await act(async () => {
+      applyPending.resolve(Response.json({ ...previewResponse(15), applied: true }))
+    })
+    await waitFor(() => expect(submitImportBtn.disabled).toBe(false))
+
+    fireEvent.click(submitImportBtn)
+    await waitFor(() => expect(importDispatches).toBe(1))
+  })
+
   it('formats exchange names using canonical exchangeStyles with trimming and Exchange fallback', async () => {
     mockApi({
       'GET /api/  cryptocom  /regime/manual-trades?pair=BTC-USDC': { success: true, trades: [] },

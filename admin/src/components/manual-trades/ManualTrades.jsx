@@ -29,6 +29,7 @@ function ManualTrades({
   defaultExpanded = false,
   embedded = false,
   disabled = false,
+  operationLock,
   onBusyChange,
   onMutation,
   onDataChange,
@@ -154,15 +155,26 @@ function ManualTrades({
     if (next) fetchManualTrades()
   }
 
-  const disabledRef = useRef(disabled)
+  const operationLockRef = useRef(operationLock)
   useEffect(() => {
-    disabledRef.current = disabled
-  }, [disabled])
+    operationLockRef.current = operationLock
+  }, [operationLock])
 
   const onMutationRef = useRef(onMutation)
   useEffect(() => {
     onMutationRef.current = onMutation
   }, [onMutation])
+
+  const acquireManualLock = () => {
+    if (operationLockRef.current) {
+      const release = operationLockRef.current.acquire('manual')
+      if (!release) return null
+      onMutationRef.current?.()
+      return release
+    }
+    onMutationRef.current?.()
+    return () => {}
+  }
 
   // The import panel and the per-row actions keep their state here, in the
   // part of the section that stays mounted while it is collapsed.
@@ -171,6 +183,7 @@ function ManualTrades({
     pairQuery,
     unaccountedOrders,
     disabled,
+    operationLock,
     onMutation,
     onImported: (orderIds) => {
       fetchManualTrades()
@@ -184,6 +197,7 @@ function ManualTrades({
     onTradesChange: (update) => tracked.setData(current => current && { ...current, trades: update(current.trades) }),
     onHoldReads: holdTradesReads,
     disabled,
+    operationLock,
     onMutation,
   })
 
@@ -206,8 +220,9 @@ function ManualTrades({
   }, [isBusy])
 
   const handleDismiss = async (orderId) => {
-    if (disabledRef.current) return
-    onMutationRef.current?.()
+    if (disabled) return
+    const release = acquireManualLock()
+    if (!release) return
     setDismissing(orderId)
     try {
       const result = await apiPost(`/api/${exchange}/regime/dismiss-fills${pairQuery}`, { orderIds: [orderId] })
@@ -219,12 +234,14 @@ function ManualTrades({
       }
     } finally {
       setDismissing(null)
+      release()
     }
   }
 
   const handleRestore = async (orderId) => {
-    if (disabledRef.current) return
-    onMutationRef.current?.()
+    if (disabled) return
+    const release = acquireManualLock()
+    if (!release) return
     setRestoring(orderId)
     try {
       const result = await apiPost(`/api/${exchange}/regime/undismiss-fills${pairQuery}`, { orderIds: [orderId] })
@@ -247,6 +264,7 @@ function ManualTrades({
       }
     } finally {
       setRestoring(null)
+      release()
     }
   }
 

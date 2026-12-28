@@ -1,10 +1,45 @@
-import React, { useCallback, useEffect, useId, useRef, useState } from 'react'
+import React, { useEffect, useId, useRef, useState } from 'react'
 import Button from '../ui/Button'
 import IconButton from '../ui/IconButton'
 import ManualTrades from '../manual-trades/ManualTrades'
 import FillRecalculation from './FillRecalculation'
 import { pairQuery as buildPairQuery } from '../../utils/api'
 import { formatExchangeName } from '../exchangeStyles'
+
+function createReconcileOperationLock(onInvalidatePreview) {
+  let activeOwner = null
+  let activeCount = 0
+  let generation = 0
+
+  return {
+    acquire(owner) {
+      if (activeOwner !== null && (activeOwner !== owner || owner === 'recalc')) {
+        return null
+      }
+      activeOwner = owner
+      activeCount += 1
+      if (owner === 'manual') {
+        generation += 1
+        onInvalidatePreview?.(generation)
+      }
+      let released = false
+      return () => {
+        if (released) return
+        released = true
+        activeCount = Math.max(0, activeCount - 1)
+        if (activeCount === 0) {
+          activeOwner = null
+        }
+      }
+    },
+    getGeneration() {
+      return generation
+    },
+    isLocked() {
+      return activeCount > 0
+    },
+  }
+}
 
 function ReconcileLedgerDrawerBody({
   onClose,
@@ -25,9 +60,9 @@ function ReconcileLedgerDrawerBody({
   const [manualBusy, setManualBusy] = useState(false)
   const [recalcBusy, setRecalcBusy] = useState(false)
   const [previewInvalidationKey, setPreviewInvalidationKey] = useState(0)
-  const invalidateRecalcPreview = useCallback(() => {
+  const [operationLock] = useState(() => createReconcileOperationLock(() => {
     setPreviewInvalidationKey(v => v + 1)
-  }, [])
+  }))
   const busy = manualBusy || recalcBusy
   const dismissibleRef = useRef(!busy)
 
@@ -50,13 +85,14 @@ function ReconcileLedgerDrawerBody({
       dialog.querySelector('input:not([disabled]):not([type="hidden"]), textarea:not([disabled]), select:not([disabled]), button:not([disabled]), [href], [tabindex]:not([tabindex="-1"])')?.focus()
     }
 
+    const canDismiss = () => dismissibleRef.current && !operationLock.isLocked()
     const handleCancel = (event) => {
-      if (!dismissibleRef.current) {
+      if (!canDismiss()) {
         event.preventDefault()
       }
     }
     const handleClose = () => {
-      if (!dismissibleRef.current) {
+      if (!canDismiss()) {
         dialog.showModal()
         return
       }
@@ -73,15 +109,15 @@ function ReconcileLedgerDrawerBody({
         previouslyFocusedRef.current?.focus?.()
       }
     }
-  }, [])
+  }, [operationLock])
 
   const requestClose = () => {
-    if (!dismissibleRef.current) return
+    if (!dismissibleRef.current || operationLock.isLocked()) return
     dialogRef.current?.close()
   }
 
   const handleBackdropClick = (event) => {
-    if (event.target === dialogRef.current && dismissibleRef.current) {
+    if (event.target === dialogRef.current && dismissibleRef.current && !operationLock.isLocked()) {
       dialogRef.current?.close()
     }
   }
@@ -127,8 +163,8 @@ function ReconcileLedgerDrawerBody({
               embedded
               defaultExpanded
               disabled={recalcBusy}
+              operationLock={operationLock}
               onBusyChange={setManualBusy}
-              onMutation={invalidateRecalcPreview}
               onDataChange={onManualTradesChange}
             />
           </section>
@@ -146,6 +182,7 @@ function ReconcileLedgerDrawerBody({
                 quoteCurrency={quoteCurrency}
                 disabled={manualBusy}
                 invalidationKey={previewInvalidationKey}
+                operationLock={operationLock}
                 onBusyChange={setRecalcBusy}
               />
             </section>

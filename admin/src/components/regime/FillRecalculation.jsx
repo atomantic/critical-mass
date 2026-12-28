@@ -2,7 +2,7 @@ import { quoteFormatters, formatAsset } from '../../utils/format.mjs'
 import Button from '../ui/Button'
 import IconButton from '../ui/IconButton'
 import ScrollableTableRegion from '../ui/ScrollableTableRegion'
-import { memo, useEffect, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useRef, useState } from 'react'
 import { plural } from '../../utils/plural.mjs'
 import { describeActionFailure } from '../../utils/actionFailure.mjs'
 import { apiPost, formatMutationFailure } from '../../utils/apiClient'
@@ -19,6 +19,7 @@ function FillRecalculation({
   onBusyChange,
   disabled = false,
   invalidationKey = 0,
+  operationLock,
 }) {
   const { formatMoney } = quoteFormatters(quoteCurrency)
   const [recalculating, setRecalculating] = useState(false)
@@ -26,17 +27,23 @@ function FillRecalculation({
   const [previewInvalidated, setPreviewInvalidated] = useState(false)
   const recalculatingRef = useRef(false)
   const previewInFlightRef = useRef(false)
+  const previewInFlightGenerationRef = useRef(-1)
   const hasPreviewRef = useRef(false)
   const previewGenerationRef = useRef(0)
   const shownPreviewGenerationRef = useRef(-1)
   const prevInvalidationKeyRef = useRef(invalidationKey)
   const prevFundKeyRef = useRef(`${exchange}:${pairQuery}`)
-  const disabledRef = useRef(disabled)
+  const operationLockRef = useRef(operationLock)
   const onBusyChangeRef = useRef(onBusyChange)
 
+  const getPreviewGeneration = useCallback(
+    () => previewGenerationRef.current + (operationLockRef.current?.getGeneration?.() ?? 0),
+    [],
+  )
+
   useEffect(() => {
-    disabledRef.current = disabled
-  }, [disabled])
+    operationLockRef.current = operationLock
+  }, [operationLock])
 
   useEffect(() => {
     hasPreviewRef.current = recalcPreview !== null
@@ -54,14 +61,19 @@ function FillRecalculation({
   useEffect(() => {
     if (prevInvalidationKeyRef.current === invalidationKey) return
     prevInvalidationKeyRef.current = invalidationKey
-    previewGenerationRef.current += 1
-    if (hasPreviewRef.current || previewInFlightRef.current) {
+    if (!operationLockRef.current) {
+      previewGenerationRef.current += 1
+    }
+    const currentGeneration = getPreviewGeneration()
+    const shownIsStale = hasPreviewRef.current && shownPreviewGenerationRef.current !== currentGeneration
+    const inFlightIsStale = previewInFlightRef.current && previewInFlightGenerationRef.current !== currentGeneration
+    if (shownIsStale || inFlightIsStale) {
       hasPreviewRef.current = false
       shownPreviewGenerationRef.current = -1
       setRecalcPreview(null)
       setPreviewInvalidated(true)
     }
-  }, [invalidationKey])
+  }, [invalidationKey, getPreviewGeneration])
 
   useEffect(() => {
     const fundKey = `${exchange}:${pairQuery}`
@@ -82,18 +94,22 @@ function FillRecalculation({
   }
 
   const runRecalculate = async (apply, onSuccess) => {
-    if (recalculatingRef.current || disabledRef.current) return
-    if (apply && (!hasPreviewRef.current || shownPreviewGenerationRef.current !== previewGenerationRef.current)) return
-    const generation = previewGenerationRef.current
+    if (recalculatingRef.current || disabled) return
+    const currentGeneration = getPreviewGeneration()
+    if (apply && (!hasPreviewRef.current || shownPreviewGenerationRef.current !== currentGeneration)) return
+    const release = operationLockRef.current ? operationLockRef.current.acquire('recalc') : () => {}
+    if (!release) return
+    const generation = getPreviewGeneration()
     recalculatingRef.current = true
     if (!apply) {
       previewInFlightRef.current = true
+      previewInFlightGenerationRef.current = generation
       setPreviewInvalidated(false)
     }
     setRecalculating(true)
     try {
       const result = await apiPost(`/api/${exchange}/regime/recalculate${pairQuery}`, { apply })
-      if (!apply && generation !== previewGenerationRef.current) {
+      if (!apply && generation !== getPreviewGeneration()) {
         setPreviewInvalidated(true)
         return
       }
@@ -111,16 +127,20 @@ function FillRecalculation({
         })
       }
     } catch (err) {
-      if (!apply && generation !== previewGenerationRef.current) return
+      if (!apply && generation !== getPreviewGeneration()) return
       addToast?.({
         type: 'error',
         title: 'Recalculate failed',
         message: formatOperatorErrorText(err?.message || 'Network error', { exchange }),
       })
     } finally {
-      if (!apply) previewInFlightRef.current = false
+      if (!apply) {
+        previewInFlightRef.current = false
+        previewInFlightGenerationRef.current = -1
+      }
       recalculatingRef.current = false
       setRecalculating(false)
+      release()
     }
   }
 
