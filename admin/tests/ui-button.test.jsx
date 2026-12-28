@@ -189,8 +189,8 @@ it('Button and ToggleSwitch keep their state in Windows High Contrast (forced co
     <Button aria-pressed={false}>Unpressed</Button>
   </>)
   const pressed = screen.getByRole('button', { name: 'Pressed' })
-  expect(pressed.className).toContain('forced-colors:aria-pressed:outline-2')
-  expect(pressed.className).toContain('forced-colors:aria-pressed:outline-offset-[-2px]')
+  expect(pressed.className).toContain('forced-colors:aria-pressed:before:border-2')
+  expect(pressed.className).toContain('forced-colors:aria-pressed:before:absolute')
 
   const { container, unmount } = render(<ToggleSwitch label="Dry Run" checked onChange={() => {}} />)
   const on = within(container).getByRole('switch', { name: 'Dry Run' })
@@ -199,6 +199,7 @@ it('Button and ToggleSwitch keep their state in Windows High Contrast (forced co
   expect(onTrack.className).toContain('forced-colors:forced-color-adjust-none')
   expect(onTrack.querySelector('span.inline-block').className).toContain('forced-colors:bg-[HighlightText]')
   expect(onTrack.querySelector('span.inline-block').className).toContain('forced-colors:group-disabled:bg-[Canvas]')
+  expect(onTrack.className).toContain('forced-colors:group-aria-disabled:bg-[GrayText]')
   unmount()
 
   const off = render(<ToggleSwitch label="Dry Run" checked={false} onChange={() => {}} />)
