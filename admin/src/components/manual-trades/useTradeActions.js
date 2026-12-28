@@ -51,9 +51,11 @@ export function useTradeActions({ exchange, pairQuery, onRefresh, onTradesChange
   const handleResumeImport = async (tradeId) => {
     if (disabled) return
     let completed = false
+    let acquired = false
     const ran = await onHoldReads(async () => {
       const release = acquireManualLock()
       if (!release) return
+      acquired = true
       setResumingImport(tradeId)
       setRowNotice(tradeId, null)
       try {
@@ -72,7 +74,7 @@ export function useTradeActions({ exchange, pairQuery, onRefresh, onTradesChange
         release()
       }
     })
-    if (!ran) return
+    if (!ran || !acquired) return
     // A status-read failure cannot turn an acknowledged import into a failed mutation.
     const refreshed = await onRefresh()
     if (completed && !refreshed) {
