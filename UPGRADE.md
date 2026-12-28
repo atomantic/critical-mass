@@ -43,7 +43,8 @@ npm run upgrade
 Run from the repository on a branch that tracks an upstream and can fast-forward.
 The command checks tracked changes and fetches first, and exits without
 stopping anything when the checkout is already current. When only the admin UI,
-docs or tests changed, it updates (and rebuilds the UI if needed) with the stack
+docs, tests or container and repository files (such as `Dockerfile`, `docker/`,
+`umbrel/` or `.gitignore`) changed, it updates (and rebuilds the UI if needed) with the stack
 running. Otherwise it stops the stack, backs up `data/` (the archive name is
 printed), pulls, installs each dependency set whose lockfile changed, builds the
 admin UI, restarts, and reports how long the stack was stopped.
@@ -109,6 +110,11 @@ Convert DCA import (`.dca-import-journal.json`) still recovers on fund start.
 
 Update native Node.js installations to Node.js 26 or newer before upgrading
 Critical Mass. The production image and CI use Node.js 26.
+
+If you run PM2 through nvm or fnm and start at boot with `pm2 startup`, run
+`pm2 unstartup` and then `pm2 startup` again after changing Node.js versions.
+The boot entry stores the path to Node.js, so it otherwise keeps starting the
+old version.
 
 ## Realized P&L Counts Only Cash Gained
 
