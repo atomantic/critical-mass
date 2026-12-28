@@ -1,10 +1,10 @@
-import React, { useEffect, useId, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useId, useRef, useState } from 'react'
 import Button from '../ui/Button'
 import IconButton from '../ui/IconButton'
 import ManualTrades from '../manual-trades/ManualTrades'
 import FillRecalculation from './FillRecalculation'
 import { pairQuery as buildPairQuery } from '../../utils/api'
-import { formatExchangeName } from '../../utils/formatOperatorError.mjs'
+import { formatExchangeName } from '../exchangeStyles'
 
 function ReconcileLedgerDrawerBody({
   onClose,
@@ -24,6 +24,10 @@ function ReconcileLedgerDrawerBody({
   const onCloseRef = useRef(onClose)
   const [manualBusy, setManualBusy] = useState(false)
   const [recalcBusy, setRecalcBusy] = useState(false)
+  const [previewInvalidationKey, setPreviewInvalidationKey] = useState(0)
+  const invalidateRecalcPreview = useCallback(() => {
+    setPreviewInvalidationKey(v => v + 1)
+  }, [])
   const busy = manualBusy || recalcBusy
   const dismissibleRef = useRef(!busy)
 
@@ -83,7 +87,7 @@ function ReconcileLedgerDrawerBody({
   }
 
   const pairQuery = buildPairQuery(pair)
-  const exchangeLabel = formatExchangeName(exchange)
+  const exchangeLabel = formatExchangeName(typeof exchange === 'string' ? exchange.trim() : '') || 'Exchange'
 
   return (
     <dialog
@@ -122,7 +126,9 @@ function ReconcileLedgerDrawerBody({
               pair={pair}
               embedded
               defaultExpanded
+              disabled={recalcBusy}
               onBusyChange={setManualBusy}
+              onMutation={invalidateRecalcPreview}
               onDataChange={onManualTradesChange}
             />
           </section>
@@ -138,6 +144,8 @@ function ReconcileLedgerDrawerBody({
                 fetchFills={fetchFills}
                 addToast={addToast}
                 quoteCurrency={quoteCurrency}
+                disabled={manualBusy}
+                invalidationKey={previewInvalidationKey}
                 onBusyChange={setRecalcBusy}
               />
             </section>

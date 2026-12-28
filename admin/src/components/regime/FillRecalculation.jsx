@@ -8,12 +8,39 @@ import { describeActionFailure } from '../../utils/actionFailure.mjs'
 import { apiPost, formatMutationFailure } from '../../utils/apiClient'
 import { formatOperatorErrorText } from '../../utils/formatOperatorError.mjs'
 
-function FillRecalculation({ asset, exchange, pairQuery, fetchStatus, fetchFills, addToast, quoteCurrency, onBusyChange }) {
+function FillRecalculation({
+  asset,
+  exchange,
+  pairQuery,
+  fetchStatus,
+  fetchFills,
+  addToast,
+  quoteCurrency,
+  onBusyChange,
+  disabled = false,
+  invalidationKey = 0,
+}) {
   const { formatMoney } = quoteFormatters(quoteCurrency)
   const [recalculating, setRecalculating] = useState(false)
   const [recalcPreview, setRecalcPreview] = useState(null)
+  const [previewInvalidated, setPreviewInvalidated] = useState(false)
   const recalculatingRef = useRef(false)
+  const previewInFlightRef = useRef(false)
+  const hasPreviewRef = useRef(false)
+  const previewGenerationRef = useRef(0)
+  const shownPreviewGenerationRef = useRef(-1)
+  const prevInvalidationKeyRef = useRef(invalidationKey)
+  const prevFundKeyRef = useRef(`${exchange}:${pairQuery}`)
+  const disabledRef = useRef(disabled)
   const onBusyChangeRef = useRef(onBusyChange)
+
+  useEffect(() => {
+    disabledRef.current = disabled
+  }, [disabled])
+
+  useEffect(() => {
+    hasPreviewRef.current = recalcPreview !== null
+  }, [recalcPreview])
 
   useEffect(() => {
     onBusyChangeRef.current = onBusyChange
@@ -24,20 +51,58 @@ function FillRecalculation({ asset, exchange, pairQuery, fetchStatus, fetchFills
     return () => { onBusyChangeRef.current?.(false) }
   }, [recalculating])
 
+  useEffect(() => {
+    if (prevInvalidationKeyRef.current === invalidationKey) return
+    prevInvalidationKeyRef.current = invalidationKey
+    previewGenerationRef.current += 1
+    if (hasPreviewRef.current || previewInFlightRef.current) {
+      hasPreviewRef.current = false
+      shownPreviewGenerationRef.current = -1
+      setRecalcPreview(null)
+      setPreviewInvalidated(true)
+    }
+  }, [invalidationKey])
+
+  useEffect(() => {
+    const fundKey = `${exchange}:${pairQuery}`
+    if (prevFundKeyRef.current === fundKey) return
+    prevFundKeyRef.current = fundKey
+    previewGenerationRef.current += 1
+    hasPreviewRef.current = false
+    shownPreviewGenerationRef.current = -1
+    setRecalcPreview(null)
+    setPreviewInvalidated(false)
+  }, [exchange, pairQuery])
+
   const closePreview = () => {
     if (recalculatingRef.current) return
+    hasPreviewRef.current = false
+    shownPreviewGenerationRef.current = -1
     setRecalcPreview(null)
   }
 
   const runRecalculate = async (apply, onSuccess) => {
-    if (recalculatingRef.current) return
+    if (recalculatingRef.current || disabledRef.current) return
+    if (apply && (!hasPreviewRef.current || shownPreviewGenerationRef.current !== previewGenerationRef.current)) return
+    const generation = previewGenerationRef.current
     recalculatingRef.current = true
+    if (!apply) {
+      previewInFlightRef.current = true
+      setPreviewInvalidated(false)
+    }
     setRecalculating(true)
     try {
       const result = await apiPost(`/api/${exchange}/regime/recalculate${pairQuery}`, { apply })
+      if (!apply && generation !== previewGenerationRef.current) {
+        setPreviewInvalidated(true)
+        return
+      }
       const data = result.data ?? {}
       if (result.ok && data.success) {
-        await onSuccess(data)
+        const maybePromise = onSuccess(data, generation)
+        if (maybePromise && typeof maybePromise.then === 'function') {
+          await maybePromise
+        }
       } else {
         addToast?.({
           type: 'error',
@@ -46,22 +111,28 @@ function FillRecalculation({ asset, exchange, pairQuery, fetchStatus, fetchFills
         })
       }
     } catch (err) {
+      if (!apply && generation !== previewGenerationRef.current) return
       addToast?.({
         type: 'error',
         title: 'Recalculate failed',
         message: formatOperatorErrorText(err?.message || 'Network error', { exchange }),
       })
     } finally {
+      if (!apply) previewInFlightRef.current = false
       recalculatingRef.current = false
       setRecalculating(false)
     }
   }
 
-  const handleRecalculatePreview = () => runRecalculate(false, (data) => {
+  const handleRecalculatePreview = () => runRecalculate(false, (data, generation) => {
+    shownPreviewGenerationRef.current = generation
+    hasPreviewRef.current = true
     setRecalcPreview(data)
   })
 
   const handleRecalculateApply = () => runRecalculate(true, async () => {
+    hasPreviewRef.current = false
+    shownPreviewGenerationRef.current = -1
     setRecalcPreview(null)
     // Apply re-tags fill cycleIds, which the fill-marker refresh does not see.
     await Promise.all([fetchStatus?.(), fetchFills?.()])
@@ -74,10 +145,16 @@ function FillRecalculation({ asset, exchange, pairQuery, fetchStatus, fetchFills
         <Button
           onClick={handleRecalculatePreview}
           loading={recalculating}
+          disabled={disabled}
           variant="secondary" size="compact-xs" className="mt-2 w-full"
         >
           {recalculating ? 'Calculating...' : 'Recalculate from Fills'}
         </Button>
+      )}
+      {previewInvalidated && !recalcPreview && (
+        <p role="status" className="mt-2 text-xs text-amber-300">
+          Manual trade changes invalidated the previous preview. Run Recalculate from Fills again before applying.
+        </p>
       )}
 
       {/* Recalculate Preview Modal */}
@@ -160,6 +237,7 @@ function FillRecalculation({ asset, exchange, pairQuery, fetchStatus, fetchFills
             <Button
               onClick={handleRecalculateApply}
               loading={recalculating}
+              disabled={disabled}
               variant="warning" size="compact-xs" className="flex-1"
             >
               {recalculating ? 'Applying...' : 'Apply Changes'}

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { apiPost, describeMutationFailure as mutationError } from '../../utils/apiClient'
 import { useNotify } from '../useToast'
 import { computeMatchSuggestions, pairRemainder } from './tradeRules'
@@ -32,12 +32,23 @@ const newImportDraft = (order) => ({
  * an import still in flight keeps the submit button disabled when the
  * operator opens another order.
  */
-export function useImportPanel({ exchange, pairQuery, unaccountedOrders, onImported }) {
+export function useImportPanel({ exchange, pairQuery, unaccountedOrders, onImported, disabled = false, onMutation }) {
   const notify = useNotify()
   const [importDraft, setImportDraft] = useState(null) // the order being imported and its fields, or null
   const [importing, setImporting] = useState(false)
+  const importingRef = useRef(false)
+  const disabledRef = useRef(disabled)
+  const onMutationRef = useRef(onMutation)
   // Form validation stays inline in the panel; import results are toasts.
   const [importError, setImportError] = useState(null)
+
+  useEffect(() => {
+    disabledRef.current = disabled
+  }, [disabled])
+
+  useEffect(() => {
+    onMutationRef.current = onMutation
+  }, [onMutation])
 
   const order = importDraft?.order ?? null
   const updateDraft = (changes) => setImportDraft(draft => ({ ...draft, ...changes }))
@@ -55,6 +66,9 @@ export function useImportPanel({ exchange, pairQuery, unaccountedOrders, onImpor
   }, [order, unaccountedOrders])
 
   const submitImport = async (path, body, importedIds) => {
+    if (disabledRef.current || importingRef.current) return
+    importingRef.current = true
+    onMutationRef.current?.()
     setImporting(true)
     try {
       const result = await apiPost(`/api/${exchange}/regime/${path}${pairQuery}`, body)
@@ -72,6 +86,7 @@ export function useImportPanel({ exchange, pairQuery, unaccountedOrders, onImpor
         notify('error', mutationError(result, 'Import failed'))
       }
     } finally {
+      importingRef.current = false
       setImporting(false)
     }
   }
@@ -119,18 +134,23 @@ export function useImportPanel({ exchange, pairQuery, unaccountedOrders, onImpor
   const getButtonState = () => {
     if (importing) return { disabled: true, label: 'Importing...' }
     const { importTab, selectedMatch, importMode, recoveryBuyPrice, existingBuyOrderId, createBody } = importDraft
+    let state
     if (importTab === 'pair') {
-      if (!selectedMatch) return { disabled: true, label: 'Select a match' }
-      return { disabled: false, label: 'Import Pair' }
+      state = !selectedMatch
+        ? { disabled: true, label: 'Select a match' }
+        : { disabled: false, label: 'Import Pair' }
+    } else if (order.side === 'buy') {
+      state = { disabled: false, label: createBody ? 'Import & Create Body' : 'Import Buy' }
+    } else if (importMode === 'record') {
+      state = { disabled: false, label: 'Record Sell' }
+    } else if (importMode === 'place' && !recoveryBuyPrice) {
+      state = { disabled: true, label: 'Enter buy price' }
+    } else if (importMode === 'link' && !existingBuyOrderId) {
+      state = { disabled: true, label: 'Enter buy order ID' }
+    } else {
+      state = { disabled: false, label: importMode === 'place' ? 'Import & Place Buy' : 'Import & Link Buy' }
     }
-    if (order.side === 'buy') {
-      return { disabled: false, label: createBody ? 'Import & Create Body' : 'Import Buy' }
-    }
-    // Sell orphan
-    if (importMode === 'record') return { disabled: false, label: 'Record Sell' }
-    if (importMode === 'place' && !recoveryBuyPrice) return { disabled: true, label: 'Enter buy price' }
-    if (importMode === 'link' && !existingBuyOrderId) return { disabled: true, label: 'Enter buy order ID' }
-    return { disabled: false, label: importMode === 'place' ? 'Import & Place Buy' : 'Import & Link Buy' }
+    return disabled ? { ...state, disabled: true } : state
   }
 
   return {

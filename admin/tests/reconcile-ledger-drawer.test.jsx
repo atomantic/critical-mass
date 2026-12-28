@@ -6,6 +6,7 @@ import { BrowserRouter } from '../src/lib/router'
 import RegimeDashboard from '../src/components/RegimeDashboard'
 import TransactionsRegime from '../src/components/TransactionsRegime'
 import ManualTrades from '../src/components/manual-trades/ManualTrades'
+import FillRecalculation from '../src/components/regime/FillRecalculation'
 import ReconcileLedgerDrawer from '../src/components/regime/ReconcileLedgerDrawer'
 import { mockApi } from './fixtures/vitestApi'
 import { deferred } from './fixtures/deferred'
@@ -323,3 +324,289 @@ describe('ManualTrades restore auto-refetch', () => {
     expect(screen.queryByText(/Fetch again to list it/)).toBeNull()
   })
 })
+
+describe('ReconcileLedgerDrawer cross-operation lock and preview invalidation', () => {
+  const sampleOrder = {
+    orderId: 'order-buy-9999',
+    side: 'buy',
+    totalBtc: 0.01,
+    avgPrice: 95000,
+    totalUsdc: 950,
+    time: '2026-12-01T12:00:00Z',
+  }
+
+  const previewResponse = (cyclesAfter = 15) => ({
+    success: true,
+    applied: false,
+    orphansFixed: 1,
+    changes: {
+      cyclesCompleted: { before: 14, after: cyclesAfter },
+      realizedPnL: { before: 1240.5, after: 1300 },
+      realizedAssetPnL: { before: 0.0081, after: 0.009 },
+      cycleBuys: { before: 3, after: 2 },
+    },
+    cycleDetails: [],
+  })
+
+  it('disables sibling manual write actions during recalculation and disables recalculation during manual import', async () => {
+    const recalcPending = deferred()
+    const importPending = deferred()
+    const api = mockApi([
+      'GET /api/coinbase/regime/manual-trades?pair=BTC-USDC',
+      'POST /api/coinbase/regime/unaccounted-fills?pair=BTC-USDC',
+      'POST /api/coinbase/regime/recalculate?pair=BTC-USDC',
+      'POST /api/coinbase/regime/manual-trade-buy?pair=BTC-USDC',
+    ], async (url, init) => {
+      if (url.includes('/manual-trades')) {
+        return { success: true, trades: [], dismissedOrderIds: ['order-dismissed-1'], scanStartDate: '2026-12-01T00:00:00Z' }
+      }
+      if (url.includes('/unaccounted-fills')) {
+        return { success: true, pending: false, unaccountedOrders: [sampleOrder] }
+      }
+      if (url.includes('/recalculate')) return recalcPending.promise
+      if (url.includes('/manual-trade-buy')) return importPending.promise
+      return { success: true }
+    })
+
+    renderWithToasts(
+      <ReconcileLedgerDrawer
+        open
+        onClose={() => {}}
+        exchange="coinbase"
+        pair="BTC-USDC"
+        asset="BTC"
+        quoteCurrency="USDC"
+      />,
+    )
+
+    const dialog = await screen.findByRole('dialog', { name: 'Reconcile Ledger' })
+    await waitFor(() => expect(within(dialog).getByLabelText('Start Date').value).toBe('2026-12-01'))
+
+    // Fetch unaccounted fills and open the import panel
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Fetch' }))
+    const importRowBtn = await within(dialog).findByRole('button', { name: 'Import' })
+    fireEvent.click(importRowBtn)
+    const submitImportBtn = await within(dialog).findByRole('button', { name: 'Import & Create Body' })
+    expect(submitImportBtn.disabled).toBe(false)
+
+    // Start recalculate preview — sibling manual write controls must be locked
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Recalculate from Fills' }))
+    await waitFor(() => {
+      expect(within(dialog).getByRole('button', { name: 'Import' }).disabled).toBe(true)
+      expect(within(dialog).getByRole('button', { name: 'Dismiss' }).disabled).toBe(true)
+      expect(within(dialog).getByRole('button', { name: 'Import & Create Body' }).disabled).toBe(true)
+    })
+
+    // Resolve preview — manual write controls unlock
+    await act(async () => {
+      recalcPending.resolve(Response.json(previewResponse(15)))
+    })
+    await waitFor(() => {
+      expect(within(dialog).getByRole('button', { name: 'Apply Changes' })).toBeTruthy()
+      expect(within(dialog).getByRole('button', { name: 'Import & Create Body' }).disabled).toBe(false)
+    })
+
+    // Start manual import — old preview is invalidated immediately and Recalculate button is locked while import runs
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Import & Create Body' }))
+    await waitFor(() => {
+      expect(within(dialog).queryByRole('button', { name: 'Apply Changes' })).toBeNull()
+      expect(within(dialog).getByRole('button', { name: 'Recalculate from Fills' }).disabled).toBe(true)
+    })
+
+    const recalcCallsBefore = api.calls.filter(c => c.url.includes('/recalculate')).length
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Recalculate from Fills' }))
+    expect(api.calls.filter(c => c.url.includes('/recalculate')).length).toBe(recalcCallsBefore)
+
+    // Settle import — Recalculate unlocks so user can run a fresh preview
+    await act(async () => {
+      importPending.resolve(Response.json({ success: true }))
+    })
+    await waitFor(() => {
+      expect(within(dialog).getByRole('button', { name: 'Recalculate from Fills' }).disabled).toBe(false)
+    })
+  })
+
+  it('invalidates a displayed preview on manual import, dismiss, or recovery and requires a fresh preview before apply', async () => {
+    let previewCount = 0
+    const applyBodies = []
+    mockApi([
+      'GET /api/coinbase/regime/manual-trades?pair=BTC-USDC',
+      'POST /api/coinbase/regime/unaccounted-fills?pair=BTC-USDC',
+      'POST /api/coinbase/regime/dismiss-fills?pair=BTC-USDC',
+      'POST /api/coinbase/regime/manual-trade/t-rec/retry?pair=BTC-USDC',
+      'POST /api/coinbase/regime/recalculate?pair=BTC-USDC',
+    ], async (url, init) => {
+      if (url.includes('/manual-trades')) {
+        return {
+          success: true,
+          trades: [{
+            id: 't-rec',
+            tradeType: 'sell_first',
+            status: 'sell_recorded',
+            sellOrderId: 'sell-1',
+            sellPrice: 96000,
+            sellSize: 0.01,
+          }],
+          scanStartDate: '2026-12-01T00:00:00Z',
+        }
+      }
+      if (url.includes('/unaccounted-fills')) {
+        return { success: true, pending: false, unaccountedOrders: [sampleOrder] }
+      }
+      if (url.includes('/dismiss-fills')) return { success: true }
+      if (url.includes('/retry')) return { success: true, placed: true, trade: { id: 't-rec', buyOrderId: 'buy-rec-1' } }
+      if (url.includes('/recalculate')) {
+        const body = JSON.parse(init.body)
+        if (body.apply) {
+          applyBodies.push(body)
+          return { ...previewResponse(17), applied: true }
+        }
+        previewCount += 1
+        return previewResponse(14 + previewCount)
+      }
+      return { success: true }
+    })
+
+    renderWithToasts(
+      <ReconcileLedgerDrawer
+        open
+        onClose={() => {}}
+        exchange="coinbase"
+        pair="BTC-USDC"
+        asset="BTC"
+        quoteCurrency="USDC"
+      />,
+    )
+
+    const dialog = await screen.findByRole('dialog', { name: 'Reconcile Ledger' })
+    await waitFor(() => expect(within(dialog).getByLabelText('Start Date').value).toBe('2026-12-01'))
+
+    // Fetch unaccounted fills, then preview recalculation
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Fetch' }))
+    await within(dialog).findByRole('button', { name: 'Dismiss' })
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Recalculate from Fills' }))
+    await within(dialog).findByRole('button', { name: 'Apply Changes' })
+    await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Dismiss' }).disabled).toBe(false))
+
+    // Dismissing a fill invalidates the displayed preview
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Dismiss' }))
+    await waitFor(() => {
+      expect(within(dialog).queryByRole('button', { name: 'Apply Changes' })).toBeNull()
+      expect(within(dialog).getByText(/Manual trade changes invalidated the previous preview/)).toBeTruthy()
+      expect(within(dialog).getByRole('button', { name: 'Recalculate from Fills' }).disabled).toBe(false)
+    })
+
+    // Fresh preview #2
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Recalculate from Fills' }))
+    await within(dialog).findByRole('button', { name: 'Apply Changes' })
+    await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Retry recovery' }).disabled).toBe(false))
+
+    // Recovering a tracked trade also invalidates the displayed preview
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Retry recovery' }))
+    const priceInput = await within(dialog).findByLabelText(/Recovery Buy Limit Price/)
+    fireEvent.change(priceInput, { target: { value: '91000' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Place Recovery Buy' }))
+    await waitFor(() => {
+      expect(within(dialog).queryByRole('button', { name: 'Apply Changes' })).toBeNull()
+      expect(within(dialog).getByText(/Manual trade changes invalidated the previous preview/)).toBeTruthy()
+      expect(within(dialog).getByRole('button', { name: 'Recalculate from Fills' }).disabled).toBe(false)
+    })
+
+    // Fresh preview #3 enables Apply Changes again
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Recalculate from Fills' }))
+    const freshApply = await within(dialog).findByRole('button', { name: 'Apply Changes' })
+    expect(within(dialog).queryByText(/Manual trade changes invalidated the previous preview/)).toBeNull()
+
+    fireEvent.click(freshApply)
+    await waitFor(() => expect(applyBodies).toHaveLength(1))
+    expect(previewCount).toBe(3)
+  })
+
+  it('discards a delayed preview response when invalidated by a manual mutation mid-flight', async () => {
+    const delayedPreview = deferred()
+    let callCount = 0
+    mockApi([
+      'POST /api/coinbase/regime/recalculate?pair=BTC-USDC',
+    ], async (url, init) => {
+      callCount += 1
+      if (callCount === 1) return delayedPreview.promise
+      return previewResponse(18)
+    })
+
+    const { rerender } = renderWithToasts(
+      <FillRecalculation
+        asset="BTC"
+        exchange="coinbase"
+        pairQuery="?pair=BTC-USDC"
+        quoteCurrency="USDC"
+        invalidationKey={0}
+      />,
+    )
+
+    // Start preview #1 (remains pending)
+    fireEvent.click(screen.getByRole('button', { name: 'Recalculate from Fills' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Calculating...' })).toBeTruthy())
+
+    // Simulate a manual mutation occurring while preview #1 is still in flight
+    rerender(
+      <FillRecalculation
+        asset="BTC"
+        exchange="coinbase"
+        pairQuery="?pair=BTC-USDC"
+        quoteCurrency="USDC"
+        invalidationKey={1}
+      />,
+    )
+
+    // Delayed preview #1 resolves — stale diff must be discarded and Apply Changes must not appear
+    await act(async () => {
+      delayedPreview.resolve(Response.json(previewResponse(15)))
+    })
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Recalculate from Fills' })).toBeTruthy()
+    })
+    expect(screen.queryByRole('button', { name: 'Apply Changes' })).toBeNull()
+    expect(screen.getByText(/Manual trade changes invalidated the previous preview/)).toBeTruthy()
+
+    // Running a fresh preview now displays the updated diff and Apply Changes
+    fireEvent.click(screen.getByRole('button', { name: 'Recalculate from Fills' }))
+    expect(await screen.findByRole('button', { name: 'Apply Changes' })).toBeTruthy()
+    expect(screen.getByText('18')).toBeTruthy()
+  })
+
+  it('formats exchange names using canonical exchangeStyles with trimming and Exchange fallback', async () => {
+    mockApi({
+      'GET /api/  cryptocom  /regime/manual-trades?pair=BTC-USDC': { success: true, trades: [] },
+      'GET /api/   /regime/manual-trades?pair=BTC-USDC': { success: true, trades: [] },
+    })
+
+    const { rerender } = renderWithToasts(
+      <ReconcileLedgerDrawer
+        open
+        onClose={() => {}}
+        exchange="  cryptocom  "
+        pair="BTC-USDC"
+        asset="BTC"
+        quoteCurrency="USDC"
+        isDryRun
+      />,
+    )
+    const dialog = await screen.findByRole('dialog', { name: 'Reconcile Ledger' })
+    expect(within(dialog).getByText('Crypto.com / BTC-USDC')).toBeTruthy()
+
+    rerender(
+      <ReconcileLedgerDrawer
+        open
+        onClose={() => {}}
+        exchange="   "
+        pair="BTC-USDC"
+        asset="BTC"
+        quoteCurrency="USDC"
+        isDryRun
+      />,
+    )
+    expect(within(dialog).getByText('Exchange / BTC-USDC')).toBeTruthy()
+  })
+})
+

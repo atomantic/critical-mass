@@ -28,7 +28,9 @@ function ManualTrades({
   pair,
   defaultExpanded = false,
   embedded = false,
+  disabled = false,
   onBusyChange,
+  onMutation,
   onDataChange,
 }) {
   const unaccountedHeadingId = useId()
@@ -152,12 +154,24 @@ function ManualTrades({
     if (next) fetchManualTrades()
   }
 
+  const disabledRef = useRef(disabled)
+  useEffect(() => {
+    disabledRef.current = disabled
+  }, [disabled])
+
+  const onMutationRef = useRef(onMutation)
+  useEffect(() => {
+    onMutationRef.current = onMutation
+  }, [onMutation])
+
   // The import panel and the per-row actions keep their state here, in the
   // part of the section that stays mounted while it is collapsed.
   const importPanel = useImportPanel({
     exchange,
     pairQuery,
     unaccountedOrders,
+    disabled,
+    onMutation,
     onImported: (orderIds) => {
       fetchManualTrades()
       setUnaccountedOrders(prev => prev.filter(o => !orderIds.includes(o.orderId)))
@@ -169,6 +183,8 @@ function ManualTrades({
     onRefresh: fetchManualTrades,
     onTradesChange: (update) => tracked.setData(current => current && { ...current, trades: update(current.trades) }),
     onHoldReads: holdTradesReads,
+    disabled,
+    onMutation,
   })
 
   const isBusy = Boolean(
@@ -177,7 +193,8 @@ function ManualTrades({
     || restoring !== null
     || tradeActions.resumingImport !== null
     || tradeActions.deleting !== null
-    || Object.keys(tradeActions.recovering).length > 0,
+    || Object.keys(tradeActions.recovering).length > 0
+    || Object.keys(tradeActions.checking).length > 0,
   )
   const onBusyChangeRef = useRef(onBusyChange)
   useEffect(() => {
@@ -189,6 +206,8 @@ function ManualTrades({
   }, [isBusy])
 
   const handleDismiss = async (orderId) => {
+    if (disabledRef.current) return
+    onMutationRef.current?.()
     setDismissing(orderId)
     try {
       const result = await apiPost(`/api/${exchange}/regime/dismiss-fills${pairQuery}`, { orderIds: [orderId] })
@@ -204,6 +223,8 @@ function ManualTrades({
   }
 
   const handleRestore = async (orderId) => {
+    if (disabledRef.current) return
+    onMutationRef.current?.()
     setRestoring(orderId)
     try {
       const result = await apiPost(`/api/${exchange}/regime/undismiss-fills${pairQuery}`, { orderIds: [orderId] })
@@ -281,7 +302,7 @@ function ManualTrades({
                     <span className="font-mono text-gray-400" title={orderId}>{truncId(orderId)}</span>
                     <Button
                       onClick={() => handleRestore(orderId)}
-                      disabled={restoring !== null}
+                      disabled={disabled || restoring !== null}
                       variant="soft-secondary" size="micro" aria-label={`Restore order ${orderId}`}
                     >
                       {restoring === orderId ? '...' : 'Restore'}
@@ -321,13 +342,14 @@ function ManualTrades({
                     <td className="px-2 py-1 flex flex-wrap gap-2">
                       <Button
                         onClick={() => importPanel.open(order)}
+                        disabled={disabled}
                         variant="soft-primary" size="xs" touchTarget="always" className="trade-history-touch-target"
                       >
                         Import
                       </Button>
                       <Button
                         onClick={() => handleDismiss(order.orderId)}
-                        disabled={dismissing === order.orderId}
+                        disabled={disabled || dismissing === order.orderId}
                         variant="soft-secondary" size="xs" touchTarget="always" className="trade-history-touch-target"
                       >
                         {dismissing === order.orderId ? '...' : 'Dismiss'}
@@ -354,6 +376,7 @@ function ManualTrades({
         error={tracked.error ? formatOperatorErrorText(tracked.error, { exchange }) : null}
         onRefresh={fetchManualTrades}
         actions={tradeActions}
+        disabled={disabled}
       />
     </div>
   )
