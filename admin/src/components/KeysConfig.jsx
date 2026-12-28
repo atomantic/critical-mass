@@ -8,7 +8,7 @@ import { formatDateTime } from '../utils/format.mjs'
 import Button from './ui/Button'
 import { TOUCH_TARGET_RESET } from './ui/touchTarget'
 import { FormInput } from './ui/FormControls'
-import StatusAlert from './ui/StatusAlert'
+import RetryBanner from './ui/RetryBanner'
 import { useState, useEffect, useRef } from 'react'
 import DestructiveConfirmation from './ui/DestructiveConfirmation'
 import { plural } from '../utils/plural.mjs'
@@ -112,6 +112,7 @@ function KeysConfig({ exchange, funds = [], onSave }) {
     return { ok: false, error: result.status === 0 ? result.error : 'Failed to load keys' }
   }, { key: keysUrl })
   const configured = Boolean(stored?.configured)
+  const statusUnavailable = Boolean(loadError && !stored)
   const fields = stored?.fields || {}
   const createdAt = stored?.createdAt || null
 
@@ -252,9 +253,14 @@ function KeysConfig({ exchange, funds = [], onSave }) {
   return (
     <div className="w-full space-y-6">
       {loadError && (
-        <StatusAlert tone="error">
-          {loadError}
-        </StatusAlert>
+        <RetryBanner
+          message={loadError}
+          onRetry={fetchKeys}
+          retrying={loading}
+          disabled={writePending}
+          touchTarget="always"
+          className=""
+        />
       )}
 
       {/* Live regions for screen reader announcements */}
@@ -279,8 +285,11 @@ function KeysConfig({ exchange, funds = [], onSave }) {
         <div className="px-6 py-4 border-b border-gray-700/80 flex flex-wrap items-center justify-between gap-3">
           <h2 className="text-base font-medium text-white">{config.title}</h2>
           <div className="flex items-center gap-4">
-            <StatusBadge tone={configured ? 'running' : 'muted'} appearance="soft">
-              {configured ? 'Configured' : 'Not configured'}
+            <StatusBadge
+              tone={statusUnavailable ? 'warning' : configured ? 'running' : 'muted'}
+              appearance="soft"
+            >
+              {statusUnavailable ? 'Status unavailable' : configured ? 'Configured' : 'Not configured'}
             </StatusBadge>
             <Button
               onClick={() => setShowSecrets(!showSecrets)}
@@ -439,7 +448,9 @@ function KeysConfig({ exchange, funds = [], onSave }) {
             <p id="keys-test-hint" className="basis-full text-xs text-gray-400">
               {hasTypedKeys
                 ? 'Enter all required credential fields to test new keys.'
-                : 'Enter API credentials above to test connection.'}
+                : statusUnavailable
+                  ? 'Reload key status or enter credentials above to test connection.'
+                  : 'Enter API credentials above to test connection.'}
             </p>
           ) : hasTypedKeys ? (
             <p className="basis-full text-xs text-gray-400">Tests the entered keys without saving.</p>

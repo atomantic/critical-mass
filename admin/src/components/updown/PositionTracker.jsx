@@ -7,6 +7,8 @@ import { FormInput } from '../ui/FormControls'
 import { memo, useState, useEffect, useRef } from 'react'
 import { Crosshair, Save, Trash2 } from '../icons'
 import { calculateManualPositionPnl } from './position-tracker-math'
+import { useMutationLocks } from '../../hooks/useMutationLocks'
+import { useUnsavedChanges } from '../../lib/routerContext'
 import { apiPut, apiDelete, formatMutationFailure } from '../../utils/apiClient'
 import { formatOperatorErrorText } from '../../utils/formatOperatorError.mjs'
 import { pnlColorClass, signedPrefix } from '../../utils/pnlFormat.mjs'
@@ -15,9 +17,9 @@ function PositionTracker({ initialPosition, currentPrice, priceFresh, onPosition
   const [entryPrice, setEntryPrice] = useState('')
   const [amount, setAmount] = useState('')
   const [direction, setDirection] = useState('Up') // long-only perp
-  const [saving, setSaving] = useState(false)
-  const [clearing, setClearing] = useState(false)
-  const clearingRef = useRef(false)
+  const { isLocked, isBusy, hasLock, runLocked } = useMutationLocks()
+  const saving = isBusy('save')
+  const clearing = isBusy('clear')
   const [confirmClearOpen, setConfirmClearOpen] = useState(false)
   const [savedPosition, setSavedPosition] = useState(null)
   const [error, setError] = useState('')
@@ -38,7 +40,7 @@ function PositionTracker({ initialPosition, currentPrice, priceFresh, onPosition
       }
       prevPositionRef.current = null
       setSavedPosition(null)
-      if (!clearingRef.current) setConfirmClearOpen(false)
+      if (!isLocked('clear')) setConfirmClearOpen(false)
       return
     }
     const key = `${initialPosition.entryPrice}-${initialPosition.contracts}-${initialPosition.direction}`
@@ -54,7 +56,7 @@ function PositionTracker({ initialPosition, currentPrice, priceFresh, onPosition
     setAmount(initialPosition.contracts?.toString() || '')
     setFieldErrors({})
     setDirection(dir.charAt(0).toUpperCase() + dir.slice(1))
-  }, [initialPosition])
+  }, [initialPosition, isLocked])
 
   const clearFieldError = (key) => {
     setFieldErrors(prev => {
@@ -65,7 +67,8 @@ function PositionTracker({ initialPosition, currentPrice, priceFresh, onPosition
     })
   }
 
-  const handleSave = async () => {
+  const handleSave = () => {
+    if (hasLock()) return
     const parsedEntry = Number(entryPrice)
     const parsedContracts = Number(amount)
     if (!String(entryPrice).trim() || !Number.isFinite(parsedEntry) || parsedEntry <= 0) {
@@ -80,56 +83,53 @@ function PositionTracker({ initialPosition, currentPrice, priceFresh, onPosition
       setConfirmation('')
       return
     }
-    setSaving(true)
-    setFieldErrors({})
-    setError('')
-    setConfirmation('')
-    try {
-      const nextPosition = {
-        entryPrice: parsedEntry,
-        contracts: parsedContracts,
-        direction: 'up',
+    return runLocked('save', async () => {
+      setFieldErrors({})
+      setError('')
+      setConfirmation('')
+      try {
+        const nextPosition = {
+          entryPrice: parsedEntry,
+          contracts: parsedContracts,
+          direction: 'up',
+        }
+        const res = await apiPut('/api/updown/position', nextPosition)
+        if (!res.ok) throw new Error(formatMutationFailure(res, 'Failed to save tracker'))
+        prevPositionRef.current = `${nextPosition.entryPrice}-${nextPosition.contracts}-${nextPosition.direction}`
+        setSavedPosition(nextPosition)
+        setEntryPrice(String(parsedEntry))
+        setAmount(String(parsedContracts))
+        setDirection('Up')
+        setConfirmation('Position tracker saved.')
+        onPositionChange?.()
+      } catch (err) {
+        setError(formatOperatorErrorText(err?.message || 'Failed to save tracker'))
       }
-      const res = await apiPut('/api/updown/position', nextPosition)
-      if (!res.ok) throw new Error(formatMutationFailure(res, 'Failed to save tracker'))
-      prevPositionRef.current = `${nextPosition.entryPrice}-${nextPosition.contracts}-${nextPosition.direction}`
-      setSavedPosition(nextPosition)
-      setEntryPrice(String(parsedEntry))
-      setAmount(String(parsedContracts))
-      setDirection('Up')
-      setConfirmation('Position tracker saved.')
-      onPositionChange?.()
-    } catch (err) {
-      setError(formatOperatorErrorText(err?.message || 'Failed to save tracker'))
-    } finally {
-      setSaving(false)
-    }
+    })
   }
 
-  const handleClear = async () => {
-    clearingRef.current = true
-    setClearing(true)
-    setFieldErrors({})
-    setError('')
-    setConfirmation('')
-    try {
-      const res = await apiDelete('/api/updown/position')
-      if (!res.ok) throw new Error(formatMutationFailure(res, 'Failed to clear tracker'))
-      prevPositionRef.current = null
-      setSavedPosition(null)
-      setEntryPrice('')
-      setAmount('')
-      setDirection('Up')
-      setConfirmation('Position tracker cleared.')
-      onPositionChange?.()
-    } catch (err) {
-      const message = formatOperatorErrorText(err?.message || 'Failed to clear tracker')
-      setError(message)
-      throw new Error(message, { cause: err })
-    } finally {
-      clearingRef.current = false
-      setClearing(false)
-    }
+  const handleClear = () => {
+    if (hasLock()) return
+    return runLocked('clear', async () => {
+      setFieldErrors({})
+      setError('')
+      setConfirmation('')
+      try {
+        const res = await apiDelete('/api/updown/position')
+        if (!res.ok) throw new Error(formatMutationFailure(res, 'Failed to clear tracker'))
+        prevPositionRef.current = null
+        setSavedPosition(null)
+        setEntryPrice('')
+        setAmount('')
+        setDirection('Up')
+        setConfirmation('Position tracker cleared.')
+        onPositionChange?.()
+      } catch (err) {
+        const message = formatOperatorErrorText(err?.message || 'Failed to clear tracker')
+        setError(message)
+        throw new Error(message, { cause: err })
+      }
+    })
   }
 
   const hasPosition = Boolean(savedPosition?.entryPrice)
@@ -141,6 +141,8 @@ function PositionTracker({ initialPosition, currentPrice, priceFresh, onPosition
   const draftDiffers = hasPosition && (
     entryPrice !== String(savedPosition.entryPrice ?? '') || amount !== String(savedPosition.contracts ?? '')
   )
+  const isDirty = hasPosition ? draftDiffers : Boolean(entryPrice.trim() || amount.trim())
+  useUnsavedChanges(isDirty || saving)
   const draftPnl = priceFresh && draftDiffers
     ? calculateManualPositionPnl({ currentPrice, entryPrice, contracts: amount, direction })
     : null
