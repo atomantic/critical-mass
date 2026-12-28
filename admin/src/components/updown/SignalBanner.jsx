@@ -48,6 +48,46 @@ const getHorizonArrow = (score) => {
   return { icon: Minus, label: 'text-gray-400' }
 }
 
+const RISK_TAG_STYLES = {
+  amber: 'bg-amber-950/70 text-amber-300 border border-amber-700/60',
+  red: 'bg-red-950/70 text-red-300 border border-red-800/60',
+}
+
+function SignalPill({
+  tone,
+  badgeClassName = 'font-bold',
+  riskTag,
+  riskTone = 'amber',
+  tip,
+  tooltipLabel,
+  tooltipWidth = 'w-72',
+  children,
+}) {
+  return (
+    <div className={riskTag ? 'inline-flex items-center gap-1.5 flex-wrap' : 'inline-flex items-center gap-1'}>
+      <StatusBadge
+        tone={tone}
+        appearance="soft"
+        size="default"
+        className={`py-1 ${badgeClassName} whitespace-nowrap`}
+      >
+        {children}
+      </StatusBadge>
+      {riskTag && (
+        <span className={`${RISK_TAG_STYLES[riskTone] ?? RISK_TAG_STYLES.amber} px-1.5 py-0.5 rounded text-2xs font-medium whitespace-nowrap`}>
+          {riskTag}
+        </span>
+      )}
+      <InfoTooltip
+        tip={tip}
+        label={tooltipLabel}
+        width={tooltipWidth}
+        className="ml-0"
+      />
+    </div>
+  )
+}
+
 function SignalBanner({ signal, indicators, timeRemaining, position }) {
   // Show loading state until live indicators arrive to avoid displaying stale signals
   const liveReady = !!indicators?.type || !!indicators?.timeframes
@@ -177,66 +217,36 @@ function SignalBanner({ signal, indicators, timeRemaining, position }) {
 
         {/* Flush-reversal setup (1m flush vs prior daily close) */}
         {flushSetup?.phase === 'armed' && (
-          <div className="inline-flex items-center gap-1">
-            <StatusBadge
-              tone="warning"
-              appearance="soft"
-              size="default"
-              className="py-1 font-bold whitespace-nowrap"
-            >
-              FLUSH ARMED
-            </StatusBadge>
-            <InfoTooltip
-              tip={`1m flushed ${flushSetup.armedMetrics?.dropPct ?? '?'}% to a fresh 24h low, ${flushSetup.armedMetrics?.belowDailyPct ?? '?'}% under the prior daily close (1m RSI ${flushSetup.armedMetrics?.rsi ?? '?'}). Waiting for a bounce off ${formatUsd(flushSetup.flushLow)} to confirm the turn.`}
-              label="Flush armed details"
-              width="w-72"
-              className="ml-0"
-            />
-          </div>
+          <SignalPill
+            tone="warning"
+            tip={`1m flushed ${flushSetup.armedMetrics?.dropPct ?? '?'}% to a fresh 24h low, ${flushSetup.armedMetrics?.belowDailyPct ?? '?'}% under the prior daily close (1m RSI ${flushSetup.armedMetrics?.rsi ?? '?'}). Waiting for a bounce off ${formatUsd(flushSetup.flushLow)} to confirm the turn.`}
+            tooltipLabel="Flush armed details"
+          >
+            FLUSH ARMED
+          </SignalPill>
         )}
         {flushSetup?.phase === 'active' && (
-          <div className="inline-flex items-center gap-1.5 flex-wrap">
-            <StatusBadge
-              tone="running"
-              appearance="soft"
-              size="default"
-              className="py-1 font-bold whitespace-nowrap"
-            >
-              DIP BUY {formatUsd(flushSetup.entryPrice)} → {formatUsd(flushSetup.targetPrice)}
-            </StatusBadge>
-            <span className="bg-amber-950/70 text-amber-300 border border-amber-700/60 px-1.5 py-0.5 rounded text-2xs font-medium whitespace-nowrap">
-              Unproven
-            </span>
-            <InfoTooltip
-              tip={`Dip buy confirmed off the ${formatUsd(flushSetup.flushLow)} flush low. Entry ${formatUsd(flushSetup.entryPrice)}, take profit ${formatUsd(flushSetup.targetPrice)}, stop ${formatUsd(flushSetup.stopPrice)}. Unproven: replays of past prices have not shown it makes money after costs.`}
-              label="Dip buy details"
-              width="w-72"
-              className="ml-0"
-            />
-          </div>
+          <SignalPill
+            tone="running"
+            riskTag="Unproven"
+            tip={`Dip buy confirmed off the ${formatUsd(flushSetup.flushLow)} flush low. Entry ${formatUsd(flushSetup.entryPrice)}, take profit ${formatUsd(flushSetup.targetPrice)}, stop ${formatUsd(flushSetup.stopPrice)}. Unproven: replays of past prices have not shown it makes money after costs.`}
+            tooltipLabel="Dip buy details"
+          >
+            DIP BUY {formatUsd(flushSetup.entryPrice)} → {formatUsd(flushSetup.targetPrice)}
+          </SignalPill>
         )}
 
         {/* Composite long held through a score fade until its exit */}
         {compositeHold && indicators?.source !== 'flush-setup' && (
-          <div className="inline-flex items-center gap-1.5 flex-wrap">
-            <StatusBadge
-              tone="muted"
-              appearance="soft"
-              size="default"
-              className="py-1 font-bold whitespace-nowrap"
-            >
-              HOLDING → {formatUsd(compositeHold.targetPrice)}
-            </StatusBadge>
-            <span className="bg-red-950/70 text-red-300 border border-red-800/60 px-1.5 py-0.5 rounded text-2xs font-medium whitespace-nowrap">
-              No stop loss
-            </span>
-            <InfoTooltip
-              tip={`Long opened near ${formatUsd(compositeHold.entryPrice)}. It stays open through score fades and closes at ${formatUsd(compositeHold.targetPrice)}, on a SELL signal, or 48 hours after it opened. There is no stop loss.`}
-              label="Holding details"
-              width="w-72"
-              className="ml-0"
-            />
-          </div>
+          <SignalPill
+            tone="muted"
+            riskTag="No stop loss"
+            riskTone="red"
+            tip={`Long opened near ${formatUsd(compositeHold.entryPrice)}. It stays open through score fades and closes at ${formatUsd(compositeHold.targetPrice)}, on a SELL signal, or 48 hours after it opened. There is no stop loss.`}
+            tooltipLabel="Holding details"
+          >
+            HOLDING → {formatUsd(compositeHold.targetPrice)}
+          </SignalPill>
         )}
 
         {/* Confluence pill */}
@@ -244,82 +254,44 @@ function SignalBanner({ signal, indicators, timeRemaining, position }) {
           const meta = CONFLUENCE_META[confluence.quality] ?? CONFLUENCE_META.broad
           const tfLabel = confluence.agreeing <= 5 ? `${confluence.agreeing} TF` : confluence.agreeing === 6 ? '6 TF' : '7+ TF'
           return (
-            <div className="inline-flex items-center gap-1">
-              <StatusBadge
-                tone={meta.tone}
-                appearance="soft"
-                size="default"
-                className="py-1 font-bold whitespace-nowrap"
-              >
-                {tfLabel} · {meta.label}
-              </StatusBadge>
-              <InfoTooltip
-                tip={`Confluence: ${confluence.agreeing} of ${confluence.totalDirectional} directional timeframes agree — ${confluence.quality} (fewer agreeing = higher quality signal)`}
-                label="Confluence details"
-                width="w-72"
-                className="ml-0"
-              />
-            </div>
+            <SignalPill
+              tone={meta.tone}
+              tip={`Confluence: ${confluence.agreeing} of ${confluence.totalDirectional} directional timeframes agree — ${confluence.quality} (fewer agreeing = higher quality signal)`}
+              tooltipLabel="Confluence details"
+            >
+              {tfLabel} · {meta.label}
+            </SignalPill>
           )
         })()}
 
         {/* Trend bias pill */}
         {trendFilter?.trendBias && trendFilter.trendBias !== 'neutral' && (
-          <div className="inline-flex items-center gap-1">
-            <StatusBadge
-              tone={trendFilter.trendBias === 'bullish' ? 'running' : 'closed'}
-              appearance="soft"
-              size="default"
-              className="py-1 font-bold whitespace-nowrap"
-            >
-              {trendFilter.trendBias === 'bullish' ? 'BULL' : 'BEAR'}
-            </StatusBadge>
-            <InfoTooltip
-              tip={`Trend: EMA(50) ${trendFilter.trendBias === 'bullish' ? '>' : '<'} EMA(200) on 1h candles — counter-trend signals dampened`}
-              label="Trend bias details"
-              width="w-72"
-              className="ml-0"
-            />
-          </div>
+          <SignalPill
+            tone={trendFilter.trendBias === 'bullish' ? 'running' : 'closed'}
+            tip={`Trend: EMA(50) ${trendFilter.trendBias === 'bullish' ? '>' : '<'} EMA(200) on 1h candles — counter-trend signals dampened`}
+            tooltipLabel="Trend bias details"
+          >
+            {trendFilter.trendBias === 'bullish' ? 'BULL' : 'BEAR'}
+          </SignalPill>
         )}
         {trendFilter?.trendBias === 'neutral' && (
-          <div className="inline-flex items-center gap-1">
-            <StatusBadge
-              tone="muted"
-              appearance="soft"
-              size="default"
-              className="py-1 font-bold whitespace-nowrap"
-            >
-              FLAT
-            </StatusBadge>
-            <InfoTooltip
-              tip="Trend: EMA(50) ≈ EMA(200) on 1h candles — no trend bias applied"
-              label="Trend bias details"
-              width="w-72"
-              className="ml-0"
-            />
-          </div>
+          <SignalPill
+            tone="muted"
+            tip="Trend: EMA(50) ≈ EMA(200) on 1h candles — no trend bias applied"
+            tooltipLabel="Trend bias details"
+          >
+            FLAT
+          </SignalPill>
         )}
         {trendGate && !trendGate.open && (
-          <div className="inline-flex items-center gap-1.5 flex-wrap">
-            <StatusBadge
-              tone="draining"
-              appearance="soft"
-              size="default"
-              className="py-1 font-bold whitespace-nowrap"
-            >
-              GATE CLOSED
-            </StatusBadge>
-            <span className="bg-amber-950/70 text-amber-300 border border-amber-700/60 px-1.5 py-0.5 rounded text-2xs font-medium whitespace-nowrap">
-              No new UP entries
-            </span>
-            <InfoTooltip
-              tip={`Long gate closed (${trendGate.reason}) — 15m/1h tape is bearish, no new UP entries`}
-              label="Long gate closed details"
-              width="w-72"
-              className="ml-0"
-            />
-          </div>
+          <SignalPill
+            tone="draining"
+            riskTag="No new UP entries"
+            tip={`Long gate closed (${trendGate.reason}) — 15m/1h tape is bearish, no new UP entries`}
+            tooltipLabel="Long gate closed details"
+          >
+            GATE CLOSED
+          </SignalPill>
         )}
 
         {/* Daily SMA trend pill */}
@@ -345,23 +317,16 @@ function SignalBanner({ signal, indicators, timeRemaining, position }) {
             </div>
           )
           return (
-            <div className="inline-flex items-center gap-1">
-              <StatusBadge
-                tone={dailySMA.trend === 'bullish' ? 'running' : dailySMA.trend === 'bearish' ? 'closed' : 'muted'}
-                appearance="soft"
-                size="default"
-                className="py-1 font-medium whitespace-nowrap"
-              >
-                {crossLabel}
-                <span className="ml-1 font-mono tabular-nums text-2xs">{priceDistance}</span>
-              </StatusBadge>
-              <InfoTooltip
-                tip={smaTip}
-                label={`${crossLabel} details`}
-                width="w-80"
-                className="ml-0"
-              />
-            </div>
+            <SignalPill
+              tone={dailySMA.trend === 'bullish' ? 'running' : dailySMA.trend === 'bearish' ? 'closed' : 'muted'}
+              badgeClassName="font-medium"
+              tip={smaTip}
+              tooltipLabel={`${crossLabel} details`}
+              tooltipWidth="w-80"
+            >
+              {crossLabel}
+              <span className="ml-1 font-mono tabular-nums text-2xs">{priceDistance}</span>
+            </SignalPill>
           )
         })()}
 
@@ -369,22 +334,14 @@ function SignalBanner({ signal, indicators, timeRemaining, position }) {
         {volatility?.ratio != null && (() => {
           const meta = getVolatilityMeta(volatility.ratio)
           return (
-            <div className="inline-flex items-center gap-1">
-              <StatusBadge
-                tone={meta.tone}
-                appearance="soft"
-                size="default"
-                className="py-1 font-mono whitespace-nowrap"
-              >
-                {volatility.ratio.toFixed(1)}x {meta.label}
-              </StatusBadge>
-              <InfoTooltip
-                tip={`Volatility: ATR / baseline = ${volatility.ratio.toFixed(2)}x — ${volatility.ratio > 1.5 ? 'High vol: tighter signal thresholds' : volatility.ratio < 0.7 ? 'Low vol: wider signal thresholds' : 'Normal volatility'}`}
-                label="Volatility details"
-                width="w-72"
-                className="ml-0"
-              />
-            </div>
+            <SignalPill
+              tone={meta.tone}
+              badgeClassName="font-mono"
+              tip={`Volatility: ATR / baseline = ${volatility.ratio.toFixed(2)}x — ${volatility.ratio > 1.5 ? 'High vol: tighter signal thresholds' : volatility.ratio < 0.7 ? 'Low vol: wider signal thresholds' : 'Normal volatility'}`}
+              tooltipLabel="Volatility details"
+            >
+              {volatility.ratio.toFixed(1)}x {meta.label}
+            </SignalPill>
           )
         })()}
 
