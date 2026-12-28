@@ -515,16 +515,16 @@ describe('placeWithUnknownReconcile — intent is durable before dispatch', () =
       name: EXCHANGE,
       findOrderByClientOrderId: async (_clientOrderId, _productId, options) => { seen.push(options); return { orderId: 'placed-at-1', status: 'OPEN' }; },
     };
-    const before = Date.now();
-    await placeWithUnknownReconcile(exchangeAdapterFixture(adapter), PRODUCT, async () => { throw unknownError('coid-placed-at'); }, {
+    // A pinned clock that moves while the dispatch is in flight: the lookup must
+    // carry the dispatch instant, not the later instant it runs at.
+    let now = 1_000_000;
+    mock.method(Date, 'now', () => now);
+    await placeWithUnknownReconcile(exchangeAdapterFixture(adapter), PRODUCT, async () => { now += 5_000; throw unknownError('coid-placed-at'); }, {
       ...scope(), retryDelaysMs: [],
     });
-    const after = Date.now();
 
     assert.equal(seen.length, 1);
-    const placedAt = seen[0]?.placedAt;
-    assert.equal(typeof placedAt, 'number', 'the lookup is scoped by the dispatch time');
-    assert.ok(placedAt >= before && placedAt <= after, `placedAt ${placedAt} falls within the call (${before}..${after})`);
+    assert.equal(seen[0]?.placedAt, 1_000_000, 'the lookup is scoped to the dispatch time, not the lookup time');
   });
 });
 
