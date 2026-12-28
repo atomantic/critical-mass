@@ -80,7 +80,8 @@ describe('SettingsPageLayout', () => {
 
     const saveBarContainer = container.querySelector('[data-settings-save-bar]')
     expect(saveBarContainer).toBeTruthy()
-    expect(saveBarContainer.className).toContain('sticky')
+    // Sticky only on viewports at least 480px tall (#3426).
+    expect(saveBarContainer.className).toContain('[@media(min-height:480px)]:sticky')
     expect(saveBarContainer.className).toContain('z-10')
     expect(saveBarContainer.className).not.toContain('fixed')
     expect(screen.getByText('Unsaved changes')).toBeTruthy()
@@ -108,6 +109,64 @@ describe('SettingsPageLayout', () => {
     expect(saveBtn.getAttribute('aria-disabled')).toBe('true')
     expect(saveBtn.getAttribute('aria-busy')).toBe('true')
     expect(saveBtn.parentElement.className).toContain('ml-auto')
+  })
+})
+
+describe('SettingsPageLayout focus scroll padding (#3426)', () => {
+  it('publishes the Save bar height while it is shown and resets it once saved or unmounted', () => {
+    let resized
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(callback) { resized = callback }
+      observe() {}
+      disconnect() {}
+    })
+    const height = vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(70)
+    const published = () => document.documentElement.style.getPropertyValue('--sticky-bottom-height')
+    const page = dirty => (
+      <SettingsPageLayout title="Gateway" saveBar={{ dirty, saving: false, onSave: vi.fn(), onDiscard: vi.fn(), saveLabel: 'Save' }}>
+        <div>Body</div>
+      </SettingsPageLayout>
+    )
+
+    const { rerender, unmount } = render(page(true))
+    expect(published()).toBe('70px')
+
+    height.mockReturnValue(120)
+    resized()
+    expect(published()).toBe('120px')
+
+    rerender(page(false))
+    expect(published()).toBe('0px')
+
+    rerender(page(true))
+    unmount()
+    expect(published()).toBe('0px')
+    height.mockRestore()
+  })
+})
+
+describe('SettingsPageLayout first edit (#3426)', () => {
+  it('scrolls the focused field clear when the Save bar mounts over it', () => {
+    const scroll = vi.fn()
+    const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ top: 700, bottom: 740 })
+    HTMLElement.prototype.scrollIntoView = scroll
+    const page = dirty => (
+      <SettingsPageLayout title="Gateway" saveBar={{ dirty, saving: false, onSave: vi.fn(), onDiscard: vi.fn(), saveLabel: 'Save' }}>
+        <input aria-label="Field" />
+      </SettingsPageLayout>
+    )
+
+    const { rerender } = render(page(false))
+    screen.getByLabelText('Field').focus()
+    rerender(page(true))
+
+    expect(scroll).toHaveBeenCalledWith({ block: 'nearest' })
+    // A window resize moves the bar without changing its height.
+    scroll.mockClear()
+    fireEvent(window, new Event('resize'))
+    expect(scroll).toHaveBeenCalledWith({ block: 'nearest' })
+    delete HTMLElement.prototype.scrollIntoView
+    rect.mockRestore()
   })
 })
 
