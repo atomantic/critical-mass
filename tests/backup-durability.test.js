@@ -197,7 +197,8 @@ describe('durable async fund-state snapshot publication before retention', () =>
     assert.ok(publication > 0);
     const synced = events.slice(0, publication).filter(({ kind }) => kind === 'sync').map(({ file }) => file);
     const copiedCount = stateFiles.length + 1;
-    assert.deepEqual(synced.slice(0, copiedCount).map((file) => path.basename(file)), [...stateFiles, 'fund-state-manifest.json']);
+    assert.deepEqual(synced.slice(0, stateFiles.length).map((file) => path.basename(file)).sort(), [...stateFiles].sort());
+    assert.equal(path.basename(synced[stateFiles.length]), 'fund-state-manifest.json');
     const stageDir = events[publication].file;
     assert.deepEqual(synced.slice(copiedCount), [path.join(stageDir, 'coinbase', 'BTC-USDC'), path.join(stageDir, 'coinbase'), stageDir]);
     assert.deepEqual(events.slice(publication + 1), [

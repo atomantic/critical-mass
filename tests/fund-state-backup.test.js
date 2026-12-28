@@ -663,4 +663,116 @@ describe('async fund-state snapshot capture, finalization, listing, newest looku
     assert.equal(refused.code, 'dca-import-pending');
     assert.deepEqual(fs.readdirSync(path.join(fixture.paths.dataDir, 'backups')), ['fund-state']);
   });
+
+  it('pruneFundStateBackupsAsync reuses cache for unchanged snapshots, detects unlinked fund files, and never deletes damaged snapshots', async (t) => {
+    const fixture = await makeRecoveryFixture(t);
+    const snapshotsDir = path.dirname(fixture.snapshotDir);
+    const newest = await createFundStateBackupAsync({ paths: fixture.paths, now: new Date('2026-10-03'), maxBackups: 10 });
+    assert.equal(newest.success, true, newest.error);
+
+    const opened = [];
+    const origOpen = fs.promises.open;
+    t.mock.method(fs.promises, 'open', async (file, ...args) => {
+      opened.push(String(file));
+      return origOpen.call(fs.promises, file, ...args);
+    });
+
+    // Warm cache with no excess snapshots: zero files should be re-opened.
+    assert.deepEqual(await pruneFundStateBackupsAsync(3, { paths: fixture.paths }), { pruned: 0, remaining: 3 });
+    assert.equal(opened.length, 0, 'unchanged cached snapshots must not be re-opened during prune');
+
+    // Unlink a fund file inside the previously cached middle snapshot and prune to keep 1.
+    fs.unlinkSync(fixture.ledger);
+    opened.length = 0;
+    assert.deepEqual(await pruneFundStateBackupsAsync(1, { paths: fixture.paths }), { pruned: 1, remaining: 1 });
+    assert.equal(fs.existsSync(fixture.snapshotDir), true, 'damaged middle snapshot must never be deleted');
+    assert.equal(fs.existsSync(path.join(snapshotsDir, fixture.older.snapshotId)), false, 'older valid snapshot is pruned');
+    assert.equal(fs.existsSync(path.join(snapshotsDir, newest.snapshotId)), true, 'newest valid snapshot survives');
+    assert.equal(opened.some((file) => file.includes(newest.snapshotId)), false, 'unchanged retained snapshot must not be re-opened');
+
+    // Even if a snapshot selected for removal becomes unreadable without changing directory mtimes,
+    // pre-delete validation must refuse to delete it.
+    const latest = await createFundStateBackupAsync({ paths: fixture.paths, now: new Date('2026-10-04'), maxBackups: 10 });
+    assert.equal(latest.success, true, latest.error);
+    const candidateLedger = path.join(snapshotsDir, newest.snapshotId, 'coinbase', 'BTC-USDC', 'fill-ledger.json');
+    t.mock.method(fs.promises, 'open', async (file, ...args) => {
+      if (String(file) === candidateLedger) {
+        throw Object.assign(new Error(`EACCES: permission denied, open '${file}'`), { code: 'EACCES' });
+      }
+      return origOpen.call(fs.promises, file, ...args);
+    });
+    assert.deepEqual(await pruneFundStateBackupsAsync(1, { paths: fixture.paths }), { pruned: 0, remaining: 1 });
+    assert.equal(fs.existsSync(path.join(snapshotsDir, newest.snapshotId)), true, 'damaged deletion candidate must be preserved');
+    assert.equal(fs.existsSync(path.join(snapshotsDir, latest.snapshotId)), true);
+  });
+
+  it('snapshotFundStateBackupAsync preserves deterministic manifest fund order under parallel capture and cleans up staging on copy failure', async (t) => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-parallel-capture-'));
+    t.after(() => fs.rmSync(tmpRoot, { recursive: true, force: true }));
+    const tmpPaths = { dataDir: path.join(tmpRoot, 'data'), baseConfigFile: path.join(tmpRoot, 'config.json') };
+    const configured = [
+      ['coinbase', 'BTC-USDC'],
+      ['coinbase', 'ETH-USDC'],
+      ['coinbase', 'SOL-USDC'],
+      ['gemini', 'BTC-USD'],
+      ['gemini', 'ETH-USD'],
+      ['gemini', 'SOL-USD'],
+    ];
+    writeJson(tmpPaths.baseConfigFile, {
+      exchanges: {
+        coinbase: { pairs: { 'BTC-USDC': {}, 'ETH-USDC': {}, 'SOL-USDC': {} } },
+        gemini: { pairs: { 'BTC-USD': {}, 'ETH-USD': {}, 'SOL-USD': {} } },
+      },
+    });
+    for (const [exchange, pair] of configured) {
+      const dir = path.join(tmpPaths.dataDir, exchange, pair);
+      writeJson(path.join(dir, 'fill-ledger.json'), ledgerOf(`${exchange}-${pair}`));
+      writeJson(path.join(dir, 'regime-state.json'), { position: { totalAsset: 0 } });
+    }
+
+    const expectedOrder = configured.map(([exchange, pair]) => `${exchange}/${pair}`);
+    const origCopyFile = fs.promises.copyFile;
+    let activeCopies = 0;
+    let maxConcurrentCopies = 0;
+    const copyMock = t.mock.method(fs.promises, 'copyFile', async (source, target, ...args) => {
+      activeCopies++;
+      maxConcurrentCopies = Math.max(maxConcurrentCopies, activeCopies);
+      const sourceText = String(source);
+      const index = expectedOrder.findIndex((id) => sourceText.includes(id.replace('/', path.sep)));
+      // Delay earlier funds more than later funds so completion order differs from config order.
+      const delayMs = Math.max(1, (expectedOrder.length - index) * 4);
+      try {
+        await new Promise((resolve) => setTimeout(resolve, delayMs));
+        return await origCopyFile.call(fs.promises, source, target, ...args);
+      } finally {
+        activeCopies--;
+      }
+    });
+
+    const snapped = await snapshotFundStateBackupAsync({ paths: tmpPaths, now: new Date('2026-10-05') });
+    assert.equal(snapped.success, true);
+    assert.ok(snapped.snapshot);
+    assert.ok(maxConcurrentCopies > 1 && maxConcurrentCopies <= 4, `expected bounded parallel capture (got max=${maxConcurrentCopies})`);
+    const finalized = await finalizeFundStateBackupAsync(snapped.snapshot);
+    assert.equal(finalized.success, true, finalized.error);
+    assert.deepEqual(finalized.funds.map(({ exchange, pair }) => `${exchange}/${pair}`), expectedOrder);
+    const manifestPath = path.join(tmpPaths.dataDir, 'backups', 'fund-state', finalized.snapshotId, 'fund-state-manifest.json');
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+    assert.deepEqual(manifest.funds.map(({ exchange, pair }) => `${exchange}/${pair}`), expectedOrder);
+    copyMock.mock.restore();
+
+    // Failing one fund copy mid-capture must clean up the staging directory cleanly.
+    t.mock.method(fs.promises, 'copyFile', async (source, target, ...args) => {
+      const sourceText = String(source);
+      if (sourceText.includes(path.join('coinbase', 'SOL-USDC', 'regime-state.json'))) {
+        throw Object.assign(new Error('Synthetic EIO during copy'), { code: 'EIO' });
+      }
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      return origCopyFile.call(fs.promises, source, target, ...args);
+    });
+    const failed = await snapshotFundStateBackupAsync({ paths: tmpPaths, now: new Date('2026-10-06') });
+    assert.equal(failed.success, false);
+    assert.match(failed.error, /Synthetic EIO during copy/);
+    assert.deepEqual(fs.readdirSync(path.join(tmpPaths.dataDir, 'backups')), ['fund-state'], 'staging directory must be cleaned up on copy failure');
+  });
 });
