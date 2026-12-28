@@ -85,7 +85,7 @@ export default function OperatorLogin({ children }) {
     if (!id) return
     rejectedFieldRef.current = null
     const active = document.activeElement
-    if (active && active !== document.body && active.type !== 'submit' && active !== submitFocusRef.current) return
+    if (active && active !== document.body && active !== submitFocusRef.current) return
     document.getElementById(id)?.focus()
   }, [fieldErrors])
 

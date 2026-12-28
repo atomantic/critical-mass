@@ -234,6 +234,24 @@ describe('OperatorLogin session expiry', () => {
     await waitFor(() => expect(document.activeElement).toBe(secret))
   })
 
+  it('leaves focus on a button the operator moved to while sign-in was pending', async () => {
+    let resolveSubmit
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(sessionResponse())
+      .mockReturnValueOnce(new Promise(resolve => { resolveSubmit = resolve }))
+    mockApi(['GET /api/auth/session', 'POST /api/auth/session'], fetchMock)
+    render(<OperatorLogin><p>Private controls</p></OperatorLogin>)
+    const password = await screen.findByLabelText('Password')
+    fireEvent.change(password, { target: { value: 'secret' } })
+    password.focus()
+    fireEvent.submit(password.closest('form'))
+    const button = screen.getByRole('button', { name: /sign/i })
+    button.focus()
+    resolveSubmit(Response.json({}, { status: 401 }))
+    await screen.findByRole('alert')
+    expect(document.activeElement).toBe(button)
+  })
+
   it('does not patch window.fetch', async () => {
     const stub = vi.fn().mockResolvedValue(sessionResponse({ required: false, authenticated: false }))
     const api = mockApi(['GET /api/auth/session'], stub)
