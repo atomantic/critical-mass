@@ -252,6 +252,9 @@ export default function UpDownDashboard() {
 
   const isRunning = status?.running || false
   const isManualTab = activeTab === 'manual'
+  // A stopped engine still has a contract whose countdown must keep moving.
+  const hasFutureExpiry = parseExpiry(status?.contract?.expiry) > Date.now()
+  const clockRunning = isRunning || hasFutureExpiry
 
   const marketActions = useMemo(() => (
     <>
@@ -358,7 +361,7 @@ export default function UpDownDashboard() {
 
       <PriceSourceControl status={status} onSwitched={fetchStatus} />
 
-      <LiveTick subscribe={subscribeTicks} running={isRunning}>
+      <LiveTick subscribe={subscribeTicks} running={clockRunning}>
         {tick => <TimeWarningBanner timeRemaining={liveMarket(tick, status).timeRemaining} expiry={status.contract?.expiry} />}
       </LiveTick>
 
@@ -452,7 +455,7 @@ export default function UpDownDashboard() {
           </p>
 
           {/* Full-width live signal strip */}
-          <LiveTick subscribe={subscribeTicks} running={isRunning}>
+          <LiveTick subscribe={subscribeTicks} running={clockRunning}>
             {tick => {
               const { priceFresh, timeRemaining } = liveMarket(tick, status)
               const expiryMs = parseExpiry(status.contract?.expiry)

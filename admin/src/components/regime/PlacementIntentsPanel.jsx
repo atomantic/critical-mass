@@ -3,6 +3,7 @@ import Button from '../ui/Button'
 import React, { useState } from 'react'
 import { formatTimestamp } from './regimeFormat'
 import ConfirmDialog from '../ui/ConfirmDialog'
+import { useMutationLocks } from '../../hooks/useMutationLocks'
 import { describeActionFailure } from '../../utils/actionFailure.mjs'
 import { apiPost, formatMutationFailure } from '../../utils/apiClient'
 import { formatOperatorErrorText } from '../../utils/formatOperatorError.mjs'
@@ -14,48 +15,64 @@ function PlacementIntentsPanel({ placementIntents, asset, exchange, pairQuery, a
   const { formatPrice } = quoteFormatters(quoteCurrency)
   // { intent, action: 'adopt'|'discard' } — operator reconcile of an unresolved placement intent
   const [intentConfirm, setIntentConfirm] = useState(null)
-  const [reconcilingIntent, setReconcilingIntent] = useState(false)
+  const [intentError, setIntentError] = useState('')
+  const { isBusy, runLocked } = useMutationLocks()
+  const reconcilingIntent = isBusy('reconcile')
   const canConfirm = intentConfirm && placementIntents.some(intent =>
     intent.id === intentConfirm.intent.id && canReconcile(intent)
   )
+  const openIntentConfirm = (intent, action) => {
+    setIntentError('')
+    setIntentConfirm({ intent, action })
+  }
+  const closeIntentConfirm = () => {
+    if (reconcilingIntent) return
+    setIntentError('')
+    setIntentConfirm(null)
+  }
   // Operator: reconcile an unresolved placement intent. Until one is resolved
   // the fund refuses every new placement (and keeps refusing across restarts),
   // because an order we never got an answer for may be resting live.
-  const handleReconcileIntent = async () => {
+  const handleReconcileIntent = () => {
     if (!canConfirm) return
     const { intent, action } = intentConfirm
-    setReconcilingIntent(true)
-    try {
-      const result = await apiPost(`/api/${exchange}/regime/reconcile-placement-intent${pairQuery}`, { intentId: intent.id, action })
-      const data = result.data ?? {}
-      if (result.ok && data.success) {
-        addToast({
-          type: 'success',
-          title: action === 'adopt' ? 'Order adopted' : 'Unresolved order cleared',
-          message: data.message || 'Placements resume for this fund',
-        })
-        fetchStatus()
-        fetchFills()
-        // A resolved Simple DCA placement leaves the app-wide Simple DCA banner's inventory.
-        window.dispatchEvent(new Event(LEGACY_DCA_CHANGED_EVENT))
-      } else {
+    return runLocked('reconcile', async () => {
+      setIntentError('')
+      try {
+        const result = await apiPost(`/api/${exchange}/regime/reconcile-placement-intent${pairQuery}`, { intentId: intent.id, action })
+        const data = result.data ?? {}
+        if (result.ok && data.success) {
+          addToast({
+            type: 'success',
+            title: action === 'adopt' ? 'Order adopted' : 'Unresolved order cleared',
+            message: data.message || 'Placements resume for this fund',
+          })
+          setIntentError('')
+          setIntentConfirm(null)
+          fetchStatus()
+          fetchFills()
+          // A resolved Simple DCA placement leaves the app-wide Simple DCA banner's inventory.
+          window.dispatchEvent(new Event(LEGACY_DCA_CHANGED_EVENT))
+        } else {
+          const message = formatMutationFailure(result, describeActionFailure(result.status, data), { exchange })
+          setIntentError(message)
+          addToast({
+            type: 'error',
+            title: 'Reconcile failed',
+            message,
+          })
+          if (data.status) fetchStatus()
+        }
+      } catch (err) {
+        const message = formatOperatorErrorText(err?.message || 'Network error', { exchange })
+        setIntentError(message)
         addToast({
           type: 'error',
           title: 'Reconcile failed',
-          message: formatMutationFailure(result, describeActionFailure(result.status, data), { exchange }),
+          message,
         })
-        if (data.status) fetchStatus()
       }
-    } catch (err) {
-      addToast({
-        type: 'error',
-        title: 'Reconcile failed',
-        message: formatOperatorErrorText(err?.message || 'Network error', { exchange }),
-      })
-    } finally {
-      setReconcilingIntent(false)
-      setIntentConfirm(null)
-    }
+    })
   }
   return (
     <>
@@ -83,7 +100,7 @@ function PlacementIntentsPanel({ placementIntents, asset, exchange, pairQuery, a
                     <div className="flex items-center gap-2">
                       <Button
                         type="button"
-                        onClick={() => setIntentConfirm({ intent, action: 'adopt' })}
+                        onClick={() => openIntentConfirm(intent, 'adopt')}
                         disabled={reconcilingIntent || !intent.clientOrderId}
                         title={intent.clientOrderId ? 'Look the order up on the exchange and adopt it into tracking' : 'No client order id was recorded — check the exchange manually, then discard'}
                         variant="primary" size="xs"
@@ -92,7 +109,7 @@ function PlacementIntentsPanel({ placementIntents, asset, exchange, pairQuery, a
                       </Button>
                       <Button
                         type="button"
-                        onClick={() => setIntentConfirm({ intent, action: 'discard' })}
+                        onClick={() => openIntentConfirm(intent, 'discard')}
                         disabled={reconcilingIntent}
                         variant="caution" size="xs"
                       >
@@ -127,7 +144,8 @@ function PlacementIntentsPanel({ placementIntents, asset, exchange, pairQuery, a
           busyLabel="Working…"
           confirmVariant={intentConfirm.action === 'adopt' ? 'primary' : 'caution'}
           busy={reconcilingIntent}
-          onClose={() => setIntentConfirm(null)}
+          error={intentError}
+          onClose={closeIntentConfirm}
           onConfirm={handleReconcileIntent}
         >
           <p className="text-gray-400 text-xs mb-4 font-mono break-all">

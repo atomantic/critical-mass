@@ -235,8 +235,8 @@ const runEngine = ({ proc = process } = {}) => {
       }),
       logger: engineLogger(exchange, pair),
     }),
-    onHealthChange: (mode, reason) =>
-      ioProxy.emit('regime:health', { exchange, pair, mode, reason, message: reason || `Health: ${mode}` }),
+    onHealthChange: (mode, reason, denialScope) =>
+      ioProxy.emit('regime:health', { exchange, pair, mode, reason, denialScope, message: reason || `Health: ${mode}` }),
     onStatusUpdate: (status) => {
       getChartDataBuffer(exchange, pair).processStatus(status);
       ioProxy.emit('regime:status', { exchange, pair, status });

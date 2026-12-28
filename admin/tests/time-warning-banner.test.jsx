@@ -1,9 +1,10 @@
-import { afterEach, describe, expect, it } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { act, render, screen } from '@testing-library/react'
 import TimeWarningBanner from '../src/components/updown/TimeWarningBanner'
 import { MOTION_PAUSED_STORAGE_KEY, setMotionPaused } from '../src/hooks/useMotionPaused'
 
 afterEach(() => {
+  vi.useRealTimers()
   window.localStorage.removeItem(MOTION_PAUSED_STORAGE_KEY)
   setMotionPaused(false)
   window.localStorage.removeItem(MOTION_PAUSED_STORAGE_KEY)
@@ -11,6 +12,43 @@ afterEach(() => {
 
 describe('TimeWarningBanner accessibility (WCAG 2.2 SC 2.2.2 & 4.1.3)', () => {
   const HOUR = 3600000
+
+  it('keeps counting down from expiry with no fresh tick and unchanged props, announcing each zone once', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-06-01T00:00:00Z'))
+    const expiry = new Date(Date.now() + 8 * HOUR + 5000).toISOString()
+    const { container } = render(<TimeWarningBanner timeRemaining={null} expiry={expiry} />)
+    const live = screen.getByTestId('time-warning-live')
+    const zoneLabel = () => container.querySelector('span.rounded-sm')?.textContent
+    const advance = (ms) => act(() => { vi.advanceTimersByTime(ms) })
+
+    expect(zoneLabel()).toBe('Safe')
+    advance(10000) // 7h59m55s left: crosses the 8h Caution line with no new props
+    expect(zoneLabel()).toBe('Caution')
+    expect(live.textContent).toContain('Caution')
+    const cautionNode = live.firstChild
+
+    advance(1000) // ordinary clock tick inside Caution: no new announcement
+    expect(live.firstChild).toBe(cautionNode)
+
+    advance(2 * HOUR) // about 5h59m left: Critical
+    expect(zoneLabel()).toBe('Critical')
+    expect(live.textContent).toContain('Critical')
+
+    advance(6 * HOUR) // past expiry
+    expect(screen.getByText(/Contract has expired/)).toBeTruthy()
+    expect(live.textContent).toContain('Expired')
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('does not announce ordinary clock ticks while the countdown stays in Safe', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-06-01T00:00:00Z'))
+    const expiry = new Date(Date.now() + 9 * HOUR).toISOString()
+    render(<TimeWarningBanner timeRemaining={null} expiry={expiry} />)
+    act(() => { vi.advanceTimersByTime(5000) })
+    expect(screen.getByTestId('time-warning-live').textContent).toBe('')
+  })
 
   it('preserves the calm muted-gray expired notice without asserting role="alert"', () => {
     const { container } = render(

@@ -2,6 +2,7 @@ import { useState } from 'react'
 import Button from '../ui/Button'
 import StatusAlert from '../ui/StatusAlert'
 import { FormInput } from '../ui/FormControls'
+import { useMutationLocks } from '../../hooks/useMutationLocks'
 import { apiPut, apiDelete, formatMutationFailure } from '../../utils/apiClient'
 import { formatOperatorErrorText } from '../../utils/formatOperatorError.mjs'
 import { formatSpread, formatUsd } from '../../utils/format.mjs'
@@ -31,13 +32,13 @@ export default function UpDipHeld({ held, contract, onChange, disabled }) {
   const expiry = Date.parse(contract?.expiry)
   const canTrack = contract?.direction === 'Up' && floor > 0 && [500, 2000].includes(range) &&
     ceiling - floor === range && expiry > Date.now()
-  const [busy, setBusy] = useState(false)
+  const { isBusy, runLocked } = useMutationLocks()
+  const busy = isBusy('held')
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const field = (name) => ({ value: form[name], onChange: (v) => setForm(f => ({ ...f, [name]: v })) })
 
-  const mutate = async (request, fallback, done) => {
-    setBusy(true)
+  const mutate = (request, fallback, done) => runLocked('held', async () => {
     setError('')
     setNotice('')
     try {
@@ -47,10 +48,8 @@ export default function UpDipHeld({ held, contract, onChange, disabled }) {
       onChange()
     } catch (err) {
       setError(formatOperatorErrorText(err?.message || fallback))
-    } finally {
-      setBusy(false)
     }
-  }
+  })
   const save = () => mutate(() => apiPut('/api/updown/up-dip/held', {
     floor, ceiling, expiry, contracts: Number(form.contracts), cost: Number(form.cost),
   }), 'Failed to save contract', 'Contract tracked')

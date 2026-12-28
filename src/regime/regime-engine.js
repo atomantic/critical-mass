@@ -256,18 +256,18 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
         callbacks.onHealthChange('ACTIVE', null);
       }
     },
-    onAuthDenied: (reason) => {
-      logger.warn(
-        `🔑 [${exchange}] API key denied (check IP allowlist) — trading paused until access restored: ${reason}`,
-        { reason }
-      );
+    onAuthDenied: (reason, denialScope) => {
+      const [logText, alertText] = denialScope === 'orders'
+        ? ['Exchange is refusing new orders — trading paused until one is accepted', 'Exchange is refusing new orders — trading paused']
+        : ['API key denied (check IP allowlist) — trading paused until access restored', 'API key denied — trading paused (check IP allowlist)'];
+      logger.warn(`🔑 [${exchange}] ${logText}: ${reason}`, { reason });
       tradeEvents.emitTradeEvent('api_key_denied', exchange,
-        `API key denied — trading paused (check IP allowlist): ${reason}`, { ...fundEventData, reason });
+        `${alertText}: ${reason}`, { ...fundEventData, reason });
       // Deliberately NOT cancelling open orders here: cancelOrder is itself an
       // authenticated call that would fail (same IP block) and just churn. Live
       // orders are left untouched; new entries are blocked via canPlaceEntry.
       if (callbacks.onHealthChange) {
-        callbacks.onHealthChange('AUTH_DENIED', reason);
+        callbacks.onHealthChange('AUTH_DENIED', reason, denialScope);
       }
     },
   });

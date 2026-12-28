@@ -6,6 +6,7 @@ import Button from '../ui/Button'
 // Top-level section links, rendered in both the desktop bar and the mobile menu.
 const SECTION_LINKS = [
   { to: '/', label: 'Funds' },
+  { to: '/keys', label: 'Exchange Keys' },
   { to: '/notifications', label: 'Notifications' },
   { to: '/backups', label: 'Backups' },
   { to: '/systems', label: 'Systems' },

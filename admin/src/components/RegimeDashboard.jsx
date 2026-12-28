@@ -104,6 +104,7 @@ function RegimeDashboard({ exchange = 'coinbase', pair, onStart, starting = fals
   } = useRegimeDashboardActions({ exchange, pairQuery, addToast, fetchStatus, fetchConfig, fetchFills })
   const [openSearchId, setOpenSearchId] = useState('')
   const [reconcileOpen, setReconcileOpen] = useState(false)
+  const [dismissedChecklist, setDismissedChecklist] = useState(false)
   const clearOpenSearch = useCallback(() => setOpenSearchId(''), [])
   const openReconcileDrawer = useCallback(() => setReconcileOpen(true), [])
   const closeReconcileDrawer = useCallback(() => setReconcileOpen(false), [])
@@ -235,7 +236,7 @@ function RegimeDashboard({ exchange = 'coinbase', pair, onStart, starting = fals
       dashboardBanners.push({
         id: 'auth-denied',
         priority: BANNER_PRIORITY.AUTH_DENIED,
-        label: 'API key denied',
+        label: health.denialScope === 'orders' ? 'New orders refused' : 'API key denied',
         element: (
           <AuthDeniedBanner
             health={health}
@@ -338,7 +339,17 @@ function RegimeDashboard({ exchange = 'coinbase', pair, onStart, starting = fals
   }
 
   const priceDecimals = getPriceDecimals(market.lastPrice)
-  const isEmptyState = Boolean(status && !error && !isRunning && !market.lastPrice && !position.totalAsset)
+  const hasFundActivity = Boolean(
+    position.totalAsset
+    || position.cyclesCompleted
+    || position.cycleBuys
+    || apy?.engineStartTime
+    || pendingOrdersList.length > 0
+    || liveFills.length > 0
+    || (dryRunState?.filledOrders?.length ?? 0) > 0,
+  )
+  const isUnstartedStopped = Boolean(status && !error && !isRunning && !hasFundActivity)
+  const isEmptyState = Boolean(isUnstartedStopped && !dismissedChecklist)
   const unresolvedCount = !isDryRun ? placementIntents.length : 0
 
   const dashboardTabs = [
@@ -472,6 +483,8 @@ function RegimeDashboard({ exchange = 'coinbase', pair, onStart, starting = fals
             unreachable={unreachable}
             onStart={onStart}
             starting={starting}
+            hasMarketPrice={Boolean(market.lastPrice > 0)}
+            onDismiss={() => setDismissedChecklist(true)}
           />
           {/* A fund with no price or position still shows the backfilled candle history. */}
           {priceHistory.length > 0 && (
@@ -483,6 +496,14 @@ function RegimeDashboard({ exchange = 'coinbase', pair, onStart, starting = fals
         </>
       ) : status ? (
         <>
+          {isUnstartedStopped && dismissedChecklist && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-gray-700 bg-gray-800/80 px-4 py-2.5 text-xs text-gray-300">
+              <span>Inspecting live market data for an unstarted fund.</span>
+              <Button variant="secondary" size="compact" onClick={() => setDismissedChecklist(false)}>
+                Show setup checklist
+              </Button>
+            </div>
+          )}
           {/* Live Status Bar pinned above workspace tabs */}
           <PanelErrorBoundary title="Live status">
             <LiveStatusBar quoteCurrency={quoteCurrency} asset={asset} market={market} position={position} config={config}

@@ -156,7 +156,7 @@ it('never renders or writes A config while B loads, then saves only B values wit
   await act(async () => configB.resolve(response(config(222))))
   const input = await screen.findByLabelText('Base Size (USDC)')
   expect(input.value).toBe('222')
-  expect(saveButton().disabled).toBe(true)
+  expect(screen.queryByRole('button', { name: 'Save Configuration' })).toBeNull()
   expectUnknownStatus()
   fireEvent.change(input, { target: { value: '333' } })
   fireEvent.click(saveButton())

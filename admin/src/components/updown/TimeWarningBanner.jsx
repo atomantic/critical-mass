@@ -3,6 +3,7 @@ import { formatDuration } from '../../utils/format.mjs'
 import { Clock } from '../icons'
 import { parseExpiry } from '../../utils/parseExpiry.mjs'
 import useMotionPaused from '../../hooks/useMotionPaused'
+import { useNow } from '../../hooks/useNow'
 
 // Warning zone thresholds (must match signal-engine.js)
 const WARNING_ZONE_H = 8
@@ -25,10 +26,12 @@ function TimeWarningBanner({ timeRemaining, expiry }) {
   const [motionPaused] = useMotionPaused()
   const [announcement, setAnnouncement] = useState({ text: '', revision: 0 })
   const prevZoneRef = useRef(null)
+  // Own 1s clock: without a fresh tick the countdown must still advance from expiry.
+  const now = useNow()
 
   const hasInput = Boolean(timeRemaining || expiry)
   const expiryMs = hasInput ? parseExpiry(expiry) : NaN
-  const msLeft = hasInput ? (timeRemaining ?? (Number.isFinite(expiryMs) ? expiryMs - Date.now() : NaN)) : NaN
+  const msLeft = hasInput ? (timeRemaining ?? (Number.isFinite(expiryMs) ? expiryMs - now : NaN)) : NaN
   const isValid = hasInput && Number.isFinite(msLeft)
   const isExpired = isValid && msLeft <= 0
   const hoursLeft = isValid && !isExpired ? msLeft / 3600000 : NaN

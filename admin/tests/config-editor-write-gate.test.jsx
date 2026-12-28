@@ -38,7 +38,7 @@ describe('ConfigEditor shared write gate (#455)', () => {
     await act(async () => put.resolve(response(200, { success: true, applied: true })))
     await waitFor(() => expect(screen.getByRole('switch', { name: 'Dry Run' }).disabled).toBe(false))
     expect(screen.getByLabelText('Min Order Size (USD)').matches(':disabled')).toBe(false)
-    expect(save.disabled).toBe(true)
+    expect(screen.queryByRole('button', { name: /Save Configuration/ })).toBeNull()
   })
 
   it('a pending toggle autosave locks Save and the fund fields, and releases them when it settles', async () => {
@@ -48,6 +48,7 @@ describe('ConfigEditor shared write gate (#455)', () => {
       return o.method === 'PUT' ? toggle.promise : response(200, {})
     })
     await renderFundConfig(render, regimeConfig)
+    fireEvent.change(screen.getByLabelText('Min Order Size (USD)'), { target: { value: '9' } })
     fireEvent.click(screen.getByRole('switch', { name: 'Dry Run' }))
     expect(screen.getByRole('button', { name: /Save Configuration/ }).disabled).toBe(true)
     expect(screen.getByRole('switch', { name: 'Dry Run' }).getAttribute('aria-disabled')).toBe('true')
@@ -57,7 +58,7 @@ describe('ConfigEditor shared write gate (#455)', () => {
     expect(writes('PUT')).toHaveLength(1)
     expect(JSON.parse(writes('PUT')[0][1].body)).toEqual({ dryRun: true })
     await act(async () => toggle.resolve(response(200, { success: true, applied: true })))
-    expect(screen.getByRole('button', { name: /Save Configuration/ }).disabled).toBe(true)
+    expect(screen.getByRole('button', { name: /Save Configuration/ }).disabled).toBe(false)
     expect(screen.getByLabelText('Min Order Size (USD)').matches(':disabled')).toBe(false)
   })
 
@@ -110,9 +111,7 @@ describe('ConfigEditor zero-valued and defaulted fields (#868, #1983)', () => {
     mockApi(['GET /api/presets/aggressiveness'], async (url, o = {}) => response(200, o.method ? {} : { presets }))
     await renderFundConfig(render, { productId: 'BTC-USD', regime: { harvestScale: 0, trendScale: 0 } })
     expect(screen.getByLabelText('Trend Scale').value).toBe('0')
-    const save = screen.getByRole('button', { name: /Save Configuration/ })
-    expect(save.disabled).toBe(true)
-    fireEvent.click(save)
+    expect(screen.queryByRole('button', { name: /Save Configuration/ })).toBeNull()
     expect(writes('PUT')).toHaveLength(0)
   })
 
@@ -121,9 +120,7 @@ describe('ConfigEditor zero-valued and defaulted fields (#868, #1983)', () => {
     await renderFundConfig(render, { productId: 'BTC-USD', regime: { minOrderSizeUsdc: 5 } })
     fireEvent.change(screen.getByLabelText('Min Order Size (USD)'), { target: { value: '' } })
     expect(screen.queryByText('Unsaved changes')).toBeNull()
-    const save = screen.getByRole('button', { name: /Save Configuration/ })
-    expect(save.disabled).toBe(true)
-    fireEvent.click(save)
+    expect(screen.queryByRole('button', { name: /Save Configuration/ })).toBeNull()
     expect(writes('PUT')).toHaveLength(0)
     fireEvent.change(screen.getByLabelText('Min Order Size (USD)'), { target: { value: '7' } })
     expect(screen.getByText('Unsaved changes')).toBeTruthy()
