@@ -13,7 +13,7 @@ export const useUpDownSocket = (options = {}) => {
 
   const connected = useRealtimeConnection(autoConnect)
   const [signal, setSignal] = useState(null)
-  const [scorecard, setScorecard] = useState(null)
+  const clearSignal = useCallback(() => setSignal(null), [])
   const [error, setError] = useState(null)
 
   const tickRef = useRef(null)
@@ -77,17 +77,11 @@ export const useUpDownSocket = (options = {}) => {
       setSignal(data)
     }
 
-    // Scorecard updates - infrequent (max 1 per 5s), no throttle needed
-    const onScorecard = (data) => {
-      setScorecard(data)
-    }
-
     socket.on('connect', onConnect)
     socket.on('connect_error', onConnectError)
     socket.on('updown:tick', onTick)
     socket.on('updown:indicators', onIndicators)
     socket.on('updown:signal', onSignal)
-    socket.on('updown:scorecard', onScorecard)
     // The client re-sends the subscription after every reconnect.
     socket.subscribe('updown')
 
@@ -98,7 +92,6 @@ export const useUpDownSocket = (options = {}) => {
       socket.off('updown:tick', onTick)
       socket.off('updown:indicators', onIndicators)
       socket.off('updown:signal', onSignal)
-      socket.off('updown:scorecard', onScorecard)
       if (tickThrottleRef.current) clearTimeout(tickThrottleRef.current)
       if (indicatorsThrottleRef.current) clearTimeout(indicatorsThrottleRef.current)
       tickThrottleRef.current = null
@@ -106,7 +99,7 @@ export const useUpDownSocket = (options = {}) => {
     }
   }, [autoConnect])
 
-  return { connected, subscribeTicks, subscribeIndicators, getIndicators, signal, scorecard, error }
+  return { connected, subscribeTicks, subscribeIndicators, getIndicators, signal, clearSignal, error }
 }
 
 export default useUpDownSocket
