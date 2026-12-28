@@ -26,14 +26,21 @@ const path = require('path');
 
 const TESTS_DIR = __dirname;
 
-/** `__dirname`, then one or more `'..'` segments, then `'data'`. Either quote style, any whitespace. */
-const REPO_DATA_RE = /__dirname\s*,\s*(?:(['"])\.\.\1\s*,\s*)+(['"])data\2/;
+/**
+ * `__dirname`, then `'..'` segments, then `'data'`: as separate arguments
+ * (`__dirname, '..', 'data'`) or in one string (`__dirname, '../data'`).
+ * Either quote style, any whitespace.
+ */
+const REPO_DATA_RES = [
+  /__dirname\s*,\s*(?:(['"])\.\.\1\s*,\s*)+(['"])data\2/,
+  /__dirname\s*,\s*(['"])(?:\.\.[\\/])+data\1/,
+];
 
 /**
  * @param {string} source
  * @returns {boolean} true when the source builds a path into the repo's data dir
  */
-const touchesRepoData = (source) => REPO_DATA_RE.test(source);
+const touchesRepoData = (source) => REPO_DATA_RES.some(re => re.test(source));
 
 describe('tests never target the repo data directory', () => {
   it('detects the pattern that destroyed coinbase/BTC-USDC', () => {
@@ -53,6 +60,9 @@ describe('tests never target the repo data directory', () => {
     const deep = "path.join(__dirname, '..', '..', '..', 'data')";
     assert.equal(touchesRepoData(deep), true);
 
+    // One string holding the segments.
+    assert.equal(touchesRepoData("path.join(__dirname, '../data')"), true);
+
     // A line break between arguments still matches.
     assert.equal(touchesRepoData('path.join(__dirname,\n  "..",\n  "data")'), true);
 
@@ -65,7 +75,7 @@ describe('tests never target the repo data directory', () => {
     const offenders = [];
     for (const rel of fs.readdirSync(TESTS_DIR, { recursive: true })) {
       const name = String(rel);
-      if (!name.endsWith('.js') || path.basename(name) === path.basename(__filename)) continue;
+      if (!name.endsWith('.js') || name === path.basename(__filename)) continue;
       const source = fs.readFileSync(path.join(TESTS_DIR, name), 'utf8');
       if (touchesRepoData(source)) offenders.push(name);
     }
