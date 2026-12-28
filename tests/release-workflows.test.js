@@ -9,7 +9,7 @@ const { execFileSync } = require('node:child_process');
 
 const root = path.join(__dirname, '..');
 const read = (name) => fs.readFileSync(path.join(root, '.github/workflows', name), 'utf8');
-const [release, docker, ci, security] = ['release', 'docker-build', 'ci', 'image-security'].map((name) => read(`${name}.yml`));
+const [release, docker, dockerCheck, ci, security] = ['release', 'docker-build', 'docker-check', 'ci', 'image-security'].map((name) => read(`${name}.yml`));
 
 // Text of one job under `jobs:`, from its `  <id>:` header to the next job header.
 function job(workflow, id) {
@@ -236,4 +236,69 @@ test('publish-manifest exports the verified index digest and attests provenance 
   assert.equal(verify(validManifest, indexDigest), `digest=${indexDigest}`);
   assert.throws(() => verify(missingArm64, indexDigest));
   assert.throws(() => verify(validManifest, 'not-a-digest'));
+});
+
+test('docker-check scans the local amd64 image with the same Trivy settings as image-security', () => {
+  assert.match(dockerCheck, /^permissions:\n  contents: read$/m);
+  assert.doesNotMatch(dockerCheck, /:\s*write\b|packages:/);
+  assert.match(dockerCheck, /^      - \.github\/workflows\/image-security\.yml$/m);
+
+  const checkJob = job(dockerCheck, 'docker-check');
+  const smokeIdx = checkJob.indexOf('- name: Run Docker smoke tests in parallel');
+  const scanIdx = checkJob.indexOf('- name: Scan image for fixable vulnerabilities');
+  const reportIdx = checkJob.indexOf('- name: Report vulnerability scan results');
+  assert.ok(smokeIdx >= 0 && smokeIdx < scanIdx && scanIdx < reportIdx, 'Trivy scan must run after smoke tests and before summary reporting');
+
+  const extractStep = (workflowJob, name) => {
+    const start = workflowJob.indexOf(`- name: ${name}\n`);
+    assert.ok(start >= 0, `step ${name} must exist`);
+    const next = workflowJob.indexOf('\n      - name:', start + 1);
+    return workflowJob.slice(start, next === -1 ? workflowJob.length : next);
+  };
+
+  const checkScanStep = extractStep(checkJob, 'Scan image for fixable vulnerabilities');
+  const securityScanStep = extractStep(job(security, 'scan'), 'Scan image for fixable vulnerabilities');
+
+  const trivySha = (step) => {
+    const match = step.match(/^\s+uses: aquasecurity\/trivy-action@([0-9a-f]{40})\b/m);
+    assert.ok(match, 'Trivy action must be pinned to a full 40-char commit SHA');
+    return match[1];
+  };
+  const stepInput = (step, key) => {
+    const match = step.match(new RegExp(`^\\s+${key}:\\s*(.+)$`, 'm'));
+    assert.ok(match, `step must define ${key}`);
+    return match[1].trim();
+  };
+
+  assert.equal(trivySha(checkScanStep), trivySha(securityScanStep), 'Trivy action SHA must match image-security.yml');
+  for (const key of ['scanners', 'severity', 'ignore-unfixed', 'exit-code', 'output']) {
+    assert.equal(stepInput(checkScanStep, key), stepInput(securityScanStep, key), `Trivy ${key} must match image-security.yml`);
+  }
+
+  assert.equal(stepInput(checkScanStep, 'scan-ref'), '${{ env.IMAGE }}');
+  assert.equal(stepInput(checkScanStep, 'scanners'), 'vuln');
+  assert.equal(stepInput(checkScanStep, 'severity'), 'HIGH,CRITICAL');
+  assert.equal(stepInput(checkScanStep, 'ignore-unfixed'), 'true');
+  assert.equal(stepInput(checkScanStep, 'exit-code'), "'1'");
+  assert.equal(stepInput(checkScanStep, 'output'), 'trivy-results.txt');
+  assert.equal(stepInput(checkScanStep, 'TRIVY_IMAGE_SRC'), 'docker');
+  assert.equal(stepInput(checkScanStep, 'TRIVY_PLATFORM'), 'linux/amd64');
+
+  const reportStep = extractStep(checkJob, 'Report vulnerability scan results');
+  assert.match(reportStep, /^\s+if: \$\{\{ !cancelled\(\) && hashFiles\('trivy-results\.txt'\) != '' \}\}$/m);
+
+  const summaryDir = fs.mkdtempSync(path.join(os.tmpdir(), 'trivy-summary-'));
+  const summaryFile = path.join(summaryDir, 'summary.md');
+  try {
+    const { stdout } = runStep(dockerCheck, 'Report vulnerability scan results', {
+      env: { PLATFORM: 'linux/amd64', GITHUB_STEP_SUMMARY: summaryFile },
+      files: { 'trivy-results.txt': 'busybox CVE-2026-124747 HIGH\n' },
+    });
+    assert.equal(stdout, 'busybox CVE-2026-124747 HIGH');
+    const summary = fs.readFileSync(summaryFile, 'utf8');
+    assert.match(summary, /### Fixable HIGH and CRITICAL vulnerabilities \(linux\/amd64\)/);
+    assert.match(summary, /busybox CVE-2026-124747 HIGH/);
+  } finally {
+    fs.rmSync(summaryDir, { recursive: true, force: true });
+  }
 });
