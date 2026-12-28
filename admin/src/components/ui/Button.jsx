@@ -95,6 +95,9 @@ export default function Button({
     // Selected state must not rely on fill colour alone (WCAG 1.4.1). The inset
     // ring sits inside the button, so it stays distinct from the focus outline.
     'aria-pressed:ring-2 aria-pressed:ring-inset aria-pressed:ring-current',
+    // Forced colors drop the ring (a box-shadow), so pressed gets an inset outline there.
+    // It yields to focus: the global focus outline must stay visible on a focused button.
+    'forced-colors:aria-pressed:not-focus-visible:outline-2 forced-colors:aria-pressed:not-focus-visible:outline-offset-[-2px]',
     !isInlineText && touchTarget !== 'always' ? TOUCH_TARGET_RESET : '',
     VARIANTS[variant] ?? VARIANTS.primary,
     SIZES[size] ?? SIZES.md,

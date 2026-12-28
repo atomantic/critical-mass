@@ -119,7 +119,7 @@ export default function AppHeader({ mobileMenuOpen, onToggleMobileMenu, onMobile
                 to={to}
                 active={activeFor(to)}
                 onNavigate={() => onMobileSection(to)}
-                className={({ isActive }) => `min-h-11 px-3 py-2 text-sm hover:text-white hover:bg-gray-700 rounded-sm transition-colors flex items-center ${isActive ? 'text-white bg-gray-700' : 'text-gray-400'}`}
+                className={({ isActive }) => `min-h-11 px-3 py-2 text-sm hover:text-white hover:bg-gray-700 rounded-sm transition-colors flex items-center ${isActive ? 'text-white bg-gray-700 forced-colors:underline' : 'text-gray-400'}`}
               >
                 {label}
               </NavLink>

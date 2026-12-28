@@ -31,13 +31,18 @@ export default function ToggleSwitch({
           disabled={disabled}
           aria-disabled={inert ? 'true' : undefined}
           aria-busy={busy ? 'true' : undefined}
-          className="min-h-11 min-w-11 inline-flex items-center justify-center rounded-full transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-400 disabled:opacity-50 aria-disabled:opacity-50 disabled:cursor-not-allowed aria-disabled:cursor-not-allowed"
+          className="group min-h-11 min-w-11 inline-flex items-center justify-center rounded-full transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-400 disabled:opacity-50 aria-disabled:opacity-50 disabled:cursor-not-allowed aria-disabled:cursor-not-allowed"
         >
+          {/* Forced colors (Windows High Contrast) drop fills, so an on track is a Highlight fill and an off track keeps its outline. */}
           <span className={`relative inline-flex h-5 w-9 items-center rounded-full border transition-colors ${
-            checked ? `${colorOn} border-transparent` : `bg-gray-700 ${DARK_BOUNDARY_TOKENS.inactiveControl}`
+            checked
+              ? `${colorOn} border-transparent forced-colors:forced-color-adjust-none forced-colors:bg-[Highlight] forced-colors:group-disabled:bg-[GrayText]`
+              : `bg-gray-700 ${DARK_BOUNDARY_TOKENS.inactiveControl}`
           }`}>
-            <span className={`inline-block h-3 w-3 transform rounded-full transition-transform ${
-              checked ? `translate-x-4.5 ${checkedThumbColor}` : 'translate-x-1 bg-white'
+            <span className={`inline-block h-3 w-3 transform rounded-full transition-transform forced-colors:forced-color-adjust-none ${
+              checked
+                ? `translate-x-4.5 ${checkedThumbColor} forced-colors:bg-[HighlightText] forced-colors:group-disabled:bg-[GrayText]`
+                : 'translate-x-1 bg-white forced-colors:bg-[ButtonText] forced-colors:group-disabled:bg-[GrayText]'
             }`} />
           </span>
         </button>
