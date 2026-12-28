@@ -352,9 +352,13 @@ const createSentinelService = (io, deps) => {
     }
     const leftOut = telegramAlerts.slice(MAX_TELEGRAM_ALERTS_PER_POLL);
     if (leftOut.length > 0) {
-      const leftOutCritical = leftOut.some(a => a.severity === 'critical');
-      tradeEvents.emitTradeEvent(leftOutCritical ? 'sentinel_critical' : 'sentinel_warning', 'sentinel',
-        `${leftOut.length} more ${leftOutCritical ? 'critical' : 'news'} alerts in this poll. See Sentinel for the list.`);
+      const criticalLeftOut = leftOut.filter(a => a.severity === 'critical').length;
+      const warningLeftOut = leftOut.length - criticalLeftOut;
+      const parts = [];
+      if (criticalLeftOut > 0) parts.push(`${criticalLeftOut} critical`);
+      if (warningLeftOut > 0) parts.push(`${warningLeftOut} news`);
+      tradeEvents.emitTradeEvent(criticalLeftOut > 0 ? 'sentinel_critical' : 'sentinel_warning', 'sentinel',
+        `${parts.join(' and ')} alerts left out of this poll. See Sentinel for the list.`);
     }
 
     const now = new Date().toISOString();
