@@ -59,7 +59,7 @@ describe('Sentinel poll caps Telegram traffic (issue #3420)', () => {
     assert.equal(capture.events.length, 11);
     const summary = capture.events[10];
     assert.equal(summary.type, 'sentinel_warning');
-    assert.ok(summary.message.includes('290 news alerts left out'), summary.message);
+    assert.ok(summary.message.includes('290 news alerts from this poll'), summary.message);
     assert.ok(capture.events.slice(0, 10).every(e => e.message.startsWith('News Warning')));
   });
 
@@ -91,6 +91,6 @@ describe('Sentinel poll caps Telegram traffic (issue #3420)', () => {
 
     assert.equal(capture.events.length, 10);
     assert.ok(capture.events.every(e => e.type === 'sentinel_warning' && e.message.startsWith('News Warning')));
-    assert.ok(!capture.events.some(e => e.message.includes('left out of this poll')));
+    assert.ok(!capture.events.some(e => e.message.includes('not sent to Telegram individually')));
   });
 });

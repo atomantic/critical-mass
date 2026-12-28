@@ -358,7 +358,7 @@ const createSentinelService = (io, deps) => {
       if (criticalLeftOut > 0) parts.push(`${criticalLeftOut} critical`);
       if (warningLeftOut > 0) parts.push(`${warningLeftOut} news`);
       tradeEvents.emitTradeEvent(criticalLeftOut > 0 ? 'sentinel_critical' : 'sentinel_warning', 'sentinel',
-        `${parts.join(' and ')} alerts left out of this poll. See Sentinel for the list.`);
+        `${parts.join(' and ')} alerts from this poll were not sent to Telegram individually. All are recorded in Sentinel.`);
     }
 
     const now = new Date().toISOString();
