@@ -242,7 +242,8 @@ describe('RegimeDashboard position ledger coverage', () => {
     const warning = screen.getByText('Position ledger gap (-0.25 BTC unmodelled)').closest('[role="status"]')
     expect(warning.textContent).toContain('Ledger net 0.75 BTC · In bodies 0.875 BTC · Reserves 0.125 BTC · Untracked sells 0.25 BTC')
     expect(warning.querySelector('time').dateTime).toBe(new Date(checkedAt).toISOString())
-    expect(warning.textContent).toContain('2 unaccounted exchange fills. Check Manual Trades and preview Recalculate from Fills.')
+    expect(warning.textContent).toContain('2 unaccounted exchange fills')
+    expect(within(warning).getByRole('button', { name: 'Reconcile Ledger' })).toBeTruthy()
   })
 
   it('omits zero sell and fill counts while showing a ledger gap', async () => {
@@ -264,7 +265,7 @@ describe('RegimeDashboard position ledger coverage', () => {
     const banner = screen.getByText('Fills missing from the ledger').closest('[role="status"]')
     expect(banner.textContent).toContain("2 of this fund's own orders have fills missing from the ledger")
     expect(banner.textContent).toContain('ord-aaa, ord-bbb')
-    expect(within(banner).getByRole('link', { name: 'Review in Manual Trades' }).getAttribute('href')).toBe('/coinbase/BTC-USDC/transactions')
+    expect(within(banner).getByRole('button', { name: 'Reconcile Ledger' })).toBeTruthy()
     expect(screen.queryByText(/Position ledger gap/)).toBeNull()
   })
 
@@ -275,7 +276,7 @@ describe('RegimeDashboard position ledger coverage', () => {
 
     const banner = screen.getByText('Fills missing from the ledger').closest('[role="status"]')
     expect(banner.textContent).toContain("30 of this fund's own orders have fills missing from the ledger (showing 2): ord-1, ord-2")
-    expect(within(banner).getByRole('link', { name: 'Review in Manual Trades' })).toBeTruthy()
+    expect(within(banner).getByRole('button', { name: 'Reconcile Ledger' })).toBeTruthy()
   })
 
   it('stays quiet for foreign-only drift', async () => {
@@ -688,6 +689,7 @@ describe('RegimeDashboard recalculate apply', () => {
       'GET /api/coinbase/regime/fills/cycles?pair=BTC-USDC',
       'GET /api/coinbase/regime/status?pair=BTC-USDC',
       'GET /api/coinbase/state?pair=BTC-USDC',
+      'GET /api/coinbase/regime/manual-trades?pair=BTC-USDC',
       'GET /api/presets/aggressiveness',
       'POST /api/coinbase/regime/recalculate?pair=BTC-USDC',
     ], async (url, init) => {
@@ -695,6 +697,7 @@ describe('RegimeDashboard recalculate apply', () => {
       if (url.includes('/regime/config')) return { config }
       if (url.includes('/regime/status')) return { status: fixture.status }
       if (url.includes('/regime/fills')) return { detailFills: [], fillCount: 0, fillCycleGroups: [] }
+      if (url.includes('/regime/manual-trades')) return { success: true, trades: [] }
       if (url.includes('/presets/')) return { presets }
       return {}
     })
@@ -702,7 +705,7 @@ describe('RegimeDashboard recalculate apply', () => {
     openTab(/Orders & Execution/)
     const fillReads = () => fetch.mock.calls.filter(([url]) => String(url).includes('/regime/fills/cycles')).length
 
-    fireEvent.click(screen.getByText('Maintenance'))
+    fireEvent.click(screen.getByRole('button', { name: 'Reconcile Ledger' }))
     fireEvent.click(screen.getByRole('button', { name: 'Recalculate from Fills' }))
     const apply = await screen.findByRole('button', { name: 'Apply Changes' })
     const readsBeforeApply = fillReads()
@@ -720,6 +723,7 @@ describe('RegimeDashboard recalculate preview rows (issue #2603)', () => {
       'GET /api/coinbase/regime/fills/cycles?pair=BTC-USDC',
       'GET /api/coinbase/regime/status?pair=BTC-USDC',
       'GET /api/coinbase/state?pair=BTC-USDC',
+      'GET /api/coinbase/regime/manual-trades?pair=BTC-USDC',
       'GET /api/presets/aggressiveness',
       'POST /api/coinbase/regime/recalculate?pair=BTC-USDC',
     ], async (url, init) => {
@@ -733,13 +737,14 @@ describe('RegimeDashboard recalculate preview rows (issue #2603)', () => {
       if (url.includes('/regime/config')) return { config }
       if (url.includes('/regime/status')) return { status: fixture.status }
       if (url.includes('/regime/fills')) return { detailFills: [], fillCount: 0, fillCycleGroups: [] }
+      if (url.includes('/regime/manual-trades')) return { success: true, trades: [] }
       if (url.includes('/presets/')) return { presets }
       return {}
     })
     await renderDashboard()
     openTab(/Orders & Execution/)
 
-    fireEvent.click(screen.getByText('Maintenance'))
+    fireEvent.click(screen.getByRole('button', { name: 'Reconcile Ledger' }))
     fireEvent.click(screen.getByRole('button', { name: 'Recalculate from Fills' }))
     await screen.findByRole('button', { name: 'Apply Changes' })
 

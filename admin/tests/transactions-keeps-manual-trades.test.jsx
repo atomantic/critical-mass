@@ -34,7 +34,7 @@ it('keeps the Manual Trades panel and its input across a fills filter change', a
   expect(screen.getByRole('columnheader', { name: 'Time' })).toBeTruthy()
   expect(screen.getByText('cycle-1')).toBeTruthy()
 
-  fireEvent.click(await screen.findByRole('button', { name: /Manual Trades/ }))
+  fireEvent.click(await screen.findByRole('button', { name: /Reconcile Ledger/ }))
   fireEvent.change(screen.getByLabelText('Start Date'), { target: { value: '2026-09-01' } })
   const fillsReads = () => fetch.mock.calls.filter(([url]) => url.includes('/regime/fills')).length
   const before = fillsReads()

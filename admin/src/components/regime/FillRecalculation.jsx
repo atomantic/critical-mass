@@ -2,17 +2,27 @@ import { quoteFormatters, formatAsset } from '../../utils/format.mjs'
 import Button from '../ui/Button'
 import IconButton from '../ui/IconButton'
 import ScrollableTableRegion from '../ui/ScrollableTableRegion'
-import { memo, useRef, useState } from 'react'
+import { memo, useEffect, useRef, useState } from 'react'
 import { plural } from '../../utils/plural.mjs'
 import { describeActionFailure } from '../../utils/actionFailure.mjs'
 import { apiPost, formatMutationFailure } from '../../utils/apiClient'
 import { formatOperatorErrorText } from '../../utils/formatOperatorError.mjs'
 
-function FillRecalculation({ asset, exchange, pairQuery, fetchStatus, fetchFills, addToast, quoteCurrency }) {
+function FillRecalculation({ asset, exchange, pairQuery, fetchStatus, fetchFills, addToast, quoteCurrency, onBusyChange }) {
   const { formatMoney } = quoteFormatters(quoteCurrency)
   const [recalculating, setRecalculating] = useState(false)
   const [recalcPreview, setRecalcPreview] = useState(null)
   const recalculatingRef = useRef(false)
+  const onBusyChangeRef = useRef(onBusyChange)
+
+  useEffect(() => {
+    onBusyChangeRef.current = onBusyChange
+  }, [onBusyChange])
+
+  useEffect(() => {
+    onBusyChangeRef.current?.(recalculating)
+    return () => { onBusyChangeRef.current?.(false) }
+  }, [recalculating])
 
   const closePreview = () => {
     if (recalculatingRef.current) return

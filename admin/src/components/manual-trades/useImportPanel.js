@@ -135,6 +135,7 @@ export function useImportPanel({ exchange, pairQuery, unaccountedOrders, onImpor
 
   return {
     draft: importDraft,
+    importing,
     importError,
     matchSuggestions,
     buttonState: importDraft ? getButtonState() : { disabled: true, label: 'Import' },

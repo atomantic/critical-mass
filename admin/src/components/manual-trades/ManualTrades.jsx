@@ -23,9 +23,16 @@ import { needsAttention, truncId } from './tradeRules'
 import { useFundConnectivity, useRegisterFundRetry } from '../shell/FundConnectivityContext'
 import { formatOperatorErrorText } from '../../utils/formatOperatorError.mjs'
 
-function ManualTrades({ exchange = 'coinbase', pair }) {
+function ManualTrades({
+  exchange = 'coinbase',
+  pair,
+  defaultExpanded = false,
+  embedded = false,
+  onBusyChange,
+  onDataChange,
+}) {
   const unaccountedHeadingId = useId()
-  const [expanded, setExpanded] = useState(false)
+  const [expanded, setExpanded] = useState(defaultExpanded || embedded)
   // The operator's edit, tied to the fund it was typed for; otherwise the last
   // sweep's start applies.
   const [typedDate, setTypedDate] = useState(null)
@@ -98,8 +105,20 @@ function ManualTrades({ exchange = 'coinbase', pair }) {
     setLoading(false)
   }, [exchange, pairQuery, startDate, scanRequest])
 
-  const fetchManualTrades = () => (resumeImportRef.current ? Promise.resolve(null) : tracked.reload())
+  const fetchManualTrades = useCallback(
+    () => (resumeImportRef.current ? Promise.resolve(null) : tracked.reload()),
+    [tracked],
+  )
   useRegisterFundRetry(fetchManualTrades)
+
+  const onDataChangeRef = useRef(onDataChange)
+  useEffect(() => {
+    onDataChangeRef.current = onDataChange
+  }, [onDataChange])
+
+  useEffect(() => {
+    if (tracked.data) onDataChangeRef.current?.(tracked.data)
+  }, [tracked.data])
 
   // Runs a resume import with tracked-trades reads held. Revoking the read in
   // flight keeps it from resurrecting a completed intent (setData also settles
@@ -152,6 +171,23 @@ function ManualTrades({ exchange = 'coinbase', pair }) {
     onHoldReads: holdTradesReads,
   })
 
+  const isBusy = Boolean(
+    importPanel.importing
+    || dismissing !== null
+    || restoring !== null
+    || tradeActions.resumingImport !== null
+    || tradeActions.deleting !== null
+    || Object.keys(tradeActions.recovering).length > 0,
+  )
+  const onBusyChangeRef = useRef(onBusyChange)
+  useEffect(() => {
+    onBusyChangeRef.current = onBusyChange
+  }, [onBusyChange])
+  useEffect(() => {
+    onBusyChangeRef.current?.(isBusy)
+    return () => { onBusyChangeRef.current?.(false) }
+  }, [isBusy])
+
   const handleDismiss = async (orderId) => {
     setDismissing(orderId)
     try {
@@ -173,9 +209,18 @@ function ManualTrades({ exchange = 'coinbase', pair }) {
       const result = await apiPost(`/api/${exchange}/regime/undismiss-fills${pairQuery}`, { orderIds: [orderId] })
       if (result.ok) {
         // Zero means a tracked trade owns the order now; the re-read drops it.
-        if (result.data.restored === 0) notify('warning', `Order ${truncId(orderId)} belongs to a tracked trade and was not restored.`)
-        else notify('success', `Restored order ${truncId(orderId)}. Fetch again to list it.`)
-        fetchManualTrades()
+        if (result.data.restored === 0) {
+          notify('warning', `Order ${truncId(orderId)} belongs to a tracked trade and was not restored.`)
+          fetchManualTrades()
+        } else {
+          fetchManualTrades()
+          if (startDate) {
+            notify('success', `Restored order ${truncId(orderId)}.`)
+            await fetchUnaccounted()
+          } else {
+            notify('success', `Restored order ${truncId(orderId)}. Set a Start Date and fetch to list it.`)
+          }
+        }
       } else {
         notify('error', `Could not restore order ${truncId(orderId)}: ${mutationError(result, 'request failed')}`)
       }
@@ -183,6 +228,137 @@ function ManualTrades({ exchange = 'coinbase', pair }) {
       setRestoring(null)
     }
   }
+
+  const content = (
+    <div id="manual-trades-content" className="space-y-4">
+      {/* Unaccounted Fills Section */}
+      <div className="bg-gray-900/40 rounded-lg p-3">
+        <h3 id={unaccountedHeadingId} className="text-xs font-medium text-purple-400 mb-2">Unaccounted Exchange Fills</h3>
+        <div className="flex flex-wrap items-end gap-2 mb-3">
+          <FormInput
+            label="Start Date"
+            type="date"
+            value={startDate}
+            onChange={(value) => setTypedDate({ fund: tradesUrl, value })}
+          />
+          <Button
+            onClick={fetchUnaccounted}
+            disabled={loading || !startDate}
+            variant="soft-purple" size="xs" className="font-medium"
+          >
+            {loading ? 'Fetching...' : 'Fetch'}
+          </Button>
+          {loading && (
+            <span className="text-xs text-gray-400" role="status" aria-live="polite">{describeScanProgress(scanProgress)}</span>
+          )}
+          {unaccountedOrders.length > 0 && (
+            <span className="text-xs text-gray-400">{plural(unaccountedOrders.length, 'unaccounted order')}</span>
+          )}
+        </div>
+
+        {error && (
+          <StatusAlert
+            tone="error"
+            size="compact"
+            className="mb-2"
+            action={
+              <IconButton label="Dismiss error" onClick={() => setError(null)} variant="quiet-danger" size="icon">&times;</IconButton>
+            }
+          >
+            {formatOperatorErrorText(error, { exchange })}
+          </StatusAlert>
+        )}
+
+        {dismissedOrderIds.length > 0 && (
+          <div className="mb-2 text-xs">
+            <Button onClick={() => setShowDismissed(v => !v)} aria-expanded={showDismissed} variant="secondary" size="micro">
+              Dismissed ({dismissedOrderIds.length})
+            </Button>
+            {showDismissed && (
+              <ul className="mt-1 max-h-32 overflow-y-auto">
+                {dismissedOrderIds.map((orderId) => (
+                  <li key={orderId} className="flex items-center gap-2 py-0.5">
+                    <span className="font-mono text-gray-400" title={orderId}>{truncId(orderId)}</span>
+                    <Button
+                      onClick={() => handleRestore(orderId)}
+                      disabled={restoring !== null}
+                      variant="soft-secondary" size="micro" aria-label={`Restore order ${orderId}`}
+                    >
+                      {restoring === orderId ? '...' : 'Restore'}
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
+
+        {unaccountedOrders.length > 0 && (
+          <ScrollableTableRegion overflow="both" aria-labelledby={unaccountedHeadingId} className="max-h-64">
+            <table aria-labelledby={unaccountedHeadingId} className="w-full text-xs">
+              <thead className="sticky top-0 bg-gray-800">
+                <tr className="text-gray-400 text-left">
+                  <th scope="col" className="px-2 py-1">Order ID</th>
+                  <th scope="col" className="px-2 py-1">Side</th>
+                  <th scope="col" className="px-2 py-1 text-right">Size ({baseCurrency})</th>
+                  <th scope="col" className="px-2 py-1 text-right">Avg Price</th>
+                  <th scope="col" className="px-2 py-1 text-right">Total</th>
+                  <th scope="col" className="px-2 py-1">Time</th>
+                  <th scope="col" className="px-2 py-1">Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {unaccountedOrders.map((order) => (
+                  <tr key={order.orderId} className="border-t border-gray-700/50 hover:bg-gray-700/30">
+                    <td className="px-2 py-1 font-mono text-gray-400">{truncId(order.orderId)}</td>
+                    <td className={`px-2 py-1 font-medium ${order.side === 'sell' ? 'text-red-400' : 'text-green-400'}`}>
+                      {order.side.toUpperCase()}
+                    </td>
+                    <td className="px-2 py-1 text-right text-gray-300">{formatAsset(order.totalBtc)}</td>
+                    <td className="px-2 py-1 text-right text-gray-300">{formatPrice(order.avgPrice)}</td>
+                    <td className="px-2 py-1 text-right text-gray-300">{formatMoney(order.totalUsdc)}</td>
+                    <td className="px-2 py-1 text-gray-400 whitespace-nowrap">{order.time ? formatDateTime(order.time, 'localStamp') : '-'}</td>
+                    <td className="px-2 py-1 flex flex-wrap gap-2">
+                      <Button
+                        onClick={() => importPanel.open(order)}
+                        variant="soft-primary" size="xs" touchTarget="always" className="trade-history-touch-target"
+                      >
+                        Import
+                      </Button>
+                      <Button
+                        onClick={() => handleDismiss(order.orderId)}
+                        disabled={dismissing === order.orderId}
+                        variant="soft-secondary" size="xs" touchTarget="always" className="trade-history-touch-target"
+                      >
+                        {dismissing === order.orderId ? '...' : 'Dismiss'}
+                      </Button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </ScrollableTableRegion>
+        )}
+      </div>
+
+      {importPanel.draft && (
+        <ImportPanel panel={importPanel} baseCurrency={baseCurrency} quoteCurrency={quoteCurrency} />
+      )}
+
+      <TrackedTradesTable
+        baseCurrency={baseCurrency}
+        quoteCurrency={quoteCurrency}
+        trades={manualTrades}
+        loaded={tracked.data !== null}
+        loading={tracked.loading}
+        error={tracked.error ? formatOperatorErrorText(tracked.error, { exchange }) : null}
+        onRefresh={fetchManualTrades}
+        actions={tradeActions}
+      />
+    </div>
+  )
+
+  if (embedded) return content
 
   return (
     <Card>
@@ -206,134 +382,7 @@ function ManualTrades({ exchange = 'coinbase', pair }) {
         )}
       </h2>
 
-      {expanded && (
-        <div id="manual-trades-content" className="space-y-4">
-          {/* Unaccounted Fills Section */}
-          <div className="bg-gray-900/40 rounded-lg p-3">
-            <h3 id={unaccountedHeadingId} className="text-xs font-medium text-purple-400 mb-2">Unaccounted Exchange Fills</h3>
-            <div className="flex flex-wrap items-end gap-2 mb-3">
-              <FormInput
-                label="Start Date"
-                type="date"
-                value={startDate}
-                onChange={(value) => setTypedDate({ fund: tradesUrl, value })}
-              />
-              <Button
-                onClick={fetchUnaccounted}
-                disabled={loading || !startDate}
-                variant="soft-purple" size="xs" className="font-medium"
-              >
-                {loading ? 'Fetching...' : 'Fetch'}
-              </Button>
-              {loading && (
-                <span className="text-xs text-gray-400" role="status" aria-live="polite">{describeScanProgress(scanProgress)}</span>
-              )}
-              {unaccountedOrders.length > 0 && (
-                <span className="text-xs text-gray-400">{plural(unaccountedOrders.length, 'unaccounted order')}</span>
-              )}
-            </div>
-
-            {error && (
-              <StatusAlert
-                tone="error"
-                size="compact"
-                className="mb-2"
-                action={
-                  <IconButton label="Dismiss error" onClick={() => setError(null)} variant="quiet-danger" size="icon">&times;</IconButton>
-                }
-              >
-                {formatOperatorErrorText(error, { exchange })}
-              </StatusAlert>
-            )}
-
-            {dismissedOrderIds.length > 0 && (
-              <div className="mb-2 text-xs">
-                <Button onClick={() => setShowDismissed(v => !v)} aria-expanded={showDismissed} variant="secondary" size="micro">
-                  Dismissed ({dismissedOrderIds.length})
-                </Button>
-                {showDismissed && (
-                  <ul className="mt-1 max-h-32 overflow-y-auto">
-                    {dismissedOrderIds.map((orderId) => (
-                      <li key={orderId} className="flex items-center gap-2 py-0.5">
-                        <span className="font-mono text-gray-400" title={orderId}>{truncId(orderId)}</span>
-                        <Button
-                          onClick={() => handleRestore(orderId)}
-                          disabled={restoring !== null}
-                          variant="soft-secondary" size="micro" aria-label={`Restore order ${orderId}`}
-                        >
-                          {restoring === orderId ? '...' : 'Restore'}
-                        </Button>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-            )}
-
-            {unaccountedOrders.length > 0 && (
-              <ScrollableTableRegion overflow="both" aria-labelledby={unaccountedHeadingId} className="max-h-64">
-                <table aria-labelledby={unaccountedHeadingId} className="w-full text-xs">
-                  <thead className="sticky top-0 bg-gray-800">
-                    <tr className="text-gray-400 text-left">
-                      <th scope="col" className="px-2 py-1">Order ID</th>
-                      <th scope="col" className="px-2 py-1">Side</th>
-                      <th scope="col" className="px-2 py-1 text-right">Size ({baseCurrency})</th>
-                      <th scope="col" className="px-2 py-1 text-right">Avg Price</th>
-                      <th scope="col" className="px-2 py-1 text-right">Total</th>
-                      <th scope="col" className="px-2 py-1">Time</th>
-                      <th scope="col" className="px-2 py-1">Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {unaccountedOrders.map((order) => (
-                      <tr key={order.orderId} className="border-t border-gray-700/50 hover:bg-gray-700/30">
-                        <td className="px-2 py-1 font-mono text-gray-400">{truncId(order.orderId)}</td>
-                        <td className={`px-2 py-1 font-medium ${order.side === 'sell' ? 'text-red-400' : 'text-green-400'}`}>
-                          {order.side.toUpperCase()}
-                        </td>
-                        <td className="px-2 py-1 text-right text-gray-300">{formatAsset(order.totalBtc)}</td>
-                        <td className="px-2 py-1 text-right text-gray-300">{formatPrice(order.avgPrice)}</td>
-                        <td className="px-2 py-1 text-right text-gray-300">{formatMoney(order.totalUsdc)}</td>
-                        <td className="px-2 py-1 text-gray-400 whitespace-nowrap">{order.time ? formatDateTime(order.time, 'localStamp') : '-'}</td>
-                        <td className="px-2 py-1 flex flex-wrap gap-2">
-                          <Button
-                            onClick={() => importPanel.open(order)}
-                            variant="soft-primary" size="xs" touchTarget="always" className="trade-history-touch-target"
-                          >
-                            Import
-                          </Button>
-                          <Button
-                            onClick={() => handleDismiss(order.orderId)}
-                            disabled={dismissing === order.orderId}
-                            variant="soft-secondary" size="xs" touchTarget="always" className="trade-history-touch-target"
-                          >
-                            {dismissing === order.orderId ? '...' : 'Dismiss'}
-                          </Button>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </ScrollableTableRegion>
-            )}
-          </div>
-
-          {importPanel.draft && (
-            <ImportPanel panel={importPanel} baseCurrency={baseCurrency} quoteCurrency={quoteCurrency} />
-          )}
-
-          <TrackedTradesTable
-            baseCurrency={baseCurrency}
-            quoteCurrency={quoteCurrency}
-            trades={manualTrades}
-            loaded={tracked.data !== null}
-            loading={tracked.loading}
-            error={tracked.error ? formatOperatorErrorText(tracked.error, { exchange }) : null}
-            onRefresh={fetchManualTrades}
-            actions={tradeActions}
-          />
-        </div>
-      )}
+      {expanded && content}
     </Card>
   )
 }

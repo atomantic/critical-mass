@@ -12,7 +12,12 @@ import SegmentedControl from './ui/SegmentedControl'
 import { useState, useEffect, useCallback, useRef, useMemo, useId } from 'react'
 import { getBaseCurrency, getQuoteCurrency } from '../utils/productId.mjs'
 import { isBaseAssetFee } from '../../../shared/cycle-pairing.mjs'
-import ManualTrades from './manual-trades/ManualTrades'
+import ReconcileLedgerDrawer from './regime/ReconcileLedgerDrawer'
+import { needsAttention } from './manual-trades/tradeRules'
+import { apiGet } from '../utils/apiClient'
+import { pairQuery as buildPairQuery } from '../utils/api'
+import { useOwnedResource } from '../hooks/useOwnedResource'
+import { useToast } from './useToast'
 import { createTransactionsReader } from '../utils/transactionsRead.mjs'
 import { pnlColorClass } from '../utils/pnlFormat.mjs'
 import useRealtimeRefresh from '../hooks/useRealtimeRefresh'
@@ -41,6 +46,24 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
   const [sortField, setSortField] = useState('timestamp')
   const [sortDir, setSortDir] = useState('desc')
   const [page, setPage] = useState(0)
+  const [reconcileOpen, setReconcileOpen] = useState(false)
+  const { addToast } = useToast()
+  const pairQuery = buildPairQuery(pair)
+  const manualTradesUrl = `/api/${exchange}/regime/manual-trades${pairQuery}`
+  const manualTradesResource = useOwnedResource(async (options) => {
+    const result = await apiGet(manualTradesUrl, options)
+    return result.ok && Array.isArray(result.data?.trades)
+      ? { ok: true, data: result.data }
+      : { ok: false, error: result.error }
+  }, { key: manualTradesUrl, errorMessage: 'Failed to load manual trades' })
+  const manualTradesNeedAttention = Boolean(
+    manualTradesResource.data?.trades?.some(t => needsAttention(t) || t.status === 'tp_pending'),
+  )
+  const handleManualTradesChange = useCallback((nextData) => {
+    if (nextData) manualTradesResource.setData(() => nextData)
+  }, [manualTradesResource])
+  const openReconcileDrawer = useCallback(() => setReconcileOpen(true), [])
+  const closeReconcileDrawer = useCallback(() => setReconcileOpen(false), [])
   const reader = useMemo(createTransactionsReader, [])
   const revision = useRef(null)
   const fund = `${exchange}:${pair || ''}`
@@ -107,7 +130,8 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
   })
 
   const baseCurrency = getBaseCurrency(productId || pair)
-  const { formatMoney, formatPrice } = quoteFormatters(getQuoteCurrency(productId || pair))
+  const quoteCurrency = getQuoteCurrency(productId || pair)
+  const { formatMoney, formatPrice } = quoteFormatters(quoteCurrency)
   const { fills: displayFills, cycleIds, pageInfo, summary } = snapshot
   const { totalBuys, totalSells, totalAssetBought, totalBtcSold, totalFees, totalPnL, totalHoldbackBtc, totalHoldbackValue } = summary
   const handleSort = (field) => {
@@ -156,6 +180,25 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
         </div>
       )}
 
+      {/* Header Action Row */}
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        <Button
+          type="button"
+          onClick={openReconcileDrawer}
+          variant="secondary"
+          size="xs"
+          className="gap-2"
+        >
+          <span>Reconcile Ledger</span>
+          {manualTradesNeedAttention && (
+            <span className="inline-flex items-center">
+              <span aria-hidden="true" className="w-2 h-2 bg-yellow-400 rounded-full animate-pulse" />
+              <span className="sr-only">Manual trades need attention</span>
+            </span>
+          )}
+        </Button>
+      </div>
+
       {/* Summary */}
       {pageInfo.total > 0 && (
         <Card>
@@ -200,8 +243,6 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
           </div>
         </Card>
       )}
-      {/* Manual Trades Section */}
-      <ManualTrades exchange={exchange} pair={pair} />
 
       {/* Filters */}
       <div className="flex flex-wrap gap-4 items-center">
@@ -406,6 +447,19 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
         )}
       </div>
 
+      <ReconcileLedgerDrawer
+        open={reconcileOpen}
+        onClose={closeReconcileDrawer}
+        exchange={exchange}
+        pair={pair || productId}
+        asset={baseCurrency}
+        quoteCurrency={quoteCurrency}
+        isDryRun={Boolean(header.isDryRun)}
+        fetchStatus={reload}
+        fetchFills={fetchData}
+        addToast={addToast}
+        onManualTradesChange={handleManualTradesChange}
+      />
     </div>
   )
 }

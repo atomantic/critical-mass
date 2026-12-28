@@ -2,7 +2,6 @@ import ClearableFilterInput from './ui/ClearableFilterInput'
 import RetryBanner from './ui/RetryBanner'
 import LoadingState from './ui/LoadingState'
 import Card from './ui/Card'
-import CollapsibleSection from './ui/CollapsibleSection'
 import PanelErrorBoundary from './ui/PanelErrorBoundary'
 import WorkspaceTabs from './ui/WorkspaceTabs'
 import { getPriceDecimals } from '../utils/format.mjs'
@@ -30,7 +29,7 @@ import TpSplitDialog from './regime/TpSplitDialog'
 import DcaConvertDialog from './regime/DcaConvertDialog'
 import OpenOrdersTable, { REGIME_ORDER_TOUCH_TARGET } from './regime/OpenOrdersTable'
 import FilledOrdersSection from './regime/FilledOrdersSection'
-import FillRecalculation from './regime/FillRecalculation'
+import ReconcileLedgerDrawer from './regime/ReconcileLedgerDrawer'
 import PositionCard from './regime/PositionCard'
 import LadderPanel from './regime/LadderPanel'
 import BuysPausedBanner from './regime/BuysPausedBanner'
@@ -100,7 +99,10 @@ function RegimeDashboard({ exchange = 'coinbase', pair, onStart, starting = fals
     splitTp, setSplitTp, splittingTp, splitTpError, handleSplitTp,
   } = useRegimeDashboardActions({ exchange, pairQuery, addToast, fetchStatus, fetchConfig, fetchFills })
   const [openSearchId, setOpenSearchId] = useState('')
+  const [reconcileOpen, setReconcileOpen] = useState(false)
   const clearOpenSearch = useCallback(() => setOpenSearchId(''), [])
+  const openReconcileDrawer = useCallback(() => setReconcileOpen(true), [])
+  const closeReconcileDrawer = useCallback(() => setReconcileOpen(false), [])
   const handleTabChange = useCallback((nextTab) => {
     setActiveTab(nextTab)
     setOpenSearchId('')
@@ -278,6 +280,7 @@ function RegimeDashboard({ exchange = 'coinbase', pair, onStart, starting = fals
         dryRunFilled={dryRunState?.filledOrders}
         pendingOrdersList={pendingOrdersList}
         asset={asset}
+        onReconcile={isDryRun ? undefined : openReconcileDrawer}
       />
     </PanelErrorBoundary>
   )
@@ -326,7 +329,14 @@ function RegimeDashboard({ exchange = 'coinbase', pair, onStart, starting = fals
         onRequestResume={openDrawdownResume}
       />
 
-      <PositionCoverageBanner coverage={status?.positionCoverage} fillDrift={status?.fillDrift} asset={asset} exchange={exchange} pair={pair} />
+      <PositionCoverageBanner
+        coverage={status?.positionCoverage}
+        fillDrift={status?.fillDrift}
+        asset={asset}
+        exchange={exchange}
+        pair={pair}
+        onReconcile={openReconcileDrawer}
+      />
 
       {/* Convert DCA whenever the stopped fund still holds Simple DCA records, whatever its position */}
       <PanelErrorBoundary title="Convert DCA">
@@ -461,7 +471,7 @@ function RegimeDashboard({ exchange = 'coinbase', pair, onStart, starting = fals
             </div>
           )}
 
-          {/* Orders & Execution Tab: Open orders, placement intents, filled order history, and maintenance */}
+          {/* Orders & Execution Tab: Open orders, placement intents, and filled order history */}
           {activeTab === 'orders' && (
             <div
               id="dashboard-tab-panel-orders"
@@ -476,13 +486,6 @@ function RegimeDashboard({ exchange = 'coinbase', pair, onStart, starting = fals
               </PanelErrorBoundary>
 
               {filledOrdersPanel}
-
-              {!isDryRun && (
-                <CollapsibleSection title="Maintenance">
-                  <FillRecalculation quoteCurrency={quoteCurrency} asset={asset} exchange={exchange} pairQuery={pairQuery}
-                    fetchStatus={fetchStatus} fetchFills={fetchFills} addToast={addToast} />
-                </CollapsibleSection>
-              )}
             </div>
           )}
 
@@ -602,6 +605,18 @@ function RegimeDashboard({ exchange = 'coinbase', pair, onStart, starting = fals
         busy={converting}
         onClose={closeConvertConfirm}
         onConfirm={handleExecuteConvert}
+      />
+      <ReconcileLedgerDrawer
+        open={reconcileOpen}
+        onClose={closeReconcileDrawer}
+        exchange={exchange}
+        pair={pair || config?.productId}
+        asset={asset}
+        quoteCurrency={quoteCurrency}
+        isDryRun={Boolean(isDryRun)}
+        fetchStatus={fetchStatus}
+        fetchFills={fetchFills}
+        addToast={addToast}
       />
     </div>
     </FundReturnsContext>

@@ -146,7 +146,7 @@ function FillsTableHeader({ asset }) {
  * shared/cycle-pairing.mjs via deriveRegimeFillGroups; dry-run:
  * deriveDryRunFillGroups). Parent passes only fetched data.
  */
-function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, engineOffline = false, retry, liveFills, fillAggregates, isDryRun, dryRunFilled: dryRunFilledProp, pendingOrdersList, asset, quoteCurrency = 'USD' }) {
+function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, engineOffline = false, retry, liveFills, fillAggregates, isDryRun, dryRunFilled: dryRunFilledProp, pendingOrdersList, asset, quoteCurrency = 'USD', onReconcile }) {
   const { formatMoney, formatPrice } = quoteFormatters(quoteCurrency)
   const disclosureId = useId()
   const dryRunFilled = dryRunFilledProp || EMPTY
@@ -264,6 +264,16 @@ function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, e
             clearLabel="Clear fill ID filter"
             className="w-full sm:w-36"
           />
+          {!isDryRun && onReconcile && (
+            <Button
+              type="button"
+              onClick={onReconcile}
+              variant="secondary"
+              size="xs"
+            >
+              Reconcile Ledger
+            </Button>
+          )}
         </div>
       </div>
       {fillsLoading && !isDryRun ? (
