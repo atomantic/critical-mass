@@ -70,6 +70,51 @@ describe('candle seed retry', () => {
     }
   });
 
+  // Daily history (365 candles) is two Coinbase pages: the newest starts 300 days back and the
+  // older one starts 365 days back. A threshold 332.5 days back tells them apart.
+  const DAILY = 86400;
+  const DAY_MS = 86_400_000;
+  const SPLIT_DAYS = 332.5;
+  const startMsOf = (url) => Date.parse(new URL(String(url)).searchParams.get('start'));
+
+  for (const [label, failSide] of [['newest', 'newer'], ['older', 'older']]) {
+    it(`does not seed daily history when the ${label} daily page fails, and retries only the daily pages`, async () => {
+      let failing = false;
+      const calls = {};
+      mock.method(global, 'fetch', async (url) => {
+        const tf = granularityOf(url);
+        calls[tf] = (calls[tf] || 0) + 1;
+        if (tf === DAILY && failing) {
+          const split = Date.now() - SPLIT_DAYS * DAY_MS;
+          const isNewer = startMsOf(url) > split;
+          if (isNewer === (failSide === 'newer')) return { ok: false, status: 503, json: async () => null };
+        }
+        return okResponse(url);
+      });
+      const cache = createCandleCache(FAST);
+      try {
+        failing = true;
+        await cache.seedAll();
+        assert.equal(cache.isSeeded('coinbase'), false, 'a failed daily page keeps the cache unseeded');
+        assert.equal(cache.getCandles('coinbase', '1d').length, 0, 'no partial daily candles served');
+        assert.equal(cache.getCandles('coinbase', '1w').length, 0, 'no weekly candles derived from partial daily');
+        assert.ok(cache.getCandles('coinbase', '1m').length > 0, 'other timeframes still seeded');
+
+        const before = { ...calls };
+        failing = false;
+        await waitFor(() => cache.isSeeded('coinbase'));
+        assert.equal(cache.isSeeded('coinbase'), true, 'retry loads the missing daily page');
+        assert.ok(cache.getCandles('coinbase', '1d').length > 0, 'daily candles served after retry');
+        assert.equal(calls[DAILY] - before[DAILY], 2, 'retry re-requests the two daily pages');
+        for (const tf of [60, 300, 900, 3600]) {
+          assert.equal(calls[tf], before[tf], `timeframe ${tf} not re-fetched`);
+        }
+      } finally {
+        cache.stop();
+      }
+    });
+  }
+
   it('stop() cancels pending background retries', async () => {
     let calls = 0;
     mock.method(global, 'fetch', async () => {
