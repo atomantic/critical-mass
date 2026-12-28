@@ -9,6 +9,8 @@ function AuthDeniedBanner({ health, handleResumeFromAuthDenied, resumingAuth }) 
 
   if (health.mode !== 'AUTH_DENIED') return null
 
+  const ordersRefused = health.denialScope === 'orders'
+
   return (
     <StatusAlert
       tone="error"
@@ -19,15 +21,17 @@ function AuthDeniedBanner({ health, handleResumeFromAuthDenied, resumingAuth }) 
           <span className="text-red-400 text-xl shrink-0 mt-0.5 sm:mt-0" aria-hidden="true">🔑</span>
           <div className="min-w-0">
             <div className="text-red-300 font-medium text-sm">
-              API key denied — trading paused
+              {ordersRefused ? 'Exchange refusing new orders — trading paused' : 'API key denied — trading paused'}
             </div>
-            <div className="text-gray-300 text-xs mt-0.5">
-              The exchange rejected the API key (commonly the server IP is not on the key&apos;s allowlist). New orders are halted; existing orders are left untouched. Allowlist the IP, then resume — the engine also auto-resumes once an API call succeeds again.
+            <div className="text-gray-300 text-xs mt-0.5 break-words">
+              {ordersRefused
+                ? `The exchange is refusing new orders${health.reason ? `: ${health.reason}` : ''}. Existing orders are left untouched. The engine tries again every 10 minutes and resumes once an order is accepted.`
+                : 'The exchange rejected the API key (commonly the server IP is not on the key\'s allowlist). New orders are halted; existing orders are left untouched. Allowlist the IP, then resume — the engine also auto-resumes once an API call succeeds again.'}
             </div>
           </div>
         </div>
         <div className="flex items-center gap-3 shrink-0 self-start sm:self-center">
-          {health.reason && (
+          {health.reason && !ordersRefused && (
             <Button
               variant="quiet-muted"
               size="sm"
@@ -49,7 +53,7 @@ function AuthDeniedBanner({ health, handleResumeFromAuthDenied, resumingAuth }) 
           </Button>
         </div>
       </div>
-      {health.reason && showDetails && (
+      {health.reason && showDetails && !ordersRefused && (
         <div
           id={detailsId}
           className={`mt-3 rounded border border-red-800/60 bg-gray-950/60 px-3 py-2 font-mono text-xs ${DARK_TEXT_TOKENS.redDetail} break-all`}

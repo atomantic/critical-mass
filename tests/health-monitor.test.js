@@ -195,6 +195,121 @@ describe('AUTH_DENIED transitions', () => {
   });
 });
 
+describe('AUTH_DENIED by refused orders (issue #3441)', () => {
+  const MINUTE = 60 * 1000;
+  let monitor;
+  let adapter;
+  let alerts;
+  let activeModeCount;
+  let refuseReads;
+  let refuseOrders;
+  let orderResult;
+
+  const denial = () => Object.assign(new Error('Coinbase API 403: Order entry is disabled (PERMISSION_DENIED)'), { status: 403 });
+  const read = () => (refuseReads ? assert.rejects(adapter.getOpenOrders()) : adapter.getOpenOrders());
+  const place = () => (refuseOrders ? assert.rejects(adapter.placeLimitSell()) : adapter.placeLimitSell());
+  const health = () => {
+    monitor.recordTickerUpdate();
+    return monitor.checkHealth({ openOrderCount: 0 });
+  };
+
+  beforeEach(() => {
+    mock.timers.enable({ apis: ['Date'], now: 1_000_000 });
+    alerts = [];
+    activeModeCount = 0;
+    refuseReads = false;
+    refuseOrders = true;
+    orderResult = { success: true };
+    monitor = createHealthMonitor('test-exchange', createTestConfig(), {
+      onAuthDenied: (reason, scope) => alerts.push(scope),
+      onActiveMode: () => activeModeCount++,
+    });
+    monitor.recordWsStatus(true);
+    adapter = instrumentAdapterForHealth({
+      getOpenOrders: async () => { if (refuseReads) throw denial(); return []; },
+      placeLimitSell: async () => { if (refuseOrders) throw denial(); return orderResult; },
+    }, monitor);
+  });
+
+  afterEach(() => mock.timers.reset());
+
+  it('alerts once over two hours, then reports restored once when an order is accepted', async () => {
+    let retries = 0;
+    for (let minute = 0; minute < 120; minute++) {
+      await read();
+      if (health().mode === 'ACTIVE' && minute > 0) retries++;
+      await place();
+      assert.equal(monitor.canPlaceEntry().allowed, false);
+      assert.equal(monitor.getState().denialScope, 'orders');
+      mock.timers.tick(MINUTE);
+    }
+    assert.equal(retries, 11);
+    assert.deepEqual(alerts, ['orders']);
+    assert.equal(activeModeCount, 0);
+
+    refuseOrders = false;
+    await place();
+    await place();
+    assert.equal(monitor.getState().mode, 'ACTIVE');
+    assert.equal(monitor.getState().denialScope, null);
+    assert.equal(activeModeCount, 1);
+  });
+
+  it('reports restored once when the order is accepted after the retry window', async () => {
+    await place();
+    mock.timers.tick(10 * MINUTE);
+    assert.equal(health().mode, 'ACTIVE');
+    assert.equal(activeModeCount, 0);
+
+    refuseOrders = false;
+    await place();
+    assert.equal(activeModeCount, 1);
+  });
+
+  it('does not clear on a placement that resolves unaccepted', async () => {
+    await place();
+    refuseOrders = false;
+    orderResult = { success: false, errorMessage: 'rejected' };
+    await place();
+    assert.equal(monitor.getState().mode, 'AUTH_DENIED');
+    assert.equal(activeModeCount, 0);
+  });
+
+  it('turns into an account denial on a refused read, which a good read clears', async () => {
+    await place();
+    refuseReads = true;
+    await read();
+    assert.equal(monitor.getState().denialScope, 'account');
+    assert.deepEqual(alerts, ['orders']);
+
+    refuseReads = false;
+    await read();
+    assert.equal(monitor.getState().mode, 'ACTIVE');
+    assert.equal(activeModeCount, 1);
+  });
+
+  it('clears a denied read on the next good read', async () => {
+    refuseReads = true;
+    await read();
+    refuseReads = false;
+    await read();
+    assert.equal(monitor.getState().mode, 'ACTIVE');
+    assert.deepEqual(alerts, ['account']);
+    assert.equal(activeModeCount, 1);
+  });
+
+  for (const { label, wait } of [{ label: 'while blocked', wait: 0 }, { label: 'after the retry window', wait: 10 * MINUTE }]) {
+    it(`alerts again for a refusal after a manual resume ${label}`, async () => {
+      await place();
+      mock.timers.tick(wait);
+      health();
+      monitor.resume();
+      await place();
+      assert.deepEqual(alerts, ['orders', 'orders']);
+    });
+  }
+});
+
 // ============================================================================
 // WebSocket status recording
 // ============================================================================

@@ -172,7 +172,14 @@ const createTradeLog = ({ path: tradesPath, writeJSON, writeJSONAsync }) => {
     // Clearing goes back to the log moment, as if no buy time had been given.
     // A logged or app-imported entry time was never the operator's to clear.
     const clearBoughtAt = patch.boughtAtMs === null && trade.entryTimeSource === 'operator';
-    if (patch.boughtAtMs != null || clearBoughtAt) {
+    // The form holds only minutes and resends the stored buy time on every edit,
+    // so an unchanged minute keeps the stored price instead of re-pricing it.
+    const sameBuyMinute = patch.boughtAtMs != null
+      && trade.entryTimeSource === 'operator'
+      && trade.btcPriceAtEntry != null
+      && trade.entryTime != null
+      && Math.floor(Date.parse(trade.entryTime) / 60000) === Math.floor(patch.boughtAtMs / 60000);
+    if ((patch.boughtAtMs != null && !sameBuyMinute) || clearBoughtAt) {
       const entryMs = patch.boughtAtMs ?? (trade.loggedAt ? Date.parse(trade.loggedAt) : null);
       trade.entryTime = entryMs != null ? new Date(entryMs).toISOString() : null;
       trade.entryTimeSource = clearBoughtAt ? 'logged' : 'operator';
