@@ -27,6 +27,7 @@ const { execFileSync } = require('child_process');
 const { createBackup, inspectBackup, stageRestore } = require('../src/backup/backup-service');
 const { restoreBackup } = require('./helpers/restore-backup');
 const { inspectLegacyLayout } = require('../src/config/layout-preflight');
+const { PER_FUND_FILES } = require('../src/config/fund-paths');
 const { normalizeExchangeTreeToPairs, PAIR_MIGRATION_CONFLICT_FILES } = require('../src/backup/backup-legacy-layout');
 const { JOURNAL_FILENAME, setRestoreWorkerEnabled } = require('../src/backup/restore-apply');
 const { RETIRED_FUND_STATE_FILENAMES } = require('../src/backup/backup-common');
@@ -87,9 +88,10 @@ const makeLegacyLayoutArchive = async (sourceConfig, files) => {
   for (const [rel, text] of Object.entries(files)) write(path.join(source.dataDir, rel), text);
   const created = await createBackup({ paths: source.paths });
   assert.equal(created.success, true, created.error);
-  // New archives leave out retired per-fund files (#2777); add them back as an
-  // archive taken before then held them.
-  const retired = Object.keys(files).filter((rel) => RETIRED_FUND_STATE_FILENAMES.includes(path.basename(rel)) && rel.split('/').length === 3);
+  // New archives leave out retired per-fund files (#2777) and the running flag;
+  // add them back as an archive taken before then held them.
+  const omitted = [...RETIRED_FUND_STATE_FILENAMES, 'regime-engine-running.json'];
+  const retired = Object.keys(files).filter((rel) => omitted.includes(path.basename(rel)) && rel.split('/').length === 3);
   if (retired.length > 0) {
     execFileSync('zip', ['-q', path.join(source.dataDir, 'backups', /** @type {string} */ (created.filename)), ...retired], { cwd: source.dataDir });
   }
@@ -132,19 +134,35 @@ describe('normalizeExchangeTreeToPairs (issue #541)', () => {
 
     const result = normalizeExchangeTreeToPairs({ root, exchange: 'coinbase', pair: 'ETH-USDC' });
 
-    assert.deepEqual(result, { moved: [], skipped: [] });
+    assert.deepEqual(result, { moved: [], setAside: [], skipped: [] });
     assert.deepEqual(fs.readdirSync(path.join(root, 'coinbase')), ['BTC-USDC']);
   });
 
-  it('skips rather than overwrites a file already at the target', async () => {
+  it('sets a colliding per-fund file aside rather than overwriting the target', async () => {
     write(path.join(root, 'coinbase', 'state.json'), 'legacy');
+    write(path.join(root, 'coinbase', 'state.json.bak'), 'legacy-bak');
     write(path.join(root, 'coinbase', 'BTC-USDC', 'state.json'), 'newer');
+    write(path.join(root, 'coinbase', 'BTC-USDC', 'state.json.bak'), 'newer-bak');
 
     const result = normalizeExchangeTreeToPairs({ root, exchange: 'coinbase', pair: 'BTC-USDC' });
 
-    assert.deepEqual(result, { moved: [], skipped: ['state.json'] });
+    assert.deepEqual(result, { moved: [], setAside: ['state.json'], skipped: ['state.json.bak'] });
     assert.equal(read(path.join(root, 'coinbase', 'BTC-USDC', 'state.json')), 'newer');
-    assert.equal(read(path.join(root, 'coinbase', 'state.json')), 'legacy');
+    assert.equal(read(path.join(root, 'coinbase', 'BTC-USDC', 'state.json.exchange-level')), 'legacy');
+    assert.equal(read(path.join(root, 'coinbase', 'state.json')), null);
+    assert.equal(read(path.join(root, 'coinbase', 'state.json.bak')), 'legacy-bak');
+  });
+
+  it('throws when the set-aside name is already taken', async () => {
+    write(path.join(root, 'coinbase', 'transactions.tsv'), 'legacy');
+    write(path.join(root, 'coinbase', 'BTC-USDC', 'transactions.tsv'), 'newer');
+    write(path.join(root, 'coinbase', 'BTC-USDC', 'transactions.tsv.exchange-level'), 'older');
+
+    assert.throws(
+      () => normalizeExchangeTreeToPairs({ root, exchange: 'coinbase', pair: 'BTC-USDC' }),
+      /already exists/,
+    );
+    assert.equal(read(path.join(root, 'coinbase', 'BTC-USDC', 'transactions.tsv.exchange-level')), 'older');
   });
 
   it('refuses a pair that would escape the exchange directory', async () => {
@@ -321,6 +339,52 @@ describe('restoreBackup translates a pre-multi-pair archive (issue #541)', () =>
     assert.equal(read(path.join(fundDir, 'fill-ledger.json')), LIVE_LEDGER);
     assert.equal(fs.existsSync(path.join(dest.dataDir, JOURNAL_FILENAME)), false);
   });
+});
+
+describe('restoreBackup with a per-fund file at both levels (issue #3444)', () => {
+  /** A distinct, readable generation of `name`; backup validation parses accounting files. */
+  const copyOf = (name, level) => {
+    if (name === 'fill-ledger.json') return JSON.stringify(ledgerOf(level));
+    if (name === 'placement-intents.json') return JSON.stringify({ intents: [], level });
+    if (name === 'pending-corrective-buys.json') return JSON.stringify([{ level }]);
+    return JSON.stringify({ level });
+  };
+
+  for (const name of PER_FUND_FILES) {
+    const guarded = PAIR_MIGRATION_CONFLICT_FILES.includes(name);
+    it(`${guarded ? 'refuses' : 'leaves a startable layout for'} ${name}`, async () => {
+      const { source, filename } = await makeLegacyLayoutArchive(configWith({ coinbase: 'BTC-USDC' }), {
+        [`coinbase/${name}`]: copyOf(name, 'exchange'),
+        [`coinbase/BTC-USDC/${name}`]: copyOf(name, 'fund'),
+      });
+      const dest = makeInstall('dest', configWith({ coinbase: 'BTC-USDC' }));
+      const fundDir = path.join(dest.dataDir, 'coinbase', 'BTC-USDC');
+      write(path.join(fundDir, name), copyOf(name, 'live'));
+      transferArchive(source, dest, filename);
+
+      if (guarded) {
+        // Inspection and staging both happen before any engine is stopped.
+        const report = await inspectBackup(filename, { paths: dest.paths });
+        assert.deepEqual(report.layoutConflicts, [{ artifact: `coinbase/${name}`, existing: `coinbase/BTC-USDC/${name}` }]);
+        assert.equal((await stageRestore(filename, { paths: dest.paths })).ok, false);
+      }
+
+      const result = await restoreBackup(filename, { paths: dest.paths, logger: silentLogger });
+
+      if (guarded) {
+        assert.equal(result.success, false);
+        assert.equal(result.code, 'legacy-layout-placement-intents-conflict');
+        assert.equal(read(path.join(fundDir, name)), copyOf(name, 'live'));
+        assert.equal(fs.existsSync(path.join(fundDir, `${name}.exchange-level`)), false);
+      } else {
+        assert.equal(result.success, true, result.error);
+        // The running flag is process state: restore never writes the fund's copy.
+        assert.equal(read(path.join(fundDir, name)), name === 'regime-engine-running.json' ? null : copyOf(name, 'fund'));
+        assert.equal(read(path.join(fundDir, `${name}.exchange-level`)), copyOf(name, 'exchange'));
+      }
+      assert.deepEqual(inspectLegacyLayout({ dataDir: dest.dataDir, appRoot: path.dirname(dest.dataDir) }), []);
+    });
+  }
 });
 
 /** Strip the manifest to reproduce a pre-v2.24.1 archive. */

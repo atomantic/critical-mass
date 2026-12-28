@@ -345,9 +345,9 @@ const translateStagedLegacyLayout = ({ tempDir, layout, entries, filename, logge
     return { code: 'legacy-layout-placement-intents-conflict', error: intentCollisionError(intentConflicts) };
   }
   for (const { exchange, pair } of layout.translations) {
-    const { moved, skipped } = normalizeExchangeTreeToPairs({ root: tempDir, exchange, pair });
-    logger.info(`ℹ️ 💾 Restore translated legacy layout ${exchange}/ → ${exchange}/${pair}: ${moved.length} file(s) relocated, ${skipped.length} skipped (${moved.join(', ') || 'none'})`, {
-      action: 'restore-legacy-layout', filename, exchange, pair, moved: moved.length, skipped: skipped.length,
+    const { moved, setAside, skipped } = normalizeExchangeTreeToPairs({ root: tempDir, exchange, pair });
+    logger.info(`ℹ️ 💾 Restore translated legacy layout ${exchange}/ → ${exchange}/${pair}: ${moved.length} file(s) relocated (${moved.join(', ') || 'none'}), ${setAside.length} set aside as .exchange-level (${setAside.join(', ') || 'none'}), ${skipped.length} skipped`, {
+      action: 'restore-legacy-layout', filename, exchange, pair, moved: moved.length, setAside: setAside.length, skipped: skipped.length,
     });
   }
   return null;
