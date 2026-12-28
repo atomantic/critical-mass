@@ -1104,7 +1104,7 @@ it('full restore resets a configured fund that had no accounting files yet (#170
   const result = await restoreBackup(archived.filename, { paths });
   assert.equal(result.success, true, JSON.stringify(result));
   // closed-trades.json (#2777) and pending-corrective-buys.json (#3445) are retired: restore leaves their live copies alone.
-  assert.deepEqual(fs.readdirSync(fundDir), ['closed-trades.json', 'pending-corrective-buys.json']);
+  assert.deepEqual(fs.readdirSync(fundDir).sort(), ['closed-trades.json', 'pending-corrective-buys.json']);
 });
 
 // #1885: a full archive restore would refuse must not be published as a recovery
