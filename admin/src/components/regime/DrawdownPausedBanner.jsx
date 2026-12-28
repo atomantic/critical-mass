@@ -1,6 +1,7 @@
 import React from 'react'
 import Button from '../ui/Button'
 import SafeLink from '../ui/SafeLink'
+import StatusAlert from '../ui/StatusAlert'
 import { TOUCH_TARGET_RESET } from '../ui/touchTarget'
 
 function DrawdownPausedBanner({
@@ -23,7 +24,10 @@ function DrawdownPausedBanner({
   const timedReset = drawdownResetHours > 0 ? `, ${drawdownResetHours}h pass` : ''
 
   return (
-    <div className="bg-red-900/40 border border-red-600/60 rounded-lg px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+    <StatusAlert
+      tone="error"
+      className="bg-red-900/40 border-red-600/60 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+    >
       <div className="flex items-center gap-3">
         <span className="text-red-400 text-xl" aria-hidden="true">⚠</span>
         <div>
@@ -57,7 +61,7 @@ function DrawdownPausedBanner({
           Resume
         </Button>
       </div>
-    </div>
+    </StatusAlert>
   )
 }
 

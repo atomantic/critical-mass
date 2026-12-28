@@ -7,7 +7,8 @@ import { useContext, useEffect, useRef, useState } from 'react'
 import ModalDialog from './ui/ModalDialog'
 import { RouterContext } from '../lib/routerContext'
 import { useOwnedResource } from '../hooks/useOwnedResource'
-import { apiGet, apiPost } from '../utils/apiClient'
+import { apiGet, apiPost, formatMutationFailure } from '../utils/apiClient'
+import { formatOperatorErrorText } from '../utils/formatOperatorError.mjs'
 import { parseStrictNumber, validateFields } from '../utils/formValidation.mjs'
 import { formatExchangeName } from './exchangeStyles'
 import { AGGRESSIVENESS_LEVEL_META, computeAggressivenessParams } from './regime/aggressiveness'
@@ -299,7 +300,7 @@ function AddFundDialog({ onClose, onCreated, exchanges = [] }) {
       }
       const res = await apiPost(`/api/${exchange}/funds`, payload)
       if (!res.ok) {
-        setError(res.error)
+        setError(formatMutationFailure(res, 'Could not create fund', { exchange }))
         return
       }
       // The fund exists now. Whatever the follow-up refresh does, close the
@@ -312,7 +313,7 @@ function AddFundDialog({ onClose, onCreated, exchanges = [] }) {
         onClose?.()
       }
     } catch (err) {
-      setError(err.message || 'Network error')
+      setError(formatOperatorErrorText(err?.message || 'Network error', { exchange }))
     } finally {
       submittingRef.current = false
       setSubmitting(false)

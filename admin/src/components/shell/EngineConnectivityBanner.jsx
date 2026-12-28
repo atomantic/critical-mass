@@ -10,6 +10,7 @@ export default function EngineConnectivityBanner({
   marketStale = false,
   onRetry,
   retrying = false,
+  className = 'mb-4',
 }) {
   const [showDetails, setShowDetails] = useState(false)
   const detailsId = useId()
@@ -24,7 +25,7 @@ export default function EngineConnectivityBanner({
     <section
       role="alert"
       aria-label="Engine connectivity status"
-      className="mb-4 rounded-lg border border-amber-700/60 bg-amber-950/60 px-4 py-3 text-sm"
+      className={`${className} rounded-lg border border-amber-700/60 bg-amber-950/60 px-4 py-3 text-sm`.trim()}
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3 min-w-0">

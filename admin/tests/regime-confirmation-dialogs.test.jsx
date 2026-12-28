@@ -206,7 +206,7 @@ it('placement-intent reconcile confirmation is labelled per action and closes on
   fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
   expect(screen.queryByRole('dialog')).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: 'Discard' }))
-  expect(screen.getByRole('dialog', { name: 'Discard the placement intent' })).toBeTruthy()
+  expect(screen.getByRole('dialog', { name: 'Clear unresolved order' })).toBeTruthy()
 })
 
 it('shows recovery guidance and hides reconciliation for unreadable files and in-flight dispatches', () => {
@@ -222,7 +222,7 @@ it('shows recovery guidance and hides reconciliation for unreadable files and in
 
   rerender(<PlacementIntentsPanel {...props} placementIntents={intents} />)
   expect(screen.getByText(recoveryHint)).toBeTruthy()
-  expect(screen.getByText('DISPATCHING')).toBeTruthy()
+  expect(screen.getByText('Sending order')).toBeTruthy()
   expect(screen.getByText('Waiting for exchange response before manual reconciliation is available.')).toBeTruthy()
   expect(screen.queryByRole('button', { name: /Adopt|Discard/ })).toBeNull()
   expect(screen.queryByRole('dialog')).toBeNull()

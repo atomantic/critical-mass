@@ -30,6 +30,7 @@ beforeEach(() => {
     'POST /api/coinbase/funds',
   ], (url, options) => {
     if (url === '/api/exchanges') return Promise.resolve(exchangesHandler())
+    if (url === '/api/presets/aggressiveness') return Promise.resolve(response({ presets: { moderate: { kFactor: 0.65, minIntervalMs: 120000 } } }))
     if (options?.method === 'POST' && url === '/api/coinbase/funds') { created = true; return Promise.resolve(response({ success: true })) }
     if (url.includes('/regime/status')) return Promise.resolve(response({ status: { isRunning: false, isDryRun: false, lifecycle: { lifecycle: 'active' } } }))
     return Promise.resolve(response({ productId: 'BTC-USDC', regime: { enabled: true } }))
@@ -78,7 +79,9 @@ it('fund created but list refresh fails: success toast, refresh warning, modal c
   fireEvent.change(await screen.findByLabelText(/pair/i), { target: { value: 'ETH-USDC' } })
   fireEvent.change(screen.getByLabelText(/initial capital/i), { target: { value: '100' } })
   refreshDown = true
-  fireEvent.click(screen.getByRole('button', { name: 'Create Fund' }))
+  const createButton = screen.getByRole('button', { name: 'Create Fund' })
+  await waitFor(() => expect(createButton.disabled).toBe(false))
+  fireEvent.click(createButton)
   expect(await screen.findByText(/Fund created: coinbase\/ETH-USDC/)).toBeTruthy()
   expect(await screen.findByText('Fund list not refreshed')).toBeTruthy()
   expect(created).toBe(true)

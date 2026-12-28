@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { apiDelete, apiPost, describeMutationFailure as mutationError } from '../../utils/apiClient'
+import { apiDelete, apiPost, formatMutationFailure as mutationError } from '../../utils/apiClient'
+import { formatOperatorErrorText } from '../../utils/formatOperatorError.mjs'
 
 /**
  * The tracked-trades table's per-row status check, recovery and resume-import
@@ -34,14 +35,14 @@ export function useTradeActions({ exchange, pairQuery, onRefresh, onTradesChange
       try {
         const result = await apiPost(`/api/${exchange}/regime/manual-trade/${encodeURIComponent(tradeId)}/resume${pairQuery}`)
         if (!result.ok || result.data.trade?.id !== tradeId) {
-          throw new Error(result.ok ? 'Import recovery could not be confirmed' : mutationError(result, 'Import recovery could not be confirmed'))
+          throw new Error(result.ok ? 'Import recovery could not be confirmed' : mutationError(result, 'Import recovery could not be confirmed', { exchange }))
         }
         const { trade: resumed } = result.data
         onTradesChange(prev => prev.map(trade => trade.id === tradeId ? resumed : trade))
         setRowNotice(tradeId, { message: 'Import completed. The recorded buy is linked to its body.' })
         completed = true
       } catch (err) {
-        setRowNotice(tradeId, { error: `${err.message || 'Import recovery failed'}. Refresh status or retry this import.` })
+        setRowNotice(tradeId, { error: `${formatOperatorErrorText(err?.message || 'Import recovery failed', { exchange })}. Refresh status or retry this import.` })
       } finally {
         setResumingImport(null)
       }
@@ -60,7 +61,7 @@ export function useTradeActions({ exchange, pairQuery, onRefresh, onTradesChange
       const result = await apiPost(`/api/${exchange}/regime/manual-trade/${tradeId}/check${pairQuery}`)
       setRowNotice(tradeId, result.ok
         ? { message: result.data.message || 'Status checked' }
-        : { error: result.error || 'Status check failed' })
+        : { error: mutationError(result, 'Status check failed', { exchange }) })
     } finally {
       setChecking(({ [tradeId]: _done, ...rest }) => rest)
     }
@@ -92,7 +93,7 @@ export function useTradeActions({ exchange, pairQuery, onRefresh, onTradesChange
           : `Linked replacement buy ${data.trade?.buyOrderId || ''}`.trim() })
         onRefresh()
       } else {
-        setRowNotice(tradeId, { error: mutationError(result, 'Recovery failed') })
+        setRowNotice(tradeId, { error: mutationError(result, 'Recovery failed', { exchange }) })
       }
     } finally {
       setRecovering(({ [tradeId]: _done, ...rest }) => rest)
@@ -108,7 +109,7 @@ export function useTradeActions({ exchange, pairQuery, onRefresh, onTradesChange
         onTradesChange(prev => prev.filter(trade => trade.id !== tradeId))
         onRefresh()
       } else {
-        setRowNotice(tradeId, { error: mutationError(result, 'Delete failed') })
+        setRowNotice(tradeId, { error: mutationError(result, 'Delete failed', { exchange }) })
       }
     } finally {
       setDeleting(null)
