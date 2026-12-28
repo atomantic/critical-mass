@@ -35,7 +35,7 @@ const CelestialTooltip = ({ body, position, maxUsdcDeployed, baseCurrency = 'BTC
   const hasTpOrder = Boolean(body.tpOrderId) && body.tpPrice > 0
   const toTpPct = hasTpOrder && price > 0 ? ((body.tpPrice - price) / price) * 100 : null
   const targetMode = formatTargetMode(body)
-  const buyCount = body.buyOrders?.length
+  const buyCount = body.buyOrderCount
   const born = bodyBirth(body.createdAt)
   const tierLabel = body.tier.replace('_', ' ')
 

@@ -597,19 +597,38 @@ const buildCelestialPayload = (position) => {
         recovery: b.recovery
           ? { source: b.recovery.source, targetPrice: b.recovery.targetPrice, strandedAt: b.recovery.strandedAt }
           : null,
-        buyOrders: (b.buyOrders || []).map(bo => ({
-          orderId: bo.orderId,
-          price: bo.price,
-          assetQty: bo.assetQty,
-          sizeUsdc: bo.sizeUsdc,
-          filledAt: bo.filledAt,
-        })),
+        buyOrderCount: b.buyOrders?.length || 0,
       };
     }),
     bodiesActive: bodies.length,
     bodiesCompleted: position?.celestialState?.bodiesCompleted || 0,
     tierSummary: getTierSummary(bodies),
   };
+};
+
+/**
+ * Every body's buy rows, keyed by body id. These lists grow with each buy, so
+ * the status frame carries only `buyOrderCount` and the dashboard reads them
+ * on demand.
+ */
+const buildBodyBuyOrders = (position) => Object.fromEntries(
+  (position?.celestialBodies || []).map(b => [b.id, (b.buyOrders || []).map(bo => ({
+    orderId: bo.orderId,
+    price: bo.price,
+    assetQty: bo.assetQty,
+    sizeUsdc: bo.sizeUsdc,
+    filledAt: bo.filledAt,
+  }))]),
+);
+
+/**
+ * Shallow copy of a position for the status payload, without the per-body
+ * history that no status reader uses. The source position is left untouched.
+ */
+const omitBodyHistory = (position) => {
+  if (!position) return position;
+  const { celestialBodies: _bodies, completedMergeTps: _mergeTps, ...rest } = position;
+  return rest;
 };
 
 /**
@@ -689,4 +708,6 @@ module.exports = {
   buildBodyTpOrder,
   buildPersistedPendingOrders,
   buildCelestialPayload,
+  buildBodyBuyOrders,
+  omitBodyHistory,
 };

@@ -76,7 +76,7 @@ export default function AggressivenessPresets() {
                     open={isExpanded}
                     onToggle={() => togglePresetExpanded(id)}
                     className="bg-gray-800/60 border border-gray-700/80 rounded-lg overflow-hidden"
-                    summaryClassName="min-h-10 px-3 py-2 hover:bg-gray-700/50"
+                    summaryClassName="min-h-11 md:pointer-fine:min-h-10 px-3 py-2 hover:bg-gray-700/50"
                     contentClassName="px-3 pb-3"
                     title={<span className={`text-sm font-medium ${color}`}>{label}</span>}
                   >

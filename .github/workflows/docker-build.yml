@@ -91,6 +91,7 @@ jobs:
             org.opencontainers.image.revision=${{ steps.source.outputs.revision }}
           cache-from: type=gha,scope=${{ matrix.cache }}
           cache-to: type=gha,mode=max,scope=${{ matrix.cache }}
+          no-cache-filters: runtime
 
       - name: Pull candidate for smoke tests
         env:

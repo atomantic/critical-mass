@@ -267,8 +267,8 @@ describe('Table headers, status text alternatives, and IconButton adoption', () 
       { orderId: 'entry-1', type: 'entry', status: 'open', size: 0.02, price: 49000, placedAt: now - 30_000 },
     ]
     const celestialBodies = [
-      { id: 'body-low-0001', tpOrderId: 'tp-low', tpPrice: 52000, costBasis: 450, avgPrice: 50000, buyOrders: [{ orderId: 'a' }, { orderId: 'b' }] },
-      { id: 'body-high-002', tpOrderId: 'tp-high', tpPrice: 55000, costBasis: 470, avgPrice: 51000, buyOrders: [{ orderId: 'c' }] },
+      { id: 'body-low-0001', tpOrderId: 'tp-low', tpPrice: 52000, costBasis: 450, avgPrice: 50000, buyOrderCount: 2 },
+      { id: 'body-high-002', tpOrderId: 'tp-high', tpPrice: 55000, costBasis: 470, avgPrice: 51000, buyOrderCount: 1 },
     ]
 
     render(

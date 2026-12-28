@@ -96,7 +96,7 @@ Build the admin UI, then start the stack (see [Usage](#usage) for the dashboard 
 ```bash
 npm run build
 npm install -g pm2   # One-time prerequisite for a native install; Docker includes PM2
-npm run pm2:start
+npm run pm2:start    # To start again after a reboot, see "Start after a reboot" under PM2 (Production)
 ```
 
 Then open http://localhost:5570 and complete [operator authentication](#operator-authentication).
@@ -366,7 +366,7 @@ Warnings:
 ```bash
 npm install -g pm2   # One-time prerequisite for a native install; Docker includes PM2
 npm run build
-npm run pm2:start
+npm run pm2:start    # To start again after a reboot, see "Start after a reboot" under PM2 (Production)
 ```
 
 The production gateway serves the built admin UI. Use `npm run dev:ui` for Vite, or set `CRITICAL_MASS_DEV_UI=1` when explicitly starting only `critical-mass-ui` via PM2.
@@ -415,6 +415,15 @@ npm run pm2:stop       # Stop
 ```
 
 Use `pm2 logs` to view the gateway and all exchange engine logs together.
+
+**Start after a reboot (native installs).** `npm run pm2:start` saves the PM2
+process list, but PM2 restores it at boot only after you register the boot
+entry once: run `pm2 startup`, then run the command it prints. On Linux this
+starts PM2 at boot. On macOS it installs a LaunchAgent that starts when your user
+logs in. Funds that were running resume by themselves. Until the entry exists,
+a reboot leaves the gateway and engines stopped. Docker installs restart by
+themselves. If you switch Node.js versions with nvm or fnm, see
+[UPGRADE.md](UPGRADE.md#nodejs-minimum-26).
 
 Upgrade native installations with `npm run upgrade`. The command drains the gateway before stopping the engines and starts the engines before the gateway. Check `UPGRADE.md` and the [release notes](https://github.com/atomantic/critical-mass/releases) for any version-specific operator actions before upgrading.
 

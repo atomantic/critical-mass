@@ -43,7 +43,8 @@ npm run upgrade
 Run from the repository on a branch that tracks an upstream and can fast-forward.
 The command checks tracked changes and fetches first, and exits without
 stopping anything when the checkout is already current. When only the admin UI,
-docs or tests changed, it updates (and rebuilds the UI if needed) with the stack
+docs, tests or container and repository files (such as `Dockerfile`, `docker/`,
+`umbrel/` or `.gitignore`) changed, it updates (and rebuilds the UI if needed) with the stack
 running. Otherwise it stops the stack, backs up `data/` (the archive name is
 printed), pulls, installs each dependency set whose lockfile changed, builds the
 admin UI, restarts, and reports how long the stack was stopped.
@@ -109,6 +110,13 @@ Convert DCA import (`.dca-import-journal.json`) still recovers on fund start.
 
 Update native Node.js installations to Node.js 26 or newer before upgrading
 Critical Mass. The production image and CI use Node.js 26.
+
+If you run PM2 through nvm or fnm and start at boot with `pm2 startup`, run
+`pm2 unstartup` and then `pm2 startup` again after changing Node.js versions.
+Run any command either one prints (on Linux these usually need `sudo`). The
+boot entry stores the path to Node.js, so it otherwise keeps starting the old
+version. PM2 is installed per Node.js version under nvm or fnm, so install it
+again there first (`npm install -g pm2`) if the new version lacks it.
 
 ## Realized P&L Counts Only Cash Gained
 
@@ -391,7 +399,8 @@ Backup archives store data files at the paths they had on the source machine, so
 - The pair comes from the archive's configuration manifest when present, or this machine's default fund for a manifest-less data-only restore.
 - If neither names a fund for an exchange the archive carries, restore is **refused before touching any destination** (`legacy-layout-unresolvable-pair`). Configure the fund, then retry.
 - Translation is part of the same atomic rollback transaction as every other replacement.
-- An archive containing both exchange-level and per-fund `placement-intents.json` is refused before stopping engines; reconcile unresolved submissions against the exchange and prepare one verified per-fund intent file before restoring.
+- An archive holding both an exchange-level and a per-fund copy of `state.json`, `regime-state.json`, `fill-ledger.json`, `closed-trades.json`, `manual-trades.json` or `placement-intents.json` is refused before stopping engines, even when the two are identical. Preserve both, reconcile them (including unresolved submissions in `placement-intents.json` against the exchange) and prepare one verified per-fund file before restoring.
+- For any other per-fund file held at both levels (`transactions.tsv`, `chart-data-buffer.json`, `optimizer-cache.json`, `pending-corrective-buys.json`, `regime-engine-running.json`, `dry-run-state.json`; releases v2.19.3 to v2.24.1 could back up two copies of `transactions.tsv`), the fund's copy stays active and the exchange-level copy is restored beside it as `<exchange>/<pair>/<name>.exchange-level`. The startup check ignores that name and the two are not merged. (`regime-engine-running.json` is process state, so restore still never writes the fund's own copy of it.) If the archive already holds a file of that name, or this machine holds one with different contents (saved by an earlier restore), restore is refused with no files changed; move the saved file elsewhere and retry.
 
 ### Notes on multi-pair funds
 

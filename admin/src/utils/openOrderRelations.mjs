@@ -3,8 +3,10 @@
  * "N buys" sub-rows of the RegimeDashboard "Open Orders" table (issue #700).
  *
  * Linkage, first match wins:
- *   1. Body TP: the celestial body's own `buyOrders` (migration artifacts —
- *      zero-qty rows, rows with no orderId, 'core-migration' — are skipped).
+ *   1. Body TP: the body's own buy rows, read on demand as `bodyBuys`
+ *      (migration artifacts — zero-qty rows, rows with no orderId,
+ *      'core-migration' — are skipped). A body whose rows have not been read
+ *      yet relates to nothing: the fallbacks below would name other buys.
  *   2. Live: fill-ledger buys whose `sellOrderId` stamp names this TP. The stamp
  *      and the partial-fill aggregation come from shared/cycle-pairing.mjs — the
  *      same rules the server and the Filled Orders section use — so a buy with
@@ -158,6 +160,13 @@ export function buildOpenOrderRelationIndex({ fills, dryRunFilled, isDryRun = fa
   return { isDryRun: false, buysBySellOrderId, fallbackBuys: unconsumedCoreBuys(ledger) }
 }
 
+// The TP's body when it has buys whose rows have not been read yet, else null.
+function unreadBody(order, bodyLookup, bodyBuys) {
+  if (!isTpOrderType(order.type)) return null
+  const body = bodyLookup?.get(order.orderId)
+  return body?.buyOrderCount > 0 && !bodyBuys?.[body.id] ? body : null
+}
+
 /**
  * The buys an open order is resting against (empty for non-TP orders).
  * @param {object} order - open order row ({ orderId, type, ... })
@@ -168,15 +177,18 @@ export function buildOpenOrderRelationIndex({ fills, dryRunFilled, isDryRun = fa
  * @param {object[]} [ctx.fills]
  * @param {object[]} [ctx.dryRunFilled]
  * @param {boolean} [ctx.isDryRun]
+ * @param {Record<string, object[]>|null} [ctx.bodyBuys] - buy rows by body id
  * @returns {object[]} rows shaped { orderId, price, assetQty, sizeUsdc, filledAt }
  */
-export function relatedBuysForOrder(order, { bodyLookup, index, fills, dryRunFilled, isDryRun } = {}) {
+export function relatedBuysForOrder(order, { bodyLookup, bodyBuys, index, fills, dryRunFilled, isDryRun } = {}) {
   if (!isTpOrderType(order.type)) return []
 
+  if (unreadBody(order, bodyLookup, bodyBuys)) return []
   const bodyData = bodyLookup?.get(order.orderId)
-  if (bodyData?.buyOrders?.length > 0) {
-    const bodyBuys = bodyData.buyOrders.filter(bo => bo.assetQty > 0 && bo.orderId && bo.orderId !== 'core-migration')
-    if (bodyBuys.length > 0) return bodyBuys
+  if (bodyData?.buyOrderCount > 0) {
+    const rows = bodyBuys[bodyData.id]
+    const ownBuys = rows.filter(bo => bo.assetQty > 0 && bo.orderId && bo.orderId !== 'core-migration')
+    if (ownBuys.length > 0) return ownBuys
   }
 
   const idx = index || buildOpenOrderRelationIndex({ fills, dryRunFilled, isDryRun })
@@ -196,14 +208,19 @@ export function relatedBuysForOrder(order, { bodyLookup, index, fills, dryRunFil
  * @param {Map<string, object>} ctx.bodyLookup - celestial bodies by tpOrderId
  * @param {ReturnType<typeof buildOpenOrderRelationIndex>} ctx.index
  * @param {object[]} [ctx.bodies] - celestial bodies from the fund status
+ * @param {Record<string, object[]>|null} [ctx.bodyBuys] - buy rows by body id
+ *
+ * `buyCount` is the number of buy rows; while a body's rows are unread
+ * (`buysUnread`) it comes from the status count.
  */
-export function deriveOpenOrderRows(pendingOrders, { bodyLookup, index, bodies = [] }) {
+export function deriveOpenOrderRows(pendingOrders, { bodyLookup, index, bodies = [], bodyBuys }) {
   const orderRows = pendingOrders
     .filter(o => o.status === 'open')
-    .map(order => ({
-      ...order,
-      relatedBuys: relatedBuysForOrder(order, { bodyLookup, index }),
-    }))
+    .map(order => {
+      const relatedBuys = relatedBuysForOrder(order, { bodyLookup, bodyBuys, index })
+      const unread = unreadBody(order, bodyLookup, bodyBuys)
+      return { ...order, relatedBuys, buysUnread: Boolean(unread), buyCount: unread ? unread.buyOrderCount : relatedBuys.length }
+    })
     .sort((a, b) => (b.price || 0) - (a.price || 0))
   const uncoveredRows = bodies
     .filter(body => !body.tpOrderId)
@@ -215,6 +232,7 @@ export function deriveOpenOrderRows(pendingOrders, { bodyLookup, index, bodies =
       size: body.assetQty,
       estCostBasis: body.costBasis,
       relatedBuys: [],
+      buyCount: 0,
     }))
   return [...orderRows, ...uncoveredRows]
 }

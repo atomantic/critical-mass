@@ -188,6 +188,8 @@ module.exports = (app, deps) => {
     res.json(result);
   }));
 
+  app.get('/api/:exchange/regime/body-buys', proxyRegime(IPC_CHANNELS.REGIME_BODY_BUYS));
+
   app.post('/api/:exchange/regime/start', proxyRegime(IPC_CHANNELS.REGIME_START, { timeoutMs: LIFECYCLE_TIMEOUT_MS }));
 
   app.post('/api/:exchange/regime/stop', proxyRegime(IPC_CHANNELS.REGIME_STOP, { timeoutMs: LIFECYCLE_TIMEOUT_MS }));

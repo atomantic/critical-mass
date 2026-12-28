@@ -2512,6 +2512,7 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
     releaseBackupHold,
     isBackupHeld: () => engineLocks.isBackupFenceHeld(),
     getStatus,
+    getBodyBuyOrders: () => celestialHierarchy.buildBodyBuyOrders(positionState),
     resume,
     close,
     reactivate,

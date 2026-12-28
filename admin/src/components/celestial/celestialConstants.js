@@ -247,7 +247,7 @@ export const bodyPropsEqual = (prev, next) =>
   prev.body.targetMode === next.body.targetMode &&
   prev.body.recovery?.source === next.body.recovery?.source &&
   prev.body.createdAt === next.body.createdAt &&
-  (prev.body.buyOrders?.length ?? 0) === (next.body.buyOrders?.length ?? 0) &&
+  prev.body.buyOrderCount === next.body.buyOrderCount &&
   prev.showTooltip === next.showTooltip &&
   prev.maxUsdcDeployed === next.maxUsdcDeployed &&
   prev.baseCurrency === next.baseCurrency &&

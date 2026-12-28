@@ -113,6 +113,28 @@ describe('placement intent reconciliation IPC', () => {
   });
 });
 
+describe('body buy rows IPC', () => {
+  const channel = IPC_CHANNELS.REGIME_BODY_BUYS;
+  const row = { orderId: 'buy-1', price: 1, assetQty: 2, sizeUsdc: 2, filledAt: 3 };
+  const state = { position: { celestialBodies: [{ id: 'body-1', buyOrders: [row] }] } };
+  const reply = { success: true, ...fund, bodyBuys: { 'body-1': [row] } };
+
+  it('reads a running engine, or the saved state of a stopped fund', async () => {
+    const engine = { getBodyBuyOrders: () => reply.bodyBuys };
+    assert.deepEqual(await register({ loadFundRegimeStateReadOnlySafe: () => assert.fail('running fund') }, engine)(channel), reply);
+    const stopped = register({ isDryRunFund: () => false, loadFundRegimeStateReadOnlySafe: () => ({ state, error: null }) });
+    assert.deepEqual(await stopped(channel), reply);
+  });
+
+  it('reads the paper position of a stopped dry-run fund and reports an unreadable state', async (t) => {
+    t.mock.method(require('../src/engine/dry-run-state'), 'peekState', () => state);
+    const dryRun = register({ isDryRunFund: () => true, loadFundRegimeStateReadOnlySafe: () => assert.fail('live file') });
+    assert.deepEqual(await dryRun(channel), reply);
+    const corrupt = register({ isDryRunFund: () => false, loadFundRegimeStateReadOnlySafe: () => ({ state: null, error: 'corrupt' }) });
+    assert.deepEqual(await corrupt(channel), { success: false, ...fund, error: 'corrupt' });
+  });
+});
+
 describe('regime reopen IPC', () => {
   const channel = IPC_CHANNELS.REGIME_REOPEN;
   const LIFECYCLE = { ACTIVE: 'active', CLOSED: 'closed' };
