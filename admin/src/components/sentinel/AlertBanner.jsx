@@ -1,4 +1,5 @@
 import RetryBanner from '../ui/RetryBanner'
+import Button from '../ui/Button'
 import { plural } from '../../utils/plural.mjs'
 import { useState, useCallback, useEffect, useLayoutEffect, useRef } from 'react'
 import { Link } from '../../lib/router'
@@ -18,6 +19,22 @@ function AlertBannerContent() {
   const alertSnapshot = useRef({ initialized: false, alerts: [] })
   const bannerRef = useRef(null)
   const [dismissing, setDismissing] = useState(false)
+  const dismissingRef = useRef(false)
+
+  // React runs a ref cleanup before it removes the node, so focus that would
+  // fall to <body> with the banner (or its button) moves to the main content.
+  const keepFocusOnRemoval = node => () => {
+    if (node?.contains(document.activeElement)) document.getElementById('main-content')?.focus()
+  }
+  const setBannerNode = useCallback(node => {
+    bannerRef.current = node
+    const release = keepFocusOnRemoval(node)
+    return () => {
+      release()
+      bannerRef.current = null
+    }
+  }, [])
+  const setDismissNode = useCallback(node => keepFocusOnRemoval(node), [])
 
   const announce = useCallback(({ alerts: nextAlerts, failed }) => {
     // A new owned read reconciled the list, so an earlier dismissal failure is stale.
@@ -108,6 +125,8 @@ function AlertBannerContent() {
   }, [visible])
 
   const dismissAll = async () => {
+    if (dismissingRef.current) return
+    dismissingRef.current = true
     setDismissing(true)
     try {
       // Only the alerts the banner counts: older alerts outside the window were never shown here.
@@ -115,6 +134,7 @@ function AlertBannerContent() {
       await reload()
       setDismissError(result.ok ? null : 'Could not dismiss alerts.')
     } finally {
+      dismissingRef.current = false
       setDismissing(false)
     }
   }
@@ -134,7 +154,7 @@ function AlertBannerContent() {
       <div role="alert" aria-live="assertive" aria-atomic="true" className="sr-only"><span key={assertiveAnnouncement.revision}>{assertiveAnnouncement.text}</span></div>
     </div>
     {visible && <div
-      ref={bannerRef}
+      ref={setBannerNode}
       className={`fixed inset-x-0 bottom-0 z-40 inline-flex items-center gap-2 px-4 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] text-sm w-full shadow-lg ${
         hasCritical
           ? 'bg-red-900/90 border-t border-red-700 text-red-100'
@@ -152,15 +172,18 @@ function AlertBannerContent() {
       </span>
       <span className="ml-auto text-xs opacity-75 shrink-0">View details</span>
     </Link>
-    {/* eslint-disable-next-line no-restricted-syntax -- banner dismiss link */}
-    {activeAlerts.length > 0 && <button
-      type="button"
+    {activeAlerts.length > 0 && <Button
+      ref={setDismissNode}
+      variant="outline"
+      size="inline"
+      touchTarget="always"
       onClick={dismissAll}
-      disabled={dismissing}
-      className="shrink-0 min-h-11 px-3 text-xs font-medium underline hover:no-underline disabled:opacity-50"
+      loading={dismissing}
+      loadingLabel="Dismissing..."
+      className="shrink-0 px-3 text-xs font-medium underline hover:no-underline"
     >
-      {dismissing ? 'Dismissing...' : `Dismiss all (${activeAlerts.length})`}
-    </button>}
+      {`Dismiss all (${activeAlerts.length})`}
+    </Button>}
     {loadError && (
       <RetryBanner
         variant="inline"

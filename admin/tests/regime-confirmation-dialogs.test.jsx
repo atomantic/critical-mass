@@ -39,7 +39,7 @@ for (const [name, title, ui, confirm, busyLabel, dismiss] of confirmations) {
     render(ui({ onClose: vi.fn(), onConfirm: vi.fn() }, true))
     const dialog = screen.getByRole('dialog', { name: title })
     expect(within(dialog).getByRole('button', { name: dismiss }).disabled).toBe(true)
-    expect(within(dialog).getByRole('button', { name: busyLabel }).disabled).toBe(true)
+    expect(within(dialog).getByRole('button', { name: busyLabel }).getAttribute('aria-disabled')).toBe('true')
     const cancel = new Event('cancel', { cancelable: true })
     dialog.dispatchEvent(cancel)
     expect(cancel.defaultPrevented).toBe(true)
@@ -140,7 +140,7 @@ it('drawdown-resume gates on busy, blocks Escape while pending, and renders inli
 
   rerender(<ResumeDrawdownConfirmation open busy onClose={onClose} onConfirm={onConfirm} />)
   expect(within(dialog).getByRole('button', { name: 'Cancel' }).disabled).toBe(true)
-  expect(within(dialog).getByRole('button', { name: 'Resuming…' }).disabled).toBe(true)
+  expect(within(dialog).getByRole('button', { name: 'Resuming…' }).getAttribute('aria-disabled')).toBe('true')
   const cancel = new Event('cancel', { cancelable: true })
   dialog.dispatchEvent(cancel)
   expect(cancel.defaultPrevented).toBe(true)

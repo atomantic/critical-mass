@@ -122,7 +122,7 @@ it('locks the ProviderForm modal against Cancel and Escape while saving', async 
 
   await waitFor(() => {
     const createBtn = dialog.getByRole('button', { name: 'Create' })
-    expect(createBtn.disabled).toBe(true)
+    expect(createBtn.getAttribute('aria-disabled')).toBe('true')
     expect(createBtn.getAttribute('aria-busy')).toBe('true')
   })
   expect(dialog.getByRole('button', { name: 'Cancel' }).disabled).toBe(true)

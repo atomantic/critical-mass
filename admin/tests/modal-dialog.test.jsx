@@ -80,7 +80,7 @@ it('while busy: Cancel and Confirm are disabled with the busy label, Escape is b
   render(<Host busy />)
   const { dialog } = openDialog()
   expect(within(dialog).getByRole('button', { name: 'Cancel' }).disabled).toBe(true)
-  expect(within(dialog).getByRole('button', { name: 'Going…' }).disabled).toBe(true)
+  expect(within(dialog).getByRole('button', { name: 'Going…' }).getAttribute('aria-disabled')).toBe('true')
   const cancel = new Event('cancel', { cancelable: true })
   act(() => { dialog.dispatchEvent(cancel) })
   expect(cancel.defaultPrevented).toBe(true)

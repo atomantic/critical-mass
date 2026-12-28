@@ -389,7 +389,7 @@ describe('ArbitrageDashboard settings error panel and Load more spinner', () => 
     fireEvent.click(loadMore)
 
     await waitFor(() => expect(loadMore.getAttribute('aria-busy')).toBe('true'))
-    expect(loadMore.disabled).toBe(true)
+    expect(loadMore.getAttribute('aria-disabled')).toBe('true')
 
     await act(async () => { resolvePage2() })
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull())

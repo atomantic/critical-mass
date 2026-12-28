@@ -32,8 +32,8 @@ export default function RetryBanner({
     : (tone === 'warning' ? 'text-amber-300' : 'text-red-300')
   const defaultButton = variant === 'banner' && tone === 'warning' ? 'caution' : button
   const retry = onRetry && (
-    <Button variant={buttonVariant ?? defaultButton} size={size} touchTarget={touchTarget} onClick={onRetry} disabled={retrying || disabled}>
-      {retrying ? retryingLabel : retryLabel}
+    <Button variant={buttonVariant ?? defaultButton} size={size} touchTarget={touchTarget} onClick={onRetry} loading={retrying} loadingLabel={retryingLabel} disabled={disabled && !retrying}>
+      {retryLabel}
     </Button>
   )
   return (

@@ -85,7 +85,7 @@ describe('Global RealtimeOfflineBanner', () => {
     fireEvent.click(reconnectBtn)
     expect(socket.connections.length).toBe(connectionsBeforeDrop + 1)
     const busyBtn = screen.getByRole('button', { name: 'Reconnecting...' })
-    expect(busyBtn.disabled).toBe(true)
+    expect(busyBtn.getAttribute('aria-disabled')).toBe('true')
 
     // If the manual reconnect attempt fails, the button returns to clickable Reconnect now.
     act(() => socket.latest().fail())
@@ -93,7 +93,7 @@ describe('Global RealtimeOfflineBanner', () => {
 
     // A second click opens a new socket immediately; accepting clears the banner.
     fireEvent.click(screen.getByRole('button', { name: 'Reconnect now' }))
-    expect(screen.getByRole('button', { name: 'Reconnecting...' }).disabled).toBe(true)
+    expect(screen.getByRole('button', { name: 'Reconnecting...' }).getAttribute('aria-disabled')).toBe('true')
     act(() => socket.latest().accept())
 
     expect(screen.queryByText(/Live updates paused/i)).toBeNull()

@@ -408,11 +408,21 @@ const createOperatorAuth = ({
       });
     });
 
-    app.post('/api/auth/session', validatePasswords, limitAttempts, async (req, res) => {
+    // Readiness and empty-submission answers come before the shared attempt budget:
+    // neither one guesses a password. A cross-site page can send a text/plain POST
+    // without a preflight, and that body arrives unparsed as an empty password.
+    const checkSessionReady = (req, res, next) => {
       if (authFileUnreadable) return res.status(503).json(authFileUnreadableError());
       if (isBootstrapping()) {
         return res.status(401).json({ success: false, error: 'Operator setup is required' });
       }
+      if (!submittedSecret(req.body)) {
+        return res.status(400).json({ success: false, error: 'Password is required' });
+      }
+      next();
+    };
+
+    app.post('/api/auth/session', checkSessionReady, validatePasswords, limitAttempts, async (req, res) => {
       if (!await passwordMatches(submittedSecret(req.body))) {
         return res.status(401).json({ success: false, error: 'Invalid operator password' });
       }

@@ -96,7 +96,7 @@ function SentinelSettings({
           </StatusBadge>
         )}
       </div>
-      <form onSubmit={handleSubmit}>
+      <form onSubmit={handleSubmit} className="space-y-4">
         <FormFieldset
           legend="Sentinel settings"
           legendClassName="sr-only"
@@ -156,17 +156,18 @@ function SentinelSettings({
               ))}
             </div>
           </fieldset>
-          <SaveBar
-            className="pt-4 border-t border-gray-700 justify-end"
-            dirty={dirty}
-            saving={saving}
-            disabled={blocked}
-            saveLabel="Save Settings"
-            onDiscard={onReset}
-            size="compact"
-            touchTarget="always"
-          />
         </FormFieldset>
+        {/* Outside the fieldset: a disabled fieldset would drop focus from the busy Save button. */}
+        <SaveBar
+          className="pt-4 border-t border-gray-700 justify-end"
+          dirty={dirty}
+          saving={saving}
+          disabled={blocked}
+          saveLabel="Save Settings"
+          onDiscard={onReset}
+          size="compact"
+          touchTarget="always"
+        />
       </form>
     </Card>
   )
@@ -199,6 +200,7 @@ function SentinelDashboardContent() {
   const [configUncertain, setConfigUncertain] = useState(false)
   const [configWarning, setConfigWarning] = useState(null)
   const configWriteBlocked = configWritePending || configUncertain
+  const [togglingFeed, setTogglingFeed] = useState(null)
   const [confirmation, setConfirmation] = useState(null)
   const [confirmationError, setConfirmationError] = useState('')
   const [loadingClearCounts, setLoadingClearCounts] = useState(false)
@@ -407,9 +409,15 @@ function SentinelDashboardContent() {
 
   const handleToggleFeed = async (index) => {
     const feeds = [...(status?.config?.feeds || [])]
-    if (!feeds[index]) return
+    // saveConfig drops a write while another runs; do not mark that switch busy.
+    if (!feeds[index] || configWriteActive.current) return
     feeds[index] = { ...feeds[index], enabled: !feeds[index].enabled }
-    await updateFeeds(feeds)
+    setTogglingFeed(index)
+    try {
+      await updateFeeds(feeds)
+    } finally {
+      setTogglingFeed(null)
+    }
   }
 
   const handleRemoveFeed = async () => {
@@ -772,7 +780,8 @@ function SentinelDashboardContent() {
                       hideLabel
                       checked={feed.enabled}
                       onChange={() => handleToggleFeed(i)}
-                      disabled={configWriteBlocked}
+                      disabled={togglingFeed !== i && configWriteBlocked}
+                      busy={togglingFeed === i}
                     />
                     <span className="text-sm text-white font-medium min-w-0 flex-1 sm:flex-none sm:min-w-[120px] wrap-break-word">{feed.name}</span>
                     {failedFeeds.get(feed.name) && (

@@ -445,9 +445,9 @@ describe('AIProviders sample locks and card action spinners', () => {
     const emptyBtn = screen.getByRole('button', { name: 'Load Sample Providers' })
     fireEvent.click(emptyBtn)
 
-    await waitFor(() => expect(headerBtn.disabled).toBe(true))
+    await waitFor(() => expect(headerBtn.getAttribute('aria-disabled')).toBe('true'))
     expect(headerBtn.getAttribute('aria-busy')).toBe('true')
-    expect(emptyBtn.disabled).toBe(true)
+    expect(emptyBtn.getAttribute('aria-disabled')).toBe('true')
     expect(emptyBtn.getAttribute('aria-busy')).toBe('true')
 
     fireEvent.click(headerBtn)
@@ -457,7 +457,7 @@ describe('AIProviders sample locks and card action spinners', () => {
     await act(async () => {
       samplesDeferred.resolve(jsonReply({ providers: [] }))
     })
-    await waitFor(() => expect(headerBtn.disabled).toBe(false))
+    await waitFor(() => expect(headerBtn.getAttribute('aria-disabled')).toBeNull())
   })
 
   it('shows Button loading spinners on Refresh, Disable, Set Default, and Delete while pending', async () => {
@@ -499,21 +499,21 @@ describe('AIProviders sample locks and card action spinners', () => {
 
     fireEvent.click(refreshButtons[1])
     expect(refreshButtons[1].getAttribute('aria-busy')).toBe('true')
-    expect(refreshButtons[1].disabled).toBe(true)
+    expect(refreshButtons[1].getAttribute('aria-disabled')).toBe('true')
 
     fireEvent.click(disableButtons[1])
     expect(disableButtons[1].getAttribute('aria-busy')).toBe('true')
-    expect(disableButtons[1].disabled).toBe(true)
+    expect(disableButtons[1].getAttribute('aria-disabled')).toBe('true')
 
     fireEvent.click(setDefaultBtn)
     expect(setDefaultBtn.getAttribute('aria-busy')).toBe('true')
-    expect(setDefaultBtn.disabled).toBe(true)
+    expect(setDefaultBtn.getAttribute('aria-disabled')).toBe('true')
 
     fireEvent.click(deleteButtons[1])
     const confirmDelete = await screen.findByRole('button', { name: 'Delete provider' })
     fireEvent.click(confirmDelete)
     await waitFor(() => expect(deleteButtons[1].getAttribute('aria-busy')).toBe('true'))
-    expect(deleteButtons[1].disabled).toBe(true)
+    expect(deleteButtons[1].getAttribute('aria-disabled')).toBe('true')
 
     await act(async () => {
       refreshDeferred.resolve(new Response(null, { status: 204 }))

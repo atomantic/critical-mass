@@ -134,9 +134,9 @@ const MarketStatus = memo(function MarketStatus({ connected, status, subscribe, 
 })
 
 export default function UpDownDashboard() {
-  const { connected, subscribeTicks, subscribeIndicators, getIndicators, signal, scorecard: socketScorecard } = useUpDownSocket()
-  // After a perp reset, the indicator packet and tick received before it still hold the old book.
-  // Ignore those two objects only: the next packet of either kind is post-reset and live again.
+  const { connected, subscribeTicks, subscribeIndicators, getIndicators, signal, clearSignal } = useUpDownSocket()
+  // After a perp reset or a price source switch, the indicator packet and tick received before it
+  // still hold the old data. Ignore those two objects only: the next packet of either kind is live again.
   const [staleIndicators, setStaleIndicators] = useState(null)
   const [staleTick, setStaleTick] = useState(null)
   const latestTickRef = useRef(null)
@@ -148,7 +148,13 @@ export default function UpDownDashboard() {
   const [signalAnnotations, setSignalAnnotations] = useState([])
   const [fillAnnouncement, setFillAnnouncement] = useState(null)
 
+  const markLiveStale = useCallback(() => {
+    setStaleIndicators(getIndicators?.() ?? null)
+    setStaleTick(latestTickRef.current)
+  }, [getIndicators])
+
   const seededRef = useRef(false)
+  const stateSourceRef = useRef(null)
   const { data: status, loading, error: statusError, reload: fetchStatus, invalidate: invalidateStatus } = useOwnedResource('/api/updown/status', {
     events: ['updown:signal', 'updown:scorecard', 'updown:state', 'updown:changed'],
     rooms: ['updown'],
@@ -156,7 +162,17 @@ export default function UpDownDashboard() {
     refreshOnFocus: false,
     errorMessage: 'Could not load UpDown status.',
     onData: data => {
-      // Seed signal annotations from backend history on first load.
+      // A new paper history source means the old one was archived: drop the live values
+      // it sent. Keyed on the status, so a second or sleeping tab resets too.
+      const previousSource = stateSourceRef.current
+      if (data?.stateSource) stateSourceRef.current = data.stateSource
+      if (previousSource && data?.stateSource && data.stateSource !== previousSource) {
+        clearSignal()
+        markLiveStale()
+        setSignalAnnotations([])
+        seededRef.current = false
+      }
+      // Seed signal annotations from backend history on first load and after a switch.
       if (seededRef.current || !data?.signalHistory?.length) return
       seededRef.current = true
       const history = labelHistoryActions(data.signalHistory)
@@ -227,10 +243,9 @@ export default function UpDownDashboard() {
   const { run: runServiceAction, busy: serviceBusy } = useServiceAction(serviceActionFn)
 
   const handlePerpReset = useCallback(() => {
-    setStaleIndicators(getIndicators?.() ?? null)
-    setStaleTick(latestTickRef.current)
+    markLiveStale()
     fetchStatus()
-  }, [getIndicators, fetchStatus])
+  }, [markLiveStale, fetchStatus])
 
   const isRunning = status?.running || false
   const isManualTab = activeTab === 'manual'
@@ -437,7 +452,7 @@ export default function UpDownDashboard() {
               const expiryMs = parseExpiry(status.contract?.expiry)
               const live = isRunning && priceFresh
               return (
-                <LiveIndicators subscribe={subscribeIndicators} getSnapshot={getIndicators} selector={live ? identitySelector : nullSelector}>
+                <LiveIndicators subscribe={subscribeIndicators} getSnapshot={getIndicators} selector={live ? raw => (raw === staleIndicators ? null : raw) : nullSelector}>
                   {liveIndicators => <SignalBanner
                     signal={signal || status.latestSignal}
                     indicators={liveIndicators}
@@ -458,7 +473,7 @@ export default function UpDownDashboard() {
                   </LiveIndicators>
                 )}
               </LiveTick>
-              <SignalPanel signal={signal || status.latestSignal} signalHistory={status.signalHistory} />
+              <SignalPanel key={status.stateSource} signal={signal || status.latestSignal} signalHistory={status.signalHistory} />
             </div>
             <div className="flex flex-col gap-4">
               <UpDipPanel data={upDip.data} error={upDip.error} load={upDip.load} />
@@ -473,7 +488,7 @@ export default function UpDownDashboard() {
                     >
                       {indicatorPerp => {
                         const livePerp = indicatorPerp || (tick && tick === staleTick ? null : tick?.perp)
-                        return <ScorecardPanel scorecard={socketScorecard || status.scorecard} perp={livePerp || status.perp} onPerpReset={handlePerpReset} />
+                        return <ScorecardPanel scorecard={status.scorecard} perp={livePerp || status.perp} onPerpReset={handlePerpReset} />
                       }}
                     </LiveIndicators>
                   )}

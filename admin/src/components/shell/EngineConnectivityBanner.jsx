@@ -62,10 +62,11 @@ export default function EngineConnectivityBanner({
               variant="outline"
               size="compact"
               onClick={onRetry}
-              disabled={retrying}
+              loading={retrying}
+              loadingLabel="Retrying..."
               className="border border-amber-500/70 text-amber-300 hover:bg-amber-500/10 font-medium"
             >
-              {retrying ? 'Retrying...' : 'Retry connection'}
+              Retry connection
             </Button>
           )}
         </div>

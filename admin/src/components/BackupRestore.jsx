@@ -501,7 +501,7 @@ function BackupRestore() {
             <h2 className="text-lg font-semibold">Manual Backup</h2>
             <p className="text-sm text-gray-400 mt-1">Create a backup of all trading data right now</p>
           </div>
-          <Button variant="success" className="font-medium" onClick={handleCreateBackup} loading={creating} disabled={backupActionBusy}>
+          <Button variant="success" className="font-medium" onClick={handleCreateBackup} loading={creating} disabled={backupActionBusy && !creating}>
             Create Backup Now
           </Button>
         </div>

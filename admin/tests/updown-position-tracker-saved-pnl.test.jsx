@@ -62,7 +62,7 @@ it('requires DestructiveConfirmation before deleting the tracked position and lo
   dialog = screen.getByRole('dialog', { name: 'Clear position tracker?' })
   fireEvent.click(within(dialog).getByRole('button', { name: 'Clear tracker' }))
   expect(api.calls).toHaveLength(1)
-  expect(within(dialog).getByRole('button', { name: 'Clearing...' }).disabled).toBe(true)
+  expect(within(dialog).getByRole('button', { name: 'Clearing...' }).getAttribute('aria-disabled')).toBe('true')
   expect(within(dialog).getByRole('button', { name: 'Cancel' }).disabled).toBe(true)
   const cancelEvent = new Event('cancel', { cancelable: true })
   dialog.dispatchEvent(cancelEvent)

@@ -15,7 +15,7 @@ https://github.com/user-attachments/assets/3fefb540-2bed-4eca-b3e9-1191af08ecc1
 <!-- portos-launch-video:end -->
 
 <p align="center">
-  <img src="umbrel/gallery/screenshot-1.png" alt="Critical Mass Dashboard" width="800" />
+  <img src="umbrel/gallery/screenshot-1.png" alt="Critical Mass Dashboard (sample data)" width="800" />
 </p>
 
 <p align="center">

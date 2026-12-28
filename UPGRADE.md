@@ -176,9 +176,15 @@ installation.
   root config file fails without creating `data/config.json`.
 - **Backups.** Archives still carry the non-secret settings in their manifest
   and never include `data/config.json`, which can hold credentials. Archives
-  from earlier releases restore as before. A restore writes the archived funds
+  from earlier releases restore as before, except that renamed copies of
+  credential files are now skipped (below). Matching is by name: a file whose
+  name starts with a credential file's name followed by a dot is skipped, so
+  `config.json.backup-1` is skipped but `config-backup.json` is not. A restore writes the archived funds
   and portable settings into the destination's complete configuration and
-  keeps the destination's Telegram and Sentinel credentials.
+  keeps the destination's Telegram and Sentinel credentials. Archives made
+  before this release can contain renamed copies of these files (such as
+  `coinbase-keys.json.bak` or `config.json.backup-1`), so check an old archive
+  before sharing it, or delete it from the Backups page.
 - **Rollback.** Restore a backup taken before the upgrade rather than starting
   an older build on the upgraded data. An older build reads the complete file
   as a partial override, so a fund you deleted that its root `config.json`

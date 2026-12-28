@@ -227,7 +227,8 @@ function LongTermBiasPanel({ aggressiveness, isRunning, bias, config, presets, e
           name="aggressivenessAutoFollow"
           label="Auto-follow Recommendation"
           checked={following}
-          disabled={autoFollowDisabled}
+          disabled={saving !== 'aggressivenessAutoFollow' && autoFollowDisabled}
+          busy={saving === 'aggressivenessAutoFollow'}
           onChange={(next) => handleSwitch('aggressivenessAutoFollow', 'Auto-follow', next)}
           hint={inactiveHint || (customized && !following ? 'Apply an aggressiveness level first.' : AUTO_FOLLOW_HINT)}
         />
@@ -235,7 +236,8 @@ function LongTermBiasPanel({ aggressiveness, isRunning, bias, config, presets, e
           name="cashPacingEnabled"
           label="Cash Pacing"
           checked={config?.cashPacingEnabled === true}
-          disabled={switchesDisabled}
+          disabled={saving !== 'cashPacingEnabled' && switchesDisabled}
+          busy={saving === 'cashPacingEnabled'}
           onChange={(next) => handleSwitch('cashPacingEnabled', 'Cash Pacing', next)}
           hint={inactiveHint || CASH_PACING_HINT}
         />

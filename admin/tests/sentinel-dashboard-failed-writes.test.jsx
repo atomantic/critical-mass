@@ -97,7 +97,7 @@ describe('Sentinel dashboard failed writes', () => {
     expect(dismissButtons).toHaveLength(2)
 
     fireEvent.click(dismissButtons[0])
-    expect(dismissButtons[0].disabled).toBe(true)
+    expect(dismissButtons[0].getAttribute('aria-disabled')).toBe('true')
     expect(dismissButtons[0].getAttribute('aria-busy')).toBe('true')
     expect(dismissButtons[1].disabled).toBe(false)
 
