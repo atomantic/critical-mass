@@ -428,11 +428,22 @@ describe('coinbase getAccountBalance early-exit discovery & UUID cache', () => {
     ]);
   });
 
-  it('evicts cached UUID and falls back on missing, malformed, or mismatched direct account payloads', async () => {
+  it('evicts cached UUID and falls back on missing, malformed, mismatched, or incomplete direct account payloads', async () => {
     for (const badPayload of [
       {},
       { account: null },
       { account: makeAccount('ETH', '99', { uuid: 'uuid-stale', default: true }) },
+      { account: makeAccount('BTC', '99', { uuid: 'uuid-other', default: true }) },
+      { account: makeAccount('BTC', '99', { default: true }) },
+      { account: makeAccount('BTC', '99', { uuid: 'uuid-stale', default: false }) },
+      { account: makeAccount('BTC', '99', { uuid: 'uuid-stale', default: true, type: 'ACCOUNT_TYPE_VAULT' }) },
+      { account: makeAccount('BTC', '99', { uuid: 'uuid-stale', default: true, available_balance: undefined }) },
+      { account: makeAccount('BTC', '', { uuid: 'uuid-stale', default: true }) },
+      { account: makeAccount('BTC', 'NaN', { uuid: 'uuid-stale', default: true }) },
+      { account: makeAccount('BTC', 'Infinity', { uuid: 'uuid-stale', default: true }) },
+      { account: makeAccount('BTC', '99', { uuid: 'uuid-stale', default: true, hold: undefined }) },
+      { account: makeAccount('BTC', '99', { uuid: 'uuid-stale', default: true, hold: { value: '' } }) },
+      { account: makeAccount('BTC', '99', { uuid: 'uuid-stale', default: true, hold: { value: 'not-a-number' } }) },
     ]) {
       const adapter = createCoinbaseAdapter(keysPath);
       /** @type {string[]} */
@@ -477,6 +488,142 @@ describe('coinbase getAccountBalance early-exit discovery & UUID cache', () => {
         '/api/v3/brokerage/accounts/uuid-stale',
         '/api/v3/brokerage/accounts',
         '/api/v3/brokerage/accounts/uuid-fresh',
+      ]);
+    }
+  });
+
+  it('does not cache funded non-default spot fallbacks when balance shifts to another spot account', async () => {
+    const adapter = createCoinbaseAdapter(keysPath);
+    let read = 0;
+    /** @type {string[]} */
+    const paths = [];
+
+    global.fetch = fetchFixture(async (url) => {
+      const parsed = new URL(url);
+      paths.push(parsed.pathname);
+      if (parsed.pathname !== '/api/v3/brokerage/accounts') {
+        throw new Error(`Should not issue direct lookup for fallback account: ${parsed.pathname}`);
+      }
+      read += 1;
+      const accounts = read === 1
+        ? [
+          makeAccount('USDC', '150', { uuid: 'uuid-spot-a', default: false }),
+          makeAccount('USDC', '0', { uuid: 'uuid-spot-b', default: false }),
+        ]
+        : [
+          makeAccount('USDC', '0', { uuid: 'uuid-spot-a', default: false }),
+          makeAccount('USDC', '425.5', { uuid: 'uuid-spot-b', default: false, hold: { value: '24.5' } }),
+        ];
+      return { ok: true, status: 200, statusText: 'OK', json: async () => ({ accounts, has_next: false }) };
+    });
+
+    assert.deepEqual(await adapter.getAccountBalance('USDC'), { available: 150, hold: 0, total: 150 });
+    assert.deepEqual(await adapter.getAccountBalance('USDC'), { available: 425.5, hold: 24.5, total: 450 });
+    assert.deepEqual(paths, ['/api/v3/brokerage/accounts', '/api/v3/brokerage/accounts']);
+  });
+
+  it('does not cache vault or empty fallback selections when a default spot account later appears', async () => {
+    for (const initialAccounts of [
+      [makeAccount('USD', '500', { uuid: 'uuid-vault', type: 'ACCOUNT_TYPE_VAULT', default: true })],
+      [makeAccount('USD', '0', { uuid: 'uuid-empty-spot', type: 'ACCOUNT_TYPE_FIAT', default: false })],
+    ]) {
+      const adapter = createCoinbaseAdapter(keysPath);
+      let discovery = 0;
+      /** @type {string[]} */
+      const paths = [];
+
+      global.fetch = fetchFixture(async (url) => {
+        const parsed = new URL(url);
+        paths.push(parsed.pathname);
+        if (parsed.pathname === '/api/v3/brokerage/accounts') {
+          discovery += 1;
+          const accounts = discovery === 1
+            ? initialAccounts
+            : [
+              ...initialAccounts,
+              makeAccount('USD', '750', { uuid: 'uuid-fiat-default', type: 'ACCOUNT_TYPE_FIAT', default: true }),
+            ];
+          return { ok: true, status: 200, statusText: 'OK', json: async () => ({ accounts, has_next: false }) };
+        }
+        if (parsed.pathname === '/api/v3/brokerage/accounts/uuid-fiat-default') {
+          return {
+            ok: true,
+            status: 200,
+            statusText: 'OK',
+            json: async () => ({
+              account: makeAccount('USD', '800', { uuid: 'uuid-fiat-default', type: 'ACCOUNT_TYPE_FIAT', default: true }),
+            }),
+          };
+        }
+        throw new Error(`Unexpected path: ${parsed.pathname}`);
+      });
+
+      const first = await adapter.getAccountBalance('USD');
+      assert.equal(first.available, Number(initialAccounts[0].available_balance.value));
+      assert.deepEqual(await adapter.getAccountBalance('USD'), { available: 750, hold: 0, total: 750 });
+      assert.deepEqual(await adapter.getAccountBalance('USD'), { available: 800, hold: 0, total: 800 });
+      assert.deepEqual(paths, [
+        '/api/v3/brokerage/accounts',
+        '/api/v3/brokerage/accounts',
+        '/api/v3/brokerage/accounts/uuid-fiat-default',
+      ]);
+    }
+  });
+
+  it('evicts cached default when it becomes non-default or vault and discovers the new preferred account', async () => {
+    for (const staleOverride of [
+      { default: false },
+      { type: 'ACCOUNT_TYPE_VAULT', default: true },
+    ]) {
+      const adapter = createCoinbaseAdapter(keysPath);
+      let discovery = 0;
+      /** @type {string[]} */
+      const paths = [];
+
+      global.fetch = fetchFixture(async (url) => {
+        const parsed = new URL(url);
+        paths.push(parsed.pathname);
+        if (parsed.pathname === '/api/v3/brokerage/accounts') {
+          discovery += 1;
+          const accounts = discovery === 1
+            ? [makeAccount('USDC', '100', { uuid: 'uuid-a', default: true })]
+            : [
+              makeAccount('USDC', '0', { uuid: 'uuid-a', ...staleOverride }),
+              makeAccount('USDC', '320', { uuid: 'uuid-b', default: true, hold: { value: '30' } }),
+            ];
+          return { ok: true, status: 200, statusText: 'OK', json: async () => ({ accounts, has_next: false }) };
+        }
+        if (parsed.pathname === '/api/v3/brokerage/accounts/uuid-a') {
+          return {
+            ok: true,
+            status: 200,
+            statusText: 'OK',
+            json: async () => ({
+              account: makeAccount('USDC', '0', { uuid: 'uuid-a', ...staleOverride }),
+            }),
+          };
+        }
+        if (parsed.pathname === '/api/v3/brokerage/accounts/uuid-b') {
+          return {
+            ok: true,
+            status: 200,
+            statusText: 'OK',
+            json: async () => ({
+              account: makeAccount('USDC', '350', { uuid: 'uuid-b', default: true, hold: { value: '0' } }),
+            }),
+          };
+        }
+        throw new Error(`Unexpected path: ${parsed.pathname}`);
+      });
+
+      assert.deepEqual(await adapter.getAccountBalance('USDC'), { available: 100, hold: 0, total: 100 });
+      assert.deepEqual(await adapter.getAccountBalance('USDC'), { available: 320, hold: 30, total: 350 });
+      assert.deepEqual(await adapter.getAccountBalance('USDC'), { available: 350, hold: 0, total: 350 });
+      assert.deepEqual(paths, [
+        '/api/v3/brokerage/accounts',
+        '/api/v3/brokerage/accounts/uuid-a',
+        '/api/v3/brokerage/accounts',
+        '/api/v3/brokerage/accounts/uuid-b',
       ]);
     }
   });

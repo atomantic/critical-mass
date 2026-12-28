@@ -54,6 +54,27 @@ const isLegacyFillsLastPage = (hasNext, cursor) =>
 const SPOT_ACCOUNT_TYPES = new Set(['ACCOUNT_TYPE_CRYPTO', 'ACCOUNT_TYPE_FIAT']);
 
 /**
+ * @param {any} account
+ * @returns {boolean}
+ */
+const isSpotAccount = (account) => SPOT_ACCOUNT_TYPES.has(account?.type);
+
+/**
+ * Check whether a Coinbase account payload is a definitive default spot account
+ * for the requested currency.
+ * @param {any} account
+ * @param {string} currency
+ * @returns {boolean}
+ */
+const isDefaultSpotAccount = (account, currency) =>
+  Boolean(account)
+  && typeof account === 'object'
+  && !Array.isArray(account)
+  && account.currency === currency
+  && account.default === true
+  && isSpotAccount(account);
+
+/**
  * Normalize a Coinbase account payload into the adapter's balance shape.
  * @param {any} account
  * @returns {AccountBalance}
@@ -66,6 +87,22 @@ const toAccountBalance = (account) => {
     hold,
     total: available + hold,
   };
+};
+
+/**
+ * Parse a direct GET /accounts/{uuid} balance payload strictly so missing or
+ * non-finite balance fields trigger cache eviction and paginated re-discovery.
+ * @param {any} account
+ * @returns {AccountBalance | null}
+ */
+const parseDirectAccountBalance = (account) => {
+  const available = parseFiniteNumber(account?.available_balance?.value);
+  const hold = parseFiniteNumber(account?.hold?.value);
+  const total = available + hold;
+  if (!Number.isFinite(available) || !Number.isFinite(hold) || !Number.isFinite(total)) {
+    return null;
+  }
+  return { available, hold, total };
 };
 
 /**
@@ -329,13 +366,9 @@ const createCoinbaseAdapter = (keysPath = null, { sleep = defaultSleep, random =
       try {
         const data = await makeRequest('GET', `/api/v3/brokerage/accounts/${encodeURIComponent(cachedUuid)}`);
         const directAccount = data?.account;
-        if (
-          directAccount
-          && typeof directAccount === 'object'
-          && !Array.isArray(directAccount)
-          && directAccount.currency === currency
-        ) {
-          return toAccountBalance(directAccount);
+        if (isDefaultSpotAccount(directAccount, currency) && directAccount.uuid === cachedUuid) {
+          const directBalance = parseDirectAccountBalance(directAccount);
+          if (directBalance) return directBalance;
         }
         if (accountUuidByCurrency.get(currency) === cachedUuid) {
           accountUuidByCurrency.delete(currency);
@@ -352,7 +385,6 @@ const createCoinbaseAdapter = (keysPath = null, { sleep = defaultSleep, random =
     }
 
     const basePath = '/api/v3/brokerage/accounts?limit=250';
-    const isSpotAccount = (a) => SPOT_ACCOUNT_TYPES.has(a.type);
     const { items: allMatchingAccounts, match } = await paginateCursor(
       cursor => makeRequest('GET', cursorPath(basePath, cursor)),
       {
@@ -363,8 +395,8 @@ const createCoinbaseAdapter = (keysPath = null, { sleep = defaultSleep, random =
         onBudget: 'throw',
         allowMalformedHasNext: true,
         isLegacyLastPage: (hasNext, cursor) => hasNext == null && !cursor,
-        findItem: account => account.currency === currency && account.default === true && isSpotAccount(account),
-        filterItem: account => account.currency === currency,
+        findItem: account => isDefaultSpotAccount(account, currency),
+        filterItem: account => account?.currency === currency,
         errorFor: ({ reason }) => createNetworkError({
           'malformed-page': 'Coinbase accounts response is malformed: expected accounts array',
           'missing-cursor': 'Coinbase accounts pagination is incomplete: missing or repeated cursor',
@@ -383,13 +415,18 @@ const createCoinbaseAdapter = (keysPath = null, { sleep = defaultSleep, random =
 
     // Prefer: default trading portfolio (spot first) > funded spot (crypto/fiat) > any spot > first found
     const account = match
-      || allMatchingAccounts.find(a => a.default === true && isSpotAccount(a))
+      || allMatchingAccounts.find(a => isDefaultSpotAccount(a, currency))
       || allMatchingAccounts.find(a => a.default === true)
       || allMatchingAccounts.find(a => isSpotAccount(a) && hasPositiveBalance(a))
       || allMatchingAccounts.find(a => isSpotAccount(a))
       || allMatchingAccounts[0];
 
-    if (cachedAccountsApiKey === activeApiKey && typeof account.uuid === 'string' && account.uuid.trim()) {
+    if (
+      cachedAccountsApiKey === activeApiKey
+      && isDefaultSpotAccount(account, currency)
+      && typeof account.uuid === 'string'
+      && account.uuid.trim()
+    ) {
       accountUuidByCurrency.set(currency, account.uuid);
     }
 
