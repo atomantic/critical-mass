@@ -489,6 +489,43 @@ describe('placeWithUnknownReconcile — intent is durable before dispatch', () =
     assert.equal(result.reconciled, true);
     assert.deepEqual(readIntents(), [], 'adoption is a definitive outcome');
   });
+
+  it('retries an empty first lookup and adopts the order once it is listed', async () => {
+    let lookups = 0;
+    const adapter = {
+      name: EXCHANGE,
+      findOrderByClientOrderId: async () => (++lookups === 1 ? null : { orderId: 'late-listed-1', status: 'OPEN' }),
+    };
+
+    const result = await placeWithUnknownReconcile(exchangeAdapterFixture(adapter), PRODUCT, async () => { throw unknownError('coid-late'); }, {
+      ...scope(), retryDelaysMs: [0],
+    });
+
+    assert.equal(lookups, 2, 'the empty first read is retried once');
+    assert.equal(result.success, true);
+    assert.ok('reconciled' in result);
+    assert.equal(result.reconciled, true);
+    assert.equal('orderId' in result && result.orderId, 'late-listed-1');
+    assert.deepEqual(readIntents(), []);
+  });
+
+  it('passes the dispatch time to the immediate client-id lookup', async () => {
+    const seen = [];
+    const adapter = {
+      name: EXCHANGE,
+      findOrderByClientOrderId: async (_clientOrderId, _productId, options) => { seen.push(options); return { orderId: 'placed-at-1', status: 'OPEN' }; },
+    };
+    const before = Date.now();
+    await placeWithUnknownReconcile(exchangeAdapterFixture(adapter), PRODUCT, async () => { throw unknownError('coid-placed-at'); }, {
+      ...scope(), retryDelaysMs: [],
+    });
+    const after = Date.now();
+
+    assert.equal(seen.length, 1);
+    const placedAt = seen[0]?.placedAt;
+    assert.equal(typeof placedAt, 'number', 'the lookup is scoped by the dispatch time');
+    assert.ok(placedAt >= before && placedAt <= after, `placedAt ${placedAt} falls within the call (${before}..${after})`);
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -853,6 +890,28 @@ describe('placeWithUnknownReconcile accepted-order handoff (issue #963)', () => 
     assert.equal(row.orderId, 'ord-1');
     assert.equal(row.clientOrderId, 'coid-1');
     assert.equal(placementIntents.getBlockingPlacementIntents(EXCHANGE, PAIR).length, 1);
+  });
+
+  it('keeps a fund blocked in this process when the handoff fails and its unresolved write also fails', async () => {
+    // Call 1 is the pre-dispatch intent. The handoff throws and the unresolved-marking write fails too, so the
+    // disk row still reads as this process's own dispatch, which the blocking check ignores.
+    const disk = failIntentWrites({ allowFirst: true });
+    const handoffFailure = await placeWithUnknownReconcile(exchangeAdapterFixture(unreconcilableAdapter), PRODUCT, accepted, {
+      ...scope('dca_buy'),
+      onAccepted: () => { throw new Error('disk full'); },
+    });
+    assert.equal(handoffFailure.pending, true);
+
+    let submitted = 0;
+    disk.heal();
+    const retry = await placeWithUnknownReconcile(exchangeAdapterFixture(unreconcilableAdapter), PRODUCT, async () => {
+      submitted++;
+      return placed('must-not-happen');
+    }, scope('take_profit', 'sell'));
+
+    assert.equal(submitted, 0, 'the accepted order is not placed a second time');
+    assert.equal(retry.pending, true);
+    assert.ok(retry.blockedByIntentId);
   });
 
   it('hands off a reconciled adoption the same way', async () => {
