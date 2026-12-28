@@ -100,7 +100,7 @@ upgrade. See [PM2 architecture](docs/pm2-architecture.md) for shutdown timing.
 
 ## Roll back to the previous release
 
-Do not start the old release on the upgraded data
+Do not trade with the old release on the upgraded data
 ([why](#rollback-over-newer-trading-data-is-not-supported-v2280)). Restore the
 backup from before the upgrade, then change the code. Going back also removes
 these steps from your local copy of this file, so keep them open elsewhere.
@@ -135,7 +135,9 @@ these steps from your local copy of this file, so keep them open elsewhere.
 3. Compare each fund's open orders and recent fills with the exchange. A restore
    does not undo orders or fills at the exchange, and the restored data does not
    know about orders placed after the backup was made. Leave a fund stopped until
-   you have resolved every difference, then press **Start** on it.
+   you have resolved every difference, then press **Start** on it. Check the
+   exchange for orders from funds you created after the backup too: the restored
+   dashboard does not show those funds.
 
 **If the new version will not start**, its Backups page cannot be used. A fund
 that was running still has a `regime-engine-running.json` file in its fund
