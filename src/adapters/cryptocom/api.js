@@ -6,7 +6,7 @@ const { createAuthenticatedRequest } = require('./auth');
 const { toCryptocomSymbol } = require('./symbol');
 const {
   createBaseAdapter, isUsableOrderId, defaultSleep, awaitAndAccountQueuedTime,
-  collectOrderFillsWithRetry, createPriceUnavailableError,
+  FILL_SCAN_RETRIES, collectOrderFillsWithRetry, createPriceUnavailableError,
 } = require('../base-adapter');
 const {
   parseStrictNonNegativeDecimal, prepareLimitOrder, buildRejectedLimitOrderResult, toOrderFill, toReconciliationFill,
@@ -882,16 +882,22 @@ const createCryptocomAdapter = (keysPath = null, { sleep = defaultSleep, random 
       label: 'Crypto.com',
       orderId,
       sumOf: (trade) => trade.size,
+      retries: FILL_SCAN_RETRIES,
       sleep,
       fetchMatching: async () => {
         if (attempt > 0) {
-          // Historical buckets from attempt 0 are already in scan.rawFills and
-          // scan.seen; retries only re-poll the newest 24-hour bucket where a
-          // lagging fill lands.
-          scan.startNs = tailStartNs;
+          // Intermediate retries re-poll only the newest 24-hour bucket where
+          // indexing lag normally lands. The final retry falls back to the
+          // full order window from endNs backward (reusing scan.seen,
+          // scan.rawFills, early stop via accountsForOrder, and the shared
+          // page budget) so delayed rows in older buckets or terminal updates
+          // >24h after the last partial execution can still be recovered while
+          // failing closed if the global budget is exhausted.
+          const retryStartNs = attempt < FILL_SCAN_RETRIES ? tailStartNs : startNs;
+          scan.startNs = retryStartNs;
           scan.cursor = endNs;
           scan.span = null;
-          scan.done = endNs <= tailStartNs;
+          scan.done = endNs <= retryStartNs;
         }
         attempt++;
         const rawTrades = await walkTrades({
