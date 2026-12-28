@@ -56,13 +56,17 @@ function Toast({ id, type, title, message, sticky, onClose, returnFocusRef }) {
     // detail === 0 means the click came from the keyboard. Only then move focus,
     // so the button being removed does not leave focus on BODY.
     if (event?.detail === 0) {
-      const buttons = [...(event.currentTarget.closest('[data-testid="toast-stack"]')?.querySelectorAll('button[aria-label="Dismiss notification"]') ?? [])]
+      const buttons = [...(event.currentTarget.closest('[data-testid="toast-stack"]')?.querySelectorAll('[data-toast-dismiss]') ?? [])]
       const index = buttons.indexOf(event.currentTarget)
       const next = buttons[index + 1] ?? buttons[index - 1]
       // Take the first candidate that actually accepts focus; a control that
       // cannot take focus would otherwise leave it on BODY.
       const candidates = [next, returnFocusRef?.current, document.getElementById('main-content')]
-      candidates.find(el => el?.isConnected && (el.focus(), document.activeElement === el))
+      for (const candidate of candidates) {
+        if (!candidate?.isConnected) continue
+        candidate.focus()
+        if (document.activeElement === candidate) break
+      }
     }
     onClose(id)
   }
@@ -84,6 +88,7 @@ function Toast({ id, type, title, message, sticky, onClose, returnFocusRef }) {
       <button
         onClick={handleDismiss}
         aria-label="Dismiss notification"
+        data-toast-dismiss
         className="shrink-0 -m-2 p-2 min-h-11 min-w-11 flex items-center justify-center opacity-70 hover:opacity-100 transition-opacity"
       >
         <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">

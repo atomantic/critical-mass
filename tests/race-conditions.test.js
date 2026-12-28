@@ -198,7 +198,7 @@ describe('Race 1: per-body TP placements stay serialized under a slow exchange',
 // ============================================================================
 // Race 2: State File Corruption
 // ============================================================================
-describe('Race 2: Atomic writes and version locking', () => {
+describe('Race 2: Atomic writes', () => {
   let tmpDir;
 
   beforeEach(() => {

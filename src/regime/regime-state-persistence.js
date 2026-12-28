@@ -496,7 +496,6 @@ const createEngineStatePersistence = ({
     const savedState = loadFundRegimeState(exchange, pair);
     const { completedMergeTps, ...pos } = savedState.position;
     restoreCompletedMergeTps(completedMergeTpOrders, completedMergeTps, pos.celestialBodies || []);
-    // Episode markers matter even for an otherwise empty fund.
     restoreEpisodeState(pos);
     if (!fs.existsSync(getRegimeStateFile(exchange, pair))) {
       logger.info(`ℹ️ [${exchange}] No saved live state`);
