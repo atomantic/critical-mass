@@ -83,6 +83,36 @@ describe('createTradeLog', () => {
     assert.equal((await log.update(t.id, { boughtAtMs: null }, { getPriceAt: () => 42 })).entryTimeSource, 'app');
   });
 
+  it('keeps the stored entry when an edit resends the same buy minute (#3439)', async () => {
+    const buyMs = Date.parse('2026-11-01T12:34:00.000Z');
+    const t = await log.add({ cost: 1, returnAmount: 2, exitTime: null, boughtAtMs: buyMs }, { getPriceAt: () => 81234.5, ctx: { priceSource: 'coinbase' } });
+    const noPrice = () => null;
+    const edited = await log.update(t.id, { note: 'typo fix', boughtAtMs: buyMs }, { getPriceAt: noPrice, ctx: { priceSource: 'cryptocom' } });
+    assert.equal(edited.note, 'typo fix');
+    assert.equal(edited.entryTime, t.entryTime);
+    assert.equal(edited.entryTimeSource, 'operator');
+    assert.equal(edited.btcPriceAtEntry, 81234.5);
+    assert.equal(edited.priceSource, 'coinbase');
+  });
+
+  it('re-prices when the buy minute changes and restamps priceSource (#3439)', async () => {
+    const buyMs = Date.parse('2026-11-01T12:34:00.000Z');
+    const t = await log.add({ cost: 1, returnAmount: 2, exitTime: null, boughtAtMs: buyMs }, { getPriceAt: () => 81234.5, ctx: { priceSource: 'coinbase' } });
+    const moved = await log.update(t.id, { boughtAtMs: buyMs + 60000 }, { getPriceAt: () => 90000, ctx: { priceSource: 'cryptocom' } });
+    assert.equal(moved.entryTime, new Date(buyMs + 60000).toISOString());
+    assert.equal(moved.btcPriceAtEntry, 90000);
+    assert.equal(moved.priceSource, 'cryptocom');
+  });
+
+  it('picks up a price on a buy time that has none stored yet (#3439)', async () => {
+    const buyMs = Date.parse('2026-11-01T12:34:00.000Z');
+    const t = await log.add({ cost: 1, returnAmount: 2, exitTime: null, boughtAtMs: buyMs }, { getPriceAt: () => null });
+    assert.equal(t.btcPriceAtEntry, null);
+    const priced = await log.update(t.id, { boughtAtMs: buyMs }, { getPriceAt: () => 77000, ctx: { priceSource: 'coinbase' } });
+    assert.equal(priced.btcPriceAtEntry, 77000);
+    assert.equal(priced.priceSource, 'coinbase');
+  });
+
   it('keeps pnl at cents so an unchanged edit does not perturb an imported trade', async () => {
     const t = await log.add({ cost: 1285.98, returnAmount: 1507.02, direction: 'up', exitTime: null });
     assert.equal(t.pnl, 221.04);
