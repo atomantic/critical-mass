@@ -137,9 +137,10 @@ const MarketStatus = memo(function MarketStatus({ connected, status, subscribe, 
 const UPDOWN_TAB_IDS = ['manual', 'signals']
 
 export default function UpDownDashboard() {
-  const { connected, subscribeTicks, subscribeIndicators, getIndicators, signal, clearSignal } = useUpDownSocket()
-  // After a perp reset or a price source switch, the indicator packet and tick received before it
-  // still hold the old data. Ignore those two objects only: the next packet of either kind is live again.
+  const { connected, subscribeTicks, subscribeIndicators, getIndicators, signal, clearLive } = useUpDownSocket()
+  // After a perp reset, the indicator packet and tick received before it still hold the old perp numbers.
+  // Ignore those two objects only: the next packet of either kind is live again. A price source switch
+  // clears the live values outright (clearLive in useUpDownSocket).
   const [staleIndicators, setStaleIndicators] = useState(null)
   const [staleTick, setStaleTick] = useState(null)
   const latestTickRef = useRef(null)
@@ -170,8 +171,7 @@ export default function UpDownDashboard() {
       const previousSource = stateSourceRef.current
       if (data?.stateSource) stateSourceRef.current = data.stateSource
       if (previousSource && data?.stateSource && data.stateSource !== previousSource) {
-        clearSignal()
-        markLiveStale()
+        clearLive?.()
         setSignalAnnotations([])
         seededRef.current = false
       }

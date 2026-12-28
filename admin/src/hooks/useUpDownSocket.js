@@ -13,7 +13,6 @@ export const useUpDownSocket = (options = {}) => {
 
   const connected = useRealtimeConnection(autoConnect)
   const [signal, setSignal] = useState(null)
-  const clearSignal = useCallback(() => setSignal(null), [])
   const [error, setError] = useState(null)
 
   const tickRef = useRef(null)
@@ -36,6 +35,22 @@ export const useUpDownSocket = (options = {}) => {
 
   const tickThrottleRef = useRef(null)
   const indicatorsThrottleRef = useRef(null)
+
+  // Drop every live value received so far, including packets still waiting in a throttle timer,
+  // so a previous price source's data cannot repaint after a switch.
+  const clearLive = useCallback(() => {
+    if (tickThrottleRef.current) clearTimeout(tickThrottleRef.current)
+    if (indicatorsThrottleRef.current) clearTimeout(indicatorsThrottleRef.current)
+    tickThrottleRef.current = null
+    indicatorsThrottleRef.current = null
+    tickRef.current = null
+    publishedTick.current = null
+    indicatorsRef.current = null
+    publishedIndicators.current = null
+    setSignal(null)
+    for (const listener of tickListeners.current) listener(null)
+    for (const listener of indicatorListeners.current) listener()
+  }, [])
 
   useEffect(() => {
     if (!autoConnect) return
@@ -99,7 +114,7 @@ export const useUpDownSocket = (options = {}) => {
     }
   }, [autoConnect])
 
-  return { connected, subscribeTicks, subscribeIndicators, getIndicators, signal, clearSignal, error }
+  return { connected, subscribeTicks, subscribeIndicators, getIndicators, signal, clearLive, error }
 }
 
 export default useUpDownSocket
