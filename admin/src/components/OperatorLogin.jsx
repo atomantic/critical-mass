@@ -20,6 +20,7 @@ export default function OperatorLogin({ children }) {
   const [submitting, setSubmitting] = useState(false)
   const submittingRef = useRef(false)
   const rejectedFieldRef = useRef(null)
+  const submitFocusRef = useRef(null)
   const sessionProbeRef = useRef(null)
   // True while this component holds realtime paused. A probe that finds the
   // session still valid must resume it, or live updates stop until a reload.
@@ -77,14 +78,14 @@ export default function OperatorLogin({ children }) {
   }, [])
 
   // Put focus on a rejected field once its error has rendered, so a correction
-  // can be typed at once even when the submit button was clicked. Focus that
-  // the operator moved to another field stays there.
+  // can be typed at once even when the submit button was clicked or Enter was
+  // pressed in another field. Focus the operator moved while waiting stays there.
   useEffect(() => {
     const id = rejectedFieldRef.current
     if (!id) return
     rejectedFieldRef.current = null
     const active = document.activeElement
-    if (active && active !== document.body && active.type !== 'submit') return
+    if (active && active !== document.body && active.type !== 'submit' && active !== submitFocusRef.current) return
     document.getElementById(id)?.focus()
   }, [fieldErrors])
 
@@ -107,6 +108,7 @@ export default function OperatorLogin({ children }) {
       return
     }
     submittingRef.current = true
+    submitFocusRef.current = document.activeElement
     setSubmitting(true)
     const headers = {}
     if (bootstrapRequired && bootstrapSecret) headers['X-Operator-Bootstrap'] = bootstrapSecret

@@ -218,6 +218,22 @@ describe('OperatorLogin session expiry', () => {
     if (!bootstrap) expect(document.activeElement).toBe(password)
   })
 
+  it('focuses a rejected bootstrap secret after a submit from the password field', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(sessionResponse({ required: true, authenticated: false, bootstrapRequired: true, bootstrapSecretRequired: true }))
+      .mockResolvedValueOnce(Response.json({}, { status: 403 }))
+    mockApi(['GET /api/auth/session', 'PUT /api/auth/password'], fetchMock)
+    render(<OperatorLogin><p>Private controls</p></OperatorLogin>)
+    const password = await screen.findByLabelText('New password')
+    const secret = screen.getByLabelText('Bootstrap secret')
+    fireEvent.change(secret, { target: { value: 'wrong' } })
+    fireEvent.change(password, { target: { value: 'longpassword' } })
+    fireEvent.change(screen.getByLabelText('Confirm password'), { target: { value: 'longpassword' } })
+    password.focus()
+    fireEvent.submit(password.closest('form'))
+    await waitFor(() => expect(document.activeElement).toBe(secret))
+  })
+
   it('does not patch window.fetch', async () => {
     const stub = vi.fn().mockResolvedValue(sessionResponse({ required: false, authenticated: false }))
     const api = mockApi(['GET /api/auth/session'], stub)
