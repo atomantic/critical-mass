@@ -40,6 +40,9 @@ async function counted(path, key, options) {
 vi.mock('../src/components/updown/Dashboard.jsx', () => counted('../src/components/updown/Dashboard.jsx', 'dashboard'))
 vi.mock('../src/components/ui/ServiceStatusBar', () => counted('../src/components/ui/ServiceStatusBar', 'marketStatus'))
 vi.mock('../src/components/updown/PriceSourceControl', () => counted('../src/components/updown/PriceSourceControl', 'priceSource'))
+// The banner runs its own 1s clock (useNow). The passthrough counter would count those
+// self-driven renders, so pin the clock here: this test measures indicator isolation only.
+vi.mock('../src/hooks/useNow', () => ({ useNow: () => Date.now() }))
 vi.mock('../src/components/updown/TimeWarningBanner', () => counted('../src/components/updown/TimeWarningBanner', 'timeWarning'))
 vi.mock('../src/components/updown/PositionTracker', () => counted('../src/components/updown/PositionTracker', 'positionTracker'))
 vi.mock('../src/components/updown/PriceChart', () => counted('../src/components/updown/PriceChart', 'priceChart'))
