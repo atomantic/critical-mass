@@ -32,7 +32,9 @@ export default function AppHeader({ mobileMenuOpen, onToggleMobileMenu, onMobile
   useEffect(() => {
     if (!mobileMenuOpen) return
     const handleKeyDown = (event) => {
-      if (event.key === 'Escape') {
+      // Escape inside an open dialog belongs to that dialog (it closes it and
+      // returns focus to the menu link); leave the menu open.
+      if (event.key === 'Escape' && !(event.target instanceof Element && event.target.closest('dialog'))) {
         event.preventDefault()
         menuButtonRef.current?.focus()
         onToggleMobileMenu()
