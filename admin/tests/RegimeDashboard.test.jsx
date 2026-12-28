@@ -622,7 +622,7 @@ describe('RegimeDashboard failed reads', () => {
     expect(result.current.fillsUnavailable).toBe(true)
     reply = { unchanged: true, revision: first.revision }
     await act(async () => { expect(await result.current.fetchFills()).toBe(true) })
-    expect(result.current.reads.fills).toEqual({ state: 'ready', hasData: true })
+    expect(result.current.fillsLoading).toBe(false)
     expect(result.current.fillsUnavailable).toBe(false)
     expect(result.current.fillAggregates).toBe(fillAggregates)
     expect(result.current.liveFills).toBe(liveFills)
