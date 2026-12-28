@@ -104,9 +104,12 @@ function ContractSetup({ initialContract, held, reloadHeld }) {
   // A half-filled native date-time reports an empty value, which would otherwise
   // save as "no expiry".
   const [expiryIncomplete, setExpiryIncomplete] = useState(false)
+  // Set when a screenshot showed an expiry that could not be read. The blank it
+  // leaves must not save as "no expiry" until the operator edits or discards.
+  const expiryUnread = useRef(false)
   const expiryRef = useRef(null)
   const checkExpiry = () => {
-    const incomplete = Boolean(expiryRef.current?.validity?.badInput)
+    const incomplete = expiryUnread.current || Boolean(expiryRef.current?.validity?.badInput)
     setExpiryIncomplete(incomplete)
     return incomplete
   }
@@ -250,9 +253,10 @@ function ContractSetup({ initialContract, held, reloadHeld }) {
           : current.direction,
       })
       const candidate = buildNext(getDraftState().draft)
-      if (expiryUnreadable || (!extracted.expiryISO && checkExpiry()) || Object.keys(validateFields(candidate, CONTRACT_RULES)).length) {
+      if (extracted.expiryISO) expiryUnread.current = false
+      if (expiryUnreadable) expiryUnread.current = true
+      if ((!extracted.expiryISO && checkExpiry()) || Object.keys(validateFields(candidate, CONTRACT_RULES)).length) {
         for (const [key, value] of Object.entries(candidate)) setField(key, value)
-        if (expiryUnreadable) setExpiryIncomplete(true)
         setAttemptedSave(true)
         return false
       }
@@ -279,7 +283,7 @@ function ContractSetup({ initialContract, held, reloadHeld }) {
         <FormInput label="Expiry" type="datetime-local" step="1" value={expiry}
           ref={expiryRef}
           error={visibleErrors.expiry}
-          onChange={value => { editField('expiry', value); if (expiryIncomplete) checkExpiry() }}
+          onChange={value => { expiryUnread.current = false; editField('expiry', value); if (expiryIncomplete) checkExpiry() }}
           onBlur={() => { markTouched('expiry'); checkExpiry() }} />
 
         <div className="grid grid-cols-2 gap-3">
@@ -324,7 +328,7 @@ function ContractSetup({ initialContract, held, reloadHeld }) {
           saving={saving}
           saveDisabled={hasVisibleErrors}
           onSave={handleSave}
-          onDiscard={() => { reset(); clearConfirmation(); setSaveError(''); setAttemptedSave(false); setTouched(new Set()); setExpiryIncomplete(false) }}
+          onDiscard={() => { reset(); clearConfirmation(); setSaveError(''); setAttemptedSave(false); setTouched(new Set()); expiryUnread.current = false; setExpiryIncomplete(false) }}
           saveLabel={recentSave && !dirty ? 'Saved' : 'Save Contract'}
           saveWhenClean
         />

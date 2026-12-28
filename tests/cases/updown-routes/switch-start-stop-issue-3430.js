@@ -7,31 +7,7 @@ const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 
 const { registerFeatureRoutes } = require('../../../src/updown');
-
-const createFakeApp = () => {
-  const handlers = {};
-  const register = (method) => (route, handler) => {
-    handlers[`${method} ${route}`] = handler;
-  };
-  return {
-    handlers,
-    get: register('GET'),
-    put: register('PUT'),
-    patch: register('PATCH'),
-    post: register('POST'),
-    delete: register('DELETE'),
-  };
-};
-
-const createResponse = () => {
-  const res = {
-    statusCode: 200,
-    body: /** @type {any} */ (null),
-    status(code) { this.statusCode = code; return this; },
-    json(payload) { this.body = payload; return this; },
-  };
-  return res;
-};
+const { createFakeApp, createRes: createResponse, invoke } = require('../../helpers/route-harness');
 
 const coded = (message, code) => Object.assign(new Error(message), { code });
 
@@ -59,13 +35,10 @@ describe('UpDown start and stop during a price source switch (#3430)', () => {
     const message = 'A price source switch is running; it restarts UpDown when it finishes';
     const app = registerWith({ start: async () => { throw coded(message, 'UPDOWN_SWITCH_BUSY'); } });
     const res = createResponse();
-    /** @type {unknown[]} */
-    const forwarded = [];
-    await app.handlers['POST /api/updown/start']({ body: {}, params: {}, query: {} }, res, (/** @type {unknown} */ err) => forwarded.push(err));
+    await app.handlers['POST /api/updown/start']({}, res);
 
     assert.equal(res.statusCode, 409);
     assert.deepEqual(res.body, { success: false, error: message, code: 'UPDOWN_SWITCH_BUSY' });
-    assert.equal(forwarded.length, 0);
   });
 
   it('POST /api/updown/start rethrows a newer-build state error to the shared error handler', async () => {
@@ -73,15 +46,14 @@ describe('UpDown start and stop during a price source switch (#3430)', () => {
     const app = registerWith({ start: async () => { throw error; } });
     const res = createResponse();
     // Express 5 passes a rejected async handler to the error middleware, so the route must reject.
-    await assert.rejects(app.handlers['POST /api/updown/start']({ body: {}, params: {}, query: {} }, res, () => {}), error);
+    await assert.rejects(app.handlers['POST /api/updown/start']({}, res), error);
     assert.equal(res.body, null, 'route must not write its own response');
   });
 
   it('POST /api/updown/stop answers 409 with UPDOWN_SWITCH_BUSY and does not stop while a switch runs', async () => {
     let stopped = false;
     const app = registerWith({ isSwitching: () => true, stop: async () => { stopped = true; } });
-    const res = createResponse();
-    await app.handlers['POST /api/updown/stop']({ body: {}, params: {}, query: {} }, res, () => {});
+    const res = await invoke(app, 'POST /api/updown/stop');
 
     assert.equal(res.statusCode, 409);
     assert.equal(res.body.code, 'UPDOWN_SWITCH_BUSY');
@@ -92,8 +64,7 @@ describe('UpDown start and stop during a price source switch (#3430)', () => {
   it('POST /api/updown/stop stops UpDown at any other time', async () => {
     let stopped = false;
     const app = registerWith({ stop: async () => { stopped = true; } });
-    const res = createResponse();
-    await app.handlers['POST /api/updown/stop']({ body: {}, params: {}, query: {} }, res, () => {});
+    const res = await invoke(app, 'POST /api/updown/stop');
 
     assert.equal(stopped, true);
     assert.deepEqual(res.body, { success: true });

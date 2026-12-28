@@ -17,8 +17,7 @@ it('Button applies variant colours, touch targets and defaults to type=button', 
   expect(b.className).not.toContain('md:pointer-fine:min-w-0')
   expect(b.className).not.toContain('md:min-h-0')
   expect(b.className).not.toContain('md:min-w-0')
-  // Whole-token match: `forced-colors:aria-pressed:not-focus-visible:outline-*` is allowed.
-  expect(b.className.split(' ')).not.toEqual(expect.arrayContaining([expect.stringMatching(/^focus-visible:outline-/)]))
+  expect(b.className).not.toContain('focus-visible:outline-')
 })
 
 it('Button outlines the pressed state with an inset ring so selection does not rely on fill colour', () => {

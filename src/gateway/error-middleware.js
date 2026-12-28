@@ -53,13 +53,10 @@ const errorMiddleware = (err, req, res, next) => {
   // A malformed JSON body makes V8 quote the text around the error, which can
   // be a password or token. Replace the parser text and drop the stack.
   const malformedBody = err?.type === 'entity.parse.failed';
-  const safeMessage = malformedBody
-    ? 'Request body is not valid JSON'
-    : scrubSecretText(err?.message).replace(/\r?\n\s*at\s[\s\S]*$/, '');
-  const message = malformedBody
-    ? safeMessage
-    : status < 500
-    ? (err?.message || 'Request failed')
+  const errMessage = malformedBody ? 'Request body is not valid JSON' : err?.message;
+  const safeMessage = scrubSecretText(errMessage).replace(/\r?\n\s*at\s[\s\S]*$/, '');
+  const message = status < 500
+    ? (errMessage || 'Request failed')
     : authenticatedOperator
       ? (safeMessage || 'Internal server error')
       : 'Internal server error';
@@ -70,7 +67,7 @@ const errorMiddleware = (err, req, res, next) => {
     for (const [key, value] of Object.entries(err.headers)) res.set(key, value);
   }
 
-  routeErrorLogger.error(`❌ [${status}] ${req.method} ${req.originalUrl} → ${malformedBody ? safeMessage : err?.message}`, {
+  routeErrorLogger.error(`❌ [${status}] ${req.method} ${req.originalUrl} → ${errMessage}`, {
     action: 'route-error',
     method: req.method,
     url: req.originalUrl,
