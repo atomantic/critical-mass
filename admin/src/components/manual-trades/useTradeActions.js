@@ -1,5 +1,6 @@
-import { useState } from 'react'
-import { apiDelete, apiPost, describeMutationFailure as mutationError } from '../../utils/apiClient'
+import { useEffect, useRef, useState } from 'react'
+import { apiDelete, apiPost, formatMutationFailure as mutationError } from '../../utils/apiClient'
+import { formatOperatorErrorText } from '../../utils/formatOperatorError.mjs'
 
 /**
  * The tracked-trades table's per-row status check, recovery and resume-import
@@ -10,7 +11,7 @@ import { apiDelete, apiPost, describeMutationFailure as mutationError } from '..
  * revokes any older read, and `onHoldReads(run)` holds reads while a resume
  * import runs.
  */
-export function useTradeActions({ exchange, pairQuery, onRefresh, onTradesChange, onHoldReads }) {
+export function useTradeActions({ exchange, pairQuery, onRefresh, onTradesChange, onHoldReads, disabled = false, operationLock, onMutation }) {
   // Trade ids with a status check / recovery request in flight. Per trade, so
   // finishing one row's request never re-enables another row mid-request.
   const [checking, setChecking] = useState({})
@@ -23,30 +24,57 @@ export function useTradeActions({ exchange, pairQuery, onRefresh, onTradesChange
   // The trade awaiting its delete confirmation, and the one being deleted.
   const [confirmingDelete, setConfirmingDelete] = useState(null)
   const [deleting, setDeleting] = useState(null)
+  const operationLockRef = useRef(operationLock)
+  const onMutationRef = useRef(onMutation)
+
+  useEffect(() => {
+    operationLockRef.current = operationLock
+  }, [operationLock])
+
+  useEffect(() => {
+    onMutationRef.current = onMutation
+  }, [onMutation])
+
+  const acquireManualLock = () => {
+    if (operationLockRef.current) {
+      const release = operationLockRef.current.acquire('manual')
+      if (!release) return null
+      onMutationRef.current?.()
+      return release
+    }
+    onMutationRef.current?.()
+    return () => {}
+  }
 
   const setRowNotice = (tradeId, notice) => setRowNotices(prev => ({ ...prev, [tradeId]: notice }))
 
   const handleResumeImport = async (tradeId) => {
+    if (disabled) return
     let completed = false
+    let acquired = false
     const ran = await onHoldReads(async () => {
+      const release = acquireManualLock()
+      if (!release) return
+      acquired = true
       setResumingImport(tradeId)
       setRowNotice(tradeId, null)
       try {
         const result = await apiPost(`/api/${exchange}/regime/manual-trade/${encodeURIComponent(tradeId)}/resume${pairQuery}`)
         if (!result.ok || result.data.trade?.id !== tradeId) {
-          throw new Error(result.ok ? 'Import recovery could not be confirmed' : mutationError(result, 'Import recovery could not be confirmed'))
+          throw new Error(result.ok ? 'Import recovery could not be confirmed' : mutationError(result, 'Import recovery could not be confirmed', { exchange }))
         }
         const { trade: resumed } = result.data
         onTradesChange(prev => prev.map(trade => trade.id === tradeId ? resumed : trade))
         setRowNotice(tradeId, { message: 'Import completed. The recorded buy is linked to its body.' })
         completed = true
       } catch (err) {
-        setRowNotice(tradeId, { error: `${err.message || 'Import recovery failed'}. Refresh status or retry this import.` })
+        setRowNotice(tradeId, { error: `${formatOperatorErrorText(err?.message || 'Import recovery failed', { exchange })}. Refresh status or retry this import.` })
       } finally {
         setResumingImport(null)
+        release()
       }
     })
-    if (!ran) return
+    if (!ran || !acquired) return
     // A status-read failure cannot turn an acknowledged import into a failed mutation.
     const refreshed = await onRefresh()
     if (completed && !refreshed) {
@@ -55,14 +83,18 @@ export function useTradeActions({ exchange, pairQuery, onRefresh, onTradesChange
   }
 
   const handleCheckStatus = async (tradeId) => {
+    if (disabled) return
+    const release = acquireManualLock()
+    if (!release) return
     setChecking(prev => ({ ...prev, [tradeId]: true }))
     try {
       const result = await apiPost(`/api/${exchange}/regime/manual-trade/${tradeId}/check${pairQuery}`)
       setRowNotice(tradeId, result.ok
         ? { message: result.data.message || 'Status checked' }
-        : { error: result.error || 'Status check failed' })
+        : { error: mutationError(result, 'Status check failed', { exchange }) })
     } finally {
       setChecking(({ [tradeId]: _done, ...rest }) => rest)
+      release()
     }
     onRefresh()
   }
@@ -73,13 +105,15 @@ export function useTradeActions({ exchange, pairQuery, onRefresh, onTradesChange
   }
 
   const handleContinueRecovery = async () => {
-    if (!recoveryForm) return
+    if (!recoveryForm || disabled) return
     const { tradeId, mode, value } = recoveryForm
     const body = mode === 'retry' ? { recoveryBuyPrice: parseFloat(value) } : { existingBuyOrderId: value.trim() }
     if (mode === 'retry' && !(body.recoveryBuyPrice > 0)) {
       setRowNotice(tradeId, { error: 'Recovery buy price must be a positive number' })
       return
     }
+    const release = acquireManualLock()
+    if (!release) return
     setRecovering(prev => ({ ...prev, [tradeId]: true }))
     try {
       const result = await apiPost(`/api/${exchange}/regime/manual-trade/${tradeId}/retry${pairQuery}`, body)
@@ -92,14 +126,18 @@ export function useTradeActions({ exchange, pairQuery, onRefresh, onTradesChange
           : `Linked replacement buy ${data.trade?.buyOrderId || ''}`.trim() })
         onRefresh()
       } else {
-        setRowNotice(tradeId, { error: mutationError(result, 'Recovery failed') })
+        setRowNotice(tradeId, { error: mutationError(result, 'Recovery failed', { exchange }) })
       }
     } finally {
       setRecovering(({ [tradeId]: _done, ...rest }) => rest)
+      release()
     }
   }
 
   const handleDelete = async (tradeId) => {
+    if (disabled) return
+    const release = acquireManualLock()
+    if (!release) return
     setDeleting(tradeId)
     try {
       const result = await apiDelete(`/api/${exchange}/regime/manual-trade/${encodeURIComponent(tradeId)}${pairQuery}`)
@@ -108,12 +146,13 @@ export function useTradeActions({ exchange, pairQuery, onRefresh, onTradesChange
         onTradesChange(prev => prev.filter(trade => trade.id !== tradeId))
         onRefresh()
       } else {
-        setRowNotice(tradeId, { error: mutationError(result, 'Delete failed') })
+        setRowNotice(tradeId, { error: mutationError(result, 'Delete failed', { exchange }) })
       }
     } finally {
       setDeleting(null)
       // Another row's confirmation may have been opened meanwhile.
       setConfirmingDelete(prev => (prev === tradeId ? null : prev))
+      release()
     }
   }
 

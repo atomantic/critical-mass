@@ -10,7 +10,9 @@
  * - Rate limit events
  * - Latency spikes
  * - WebSocket disconnection
- * - API key / IP-allowlist denial (AUTH_DENIED — does NOT self-heal on a timer)
+ * - API key / IP-allowlist denial (AUTH_DENIED). An `account` denial does not
+ *   self-heal on a timer; an `orders` denial (a refused placement) is retried
+ *   every ORDERS_DENIAL_RETRY_MS
  */
 
 const { createContextLogger } = require('../logger');
@@ -38,6 +40,13 @@ const PERSISTENCE_FAILED_PREFIX = 'persistence_failed:';
 const DEFAULT_WS_CONNECT_GRACE_MS = 30000;
 
 /**
+ * How long an `orders` denial blocks entries before one more placement is
+ * allowed. A fund with no take-profit to place would otherwise never learn that
+ * the exchange accepts orders again (issue #3441).
+ */
+const ORDERS_DENIAL_RETRY_MS = 10 * 60 * 1000;
+
+/**
  * True when EVERY reason in a SAFE-mode reason string is a persistence
  * failure — the disk is broken but the exchange connection is not. Callers use
  * this to keep resting orders in place: cancelling live orders because a write
@@ -53,6 +62,7 @@ const isPersistenceOnlySafeReason = (reason) => {
 /**
  * @typedef {import('../types').HealthState} HealthState
  * @typedef {import('../types').HealthMode} HealthMode
+ * @typedef {import('../types').DenialScope} DenialScope
  * @typedef {import('../types').RegimeStrategyConfig} RegimeStrategyConfig
  */
 
@@ -64,6 +74,7 @@ const createInitialHealthState = () => ({
   mode: 'ACTIVE',
   since: Date.now(),
   reason: null,
+  denialScope: null,
   healthChecks: {
     wsConnected: false,
     lastTickerMs: 0,
@@ -82,7 +93,7 @@ const createInitialHealthState = () => ({
  *   'maxRateLimits'|'maxLatencyMs'|'safeRecoveryMs'> & {productId?: string, wsConnectGraceMs?: number}} config - Configuration
  * @param {Object} [callbacks] - Event callbacks
  * @param {Function} [callbacks.onSafeMode] - Called when entering SAFE mode
- * @param {(reason: string) => void} [callbacks.onAuthDenied] - Called when the exchange rejects authentication
+ * @param {(reason: string, scope: DenialScope) => void} [callbacks.onAuthDenied] - Called when the exchange rejects authentication or new orders
  * @param {Function} [callbacks.onActiveMode] - Called when entering ACTIVE mode
  * @returns {Object} Health monitor instance
  */
@@ -110,6 +121,13 @@ const createHealthMonitor = (exchange, config, callbacks = {}) => {
 
   /** @type {number} Consecutive failed state persists (issue #532) */
   let persistenceFailures = 0;
+
+  /**
+   * True from the alert for an `orders` denial until a placement succeeds (or
+   * an `account` denial or a manual resume takes over). Outlasts the retry
+   * window, so a repeat refusal does not alert again (issue #3441).
+   */
+  let ordersDenialOpen = false;
 
   const ERROR_WINDOW_MS = 5 * 60 * 1000; // 5 minute window
 
@@ -206,9 +224,9 @@ const createHealthMonitor = (exchange, config, callbacks = {}) => {
     state.healthChecks.persistenceFailureCount = persistenceFailures;
 
     // Only an ACTIVE engine escalates. AUTH_DENIED already blocks new
-    // entries and checkHealth() never auto-exits them, but SAFE does — so
-    // overwriting them here would turn a disk fault into a silent resume once
-    // saves recover. checkHealth() trips SAFE after a manual resume instead.
+    // entries, while SAFE exits by itself — so overwriting it here would turn a
+    // disk fault into a silent resume once saves recover. checkHealth() trips
+    // SAFE after AUTH_DENIED ends instead.
     if (persistenceFailures >= MAX_CONSECUTIVE_PERSISTENCE_FAILURES && state.mode === 'ACTIVE') {
       // ", " is the issue separator in a SAFE reason (see checkHealth), and an
       // fs error message readily contains one ("ENOSPC: ..., write '/path'") —
@@ -266,42 +284,73 @@ const createHealthMonitor = (exchange, config, callbacks = {}) => {
 
   /**
    * Record an authentication / authorization denial from the exchange — a
-   * rejected API key or (most commonly here) a server IP that is not on the
-   * key's allowlist. Unlike ws/latency/rate-limit issues, this will NOT
-   * self-heal on a timer: it stays broken until the operator fixes the key or
-   * allowlists the IP. So we enter a dedicated AUTH_DENIED mode that
-   * checkHealth() never auto-exits. Recovery is via clearAuthDenied() (a later
-   * authenticated REST call succeeding) or a manual resume().
+   * rejected API key, a server IP that is not on the key's allowlist, or new
+   * orders being refused. These enter a dedicated AUTH_DENIED mode. The scope
+   * says what was refused, and so which success may clear it (issue #3441):
+   * - `account`: a read or a cancel was refused. Stays until a later
+   *   authenticated call succeeds or a manual resume().
+   * - `orders`: a placement was refused while reads may still work. Only an
+   *   accepted placement clears it; checkHealth() allows a retry every
+   *   ORDERS_DENIAL_RETRY_MS. A refused read turns it into `account`.
    * @param {string} [reason] - Raw error detail for operator display
+   * @param {DenialScope} [scope]
    */
-  const recordAuthDenied = (reason = 'api_key_denied') => {
-    if (state.mode === 'AUTH_DENIED') return;
+  const recordAuthDenied = (reason = 'api_key_denied', scope = 'account') => {
+    if (state.mode === 'AUTH_DENIED') {
+      if (scope === 'account' && state.denialScope === 'orders') {
+        state.denialScope = 'account';
+        state.reason = reason;
+        ordersDenialOpen = false;
+        logger.warn(`🔑 [${exchange}] Reads are refused too — now waiting for API access: ${reason}`, { reason, mode: 'AUTH_DENIED' });
+      }
+      return;
+    }
 
+    const alreadyAlerted = scope === 'orders' && ordersDenialOpen;
+    ordersDenialOpen = scope === 'orders';
     state.mode = 'AUTH_DENIED';
     state.since = Date.now();
     state.reason = reason;
+    state.denialScope = scope;
     lastHealthyTimestamp = 0;
 
-    logger.error(`🔑 [${exchange}] API key denied — entering AUTH_DENIED (halting new orders): ${reason}`, { reason, mode: 'AUTH_DENIED' });
+    if (alreadyAlerted) {
+      logger.info(`ℹ️ [${exchange}] New orders are still refused: ${reason}`, { reason, mode: 'AUTH_DENIED' });
+      return;
+    }
+
+    const what = scope === 'orders' ? 'Exchange is refusing new orders' : 'API key denied';
+    logger.error(`🔑 [${exchange}] ${what} — entering AUTH_DENIED (halting new orders): ${reason}`, { reason, mode: 'AUTH_DENIED' });
 
     if (callbacks.onAuthDenied) {
-      callbacks.onAuthDenied(reason);
+      callbacks.onAuthDenied(reason, scope);
     }
   };
 
   /**
-   * Clear AUTH_DENIED once access is restored (an authenticated REST call
-   * succeeded again — e.g. the IP was re-allowlisted). No-op in any other mode.
+   * Clear AUTH_DENIED after a successful authenticated call. `account` (a read,
+   * a cancel, or a placement the exchange answered without accepting) clears
+   * only an `account` denial. `orders` (an accepted placement) clears either,
+   * including an `orders` denial whose retry window already returned the mode
+   * to ACTIVE.
+   * @param {DenialScope} [source]
    */
-  const clearAuthDenied = () => {
-    if (state.mode !== 'AUTH_DENIED') return;
+  const clearAuthDenied = (source = 'account') => {
+    const denied = state.mode === 'AUTH_DENIED';
+    const accepted = source === 'orders';
+    if (denied && !accepted && state.denialScope === 'orders') return;
+    if (!denied && !(accepted && ordersDenialOpen)) return;
+    ordersDenialOpen = false;
+    // SAFE mode announces its own recovery when it exits.
+    if (state.mode === 'SAFE') return;
 
     state.mode = 'ACTIVE';
     state.since = Date.now();
     state.reason = null;
+    state.denialScope = null;
     lastHealthyTimestamp = Date.now();
 
-    logger.info(`✅ [${exchange}] API access restored — exiting AUTH_DENIED, returning to ACTIVE`, { mode: 'ACTIVE' });
+    logger.info(`✅ [${exchange}] API access restored — returning to ACTIVE`, { mode: 'ACTIVE' });
 
     if (callbacks.onActiveMode) {
       callbacks.onActiveMode();
@@ -312,12 +361,16 @@ const createHealthMonitor = (exchange, config, callbacks = {}) => {
    * Resume system from SAFE or AUTH_DENIED mode (manual override)
    */
   const resume = () => {
+    // Before the mode check: the retry window may already have set ACTIVE, and
+    // a refusal after a manual Resume must alert again.
+    ordersDenialOpen = false;
     if (state.mode === 'ACTIVE') return;
 
     const previousMode = state.mode;
     state.mode = 'ACTIVE';
     state.since = Date.now();
     state.reason = null;
+    state.denialScope = null;
     lastHealthyTimestamp = Date.now();
 
     logger.info(`▶️ [${exchange}] System resumed from ${previousMode}`, { previousMode, mode: 'ACTIVE' });
@@ -336,11 +389,18 @@ const createHealthMonitor = (exchange, config, callbacks = {}) => {
     const now = Date.now();
     const { openOrderCount } = opts;
 
-    // If blocked on an auth denial, don't auto-transition.
-    // AUTH_DENIED won't self-heal — it clears only via clearAuthDenied()
-    // (an authenticated REST call succeeded) or a manual resume().
+    // An `account` denial won't self-heal — it clears only via
+    // clearAuthDenied() or a manual resume(). An `orders` denial is let through
+    // after the retry window, silently: nothing shows yet that it is over.
     if (state.mode === 'AUTH_DENIED') {
-      return state;
+      if (state.denialScope !== 'orders' || now - state.since < ORDERS_DENIAL_RETRY_MS) {
+        return state;
+      }
+      state.mode = 'ACTIVE';
+      state.since = now;
+      state.reason = null;
+      state.denialScope = null;
+      logger.info(`ℹ️ [${exchange}] Retrying new orders after the refusal pause`, { mode: 'ACTIVE' });
     }
 
     // Prune stale error/rate-limit timestamps and latency samples here (not only inside record*),
@@ -488,7 +548,7 @@ const isRateLimitError = (err) =>
 /**
  * Subset of INSTRUMENTED_REST_METHODS that require a valid API key. A SUCCESS on
  * one of these proves auth is working again, so it's the only signal allowed to
- * auto-clear AUTH_DENIED. Public methods (getCandles/getCurrentPrice/getBidAsk/
+ * auto-clear AUTH_DENIED (an `orders` denial needs an accepted placement). Public methods (getCandles/getCurrentPrice/getBidAsk/
  * getProductIncrements) succeed even while the key's IP is blocked, so a success
  * there must NOT clear the denial.
  */
@@ -497,6 +557,9 @@ const AUTHENTICATED_REST_METHODS = new Set([
   'placeLimitBuy', 'placeLimitSell',
   'cancelOrder', 'getAccountBalance',
 ]);
+
+/** Calls whose refusal or success speaks for order entry, not just API access */
+const PLACEMENT_METHODS = new Set(['placeLimitBuy', 'placeLimitSell']);
 
 /**
  * The exchange's own auth check timed out or was unreachable, which Coinbase
@@ -583,16 +646,21 @@ const instrumentAdapterForHealth = (adapter, healthMonitor) => {
           healthMonitor.recordRestLatency(Math.max(0, Date.now() - startedAt - timing.queuedMs));
           // A successful authenticated call means access is back — auto-clear a
           // prior AUTH_DENIED (e.g. the IP was re-allowlisted). No-op otherwise.
-          if (AUTHENTICATED_REST_METHODS.has(name)) healthMonitor.clearAuthDenied();
+          // A placement that resolves `{success:false}` was not accepted, so it
+          // counts no more than a read.
+          if (AUTHENTICATED_REST_METHODS.has(name)) {
+            healthMonitor.clearAuthDenied(PLACEMENT_METHODS.has(name) && result?.success !== false ? 'orders' : 'account');
+          }
           return result;
         })
         .catch((err) => {
           healthMonitor.recordRestLatency(Math.max(0, Date.now() - startedAt - timing.queuedMs));
-          // Auth/IP-allowlist denial is terminal until an operator fixes it —
-          // route it to AUTH_DENIED (pause + notify) instead of the transient
-          // SAFE-mode error counters, so it neither self-heals nor hammers the
-          // blocked API.
-          if (isAuthDeniedError(err)) healthMonitor.recordAuthDenied(err.message);
+          // An auth/IP-allowlist denial or refused order entry goes to
+          // AUTH_DENIED (pause + notify) instead of the transient SAFE-mode
+          // error counters, so it does not hammer the blocked API.
+          if (isAuthDeniedError(err)) {
+            healthMonitor.recordAuthDenied(err.message, PLACEMENT_METHODS.has(name) ? 'orders' : 'account');
+          }
           else if (isRateLimitError(err)) healthMonitor.recordRateLimit();
           // A post-only rejection is a healthy answer about price. Coinbase
           // returns it, Crypto.com throws it; neither may trip SAFE mode.

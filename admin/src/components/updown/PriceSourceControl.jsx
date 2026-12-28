@@ -4,6 +4,7 @@ import Button from '../ui/Button'
 import ConfirmDialog from '../ui/ConfirmDialog'
 import StatusAlert from '../ui/StatusAlert'
 import { useOwnedResource } from '../../hooks/useOwnedResource'
+import { useMutationLocks } from '../../hooks/useMutationLocks'
 import { apiPut, describeMutationFailure } from '../../utils/apiClient'
 import { PRICE_SOURCE_LABELS } from '../../constants/priceSources'
 
@@ -22,7 +23,8 @@ const archiveLine = ({ from, predictions, hitRate, perpRealizedPnl }) => {
  */
 function PriceSourceControl({ status, onSwitched }) {
   const [pending, setPending] = useState(null)
-  const [switching, setSwitching] = useState(false)
+  const { isBusy, runLocked } = useMutationLocks()
+  const switching = isBusy('switch')
   const [error, setError] = useState(null)
 
   const { priceSource, stateSource, settingError, pauseReason, substitutesLastHour } = status ?? {}
@@ -34,19 +36,21 @@ function PriceSourceControl({ status, onSwitched }) {
   })
   const lastArchive = config?.lastArchive ?? null
 
-  const confirmSwitch = useCallback(async () => {
-    setSwitching(true)
+  const confirmSwitch = useCallback(() => runLocked('switch', async () => {
     setError(null)
-    const res = await apiPut('/api/updown/config', { priceSource: pending })
-    setSwitching(false)
-    if (!res.ok) {
-      setError(describeMutationFailure(res, 'Price source switch failed'))
-      return
+    try {
+      const res = await apiPut('/api/updown/config', { priceSource: pending })
+      if (!res?.ok) {
+        setError(describeMutationFailure(res, 'Price source switch failed'))
+        return
+      }
+      setPending(null)
+      if (res.data?.summary) setConfig(previous => ({ ...previous, lastArchive: res.data.summary }))
+      onSwitched?.()
+    } catch (err) {
+      setError(err?.message || 'Price source switch failed')
     }
-    setPending(null)
-    if (res.data.summary) setConfig(previous => ({ ...previous, lastArchive: res.data.summary }))
-    onSwitched?.()
-  }, [pending, onSwitched, setConfig])
+  }), [pending, onSwitched, runLocked, setConfig])
 
   const openConfirmation = (source) => {
     setError(null)

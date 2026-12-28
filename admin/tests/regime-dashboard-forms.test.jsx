@@ -466,29 +466,20 @@ describe('Rebuild Ladder settings, preview and placement gate (#851)', () => {
 })
 
 describe('Aggressiveness preview and stage (#951)', () => {
-  it('selecting a preset previews its parameters without any write', async () => {
+  it('selecting a preset immediately stages its parameters and shows the diff without any write', async () => {
     const onStagePreset = vi.fn()
     const { calls } = await mount({ Component: AggressivenessWithToasts, props: { onStagePreset } })
     const conservative = button(/Conservative/)
     expect(queryButton('Stage Conservative')).toBeNull()
     fireEvent.mouseEnter(conservative)
-    expect(queryButton('Stage Conservative')).toBeNull()
+    expect(onStagePreset).not.toHaveBeenCalled()
     fireEvent.click(conservative)
     expect(await payloads(calls)).toHaveLength(0)
-    expect(onStagePreset).not.toHaveBeenCalled()
-    expect(button('Stage Conservative')).toBeTruthy()
-    expect(within(button('Stage Conservative').parentElement).getByText('k Factor')).toBeTruthy()
-    expect(within(button('Stage Conservative').parentElement).queryByText('Max Cycle Buys')).toBeNull()
+    expect(onStagePreset).toHaveBeenCalledExactlyOnceWith({ aggressiveness: 'conservative', ...presets.conservative })
+    expect(queryButton('Stage Conservative')).toBeNull()
+    expect(screen.getByText('k Factor')).toBeTruthy()
+    expect(screen.queryByText('Max Cycle Buys')).toBeNull()
     expect(conservative.getAttribute('aria-pressed')).toBe('true')
     expect(conservative.className).toMatch(/min-h-11/)
-  })
-
-  it('Stage invokes onStagePreset with the selected preset fields without writing directly', async () => {
-    const onStagePreset = vi.fn()
-    const { calls } = await mount({ Component: AggressivenessWithToasts, props: { onStagePreset } })
-    click(/Conservative/)
-    click('Stage Conservative')
-    expect(await payloads(calls)).toHaveLength(0)
-    expect(onStagePreset).toHaveBeenCalledExactlyOnceWith({ aggressiveness: 'conservative', ...presets.conservative })
   })
 })

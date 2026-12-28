@@ -103,12 +103,12 @@ describe('UpDown SignalBanner and TimeframeGrid InfoTooltips and inline risk sub
 
     // Risk-tagged pills: red (No stop loss) and amber (No new UP entries) with gap-1.5 flex-wrap
     const holdingTag = screen.getByText('No stop loss')
-    expect(holdingTag.className).toContain('border-red-800/60')
+    expect(holdingTag.className).toContain('border-red-600/60')
     expect(holdingTag.parentElement.className).toBe('inline-flex items-center gap-1.5 flex-wrap')
     expect(screen.getByRole('button', { name: 'Holding details' })).toBeTruthy()
 
     const gateTag = screen.getByText('No new UP entries')
-    expect(gateTag.className).toContain('border-amber-700/60')
+    expect(gateTag.className).toContain('border-amber-600/60')
     expect(gateTag.parentElement.className).toBe('inline-flex items-center gap-1.5 flex-wrap')
     expect(screen.getByRole('button', { name: 'Long gate closed details' })).toBeTruthy()
 
@@ -125,7 +125,7 @@ describe('UpDown SignalBanner and TimeframeGrid InfoTooltips and inline risk sub
     )
 
     const unprovenTag = screen.getByText('Unproven')
-    expect(unprovenTag.className).toContain('border-amber-700/60')
+    expect(unprovenTag.className).toContain('border-amber-600/60')
     expect(unprovenTag.parentElement.className).toBe('inline-flex items-center gap-1.5 flex-wrap')
     expect(screen.getByRole('button', { name: 'Dip buy details' })).toBeTruthy()
 
@@ -478,7 +478,7 @@ describe('Unified mutation and stream error formatting', () => {
     )
     fireEvent.click(screen.getByRole('button', { name: /discard/i }))
     const dialog = screen.getByRole('dialog')
-    fireEvent.click(within(dialog).getByRole('button', { name: /discard/i }))
+    fireEvent.click(within(dialog).getByRole('button', { name: /clear unresolved order/i }))
     await vi.waitFor(() => {
       expect(addToastIntent).toHaveBeenCalledWith(expect.objectContaining({
         type: 'error',

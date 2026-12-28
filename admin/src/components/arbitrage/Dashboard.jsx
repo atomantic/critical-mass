@@ -4,7 +4,7 @@ import { plural } from '../../utils/plural.mjs'
 import { formatDateTime, formatUsd, formatDuration } from '../../utils/format.mjs'
 import ConfirmDialog from '../ui/ConfirmDialog'
 import { DurationInput, FormCheckbox, FormFieldset, FormInput } from '../ui/FormControls'
-import SaveBar from '../ui/SaveBar'
+import StickySaveBar from '../ui/StickySaveBar'
 import Button from '../ui/Button'
 import StatusAlert from '../ui/StatusAlert'
 import PageHeader from '../ui/PageHeader'
@@ -561,7 +561,7 @@ export default function ArbitrageDashboard() {
       if (items.length > 0) alertPagesRef.current += 1
     } catch (error) {
       if (error?.name !== 'AbortError') {
-        notify('error', error?.message || 'Could not load more alerts')
+        notify('error', formatOperatorErrorText(error?.message || 'Could not load more alerts'))
       }
     } finally {
       if (loadMoreControllerRef.current === controller) {
@@ -591,7 +591,7 @@ export default function ArbitrageDashboard() {
     try {
       await saveConfig({ enabled: !config.enabled })
     } catch (error) {
-      notify('error', error.message)
+      notify('error', formatOperatorErrorText(error?.message || 'Could not save settings'))
     }
   })
 
@@ -976,8 +976,6 @@ export default function ArbitrageDashboard() {
                     </div>
                     <p className="text-xs text-gray-400">Net edges subtract the taker fee on every leg (FX, buy, sell). Set your own fee tier so alerts match what you would pay. Kraken is read from public data only; it is not a trading venue here.</p>
                   </fieldset>
-                  <SaveBar className="mt-4 pt-4 border-t border-gray-700 justify-end" dirty={dirty} saving={saving} disabled={isBusy('config')} saveDisabled={hasVisibleErrors} onSave={handleSaveSettings}
-                    onDiscard={handleDiscardSettings} saveLabel="Save settings" size="compact" touchTarget="always" />
                 </>
               ) : monitorError ? (
                 <RetryBanner
@@ -1001,6 +999,19 @@ export default function ArbitrageDashboard() {
                 </div>
               )}
             </Card>
+          )}
+          {activeTab === 'settings' && draft && (
+            <StickySaveBar
+              dirty={dirty}
+              saving={saving}
+              disabled={isBusy('config')}
+              saveDisabled={hasVisibleErrors}
+              showDiscard={true}
+              onSave={handleSaveSettings}
+              onDiscard={handleDiscardSettings}
+              saveLabel="Save Settings"
+              touchTarget="always"
+            />
           )}
         </div>
       )}

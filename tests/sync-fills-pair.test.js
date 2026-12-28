@@ -100,6 +100,27 @@ describe('getUnaccountedFills pair threading (issue #198)', () => {
   });
 });
 
+describe('getUnaccountedFills with an incomplete exchange history (issue #3442)', () => {
+  it('fails with the reason instead of reporting zero missing fills', async () => {
+    const { markIncomplete } = require('../src/adapters/base-adapter');
+    geminiFills = markIncomplete([
+      { tradeId: 't1', orderId: 'o1', side: 'buy', size: 0.01, price: 2500, quoteAmount: 25, fee: 0, timestamp: Date.parse('2026-02-01T00:00:00Z') },
+    ], 'malformed-page');
+    try {
+      const result = await getUnaccountedFills('gemini', fakeFillLedger, fakeManualTradeStore, {
+        startDate: '2026-01-01T00:00:00.000Z',
+        pair: 'ETHUSD',
+      });
+
+      assert.equal(result.success, false);
+      assert.match(result.error, /only part of its trade history \(malformed-page\)/);
+      assert.equal(result.unaccountedOrders, undefined);
+    } finally {
+      geminiFills = [];
+    }
+  });
+});
+
 describe('getUnaccountedFills with converted DCA orders', () => {
   it('skips all three stand-in types and still reports new fills for ordinary orders', async ({ mock }) => {
     const timestamp = Date.parse('2026-09-01T12:00:00Z');

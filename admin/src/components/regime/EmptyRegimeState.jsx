@@ -3,17 +3,23 @@ import { useOwnedResource } from '../../hooks/useOwnedResource'
 import { apiGet } from '../../utils/apiClient'
 import Button from '../ui/Button'
 import { TOUCH_TARGET_RESET } from '../ui/touchTarget'
+import { buildExchangeKeysPath, buildFundConfigPath } from '../../utils/setupReturn.mjs'
 
-export default function EmptyRegimeState({ exchange, pair, isDryRun, lifecycle, unreachable = false, onStart, starting = false }) {
+export default function EmptyRegimeState({
+  exchange, pair, isDryRun, lifecycle, unreachable = false, onStart, starting = false,
+  hasMarketPrice = false, onDismiss,
+}) {
   const keysUrl = exchange ? `/api/${exchange}/keys` : null
-  const { data: storedKeys, loading: keysLoading, error: keysError } = useOwnedResource(async options => {
+  const { data: storedKeys, loading: keysLoading, error: keysError, reload: reloadKeys } = useOwnedResource(async options => {
     const result = await apiGet(keysUrl, { ...options, allowEmpty: true })
     if (result.ok || result.status === 404) return { ok: true, data: result.ok ? result.data || {} : {} }
     return { ok: false, error: result.status === 0 ? result.error : 'Failed to load keys' }
   }, { key: keysUrl ?? 'no-keys', enabled: Boolean(keysUrl) })
 
   const keysConfigured = Boolean(storedKeys?.configured)
-  const basePath = exchange && pair ? `/${exchange}/${pair}` : null
+  const hasFundRoute = Boolean(exchange && pair)
+  const keysPath = hasFundRoute ? buildExchangeKeysPath(exchange, { exchange, pair }) : null
+  const configPath = hasFundRoute ? buildFundConfigPath(exchange, pair, { fromSetup: true }) : null
   const isClosed = lifecycle === 'closed'
   const canStart = Boolean(onStart) && !unreachable && !isClosed
 
@@ -28,7 +34,7 @@ export default function EmptyRegimeState({ exchange, pair, isDryRun, lifecycle, 
   const keyDescription = keysLoading
     ? 'Checking exchange API credentials.'
     : keysError
-      ? 'Could not verify exchange API key status right now. Open API Keys to review credentials.'
+      ? 'Could not verify exchange API key status right now. Retry or open API Keys to review credentials.'
       : keysConfigured
         ? `API keys are configured for ${exchange}.`
         : isDryRun
@@ -74,13 +80,29 @@ export default function EmptyRegimeState({ exchange, pair, isDryRun, lifecycle, 
               </div>
               <p className="text-xs text-gray-400 mt-1">{keyDescription}</p>
             </div>
-            {basePath && (
-              <Link
-                to={`${basePath}/keys`}
-                className={`shrink-0 min-h-11 min-w-11 ${TOUCH_TARGET_RESET} inline-flex items-center justify-center rounded-sm border border-gray-600 hover:border-gray-500 hover:bg-gray-700/60 text-gray-200 text-xs font-medium px-3 py-1.5 transition-colors`}
-              >
-                API Keys
-              </Link>
+            {(keysError || keysPath) && (
+              <div className="flex items-center gap-2 shrink-0">
+                {keysError && (
+                  <Button
+                    variant="secondary"
+                    size="compact"
+                    touchTarget="always"
+                    onClick={reloadKeys}
+                    loading={keysLoading}
+                    loadingLabel="Retrying..."
+                  >
+                    Retry
+                  </Button>
+                )}
+                {keysPath && (
+                  <Link
+                    to={keysPath}
+                    className={`shrink-0 min-h-11 min-w-11 ${TOUCH_TARGET_RESET} inline-flex items-center justify-center rounded-sm border border-gray-600 hover:border-gray-500 hover:bg-gray-700/60 text-gray-200 text-xs font-medium px-3 py-1.5 transition-colors`}
+                  >
+                    Exchange Keys
+                  </Link>
+                )}
+              </div>
             )}
           </li>
 
@@ -94,9 +116,9 @@ export default function EmptyRegimeState({ exchange, pair, isDryRun, lifecycle, 
                 Review allocation, aggressiveness preset, and risk limits before launching.
               </p>
             </div>
-            {basePath && (
+            {configPath && (
               <Link
-                to={`${basePath}/config`}
+                to={configPath}
                 className={`shrink-0 min-h-11 min-w-11 ${TOUCH_TARGET_RESET} inline-flex items-center justify-center rounded-sm border border-gray-600 hover:border-gray-500 hover:bg-gray-700/60 text-gray-200 text-xs font-medium px-3 py-1.5 transition-colors`}
               >
                 Config
@@ -133,6 +155,14 @@ export default function EmptyRegimeState({ exchange, pair, isDryRun, lifecycle, 
             )}
           </li>
         </ol>
+
+        {onDismiss && hasMarketPrice && (
+          <div className="mt-5 flex justify-center">
+            <Button variant="quiet" size="compact" onClick={onDismiss}>
+              Inspect live market data
+            </Button>
+          </div>
+        )}
       </div>
     </section>
   )

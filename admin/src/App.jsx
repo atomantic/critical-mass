@@ -16,16 +16,20 @@ import RetryBanner from './components/ui/RetryBanner'
 
 import {
   routePaths, ConfigEditor, TransactionsRegime,
-  Overview, KeysConfig, NotificationsConfig, AggressivenessPresets,
+  Overview, ExchangeKeysPage, NotificationsConfig, AggressivenessPresets,
   BackupRestore, RegimeDashboard, Systems, AIProviders, LogViewer, GatewayAccess, UpDownDashboard,
   ScorecardAnalysis, SentinelDashboard, ArbitrageDashboard,
 } from './routeChunks'
+import { buildExchangeKeysPath } from './utils/setupReturn.mjs'
 import AlertBanner from './components/sentinel/AlertBanner'
 import SentinelProvider from './components/sentinel/SentinelProvider'
 import LegacyDcaBanner from './components/LegacyDcaBanner'
 import { ToastProvider } from './components/ui/Toast'
+import { BannerStackProvider, BannerStackSlot } from './components/ui/BannerStack'
+import { useRegisterBanners } from './components/ui/bannerStackStore'
+import { BANNER_PRIORITY } from './utils/bannerPriority.mjs'
 import { useToast } from './components/useToast'
-import { tradeEventToToast, TOAST_TRADE_EVENT_TYPES } from './utils/tradeEventToToast.mjs'
+import { tradeEventToToast, TOAST_TRADE_EVENT_TYPES, isBackgroundSystemSnapshotError } from './utils/tradeEventToToast.mjs'
 import { useTradeEvents } from './hooks/useTradeEvents'
 import useFundController from './hooks/useFundController'
 
@@ -39,6 +43,8 @@ const fundPageTitles = [
 
 const globalRoutes = [
   { path: routePaths.overview, render: props => <Overview {...props} /> },
+  { path: routePaths.globalKeys, render: props => <ExchangeKeysPage funds={props.funds} onSave={props.refreshFunds} /> },
+  { path: routePaths.globalKeysExchange, render: props => <ExchangeKeysPage funds={props.funds} onSave={props.refreshFunds} /> },
   { path: routePaths.presets, Page: AggressivenessPresets },
   { path: routePaths.notifications, Page: NotificationsConfig },
   { path: routePaths.backups, Page: BackupRestore },
@@ -105,16 +111,59 @@ function RouteLoadingFallback({ hasPageHeader = false }) {
   )
 }
 
-// Component that listens to trade events and shows toasts
-function TradeEventListener() {
+// Component that listens to trade events and shows toasts.
+// Background system snapshot errors only toast as auto-dismissing warnings on
+// fund routes; on unrelated global routes they update a non-blocking status
+// indicator instead of pinning a blocking error toast over the page.
+function TradeEventListener({ isFundRoute, onBackgroundWarning }) {
   const { addToast } = useToast()
   // Toast each event as it arrives; state-based delivery would collapse bursts.
   // Skips info-level events (price checks, balance checks) by design.
   const onEvent = useCallback((event) => {
-    if (TOAST_TRADE_EVENT_TYPES.has(event.type)) addToast(tradeEventToToast(event))
-  }, [addToast])
+    if (!TOAST_TRADE_EVENT_TYPES.has(event.type)) return
+    const toast = tradeEventToToast(event)
+    if (isBackgroundSystemSnapshotError(event)) {
+      if (isFundRoute) addToast(toast)
+      else onBackgroundWarning?.(toast.message || toast.title)
+      return
+    }
+    addToast(toast)
+  }, [addToast, isFundRoute, onBackgroundWarning])
   useTradeEvents(onEvent)
 
+  return null
+}
+
+function EngineConnectivityRegistrar({
+  active,
+  exchange,
+  pair,
+  error,
+  statusSilent,
+  hasStatus,
+  marketStale,
+  onRetry,
+  retrying,
+}) {
+  const items = active ? [{
+    id: 'engine-connectivity',
+    priority: BANNER_PRIORITY.ENGINE_CONNECTIVITY,
+    label: 'Engine offline',
+    element: (
+      <EngineConnectivityBanner
+        key={`${exchange}:${pair}`}
+        exchange={exchange}
+        error={error}
+        statusSilent={statusSilent}
+        hasStatus={hasStatus}
+        marketStale={marketStale}
+        onRetry={onRetry}
+        retrying={retrying}
+        className=""
+      />
+    ),
+  }] : []
+  useRegisterBanners('engine-connectivity', items)
   return null
 }
 
@@ -131,10 +180,11 @@ function RegimeHealthListener() {
     const socket = getRealtimeClient()
     const handleHealthChange = (payload) => {
       if (!payload) return
-      const { exchange, pair, mode, reason } = payload
+      const { exchange, pair, mode, reason, denialScope } = payload
       const toast = regimeHealthToasts.get(mode)
       if (!toast || !exchange || !pair) return
-      addToast({ type: toast.type, title: `[${exchange}/${pair}] ${toast.title}`, message: reason })
+      const title = denialScope === 'orders' ? 'Exchange refusing new orders — trading paused' : toast.title
+      addToast({ type: toast.type, title: `[${exchange}/${pair}] ${title}`, message: reason })
     }
 
     socket.on('regime:health', handleHealthChange)
@@ -172,6 +222,8 @@ function AppContent() {
   const [addFundDialogOpen, setAddFundDialogOpen] = useState(false)
   const openAddFund = () => setAddFundDialogOpen(true)
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
+  const [backgroundWarning, setBackgroundWarning] = useState(null)
+  const dismissBackgroundWarning = useCallback(() => setBackgroundWarning(null), [])
   const mainContentRef = useRef(null)
   const mobileDestinationRef = useRef(null)
   const previousPathnameRef = useRef(location.pathname)
@@ -234,7 +286,9 @@ function AppContent() {
     }
   }, [location, mobileMenuOpen])
   return (
-    <div className="min-h-dvh">
+    <BannerStackProvider>
+      <div className="min-h-dvh">
+        <TradeEventListener isFundRoute={isFundRoute} onBackgroundWarning={setBackgroundWarning} />
         <a
           href="#main-content"
           className="sr-only focus:not-sr-only focus:absolute focus:z-50 focus:top-2 focus:left-2 focus:px-4 focus:py-2 focus:rounded-sm focus:bg-blue-600 focus:text-white"
@@ -245,6 +299,8 @@ function AppContent() {
           mobileMenuOpen={mobileMenuOpen}
           onToggleMobileMenu={() => setMobileMenuOpen(!mobileMenuOpen)}
           onMobileSection={handleMobileSection}
+          backgroundWarning={!isFundRoute ? backgroundWarning : null}
+          onDismissBackgroundWarning={dismissBackgroundWarning}
         />
 
         {/* Fund sub-nav (fund routes only; global pages have no fund controls) */}
@@ -269,7 +325,7 @@ function AppContent() {
           />
         )}
 
-        {/* Global Offline Banner */}
+        {/* Shell banner registrars (coordinated into the shared top BannerStack) */}
         <RealtimeOfflineBanner wsConnected={wsConnected} />
 
         <SentinelProvider isSentinelRoute={Boolean(matchPath(routePaths.sentinel, location.pathname))}>
@@ -278,6 +334,18 @@ function AppContent() {
 
         {/* Funds that still hold unconverted Simple DCA records */}
         <LegacyDcaBanner />
+
+        <EngineConnectivityRegistrar
+          active={shellBannerActive}
+          exchange={currentExchange}
+          pair={currentPair}
+          error={statusError}
+          statusSilent={statusSilent}
+          hasStatus={hasStatus}
+          marketStale={marketStale}
+          onRetry={handleRetryConnection}
+          retrying={retryingConnection}
+        />
 
         <FundLifecycleDialogs
           currentExchange={currentExchange}
@@ -294,18 +362,7 @@ function AppContent() {
         {/* Main Content */}
         <main ref={mainContentRef} id="main-content" tabIndex={-1} className="max-w-[95%] xl:max-w-[1400px] 2xl:max-w-[1800px] 3xl:max-w-[2000px] mx-auto px-4 2xl:px-6 py-6 focus:outline-hidden">
           {fundTitle && <PageHeader title={fundTitle} documentTitle={fundDocumentTitle} className="mb-4" />}
-          {shellBannerActive && (
-            <EngineConnectivityBanner
-              key={`${currentExchange}:${currentPair}`}
-              exchange={currentExchange}
-              error={statusError}
-              statusSilent={statusSilent}
-              hasStatus={hasStatus}
-              marketStale={marketStale}
-              onRetry={handleRetryConnection}
-              retrying={retryingConnection}
-            />
-          )}
+          <BannerStackSlot />
           <FundConnectivityContext value={connectivityValue}>
           {awaitingFundList ? (
             <RouteLoadingFallback hasPageHeader={Boolean(fundTitle)} />
@@ -378,8 +435,8 @@ function AppContent() {
                     <Route path={routePaths.costBasis} element={<Navigate to={buildPath('')} replace />} />
                     <Route path={routePaths.config} element={<ConfigEditor key={`${currentExchange}-${currentPair}`} onSave={fetchExchanges} exchange={currentExchange} pair={currentPair} engineRunning={regimeRunning} />} />
 
-                    {/* API Keys - in sub-nav tabs */}
-                    <Route path={routePaths.keys} element={<KeysConfig key={currentExchange} exchange={currentExchange} funds={exchanges.filter(e => e.name === currentExchange)} onSave={fetchExchanges} />} />
+                    {/* Legacy per-fund API Keys route redirects to global Exchange Keys with return context */}
+                    <Route path={routePaths.keys} element={<Navigate to={buildExchangeKeysPath(currentExchange, { exchange: currentExchange, pair: currentPair })} replace />} />
 
                     {/* PM2 Logs - per exchange engine */}
                     <Route path={routePaths.logs} element={<LogViewer key={currentExchange} processName={`critical-mass-${currentExchange}`} exchange={currentExchange} />} />
@@ -409,6 +466,7 @@ function AppContent() {
         </main>
         </SentinelProvider>
       </div>
+    </BannerStackProvider>
   )
 }
 
@@ -421,7 +479,6 @@ function App() {
         title="Critical Mass hit an unexpected error."
         description="The application shell could not render. Try recovering in place or reload the page."
       >
-        <TradeEventListener />
         <RegimeHealthListener />
         <AppContent />
       </AppErrorBoundary>

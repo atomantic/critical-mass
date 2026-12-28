@@ -1,0 +1,125 @@
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { beforeEach, expect, it, vi } from 'vitest'
+import App from '../src/App'
+import ConfigEditor from '../src/components/ConfigEditor'
+import { BrowserRouter } from '../src/lib/router'
+import { jsonReply, mockApi } from './fixtures/vitestApi'
+import { fakeRealtime } from './fixtures/fakeRealtime'
+import { renderWithToasts } from './renderWithToasts'
+
+vi.mock('../src/hooks/useTradeEvents', () => ({ useTradeEvents: () => {} }))
+vi.mock('../src/hooks/useRealtimeConnection', () => ({ useRealtimeConnection: () => true }))
+vi.mock('../src/components/sentinel/AlertBanner', () => ({ default: () => null }))
+vi.mock('../src/components/LegacyDcaBanner', () => ({ default: () => null }))
+vi.mock('../src/components/RegimeDashboard', () => ({
+  default: ({ exchange, pair }) => <div>Dashboard for {exchange}/{pair}</div>,
+}))
+
+beforeEach(() => {
+  fakeRealtime({ shared: true, startConnected: true })
+  window.history.replaceState({}, '', '/')
+})
+
+it('lets an operator with zero funds open /keys, inspect all three exchange statuses, switch exchanges, and save keys', async () => {
+  const keyState = { coinbase: false, gemini: true, cryptocom: false }
+  mockApi([
+    'GET /api/exchanges',
+    'GET /api/coinbase/keys',
+    'GET /api/gemini/keys',
+    'GET /api/cryptocom/keys',
+    'PUT /api/cryptocom/keys',
+  ], async (url, options) => {
+    if (url === '/api/exchanges') return jsonReply({ exchanges: [] })
+    if (options?.method === 'PUT' && url === '/api/cryptocom/keys') {
+      keyState.cryptocom = true
+      return jsonReply({ success: true })
+    }
+    const exchange = url.split('/')[2]
+    return jsonReply({ configured: Boolean(keyState[exchange]), fields: {} })
+  })
+
+  window.history.replaceState({}, '', '/keys')
+  render(<BrowserRouter><App /></BrowserRouter>)
+
+  expect(await screen.findByRole('heading', { level: 1, name: 'Exchange Keys' })).toBeTruthy()
+  const switcher = screen.getByRole('navigation', { name: 'Exchanges' })
+  await waitFor(() => {
+    expect(within(switcher).getByRole('link', { name: /Coinbase/ }).textContent).toContain('Not configured')
+    expect(within(switcher).getByRole('link', { name: /Gemini/ }).textContent).toContain('Configured')
+    expect(within(switcher).getByRole('link', { name: /Crypto\.com/ }).textContent).toContain('Not configured')
+  })
+
+  // Switch to Crypto.com and save credentials with zero funds configured
+  fireEvent.click(within(switcher).getByRole('link', { name: /Crypto\.com/ }))
+  expect(await screen.findByRole('heading', { level: 2, name: 'Crypto.com API' })).toBeTruthy()
+  expect(window.location.pathname).toBe('/keys/cryptocom')
+  expect(screen.getByText('These keys will be shared by all Crypto.com funds you create.')).toBeTruthy()
+
+  fireEvent.change(screen.getByLabelText(/API Key/), { target: { value: 'crypto-key' } })
+  fireEvent.change(screen.getByLabelText(/API Secret/), { target: { value: 'crypto-secret' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Save Keys' }))
+
+  await waitFor(() => {
+    const updatedSwitcher = screen.getByRole('navigation', { name: 'Exchanges' })
+    expect(within(updatedSwitcher).getByRole('link', { name: /Crypto\.com/ }).textContent).toContain('Configured')
+  })
+})
+
+it('redirects legacy /:exchange/:pair/keys links to /keys/:exchange and returns to fund setup after saving', async () => {
+  let coinbaseConfigured = false
+  mockApi([
+    'GET /api/exchanges',
+    'GET /api/coinbase/keys',
+    'GET /api/gemini/keys',
+    'GET /api/cryptocom/keys',
+    'PUT /api/coinbase/keys',
+    'GET /api/coinbase/regime/status?pair=BTC-USDC',
+  ], async (url, options) => {
+    if (url === '/api/exchanges') return jsonReply({ exchanges: [{ name: 'coinbase', pair: 'BTC-USDC', productId: 'BTC-USDC' }] })
+    if (options?.method === 'PUT' && url === '/api/coinbase/keys') {
+      coinbaseConfigured = true
+      return jsonReply({ success: true })
+    }
+    if (url === '/api/coinbase/keys') return jsonReply({ configured: coinbaseConfigured, fields: {} })
+    if (url.endsWith('/keys')) return jsonReply({ configured: false, fields: {} })
+    return jsonReply({ status: { isRunning: false } })
+  })
+
+  window.history.replaceState({}, '', '/coinbase/BTC-USDC/keys')
+  render(<BrowserRouter><App /></BrowserRouter>)
+
+  await waitFor(() => expect(window.location.pathname).toBe('/keys/coinbase'))
+  const returnBanner = await screen.findByRole('region', { name: 'Fund setup return' })
+  expect(returnBanner.textContent).toContain('Setting up Coinbase / BTC-USDC')
+
+  fireEvent.change(await screen.findByLabelText(/API Key Name/), { target: { value: 'organizations/org/apiKeys/key' } })
+  fireEvent.change(screen.getByLabelText(/Private Key/), { target: { value: '-----BEGIN EC PRIVATE KEY-----\nabc\n-----END EC PRIVATE KEY-----' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Save Keys' }))
+
+  await waitFor(() => expect(returnBanner.textContent).toContain('Saved — ready to finish Coinbase / BTC-USDC'))
+
+  fireEvent.click(within(returnBanner).getByRole('link', { name: 'Return to BTC-USDC setup' }))
+  expect(await screen.findByText('Dashboard for coinbase/BTC-USDC')).toBeTruthy()
+  expect(window.location.pathname).toBe('/coinbase/BTC-USDC')
+})
+
+it('shows the Return to fund setup bar on ConfigEditor when arriving from fund setup', async () => {
+  mockApi([
+    'GET /api/coinbase/config?pair=BTC-USDC',
+    'GET /api/presets/aggressiveness',
+  ], async (url) => {
+    if (url.includes('/presets/')) return jsonReply({ presets: {} })
+    return jsonReply({ productId: 'BTC-USDC', dryRun: true, regime: {} })
+  })
+
+  window.history.replaceState({}, '', '/coinbase/BTC-USDC/config?returnTo=%2Fcoinbase%2FBTC-USDC')
+  renderWithToasts(
+    <BrowserRouter>
+      <ConfigEditor exchange="coinbase" pair="BTC-USDC" engineRunning={false} />
+    </BrowserRouter>,
+  )
+
+  const returnBanner = await screen.findByRole('region', { name: 'Fund setup return' })
+  expect(returnBanner.textContent).toContain('Setting up Coinbase / BTC-USDC')
+  expect(within(returnBanner).getByRole('link', { name: 'Return to BTC-USDC setup' }).getAttribute('href')).toBe('/coinbase/BTC-USDC')
+})

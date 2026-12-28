@@ -54,7 +54,7 @@ function matchesTradeSearch(trade, query) {
 }
 
 /** The tracked manual trades; `actions` comes from useTradeActions. */
-function TrackedTradesTable({ baseCurrency, quoteCurrency, trades, loaded, loading, error, onRefresh, actions }) {
+function TrackedTradesTable({ baseCurrency, quoteCurrency, trades, loaded, loading, error, onRefresh, actions, disabled = false }) {
   const {
     checking, rowNotices, recoveryForm, setRecoveryForm, recovering, resumingImport,
     handleResumeImport, handleCheckStatus, openRecoveryForm, handleContinueRecovery,
@@ -182,7 +182,7 @@ function TrackedTradesTable({ baseCurrency, quoteCurrency, trades, loaded, loadi
                       <td className="px-2 py-1">
                         {pendingImport && (
                           <Button type="button" onClick={() => handleResumeImport(trade.id)}
-                            disabled={Boolean(resumingImport)}
+                            disabled={disabled || Boolean(resumingImport)}
                             title={resumingImport && resumingImport !== trade.id ? 'Another import is being resumed' : 'Finish creating the body for this recorded buy'}
                             variant="soft-purple" size="xs" touchTarget="always">
                             {resumingImport === trade.id ? 'Resuming import...' : 'Resume import'}
@@ -191,7 +191,7 @@ function TrackedTradesTable({ baseCurrency, quoteCurrency, trades, loaded, loadi
                         {(trade.status === 'buy_pending' || trade.status === 'tp_pending') && (
                           <Button
                             onClick={() => handleCheckStatus(trade.id)}
-                            disabled={checking[trade.id]}
+                            disabled={disabled || Boolean(checking[trade.id])}
                             variant="soft-warning" size="micro"
                           >
                             {checking[trade.id] ? 'Checking...' : 'Check Status'}
@@ -202,6 +202,7 @@ function TrackedTradesTable({ baseCurrency, quoteCurrency, trades, loaded, loadi
                             <Button
                               type="button"
                               onClick={() => openRecoveryForm(trade, 'retry')}
+                              disabled={disabled}
                               variant="soft-purple" size="micro"
                             >
                               Retry recovery
@@ -209,6 +210,7 @@ function TrackedTradesTable({ baseCurrency, quoteCurrency, trades, loaded, loadi
                             <Button
                               type="button"
                               onClick={() => openRecoveryForm(trade, 'link')}
+                              disabled={disabled}
                               variant="soft-primary" size="micro"
                             >
                               Link replacement
@@ -219,7 +221,7 @@ function TrackedTradesTable({ baseCurrency, quoteCurrency, trades, loaded, loadi
                           <Button
                             type="button"
                             onClick={() => setConfirmingDelete(trade.id)}
-                            disabled={deleting !== null}
+                            disabled={disabled || deleting !== null}
                             variant="secondary"
                             size="micro"
                             className="ml-1"
@@ -261,7 +263,7 @@ function TrackedTradesTable({ baseCurrency, quoteCurrency, trades, loaded, loadi
                               <Button
                                 type="button"
                                 onClick={handleContinueRecovery}
-                                disabled={recovering[trade.id] || !recoveryForm.value.trim()}
+                                disabled={disabled || recovering[trade.id] || !recoveryForm.value.trim()}
                                 variant="soft-purple" size="xs" className="font-medium"
                               >
                                 {recovering[trade.id] ? 'Submitting...' : recoveryForm.mode === 'retry' ? 'Place Recovery Buy' : 'Link Buy'}
@@ -306,7 +308,7 @@ function TrackedTradesTable({ baseCurrency, quoteCurrency, trades, loaded, loadi
             : 'Delete this tracked manual trade record? Ledger fills stay.'}
           confirmLabel="Confirm delete"
           busyLabel="Deleting..."
-          busy={deleting === confirmingTrade.id}
+          busy={disabled || deleting === confirmingTrade.id}
           onConfirm={() => handleDelete(confirmingTrade.id)}
           onClose={() => setConfirmingDelete(null)}
         />

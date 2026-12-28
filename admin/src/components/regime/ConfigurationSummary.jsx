@@ -1,5 +1,6 @@
 import Card from '../ui/Card'
 import SafeLink from '../ui/SafeLink'
+import StatusBadge from '../ui/StatusBadge'
 import { TOUCH_TARGET_RESET } from '../ui/touchTarget'
 import React from 'react'
 import { formatDuration, isUsdQuote, quoteFormatters } from '../../utils/format.mjs'
@@ -42,9 +43,9 @@ function ConfigurationSummary({ config, entryMode, quoteCurrency = 'USD', exchan
         <div className="flex flex-wrap items-center gap-2">
           <h2 className="text-sm font-medium text-gray-400">Configuration Summary</h2>
           {config.dryRun && (
-            <span className="px-2 py-0.5 bg-purple-900/50 text-purple-400 text-xs rounded-sm">
+            <StatusBadge tone="dryRun" appearance="soft" size="default">
               Dry-Run Enabled
-            </span>
+            </StatusBadge>
           )}
         </div>
         {configHref && (
@@ -71,9 +72,9 @@ function ConfigurationSummary({ config, entryMode, quoteCurrency = 'USD', exchan
             Preset: <span className="text-white font-medium">{presetLabel}</span>
           </span>
           {config.aggressivenessAutoFollow === true && (
-            <span className="px-1.5 py-0.5 bg-blue-900/40 text-blue-300 rounded-sm text-2xs">
+            <StatusBadge tone="info" appearance="soft" size="compact">
               Auto-follow
-            </span>
+            </StatusBadge>
           )}
         </div>
       )}
@@ -88,7 +89,7 @@ function ConfigurationSummary({ config, entryMode, quoteCurrency = 'USD', exchan
                 : '—'}
             </span>
             {config.sizeAutoManaged && (
-              <span className="px-1 py-0.5 bg-purple-900/50 text-purple-400 text-xs rounded-sm">Auto</span>
+              <StatusBadge tone="dryRun" appearance="soft" size="compact">Auto</StatusBadge>
             )}
           </div>
         </div>
@@ -117,7 +118,7 @@ function ConfigurationSummary({ config, entryMode, quoteCurrency = 'USD', exchan
                 : '—'}
             </span>
             {config.tpAutoManaged && (
-              <span className="px-1 py-0.5 bg-cyan-900/50 text-cyan-400 text-xs rounded-sm">Auto</span>
+              <StatusBadge tone="cyan" appearance="soft" size="compact">Auto</StatusBadge>
             )}
           </div>
         </div>
@@ -140,7 +141,7 @@ function ConfigurationSummary({ config, entryMode, quoteCurrency = 'USD', exchan
               <>
                 <span className="text-white">{formatCap(minBuyUsdc)} / {formatCompactInterval(minBuyIntervalMs)}</span>
                 {minBuyPaused && (
-                  <span className="px-1 py-0.5 bg-amber-900/50 text-amber-300 text-xs rounded-sm">Paused</span>
+                  <StatusBadge tone="warning" appearance="soft" size="compact">Paused</StatusBadge>
                 )}
               </>
             ) : (

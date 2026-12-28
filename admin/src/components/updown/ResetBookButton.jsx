@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import Button from '../ui/Button'
 import ConfirmDialog from '../ui/ConfirmDialog'
+import { useMutationLocks } from '../../hooks/useMutationLocks'
 import { apiPost, describeMutationFailure } from '../../utils/apiClient'
 import { formatUsd } from '../../utils/format.mjs'
 
@@ -11,21 +12,24 @@ import { formatUsd } from '../../utils/format.mjs'
  */
 export default function ResetBookButton({ book, name, pnl, onReset }) {
   const [open, setOpen] = useState(false)
-  const [busy, setBusy] = useState(false)
+  const { isBusy, runLocked } = useMutationLocks()
+  const busy = isBusy('reset')
   const [error, setError] = useState('')
 
-  const confirm = async () => {
-    setBusy(true)
+  const confirm = () => runLocked('reset', async () => {
     setError('')
-    const res = await apiPost('/api/updown/paper/reset', { book })
-    setBusy(false)
-    if (!res.ok) {
-      setError(describeMutationFailure(res, 'Could not reset the book'))
-      return
+    try {
+      const res = await apiPost('/api/updown/paper/reset', { book })
+      if (!res?.ok) {
+        setError(describeMutationFailure(res, 'Could not reset the book'))
+        return
+      }
+      setOpen(false)
+      onReset?.()
+    } catch (err) {
+      setError(err?.message || 'Could not reset the book')
     }
-    setOpen(false)
-    onReset?.()
-  }
+  })
   const close = () => {
     setOpen(false)
     setError('')

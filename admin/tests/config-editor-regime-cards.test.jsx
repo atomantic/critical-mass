@@ -185,7 +185,7 @@ it('saves size auto-management changes as validated regime diffs', async () => {
   const writeConfig = async (expected) => {
     const button = screen.getByRole('button', { name: 'Save Configuration' })
     fireEvent.click(button)
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Save Configuration' }).disabled).toBe(true))
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Save Configuration' })).toBeNull())
     const [url, options] = fetch.mock.calls.filter(([, options]) => options?.method === 'PUT').at(-1)
     expect(url).toBe('/api/coinbase/config')
     const payload = JSON.parse(options.body)

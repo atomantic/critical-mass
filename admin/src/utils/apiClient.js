@@ -68,11 +68,12 @@ export const apiPost = (url, body, opts) => apiRequest('POST', url, { ...opts, b
 export const apiPut = (url, body, opts) => apiRequest('PUT', url, { ...opts, body })
 export const apiDelete = (url, opts) => apiRequest('DELETE', url, opts)
 
-// Operator-facing reason for a failed mutation. status 0 means no reply was
-// read, so the request may still have reached the server: say so instead of a
-// bare "Failed to fetch".
-export const describeMutationFailure = (result, fallback = 'Request failed') => {
-  const reason = result?.error || fallback
+// Operator-facing reason for a failed mutation. Translates raw IPC/transport
+// strings into plain language by default, and for status 0 (no reply read)
+// warns that the request may still have reached the server.
+export const describeMutationFailure = (result, fallback = 'Request failed', options) => {
+  const rawReason = result?.error || fallback
+  const reason = formatOperatorErrorText(rawReason, options) || fallback
   if (result?.status === 0) {
     return `${reason.replace(/\.+$/, '')}. The request may have reached the server; refresh status before retrying.`
   }
@@ -82,7 +83,5 @@ export const describeMutationFailure = (result, fallback = 'Request failed') => 
 // Operator-facing mutation failure: translates raw IPC/transport strings into
 // plain language and adds the refresh-before-retrying warning when status === 0.
 export function formatMutationFailure(result, fallback = 'Request failed', options) {
-  const rawReason = result?.error || fallback
-  const formattedReason = formatOperatorErrorText(rawReason, options) || fallback
-  return describeMutationFailure({ status: result?.status, error: formattedReason }, fallback)
+  return describeMutationFailure(result, fallback, options)
 }

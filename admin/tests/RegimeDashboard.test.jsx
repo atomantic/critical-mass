@@ -110,8 +110,9 @@ describe('RegimeDashboard panel errors', () => {
     fixture.failingPanel = panel
     rerender(<RegimeDashboard exchange="coinbase" pair="BTC-USDC" />)
 
-    const alert = await screen.findByRole('alert')
-    expect(within(alert).getByRole('heading', { name: `${panel} unavailable` })).toBeTruthy()
+    const heading = await screen.findByRole('heading', { name: `${panel} unavailable` })
+    const alert = heading.closest('[role="alert"]')
+    expect(alert).toBeTruthy()
     expect(within(alert).queryByText(message)).toBeNull()
     fireEvent.click(within(alert).getByRole('button', { name: 'Technical details' }))
     expect(within(alert).getByText(message)).toBeTruthy()
@@ -234,6 +235,11 @@ describe('RegimeDashboard position ledger coverage', () => {
   const checkedAt = Date.UTC(2026, 11, 2, 8, 30)
   const ledger = { net: 0.75, inBodies: 0.875, reserves: 0.125, unmodelled: -0.25, untrackedSold: 0.25 }
 
+  beforeEach(() => {
+    fixture.status.risk = { ...fixture.status.risk, isDrawdownPaused: false }
+    fixture.status.position = { ...fixture.status.position, cycleBuys: 0 }
+  })
+
   it('shows actionable sweep details and unaccounted fills', async () => {
     fixture.status.positionCoverage = { checkedAt, hasLedgerGap: true, ledger }
     fixture.status.fillDrift = { fills: 2 }
@@ -242,7 +248,8 @@ describe('RegimeDashboard position ledger coverage', () => {
     const warning = screen.getByText('Position ledger gap (-0.25 BTC unmodelled)').closest('[role="status"]')
     expect(warning.textContent).toContain('Ledger net 0.75 BTC · In bodies 0.875 BTC · Reserves 0.125 BTC · Untracked sells 0.25 BTC')
     expect(warning.querySelector('time').dateTime).toBe(new Date(checkedAt).toISOString())
-    expect(warning.textContent).toContain('2 unaccounted exchange fills. Check Manual Trades and preview Recalculate from Fills.')
+    expect(warning.textContent).toContain('2 unaccounted exchange fills')
+    expect(within(warning).getByRole('button', { name: 'Reconcile Ledger' })).toBeTruthy()
   })
 
   it('omits zero sell and fill counts while showing a ledger gap', async () => {
@@ -264,7 +271,7 @@ describe('RegimeDashboard position ledger coverage', () => {
     const banner = screen.getByText('Fills missing from the ledger').closest('[role="status"]')
     expect(banner.textContent).toContain("2 of this fund's own orders have fills missing from the ledger")
     expect(banner.textContent).toContain('ord-aaa, ord-bbb')
-    expect(within(banner).getByRole('link', { name: 'Review in Manual Trades' }).getAttribute('href')).toBe('/coinbase/BTC-USDC/transactions')
+    expect(within(banner).getByRole('button', { name: 'Reconcile Ledger' })).toBeTruthy()
     expect(screen.queryByText(/Position ledger gap/)).toBeNull()
   })
 
@@ -275,7 +282,7 @@ describe('RegimeDashboard position ledger coverage', () => {
 
     const banner = screen.getByText('Fills missing from the ledger').closest('[role="status"]')
     expect(banner.textContent).toContain("30 of this fund's own orders have fills missing from the ledger (showing 2): ord-1, ord-2")
-    expect(within(banner).getByRole('link', { name: 'Review in Manual Trades' })).toBeTruthy()
+    expect(within(banner).getByRole('button', { name: 'Reconcile Ledger' })).toBeTruthy()
   })
 
   it('stays quiet for foreign-only drift', async () => {
@@ -521,7 +528,7 @@ describe('RegimeDashboard failed reads', () => {
     fixture.status = runningStatus()
     failing = false
     fireEvent.click(screen.getByRole('button', { name: 'Retry', exact: true }))
-    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Retry', exact: true })).toBeNull())
     expect(fetch.mock.calls.slice(initialCount).map(([url]) => url)).toEqual([
       '/api/coinbase/regime/status?pair=BTC-USDC',
       '/api/coinbase/regime/fills/cycles?pair=BTC-USDC',
@@ -688,6 +695,7 @@ describe('RegimeDashboard recalculate apply', () => {
       'GET /api/coinbase/regime/fills/cycles?pair=BTC-USDC',
       'GET /api/coinbase/regime/status?pair=BTC-USDC',
       'GET /api/coinbase/state?pair=BTC-USDC',
+      'GET /api/coinbase/regime/manual-trades?pair=BTC-USDC',
       'GET /api/presets/aggressiveness',
       'POST /api/coinbase/regime/recalculate?pair=BTC-USDC',
     ], async (url, init) => {
@@ -695,6 +703,7 @@ describe('RegimeDashboard recalculate apply', () => {
       if (url.includes('/regime/config')) return { config }
       if (url.includes('/regime/status')) return { status: fixture.status }
       if (url.includes('/regime/fills')) return { detailFills: [], fillCount: 0, fillCycleGroups: [] }
+      if (url.includes('/regime/manual-trades')) return { success: true, trades: [] }
       if (url.includes('/presets/')) return { presets }
       return {}
     })
@@ -702,7 +711,7 @@ describe('RegimeDashboard recalculate apply', () => {
     openTab(/Orders & Execution/)
     const fillReads = () => fetch.mock.calls.filter(([url]) => String(url).includes('/regime/fills/cycles')).length
 
-    fireEvent.click(screen.getByText('Maintenance'))
+    fireEvent.click(screen.getByRole('button', { name: 'Reconcile Ledger' }))
     fireEvent.click(screen.getByRole('button', { name: 'Recalculate from Fills' }))
     const apply = await screen.findByRole('button', { name: 'Apply Changes' })
     const readsBeforeApply = fillReads()
@@ -720,6 +729,7 @@ describe('RegimeDashboard recalculate preview rows (issue #2603)', () => {
       'GET /api/coinbase/regime/fills/cycles?pair=BTC-USDC',
       'GET /api/coinbase/regime/status?pair=BTC-USDC',
       'GET /api/coinbase/state?pair=BTC-USDC',
+      'GET /api/coinbase/regime/manual-trades?pair=BTC-USDC',
       'GET /api/presets/aggressiveness',
       'POST /api/coinbase/regime/recalculate?pair=BTC-USDC',
     ], async (url, init) => {
@@ -733,13 +743,14 @@ describe('RegimeDashboard recalculate preview rows (issue #2603)', () => {
       if (url.includes('/regime/config')) return { config }
       if (url.includes('/regime/status')) return { status: fixture.status }
       if (url.includes('/regime/fills')) return { detailFills: [], fillCount: 0, fillCycleGroups: [] }
+      if (url.includes('/regime/manual-trades')) return { success: true, trades: [] }
       if (url.includes('/presets/')) return { presets }
       return {}
     })
     await renderDashboard()
     openTab(/Orders & Execution/)
 
-    fireEvent.click(screen.getByText('Maintenance'))
+    fireEvent.click(screen.getByRole('button', { name: 'Reconcile Ledger' }))
     fireEvent.click(screen.getByRole('button', { name: 'Recalculate from Fills' }))
     await screen.findByRole('button', { name: 'Apply Changes' })
 
@@ -879,6 +890,8 @@ describe('RegimeDashboard candle backfill', () => {
   })
 
   it('shows no banner when the candle read fails', async () => {
+    fixture.status.risk = { ...fixture.status.risk, isDrawdownPaused: false }
+    fixture.status.position = { ...fixture.status.position, cycleBuys: 0 }
     serveCandles(() => Response.json({}, { status: 500 }))
     await renderDashboard()
     await waitFor(() => expect(screen.queryByText('Loading price history...')).toBeNull())
@@ -936,7 +949,7 @@ describe('RegimeDashboard EmptyRegimeState setup checklist', () => {
     })
   }
 
-  it('shows key status, API Keys and Config links, and an inline Start button for dry-run funds', async () => {
+  it('shows key status, Exchange Keys and Config return links, and an inline Start button for dry-run funds', async () => {
     const onStart = vi.fn()
     serveEmptyFund({ isDryRun: true, keysReply: () => Response.json({ configured: true }) })
     render(<RegimeDashboard exchange="coinbase" pair="BTC-USDC" onStart={onStart} />)
@@ -945,25 +958,48 @@ describe('RegimeDashboard EmptyRegimeState setup checklist', () => {
     expect(within(checklist).getByText('Regime Engine is not running')).toBeTruthy()
     expect(within(checklist).getByText(/Dry-run mode is enabled.*Press Start below/)).toBeTruthy()
     expect(await within(checklist).findByText('Configured')).toBeTruthy()
-    expect(within(checklist).getByRole('link', { name: 'API Keys' }).getAttribute('href')).toBe('/coinbase/BTC-USDC/keys')
-    expect(within(checklist).getByRole('link', { name: 'Config' }).getAttribute('href')).toBe('/coinbase/BTC-USDC/config')
+    expect(within(checklist).getByRole('link', { name: 'Exchange Keys' }).getAttribute('href')).toBe('/keys/coinbase?returnTo=%2Fcoinbase%2FBTC-USDC')
+    expect(within(checklist).getByRole('link', { name: 'Config' }).getAttribute('href')).toBe('/coinbase/BTC-USDC/config?returnTo=%2Fcoinbase%2FBTC-USDC')
 
     fireEvent.click(within(checklist).getByRole('button', { name: 'Start' }))
     expect(onStart).toHaveBeenCalledTimes(1)
   })
 
-  it('degrades gracefully when GET /api/:exchange/keys fails and still shows API Keys and Start', async () => {
+  it('degrades gracefully when GET /api/:exchange/keys fails and still shows Exchange Keys and Start', async () => {
     const onStart = vi.fn()
     serveEmptyFund({ isDryRun: false, keysReply: () => Response.json({ error: 'boom' }, { status: 500 }) })
     render(<RegimeDashboard exchange="coinbase" pair="BTC-USDC" onStart={onStart} />)
 
     const checklist = await screen.findByRole('region', { name: 'Fund setup checklist' })
     expect(await within(checklist).findByText('Status unavailable')).toBeTruthy()
-    expect(within(checklist).getByRole('link', { name: 'API Keys' }).getAttribute('href')).toBe('/coinbase/BTC-USDC/keys')
-    expect(within(checklist).getByRole('link', { name: 'Config' }).getAttribute('href')).toBe('/coinbase/BTC-USDC/config')
+    expect(within(checklist).getByRole('link', { name: 'Exchange Keys' }).getAttribute('href')).toBe('/keys/coinbase?returnTo=%2Fcoinbase%2FBTC-USDC')
+    expect(within(checklist).getByRole('link', { name: 'Config' }).getAttribute('href')).toBe('/coinbase/BTC-USDC/config?returnTo=%2Fcoinbase%2FBTC-USDC')
 
     fireEvent.click(within(checklist).getByRole('button', { name: 'Start' }))
     expect(onStart).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps EmptyRegimeState visible when live market.lastPrice arrives and lets operators toggle live market view', async () => {
+    serveEmptyFund({ isDryRun: true, keysReply: () => Response.json({ configured: true }) })
+    fixture.status = {
+      isRunning: false,
+      isDryRun: true,
+      lifecycle: { lifecycle: 'active' },
+      market: { lastPrice: 95250 },
+      position: {},
+    }
+    render(<RegimeDashboard exchange="coinbase" pair="BTC-USDC" onStart={vi.fn()} />)
+
+    const checklist = await screen.findByRole('region', { name: 'Fund setup checklist' })
+    expect(within(checklist).getByText('Regime Engine is not running')).toBeTruthy()
+
+    // Dismissing reveals live market dashboard with a way back to the checklist
+    fireEvent.click(within(checklist).getByRole('button', { name: 'Inspect live market data' }))
+    expect(screen.queryByRole('region', { name: 'Fund setup checklist' })).toBeNull()
+    expect(await screen.findByRole('heading', { name: 'Position' })).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show setup checklist' }))
+    expect(await screen.findByRole('region', { name: 'Fund setup checklist' })).toBeTruthy()
   })
 })
 

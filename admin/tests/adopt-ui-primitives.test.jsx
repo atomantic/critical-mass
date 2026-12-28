@@ -172,39 +172,43 @@ describe('SignalBanner StatusBadge adoption', () => {
   })
 })
 
-describe('API Keys route fund chrome', () => {
-  it('renders API Keys h1 above EngineConnectivityBanner and Coinbase card h2 + StatusBadge + Show Secrets below it', async () => {
+describe('API Keys route redirect and global chrome', () => {
+  it('redirects legacy fund keys route to /keys/:exchange and renders Exchange Keys h1, return banner, switcher, and Coinbase card', async () => {
     mockApi([
       'GET /api/exchanges',
       'GET /api/sentinel/status',
       'GET /api/coinbase/regime/status?pair=BTC-USDC',
       'GET /api/coinbase/keys',
+      'GET /api/gemini/keys',
+      'GET /api/cryptocom/keys',
     ], async (url) => {
       if (url === '/api/exchanges') {
         return jsonReply({ exchanges: [{ name: 'coinbase', pair: 'BTC-USDC', productId: 'BTC-USDC', engineDown: true }] })
       }
       if (url === '/api/sentinel/status') return jsonReply({ criticalAlerts: 0, warningAlerts: 0 })
       if (url.includes('/regime/status')) return jsonReply({ error: 'Engine unavailable: IPC not connected (coinbase)' }, 503)
-      if (url.includes('/coinbase/keys')) return jsonReply({ configured: false, fields: {} })
+      if (url.includes('/keys')) return jsonReply({ configured: false, fields: {} })
       return jsonReply({})
     })
 
     window.history.replaceState({}, '', '/coinbase/BTC-USDC/keys')
     render(<BrowserRouter><App /></BrowserRouter>)
 
-    const h1 = await screen.findByRole('heading', { level: 1, name: 'API Keys' })
-    const offlineHeadline = await screen.findByText('Coinbase engine is offline')
-    const badge = await screen.findByText('Not configured')
-    const h2 = screen.getByRole('heading', { level: 2, name: 'Coinbase Advanced Trade API' })
+    const h1 = await screen.findByRole('heading', { level: 1, name: 'Exchange Keys' })
+    const returnLink = await screen.findByRole('link', { name: 'Return to BTC-USDC setup' })
+    const h2 = await screen.findByRole('heading', { level: 2, name: 'Coinbase Advanced Trade API' })
+    const badges = await screen.findAllByText('Not configured')
     const showSecretsBtn = screen.getByRole('button', { name: 'Show Secrets' })
 
+    expect(window.location.pathname).toBe('/keys/coinbase')
     expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1)
-    expect(badge.className).toContain('forced-colors:border-[CanvasText]')
+    expect(badges.every(badge => badge.className.includes('forced-colors:border-[CanvasText]'))).toBe(true)
     expect(showSecretsBtn).toBeTruthy()
+    expect(returnLink.getAttribute('href')).toBe('/coinbase/BTC-USDC')
 
-    // DOM order: h1 -> EngineConnectivityBanner -> h2
-    expect(h1.compareDocumentPosition(offlineHeadline) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    expect(offlineHeadline.compareDocumentPosition(h2) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    // DOM order: h1 -> guided return banner -> h2
+    expect(h1.compareDocumentPosition(returnLink) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(returnLink.compareDocumentPosition(h2) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
 
     window.history.replaceState({}, '', '/')
   })

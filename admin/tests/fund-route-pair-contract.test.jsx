@@ -43,6 +43,8 @@ beforeEach(() => {
     'GET /api/coinbase/candles?pair=BTC-USDC&granularity=ONE_MINUTE&limit=60',
     'GET /api/coinbase/config?pair=BTC-USDC',
     'GET /api/coinbase/keys',
+    'GET /api/gemini/keys',
+    'GET /api/cryptocom/keys',
     'GET /api/coinbase/regime/chart-data?pair=BTC-USDC',
     'GET /api/coinbase/regime/config?pair=BTC-USDC',
     'GET /api/coinbase/regime/fills/cycles?pair=BTC-USDC',
@@ -111,6 +113,7 @@ async function mount(path) {
 
 it.each([
   ['/', 'Funds'],
+  ['/keys', 'Exchange Keys'],
   ['/presets', 'Aggressiveness Presets'],
   ['/notifications', 'Telegram Notifications'],
   ['/backups', 'Backups'],
@@ -155,11 +158,11 @@ it('reads each configured fund explicitly from Overview', async () => {
 it.each([
   [regimePair, '', 'Regime Engine is not running', '/regime/config'],
   [regimePair, '/config', 'Bot Configuration', '/config'],
-  [regimePair, '/transactions', 'Manual Trades', '/regime/fills'],
+  [regimePair, '/transactions', 'Reconcile Ledger', '/regime/fills'],
   // There are no Charts or Cost Basis tabs: old links open the Dashboard.
   [regimePair, '/charts', 'Regime Engine is not running', '/candles', undefined, `/coinbase/${regimePair}`],
   [regimePair, '/cost-basis', 'Regime Engine is not running', '/regime/fills/cycles', undefined, `/coinbase/${regimePair}`],
-  [regimePair, '/keys', 'Coinbase Advanced Trade API', '/keys'],
+  [regimePair, '/keys', 'Coinbase Advanced Trade API', '/keys', undefined, '/keys/coinbase'],
   [regimePair, '/logs', 'Tail:'],
 ])('opens %s%s with the selected fund', async (pair, tab, visible, endpoint, action, landsAt) => {
   selectedPair = pair

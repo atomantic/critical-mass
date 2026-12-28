@@ -1,0 +1,124 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { Link } from '../lib/router'
+import { useLocation } from '../lib/routerContext'
+import { apiGet } from '../utils/apiClient'
+import { parseSetupReturn } from '../utils/setupReturn.mjs'
+import { formatExchangeName } from './exchangeStyles'
+import KeysConfig from './KeysConfig'
+import PageHeader from './ui/PageHeader'
+import StatusBadge from './ui/StatusBadge'
+import SetupReturnBanner from './shell/SetupReturnBanner'
+
+const SUPPORTED_EXCHANGES = ['coinbase', 'gemini', 'cryptocom']
+
+function resolveSelectedExchange(pathname) {
+  const parts = pathname.split('/').filter(Boolean)
+  const candidate = parts[1]?.toLowerCase()
+  if (candidate && SUPPORTED_EXCHANGES.includes(candidate)) return candidate
+  return SUPPORTED_EXCHANGES[0]
+}
+
+function getExchangeBadge(status) {
+  if (!status || status.loading) return { label: 'Checking…', tone: 'muted' }
+  if (status.error) return { label: 'Unavailable', tone: 'warning' }
+  if (status.configured) return { label: 'Configured', tone: 'running' }
+  return { label: 'Not configured', tone: 'warning' }
+}
+
+export default function ExchangeKeysPage({ funds = [], onSave }) {
+  const location = useLocation()
+  const selectedExchange = resolveSelectedExchange(location.pathname)
+  const returnContext = parseSetupReturn(location.search)
+  const [saved, setSaved] = useState(false)
+  const [statuses, setStatuses] = useState(() => Object.fromEntries(
+    SUPPORTED_EXCHANGES.map(ex => [ex, { loading: true, configured: false, error: null }]),
+  ))
+  const mountedRef = useRef(true)
+
+  const fetchExchangeStatus = useCallback(async (exchange, signal) => {
+    const result = await apiGet(`/api/${exchange}/keys`, { signal, allowEmpty: true })
+    if (!mountedRef.current || signal?.aborted) return
+    if (result.ok || result.status === 404) {
+      setStatuses(prev => ({
+        ...prev,
+        [exchange]: {
+          loading: false,
+          configured: Boolean(result.ok && result.data?.configured),
+          error: null,
+        },
+      }))
+      return
+    }
+    setStatuses(prev => ({
+      ...prev,
+      [exchange]: {
+        loading: false,
+        configured: false,
+        error: result.error || 'Failed to load key status',
+      },
+    }))
+  }, [])
+
+  useEffect(() => {
+    mountedRef.current = true
+    const controller = new AbortController()
+    for (const exchange of SUPPORTED_EXCHANGES) {
+      void fetchExchangeStatus(exchange, controller.signal)
+    }
+    return () => {
+      mountedRef.current = false
+      controller.abort()
+    }
+  }, [fetchExchangeStatus])
+
+  const handleSaved = useCallback(() => {
+    setSaved(true)
+    void fetchExchangeStatus(selectedExchange)
+    onSave?.()
+  }, [fetchExchangeStatus, onSave, selectedExchange])
+
+  const exchangeFunds = funds.filter(fund => fund.name === selectedExchange)
+
+  return (
+    <div className="space-y-5">
+      <div className="space-y-3.5">
+        <PageHeader title="Exchange Keys" />
+        <SetupReturnBanner returnContext={returnContext} saved={saved} />
+      </div>
+
+      {/* Exchange selector strip */}
+      <div className="border-b border-gray-700">
+        <nav aria-label="Exchanges" className="flex flex-wrap items-center gap-6 -mb-px">
+          {SUPPORTED_EXCHANGES.map((exchange) => {
+            const isSelected = exchange === selectedExchange
+            const badge = getExchangeBadge(statuses[exchange])
+            return (
+              <Link
+                key={exchange}
+                to={`/keys/${exchange}${location.search}`}
+                aria-current={isSelected ? 'page' : undefined}
+                className={`min-h-11 inline-flex items-center gap-2.5 pb-3 pt-1 text-sm font-medium border-b-2 transition-colors whitespace-nowrap ${
+                  isSelected
+                    ? 'text-white border-blue-500'
+                    : 'text-gray-400 hover:text-gray-200 border-transparent'
+                }`}
+              >
+                <span>{formatExchangeName(exchange)}</span>
+                <StatusBadge tone={badge.tone} appearance="soft" size="compact">
+                  {badge.label}
+                </StatusBadge>
+              </Link>
+            )
+          })}
+        </nav>
+      </div>
+
+      <KeysConfig
+        key={selectedExchange}
+        exchange={selectedExchange}
+        funds={exchangeFunds}
+        onSave={handleSaved}
+      />
+    </div>
+  )
+}

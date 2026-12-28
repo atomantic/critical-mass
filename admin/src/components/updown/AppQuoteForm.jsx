@@ -3,7 +3,10 @@ import Button from '../ui/Button'
 import CollapsibleSection from '../ui/CollapsibleSection'
 import StatusAlert from '../ui/StatusAlert'
 import { FormInput, FormSelect } from '../ui/FormControls'
+import { useMutationLocks } from '../../hooks/useMutationLocks'
+import { useUnsavedChanges } from '../../lib/routerContext'
 import { apiDelete, describeMutationFailure } from '../../utils/apiClient'
+import { formatOperatorErrorText } from '../../utils/formatOperatorError.mjs'
 import { formatSpread } from '../../utils/format.mjs'
 import { APP_QUOTES_URL as URL, recordAppQuote as send } from './app-quote-api'
 
@@ -42,7 +45,7 @@ export function ScreenshotQuote({ extracted, onDraft, locked = false }) {
     onDraft?.(null)
     send({ preview: true, ...body })
       .then((q) => { if (active) { setQuote(q); onDraft?.(body) } })
-      .catch((err) => { if (active) setError(err.message) })
+      .catch((err) => { if (active) setError(formatOperatorErrorText(err?.message)) })
     return () => { active = false }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- build reads only these two
   }, [extracted, captured])
@@ -64,18 +67,20 @@ const n = (value) => value.toLocaleString('en-US')
 /** The same numbers typed in from the app, and a way to take back the last quote. */
 export default function AppQuoteForm({ last = null, onRecorded }) {
   const [form, setForm] = useState(EMPTY)
-  const [saving, setSaving] = useState(false)
+  const { isBusy, runLocked } = useMutationLocks()
+  const saving = isBusy('quote')
   const [error, setError] = useState('')
   const [done, setDone] = useState(null)
   const [removed, setRemoved] = useState(false)
+  const isDirty = Object.keys(EMPTY).some((key) => form[key] !== EMPTY[key])
+  useUnsavedChanges(isDirty || saving)
   const field = (name) => ({
     value: form[name],
     disabled: saving,
     onChange: (v) => setForm((f) => ({ ...f, [name]: v })),
   })
 
-  const save = async () => {
-    setSaving(true)
+  const save = () => runLocked('quote', async () => {
     setError('')
     setDone(null)
     try {
@@ -90,26 +95,26 @@ export default function AppQuoteForm({ last = null, onRecorded }) {
       setForm(EMPTY)
       onRecorded()
     } catch (err) {
-      setError(err.message)
-    } finally {
-      setSaving(false)
+      setError(formatOperatorErrorText(err?.message))
     }
-  }
+  })
 
-  const remove = async () => {
-    setSaving(true)
+  const remove = () => runLocked('quote', async () => {
     setError('')
     setDone(null)
     setRemoved(false)
-    const res = await apiDelete(`${URL}/${last.recordedAt}`)
-    setSaving(false)
-    if (res.ok) {
-      setRemoved(true)
-      onRecorded()
-    } else {
-      setError(describeMutationFailure(res, 'Could not remove the quote'))
+    try {
+      const res = await apiDelete(`${URL}/${last.recordedAt}`)
+      if (res?.ok) {
+        setRemoved(true)
+        onRecorded()
+      } else {
+        setError(describeMutationFailure(res, 'Could not remove the quote'))
+      }
+    } catch (err) {
+      setError(err?.message || 'Could not remove the quote')
     }
-  }
+  })
 
   return (
     <CollapsibleSection

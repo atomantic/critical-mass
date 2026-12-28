@@ -9,7 +9,7 @@ import { PRESET_FIELDS } from '../../../shared/regime-fields.mjs'
 import { apiPut } from '../utils/apiClient'
 import { AGGRESSIVENESS_LEVEL_META } from './regime/aggressiveness'
 import { useOwnedResource } from '../hooks/useOwnedResource'
-import SaveBar from './ui/SaveBar'
+import StickySaveBar from './ui/StickySaveBar'
 import { humanizeConfigError } from '../utils/configSaveError.mjs'
 import { useState } from 'react'
 import { useDraftConfig } from '../hooks/useDraftConfig'
@@ -91,19 +91,20 @@ export default function AggressivenessPresets() {
               })}
             </div>
           </fieldset>
-          {/* Outside the fieldset: a disabled fieldset would drop focus from the busy Save button. */}
-          <SaveBar
-            className="mt-4 pt-4 border-t border-gray-700 justify-end"
-            dirty={presetsDirty}
-            saving={savingPresets}
-            showDiscard={presetsDirty}
-            onSave={submitPresets}
-            onDiscard={resetPresets}
-            saveLabel="Save Presets"
-          />
           </SectionCard>
         )}
       </Card>
+      {/* Outside the fieldset: a disabled fieldset would drop focus from the busy Save button. */}
+      {editingPresets && (
+        <StickySaveBar
+          dirty={presetsDirty}
+          saving={savingPresets}
+          showDiscard={true}
+          onSave={submitPresets}
+          onDiscard={resetPresets}
+          saveLabel="Save Presets"
+        />
+      )}
     </div>
   )
 }
