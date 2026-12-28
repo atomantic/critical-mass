@@ -433,14 +433,14 @@ describe('ContractSetup screenshot expiry that cannot be read', () => {
     expect(screen.getByLabelText(/Target/).value).toBe('70000')
     expect(screen.getByLabelText(/Stop/).value).toBe('65000')
     expect(screen.getByLabelText(/Expiry/).value).toBe('')
-    expect(screen.getByText('Enter a complete date and time, or clear the field.')).toBeTruthy()
+    expect(screen.getByText("The screenshot's expiry could not be read. Enter it, or discard the changes.")).toBeTruthy()
 
     // Pressing Save again must not treat the blank as "no expiry".
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Save Contract' }))
     })
     expect(submittedBody).toBeNull()
-    expect(screen.getByText('Enter a complete date and time, or clear the field.')).toBeTruthy()
+    expect(screen.getByText("The screenshot's expiry could not be read. Enter it, or discard the changes.")).toBeTruthy()
 
     fireEvent.change(screen.getByLabelText(/Expiry/), { target: { value: '2026-03-01T10:00' } })
     await act(async () => {
