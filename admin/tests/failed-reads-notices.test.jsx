@@ -76,7 +76,7 @@ it('transactions treats a 2xx status with an unreadable body as unavailable with
 it('transactions uses the fund pair when a separate product ID is unavailable', async () => {
   stubTransactions()
   render(<TransactionsRegime exchange="coinbase" pair="SOL-USD" />)
-  await screen.findByRole('button', { name: /Manual Trades/ })
+  await screen.findByRole('button', { name: /Reconcile Ledger/ })
   expect(document.body.textContent).toContain('SOL')
   expect(document.body.textContent).not.toContain('BTC')
 })
