@@ -84,7 +84,7 @@ function getContractRevision(c) {
     const val = c[prop]
     if (val != null) {
       const num = Number(val)
-      return !isNaN(num) ? num : val
+      return !Number.isNaN(num) ? num : val
     }
   }
   return null
