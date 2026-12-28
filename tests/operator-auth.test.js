@@ -1017,6 +1017,41 @@ describe('operator authentication resource bounds', () => {
     });
   });
 
+  it('does not charge empty sign-in submissions against the attempt budget', async () => {
+    const authFile = tmpAuthFile();
+    seedPassword(authFile);
+    await withServer({ authFile, readJSON, writeJSON, now: () => 0 }, async ({ baseUrl }) => {
+      // Cross-site text/plain posts arrive without a parsed body and must be refused
+      // before they use up an attempt, even from a foreign Origin.
+      for (let i = 0; i < 6; i++) {
+        const response = await fetch(baseUrl + '/api/auth/session', {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain', Origin: 'https://foreign.example.test' },
+          body: '{"password":""}',
+        });
+        assert.equal(response.status, 400);
+      }
+      for (let i = 0; i < 5; i++) {
+        assert.equal((await send(baseUrl, '/api/auth/session', 'POST', {})).status, 400);
+        assert.equal((await send(baseUrl, '/api/auth/session', 'POST', { password: '' })).status, 400);
+      }
+      const bearer = await fetch(baseUrl + '/api/providers', { headers: { Authorization: `Bearer ${PASSWORD}` } });
+      assert.equal(bearer.status, 200);
+      assert.equal((await send(baseUrl, '/api/auth/session', 'POST', { password: PASSWORD })).status, 200);
+    });
+  });
+
+  it('still limits five wrong non-empty passwords after empty submissions', async () => {
+    const authFile = tmpAuthFile();
+    seedPassword(authFile);
+    await withServer({ authFile, readJSON, writeJSON, now: () => 0 }, async ({ baseUrl }) => {
+      for (let i = 0; i < 5; i++) {
+        assert.equal((await send(baseUrl, '/api/auth/session', 'POST', { password: 'wrong-password' })).status, 401);
+      }
+      assert.equal((await send(baseUrl, '/api/auth/session', 'POST', { password: 'wrong-password' })).status, 429);
+    });
+  });
+
   it('limits wrong-password guesses before hashing and allows login after the window', async (t) => {
     const authFile = tmpAuthFile();
     seedPassword(authFile);
@@ -1216,7 +1251,8 @@ describe('operator authentication resource bounds', () => {
       get() {}, put() {}, delete() {},
       post(route, ...handlers) { routes[route] = handlers; },
     });
-    const limiter = routes['/api/auth/session'][1];
+    // Handlers run in order: requirePassword, validatePasswords, limitAttempts.
+    const limiter = routes['/api/auth/session'][2];
     let allowed = 0;
     let status;
     const res = { set() {}, status(value) { status = value; return this; }, json() {} };
