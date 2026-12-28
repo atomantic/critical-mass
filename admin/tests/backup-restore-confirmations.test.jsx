@@ -222,12 +222,15 @@ it('a compatible archive with an explicit empty funds list says it carries no co
   expect(await within(dialog).findByText('This archive carries no configured funds.')).toBeTruthy()
 })
 
-it('legacy archives and responses without a funds array do not render the empty-funds notice', async () => {
-  compatibility = { success: true, compatible: true, legacy: true }
+it.each([
+  ['a legacy archive', { success: true, compatible: true, legacy: true }, /restores data files only/],
+  ['a compatible response without a funds array', { success: true, compatible: true }, /replaces the fund configuration/],
+])('%s does not render the fund preview or empty-funds notice', async (_name, response, shown) => {
+  compatibility = response
   render(<BackupRestore />)
   fireEvent.click(await screen.findByRole('button', { name: 'Restore' }))
   const dialog = await screen.findByRole('dialog')
-  expect(await within(dialog).findByText(/restores data files only/)).toBeTruthy()
+  expect(await within(dialog).findByText(shown)).toBeTruthy()
   expect(within(dialog).queryByText(/carries no configured funds/)).toBeNull()
   expect(within(dialog).queryByText(/This archive restores/)).toBeNull()
 })

@@ -104,12 +104,27 @@ it('drops the archived source\'s live values when the paper history moves to ano
   // Packets sent just before the archiving switch wait in the 250 ms throttle window. Stay on
   // Manual Trading so PriceChart is mounted when the switch clears it.
   fireEvent.click(screen.getByRole('tab', { name: 'Manual Trading' }))
+  // Hold the 250 ms throttle timers so a slow runner cannot publish these packets before the switch.
+  const held = new Map()
+  let heldId = 0
+  const realSetTimeout = globalThis.setTimeout
+  const realClearTimeout = globalThis.clearTimeout
+  vi.spyOn(globalThis, 'setTimeout').mockImplementation((callback, delay, ...args) => {
+    if (delay !== 250) return realSetTimeout(callback, delay, ...args)
+    const id = `held-${++heldId}`
+    held.set(id, callback)
+    return id
+  })
+  vi.spyOn(globalThis, 'clearTimeout').mockImplementation(id => {
+    if (!held.delete(id)) realClearTimeout(id)
+  })
   act(() => {
     realtime.emit('updown:indicators', liveIndicators(-30, 9))
     realtime.emit('updown:tick', { price: 90, priceSource: 'coinbase', timestamp: now, tickMomentum: { direction: 'down' } })
   })
   // Still queued: the chart keeps the old values until the throttle timer fires.
   expect(screen.getByTestId('chart-indicators').textContent).toBe('42 7')
+  expect(held.size).toBe(2)
 
   // An archiving switch, with UpDown stopped so no live packet replaces the old ones.
   status = { ...status, running: false, stateSource: 'cryptocom', scorecard: { calls: 0 }, perp: { totalPnl: 0 } }
@@ -117,8 +132,9 @@ it('drops the archived source\'s live values when the paper history moves to ano
   await waitFor(() => expect(screen.getByTestId('chart-indicators').textContent).toBe('none none'))
   expect(screen.getByTestId('markers').textContent).toBe('')
 
-  // Let the throttle timers fire: the cleared values must not come back.
-  await act(async () => { await new Promise(resolve => setTimeout(resolve, 300)) })
+  // The switch cancels the queued timers; firing any survivor must not restore the cleared values.
+  expect(held.size).toBe(0)
+  act(() => { for (const callback of held.values()) callback() })
   expect(screen.getByTestId('chart-indicators').textContent).toBe('none none')
   expect(screen.getByTestId('markers').textContent).toBe('')
 
