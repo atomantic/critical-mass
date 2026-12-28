@@ -984,17 +984,19 @@ describe('operator authentication resource bounds', () => {
 
   it('shares one five-attempt budget across login and bootstrap, ignores forwarded IPs, and expires it', async () => {
     let time = 1000;
-    await withServer({ authFile: tmpAuthFile(), readJSON, writeJSON, now: () => time }, async ({ baseUrl }) => {
+    const authFile = tmpAuthFile();
+    seedPassword(authFile);
+    await withServer({ authFile, readJSON, writeJSON, now: () => time }, async ({ baseUrl }) => {
       for (let i = 0; i < 5; i++) {
-        const response = await send(baseUrl, '/api/auth/session', 'POST', { password: PASSWORD },
+        const response = await send(baseUrl, '/api/auth/session', 'POST', { password: 'wrong-password' },
           { 'X-Forwarded-For': '192.0.2.' + i });
         assert.equal(response.status, 401);
       }
-      const limited = await send(baseUrl, '/api/auth/password', 'PUT', { password: PASSWORD });
+      const limited = await send(baseUrl, '/api/auth/password', 'PUT', { password: PASSWORD, currentPassword: PASSWORD });
       assert.equal(limited.status, 429);
       assert.equal(limited.headers.get('retry-after'), '60');
       time += 60_000;
-      assert.equal((await send(baseUrl, '/api/auth/password', 'PUT', { password: PASSWORD })).status, 200);
+      assert.equal((await send(baseUrl, '/api/auth/password', 'PUT', { password: PASSWORD, currentPassword: PASSWORD })).status, 200);
       const login = await send(baseUrl, '/api/auth/session', 'POST', { password: PASSWORD });
       assert.equal(login.status, 200);
       assert.match(login.headers.get('set-cookie'), /HttpOnly/i);
