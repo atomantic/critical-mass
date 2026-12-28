@@ -44,7 +44,7 @@ function PlacementIntentsPanel({ placementIntents, asset, exchange, pairQuery, a
         if (result.ok && data.success) {
           addToast({
             type: 'success',
-            title: action === 'adopt' ? 'Order adopted' : 'Intent discarded',
+            title: action === 'adopt' ? 'Order adopted' : 'Unresolved order cleared',
             message: data.message || 'Placements resume for this fund',
           })
           setIntentError('')
@@ -90,7 +90,7 @@ function PlacementIntentsPanel({ placementIntents, asset, exchange, pairQuery, a
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="font-mono text-gray-200">
                     <span className={intent.needsAttention ? 'text-amber-400' : 'text-gray-400'}>
-                      {intent.status === 'unresolved' ? 'UNRESOLVED' : 'DISPATCHING'}
+                      {intent.status === 'unresolved' ? 'Needs check' : 'Sending order'}
                     </span>
                     {' · '}{intent.action || 'order'}{' · '}{intent.side || '?'}
                     {intent.size ? ` ${formatAsset(Number(intent.size))} ${asset}` : ''}
@@ -136,11 +136,11 @@ function PlacementIntentsPanel({ placementIntents, asset, exchange, pairQuery, a
       {canConfirm && (
         <ConfirmDialog
           id="reconcile-intent"
-          title={intentConfirm.action === 'adopt' ? 'Adopt the exchange order' : 'Discard the placement intent'}
+          title={intentConfirm.action === 'adopt' ? 'Adopt the exchange order' : 'Clear unresolved order'}
           description={intentConfirm.action === 'adopt'
             ? 'Looks this placement up on the exchange by its client order id and, only if a live or filled order comes back, brings it under normal tracking. Nothing is adopted on an empty or failed lookup.'
             : 'Clears the record so this fund can place orders again. Do this only once you have checked the exchange yourself and confirmed no order from this placement is live — a duplicate would trade against the same capital twice.'}
-          confirmLabel={intentConfirm.action === 'adopt' ? 'Look up & adopt' : 'Discard intent'}
+          confirmLabel={intentConfirm.action === 'adopt' ? 'Look up & adopt' : 'Clear unresolved order'}
           busyLabel="Working…"
           confirmVariant={intentConfirm.action === 'adopt' ? 'primary' : 'caution'}
           busy={reconcilingIntent}

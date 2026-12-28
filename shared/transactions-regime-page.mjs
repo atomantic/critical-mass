@@ -45,7 +45,7 @@ export function summarizeFills(fills, baseCurrency = '') {
 }
 
 /** Number of pages (always >= 1, so an empty history is "page 1 of 1"). */
-export function pageCount(total, pageSize = TRANSACTIONS_PAGE_SIZE) {
+function pageCount(total, pageSize = TRANSACTIONS_PAGE_SIZE) {
   return Math.max(1, Math.ceil(total / pageSize))
 }
 

@@ -50,10 +50,12 @@ vi.mock('../src/components/updown/ScorecardPanel', () => panel('ScorecardPanel')
 
 let realtime
 beforeEach(() => {
+  window.history.replaceState(null, '', '/updown')
   realtime = fakeRealtime({ shared: true, startConnected: true })
 })
 
 afterEach(() => {
+  window.history.replaceState(null, '', '/updown')
   socket.signal = null
   socket.tick = null
   socket.indicators = null
@@ -105,6 +107,7 @@ it('preserves unsaved ContractSetup and PositionTracker drafts across tab switch
 
   // Switch to Experimental Signals: manual panel stays mounted (hidden + inert) while heavy charts unmount.
   fireEvent.click(screen.getByRole('tab', { name: /Experimental Signals/ }))
+  expect(window.location.search).toBe('?tab=signals')
   const manualPanel = container.querySelector('#updown-tab-panel-manual')
   expect(manualPanel.hidden).toBe(true)
   expect(manualPanel.hasAttribute('inert')).toBe(true)
@@ -113,6 +116,7 @@ it('preserves unsaved ContractSetup and PositionTracker drafts across tab switch
 
   // Switch back to Manual Trading: unsaved drafts in both forms survive intact.
   fireEvent.click(screen.getByRole('tab', { name: 'Manual Trading' }))
+  expect(window.location.search).toBe('')
   expect(manualPanel.hidden).toBe(false)
   expect(manualPanel.hasAttribute('inert')).toBe(false)
   expect(screen.getByLabelText('Target Price ($)').value).toBe('123456')

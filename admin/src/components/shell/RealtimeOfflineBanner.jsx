@@ -1,10 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 import { getRealtimeClient, reconnectRealtimeClient } from '../../lib/realtime'
+import { BANNER_PRIORITY } from '../../utils/bannerPriority.mjs'
+import { useRegisterBanners } from '../ui/bannerStackStore'
 import RetryBanner from '../ui/RetryBanner'
 
 /**
- * Global WebSocket offline banner rendered below the top navigation bar
- * whenever realtime updates drop after initial connection setup.
+ * Global WebSocket offline banner rendered whenever realtime updates drop after
+ * initial connection setup. Registers into the shared BannerStack when mounted
+ * inside App, or renders inline when mounted standalone.
  *
  * Avoids a false offline flash on initial page load by waiting until the first
  * WebSocket handshake either completes (`connect` / `wsConnected`) or fails
@@ -47,7 +50,7 @@ export default function RealtimeOfflineBanner({ wsConnected }) {
     }
   }, [])
 
-  if (!hasSettled || wsConnected) return null
+  const visible = hasSettled && !wsConnected
 
   const handleReconnect = () => {
     setReconnecting(true)
@@ -59,24 +62,35 @@ export default function RealtimeOfflineBanner({ wsConnected }) {
     }
   }
 
+  const banner = visible ? (
+    <RetryBanner
+      variant="banner"
+      tone="warning"
+      className="mb-0"
+      buttonVariant="caution"
+      message={
+        <>
+          <span className="font-semibold text-amber-200">Live updates paused — connection to the gateway dropped.</span>{' '}
+          <span className="text-amber-100">Displayed prices and statuses may be stale while reconnecting.</span>
+        </>
+      }
+      onRetry={handleReconnect}
+      retrying={reconnecting}
+      retryLabel="Reconnect now"
+      retryingLabel="Reconnecting..."
+    />
+  ) : null
+
+  const registered = useRegisterBanners(
+    'realtime-offline',
+    banner ? [{ id: 'realtime-offline', priority: BANNER_PRIORITY.REALTIME_OFFLINE, label: 'Live updates paused', element: banner }] : [],
+  )
+
+  if (registered || !banner) return null
+
   return (
     <div className="max-w-[95%] xl:max-w-[1400px] 2xl:max-w-[1800px] 3xl:max-w-[2000px] mx-auto px-4 2xl:px-6 pt-6">
-      <RetryBanner
-        variant="banner"
-        tone="warning"
-        className="mb-0"
-        buttonVariant="caution"
-        message={
-          <>
-            <span className="font-semibold text-amber-200">Live updates paused — connection to the gateway dropped.</span>{' '}
-            <span className="text-amber-100">Displayed prices and statuses may be stale while reconnecting.</span>
-          </>
-        }
-        onRetry={handleReconnect}
-        retrying={reconnecting}
-        retryLabel="Reconnect now"
-        retryingLabel="Reconnecting..."
-      />
+      {banner}
     </div>
   )
 }

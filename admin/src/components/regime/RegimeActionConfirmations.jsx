@@ -1,6 +1,6 @@
 import { memo } from 'react'
 import { plural } from '../../utils/plural.mjs'
-import { formatExchangeName } from '../../utils/formatOperatorError.mjs'
+import { formatExchangeName } from '../exchangeStyles'
 import { AlertTriangle } from '../icons'
 import ConfirmDialog from '../ui/ConfirmDialog'
 
@@ -115,7 +115,7 @@ export const PlaceLadderConfirmation = memo(function PlaceLadderConfirmation({
   onConfirm,
 }) {
   if (!open) return null
-  const exchangeName = formatExchangeName(exchange)
+  const exchangeName = formatExchangeName(typeof exchange === 'string' ? exchange.trim() : '') || 'Exchange'
   const hasRange = Boolean(highPrice && lowPrice && highPrice !== lowPrice)
   const singlePrice = highPrice || lowPrice || null
   const rangeText = hasRange ? `${highPrice} – ${lowPrice}` : singlePrice

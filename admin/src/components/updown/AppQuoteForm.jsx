@@ -6,6 +6,7 @@ import { FormInput, FormSelect } from '../ui/FormControls'
 import { useMutationLocks } from '../../hooks/useMutationLocks'
 import { useUnsavedChanges } from '../../lib/routerContext'
 import { apiDelete, describeMutationFailure } from '../../utils/apiClient'
+import { formatOperatorErrorText } from '../../utils/formatOperatorError.mjs'
 import { formatSpread } from '../../utils/format.mjs'
 import { APP_QUOTES_URL as URL, recordAppQuote as send } from './app-quote-api'
 
@@ -44,7 +45,7 @@ export function ScreenshotQuote({ extracted, onDraft, locked = false }) {
     onDraft?.(null)
     send({ preview: true, ...body })
       .then((q) => { if (active) { setQuote(q); onDraft?.(body) } })
-      .catch((err) => { if (active) setError(err.message) })
+      .catch((err) => { if (active) setError(formatOperatorErrorText(err?.message)) })
     return () => { active = false }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- build reads only these two
   }, [extracted, captured])
@@ -94,7 +95,7 @@ export default function AppQuoteForm({ last = null, onRecorded }) {
       setForm(EMPTY)
       onRecorded()
     } catch (err) {
-      setError(err.message)
+      setError(formatOperatorErrorText(err?.message))
     }
   })
 

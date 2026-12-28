@@ -276,9 +276,8 @@ describe('partially-filled entry orders stay tracked', () => {
   }
 
   it('keeps a partially-filled entry in pendingEntryOrders, and drops it only when terminal', async () => {
-    // The order is placed for 0.079186 and fills 0.049987 first. This is the
-    // exact shape of gemini order 73771291391430116, whose remaining 0.029199
-    // filled 26 minutes later and was never recorded.
+    // The order is placed for 0.079186 and fills 0.049987 first, a real partial
+    // fill whose remaining 0.029199 filled 26 minutes later and was never recorded.
     let fills = [buyFill('entry-1', 'tid-a', 0.049987, 2512.43)];
     const eng = makeEngine({
       getOrderFills: async () => fills,

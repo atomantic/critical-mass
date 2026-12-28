@@ -124,8 +124,8 @@ describe('PlacementIntentsPanel lock and error-preserving dialog', () => {
     )
 
     fireEvent.click(screen.getByRole('button', { name: 'Discard' }))
-    const dialog = screen.getByRole('dialog', { name: 'Discard the placement intent' })
-    const confirmBtn = within(dialog).getByRole('button', { name: 'Discard intent' })
+    const dialog = screen.getByRole('dialog', { name: 'Clear unresolved order' })
+    const confirmBtn = within(dialog).getByRole('button', { name: 'Clear unresolved order' })
 
     fireEvent.click(confirmBtn)
     fireEvent.click(confirmBtn)
@@ -135,9 +135,9 @@ describe('PlacementIntentsPanel lock and error-preserving dialog', () => {
       deferred.resolve(Response.json({ success: false, error: 'Exchange lookup unavailable' }, { status: 503 }))
     })
 
-    expect(screen.getByRole('dialog', { name: 'Discard the placement intent' })).toBeTruthy()
+    expect(screen.getByRole('dialog', { name: 'Clear unresolved order' })).toBeTruthy()
     expect(within(dialog).getByRole('alert').textContent).toContain('Exchange lookup unavailable')
-    expect(within(dialog).getByRole('button', { name: 'Discard intent' }).disabled).toBe(false)
+    expect(within(dialog).getByRole('button', { name: 'Clear unresolved order' }).disabled).toBe(false)
     expect(addToast).toHaveBeenCalledWith(expect.objectContaining({ type: 'error', title: 'Reconcile failed' }))
   })
 })

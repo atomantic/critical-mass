@@ -9,6 +9,7 @@
  */
 
 const { createInitialCelestialState, migrateFromLegacy } = require('./celestial-hierarchy');
+const { createInitialRegimeState } = require('./regime-detector');
 const { DEFAULT_MAX_USDC_DEPLOYED } = require('../config/config-schema');
 const fundStateStorage = require('../storage/fund-state-storage');
 const { getRegimeStateFile, saveFundRegimeState } = fundStateStorage;
@@ -144,20 +145,6 @@ const createInitialRegimePositionState = () => ({
   lifecycleClosedCycle: null,
 });
 
-/**
- * Create initial regime state
- * @returns {RegimeState}
- */
-const createInitialRegimeState = () => ({
-  mode: 'HARVEST',
-  since: Date.now(),
-  transitionCount: 0,
-  trendDirection: null,
-  lastVolExpansion: 1.0,
-  lastMomentumMag: 0,
-  trendConfirmationCount: 0,
-});
-
 // Old BTC-named keys on disk. Names are built by concatenation so refactoring
 // scripts do not rename them; this table is the only place they are spelled.
 const legacyKey = (prefix, suffix) => prefix + suffix;
@@ -234,6 +221,9 @@ const migrateRegimePosition = (position, { exchange, pair, stateFile, logger, le
       migration: 'legacy-satellite-counters',
     });
   }
+
+  // The save counter is retired: nothing reads it.
+  delete position._saveVersion;
 
   // Migrate legacy core+satellite state to celestial bodies if needed
   if (!position.celestialBodies || position.celestialBodies.length === 0) {

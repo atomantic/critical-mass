@@ -76,7 +76,7 @@ function TpEditDialog({ tp, setTp, busy, error = '', onSubmit, onClearManual, pr
               onChange={(e) => {
                 const value = e.target.value
                 const pct = parseFloat(value)
-                const newPrice = tp.avgPrice && !isNaN(pct) && pct > 0
+                const newPrice = tp.avgPrice && !Number.isNaN(pct) && pct > 0
                   ? (tp.avgPrice * (1 + pct / 100)).toFixed(priceDecimals)
                   : tp.priceValue
                 setTp(prev => ({ ...prev, inputValue: value, priceValue: newPrice }))
@@ -93,7 +93,7 @@ function TpEditDialog({ tp, setTp, busy, error = '', onSubmit, onClearManual, pr
           {tp.currentTpPct && (
             <p className="text-gray-400 text-xs mt-1">Current: {tp.currentTpPct}%</p>
           )}
-          {tp.avgPrice && tp.inputValue && !isNaN(pctVal) && !pctInvalid && (
+          {tp.avgPrice && tp.inputValue && !Number.isNaN(pctVal) && !pctInvalid && (
             <p className="text-gray-400 text-xs mt-0.5">= {formatQuotePrice(Number((tp.avgPrice * (1 + pctVal / 100)).toFixed(priceDecimals)), quoteCurrency)}</p>
           )}
         </div>
@@ -115,7 +115,7 @@ function TpEditDialog({ tp, setTp, busy, error = '', onSubmit, onClearManual, pr
               onChange={(e) => {
                 const value = e.target.value
                 const price = parseFloat(value)
-                const newPct = tp.avgPrice && !isNaN(price) && price > tp.avgPrice
+                const newPct = tp.avgPrice && !Number.isNaN(price) && price > tp.avgPrice
                   ? (((price - tp.avgPrice) / tp.avgPrice) * 100).toFixed(2)
                   : tp.inputValue
                 setTp(prev => ({ ...prev, priceValue: value, inputValue: newPct }))
@@ -131,7 +131,7 @@ function TpEditDialog({ tp, setTp, busy, error = '', onSubmit, onClearManual, pr
           {tp.currentPrice && (
             <p className="text-gray-400 text-xs mt-1">Current: {formatQuotePrice(tp.currentPrice, quoteCurrency)}</p>
           )}
-          {tp.avgPrice && tp.priceValue && !isNaN(priceVal) && priceVal > tp.avgPrice && (
+          {tp.avgPrice && tp.priceValue && !Number.isNaN(priceVal) && priceVal > tp.avgPrice && (
             <p className="text-gray-400 text-xs mt-0.5">= {(((priceVal - tp.avgPrice) / tp.avgPrice) * 100).toFixed(2)}% above avg cost</p>
           )}
           {tp.avgPrice && (

@@ -8,6 +8,7 @@ import PageHeader from '../ui/PageHeader'
 import ServiceStatusBar from '../ui/ServiceStatusBar'
 import WorkspaceTabs from '../ui/WorkspaceTabs'
 import useServiceAction from '../../hooks/useServiceAction'
+import { useQueryTab } from '../../hooks/useQueryTab'
 import { memo, useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback, useSyncExternalStore } from 'react'
 import { Link } from '../../lib/router'
 import { Play, Square, Volume2, VolumeX, BarChart3 } from '../icons'
@@ -133,6 +134,8 @@ const MarketStatus = memo(function MarketStatus({ connected, status, subscribe, 
   )
 })
 
+const UPDOWN_TAB_IDS = ['manual', 'signals']
+
 export default function UpDownDashboard() {
   const { connected, subscribeTicks, subscribeIndicators, getIndicators, signal, clearSignal } = useUpDownSocket()
   // After a perp reset or a price source switch, the indicator packet and tick received before it
@@ -141,7 +144,7 @@ export default function UpDownDashboard() {
   const [staleTick, setStaleTick] = useState(null)
   const latestTickRef = useRef(null)
   useEffect(() => subscribeTicks?.(tick => { latestTickRef.current = tick }), [subscribeTicks])
-  const [activeTab, setActiveTab] = useState('manual')
+  const [activeTab, setActiveTab] = useQueryTab(UPDOWN_TAB_IDS, 'manual')
   const [audioEnabled, setAudioEnabled] = useState(false)
   const notify = useNotify()
   const prevSignalRef = useRef(null)
@@ -252,16 +255,6 @@ export default function UpDownDashboard() {
 
   const marketActions = useMemo(() => (
     <>
-      {/* Audio toggle */}
-      <Button
-        onClick={() => setAudioEnabled(prev => !prev)}
-        variant={audioEnabled ? 'primary' : 'secondary'} size="icon" touchTarget="always" className="shrink-0"
-        title={audioEnabled ? 'Disable audio alerts' : 'Enable audio alerts'}
-        aria-label={audioEnabled ? 'Disable audio alerts' : 'Enable audio alerts'}
-      >
-        {audioEnabled ? <Volume2 size={14} /> : <VolumeX size={14} />}
-      </Button>
-
       {/* Start/Stop */}
       {isRunning ? (
         <Button
@@ -283,7 +276,7 @@ export default function UpDownDashboard() {
         </Button>
       )}
     </>
-  ), [audioEnabled, isRunning, serviceBusy, runServiceAction])
+  ), [isRunning, serviceBusy, runServiceAction])
 
   // A source switch remounts the charts so they reload history at the new venue.
   const chartSource = Object.hasOwn(PRICE_SOURCE_LABELS, status?.priceSource ?? '') ? status.priceSource : null
@@ -352,16 +345,6 @@ export default function UpDownDashboard() {
           <PageHeader
             title="UpDown BTC Perp Longs"
             description="Open / Hold / Close — single-lot 0.01 BTC perpetual contract"
-            actions={
-              <Link
-                to="/updown/analysis"
-                className="flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-1.5 px-2.5 py-1.5 bg-gray-700 hover:bg-gray-600 rounded-sm text-xs text-gray-300 hover:text-white transition-colors"
-                title="Scorecard Analysis"
-              >
-                <BarChart3 size={14} />
-                <span>Analysis</span>
-              </Link>
-            }
           />
 
           <MarketStatus
@@ -441,6 +424,29 @@ export default function UpDownDashboard() {
           aria-labelledby="updown-tab-signals"
           className="space-y-4"
         >
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <Button
+              onClick={() => setAudioEnabled(prev => !prev)}
+              aria-pressed={audioEnabled}
+              variant={audioEnabled ? 'primary' : 'secondary'}
+              size="compact-xs"
+              touchTarget="always"
+              className="shrink-0 gap-1.5 font-medium"
+              title={audioEnabled ? 'Disable paper-fill audio alerts' : 'Enable paper-fill audio alerts'}
+            >
+              {audioEnabled ? <Volume2 size={14} aria-hidden="true" /> : <VolumeX size={14} aria-hidden="true" />}
+              <span>Paper-fill audio</span>
+            </Button>
+            <Link
+              to="/updown/analysis"
+              className="flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-1.5 px-3 py-1.5 bg-gray-700 hover:bg-gray-600 rounded-sm text-xs font-medium text-gray-200 hover:text-white transition-colors"
+              title="Scorecard Analysis"
+            >
+              <BarChart3 size={14} aria-hidden="true" />
+              <span>Analysis</span>
+            </Link>
+          </div>
+
           <p role="note" className="rounded-lg border border-amber-600/40 bg-amber-900/20 p-3 text-sm text-amber-200">
             <span className="font-semibold">Unproven signal.</span> This automated Open / Hold / Close signal has not yet proven as good as human intuition. In replays of past prices it lost money after costs, while the manual trades in Trade History were profitable. Treat it as context, not as a trade call.
           </p>

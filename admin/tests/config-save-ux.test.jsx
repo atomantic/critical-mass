@@ -74,6 +74,16 @@ describe('config save response handling', () => {
     expect(document.activeElement).toBe(screen.getByRole('button', { name: /Available: \$500/ }))
   })
 
+  it('publishes the action bar height for focus scroll padding while mounted (#3426)', async () => {
+    const height = vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(134)
+    const view = await renderFundConfig(render, config)
+    const published = () => document.documentElement.style.getPropertyValue('--sticky-top-height')
+    expect(published()).toBe('134px')
+    view.unmount()
+    expect(published()).toBe('0px')
+    height.mockRestore()
+  })
+
   it('keeps the labelled Dry Run switch through dirty, pending and reset states, and a regime fund has no Enabled switch', async () => {
     let finishToggle
     mockApi(['GET /api/presets/aggressiveness', 'PUT /api/coinbase/config'], (url, options = {}) => options.method === 'PUT'

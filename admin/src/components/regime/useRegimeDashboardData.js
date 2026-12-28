@@ -100,8 +100,7 @@ export default function useRegimeDashboardData(exchange, pair, pairQuery) {
     if (result.ok && result.data?.presets && typeof result.data.presets === 'object') return { ok: true, data: result.data.presets }
     return { ok: false, error: `Presets unavailable${result.ok ? '' : ` (HTTP ${result.status})`}` }
   }, [])
-  const { data: presets, error: presetsError, loading: presetsReading, reload: fetchPresets } = useOwnedResource(readPresets, { key: 'presets' })
-  const presetsLoading = presetsReading && !presets && !presetsError
+  const { data: presets, error: presetsError, reload: fetchPresets } = useOwnedResource(readPresets, { key: 'presets' })
 
   // Sync config from status updates (hot-reload without refresh)
   useEffect(() => {
@@ -222,5 +221,5 @@ export default function useRegimeDashboardData(exchange, pair, pairQuery) {
     fetchFills()
   }, [exchange, fetchConfig, fetchFills])
 
-  return { status, config, loading, fillsLoading, chartLoading, presetsLoading, error, stale, retry, reads, fillsUnavailable: Boolean(reads.fills.error), liveFills, fillAggregates, presets, presetsError, retryPresets: fetchPresets, isRunning, prevPrice, priceHistory, atrHistory, regimeHistory, unreachable, fetchStatus, fetchConfig, fetchFills }
+  return { status, config, loading, fillsLoading, chartLoading, error, stale, retry, fillsUnavailable: Boolean(reads.fills.error), liveFills, fillAggregates, presets, isRunning, prevPrice, priceHistory, atrHistory, regimeHistory, unreachable, fetchStatus, fetchConfig, fetchFills }
 }

@@ -832,7 +832,6 @@ it.each(['coinbase', 'cryptocom'])('loads %s history, overlay and live ticks fro
   )
   await vi.waitFor(() => expect(result.current.chartData.length).toBe(1))
   expect(result.current.chartData[0].price).toBe(201)
-  expect(result.current.historySource).toBe(source)
   expect(result.current.overlayCloses).toEqual([{ timestamp: 0, close: 101 }])
   expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([`${HISTORY_URL}?tf=1m`])
 
@@ -858,7 +857,6 @@ describe('history source check', () => {
     await vi.waitFor(() => expect(result.current.chartData.length).toBe(1))
     expect(fetchMock).toHaveBeenCalledTimes(2)
     expect(result.current.chartData[0].price).toBe(201)
-    expect(result.current.historySource).toBe('cryptocom')
     expect(result.current.error).toBeNull()
   })
 

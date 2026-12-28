@@ -12,6 +12,7 @@ import { Camera, Upload, Check, X, Loader2 } from '../icons'
 import { Link } from '../../lib/router'
 import { createRequestOwner } from '../../utils/requestOwner.mjs'
 import { apiGet, apiRequest } from '../../utils/apiClient'
+import { formatOperatorErrorText } from '../../utils/formatOperatorError.mjs'
 import { pnlColorClass } from '../../utils/pnlFormat.mjs'
 
 const quoteUsdOptions = { decimals: 0, maxDecimals: 3 }
@@ -24,7 +25,7 @@ async function readProviders(options) {
   const result = await apiGet('/api/updown/providers', options)
   return result.ok
     ? { ok: true, data: result.data.providers || [] }
-    : { ok: false, error: `Could not load AI providers (${result.error}).` }
+    : { ok: false, error: `Could not load AI providers (${formatOperatorErrorText(result.error)}).` }
 }
 
 async function prepareScreenshot(file) {
@@ -147,7 +148,8 @@ export default function ContractScreenshot({ rootRef: dropZoneRef, saving, onApp
     setAnalyzing(false)
 
     if (!result.ok) {
-      setScreenshotError(result.status === 0 ? `Request failed: ${result.error}` : result.error)
+      const formatted = formatOperatorErrorText(result.error)
+      setScreenshotError(result.status === 0 ? `Request failed: ${formatted}` : formatted)
       return
     }
 
@@ -196,7 +198,7 @@ export default function ContractScreenshot({ rootRef: dropZoneRef, saving, onApp
       try {
         await recordAppQuote(quoteDraft)
       } catch (err) {
-        setScreenshotError(`Quote not recorded, contract not applied: ${err.message}`)
+        setScreenshotError(`Quote not recorded, contract not applied: ${formatOperatorErrorText(err?.message)}`)
         return
       } finally {
         recordingRef.current = false

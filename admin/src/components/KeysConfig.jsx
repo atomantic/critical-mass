@@ -15,6 +15,7 @@ import { plural } from '../utils/plural.mjs'
 import { apiGet, apiPost, apiPut, apiDelete, describeMutationFailure } from '../utils/apiClient'
 import { useNotify } from './useToast'
 import { useUnsavedChanges } from '../lib/routerContext'
+import { useStickyHeight } from '../hooks/useStickyHeight'
 import { formatExchangeName } from './exchangeStyles'
 
 function getConnectionResult(testResult, exchangeName) {
@@ -78,6 +79,7 @@ function KeysConfig({ exchange, funds = [], onSave }) {
   const writePendingRef = useRef(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const notify = useNotify()
+  const saveBarRef = useStickyHeight('--sticky-bottom-height')
   const [showSecrets, setShowSecrets] = useState(false)
   const [testing, setTesting] = useState(false)
   const [testResult, setTestResult] = useState(null)
@@ -488,8 +490,9 @@ function KeysConfig({ exchange, funds = [], onSave }) {
 
       {showStickySaveBar && (
         <div
+          ref={saveBarRef}
           data-settings-save-bar=""
-          className="sticky bottom-4 z-10 bg-gray-800/95 backdrop-blur-xs border border-gray-700 rounded-lg px-4 py-3 shadow-lg"
+          className="[@media(min-height:480px)]:sticky bottom-4 z-10 bg-gray-800/95 backdrop-blur-xs border border-gray-700 rounded-lg px-4 py-3 shadow-lg"
           style={{ bottom: 'calc(1rem + var(--alert-banner-height, 0px))' }}
         >
           <SaveBar

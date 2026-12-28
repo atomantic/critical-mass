@@ -226,7 +226,6 @@ const describeLayoutTranslation = async ({ zipPath, archive, snapshot, destinati
 };
 
 module.exports = {
-  FUND_STATE_FILENAMES,
   NON_EXCHANGE_DIRS,
   groupExchangeFiles,
   collectRootFilesFromEntries,

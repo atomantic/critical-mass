@@ -63,8 +63,8 @@ describe('isGatewayOrigin', () => {
   })
 
   it('rejects unlisted, malformed, and non-origin values', () => {
-    assert.equal(isGatewayOrigin('http://void.gateway.example.ts.net:5571', listed), false)
-    assert.equal(isGatewayOrigin('https://void.gateway.example.ts.net', listed), false)
+    assert.equal(isGatewayOrigin('http://gateway.example.ts.net:5571', listed), false)
+    assert.equal(isGatewayOrigin('https://gateway.example.ts.net', listed), false)
     assert.equal(isGatewayOrigin('http://100.64.0.10:5570', listed), false)
     assert.equal(isGatewayOrigin('http://localhost:5572', listed), false)
     assert.equal(isGatewayOrigin('http://evil.example', listed), false)
@@ -108,7 +108,7 @@ describe('createCorsMiddleware', () => {
   })
 
   it('passes through unlisted Tailscale and sibling-port preflights without CORS headers', () => {
-    for (const origin of ['https://void.gateway.example.ts.net', 'http://localhost:5572']) {
+    for (const origin of ['https://gateway.example.ts.net', 'http://localhost:5572']) {
       const headers = {}
       let status = null
       let nextCalled = false

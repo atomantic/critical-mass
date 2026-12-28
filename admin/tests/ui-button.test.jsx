@@ -181,3 +181,30 @@ it('RetryBanner keeps the retry action unavailable until the pending request cle
   fireEvent.click(within(container).getByRole('button', { name: 'Retry' }))
   expect(onRetry).toHaveBeenCalledOnce()
 })
+
+it('Button and ToggleSwitch keep their state in Windows High Contrast (forced colors), where fills and rings are dropped', () => {
+  render(<>
+    <Button aria-pressed={true}>Pressed</Button>
+    <Button aria-pressed={false}>Unpressed</Button>
+  </>)
+  const pressed = screen.getByRole('button', { name: 'Pressed' })
+  expect(pressed.className).toContain('forced-colors:aria-pressed:before:border-2')
+  expect(pressed.className).toContain('forced-colors:aria-pressed:before:absolute')
+
+  const { container, unmount } = render(<ToggleSwitch label="Dry Run" checked onChange={() => {}} />)
+  const on = within(container).getByRole('switch', { name: 'Dry Run' })
+  const onTrack = on.querySelector('span.inline-flex')
+  expect(onTrack.className).toContain('forced-colors:bg-[Highlight]')
+  expect(onTrack.className).toContain('forced-colors:forced-color-adjust-none')
+  expect(onTrack.querySelector('span.inline-block').className).toContain('forced-colors:bg-[HighlightText]')
+  expect(onTrack.querySelector('span.inline-block').className).toContain('forced-colors:group-disabled:bg-[Canvas]')
+  expect(onTrack.className).toContain('forced-colors:group-aria-disabled:bg-[GrayText]')
+  unmount()
+
+  const off = render(<ToggleSwitch label="Dry Run" checked={false} onChange={() => {}} />)
+  const offControl = within(off.container).getByRole('switch', { name: 'Dry Run' })
+  const offTrack = offControl.querySelector('span.inline-flex')
+  // An off track keeps its border, which forced colors draws, so it has no forced fill.
+  expect(offTrack.className).not.toContain('forced-colors:bg-[Highlight]')
+  expect(offTrack.querySelector('span.inline-block').className).toContain('forced-colors:bg-[ButtonText]')
+})

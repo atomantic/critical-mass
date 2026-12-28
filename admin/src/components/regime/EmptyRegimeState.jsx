@@ -1,4 +1,3 @@
-import React from 'react'
 import { Link } from '../../lib/router'
 import { useOwnedResource } from '../../hooks/useOwnedResource'
 import { apiGet } from '../../utils/apiClient'

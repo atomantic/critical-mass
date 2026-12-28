@@ -66,6 +66,14 @@ describe('formatOperatorError', () => {
     expect(formatOperatorErrorText('Engine unavailable: IPC not connected (coinbase)')).not.toContain('IPC not connected')
     expect(formatOperatorErrorText('Engine unavailable: IPC not connected (coinbase). Config unavailable')).toBe('Coinbase engine is offline. Config unavailable')
   })
+
+  it('falls back to Exchange when exchange is missing or blank and trims surrounding whitespace', () => {
+    expect(formatOperatorError('Engine unavailable: IPC not connected').headline).toBe('Exchange engine is offline')
+    expect(formatOperatorError('Engine unreachable', { exchange: '' }).headline).toBe('Exchange engine is offline')
+    expect(formatOperatorError('Engine unreachable', { exchange: '   ' }).headline).toBe('Exchange engine is offline')
+    expect(formatOperatorError('Engine error: timeout', { exchange: '  coinbase  ' }).headline).toBe('Coinbase engine error')
+    expect(formatOperatorError('Engine unavailable: IPC request timeout: regime:status (  cryptocom  )').headline).toBe('Crypto.com engine did not respond in time')
+  })
 })
 
 describe('unified offline connectivity banner on fund routes', () => {

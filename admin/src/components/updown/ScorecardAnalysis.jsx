@@ -162,8 +162,8 @@ export default function ScorecardAnalysis() {
       <div className="bg-gray-800 rounded-lg p-4 border border-gray-700">
         <div className="flex items-start gap-3">
           <Link
-            to="/updown"
-            aria-label="Back to UpDown dashboard"
+            to="/updown?tab=signals"
+            aria-label="Back to Experimental Signals"
             className="flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-sm text-gray-400 hover:text-white focus-visible:outline-2 focus-visible:outline-blue-400 transition-colors"
           >
             <ArrowLeft size={18} />
