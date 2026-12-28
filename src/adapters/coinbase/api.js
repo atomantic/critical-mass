@@ -6,7 +6,7 @@ const { getAuthHeaders } = require('./auth');
 const { paginateCursor } = require('./paginate');
 const { createBaseAdapter, isUsableOrderId, createPriceUnavailableError, markIncomplete } = require('../base-adapter');
 const {
-  parseStrictNonNegativeDecimal, prepareLimitOrder, buildRejectedLimitOrderResult,
+  parseStrictNonNegativeDecimal, parseOpenOrderFilledSize, withFilledSizeKnown, prepareLimitOrder, buildRejectedLimitOrderResult,
   toOrderFill, toReconciliationFill, toAccountFeeRates,
 } = require('../normalize');
 const { createExchangeRequester, readRetryDelay, createNetworkError, describeTransportError } = require('../http');
@@ -606,7 +606,7 @@ const createCoinbaseAdapter = (keysPath = null, { sleep = defaultSleep, random =
       // fails every `> 0` gate the same way undefined did before this fix).
       const originalSize = finiteFloat(limitCfg.base_size || stopCfg.base_size);
       const price = finiteFloat(limitCfg.limit_price || stopCfg.limit_price);
-      const filledSize = finiteFloat(order.filled_size);
+      const { filledSize, filledSizeKnown } = parseOpenOrderFilledSize(order.filled_size);
       // size is the REMAINING unfilled quantity, not the size the order was
       // originally placed for (issue #684 — a caller like the orphan-sell
       // detector wants "how much is still on the book," and reporting the
@@ -616,7 +616,7 @@ const createCoinbaseAdapter = (keysPath = null, { sleep = defaultSleep, random =
       // otherwise yield a negative size.
       const size = Math.max(0, originalSize - filledSize);
 
-      return {
+      return withFilledSizeKnown({
         orderId: order.order_id,
         productId: order.product_id,
         side: order.side,
@@ -627,7 +627,7 @@ const createCoinbaseAdapter = (keysPath = null, { sleep = defaultSleep, random =
         filledSize,
         createdTime: order.created_time,
         clientOrderId: order.client_order_id || null,
-      };
+      }, filledSizeKnown);
     });
     if (stoppedAt) markIncomplete(orders, stoppedAt);
     return orders;

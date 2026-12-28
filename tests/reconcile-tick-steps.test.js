@@ -146,9 +146,9 @@ describe('reconcileTick open-orders snapshot integration', () => {
     const getOrderCalls = [];
     /** @type {import('../src/types').OpenOrder[]} */
     const openOrders = [
-      { orderId: 'rung-1', productId: TEST_PAIR, side: 'BUY', status: 'OPEN', size: 0.01, originalSize: 0.01, price: 2900, filledSize: 0, createdTime: '2026-01-01T00:00:00.000Z' },
-      { orderId: 'rung-2', productId: TEST_PAIR, side: 'BUY', status: 'OPEN', size: 0.01, originalSize: 0.01, price: 2800, filledSize: 0, createdTime: '2026-01-01T00:00:00.000Z' },
-      { orderId: 'body-tp-1', productId: TEST_PAIR, side: 'SELL', status: 'OPEN', size: 0.001004, originalSize: 0.001004, price: 3100, filledSize: 0, createdTime: '2026-01-01T00:00:00.000Z' },
+      { orderId: 'rung-1', productId: TEST_PAIR, side: 'BUY', status: 'OPEN', size: 0.01, originalSize: 0.01, price: 2900, filledSize: 0, filledSizeKnown: true, createdTime: '2026-01-01T00:00:00.000Z' },
+      { orderId: 'rung-2', productId: TEST_PAIR, side: 'BUY', status: 'OPEN', size: 0.01, originalSize: 0.01, price: 2800, filledSize: 0, filledSizeKnown: true, createdTime: '2026-01-01T00:00:00.000Z' },
+      { orderId: 'body-tp-1', productId: TEST_PAIR, side: 'SELL', status: 'OPEN', size: 0.001004, originalSize: 0.001004, price: 3100, filledSize: 0, filledSizeKnown: true, createdTime: '2026-01-01T00:00:00.000Z' },
     ];
     const adapter = exchangeAdapterFixture({
       getOpenOrders: async () => {

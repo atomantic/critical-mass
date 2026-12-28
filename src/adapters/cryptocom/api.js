@@ -9,7 +9,7 @@ const {
   collectOrderFillsWithRetry, createPriceUnavailableError,
 } = require('../base-adapter');
 const {
-  parseStrictNonNegativeDecimal, prepareLimitOrder, buildRejectedLimitOrderResult, toOrderFill, toReconciliationFill,
+  parseStrictNonNegativeDecimal, parseOpenOrderFilledSize, withFilledSizeKnown, prepareLimitOrder, buildRejectedLimitOrderResult, toOrderFill, toReconciliationFill,
   takeReconciliationTradeId, priceTradeFees: priceTradeFeesShared, toAccountFeeRates,
 } = require('../normalize');
 const {
@@ -619,8 +619,11 @@ const createCryptocomAdapter = (keysPath = null, { sleep = defaultSleep, random 
       // non-numeric field too — e.g. quantity: "N/A" — which would otherwise
       // parse to NaN and poison the size subtraction below (issue #684).
       const quantity = finiteFloat(order.quantity || order.order_value);
-      const filledQty = finiteFloat(order.cumulative_quantity || order.filled_quantity);
-      return {
+      const rawFilled = order.cumulative_quantity !== undefined && order.cumulative_quantity !== null && order.cumulative_quantity !== ''
+        ? order.cumulative_quantity
+        : order.filled_quantity;
+      const { filledSize: filledQty, filledSizeKnown } = parseOpenOrderFilledSize(rawFilled);
+      return withFilledSizeKnown({
         orderId: order.order_id?.toString(),
         productId: order.instrument_name,
         side: (order.side || '').toUpperCase(),
@@ -635,7 +638,7 @@ const createCryptocomAdapter = (keysPath = null, { sleep = defaultSleep, random 
           ? new Date(order.create_time).toISOString()
           : new Date().toISOString(),
         clientOrderId: order.client_oid || null,
-      };
+      }, filledSizeKnown);
     });
   };
 

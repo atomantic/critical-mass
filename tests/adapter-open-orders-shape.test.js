@@ -418,4 +418,55 @@ describe('adapters report the order\'s clientOrderId', () => {
       assert.equal((await adapter.getOrder('CDC-ID')).clientOrderId, TAG);
     });
   });
+
+  it('all adapters set filledSizeKnown=true for valid executed amounts and filledSizeKnown=false when absent or malformed', async () => {
+    await withCoinbase({
+      orders: [
+        coinbaseOrder({ order_id: 'CB-ZERO', filled_size: '0' }),
+        coinbaseOrder({ order_id: 'CB-MISSING', filled_size: undefined }),
+        coinbaseOrder({ order_id: 'CB-BAD', filled_size: 'N/A' }),
+      ],
+      has_next: false,
+    }, async (adapter) => {
+      const orders = await adapter.getOpenOrders('BTC-USDC');
+      assert.deepEqual(orders.map(o => [o.orderId, o.filledSize, o.filledSizeKnown]), [
+        ['CB-ZERO', 0, true],
+        ['CB-MISSING', 0, false],
+        ['CB-BAD', 0, false],
+      ]);
+    });
+
+    await withKeyed(createGeminiAdapter, 'gemini', [
+      geminiOrder({ order_id: 801, executed_amount: '0' }),
+      geminiOrder({ order_id: 802, executed_amount: undefined }),
+      geminiOrder({ order_id: 803, executed_amount: 'N/A' }),
+    ], async (adapter) => {
+      const orders = await adapter.getOpenOrders('BTC-USD');
+      assert.deepEqual(orders.map(o => [o.orderId, o.filledSize, o.filledSizeKnown]), [
+        ['801', 0, true],
+        ['802', 0, false],
+        ['803', 0, false],
+      ]);
+    });
+
+    await withKeyed(createCryptocomAdapter, 'cryptocom', {
+      code: 0,
+      result: {
+        data: [
+          cryptocomOrder({ order_id: 'CDC-ZERO', cumulative_quantity: '0' }),
+          cryptocomOrder({ order_id: 'CDC-NUM-ZERO', cumulative_quantity: 0 }),
+          cryptocomOrder({ order_id: 'CDC-MISSING', cumulative_quantity: undefined }),
+          cryptocomOrder({ order_id: 'CDC-BAD', cumulative_quantity: 'N/A' }),
+        ],
+      },
+    }, async (adapter) => {
+      const orders = await adapter.getOpenOrders('BTC-USD');
+      assert.deepEqual(orders.map(o => [o.orderId, o.filledSize, o.filledSizeKnown]), [
+        ['CDC-ZERO', 0, true],
+        ['CDC-NUM-ZERO', 0, true],
+        ['CDC-MISSING', 0, false],
+        ['CDC-BAD', 0, false],
+      ]);
+    });
+  });
 });

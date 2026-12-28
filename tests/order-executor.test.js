@@ -2994,6 +2994,7 @@ describe('checkPendingOrderFills open-orders snapshot-first', () => {
     originalSize: 0.01,
     price: 90000,
     filledSize: 0,
+    filledSizeKnown: true,
     createdTime: '2026-01-01T00:00:00.000Z',
     ...fields,
   });
@@ -3154,16 +3155,20 @@ describe('checkPendingOrderFills open-orders snapshot-first', () => {
     }
   });
 
-  it('skips getOrder for non-advancing partials unless retryable, and always polls attached body TPs with any partial history', async () => {
+  it('skips getOrder for non-advancing partials unless retryable or regressed, and always polls attached body TPs with any partial history', async () => {
     const getOrderCalls = [];
     let failEntryRetryOnce = true;
     let snapshotBodyTpFilled = 0.004;
+    /** @type {Partial<import('../src/types').OpenOrder>} */
+    let retryableSummary = { status: 'PARTIALLY_FILLED', size: 0.007, filledSize: 0.003, filledSizeKnown: true };
+    /** @type {Partial<import('../src/types').OpenOrder>} */
+    let settledSummary = { status: 'PARTIALLY_FILLED', size: 0.006, filledSize: 0.004, filledSizeKnown: true };
     const booked = [];
 
     const adapter = {
       getOpenOrders: async () => [
-        openOrder({ orderId: 'entry-settled-partial', side: 'BUY', status: 'PARTIALLY_FILLED', size: 0.006, originalSize: 0.01, price: 90000, filledSize: 0.004 }),
-        openOrder({ orderId: 'entry-retryable', side: 'BUY', status: 'PARTIALLY_FILLED', size: 0.007, originalSize: 0.01, price: 89000, filledSize: 0.003 }),
+        openOrder({ orderId: 'entry-settled-partial', side: 'BUY', originalSize: 0.01, price: 90000, ...settledSummary }),
+        openOrder({ orderId: 'entry-retryable', side: 'BUY', originalSize: 0.01, price: 89000, ...retryableSummary }),
         openOrder({ orderId: 'detached-tp', side: 'SELL', status: 'PARTIALLY_FILLED', size: 0.008, originalSize: 0.01, price: 95000, filledSize: 0.002 }),
         openOrder({ orderId: 'attached-tp', side: 'SELL', status: 'OPEN', size: 0.01 - snapshotBodyTpFilled, originalSize: 0.01, price: 96000, filledSize: snapshotBodyTpFilled }),
       ],
@@ -3199,14 +3204,17 @@ describe('checkPendingOrderFills open-orders snapshot-first', () => {
 
     try {
       // Tick 1: all 4 orders have advancing partials (known=0) -> all 4 hit getOrder.
+      // entry-retryable gets partial 0.003 and onFillDetected returns false -> queued in retryablePartials.
       await exec.checkPendingOrderFills();
       await new Promise(setImmediate); // flush async onFillDetected outcomes
       assert.deepEqual(getOrderCalls, ['entry-settled-partial', 'entry-retryable', 'detached-tp', 'attached-tp']);
       getOrderCalls.length = 0;
 
-      // Tick 2: entry-settled-partial and detached-tp are non-advancing and NOT retryable -> skip getOrder.
-      // entry-retryable is in retryablePartials -> must call getOrder and retry booking.
+      // Tick 2: entry-settled-partial and detached-tp match known positive partials and are NOT retryable -> skip getOrder.
+      // entry-retryable open-order summary regresses to stale OPEN/0 while getOrder still reports 0.003 ->
+      // must NOT skip detail, must call getOrder and retry booking.
       // attached-tp has known partial > 0 -> must call getOrder even when snapshot under-reports filledSize=0.
+      retryableSummary = { status: 'OPEN', size: 0.01, filledSize: 0, filledSizeKnown: true };
       snapshotBodyTpFilled = 0;
       const tick2 = await exec.checkPendingOrderFills();
       await new Promise(setImmediate);
@@ -3215,15 +3223,269 @@ describe('checkPendingOrderFills open-orders snapshot-first', () => {
       const attachedStatus = tick2.statuses.get('attached-tp');
       assert.ok(attachedStatus && 'filledSize' in attachedStatus);
       assert.equal(attachedStatus.filledSize, 0.004, 'attached body_tp watermark must survive snapshot under-reporting');
+      assert.equal(booked.filter(b => b.orderId === 'entry-retryable').length, 2, 'retryable partial must be re-offered via getOrder even when summary says OPEN/0');
       getOrderCalls.length = 0;
 
-      // Tick 3: entry-retryable succeeded on tick 2 so only attached-tp (known > 0) needs getOrder.
+      // Tick 3: entry-retryable succeeded on tick 2 (no longer in retryablePartials),
+      // but its summary STILL says OPEN/0 against known positive 0.003, and
+      // entry-settled-partial also regresses to OPEN/0 against known positive 0.004 ->
+      // both must fall back to getOrder rather than trusting a regressed 0 summary.
+      settledSummary = { status: 'OPEN', size: 0.01, filledSize: 0, filledSizeKnown: true };
       const tick3 = await exec.checkPendingOrderFills();
-      assert.deepEqual(getOrderCalls, ['attached-tp']);
+      assert.deepEqual(getOrderCalls, ['entry-settled-partial', 'entry-retryable', 'attached-tp']);
       assert.equal(tick3.polled, 4);
-      assert.equal(booked.filter(b => b.orderId === 'entry-retryable').length, 2);
+      getOrderCalls.length = 0;
+
+      // Tick 4: once summaries match the known positive watermarks again, only attached-tp needs getOrder.
+      settledSummary = { status: 'PARTIALLY_FILLED', size: 0.006, filledSize: 0.004, filledSizeKnown: true };
+      retryableSummary = { status: 'PARTIALLY_FILLED', size: 0.007, filledSize: 0.003, filledSizeKnown: true };
+      const tick4 = await exec.checkPendingOrderFills();
+      assert.deepEqual(getOrderCalls, ['attached-tp']);
+      assert.equal(tick4.polled, 4);
     } finally {
       exec.clearTimers();
+    }
+  });
+
+  it('falls back to getOrder when adapter open-orders responses omit, corrupt, or contradict filled amounts even before a watermark', async () => {
+    const fs = require('fs');
+    const os = require('os');
+    const path = require('path');
+    const crypto = require('crypto');
+    const { fetchFixture } = require('./helpers/fetch-fixture');
+    const { createCoinbaseAdapter } = require('../src/adapters/coinbase/api');
+    const { createGeminiAdapter } = require('../src/adapters/gemini/api');
+    const { createCryptocomAdapter } = require('../src/adapters/cryptocom/api');
+
+    const origFetch = global.fetch;
+    const tempFiles = [];
+    const writeTmp = (name, obj) => {
+      const p = path.join(os.tmpdir(), `${name}-${process.pid}-${Math.random().toString(36).slice(2)}.json`);
+      fs.writeFileSync(p, JSON.stringify(obj));
+      tempFiles.push(p);
+      return p;
+    };
+
+    try {
+      // 1. Coinbase: missing filled_size, malformed filled_size, and PARTIALLY_FILLED with 0 must all fall back to getOrder,
+      //    while explicit OPEN + filled_size "0" takes the fast path.
+      const { privateKey } = crypto.generateKeyPairSync('ec', {
+        namedCurve: 'prime256v1',
+        privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+        publicKeyEncoding: { type: 'spki', format: 'pem' },
+      });
+      const cbAdapter = createCoinbaseAdapter(writeTmp('cb-snap', { name: 'organizations/t/apiKeys/k', privateKey }));
+      const cbDetailRequests = [];
+      global.fetch = fetchFixture(async (url) => {
+        const u = String(url);
+        if (u.includes('/orders/historical/batch')) {
+          return {
+            ok: true,
+            status: 200,
+            statusText: 'OK',
+            json: async () => ({
+              orders: [
+                {
+                  order_id: 'cb-quiet',
+                  product_id: 'BTC-USDC',
+                  side: 'BUY',
+                  status: 'OPEN',
+                  filled_size: '0',
+                  created_time: '2026-01-01T00:00:00Z',
+                  order_configuration: { limit_limit_gtc: { base_size: '0.01', limit_price: '90000' } },
+                },
+                {
+                  order_id: 'cb-missing-amt',
+                  product_id: 'BTC-USDC',
+                  side: 'BUY',
+                  status: 'OPEN',
+                  created_time: '2026-01-01T00:00:00Z',
+                  order_configuration: { limit_limit_gtc: { base_size: '0.01', limit_price: '90000' } },
+                },
+                {
+                  order_id: 'cb-malformed-amt',
+                  product_id: 'BTC-USDC',
+                  side: 'BUY',
+                  status: 'OPEN',
+                  filled_size: 'N/A',
+                  created_time: '2026-01-01T00:00:00Z',
+                  order_configuration: { limit_limit_gtc: { base_size: '0.01', limit_price: '90000' } },
+                },
+                {
+                  order_id: 'cb-inconsistent',
+                  product_id: 'BTC-USDC',
+                  side: 'BUY',
+                  status: 'PARTIALLY_FILLED',
+                  filled_size: '0',
+                  created_time: '2026-01-01T00:00:00Z',
+                  order_configuration: { limit_limit_gtc: { base_size: '0.01', limit_price: '90000' } },
+                },
+              ],
+              has_next: false,
+            }),
+          };
+        }
+        const m = /\/orders\/historical\/([^?]+)/.exec(u);
+        assert.ok(m, `unexpected Coinbase URL: ${u}`);
+        cbDetailRequests.push(m[1]);
+        return {
+          ok: true,
+          status: 200,
+          statusText: 'OK',
+          json: async () => ({
+            order: {
+              order_id: m[1],
+              product_id: 'BTC-USDC',
+              side: 'BUY',
+              status: 'PARTIALLY_FILLED',
+              filled_size: '0.003',
+              filled_value: '270',
+              average_filled_price: '90000',
+              completion_percentage: '30',
+              total_fees: '0.27',
+              created_time: '2026-01-01T00:00:00Z',
+            },
+          }),
+        };
+      });
+
+      const cbBooked = [];
+      const cbExec = createOrderExecutor('coinbase', baseConfig(), cbAdapter, 'BTC-USDC', {
+        onFillDetected: (orderId, fill) => { cbBooked.push({ orderId, filledSize: fill.filledSize }); },
+      });
+      cbExec.restorePendingOrder('cb-quiet', { type: 'entry', placedAt: Date.now() });
+      cbExec.restorePendingOrder('cb-missing-amt', { type: 'entry', placedAt: Date.now() });
+      cbExec.restorePendingOrder('cb-malformed-amt', { type: 'ladder_entry', placedAt: Date.now() });
+      cbExec.restorePendingOrder('cb-inconsistent', { type: 'entry', placedAt: Date.now() });
+      try {
+        const res = await cbExec.checkPendingOrderFills();
+        assert.equal(res.polled, 4);
+        assert.deepEqual(cbDetailRequests, ['cb-missing-amt', 'cb-malformed-amt', 'cb-inconsistent']);
+        assert.deepEqual(cbBooked.map(b => b.orderId), ['cb-missing-amt', 'cb-malformed-amt', 'cb-inconsistent']);
+      } finally {
+        cbExec.clearTimers();
+      }
+
+      // 2. Gemini: absent executed_amount and inconsistent remaining_amount < original_amount with executed_amount "0"
+      //    must fall back to getOrder, while explicit executed_amount "0" with matching remaining_amount takes fast path.
+      const gemAdapter = createGeminiAdapter(writeTmp('gem-snap', { apiKey: 'test-key', apiSecret: 'test-secret' }));
+      const gemDetailRequests = [];
+      global.fetch = fetchFixture(async (url, opts) => {
+        const u = String(url);
+        if (u.endsWith('/v1/orders')) {
+          return {
+            ok: true,
+            status: 200,
+            statusText: 'OK',
+            text: async () => JSON.stringify([
+              { order_id: '701', symbol: 'btcusd', side: 'buy', is_live: true, executed_amount: '0', original_amount: '0.01', remaining_amount: '0.01', price: '90000', timestampms: 1750000000000 },
+              { order_id: '702', symbol: 'btcusd', side: 'buy', is_live: true, original_amount: '0.01', remaining_amount: '0.01', price: '90000', timestampms: 1750000000000 },
+              { order_id: '703', symbol: 'btcusd', side: 'buy', is_live: true, executed_amount: '0', original_amount: '0.01', remaining_amount: '0.007', price: '90000', timestampms: 1750000000000 },
+            ]),
+          };
+        }
+        assert.ok(u.endsWith('/v1/order/status'), `unexpected Gemini URL: ${u}`);
+        const payload = JSON.parse(Buffer.from(opts.headers['X-GEMINI-PAYLOAD'], 'base64').toString('utf8'));
+        gemDetailRequests.push(String(payload.order_id));
+        return {
+          ok: true,
+          status: 200,
+          statusText: 'OK',
+          text: async () => JSON.stringify({
+            order_id: payload.order_id,
+            symbol: 'btcusd',
+            side: 'buy',
+            is_live: true,
+            executed_amount: '0.003',
+            original_amount: '0.01',
+            remaining_amount: '0.007',
+            avg_execution_price: '90000',
+            price: '90000',
+            timestampms: 1750000000000,
+          }),
+        };
+      });
+
+      const gemBooked = [];
+      const gemExec = createOrderExecutor('gemini', baseConfig(), gemAdapter, 'BTC-USD', {
+        onFillDetected: (orderId, fill) => { gemBooked.push({ orderId, filledSize: fill.filledSize }); },
+      });
+      gemExec.restorePendingOrder('701', { type: 'entry', placedAt: Date.now() });
+      gemExec.restorePendingOrder('702', { type: 'entry', placedAt: Date.now() });
+      gemExec.restorePendingOrder('703', { type: 'ladder_entry', placedAt: Date.now() });
+      try {
+        const res = await gemExec.checkPendingOrderFills();
+        assert.equal(res.polled, 3);
+        assert.deepEqual(gemDetailRequests, ['702', '703']);
+        assert.deepEqual(gemBooked.map(b => b.orderId), ['702', '703']);
+      } finally {
+        gemExec.clearTimers();
+      }
+
+      // 3. Crypto.com: absent cumulative_quantity/filled_quantity must fall back to getOrder,
+      //    while explicit cumulative_quantity "0" takes the fast path.
+      const cdcAdapter = createCryptocomAdapter(writeTmp('cdc-snap', { apiKey: 'test-key', apiSecret: 'test-secret' }));
+      const cdcDetailRequests = [];
+      global.fetch = fetchFixture(async (url, opts) => {
+        const body = JSON.parse(String(opts.body));
+        if (body.method === 'private/get-open-orders') {
+          return {
+            ok: true,
+            status: 200,
+            statusText: 'OK',
+            text: async () => JSON.stringify({
+              code: 0,
+              result: {
+                data: [
+                  { order_id: 'cdc-quiet', instrument_name: 'BTC_USD', side: 'BUY', status: 'ACTIVE', quantity: '0.01', cumulative_quantity: '0', price: '90000', create_time: 1750000000000 },
+                  { order_id: 'cdc-missing-amt', instrument_name: 'BTC_USD', side: 'BUY', status: 'ACTIVE', quantity: '0.01', price: '90000', create_time: 1750000000000 },
+                ],
+              },
+            }),
+          };
+        }
+        assert.equal(body.method, 'private/get-order-detail');
+        cdcDetailRequests.push(String(body.params.order_id));
+        return {
+          ok: true,
+          status: 200,
+          statusText: 'OK',
+          text: async () => JSON.stringify({
+            code: 0,
+            result: {
+              order_info: {
+                order_id: body.params.order_id,
+                instrument_name: 'BTC_USD',
+                side: 'BUY',
+                status: 'ACTIVE',
+                quantity: '0.01',
+                cumulative_quantity: '0.003',
+                avg_price: '90000',
+                cumulative_value: '270',
+                create_time: 1750000000000,
+              },
+            },
+          }),
+        };
+      });
+
+      const cdcBooked = [];
+      const cdcExec = createOrderExecutor('cryptocom', baseConfig(), cdcAdapter, 'BTC-USD', {
+        onFillDetected: (orderId, fill) => { cdcBooked.push({ orderId, filledSize: fill.filledSize }); },
+      });
+      cdcExec.restorePendingOrder('cdc-quiet', { type: 'entry', placedAt: Date.now() });
+      cdcExec.restorePendingOrder('cdc-missing-amt', { type: 'entry', placedAt: Date.now() });
+      try {
+        const res = await cdcExec.checkPendingOrderFills();
+        assert.equal(res.polled, 2);
+        assert.deepEqual(cdcDetailRequests, ['cdc-missing-amt']);
+        assert.deepEqual(cdcBooked.map(b => b.orderId), ['cdc-missing-amt']);
+      } finally {
+        cdcExec.clearTimers();
+      }
+    } finally {
+      global.fetch = origFetch;
+      for (const f of tempFiles) fs.rmSync(f, { force: true });
     }
   });
 

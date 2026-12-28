@@ -860,23 +860,35 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
     }
 
     /**
-     * Decide whether a snapshot open order proves the tracked order is still
-     * untouched on the book without needing full OrderDetails from getOrder.
-     * Never settle fills, advancing partials, or cancellations from OpenOrder
-     * fields because snapshots omit filledValue, averageFilledPrice, and fees.
+     * Decide whether an open-orders summary entry is safe to satisfy on the
+     * fast path without a targeted getOrder detail lookup. Summaries are not
+     * authoritative for settlement or stale/missing fields, so any missing or
+     * unverified filledSize, inconsistent status/remaining size, pending
+     * retryable partial, regressed amount (e.g. 0 vs known positive), or
+     * advancing partial falls back to getOrder.
      * @param {string} orderId
      * @param {PendingOrder} order
      * @param {import('../types').OpenOrder|undefined} openOrder
      */
     const isUntouchedSnapshotOrder = (orderId, order, openOrder) => {
       if (!openOrder || !isOpenStatus(openOrder) || isFilledStatus(openOrder)) return false;
-      const observed = openOrder.filledSize == null ? 0 : Number(openOrder.filledSize);
+      if (openOrder.filledSizeKnown !== true) return false;
+      const observed = typeof openOrder.filledSize === 'number' ? openOrder.filledSize : NaN;
       if (!Number.isFinite(observed) || observed < 0) return false;
+      if (normalizeOrderStatus(openOrder.status) === ORDER_STATUS.PARTIALLY_FILLED && observed === 0) {
+        return false;
+      }
+      if (observed === 0
+        && Number.isFinite(openOrder.originalSize) && openOrder.originalSize > 0
+        && Number.isFinite(openOrder.size) && openOrder.size < openOrder.originalSize) {
+        return false;
+      }
+      if (retryablePartials.has(order)) return false;
       const known = partialSizeFor(orderId, order);
       if (order.type === 'body_tp' && callbacks.isAttachedBodyTp?.(orderId)) {
         return observed === 0 && known === 0;
       }
-      return observed === 0 || (observed <= known && !retryablePartials.has(order));
+      return observed === known;
     };
 
     /** @type {Array<[string, PendingOrder]>} */

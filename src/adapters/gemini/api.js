@@ -9,7 +9,7 @@ const {
   collectOrderFillsWithRetry, isUsableOrderId, createPriceUnavailableError, isIncomplete, markIncomplete,
 } = require('../base-adapter');
 const {
-  parseStrictNonNegativeDecimal, prepareLimitOrder, buildRejectedLimitOrderResult, toOrderFill, toReconciliationFill,
+  parseStrictNonNegativeDecimal, parseOpenOrderFilledSize, withFilledSizeKnown, prepareLimitOrder, buildRejectedLimitOrderResult, toOrderFill, toReconciliationFill,
   takeReconciliationTradeId, priceTradeFees: priceTradeFeesShared, toAccountFeeRates,
 } = require('../normalize');
 const {
@@ -561,7 +561,7 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep, random = M
         // non-numeric field too — e.g. original_amount: "N/A" — which would
         // otherwise parse to NaN and poison the fallback subtraction below.
         const originalSize = finiteFloat(order.original_amount);
-        const filledSize = finiteFloat(order.executed_amount);
+        const { filledSize, filledSizeKnown } = parseOpenOrderFilledSize(order.executed_amount);
         // Gemini's /v1/orders response carries remaining_amount directly when
         // present; fall back to originalSize - filledSize so a payload that
         // omits it — or an older API shape — still yields a real number.
@@ -579,7 +579,7 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep, random = M
         const size = Number.isFinite(remainingParsed)
           ? remainingParsed
           : Math.max(0, originalSize - filledSize);
-        return {
+        return withFilledSizeKnown({
           orderId: order.order_id?.toString(),
           productId: order.symbol,
           side: order.side?.toUpperCase(),
@@ -590,7 +590,7 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep, random = M
           filledSize,
           createdTime: toIsoTimestamp(order),
           clientOrderId: order.client_order_id || null,
-        };
+        }, filledSizeKnown);
       });
   };
 
