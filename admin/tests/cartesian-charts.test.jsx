@@ -479,7 +479,7 @@ describe('ScorecardAnalysis charts', () => {
     render(<BrowserRouter><ScorecardAnalysis /></BrowserRouter>)
 
     expect(screen.getAllByRole('heading', { level: 1 }).map(el => el.textContent)).toEqual(['Scorecard Analysis'])
-    expect(screen.getByRole('link', { name: 'Back to UpDown dashboard' }).getAttribute('href')).toBe('/updown')
+    expect(screen.getByRole('link', { name: 'Back to Experimental Signals' }).getAttribute('href')).toBe('/updown?tab=signals')
     const ranges = within(screen.getByRole('group', { name: 'Analysis date range' }))
     expect(ranges.getByRole('button', { pressed: true }).textContent).toBe('7d')
     fireEvent.click(ranges.getByRole('button', { name: '3d', pressed: false }))
