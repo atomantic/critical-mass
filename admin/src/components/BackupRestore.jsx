@@ -580,6 +580,18 @@ function BackupRestore() {
           )}
           {compatibility?.legacy && <p>This legacy archive restores data files only and keeps the current fund configuration.</p>}
           {compatibility?.compatible && <p>The archive replaces the fund configuration. This machine keeps its credentials.</p>}
+          {compatibility?.compatible && Array.isArray(compatibility.funds) && (
+            compatibility.funds.length > 0 ? (
+              <div>
+                <p>This archive restores {plural(compatibility.funds.length, 'fund')}:</p>
+                <ul className="list-disc pl-5">
+                  {compatibility.funds.map(f => <li key={`${f.exchange}/${f.pair}`}>{f.exchange}/{f.pair} · {f.dryRun ? 'dry-run' : 'live'}</li>)}
+                </ul>
+              </div>
+            ) : (
+              <p>This archive carries no configured funds.</p>
+            )
+          )}
           {compatibility && !compatibility.legacy && !compatibility.compatible && (
             <StatusAlert tone="error" variant="inline">Archive configuration cannot be applied. {compatibility.error}</StatusAlert>
           )}
