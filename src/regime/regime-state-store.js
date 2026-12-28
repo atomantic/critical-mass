@@ -301,7 +301,8 @@ const loadFundRegimeState = (exchange, pair) => {
 
 /**
  * Cached, read-only variant of loadFundRegimeState for status builders.
- * Returns a private deep clone. Writers use the uncached loadFundRegimeState.
+ * Returns a deeply frozen cached reference without cloning; callers MUST NOT
+ * mutate the returned object. Writers use the uncached loadFundRegimeState.
  * @param {string} exchange
  * @param {string} pair
  */

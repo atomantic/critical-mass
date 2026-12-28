@@ -219,8 +219,25 @@ const statSignature = (file) => {
 };
 
 /**
- * Read-only counterpart of loadRegimeState for status builders. Returns a deep
- * clone of the cached parse. Missing and corrupt files are never cached.
+ * Recursively freeze objects and arrays so the shared read-only regime-state
+ * cache cannot be mutated accidentally by callers.
+ * @template T
+ * @param {T} value
+ * @returns {T}
+ */
+const deepFreeze = (value) => {
+  if (!value || typeof value !== 'object' || Object.isFrozen(value)) return value;
+  Object.freeze(value);
+  for (const child of Object.values(value)) {
+    if (child && typeof child === 'object') deepFreeze(child);
+  }
+  return value;
+};
+
+/**
+ * Read-only counterpart of loadRegimeState for status builders. Returns a
+ * deeply frozen cached reference without cloning; callers MUST NOT mutate the
+ * returned object. Missing and corrupt files are never cached.
  * @param {string} exchange
  * @param {string|undefined} pair
  * @param {{createInitialRegimePositionState: Function, createInitialRegimeState: Function, migrateLegacyPositionFields: Function, migrateRegimePosition: Function}} domain
@@ -236,16 +253,16 @@ const loadRegimeStateReadOnly = (exchange, pair, domain, { now = Date.now() } = 
   const signature = statSignature(stateFile);
   if (signature === null) {
     readOnlyRegimeCache.delete(stateFile);
-    return loadRegimeState(exchange, pair, domain, false);
+    return deepFreeze(loadRegimeState(exchange, pair, domain, false));
   }
 
   const cached = readOnlyRegimeCache.get(stateFile);
   if (cached && cached.signature === signature && now - cached.loadedAt < READ_ONLY_REGIME_MAX_AGE_MS) {
-    return structuredClone(cached.state);
+    return cached.state;
   }
 
   readOnlyRegimeCache.delete(stateFile);
-  const state = loadRegimeState(exchange, pair, domain, true);
+  const state = deepFreeze(loadRegimeState(exchange, pair, domain, true));
   // A removed/unpolled fund never looks itself up again, so nothing could drop
   // its entry lazily (and a fund removed through config keeps its state dir).
   // Every live stopped fund re-reads at least once per max age, so anything
@@ -254,7 +271,7 @@ const loadRegimeStateReadOnly = (exchange, pair, domain, { now = Date.now() } = 
     if (now - entry.loadedAt >= READ_ONLY_REGIME_ABANDONED_MS) readOnlyRegimeCache.delete(file);
   }
   readOnlyRegimeCache.set(stateFile, { signature, loadedAt: now, state });
-  return structuredClone(state);
+  return state;
 };
 
 /**
