@@ -122,7 +122,9 @@ describe('route error handling (issue #530)', () => {
       assert.equal(res.status, 400);
       assert.deepStrictEqual(JSON.parse(text), { success: false, error: 'Request body is not valid JSON' });
       assert.doesNotMatch(text, new RegExp(marker));
-      assert.doesNotMatch(logged.join('\n'), new RegExp(marker));
+      const logText = logged.join('\n');
+      assert.match(logText, /Request body is not valid JSON/);
+      assert.doesNotMatch(logText, new RegExp(marker));
     } finally {
       console.error = originalConsoleError;
       await close(server);
