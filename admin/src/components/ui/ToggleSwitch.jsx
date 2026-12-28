@@ -41,7 +41,7 @@ export default function ToggleSwitch({
           }`}>
             <span className={`inline-block h-3 w-3 transform rounded-full transition-transform forced-colors:forced-color-adjust-none ${
               checked
-                ? `translate-x-4.5 ${checkedThumbColor} forced-colors:bg-[HighlightText] forced-colors:group-disabled:bg-[GrayText]`
+                ? `translate-x-4.5 ${checkedThumbColor} forced-colors:bg-[HighlightText] forced-colors:group-disabled:bg-[Canvas]`
                 : 'translate-x-1 bg-white forced-colors:bg-[ButtonText] forced-colors:group-disabled:bg-[GrayText]'
             }`} />
           </span>

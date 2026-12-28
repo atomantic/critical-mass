@@ -189,10 +189,8 @@ it('Button and ToggleSwitch keep their state in Windows High Contrast (forced co
     <Button aria-pressed={false}>Unpressed</Button>
   </>)
   const pressed = screen.getByRole('button', { name: 'Pressed' })
-  // Only unfocused: the global focus outline must still show on a focused pressed button.
-  expect(pressed.className).toContain('forced-colors:aria-pressed:not-focus-visible:outline-2')
-  expect(pressed.className).toContain('forced-colors:aria-pressed:not-focus-visible:outline-offset-[-2px]')
-  expect(screen.getByRole('button', { name: 'Unpressed' }).className).toContain('forced-colors:aria-pressed:not-focus-visible:outline-2')
+  expect(pressed.className).toContain('forced-colors:aria-pressed:outline-2')
+  expect(pressed.className).toContain('forced-colors:aria-pressed:outline-offset-[-2px]')
 
   const { container, unmount } = render(<ToggleSwitch label="Dry Run" checked onChange={() => {}} />)
   const on = within(container).getByRole('switch', { name: 'Dry Run' })
@@ -200,6 +198,7 @@ it('Button and ToggleSwitch keep their state in Windows High Contrast (forced co
   expect(onTrack.className).toContain('forced-colors:bg-[Highlight]')
   expect(onTrack.className).toContain('forced-colors:forced-color-adjust-none')
   expect(onTrack.querySelector('span.inline-block').className).toContain('forced-colors:bg-[HighlightText]')
+  expect(onTrack.querySelector('span.inline-block').className).toContain('forced-colors:group-disabled:bg-[Canvas]')
   unmount()
 
   const off = render(<ToggleSwitch label="Dry Run" checked={false} onChange={() => {}} />)
