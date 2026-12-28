@@ -1,9 +1,12 @@
-import { useEffect } from 'react'
+import { useEffect, useMemo } from 'react'
 import { Link } from '../lib/router'
 import { useOwnedResource } from '../hooks/useOwnedResource'
 import { BANNER_PRIORITY } from '../utils/bannerPriority.mjs'
 import { LEGACY_DCA_CHANGED_EVENT, describeLegacyDcaCounts } from '../utils/legacyDca.mjs'
 import { useActiveLegacyDcaFund, useRegisterBanners } from './ui/bannerStackStore'
+
+const EMPTY_FUNDS = []
+const EMPTY_BANNERS = []
 
 const fundKeyOf = (exchange, pair) => (
   exchange && pair ? `${String(exchange).toLowerCase()}/${pair}` : null
@@ -31,15 +34,18 @@ export default function LegacyDcaBanner({ suppressedFund = null }) {
   }, [reload])
 
   const suppressedKey = fundKeyOf(suppressedFund?.exchange, suppressedFund?.pair) || activePanelFund
-  const allFunds = Array.isArray(data?.funds) ? data.funds : []
-  const funds = suppressedKey
-    ? allFunds.filter(fund => fundKeyOf(fund.exchange, fund.pair) !== suppressedKey)
-    : allFunds
+  const allFunds = Array.isArray(data?.funds) ? data.funds : EMPTY_FUNDS
+  const funds = useMemo(
+    () => (suppressedKey
+      ? allFunds.filter(fund => fundKeyOf(fund.exchange, fund.pair) !== suppressedKey)
+      : allFunds),
+    [allFunds, suppressedKey],
+  )
   const flagSet = data?.simpleDcaEnabled === true
   // A refresh keeps the last good list on screen; a failed one hides it.
   const visible = Boolean(data && !error && (funds.length > 0 || flagSet))
 
-  const section = visible ? (
+  const section = useMemo(() => (visible ? (
     <section aria-labelledby="legacy-dca-banner-heading" className="bg-yellow-900/40 border border-yellow-600/60 rounded-lg px-4 py-3">
       <h2 id="legacy-dca-banner-heading" className="text-yellow-300 font-medium text-sm">
         {funds.length > 0 ? 'Simple DCA records need converting' : 'Simple DCA was removed'}
@@ -66,12 +72,14 @@ export default function LegacyDcaBanner({ suppressedFund = null }) {
         </p>
       )}
     </section>
-  ) : null
+  ) : null), [visible, funds, flagSet])
 
-  const registered = useRegisterBanners(
-    'legacy-dca-banner',
-    section ? [{ id: 'legacy-dca-banner', priority: BANNER_PRIORITY.LEGACY_DCA_BANNER, label: 'Simple DCA conversion', element: section }] : [],
+  const items = useMemo(
+    () => (section ? [{ id: 'legacy-dca-banner', priority: BANNER_PRIORITY.LEGACY_DCA_BANNER, label: 'Simple DCA conversion', element: section }] : EMPTY_BANNERS),
+    [section],
   )
+
+  const registered = useRegisterBanners('legacy-dca-banner', items)
 
   if (registered || !section) return null
 

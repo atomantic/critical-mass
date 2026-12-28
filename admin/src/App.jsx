@@ -134,6 +134,8 @@ function TradeEventListener({ isFundRoute, onBackgroundWarning }) {
   return null
 }
 
+const EMPTY_BANNERS = []
+
 function EngineConnectivityRegistrar({
   active,
   exchange,
@@ -145,7 +147,7 @@ function EngineConnectivityRegistrar({
   onRetry,
   retrying,
 }) {
-  const items = active ? [{
+  const items = useMemo(() => (active ? [{
     id: 'engine-connectivity',
     priority: BANNER_PRIORITY.ENGINE_CONNECTIVITY,
     label: 'Engine offline',
@@ -162,7 +164,7 @@ function EngineConnectivityRegistrar({
         className=""
       />
     ),
-  }] : []
+  }] : EMPTY_BANNERS), [active, exchange, pair, error, statusSilent, hasStatus, marketStale, onRetry, retrying])
   useRegisterBanners('engine-connectivity', items)
   return null
 }

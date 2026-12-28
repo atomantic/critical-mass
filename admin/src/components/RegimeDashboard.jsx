@@ -170,26 +170,41 @@ function RegimeDashboard({ exchange = 'coinbase', pair, onStart, starting = fals
     : null
   useReportActiveLegacyDcaFund(activeLegacyFundKey)
 
-  const dashboardBanners = []
-  if (loading) {
-    if (!shellHandlesOffline && unreachable) {
-      dashboardBanners.push({
-        id: 'dashboard-unreachable',
-        priority: BANNER_PRIORITY.ENGINE_UNREACHABLE,
-        label: 'Engine unreachable',
-        element: (
-          <StoppedBanner
-            hasStatus={hasStatus}
-            statusSilent={statusSilent}
-            marketStale={marketStale}
-            unreachable={unreachable}
-          />
-        ),
-      })
+  const cycleBuys = position.cycleBuys
+  const maxCycleBuys = config?.maxCycleBuys
+  const cycleResetHours = fieldValue(config, 'cycleResetHours')
+  const isDrawdownPaused = Boolean(risk?.isDrawdownPaused)
+  const currentDrawdownPercent = risk?.currentDrawdownPercent
+  const maxDrawdownPercent = fieldValue(riskConfig, 'maxDrawdownPercent')
+  const equityDepleted = Boolean(risk?.equityDepleted)
+  const drawdownResetHours = risk?.drawdownResetHours
+  const drawdownPair = pair || config?.productId
+  const positionCoverage = status?.positionCoverage
+  const fillDrift = status?.fillDrift
+
+  const dashboardBanners = useMemo(() => {
+    const banners = []
+    if (loading) {
+      if (!shellHandlesOffline && unreachable) {
+        banners.push({
+          id: 'dashboard-unreachable',
+          priority: BANNER_PRIORITY.ENGINE_UNREACHABLE,
+          label: 'Engine unreachable',
+          element: (
+            <StoppedBanner
+              hasStatus={hasStatus}
+              statusSilent={statusSilent}
+              marketStale={marketStale}
+              unreachable={unreachable}
+            />
+          ),
+        })
+      }
+      return banners
     }
-  } else {
+
     if (error && !shellCoversError) {
-      dashboardBanners.push({
+      banners.push({
         id: 'dashboard-error',
         priority: BANNER_PRIORITY.DASHBOARD_ERROR,
         label: 'Status error',
@@ -207,7 +222,7 @@ function RegimeDashboard({ exchange = 'coinbase', pair, onStart, starting = fals
 
     const effectiveUnreachable = shellHandlesOffline ? false : unreachable
     if (effectiveUnreachable) {
-      dashboardBanners.push({
+      banners.push({
         id: 'dashboard-unreachable',
         priority: BANNER_PRIORITY.ENGINE_UNREACHABLE,
         label: 'Engine unreachable',
@@ -224,7 +239,7 @@ function RegimeDashboard({ exchange = 'coinbase', pair, onStart, starting = fals
         ),
       })
     } else if (hasStatus && !isRunning && hasPriceOrPosition) {
-      dashboardBanners.push({
+      banners.push({
         id: 'engine-stopped',
         priority: BANNER_PRIORITY.ENGINE_STOPPED,
         label: 'Engine stopped',
@@ -243,7 +258,7 @@ function RegimeDashboard({ exchange = 'coinbase', pair, onStart, starting = fals
     }
 
     if (health.mode === 'AUTH_DENIED') {
-      dashboardBanners.push({
+      banners.push({
         id: 'auth-denied',
         priority: BANNER_PRIORITY.AUTH_DENIED,
         label: health.denialScope === 'orders' ? 'New orders refused' : 'API key denied',
@@ -258,54 +273,54 @@ function RegimeDashboard({ exchange = 'coinbase', pair, onStart, starting = fals
     }
 
     if (buysPaused) {
-      dashboardBanners.push({
+      banners.push({
         id: 'buys-paused',
         priority: BANNER_PRIORITY.BUYS_PAUSED,
         label: 'Buys paused',
         element: (
           <BuysPausedBanner
             buysPaused={buysPaused}
-            cycleBuys={position.cycleBuys}
-            maxCycleBuys={config?.maxCycleBuys}
+            cycleBuys={cycleBuys}
+            maxCycleBuys={maxCycleBuys}
             isRunning={isRunning}
             isDrainingOrClosed={isDrainingOrClosed}
             onResetCycle={handleResetCycle}
             resettingCycle={resettingCycle}
-            cycleResetHours={fieldValue(config, 'cycleResetHours')}
+            cycleResetHours={cycleResetHours}
           />
         ),
       })
     }
 
-    if (risk?.isDrawdownPaused) {
-      dashboardBanners.push({
+    if (isDrawdownPaused) {
+      banners.push({
         id: 'drawdown-paused',
         priority: BANNER_PRIORITY.DRAWDOWN_PAUSED,
         label: 'Drawdown pause',
         element: (
           <DrawdownPausedBanner
             isDrawdownPaused
-            currentDrawdownPercent={risk.currentDrawdownPercent}
-            maxDrawdownPercent={fieldValue(riskConfig, 'maxDrawdownPercent')}
-            equityDepleted={Boolean(risk?.equityDepleted)}
-            drawdownResetHours={risk?.drawdownResetHours}
+            currentDrawdownPercent={currentDrawdownPercent}
+            maxDrawdownPercent={maxDrawdownPercent}
+            equityDepleted={equityDepleted}
+            drawdownResetHours={drawdownResetHours}
             exchange={exchange}
-            pair={pair || config?.productId}
+            pair={drawdownPair}
             onRequestResume={openDrawdownResume}
           />
         ),
       })
     }
 
-    if (status?.positionCoverage?.hasLedgerGap === true || status?.fillDrift?.own?.orders > 0) {
-      dashboardBanners.push({
+    if (positionCoverage?.hasLedgerGap === true || fillDrift?.own?.orders > 0) {
+      banners.push({
         id: 'position-coverage',
         priority: BANNER_PRIORITY.POSITION_COVERAGE,
         label: 'Ledger gap',
         element: (
           <PositionCoverageBanner
-            coverage={status?.positionCoverage}
-            fillDrift={status?.fillDrift}
+            coverage={positionCoverage}
+            fillDrift={fillDrift}
             asset={asset}
             exchange={exchange}
             pair={pair}
@@ -316,7 +331,7 @@ function RegimeDashboard({ exchange = 'coinbase', pair, onStart, starting = fals
     }
 
     if (legacyDcaPanelActive) {
-      dashboardBanners.push({
+      banners.push({
         id: 'legacy-dca-panel',
         priority: BANNER_PRIORITY.LEGACY_DCA_PANEL,
         label: 'Simple DCA conversion',
@@ -333,7 +348,50 @@ function RegimeDashboard({ exchange = 'coinbase', pair, onStart, starting = fals
         ),
       })
     }
-  }
+
+    return banners
+  }, [
+    loading,
+    shellHandlesOffline,
+    unreachable,
+    hasStatus,
+    statusSilent,
+    marketStale,
+    error,
+    shellCoversError,
+    exchange,
+    stale,
+    retry,
+    isRunning,
+    hasPriceOrPosition,
+    health,
+    handleResumeFromAuthDenied,
+    resumingAuth,
+    buysPaused,
+    cycleBuys,
+    maxCycleBuys,
+    isDrainingOrClosed,
+    handleResetCycle,
+    resettingCycle,
+    cycleResetHours,
+    isDrawdownPaused,
+    currentDrawdownPercent,
+    maxDrawdownPercent,
+    equityDepleted,
+    drawdownResetHours,
+    drawdownPair,
+    openDrawdownResume,
+    positionCoverage,
+    fillDrift,
+    asset,
+    pair,
+    openReconcileDrawer,
+    legacyDcaPanelActive,
+    dcaState,
+    dcaStateError,
+    retryDcaState,
+    handlePreviewConvert,
+  ])
 
   const registeredInParentStack = useRegisterBanners('regime-dashboard', dashboardBanners)
 
