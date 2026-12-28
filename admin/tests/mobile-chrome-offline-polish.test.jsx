@@ -298,6 +298,84 @@ describe('Mobile chrome, placeholder, and offline state polish', () => {
     expect(screen.queryByRole('button', { name: /Paused/ })).toBeNull()
   })
 
+  it('virtualizes 2,000 wrapped rows into a bounded DOM window without data-log-spacer and re-anchors across container width changes', () => {
+    const observers = []
+    const OriginalResizeObserver = globalThis.ResizeObserver
+    globalThis.ResizeObserver = class MockResizeObserver {
+      constructor(cb) {
+        this.cb = cb
+        this.targets = new Set()
+        observers.push(this)
+      }
+      observe(target) { this.targets.add(target) }
+      unobserve(target) { this.targets.delete(target) }
+      disconnect() { this.targets.clear() }
+      trigger(entries = []) { this.cb(entries, this) }
+    }
+
+    try {
+      logStream.logs = Array.from({ length: 2000 }, (_, i) => ({
+        id: i + 1,
+        timestamp: '2026-12-27T02:03:12.558Z',
+        formattedTime: '02:03:12.558',
+        type: 'stdout',
+        line: `Wrapped entry #${i + 1} ` + 'w'.repeat(160),
+        lineLower: `wrapped entry #${i + 1} ` + 'w'.repeat(160),
+      }))
+      logStream.evictedCount = 0
+
+      render(
+        <ToastProvider>
+          <LogViewer processName="critical-mass-coinbase" exchange="coinbase" />
+        </ToastProvider>,
+      )
+
+      const region = screen.getByRole('region', { name: 'Coinbase exchange engine log output' })
+      let currentWidth = 360
+      Object.defineProperty(region, 'clientHeight', { value: 512, configurable: true })
+      Object.defineProperty(region, 'clientWidth', { get: () => currentWidth, configurable: true })
+
+      fireEvent.click(screen.getByRole('button', { name: 'Wrap' }))
+
+      // Wrap mode mounts only a bounded windowed slice instead of all 2,000 rows,
+      // omits data-log-spacer, and positions the window via translateY.
+      expect(region.querySelector('[data-log-spacer]')).toBeNull()
+      const initialRows = region.querySelectorAll('[data-log-row]')
+      expect(initialRows.length).toBeGreaterThan(0)
+      expect(initialRows.length).toBeLessThan(60)
+      expect(within(region).getByText(/Wrapped entry #2000/)).toBeTruthy()
+      const wrappedList = initialRows[0].parentElement
+      expect(wrappedList.style.transform).toMatch(/^translateY\(\d+(?:\.\d+)?px\)$/)
+
+      // Pause near the middle of the 2,000-row buffer
+      Object.defineProperty(region, 'scrollHeight', { value: 52022, configurable: true })
+      region.scrollTop = 26000
+      fireEvent.scroll(region)
+      expect(screen.getByRole('button', { name: 'Paused · Jump to latest' })).toBeTruthy()
+      const pausedRowCount = region.querySelectorAll('[data-log-row]').length
+      expect(pausedRowCount).toBeLessThan(60)
+      expect(within(region).getByText(/Wrapped entry #1000/)).toBeTruthy()
+
+      // Simulate container width change (e.g., resizing browser or toggling fullscreen):
+      // cached wrapped heights invalidate and the viewport stays anchored without snapping to top/bottom.
+      currentWidth = 900
+      act(() => {
+        for (const obs of observers) {
+          if (obs.targets.has(region)) {
+            obs.trigger([{ target: region }])
+          }
+        }
+      })
+
+      expect(screen.getByRole('button', { name: 'Paused · Jump to latest' })).toBeTruthy()
+      expect(region.scrollTop).toBeGreaterThan(0)
+      expect(region.scrollTop).toBeLessThan(51000)
+      expect(within(region).getByText(/Wrapped entry #1000/)).toBeTruthy()
+    } finally {
+      globalThis.ResizeObserver = OriginalResizeObserver
+    }
+  })
+
   it('omits 9-column table header and scroll region in TransactionsRegime when offline with no fills', async () => {
     fakeRealtime({ shared: true, startConnected: true })
     mockApi([
