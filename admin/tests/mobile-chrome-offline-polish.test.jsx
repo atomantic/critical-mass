@@ -41,8 +41,17 @@ function ToastTrigger() {
   return <button type="button" onClick={() => addToast({ type: 'info', message: 'Alert message' })}>Trigger</button>
 }
 
+const DEFAULT_LOG_ENTRY = {
+  id: 1,
+  timestamp: '2026-12-27T02:03:12.558Z',
+  type: 'stdout',
+  line: '[TAILING] Tailing last 500 lines from /var/log/coinbase-engine.log with a very long path that wraps on mobile viewports',
+}
+
 describe('Mobile chrome, placeholder, and offline state polish', () => {
   beforeEach(() => {
+    logStream.logs = [DEFAULT_LOG_ENTRY]
+    logStream.evictedCount = 0
     logStream.subscribed = true
     logStream.connected = true
     logStream.error = null
@@ -134,6 +143,159 @@ describe('Mobile chrome, placeholder, and offline state polish', () => {
     expect(wrappedRow.textContent).toContain('/var/log/coinbase-engine.log')
     expect(wrappedRow.querySelector('.whitespace-pre-wrap.break-words')).toBeTruthy()
     expect(logRegion.querySelector('[data-log-spacer]')).toBeNull()
+  })
+
+  it('anchors paused variable-height wrapped rows by measured DOM geometry and keeps auto-follow disabled on append and eviction', () => {
+    const makeLongEntry = (id) => ({
+      id,
+      timestamp: '2026-12-27T02:03:12.558Z',
+      formattedTime: '02:03:12.558',
+      type: 'stdout',
+      line: `Wrapped entry #${id} ` + 'x'.repeat(id % 2 === 0 ? 280 : 180),
+      lineLower: `wrapped entry #${id} ` + 'x'.repeat(id % 2 === 0 ? 280 : 180),
+    })
+
+    // 20 rows -> fixed ROW_STRIDE height would be 20*26-2+24 = 542px (maxScrollTop = 30px),
+    // while measured variable wrapped heights (90px / 140px) exceed 2,300px.
+    const rowHeightForId = (id) => (id % 2 === 0 ? 140 : 90)
+    const CONTAINER_TOP = 100
+    const VIEWPORT_HEIGHT = 512
+    const PADDING_TOP = 12
+    const PADDING_VERTICAL = 24
+    const ROW_GAP = 2
+
+    const wireMeasuredWrappedLayout = (region) => {
+      const rows = Array.from(region.querySelectorAll('[data-log-row]'))
+      let cursorY = PADDING_TOP
+      const geometryById = new Map()
+      rows.forEach((row, index) => {
+        const id = Number(row.getAttribute('data-log-id'))
+        const height = rowHeightForId(id)
+        const contentTop = cursorY
+        geometryById.set(id, { contentTop, height })
+        row.getBoundingClientRect = () => ({
+          top: CONTAINER_TOP + contentTop - region.scrollTop,
+          bottom: CONTAINER_TOP + contentTop + height - region.scrollTop,
+          height,
+          left: 0,
+          right: 340,
+          width: 340,
+          x: 0,
+          y: CONTAINER_TOP + contentTop - region.scrollTop,
+          toJSON: () => {},
+        })
+        cursorY += height + (index < rows.length - 1 ? ROW_GAP : 0)
+      })
+      const totalScrollHeight = rows.length > 0 ? cursorY - PADDING_TOP + PADDING_VERTICAL : 0
+      Object.defineProperty(region, 'scrollHeight', { value: totalScrollHeight, configurable: true })
+      Object.defineProperty(region, 'clientHeight', { value: VIEWPORT_HEIGHT, configurable: true })
+      region.getBoundingClientRect = () => ({
+        top: CONTAINER_TOP,
+        bottom: CONTAINER_TOP + VIEWPORT_HEIGHT,
+        height: VIEWPORT_HEIGHT,
+        left: 0,
+        right: 364,
+        width: 364,
+        x: 0,
+        y: CONTAINER_TOP,
+        toJSON: () => {},
+      })
+      return { geometryById, totalScrollHeight }
+    }
+
+    logStream.logs = Array.from({ length: 20 }, (_, i) => makeLongEntry(i + 1))
+    logStream.evictedCount = 0
+
+    const { rerender } = render(
+      <ToastProvider>
+        <LogViewer processName="critical-mass-coinbase" exchange="coinbase" />
+      </ToastProvider>,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Wrap' }))
+    const region = screen.getByRole('region', { name: 'Coinbase exchange engine log output' })
+    const initialLayout = wireMeasuredWrappedLayout(region)
+
+    // Scroll to 20px into entry #6 (well past fixed maxScrollTop=30, well above real DOM bottom)
+    const anchorEntryId = 6
+    const anchorTopBefore = initialLayout.geometryById.get(anchorEntryId).contentTop
+    const pausedScrollTop = anchorTopBefore + 20
+    expect(pausedScrollTop).toBeGreaterThan(500)
+    region.scrollTop = pausedScrollTop
+    fireEvent.scroll(region)
+
+    expect(screen.getByRole('button', { name: 'Paused · Jump to latest' })).toBeTruthy()
+    const anchorRowBefore = region.querySelector(`[data-log-id="${anchorEntryId}"]`)
+    const anchorViewportOffsetBefore = anchorRowBefore.getBoundingClientRect().top - region.getBoundingClientRect().top
+    expect(anchorViewportOffsetBefore).toBe(-20)
+
+    // Append 5 new long wrapped lines (no eviction)
+    logStream.logs = Array.from({ length: 25 }, (_, i) => makeLongEntry(i + 1))
+    rerender(
+      <ToastProvider>
+        <LogViewer processName="critical-mass-coinbase" exchange="coinbase" />
+      </ToastProvider>,
+    )
+    wireMeasuredWrappedLayout(region)
+    // Trigger one more append now that newly mounted rows also have measured DOM rects
+    logStream.logs = Array.from({ length: 26 }, (_, i) => makeLongEntry(i + 1))
+    rerender(
+      <ToastProvider>
+        <LogViewer processName="critical-mass-coinbase" exchange="coinbase" />
+      </ToastProvider>,
+    )
+    wireMeasuredWrappedLayout(region)
+
+    expect(region.scrollTop).toBe(pausedScrollTop)
+    expect(screen.getByRole('button', { name: 'Paused · Jump to latest' })).toBeTruthy()
+    const anchorRowAfterAppend = region.querySelector(`[data-log-id="${anchorEntryId}"]`)
+    expect(anchorRowAfterAppend.getBoundingClientRect().top - region.getBoundingClientRect().top).toBe(-20)
+
+    // Evict the first 3 long wrapped rows (IDs 1, 2, 3) while appending 3 new rows at the bottom
+    const evictedHeight = rowHeightForId(1) + ROW_GAP + rowHeightForId(2) + ROW_GAP + rowHeightForId(3) + ROW_GAP
+    // Update geometry for surviving rows so useLayoutEffect measures their post-eviction DOM offsets
+    const postEvictionTopById = new Map()
+    let cursor = PADDING_TOP
+    for (let id = 4; id <= 29; id += 1) {
+      postEvictionTopById.set(id, { contentTop: cursor, height: rowHeightForId(id) })
+      cursor += rowHeightForId(id) + (id < 29 ? ROW_GAP : 0)
+    }
+    const postEvictionScrollHeight = cursor - PADDING_TOP + PADDING_VERTICAL
+    Object.defineProperty(region, 'scrollHeight', { value: postEvictionScrollHeight, configurable: true })
+    for (const row of region.querySelectorAll('[data-log-row]')) {
+      const id = Number(row.getAttribute('data-log-id'))
+      const nextGeom = postEvictionTopById.get(id)
+      if (!nextGeom) continue
+      row.getBoundingClientRect = () => ({
+        top: CONTAINER_TOP + nextGeom.contentTop - region.scrollTop,
+        bottom: CONTAINER_TOP + nextGeom.contentTop + nextGeom.height - region.scrollTop,
+        height: nextGeom.height,
+        left: 0,
+        right: 340,
+        width: 340,
+        x: 0,
+        y: CONTAINER_TOP + nextGeom.contentTop - region.scrollTop,
+        toJSON: () => {},
+      })
+    }
+
+    logStream.logs = Array.from({ length: 26 }, (_, i) => makeLongEntry(i + 4))
+    logStream.evictedCount = 3
+    rerender(
+      <ToastProvider>
+        <LogViewer processName="critical-mass-coinbase" exchange="coinbase" />
+      </ToastProvider>,
+    )
+
+    expect(region.scrollTop).toBe(pausedScrollTop - evictedHeight)
+    expect(screen.getByRole('button', { name: 'Paused · Jump to latest' })).toBeTruthy()
+    const anchorRowAfterEviction = region.querySelector(`[data-log-id="${anchorEntryId}"]`)
+    expect(anchorRowAfterEviction.getBoundingClientRect().top - region.getBoundingClientRect().top).toBe(-20)
+
+    // Clicking the paused pill jumps to measured bottom and resumes auto-follow
+    fireEvent.click(screen.getByRole('button', { name: 'Paused · Jump to latest' }))
+    expect(region.scrollTop).toBe(postEvictionScrollHeight)
+    expect(screen.queryByRole('button', { name: /Paused/ })).toBeNull()
   })
 
   it('omits 9-column table header and scroll region in TransactionsRegime when offline with no fills', async () => {
