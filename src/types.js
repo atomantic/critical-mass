@@ -272,9 +272,17 @@
  * System health states:
  * - ACTIVE: Normal operation, entries allowed
  * - SAFE: Degraded conditions, entries blocked, TP orders maintained
- * - AUTH_DENIED: Exchange rejected the API key (e.g. IP not allowlisted);
- *   entries blocked, no auto-recovery timer — clears when an authenticated
- *   call succeeds again or the operator resumes
+ * - AUTH_DENIED: Exchange rejected the API key (e.g. IP not allowlisted) or is
+ *   refusing new orders; entries blocked. See DenialScope for how it clears
+ */
+
+/**
+ * @typedef {'account' | 'orders'} DenialScope
+ * What the exchange refused in AUTH_DENIED:
+ * - account: API access; clears when an authenticated call succeeds again or
+ *   the operator resumes
+ * - orders: a placement; clears when a placement succeeds or the operator
+ *   resumes, and entries are retried every 10 minutes
  */
 
 /**
@@ -370,6 +378,7 @@
  * @property {HealthMode} mode - Current health mode
  * @property {number} since - Timestamp when current mode started
  * @property {string|null} reason - Reason for current mode
+ * @property {DenialScope|null} denialScope - What AUTH_DENIED refused; null otherwise
  * @property {Object} healthChecks - Health check statuses
  * @property {boolean} healthChecks.wsConnected - WebSocket connection status
  * @property {number} healthChecks.lastTickerMs - Age of last ticker in ms
