@@ -177,10 +177,11 @@ function RegimeHealthListener() {
     const socket = getRealtimeClient()
     const handleHealthChange = (payload) => {
       if (!payload) return
-      const { exchange, pair, mode, reason } = payload
+      const { exchange, pair, mode, reason, denialScope } = payload
       const toast = regimeHealthToasts.get(mode)
       if (!toast || !exchange || !pair) return
-      addToast({ type: toast.type, title: `[${exchange}/${pair}] ${toast.title}`, message: reason })
+      const title = denialScope === 'orders' ? 'Exchange refusing new orders — trading paused' : toast.title
+      addToast({ type: toast.type, title: `[${exchange}/${pair}] ${title}`, message: reason })
     }
 
     socket.on('regime:health', handleHealthChange)

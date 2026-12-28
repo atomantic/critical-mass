@@ -126,6 +126,17 @@ describe('regime engine publishes advertised notification events (issue #1030)',
     }
   });
 
+  it('says new orders are refused, without IP allowlist advice, for an orders denial', (t) => {
+    const { eng, pair } = makeEngine();
+    const events = captureEvents(t, pair);
+
+    eng._test.healthMonitor.recordAuthDenied('403 Order entry is disabled', 'orders');
+
+    const [alert] = ofType(events, 'api_key_denied');
+    assert.match(alert.message, /refusing new orders.*403 Order entry is disabled/);
+    assert.doesNotMatch(alert.message, /allowlist|API key/i);
+  });
+
   it('publishes fund_reactivated with the fund pair when a drain is cancelled', async (t) => {
     const { eng, pair } = makeEngine();
     const events = captureEvents(t, pair);
