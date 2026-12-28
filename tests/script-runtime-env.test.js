@@ -74,6 +74,7 @@ describe('scripts load .env before resolving the data directory', () => {
     assert.equal(fromEnv.status, 1);
     assert.match(fromEnv.stdout, /Resolve an interrupted DCA conversion/);
     const fromShell = check({ CRITICAL_MASS_DATA_DIR: path.join(root, 'from-shell') });
+    assert.equal(fromShell.status, 0, fromShell.stderr + fromShell.stdout);
     assert.doesNotMatch(fromShell.stdout, /Resolve an interrupted DCA conversion/);
   });
 

@@ -106,7 +106,9 @@ export function ToastProvider({ children }) {
 
   const rememberFocusSource = (event) => {
     const from = event.relatedTarget
-    if (from instanceof Element && !event.currentTarget.contains(from)) returnFocusRef.current = from
+    if (from instanceof Element && event.currentTarget.contains(from)) return
+    // No source (focus came from nowhere) forgets the one from an earlier visit.
+    returnFocusRef.current = from
   }
 
   const addToast = useCallback(({ type = 'info', title, message, sticky = false }) => {
