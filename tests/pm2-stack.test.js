@@ -464,6 +464,7 @@ test('npm upgrade leaves the stack running when only UI, docs or test files chan
     [['admin/src/App.jsx', 'docs/a.md', '.changelog/RELEASE.md'], ['npm run build']],
     [['admin/package-lock.json'], ['npm ci --prefix admin', 'npm run build']],
     [['README.md', 'tests/a.test.js', '.github/workflows/ci.yml'], []],
+    [['Dockerfile', 'docker/pm2/package-lock.json', 'umbrel/umbrel-app.yml', '.quality.json'], []],
   ]) {
     const fixture = upgradeFixture({ changed });
     await fixture.run();
