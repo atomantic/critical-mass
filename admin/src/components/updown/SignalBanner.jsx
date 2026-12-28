@@ -48,9 +48,9 @@ const getHorizonArrow = (score) => {
   return { icon: Minus, label: 'text-gray-400' }
 }
 
-const RISK_TAG_STYLES = {
-  amber: 'bg-amber-950/70 text-amber-300 border border-amber-700/60',
-  red: 'bg-red-950/70 text-red-300 border border-red-800/60',
+const RISK_TAG_TONES = {
+  amber: 'warning',
+  red: 'closed',
 }
 
 function SignalPill({
@@ -74,9 +74,14 @@ function SignalPill({
         {children}
       </StatusBadge>
       {riskTag && (
-        <span className={`${RISK_TAG_STYLES[riskTone] ?? RISK_TAG_STYLES.amber} px-1.5 py-0.5 rounded text-2xs font-medium whitespace-nowrap`}>
+        <StatusBadge
+          tone={RISK_TAG_TONES[riskTone] ?? 'warning'}
+          appearance="soft"
+          size="compact"
+          className="font-medium whitespace-nowrap"
+        >
           {riskTag}
-        </span>
+        </StatusBadge>
       )}
       <InfoTooltip
         tip={tip}

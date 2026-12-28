@@ -192,6 +192,18 @@ describe('shared banner priority stack and LegacyDca deduplication', () => {
   })
 })
 
+describe('AuthDeniedBanner for refused orders', () => {
+  it('shows the exchange reason without the IP allowlist advice', () => {
+    const reason = 'Coinbase API 403: Order entry is disabled (PERMISSION_DENIED)'
+    render(<AuthDeniedBanner health={{ mode: 'AUTH_DENIED', denialScope: 'orders', reason }} handleResumeFromAuthDenied={vi.fn()} resumingAuth={false} />)
+
+    const banner = screen.getByRole('alert')
+    expect(banner.textContent).toContain('Exchange refusing new orders')
+    expect(banner.textContent).toContain(reason)
+    expect(banner.textContent).not.toMatch(/allowlist|API key/i)
+  })
+})
+
 describe('regime banners use StatusAlert ARIA roles and progressive disclosure', () => {
   it('exposes role=alert/status on all four banners and hides AuthDenied health.reason until toggled', () => {
     render(

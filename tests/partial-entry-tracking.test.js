@@ -388,6 +388,36 @@ describe('ledger drift sweep', () => {
     assert.equal(eng.getStatus().fillDrift.fills, 2, 'drift is surfaced on engine state');
   });
 
+  it('keeps the previous verdict and sends no cleared alert when the history is incomplete (issue #3442)', async (t) => {
+    const { markIncomplete } = require('../src/adapters/base-adapter');
+    const alerts = [];
+    const listener = (event) => { if (event.type === 'ledger_drift') alerts.push(event); };
+    tradeEvents.on('trade', listener);
+    t.after(() => tradeEvents.removeListener('trade', listener));
+    t.mock.method(console, 'warn', () => {});
+    t.mock.method(console, 'log', () => {});
+    // The onset alert covers the fund's own orders, so tag the missing order.
+    const eng = makeEngine({ getOrder: async () => ({ clientOrderId: createEngineClientOrderId('coinbase', TEST_PAIR) }) });
+    eng._getPositionState().engineStartTime = Date.now() - 86_400_000;
+
+    stubbedExchangeFills = [{ tradeId: 'missing-3442', orderId: 'order-3442', side: 'buy', price: 2500, size: 0.01, quoteAmount: 25, fee: 0.02, timestamp: Date.now() }];
+    await eng._test.sweepLedgerDrift();
+    const onset = eng._test.getFillDrift();
+    assert.equal(onset.fills, 1);
+    assert.equal(alerts.length, 1);
+
+    try {
+      // Page two came back malformed: the adapter returns what it has, marked.
+      reconciliationOverride = async () => markIncomplete([], 'malformed-page');
+      await eng._test.sweepLedgerDrift();
+      assert.equal(eng._test.getFillDrift(), onset, 'an incomplete read keeps the previous fillDrift');
+      assert.equal(alerts.length, 1, 'an incomplete read sends no drift-cleared alert');
+    } finally {
+      reconciliationOverride = null;
+      stubbedExchangeFills = [];
+    }
+  });
+
   it('publishes no verdict from a failed or cancelled history read (issue #966)', async () => {
     const eng = makeEngine({ getOrderFills: async () => [] });
     eng._getPositionState().engineStartTime = Date.now() - 300 * 86_400_000;

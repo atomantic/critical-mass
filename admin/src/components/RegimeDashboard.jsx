@@ -234,7 +234,7 @@ function RegimeDashboard({ exchange = 'coinbase', pair, onStart, starting = fals
       dashboardBanners.push({
         id: 'auth-denied',
         priority: BANNER_PRIORITY.AUTH_DENIED,
-        label: 'API key denied',
+        label: health.denialScope === 'orders' ? 'New orders refused' : 'API key denied',
         element: (
           <AuthDeniedBanner
             health={health}

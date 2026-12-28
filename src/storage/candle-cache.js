@@ -94,7 +94,9 @@ const buildCoinbasePages = (tf, hours, granularity, nowMs = Date.now()) => {
 /**
  * Fetch one 300-candle page from Coinbase public Exchange API.
  * @param {{tf: string, granularity: number, pageStartMs: number, pageEndMs: number}} page
- * @returns {Promise<{candles: Array<{open: number, high: number, low: number, close: number, volume: number, timestamp: number}>, fetchedAt: number}>}
+ * `ok` is false when the request failed or the reply was not a list, so callers can tell
+ * a failed page apart from a page that genuinely has no candles.
+ * @returns {Promise<{candles: Array<{open: number, high: number, low: number, close: number, volume: number, timestamp: number}>, fetchedAt: number, ok: boolean}>}
  */
 const fetchCoinbasePage = async ({ tf, granularity, pageStartMs, pageEndMs }) => {
   const url = `${COINBASE_EXCHANGE_URL}/products/BTC-USD/candles?granularity=${granularity}&start=${new Date(pageStartMs).toISOString()}&end=${new Date(pageEndMs).toISOString()}`;
@@ -113,9 +115,10 @@ const fetchCoinbasePage = async ({ tf, granularity, pageStartMs, pageEndMs }) =>
       timeframe: tf,
       status: res?.status,
     });
-    return { candles: [], fetchedAt };
+    return { candles: [], fetchedAt, ok: false };
   }
-  if (!Array.isArray(raw) || !raw.length) return { candles: [], fetchedAt };
+  if (!Array.isArray(raw)) return { candles: [], fetchedAt, ok: false };
+  if (!raw.length) return { candles: [], fetchedAt, ok: true };
 
   // Coinbase: [timestamp, low, high, open, close, volume] newest-first
   const candles = raw.map(c => ({
@@ -126,7 +129,7 @@ const fetchCoinbasePage = async ({ tf, granularity, pageStartMs, pageEndMs }) =>
     close: c[4],
     volume: c[5],
   }));
-  return { candles, fetchedAt };
+  return { candles, fetchedAt, ok: true };
 };
 
 /**
@@ -315,16 +318,20 @@ const createCandleCache = ({
 
     const pageResults = await mapWithConcurrency(pageJobs, SEED_FETCH_CONCURRENCY, fetchCoinbasePage);
 
-    /** @type {Map<string, {candles: Array<{open: number, high: number, low: number, close: number, volume: number, timestamp: number}>, fetchedAt: number}>} */
+    /** @type {Map<string, {candles: Array<{open: number, high: number, low: number, close: number, volume: number, timestamp: number}>, fetchedAt: number, failed: boolean}>} */
     const byTf = new Map();
     for (let i = 0; i < pageJobs.length; i++) {
       const { tf } = pageJobs[i];
-      const { candles, fetchedAt } = pageResults[i];
+      const { candles, fetchedAt, ok } = pageResults[i];
       let entry = byTf.get(tf);
       if (!entry) {
-        entry = { candles: [], fetchedAt: 0 };
+        entry = { candles: [], fetchedAt: 0, failed: false };
         byTf.set(tf, entry);
       }
+      // A timeframe is all or nothing: one failed page (e.g. the newest daily page) would
+      // leave history with a hole that isSeeded() would never report, so drop the whole
+      // timeframe and let the retry loop fetch it again.
+      if (!ok) entry.failed = true;
       if (candles.length > 0) entry.candles.push(...candles);
       if (fetchedAt > entry.fetchedAt) entry.fetchedAt = fetchedAt;
     }
@@ -332,7 +339,7 @@ const createCandleCache = ({
     const fetched = [];
     for (const { tf } of targetTimeframes) {
       const entry = byTf.get(tf);
-      if (!entry || entry.candles.length === 0) continue;
+      if (!entry || entry.failed || entry.candles.length === 0) continue;
       // Deduplicate by timestamp and sort oldest-first
       const seen = new Set();
       const candles = entry.candles

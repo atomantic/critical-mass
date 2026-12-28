@@ -8,6 +8,7 @@
  */
 
 const { getAdapter } = require('../adapters');
+const { isIncomplete } = require('../adapters/base-adapter');
 const { isDcaConversionFill } = require('../dca-legacy/dca-converter');
 const { roundAsset, roundUSDC } = require('../regime/volatility-utils');
 
@@ -68,6 +69,16 @@ const getUnaccountedFills = async (exchange, fillLedger, manualTradeStore, optio
     normalizedFills = await adapter.getReconciliationFills(pair, startTimestampMs, { signal, onProgress });
   } catch (err) {
     return { success: false, error: `Failed to fetch trades: ${err.message}` };
+  }
+
+  // A cut-short history cannot prove a fill is missing, and cannot prove none
+  // is. Report failure so no caller reads the partial list as a complete one.
+  if (isIncomplete(normalizedFills)) {
+    const reason = /** @type {any} */ (normalizedFills).incompleteReason || 'unknown';
+    return {
+      success: false,
+      error: `The exchange returned only part of its trade history (${reason}). Try the scan again.`,
+    };
   }
 
   const exchangeFills = indexFillsByTradeId(normalizedFills);

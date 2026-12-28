@@ -177,19 +177,18 @@ describe('config save response handling', () => {
     })
     await renderFundConfig(render, config)
     const field = screen.getByLabelText('Min Order Size (USD)')
-    const save = screen.getByRole('button', { name: /Save Configuration/ })
     fireEvent.change(field, { target: { value: '12' } })
-    fireEvent.click(save)
+    fireEvent.click(screen.getByRole('button', { name: /Save Configuration/ }))
     await screen.findByText(/Save again to retry/)
-    expect(save.disabled).toBe(false)
+    expect(screen.getByRole('button', { name: /Save Configuration/ }).disabled).toBe(false)
     fireEvent.change(field, { target: { value: retryValue } })
-    expect(save.disabled).toBe(false)
-    fireEvent.click(save)
+    expect(screen.getByRole('button', { name: /Save Configuration/ }).disabled).toBe(false)
+    fireEvent.click(screen.getByRole('button', { name: /Save Configuration/ }))
     await screen.findByText('Settings saved.')
     const bodies = fetch.mock.calls.filter(([, options]) => options?.method === 'PUT').map(([, options]) => JSON.parse(options.body))
     expect(bodies).toEqual([{ regime: { minOrderSizeUsdc: 12 } }, { regime: { minOrderSizeUsdc: Number(retryValue) } }])
     expect(screen.queryByText('Unsaved changes')).toBeNull()
-    expect(save.disabled).toBe(true)
+    expect(screen.queryByRole('button', { name: /Save Configuration/ })).toBeNull()
   })
 
   it('disables Dry Run on a running regime fund with a hint, and sends no write', async () => {
@@ -366,12 +365,12 @@ describe('config save response handling', () => {
     fireEvent.change(baseSizeInput, { target: { value: '75' } })
     fireEvent.blur(baseSizeInput)
     fireEvent.click(screen.getByRole('button', { name: 'Moderate' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Stage Moderate' }))
 
     expect(puts).toHaveLength(0)
-    expect(screen.getByText('Preset:').textContent).toContain('Moderate (staged)')
+    expect(screen.getByText('Preset:').textContent).toContain('Moderate')
+    expect(screen.getByText('Preset:').textContent).toContain('Staged')
     expect(screen.getByText('Auto-follow:').textContent).toContain('Off')
-    expect(screen.getByText('Staged in draft. Click Save Configuration above to apply all changes together.')).toBeTruthy()
+    expect(screen.getByText('Staged in draft. Click Save Configuration below to apply all changes together.')).toBeTruthy()
     expect(screen.getByLabelText('k Factor (ATR mult)').value).toBe('0.55')
     expect(baseSizeInput.value).toBe('75')
 
@@ -380,13 +379,12 @@ describe('config save response handling', () => {
     expect(baseSizeInput.value).toBe('50')
     expect(screen.getByLabelText('k Factor (ATR mult)').value).toBe('0.8')
     expect(screen.getByText('Auto-follow:').textContent).toContain('On')
-    expect(screen.getByText('Preset:').textContent).not.toContain('(staged)')
+    expect(screen.getByText('Preset:').textContent).not.toContain('Staged')
 
     // Edit and stage again, then Save Configuration in one combined payload
     fireEvent.change(baseSizeInput, { target: { value: '80' } })
     fireEvent.blur(baseSizeInput)
     fireEvent.click(screen.getByRole('button', { name: 'Moderate' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Stage Moderate' }))
     fireEvent.click(screen.getByRole('button', { name: 'Save Configuration' }))
 
     await waitFor(() => expect(puts).toHaveLength(1))
@@ -424,7 +422,6 @@ describe('config save response handling', () => {
     await waitFor(() => expect(kFactorInput.getAttribute('aria-invalid')).toBe('true'))
 
     fireEvent.click(screen.getByRole('button', { name: 'Moderate' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Stage Moderate' }))
     expect(kFactorInput.getAttribute('aria-invalid')).toBeNull()
   })
 

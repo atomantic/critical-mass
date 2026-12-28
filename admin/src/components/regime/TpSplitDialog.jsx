@@ -1,5 +1,6 @@
 import { Fragment, memo, useState } from 'react'
 import Button from '../ui/Button'
+import RetryBanner from '../ui/RetryBanner'
 import StatusAlert from '../ui/StatusAlert'
 import ModalDialog from '../ui/ModalDialog'
 import LoadingState from '../ui/LoadingState'
@@ -50,7 +51,7 @@ export default memo(TpSplitDialog)
 
 function TpSplitBody({ split, exchange, pairQuery, busy, error, onClose, onConfirm, quoteCurrency, asset }) {
   const url = `/api/${exchange}/regime/split-body-preview${pairQuery}&bodyId=${encodeURIComponent(split.bodyId)}`
-  const { data, error: loadError, loading } = useOwnedResource(url, { errorMessage: 'Could not load the split preview.' })
+  const { data, error: loadError, loading, reload } = useOwnedResource(url, { errorMessage: 'Could not load the split preview.' })
   const [pickedCut, setPickedCut] = useState(null)
 
   const units = data?.units ?? []
@@ -67,7 +68,17 @@ function TpSplitBody({ split, exchange, pairQuery, busy, error, onClose, onConfi
       </p>
 
       {loading && !data && <LoadingState message="Planning split…" className="text-sm text-center py-4" />}
-      {loadError && !data && <StatusAlert tone="error" variant="inline" className="text-sm mb-3">{loadError}</StatusAlert>}
+      {loadError && !data && (
+        <RetryBanner
+          variant="inline"
+          className="justify-between mb-3 text-sm"
+          message={loadError}
+          onRetry={reload}
+          retrying={loading}
+          disabled={busy}
+          size="xs"
+        />
+      )}
 
       {data && (
         <>

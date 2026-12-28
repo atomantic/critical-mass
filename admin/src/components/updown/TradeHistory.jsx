@@ -14,6 +14,8 @@ import { runDashboardAction } from '../../utils/dashboardAction.mjs'
 import { apiDelete, apiGet, apiRequest } from '../../utils/apiClient'
 import { completePagedItems } from '../../utils/pagedList.mjs'
 import { useOwnedResource } from '../../hooks/useOwnedResource'
+import { useMutationLocks } from '../../hooks/useMutationLocks'
+import { useUnsavedChanges } from '../../lib/routerContext'
 import { parseTradeAmountExpression } from './tradeAmountExpression'
 import { formatUsd, formatDateTime } from '../../utils/format.mjs'
 
@@ -61,7 +63,8 @@ function TradeHistory() {
   const importedAmountsId = useId()
   const { addToast } = useToast()
   const [deleteTrade, setDeleteTrade] = useState(null)
-  const [busy, setBusy] = useState(false)
+  const { isLocked, isBusy, runLocked } = useMutationLocks()
+  const busy = isBusy('trade')
   // A failed read keeps the last good list and reports the failure, so an
   // outage is never shown as "No trades recorded yet".
   const { data, error: loadError, reload: fetchTrades } = useOwnedResource(readTrades, { errorMessage: LOAD_ERROR })
@@ -72,6 +75,7 @@ function TradeHistory() {
   const [editId, setEditId] = useState(null)
   const [editingImported, setEditingImported] = useState(false)
   const [form, setForm] = useState({ date: '', cost: '', returnAmount: '', note: '', direction: '', boughtTime: '' })
+  const [initialForm, setInitialForm] = useState(null)
   const [validationErrors, setValidationErrors] = useState({})
   const [expandedId, setExpandedId] = useState(null)
   const formTitleId = useId()
@@ -85,6 +89,10 @@ function TradeHistory() {
   const parsedCost = parseTradeAmountExpression(form.cost)
   const parsedReturnAmount = parseTradeAmountExpression(form.returnAmount)
   const editingTrade = editId != null ? trades.find(t => t.id === editId) : null
+  const isFormDirty = showForm && initialForm != null && Object.keys(initialForm).some(
+    key => form[key] !== initialForm[key],
+  )
+  useUnsavedChanges(isFormDirty || busy)
 
   useEffect(() => {
     if (!focusRequest || busy || deleteTrade) return
@@ -95,10 +103,20 @@ function TradeHistory() {
     setFocusRequest(null)
   }, [focusRequest, busy, deleteTrade])
 
-  const resetForm = () => {
+  const createBlankForm = () => ({
     // Local calendar date: "Bought at" is a local time on this date, and the
     // UTC date is already tomorrow on a US evening.
-    setForm({ date: formatDateTime(new Date(), 'dateInput'), cost: '', returnAmount: '', note: '', direction: '', boughtTime: '' })
+    date: formatDateTime(new Date(), 'dateInput'),
+    cost: '',
+    returnAmount: '',
+    note: '',
+    direction: '',
+    boughtTime: '',
+  })
+
+  const resetForm = () => {
+    setForm(createBlankForm())
+    setInitialForm(null)
     setShowForm(false)
     setEditId(null)
     setEditingImported(false)
@@ -116,9 +134,9 @@ function TradeHistory() {
     setValidationErrors(current => ({ ...current, [field]: undefined }))
   }
 
-  const handleSubmit = async (e) => {
+  const handleSubmit = (e) => {
     e.preventDefault()
-    if (busy) return
+    if (isLocked('trade')) return
     const errors = {
       cost: Number.isNaN(parsedCost) ? INVALID_AMOUNT_MESSAGE : undefined,
       returnAmount: Number.isNaN(parsedReturnAmount) ? INVALID_AMOUNT_MESSAGE : undefined,
@@ -139,35 +157,39 @@ function TradeHistory() {
       boughtAt: form.date && form.boughtTime ? new Date(`${form.date}T${form.boughtTime}`).toISOString() : blank,
     }
 
-    // Clearing first lets a repeat of the same message ("Trade saved" twice) be announced again.
-    setAnnouncement('')
-    await runDashboardAction({
-      setBusy,
-      addToast,
-      failureTitle: editId != null ? 'Update trade failed' : 'Save trade failed',
-      failureMessage: 'Unable to save trade. Please try again.',
-      request: () => (editId != null
-        ? apiRequest('PUT', `/api/updown/trades/${editId}`, { body: payload, allowEmpty: true })
-        : apiRequest('POST', '/api/updown/trades', { body: payload, allowEmpty: true })),
-      onSuccess: () => {
-        setFocusRequest(editId != null ? { type: 'edit', id: editId } : { type: 'add' })
-        setAnnouncement(editId != null ? 'Trade updated' : 'Trade saved')
-        resetForm()
-        return fetchTrades()
-      },
+    return runLocked('trade', () => {
+      // Clearing first lets a repeat of the same message ("Trade saved" twice) be announced again.
+      setAnnouncement('')
+      return runDashboardAction({
+        setBusy: () => {},
+        addToast,
+        failureTitle: editId != null ? 'Update trade failed' : 'Save trade failed',
+        failureMessage: 'Unable to save trade. Please try again.',
+        request: () => (editId != null
+          ? apiRequest('PUT', `/api/updown/trades/${editId}`, { body: payload, allowEmpty: true })
+          : apiRequest('POST', '/api/updown/trades', { body: payload, allowEmpty: true })),
+        onSuccess: () => {
+          setFocusRequest(editId != null ? { type: 'edit', id: editId } : { type: 'add' })
+          setAnnouncement(editId != null ? 'Trade updated' : 'Trade saved')
+          resetForm()
+          return fetchTrades()
+        },
+      })
     })
   }
 
   const handleEdit = (trade) => {
-    if (busy) return
-    setForm({
+    if (busy || isLocked('trade')) return
+    const nextForm = {
       date: trade.date || '',
       cost: trade.cost?.toString() || '',
       returnAmount: trade.returnAmount?.toString() || '',
       note: trade.note || '',
       direction: trade.direction || '',
       boughtTime: trade.entryTimeSource === 'operator' && trade.entryTime ? formatDateTime(trade.entryTime, 'timeInput') : '',
-    })
+    }
+    setForm(nextForm)
+    setInitialForm(nextForm)
     setEditId(trade.id)
     setEditingImported(trade.source === 'app-order-history')
     setShowForm(true)
@@ -175,21 +197,23 @@ function TradeHistory() {
     setFocusRequest({ type: 'form' })
   }
 
-  const handleDelete = async (id) => {
-    if (busy) return
-    setAnnouncement('')
-    return runDashboardAction({
-      setBusy,
-      addToast,
-      failureTitle: 'Delete trade failed',
-      failureMessage: 'Unable to delete trade. Please try again.',
-      request: () => apiDelete(`/api/updown/trades/${id}`, { allowEmpty: true }),
-      onSuccess: () => {
-        // The deleted row's Edit button is gone, so focus goes to Add Trade.
-        setFocusRequest({ type: 'add' })
-        setAnnouncement('Trade deleted')
-        return fetchTrades()
-      },
+  const handleDelete = (id) => {
+    if (isLocked('trade')) return Promise.resolve(false)
+    return runLocked('trade', () => {
+      setAnnouncement('')
+      return runDashboardAction({
+        setBusy: () => {},
+        addToast,
+        failureTitle: 'Delete trade failed',
+        failureMessage: 'Unable to delete trade. Please try again.',
+        request: () => apiDelete(`/api/updown/trades/${id}`, { allowEmpty: true }),
+        onSuccess: () => {
+          // The deleted row's Edit button is gone, so focus goes to Add Trade.
+          setFocusRequest({ type: 'add' })
+          setAnnouncement('Trade deleted')
+          return fetchTrades()
+        },
+      })
     })
   }
 
@@ -218,8 +242,13 @@ function TradeHistory() {
           aria-expanded={showForm && editId == null}
           onClick={() => {
             const opening = !showForm || editId != null
-            resetForm()
+            const blankForm = createBlankForm()
+            setForm(blankForm)
+            setInitialForm(opening ? blankForm : null)
             setShowForm(opening)
+            setEditId(null)
+            setEditingImported(false)
+            setValidationErrors({})
             if (opening) setFocusRequest({ type: 'form' })
           }}
           variant="success" size="xs" touchTarget="always" className="gap-1"

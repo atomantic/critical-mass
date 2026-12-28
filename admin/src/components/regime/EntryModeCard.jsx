@@ -1,5 +1,6 @@
 import { quoteFormatters } from '../../utils/format.mjs'
 import { plural } from '../../utils/plural.mjs'
+import StatusBadge from '../ui/StatusBadge'
 import { ConfigTooltip } from './RegimeHelp'
 import { REGIME_TOOLTIPS } from './regimeTooltips'
 
@@ -13,7 +14,7 @@ export default function EntryModeCard({ entryMode, ladder, autoSwitch, ladderAut
             Entry<ConfigTooltip topic="Entry Mode" tip={REGIME_TOOLTIPS.entryMode} align="right" width="w-72" />
           </span>
           {ladderAutoSwitch && (
-            <span className="px-1 py-0.5 bg-purple-900/50 text-purple-400 text-2xs rounded-sm">Auto</span>
+            <StatusBadge tone="dryRun" appearance="soft" size="compact">Auto</StatusBadge>
           )}
         </div>
         <div className={`text-xl font-bold ${entryMode === 'ladder' ? 'text-indigo-400' : 'text-gray-300'}`}>
