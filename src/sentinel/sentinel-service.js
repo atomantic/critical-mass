@@ -32,6 +32,8 @@ const SEEN_GUID_STATE_VERSION = 2; // v1 stored SHA-256 digests of guid/source
 const MAX_SEEN_GUIDS = 10_000;
 const MAX_SEEN_KEY_LENGTH = 128;
 const MAX_CONCURRENT_AI_CLASSIFICATIONS = 3;
+// Telegram messages sent per poll; the rest are summarised in one extra event.
+const MAX_TELEGRAM_ALERTS_PER_POLL = 10;
 const SEEN_REFRESH_SAVE_THRESHOLD_MS = 60 * 60 * 1000;
 
 // Keep head and tail so long ids that differ only in a suffix stay distinct.
@@ -307,6 +309,8 @@ const createSentinelService = (io, deps) => {
     // check above, so stop() can persist safely without recording an item whose
     // alert was never committed.
     const alerts = getAlertList();
+    /** @type {Array<{severity: string, type: string, message: string}>} */
+    const telegramAlerts = [];
     for (const { item, seenKey, keywordResult, aiResult } of candidates) {
       markSeen(seenKey, item);
       if (!keywordResult) continue;
@@ -331,12 +335,30 @@ const createSentinelService = (io, deps) => {
       const tgTitle = sanitizeForTelegram(alert.title, 200);
       const tgSummary = sanitizeForTelegram(alert.summary, 300);
       if (alert.severity === 'critical') {
-        tradeEvents.emitTradeEvent('sentinel_critical', 'sentinel',
-          `NEWS ALERT\n${tgTitle}\n${tgSummary}\n${alert.suggestedAction ? `Action: ${alert.suggestedAction}` : ''}`);
+        telegramAlerts.push({ severity: 'critical', type: 'sentinel_critical',
+          message: `NEWS ALERT\n${tgTitle}\n${tgSummary}\n${alert.suggestedAction ? `Action: ${alert.suggestedAction}` : ''}` });
       } else if (alert.severity === 'warning') {
-        tradeEvents.emitTradeEvent('sentinel_warning', 'sentinel',
-          `News Warning\n${tgTitle}\n${tgSummary}`);
+        telegramAlerts.push({ severity: 'warning', type: 'sentinel_warning',
+          message: `News Warning\n${tgTitle}\n${tgSummary}` });
       }
+    }
+
+    // Cap Telegram traffic per poll so one bulk feed cannot flood the shared notifier
+    // queue and push held trade alerts out. Critical alerts go first; feed order is
+    // kept within each severity (Array.sort is stable).
+    telegramAlerts.sort((a, b) => (a.severity === b.severity ? 0 : a.severity === 'critical' ? -1 : 1));
+    for (const { type, message } of telegramAlerts.slice(0, MAX_TELEGRAM_ALERTS_PER_POLL)) {
+      tradeEvents.emitTradeEvent(type, 'sentinel', message);
+    }
+    const leftOut = telegramAlerts.slice(MAX_TELEGRAM_ALERTS_PER_POLL);
+    if (leftOut.length > 0) {
+      const criticalLeftOut = leftOut.filter(a => a.severity === 'critical').length;
+      const warningLeftOut = leftOut.length - criticalLeftOut;
+      const parts = [];
+      if (criticalLeftOut > 0) parts.push(`${criticalLeftOut} critical`);
+      if (warningLeftOut > 0) parts.push(`${warningLeftOut} news`);
+      tradeEvents.emitTradeEvent(criticalLeftOut > 0 ? 'sentinel_critical' : 'sentinel_warning', 'sentinel',
+        `${parts.join(' and ')} alerts from this poll were not sent to Telegram individually. All are recorded in Sentinel.`);
     }
 
     const now = new Date().toISOString();
