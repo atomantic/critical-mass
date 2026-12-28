@@ -984,3 +984,45 @@ it('shows why Reference FX is unavailable', async () => {
   render(<ArbitrageDashboard />)
   expect(await screen.findByText('Reference FX: unavailable (no reference rates for ABCDEF)')).toBeTruthy()
 })
+
+it('dispatches only one dismiss POST on rapid pre-render double clicks and re-enables after error', async () => {
+  const pendingDismiss = Promise.withResolvers()
+  const dismissCalls = []
+  mockApi([
+    'GET /api/arbitrage/alerts?limit=500',
+    'GET /api/arbitrage/snapshot',
+    'GET /api/arbitrage/status',
+    'POST /api/arbitrage/dismiss/opp-1',
+  ], async (url, options) => {
+    if (url === '/api/arbitrage/dismiss/opp-1' && options?.method === 'POST') {
+      dismissCalls.push(url)
+      return pendingDismiss.promise
+    }
+    if (url === '/api/arbitrage/status') return ok(status)
+    if (url === '/api/arbitrage/snapshot') return ok(snapshot)
+    if (url.startsWith('/api/arbitrage/alerts')) return ok({ success: true, items: [opportunity] })
+    return ok({ success: true })
+  })
+
+  render(<ArbitrageDashboard />)
+  expect(await screen.findByText('Opportunity')).toBeTruthy()
+  const dismissBtn = screen.getByRole('button', { name: 'Dismiss' })
+
+  act(() => {
+    fireEvent.click(dismissBtn)
+    fireEvent.click(dismissBtn)
+  })
+
+  expect(dismissCalls).toHaveLength(1)
+  expect(dismissBtn.getAttribute('aria-disabled')).toBe('true')
+  expect(dismissBtn.getAttribute('aria-busy')).toBe('true')
+
+  await act(async () => {
+    pendingDismiss.resolve(Response.json({ error: 'Dismiss unavailable' }, { status: 503 }))
+  })
+  expect((await screen.findByRole('alert')).textContent).toContain('Dismiss unavailable')
+  await waitFor(() => {
+    expect(dismissBtn.getAttribute('aria-disabled')).toBeNull()
+    expect(dismissBtn.getAttribute('aria-busy')).toBeNull()
+  })
+})
