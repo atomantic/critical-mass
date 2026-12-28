@@ -132,10 +132,10 @@ these steps from your local copy of this file, so keep them open elsewhere.
    docker compose up -d --build
    ```
 
-3. Compare each fund's open orders and recent fills with the exchange, then press
-   **Start** on each fund you want trading. A restore does not undo orders or
-   fills at the exchange, and the restored data does not know about orders placed
-   after the backup was made.
+3. Compare each fund's open orders and recent fills with the exchange. A restore
+   does not undo orders or fills at the exchange, and the restored data does not
+   know about orders placed after the backup was made. Leave a fund stopped until
+   you have resolved every difference, then press **Start** on it.
 
 **If the new version will not start**, its Backups page cannot be used. A fund
 that was running still has a `regime-engine-running.json` file in its fund
@@ -153,6 +153,11 @@ starts. From the repository folder:
    ```
 
 3. Run the commands in step 2 above to start the old release.
+   If the old release refuses to start because the UpDown state was "written by a
+   newer build", rename `data/updown-state.json` (the restore brings back the
+   backup's copy) and run `npm start` (native) or `docker compose up -d` again.
+   For any other startup refusal, keep the funds stopped and return to the newer
+   release.
 4. Restore the backup from its **Backups** page, then continue with step 3 above.
 
 **Upgrading again after a rollback.** The checkout is left detached, and
