@@ -1123,6 +1123,7 @@ const createUpDownService = (io, deps) => {
     setPosition,
     clearPosition,
     switchPriceSource,
+    isSwitching: () => switching,
     resetPaperBook,
     getTradeContext,
     getPriceAt,
