@@ -812,7 +812,7 @@ export default function ArbitrageDashboard() {
               <span>Polls: {status.pollCount}</span>
               <span>Last poll: {status.lastPollAt ? formatDateTime(status.lastPollAt, 'local') : '-'}</span>
               <span>Open opportunities: <span className={status.openOpportunities ? 'text-green-300 font-semibold' : ''}>{status.openOpportunities}</span></span>
-              {status.referenceFx?.enabled && <span>Reference FX: {status.referenceFx.error ? 'unavailable' : status.referenceFx.fetchedAt ? formatDateTime(status.referenceFx.fetchedAt, 'local') : '-'}</span>}
+              {status.referenceFx?.enabled && <span>Reference FX: {status.referenceFx.error ? `unavailable (${status.referenceFx.error})` : status.referenceFx.fetchedAt ? formatDateTime(status.referenceFx.fetchedAt, 'local') : '-'}</span>}
             </div>
           ) : !monitorError ? (
             <div aria-hidden="true" className="flex flex-wrap items-center gap-3">

@@ -17,6 +17,10 @@ keys, never touches an order path and never places, cancels or sizes an order.
 | Kraken (monitor only) | `api.kraken.com/0/public` `AssetPairs`, `Depth` | none |
 
 Reference FX (indicative only) comes from `api.frankfurter.app` (ECB rates).
+It has no stablecoins, so a stablecoin home currency (USDC, USDT, GUSD, PYUSD,
+RLUSD, USDG, DAI; EURC) uses its pegged currency's rates (USD; EUR for EURC) at
+1:1, for reference only. Executable routes still need real conversion markets or
+the venue parity above.
 
 ## How a poll works
 
