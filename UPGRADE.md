@@ -115,7 +115,8 @@ If you run PM2 through nvm or fnm and start at boot with `pm2 startup`, run
 `pm2 unstartup` and then `pm2 startup` again after changing Node.js versions.
 Run any command either one prints (on Linux these usually need `sudo`). The
 boot entry stores the path to Node.js, so it otherwise keeps starting the old
-version.
+version. PM2 is installed per Node.js version under nvm or fnm, so install it
+again there first (`npm install -g pm2`) if the new version lacks it.
 
 ## Realized P&L Counts Only Cash Gained
 
