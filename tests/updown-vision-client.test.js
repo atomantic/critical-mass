@@ -97,6 +97,28 @@ describe('applyExpiry', () => {
     assert.equal(out.expiryISO, new Date(out.expiryMs).toISOString());
   });
 
+  it('reads the relative forms a model may return, and no others', () => {
+    /** @type {Array<[string, number]>} */
+    const cases = [
+      ['6h 20m', 6 * 3600000 + 20 * 60000],
+      ['in 6h 20m', 6 * 3600000 + 20 * 60000],
+      ['Expires in 1d 2h', 86400000 + 2 * 3600000],
+      ['6 hours 20 minutes', 6 * 3600000 + 20 * 60000],
+      ['6H 20M', 6 * 3600000 + 20 * 60000],
+      ['2 days 3 hrs', 2 * 86400000 + 3 * 3600000],
+    ];
+    for (const [expiresIn, offset] of cases) {
+      const out = applyExpiry({ expiresIn }, now);
+      assert.equal(out.expiryMs, now + offset, expiresIn);
+      assert.equal(out.expiryISO, new Date(now + offset).toISOString(), expiresIn);
+    }
+    assert.equal(applyExpiry({ expiresIn: '28 Dec 2026' }, now).expiryMs, undefined);
+    assert.equal(applyExpiry({ expiresIn: '1.5h' }, now).expiryMs, undefined);
+    assert.equal(applyExpiry({ expiresIn: '-2h' }, now).expiryMs, undefined);
+    assert.equal(applyExpiry({ expiresIn: 'in 1.5h 20m' }, now).expiryMs, undefined);
+    assert.equal(applyExpiry({ expiresIn: 'soon' }, now).expiryMs, undefined);
+  });
+
   it('parses timezone-less expiresOn in America/New_York across EST, EDT, and DST transitions', () => {
     // Winter (EST = UTC-5): Feb 28, 2026 01:00:00 America/New_York -> 06:00:00Z
     const est = applyExpiry({ expiresOn: 'Feb 28, 2026 at 1:00:00 AM' }, now);

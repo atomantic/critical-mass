@@ -237,8 +237,11 @@ function ContractSetup({ initialContract, held, reloadHeld }) {
     const screenType = extracted.screenType || 'select'
     const hasContractData = extracted.target != null || extracted.stop != null || extracted.range != null || Boolean(extracted.expiryISO)
     if (screenType === 'select' || screenType === 'order' || hasContractData) {
+      // The screenshot shows an expiry but it could not be read. Saving would
+      // keep the old expiry under the new target and stop, so leave it blank.
+      const expiryUnreadable = !extracted.expiryISO && Boolean(extracted.expiresIn || extracted.expiresOn)
       const buildNext = current => ({
-        expiry: extracted.expiryISO ? toDateTimeLocal(extracted.expiryISO) : current.expiry,
+        expiry: extracted.expiryISO ? toDateTimeLocal(extracted.expiryISO) : expiryUnreadable ? '' : current.expiry,
         target: extracted.target?.toString() ?? current.target,
         stop: extracted.stop?.toString() ?? current.stop,
         range: extracted.range?.toString() ?? current.range,
@@ -247,8 +250,9 @@ function ContractSetup({ initialContract, held, reloadHeld }) {
           : current.direction,
       })
       const candidate = buildNext(getDraftState().draft)
-      if ((!extracted.expiryISO && checkExpiry()) || Object.keys(validateFields(candidate, CONTRACT_RULES)).length) {
+      if (expiryUnreadable || (!extracted.expiryISO && checkExpiry()) || Object.keys(validateFields(candidate, CONTRACT_RULES)).length) {
         for (const [key, value] of Object.entries(candidate)) setField(key, value)
+        if (expiryUnreadable) setExpiryIncomplete(true)
         setAttemptedSave(true)
         return false
       }
