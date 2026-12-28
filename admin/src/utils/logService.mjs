@@ -1,10 +1,8 @@
-import { formatDateTime } from './format.mjs'
-import { formatExchangeName } from './formatOperatorError.mjs'
+import { formatDateTime, pad2 } from './format.mjs'
+import { formatExchangeName } from '../components/exchangeStyles.js'
 
 const GATEWAY_PROCESS_NAME = 'critical-mass'
 const EXCHANGE_PROCESS_PREFIX = 'critical-mass-'
-
-const pad2 = (n) => String(n).padStart(2, '0')
 
 function inferExchangeKey(processName, exchange) {
   if (typeof exchange === 'string' && exchange.trim()) {

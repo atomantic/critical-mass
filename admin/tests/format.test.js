@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import {
+  pad2,
   formatUsd,
   formatQuote,
   formatQuotePrice,
@@ -20,6 +21,16 @@ import { syncChartData } from '../src/utils/candleSync.mjs'
 
 afterEach(() => {
   vi.restoreAllMocks()
+})
+
+describe('pad2', () => {
+  it('zero-pads single-digit values and leaves two-digit or longer values unchanged', () => {
+    expect(pad2(0)).toBe('00')
+    expect(pad2(5)).toBe('05')
+    expect(pad2(12)).toBe('12')
+    expect(pad2(123)).toBe('123')
+    expect(pad2('7')).toBe('07')
+  })
 })
 
 describe('formatUsd', () => {
