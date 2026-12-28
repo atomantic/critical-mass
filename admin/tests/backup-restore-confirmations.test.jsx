@@ -4,6 +4,7 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { renderWithToasts as render } from './renderWithToasts'
 import BackupRestore from '../src/components/BackupRestore'
 import { jsonReply, mockApi } from './fixtures/vitestApi'
+import { formatDateTime } from '../src/utils/format.mjs'
 
 
 const FILENAME = 'backup-2026-10-20.zip'
@@ -19,13 +20,14 @@ const listing = {
   }],
 }
 
-let writes, writeResponse, compatibility
+let writes, writeResponse, compatibility, schedulerStatus
 const json = (status, body) => jsonReply(body, status)
 
 beforeEach(() => {
   writes = []
   writeResponse = () => json(200, { success: true })
   compatibility = { success: true, compatible: true, legacy: false }
+  schedulerStatus = undefined
   mockApi([
     'DELETE /api/backups/backup-2026-10-20.zip',
     'GET /api/backups',
@@ -39,7 +41,7 @@ beforeEach(() => {
       return writeResponse(url, options)
     }
     if (String(url).endsWith('/compatibility')) return json(200, compatibility)
-    return json(200, listing)
+    return json(200, { ...listing, schedulerStatus })
   })
 })
 
@@ -302,4 +304,34 @@ it('a later clean backup dismisses the earlier sticky engine-status warning', as
   fireEvent.click(create)
   expect(await screen.findByText(/Backup created: b2\.zip/)).toBeTruthy()
   expect(screen.queryByText(/Check engine status before resuming trading/)).toBeNull()
+})
+
+const healthy = { lastFailure: null, consecutiveFailures: 0 }
+const failing = (error, consecutiveFailures) => ({ lastFailure: { at: Date.UTC(2026, 9, 20, 12), error }, consecutiveFailures })
+
+it('lists each failing scheduled backup kind with its count, time and error', async () => {
+  schedulerStatus = { archive: failing('zip not found', 3), fundState: failing('disk full', 1) }
+  render(<BackupRestore />)
+  const alert = await screen.findByRole('alert')
+  const [archive, fundState] = within(alert).getAllByRole('listitem').map(item => item.textContent)
+  const at = formatDateTime(schedulerStatus.archive.lastFailure.at, 'local')
+  expect(archive).toBe(`Scheduled full backup: 3 consecutive failures, last at ${at} — zip not found`)
+  expect(fundState).toBe(`Fund-state snapshot: 1 consecutive failure, last at ${at} — disk full`)
+})
+
+it('names an unknown kind by its key, even one an object would inherit', async () => {
+  schedulerStatus = { constructor: failing('boom', 2) }
+  render(<BackupRestore />)
+  expect(within(await screen.findByRole('alert')).getByRole('listitem').textContent).toMatch(/^constructor: 2 consecutive failures/)
+})
+
+it.each([
+  ['absent', undefined],
+  ['null', null],
+  ['healthy', { archive: healthy, fundState: healthy }],
+])('shows no scheduler alert when the status is %s', async (_label, status) => {
+  schedulerStatus = status
+  render(<BackupRestore />)
+  await screen.findByRole('button', { name: 'Delete' })
+  expect(screen.queryByRole('alert')).toBeNull()
 })
