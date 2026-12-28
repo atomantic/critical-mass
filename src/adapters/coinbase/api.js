@@ -54,6 +54,21 @@ const isLegacyFillsLastPage = (hasNext, cursor) =>
 const SPOT_ACCOUNT_TYPES = new Set(['ACCOUNT_TYPE_CRYPTO', 'ACCOUNT_TYPE_FIAT']);
 
 /**
+ * Normalize a Coinbase account payload into the adapter's balance shape.
+ * @param {any} account
+ * @returns {AccountBalance}
+ */
+const toAccountBalance = (account) => {
+  const available = finiteFloat(account.available_balance?.value);
+  const hold = finiteFloat(account.hold?.value);
+  return {
+    available,
+    hold,
+    total: available + hold,
+  };
+};
+
+/**
  * @param {any} raw
  * @returns {import('../normalize').NormalizedTrade}
  */
@@ -175,6 +190,9 @@ const createCoinbaseAdapter = (keysPath = null, { sleep = defaultSleep, random =
   // before the factory returns (src/adapters/index.js validates it).
   const adapter = /** @type {ExchangeAdapter} */ (createBaseAdapter('coinbase'));
   const incrementsCache = createIncrementsCache();
+  const accountUuidByCurrency = new Map();
+  /** @type {string | null} */
+  let cachedAccountsApiKey = null;
   const logger = createContextLogger({ exchange: 'coinbase' });
 
   // Shared keys-file loader. Only ever reads `resolvedKeysPath` — no legacy
@@ -288,15 +306,54 @@ const createCoinbaseAdapter = (keysPath = null, { sleep = defaultSleep, random =
     return toAccountFeeRates({ maker: tier?.maker_fee_rate, taker: tier?.taker_fee_rate, tier: tier?.pricing_tier });
   };
 
+  const syncAccountCacheKey = () => {
+    const { apiKey } = adapter.loadCredentials();
+    if (cachedAccountsApiKey !== apiKey) {
+      accountUuidByCurrency.clear();
+      cachedAccountsApiKey = apiKey;
+    }
+    return apiKey;
+  };
+
   /**
-   * Get account balance for a specific currency (handles pagination)
+   * Get account balance for a specific currency (uses cached UUID direct lookup
+   * when available, falling back to early-exit paginated discovery)
    * Prefers non-vault accounts with balances
    * @param {string} currency - Currency code (e.g., 'USDC', 'BTC')
    * @returns {Promise<AccountBalance>}
    */
   adapter.getAccountBalance = async (currency) => {
+    const activeApiKey = syncAccountCacheKey();
+    const cachedUuid = accountUuidByCurrency.get(currency);
+    if (cachedUuid) {
+      try {
+        const data = await makeRequest('GET', `/api/v3/brokerage/accounts/${encodeURIComponent(cachedUuid)}`);
+        const directAccount = data?.account;
+        if (
+          directAccount
+          && typeof directAccount === 'object'
+          && !Array.isArray(directAccount)
+          && directAccount.currency === currency
+        ) {
+          return toAccountBalance(directAccount);
+        }
+        if (accountUuidByCurrency.get(currency) === cachedUuid) {
+          accountUuidByCurrency.delete(currency);
+        }
+      } catch (err) {
+        if (err?.status === 404 || err?.code === 'MALFORMED_RESPONSE') {
+          if (accountUuidByCurrency.get(currency) === cachedUuid) {
+            accountUuidByCurrency.delete(currency);
+          }
+        } else {
+          throw err;
+        }
+      }
+    }
+
     const basePath = '/api/v3/brokerage/accounts?limit=250';
-    const { items: allMatchingAccounts } = await paginateCursor(
+    const isSpotAccount = (a) => SPOT_ACCOUNT_TYPES.has(a.type);
+    const { items: allMatchingAccounts, match } = await paginateCursor(
       cursor => makeRequest('GET', cursorPath(basePath, cursor)),
       {
         itemsKey: 'accounts',
@@ -306,6 +363,7 @@ const createCoinbaseAdapter = (keysPath = null, { sleep = defaultSleep, random =
         onBudget: 'throw',
         allowMalformedHasNext: true,
         isLegacyLastPage: (hasNext, cursor) => hasNext == null && !cursor,
+        findItem: account => account.currency === currency && account.default === true && isSpotAccount(account),
         filterItem: account => account.currency === currency,
         errorFor: ({ reason }) => createNetworkError({
           'malformed-page': 'Coinbase accounts response is malformed: expected accounts array',
@@ -316,28 +374,26 @@ const createCoinbaseAdapter = (keysPath = null, { sleep = defaultSleep, random =
       },
     );
 
-    if (allMatchingAccounts.length === 0) {
+    if (!match && allMatchingAccounts.length === 0) {
       return { available: 0, hold: 0, total: 0 };
     }
 
-    const isSpotAccount = (a) => SPOT_ACCOUNT_TYPES.has(a.type);
     const hasPositiveBalance = (a) =>
       finiteFloat(a.available_balance?.value) > 0 || finiteFloat(a.hold?.value) > 0;
 
     // Prefer: default trading portfolio (spot first) > funded spot (crypto/fiat) > any spot > first found
-    const account = allMatchingAccounts.find(a => a.default === true && isSpotAccount(a))
+    const account = match
+      || allMatchingAccounts.find(a => a.default === true && isSpotAccount(a))
       || allMatchingAccounts.find(a => a.default === true)
       || allMatchingAccounts.find(a => isSpotAccount(a) && hasPositiveBalance(a))
       || allMatchingAccounts.find(a => isSpotAccount(a))
       || allMatchingAccounts[0];
 
-    const available = finiteFloat(account.available_balance?.value);
-    const hold = finiteFloat(account.hold?.value);
-    return {
-      available,
-      hold,
-      total: available + hold,
-    };
+    if (cachedAccountsApiKey === activeApiKey && typeof account.uuid === 'string' && account.uuid.trim()) {
+      accountUuidByCurrency.set(currency, account.uuid);
+    }
+
+    return toAccountBalance(account);
   };
 
   /**
