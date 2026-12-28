@@ -102,6 +102,33 @@ describe('route error handling (issue #530)', () => {
     }
   });
 
+  it('answers a malformed JSON body without echoing the body or logging the parser text', async () => {
+    const marker = 'SYNTHPW1';
+    const logged = [];
+    const app = express();
+    app.use(express.json());
+    app.post('/api/echo', (req, res) => res.json({ ok: true }));
+    app.use((err, req, res, next) => errorMiddleware(err, req, res, next));
+    const { server, baseUrl } = await listen(app);
+    const originalConsoleError = console.error;
+    console.error = (...args) => { logged.push(args.map(String).join(' ')); };
+    try {
+      const res = await fetch(`${baseUrl}/api/echo`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: `{"password":${marker}}`,
+      });
+      const text = await res.text();
+      assert.equal(res.status, 400);
+      assert.deepStrictEqual(JSON.parse(text), { success: false, error: 'Request body is not valid JSON' });
+      assert.doesNotMatch(text, new RegExp(marker));
+      assert.doesNotMatch(logged.join('\n'), new RegExp(marker));
+    } finally {
+      console.error = originalConsoleError;
+      await close(server);
+    }
+  });
+
   it('keeps unexpected details hidden before authentication succeeds', async () => {
     const app = buildThrowingApp(() => new Error('private adapter detail'), { authenticated: false });
     const { server, baseUrl } = await listen(app);
