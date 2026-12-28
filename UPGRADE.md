@@ -151,15 +151,19 @@ starts. From the repository folder:
    belong to another user.
 
    ```bash
-   for flag in data/*/*/regime-engine-running.json; do mv "$flag" "$flag.off"; done
+   find data -mindepth 3 -maxdepth 3 -name regime-engine-running.json -exec mv {} {}.off \;
+   find data -mindepth 3 -maxdepth 3 -name regime-engine-running.json
    ```
+
+   The second command must print nothing. If it lists a file, or either command
+   reports an error, do not start the old release until the file is renamed.
 
 3. Run the commands in step 2 above to start the old release.
    If the old release refuses to start because the UpDown state was "written by a
    newer build", rename `data/updown-state.json` (the restore brings back the
    backup's copy) and run `npm start` (native) or `docker compose up -d` again.
-   For any other startup refusal, keep the funds stopped and return to the newer
-   release.
+   For any other startup refusal, stop again, keep `data/` and its backups as
+   they are, and report the message on GitHub.
 4. Restore the backup from its **Backups** page, then continue with step 3 above.
 
 **Upgrading again after a rollback.** The checkout is left detached, and
