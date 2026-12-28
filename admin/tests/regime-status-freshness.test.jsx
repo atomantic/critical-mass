@@ -157,7 +157,9 @@ it('shares status with the shell and keeps live controls on a failed follow-up p
   expect(screen.queryByText(probeError)).toBeNull()
   fireEvent.click(within(alertBanner).getByRole('button', { name: 'Show details' }))
   expect(within(alertBanner).getByText(probeError)).toBeTruthy()
-  expect(screen.getAllByRole('alert')).toHaveLength(1)
+  // Connectivity banner + DrawdownPausedBanner (both now expose role="alert"); only one connectivity retry banner exists.
+  expect(screen.getAllByRole('button', { name: 'Retry connection' })).toHaveLength(1)
+  expect(screen.getAllByRole('alert')).toHaveLength(2)
   expect(statusReads()).toBe(2)
   expect(screen.getByRole('button', { name: 'Stop', exact: true })).toBeTruthy()
   expectOrderActions()

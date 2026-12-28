@@ -1,15 +1,4 @@
-const EXCHANGE_LABELS = {
-  coinbase: 'Coinbase',
-  gemini: 'Gemini',
-  cryptocom: 'Crypto.com',
-}
-
-export function formatExchangeName(exchange) {
-  if (!exchange || typeof exchange !== 'string') return 'Exchange'
-  const key = exchange.trim().toLowerCase()
-  if (!key) return 'Exchange'
-  return EXCHANGE_LABELS[key] || `${key[0].toUpperCase()}${key.slice(1)}`
-}
+import { formatExchangeName } from '../components/exchangeStyles.js'
 
 const ENGINE_UNAVAILABLE_PREFIX_RE = /^Engine unavailable:\s*/i
 const ENGINE_ERROR_PREFIX_RE = /^Engine error:\s*/i
@@ -44,7 +33,7 @@ export function formatOperatorError(rawError, {
   const wsClosedMatch = trimmed.match(IPC_WS_CLOSED_RE)
   const timeoutMatch = trimmed.match(IPC_TIMEOUT_RE)
   const matchedExchange = notConnectedMatch?.[1] || wsClosedMatch?.[1] || timeoutMatch?.[1] || exchange
-  const exchangeName = formatExchangeName(matchedExchange)
+  const exchangeName = formatExchangeName(typeof matchedExchange === 'string' ? matchedExchange.trim() : '') || 'Exchange'
 
   if (timeoutMatch) {
     return {
@@ -119,6 +108,20 @@ export function formatOperatorError(rawError, {
  * @param {{ exchange?: string }} [options]
  * @returns {string}
  */
+function rewriteSegmentTransportError(part, exchange) {
+  if (isTransportError(part)) {
+    return formatOperatorError(part, { exchange }).headline
+  }
+  const colonIdx = part.indexOf(': ')
+  if (colonIdx !== -1) {
+    const tail = part.slice(colonIdx + 2)
+    if (isTransportError(tail)) {
+      return `${part.slice(0, colonIdx + 2)}${formatOperatorError(tail, { exchange }).headline}`
+    }
+  }
+  return part
+}
+
 export function formatOperatorErrorText(rawError, { exchange } = {}) {
   const trimmed = typeof rawError === 'string' ? rawError.trim() : ''
   if (!trimmed) return ''
@@ -127,12 +130,9 @@ export function formatOperatorErrorText(rawError, { exchange } = {}) {
     return `${headline}. ${summary}`
   }
   const parts = trimmed.split(/\.\s+/)
-  if (parts.length > 1 && parts.some(part => isTransportError(part))) {
-    return parts.map(part => {
-      if (!isTransportError(part)) return part
-      const { headline } = formatOperatorError(part, { exchange })
-      return headline
-    }).join('. ')
+  const rewritten = parts.map(part => rewriteSegmentTransportError(part, exchange))
+  if (rewritten.some((part, i) => part !== parts[i])) {
+    return rewritten.join('. ')
   }
   return trimmed
 }

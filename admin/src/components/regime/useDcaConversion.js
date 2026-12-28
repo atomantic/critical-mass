@@ -1,6 +1,7 @@
 import { useState, useCallback } from 'react'
 import { plural } from '../../utils/plural.mjs'
-import { apiPost } from '../../utils/apiClient'
+import { apiPost, formatMutationFailure } from '../../utils/apiClient'
+import { formatOperatorErrorText } from '../../utils/formatOperatorError.mjs'
 import { useOwnedResource } from '../../hooks/useOwnedResource'
 import { LEGACY_DCA_CHANGED_EVENT } from '../../utils/legacyDca.mjs'
 
@@ -10,12 +11,12 @@ async function fetchConvertPreview({ exchange, pairQuery, addToast }) {
   try {
     const result = await apiPost(`/api/${exchange}/regime/convert-dca${pairQuery}`, { preview: true, merge: true })
     if (!result.ok) {
-      addToast({ type: 'error', title: 'Preview Failed', message: result.error || 'Network error' })
+      addToast({ type: 'error', title: 'Preview Failed', message: formatMutationFailure(result, 'Network error', { exchange }) })
       return null
     }
     return result.data
   } catch (err) {
-    addToast({ type: 'error', title: 'Preview Failed', message: err.message || 'Network error' })
+    addToast({ type: 'error', title: 'Preview Failed', message: formatOperatorErrorText(err?.message || 'Network error', { exchange }) })
     return null
   }
 }
@@ -28,7 +29,7 @@ export default function useDcaConversion({ exchange, pairQuery, status, isRunnin
     { enabled: status != null && !isRunning, errorMessage: 'Network error' },
   )
   const dcaState = isRunning ? null : data
-  const dcaStateError = isRunning ? null : error
+  const dcaStateError = isRunning ? null : (error ? formatOperatorErrorText(error, { exchange }) : null)
   const [convertPreview, setConvertPreview] = useState(null)
   const [converting, setConverting] = useState(false)
   const [showConvertConfirm, setShowConvertConfirm] = useState(false)
@@ -55,7 +56,7 @@ export default function useDcaConversion({ exchange, pairQuery, status, isRunnin
       setConvertPreview(null)
 
       if (!result.ok) {
-        addToast({ type: 'error', title: failedTitle, message: result.error || 'Network error' })
+        addToast({ type: 'error', title: failedTitle, message: formatMutationFailure(result, 'Network error', { exchange }) })
         return
       }
 
@@ -74,7 +75,7 @@ export default function useDcaConversion({ exchange, pairQuery, status, isRunnin
     } catch (err) {
       setShowConvertConfirm(false)
       setConvertPreview(null)
-      addToast({ type: 'error', title: failedTitle, message: err.message || 'Network error' })
+      addToast({ type: 'error', title: failedTitle, message: formatOperatorErrorText(err?.message || 'Network error', { exchange }) })
     } finally {
       setConverting(false)
     }

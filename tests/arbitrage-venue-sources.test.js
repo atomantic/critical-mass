@@ -169,6 +169,21 @@ describe('fetchReferenceFx', () => {
     assert.equal(rates.EUR, 2);
   });
 
+  for (const [home, base] of [['USDC', 'USD'], ['EURC', 'EUR']]) {
+    it(`requests ${base} rates for a ${home} home currency and includes ${base} at 1`, async () => {
+      const { fetchJson, calls } = fixture(() => ({ base, rates: { CAD: 2 } }));
+      const rates = await fetchReferenceFx(home, fetchJson);
+      assert.equal(calls[0], `https://api.frankfurter.app/latest?from=${base}`);
+      assert.deepEqual(rates, { CAD: 0.5, [base]: 1 });
+    });
+  }
+
+  it('names a currency the service has no rates for, and passes other failures through', async () => {
+    const failing = (status) => async () => { throw Object.assign(new Error(`HTTP ${status}`), { status }); };
+    await assert.rejects(fetchReferenceFx('ABCDEF', failing(404)), /no reference rates for ABCDEF/);
+    await assert.rejects(fetchReferenceFx('CAD', failing(500)), /HTTP 500/);
+  });
+
   it('drops malformed, zero and negative rates', async () => {
     const { fetchJson } = fixture(() => ({ rates: { USD: 0, EUR: -1, GBP: 'nope', JPY: '2' } }));
     const rates = await fetchReferenceFx('CAD', fetchJson);

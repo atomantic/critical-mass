@@ -7,7 +7,8 @@ import { FormInput } from '../ui/FormControls'
 import { memo, useState, useEffect, useRef } from 'react'
 import { Crosshair, Save, Trash2 } from '../icons'
 import { calculateManualPositionPnl } from './position-tracker-math'
-import { apiPut, apiDelete, describeMutationFailure } from '../../utils/apiClient'
+import { apiPut, apiDelete, formatMutationFailure } from '../../utils/apiClient'
+import { formatOperatorErrorText } from '../../utils/formatOperatorError.mjs'
 import { pnlColorClass, signedPrefix } from '../../utils/pnlFormat.mjs'
 
 function PositionTracker({ initialPosition, currentPrice, priceFresh, onPositionChange }) {
@@ -90,7 +91,7 @@ function PositionTracker({ initialPosition, currentPrice, priceFresh, onPosition
         direction: 'up',
       }
       const res = await apiPut('/api/updown/position', nextPosition)
-      if (!res.ok) throw new Error(describeMutationFailure(res, 'Failed to save tracker'))
+      if (!res.ok) throw new Error(formatMutationFailure(res, 'Failed to save tracker'))
       prevPositionRef.current = `${nextPosition.entryPrice}-${nextPosition.contracts}-${nextPosition.direction}`
       setSavedPosition(nextPosition)
       setEntryPrice(String(parsedEntry))
@@ -99,7 +100,7 @@ function PositionTracker({ initialPosition, currentPrice, priceFresh, onPosition
       setConfirmation('Position tracker saved.')
       onPositionChange?.()
     } catch (err) {
-      setError(err.message || 'Failed to save tracker')
+      setError(formatOperatorErrorText(err?.message || 'Failed to save tracker'))
     } finally {
       setSaving(false)
     }
@@ -113,7 +114,7 @@ function PositionTracker({ initialPosition, currentPrice, priceFresh, onPosition
     setConfirmation('')
     try {
       const res = await apiDelete('/api/updown/position')
-      if (!res.ok) throw new Error(describeMutationFailure(res, 'Failed to clear tracker'))
+      if (!res.ok) throw new Error(formatMutationFailure(res, 'Failed to clear tracker'))
       prevPositionRef.current = null
       setSavedPosition(null)
       setEntryPrice('')
@@ -122,7 +123,7 @@ function PositionTracker({ initialPosition, currentPrice, priceFresh, onPosition
       setConfirmation('Position tracker cleared.')
       onPositionChange?.()
     } catch (err) {
-      const message = err.message || 'Failed to clear tracker'
+      const message = formatOperatorErrorText(err?.message || 'Failed to clear tracker')
       setError(message)
       throw new Error(message, { cause: err })
     } finally {

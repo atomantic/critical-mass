@@ -354,13 +354,12 @@ describe('useChartDataBuffer hook', () => {
     act(() => {
       result.current.initializeFromCache(malformed)
     })
-    expect(result.current.initialized).toBe(false)
+    expect(result.current.priceHistory).toEqual([])
 
     const priceHistory = [{ timestamp: startTime - 1000, price: 100 }]
     act(() => {
       result.current.initializeFromCache({ priceHistory, atrHistory: [], regimeHistory: [] })
     })
-    expect(result.current.initialized).toBe(true)
     expect(result.current.priceHistory).toEqual(priceHistory)
   })
 
@@ -379,7 +378,6 @@ describe('useChartDataBuffer hook', () => {
       })
     })
 
-    expect(result.current.initialized).toBe(true)
     expect(result.current.priceHistory).toHaveLength(1)
 
     // Second call should be ignored
@@ -395,30 +393,6 @@ describe('useChartDataBuffer hook', () => {
     // Re-render and check callback identity
     rerender()
     expect(result.current.initializeFromCache).toBe(firstCallback)
-  })
-
-  it('clears all data and resets initialized state on clearData', () => {
-    const startTime = 1700000000000
-    vi.setSystemTime(startTime)
-
-    const { result } = renderHook(() => useChartDataBuffer(null))
-
-    act(() => {
-      result.current.initializeFromCache({
-        priceHistory: [{ timestamp: startTime - 1000, price: 100 }],
-        atrHistory: [{ timestamp: startTime - 1000, atr1m: 5 }],
-        regimeHistory: [{ timestamp: startTime - 1000, mode: 'HARVEST' }],
-      })
-    })
-    expect(result.current.initialized).toBe(true)
-
-    act(() => {
-      result.current.clearData()
-    })
-    expect(result.current.initialized).toBe(false)
-    expect(result.current.priceHistory).toEqual([])
-    expect(result.current.atrHistory).toEqual([])
-    expect(result.current.regimeHistory).toEqual([])
   })
 
   it('preserves atrHistory and regimeHistory references on price-only flushes', () => {

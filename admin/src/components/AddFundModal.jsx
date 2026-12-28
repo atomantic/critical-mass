@@ -1,9 +1,10 @@
 import { FormCheckbox, FormInput, FormSelect } from './ui/FormControls'
 import StatusAlert from './ui/StatusAlert'
 import Button from './ui/Button'
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import ModalDialog from './ui/ModalDialog'
-import { apiPost } from '../utils/apiClient'
+import { apiPost, formatMutationFailure } from '../utils/apiClient'
+import { formatOperatorErrorText } from '../utils/formatOperatorError.mjs'
 import { parseStrictNumber, validateFields } from '../utils/formValidation.mjs'
 import { formatExchangeName } from './exchangeStyles'
 
@@ -100,6 +101,11 @@ function AddFundDialog({ onClose, onCreated, exchanges = [] }) {
   const [submitting, setSubmitting] = useState(false)
   const [fieldErrors, setFieldErrors] = useState({})
   const [error, setError] = useState(null)
+  const [invalidFocus, setInvalidFocus] = useState(null)
+
+  useEffect(() => {
+    if (invalidFocus) document.getElementById(invalidFocus.id)?.focus()
+  }, [invalidFocus])
 
   const fmt = EXCHANGE_FORMATS[exchange] || fallbackFormat
 
@@ -173,7 +179,11 @@ function AddFundDialog({ onClose, onCreated, exchanges = [] }) {
 
     const nextFieldErrors = validateAddFund(pair, totalAllocation, exchange)
     setFieldErrors(nextFieldErrors)
-    if (Object.keys(nextFieldErrors).length) return
+    if (Object.keys(nextFieldErrors).length) {
+      // A new object per attempt, so the focus effect runs on every invalid submit.
+      setInvalidFocus({ id: nextFieldErrors.pair ? 'add-fund-pair' : 'add-fund-allocation' })
+      return
+    }
 
     const trimmedPair = pair.trim()
     const allocation = parseStrictNumber(totalAllocation)
@@ -188,7 +198,7 @@ function AddFundDialog({ onClose, onCreated, exchanges = [] }) {
         dryRun,
       })
       if (!res.ok) {
-        setError(res.error)
+        setError(formatMutationFailure(res, 'Could not create fund', { exchange }))
         return
       }
       // The fund exists now. Whatever the follow-up refresh does, close the
@@ -201,7 +211,7 @@ function AddFundDialog({ onClose, onCreated, exchanges = [] }) {
         onClose?.()
       }
     } catch (err) {
-      setError(err.message || 'Network error')
+      setError(formatOperatorErrorText(err?.message || 'Network error', { exchange }))
     } finally {
       submittingRef.current = false
       setSubmitting(false)

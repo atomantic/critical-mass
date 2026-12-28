@@ -6,6 +6,7 @@
  * Factory function pattern (like createHealthMonitor).
  */
 
+const timersPromises = require('node:timers/promises');
 const { tradeEvents } = require('../trade-events');
 const { getNotificationConfig } = require('../config/config-utils');
 const {
@@ -36,10 +37,7 @@ const STOP_DRAIN_DEADLINE_MS = 10_000;
 const DIGEST_SEPARATOR = '\n---\n';
 const DIGEST_RETRY_MS = 5 * 60_000;
 
-const defaultSleep = (ms) => new Promise((resolve) => {
-  const timer = setTimeout(resolve, ms);
-  timer.unref?.();
-});
+const defaultSleep = (ms) => timersPromises.setTimeout(ms, undefined, { ref: false });
 
 /**
  * Event emoji, critical set, TP-switch aliases and the opt-in rule all derive

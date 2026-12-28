@@ -397,6 +397,59 @@ describe('ContractSetup failure recovery', () => {
   })
 })
 
+describe('ContractSetup screenshot expiry that cannot be read', () => {
+  it('does not save the contract with the old expiry, fills the other fields, and shows the expiry error', async () => {
+    const values = new Map([
+      ['updown-screenshot-provider', 'provider-a'],
+      ['updown-screenshot-model', 'model-a'],
+    ])
+    vi.stubGlobal('localStorage', { getItem: key => values.get(key) || null, setItem: (key, value) => values.set(key, value) })
+
+    let submittedBody = null
+    mockApi([
+      'GET /api/updown/providers',
+      'POST /api/updown/screenshot?providerId=provider-a&model=model-a',
+      'PUT /api/updown/contract',
+    ], async (url, options) => {
+      if (url === '/api/updown/providers') return Response.json({ success: true, providers: [{ id: 'provider-a', models: ['model-a'] }] })
+      if (url.startsWith('/api/updown/screenshot')) {
+        return Response.json({ success: true, extracted: { screenType: 'select', target: 70000, stop: 65000, range: 500, direction: 'Down', expiresIn: 'soon' } })
+      }
+      if (url === '/api/updown/contract') {
+        submittedBody = JSON.parse(options.body)
+        return Response.json({ success: true })
+      }
+      throw new Error(`unexpected ${url}`)
+    })
+
+    render(<ContractSetup initialContract={{ target: 100000, stop: 95000, expiry: '2026-02-21T00:00:00.000Z' }} />)
+    fireEvent.change(document.querySelector('input[type="file"]'), { target: { files: [new File(['x'], 'x.png', { type: 'image/png' })] } })
+    const applyButton = await screen.findByRole('button', { name: 'Apply' })
+    await act(async () => {
+      fireEvent.click(applyButton)
+    })
+
+    expect(submittedBody).toBeNull()
+    expect(screen.getByLabelText(/Target/).value).toBe('70000')
+    expect(screen.getByLabelText(/Stop/).value).toBe('65000')
+    expect(screen.getByLabelText(/Expiry/).value).toBe('')
+    expect(screen.getByText("The screenshot's expiry could not be read. Enter it, or discard the changes.")).toBeTruthy()
+
+    // Pressing Save again must not treat the blank as "no expiry".
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Save Contract' }))
+    })
+    expect(submittedBody).toBeNull()
+    expect(screen.getByText("The screenshot's expiry could not be read. Enter it, or discard the changes.")).toBeTruthy()
+
+    fireEvent.change(screen.getByLabelText(/Expiry/), { target: { value: '2026-03-01T10:00' } })
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Save Contract' }))
+    })
+    expect(submittedBody.expiry).toBe(new Date('2026-03-01T10:00').toISOString())
+  })
+})
+
 describe('ContractSetup draft revision and server readback transitions', () => {
   it('preserves newer edits when a held save resolves and its readback is delivered', async () => {
     const put = deferred()

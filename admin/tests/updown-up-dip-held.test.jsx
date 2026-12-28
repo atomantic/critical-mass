@@ -7,6 +7,7 @@ const api = vi.hoisted(() => ({ put: vi.fn(), del: vi.fn() }))
 vi.mock('../src/utils/apiClient', () => ({
   apiPut: api.put, apiDelete: api.del,
   describeMutationFailure: (res, fallback) => res.data?.error || fallback,
+  formatMutationFailure: (res, fallback) => res.data?.error || fallback,
 }))
 afterEach(() => { vi.clearAllMocks() })
 
@@ -41,7 +42,8 @@ it('shows the exit call on the operator contract and clears it', async () => {
   api.del.mockResolvedValue({ ok: true, data: { success: true } })
   const onChange = vi.fn()
   render(<UpDipHeld held={held} onChange={onChange} />)
-  expect(screen.getByTestId('up-dip-held').textContent).toContain('EXIT')
+  expect(screen.getByTestId('up-dip-held').textContent).toContain('Exit position')
+  expect(screen.getByTestId('up-dip-held').textContent).not.toContain('EXIT')
   expect(screen.getByTestId('up-dip-held').textContent).toContain('33.52')
   fireEvent.click(screen.getByRole('button', { name: /clear/i }))
   await waitFor(() => expect(onChange).toHaveBeenCalled())

@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react'
 import { Link, NavLink } from '../../lib/router'
 import { useLocation } from '../../lib/routerContext'
+import Button from '../ui/Button'
 
 // Top-level section links, rendered in both the desktop bar and the mobile menu.
 const SECTION_LINKS = [
@@ -24,7 +25,13 @@ const isFundsPath = (pathname) => {
   return !root || root === 'presets' || (!!pair && !NON_FUND_ROOTS.has(root))
 }
 
-export default function AppHeader({ mobileMenuOpen, onToggleMobileMenu, onMobileSection }) {
+export default function AppHeader({
+  mobileMenuOpen,
+  onToggleMobileMenu,
+  onMobileSection,
+  backgroundWarning = null,
+  onDismissBackgroundWarning,
+}) {
   const { pathname } = useLocation()
   const menuButtonRef = useRef(null)
   const activeFor = (to) => (to === '/' ? isFundsPath(pathname) : undefined)
@@ -32,7 +39,9 @@ export default function AppHeader({ mobileMenuOpen, onToggleMobileMenu, onMobile
   useEffect(() => {
     if (!mobileMenuOpen) return
     const handleKeyDown = (event) => {
-      if (event.key === 'Escape') {
+      // Escape inside an open dialog belongs to that dialog (it closes it and
+      // returns focus to the menu link); leave the menu open.
+      if (event.key === 'Escape' && !(event.target instanceof Element && event.target.closest('dialog'))) {
         event.preventDefault()
         menuButtonRef.current?.focus()
         onToggleMobileMenu()
@@ -96,18 +105,43 @@ export default function AppHeader({ mobileMenuOpen, onToggleMobileMenu, onMobile
           </div>
 
           {/* Bottom row on mobile / Right side on desktop */}
-          <nav aria-label="Sections" className="hidden lg:flex items-center justify-end gap-1 xl:gap-4">
-            {SECTION_LINKS.map(({ to, label }) => (
-              <NavLink
-                key={to}
-                to={to}
-                active={activeFor(to)}
-                className={({ isActive }) => `min-h-11 inline-flex items-center px-2 xl:px-3 py-1.5 text-xs xl:text-sm hover:text-white transition-colors whitespace-nowrap ${isActive ? 'text-white underline underline-offset-4 decoration-blue-500' : 'text-gray-400'}`}
+          <div className="hidden lg:flex items-center justify-end gap-2 xl:gap-4 min-w-0">
+            {backgroundWarning && (
+              <div
+                role="status"
+                data-testid="background-warning-indicator"
+                title={backgroundWarning}
+                className="inline-flex items-center gap-1.5 rounded-full border border-amber-700/60 bg-amber-950/60 px-2.5 py-1 text-xs text-amber-200 max-w-xs"
               >
-                {label}
-              </NavLink>
-            ))}
-          </nav>
+                <span className="h-2 w-2 rounded-full bg-amber-400 shrink-0" aria-hidden="true" />
+                <span className="truncate">{backgroundWarning}</span>
+                {onDismissBackgroundWarning && (
+                  <Button
+                    type="button"
+                    variant="quiet-muted"
+                    size="xs"
+                    onClick={onDismissBackgroundWarning}
+                    aria-label="Dismiss background status notice"
+                    className="px-1 py-0 text-amber-200 hover:text-white"
+                  >
+                    ×
+                  </Button>
+                )}
+              </div>
+            )}
+            <nav aria-label="Sections" className="flex items-center justify-end gap-1 xl:gap-4">
+              {SECTION_LINKS.map(({ to, label }) => (
+                <NavLink
+                  key={to}
+                  to={to}
+                  active={activeFor(to)}
+                  className={({ isActive }) => `min-h-11 inline-flex items-center px-2 xl:px-3 py-1.5 text-xs xl:text-sm hover:text-white transition-colors whitespace-nowrap ${isActive ? 'text-white underline underline-offset-4 decoration-blue-500' : 'text-gray-400'}`}
+                >
+                  {label}
+                </NavLink>
+              ))}
+            </nav>
+          </div>
         </div>
 
         {/* Mobile menu dropdown */}
@@ -119,7 +153,7 @@ export default function AppHeader({ mobileMenuOpen, onToggleMobileMenu, onMobile
                 to={to}
                 active={activeFor(to)}
                 onNavigate={() => onMobileSection(to)}
-                className={({ isActive }) => `min-h-11 px-3 py-2 text-sm hover:text-white hover:bg-gray-700 rounded-sm transition-colors flex items-center ${isActive ? 'text-white bg-gray-700' : 'text-gray-400'}`}
+                className={({ isActive }) => `min-h-11 px-3 py-2 text-sm hover:text-white hover:bg-gray-700 rounded-sm transition-colors flex items-center ${isActive ? 'text-white bg-gray-700 forced-colors:underline' : 'text-gray-400'}`}
               >
                 {label}
               </NavLink>

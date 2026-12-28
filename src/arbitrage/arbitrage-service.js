@@ -163,29 +163,46 @@ const createArbitrageService = (io, deps) => {
         return true;
       };
       const maxInFlight = spacingMs > 0 ? MAX_IN_FLIGHT_BOOKS : 1;
-      /** @type {Set<Promise<void>>} */
-      const inFlight = new Set();
-      for (const symbol of symbols) {
-        while (inFlight.size >= maxInFlight) {
-          await Promise.race(inFlight);
-          if (!isCurrent()) return result;
-        }
-        if (!(await waitForSlot())) return result;
-        const runFetch = async () => {
-          try {
-            const book = await source.fetchBook(symbol, config.bookDepth);
-            if (!isCurrent()) return;
-            books[symbol] = book;
-            bookFetchedAt[symbol] = now();
-          } catch (err) {
-            if (!isCurrent()) return;
-            result.failedBooks.push({ symbol, error: err.message });
+      /**
+       * Fetch order books with bounded concurrency and start-to-start pacing.
+       * @param {string[]} targetSymbols
+       * @param {{ shouldSkip?: (symbol: string) => boolean, onSuccess?: (symbol: string) => void, failFast?: boolean }} [options]
+       * @returns {Promise<{ failed: boolean }>}
+       */
+      const fetchBooksPaced = async (targetSymbols, { shouldSkip, onSuccess, failFast = false } = {}) => {
+        let failed = false;
+        const shouldStop = () => (failFast && failed) || !isCurrent();
+        /** @type {Set<Promise<void>>} */
+        const inFlight = new Set();
+        for (const symbol of targetSymbols) {
+          if (shouldStop()) break;
+          if (shouldSkip?.(symbol)) continue;
+          while (inFlight.size >= maxInFlight) {
+            await Promise.race(inFlight);
+            if (shouldStop()) break;
           }
-        };
-        const task = runFetch().finally(() => { inFlight.delete(task); });
-        inFlight.add(task);
-      }
-      await Promise.allSettled(inFlight);
+          if (shouldStop()) break;
+          if (!(await waitForSlot(() => !(failFast && failed)))) break;
+          const runFetch = async () => {
+            try {
+              const book = await source.fetchBook(symbol, config.bookDepth);
+              if (!isCurrent()) return;
+              books[symbol] = book;
+              bookFetchedAt[symbol] = now();
+              onSuccess?.(symbol);
+            } catch (err) {
+              if (!isCurrent()) return;
+              failed = true;
+              result.failedBooks.push({ symbol, error: err.message });
+            }
+          };
+          const task = runFetch().finally(() => { inFlight.delete(task); });
+          inFlight.add(task);
+        }
+        await Promise.allSettled(inFlight);
+        return { failed };
+      };
+      await fetchBooksPaced(symbols);
       if (!isCurrent()) return result;
       const analyze = (venueBooks, fetchedAt) => analyzeVenue({
         venue: id,
@@ -212,35 +229,11 @@ const createArbitrageService = (io, deps) => {
        *   gone, undefined when no fresh snapshot could be read
        */
       const confirmRoute = async (route) => {
-        let failed = false;
-        /** @type {Set<Promise<void>>} */
-        const confirmInFlight = new Set();
-        for (const symbol of route.bookSymbols) {
-          if (failed || !isCurrent()) break;
-          if (isFreshConfirmed(symbol)) continue;
-          while (confirmInFlight.size >= maxInFlight) {
-            await Promise.race(confirmInFlight);
-            if (failed || !isCurrent()) break;
-          }
-          if (failed || !isCurrent()) break;
-          if (!(await waitForSlot(() => !failed))) break;
-          const runConfirmFetch = async () => {
-            try {
-              const book = await source.fetchBook(symbol, config.bookDepth);
-              if (!isCurrent()) return;
-              books[symbol] = book;
-              bookFetchedAt[symbol] = now();
-              confirmedSymbols.add(symbol);
-            } catch (err) {
-              if (!isCurrent()) return;
-              failed = true;
-              result.failedBooks.push({ symbol, error: err.message });
-            }
-          };
-          const task = runConfirmFetch().finally(() => { confirmInFlight.delete(task); });
-          confirmInFlight.add(task);
-        }
-        await Promise.allSettled(confirmInFlight);
+        const { failed } = await fetchBooksPaced(route.bookSymbols, {
+          shouldSkip: isFreshConfirmed,
+          onSuccess: (symbol) => confirmedSymbols.add(symbol),
+          failFast: true,
+        });
         if (failed || !isCurrent()) return undefined;
         const confirmed = evaluateRoute({
           plan,

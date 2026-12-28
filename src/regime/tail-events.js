@@ -290,9 +290,7 @@ const createTailEventsMonitor = (exchange, config, callbacks = {}) => {
   };
 
   return {
-    checkSpreadHealth,
     checkFlashMove,
-    updatePauseStates,
     canPlaceEntry,
     processTicker,
     getPauseState,

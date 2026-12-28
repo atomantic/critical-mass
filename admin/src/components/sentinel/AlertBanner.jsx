@@ -153,7 +153,8 @@ function AlertBannerContent() {
       <div role="status" aria-live="polite" aria-atomic="true" className="sr-only"><span key={politeAnnouncement.revision}>{politeAnnouncement.text}</span></div>
       <div role="alert" aria-live="assertive" aria-atomic="true" className="sr-only"><span key={assertiveAnnouncement.revision}>{assertiveAnnouncement.text}</span></div>
     </div>
-    {visible && <div
+    {visible && <section
+      aria-label="Sentinel alerts"
       ref={setBannerNode}
       className={`fixed inset-x-0 bottom-0 z-40 inline-flex items-center gap-2 px-4 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] text-sm w-full shadow-lg ${
         hasCritical
@@ -196,7 +197,7 @@ function AlertBannerContent() {
         touchTarget="always"
       />
     )}
-    </div>}
+    </section>}
     </>
   )
 }

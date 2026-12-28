@@ -2,7 +2,8 @@ import { useState } from 'react'
 import Button from '../ui/Button'
 import StatusAlert from '../ui/StatusAlert'
 import { FormInput } from '../ui/FormControls'
-import { apiPut, apiDelete, describeMutationFailure } from '../../utils/apiClient'
+import { apiPut, apiDelete, formatMutationFailure } from '../../utils/apiClient'
+import { formatOperatorErrorText } from '../../utils/formatOperatorError.mjs'
 import { formatSpread, formatUsd } from '../../utils/format.mjs'
 import { pnlColorClass } from '../../utils/pnlFormat.mjs'
 
@@ -13,6 +14,12 @@ const ACTION_STYLE = {
   EXIT: 'text-amber-300 border-amber-700 bg-amber-900/30',
   CHECK_APP: 'text-red-300 border-red-700 bg-red-900/30',
   HOLD: 'text-blue-300 border-blue-700 bg-blue-900/30',
+}
+const ACTION_LABELS = {
+  EXIT: 'Exit position',
+  CHECK_APP: 'Check app',
+  HOLD: 'Hold position',
+  STALE: 'Waiting for fresh data',
 }
 const k = (v) => `${(v / 1000).toFixed(1)}k`
 
@@ -35,11 +42,11 @@ export default function UpDipHeld({ held, contract, onChange, disabled }) {
     setNotice('')
     try {
       const res = await request()
-      if (!res.ok) throw new Error(describeMutationFailure(res, fallback))
+      if (!res.ok) throw new Error(formatMutationFailure(res, fallback))
       setNotice(done)
       onChange()
     } catch (err) {
-      setError(err.message || fallback)
+      setError(formatOperatorErrorText(err?.message || fallback))
     } finally {
       setBusy(false)
     }
@@ -58,7 +65,7 @@ export default function UpDipHeld({ held, contract, onChange, disabled }) {
         <div data-testid="up-dip-held">
           <div className={`border rounded-sm px-2 py-1 mb-1 ${ACTION_STYLE[held.decision.action] || 'text-gray-300 border-gray-600'}`}>
             <div className="flex justify-between">
-              <span className="font-semibold">{held.decision.action.replace('_', ' ')}</span>
+              <span className="font-semibold">{ACTION_LABELS[held.decision.action] || held.decision.action.replace('_', ' ')}</span>
               <span className={`font-mono ${pnlColorClass(held.pnl)}`}>{formatUsd(held.pnl, { signed: true })}</span>
             </div>
             {held.decision.reasons?.[0] && <div className="text-2xs text-gray-300">{held.decision.reasons[0]}</div>}

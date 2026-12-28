@@ -124,7 +124,7 @@ it('a resolved placement tells the app banner to re-read its inventory', async (
     const intent = { id: 'intent-1', needsAttention: true, status: 'unresolved', action: 'dca_buy', side: 'buy', sizeUsdc: 100, createdAt: Date.now(), recoveryHint: 'Check the exchange' }
     render(<PlacementIntentsPanel placementIntents={[intent]} asset="BTC" exchange="coinbase" pairQuery="?pair=BTC-USDC" addToast={vi.fn()} fetchStatus={vi.fn()} fetchFills={vi.fn()} />)
     fireEvent.click(screen.getByRole('button', { name: /Discard/ }))
-    fireEvent.click(await screen.findByRole('button', { name: 'Discard intent' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Clear unresolved order' }))
     await waitFor(() => expect(changed).toHaveBeenCalledTimes(1))
   } finally {
     window.removeEventListener('legacy-dca:changed', changed)
@@ -164,8 +164,8 @@ describe('app Simple DCA banner', () => {
     expect(screen.queryByRole('region', { name: 'Simple DCA records need converting' })).toBeNull()
   })
 
-  it('says when global.simpleDcaEnabled is still set, with or without affected funds', async () => {
-    const flagLine = 'global.simpleDcaEnabled is still set in config.json. It no longer does anything. Set it to false once every fund is converted.'
+  it('says when the retired Simple DCA setting is still enabled, with or without affected funds', async () => {
+    const flagLine = 'The retired Simple DCA setting is still enabled. It no longer does anything and can be removed once every fund is converted.'
     let funds = []
     mockApi({ 'GET /api/legacy-dca': () => Response.json({ success: true, funds, simpleDcaEnabled: true }) })
     renderBanner()
