@@ -958,3 +958,12 @@ it('resets loaded alert pages back to 1 after clearing history', async () => {
     .map(([url]) => url)
   expect(alertUrlsAfterClear).toEqual(['/api/arbitrage/alerts?limit=500'])
 })
+
+it('shows why Reference FX is unavailable', async () => {
+  const answer = replyToApi.getMockImplementation()
+  replyToApi.mockImplementation(async (url, options) => url === '/api/arbitrage/status'
+    ? ok({ ...status, referenceFx: { enabled: true, error: 'no reference rates for ABCDEF' } })
+    : answer(url, options))
+  render(<ArbitrageDashboard />)
+  expect(await screen.findByText('Reference FX: unavailable (no reference rates for ABCDEF)')).toBeTruthy()
+})
