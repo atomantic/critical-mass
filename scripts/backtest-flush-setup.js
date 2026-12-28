@@ -7,6 +7,7 @@
 // summaries of the entries inside them (inSample) and outside them (outOfSample).
 const fs = require('node:fs')
 const crypto = require('node:crypto')
+if (require.main === module) require('../src/runtime-env').loadRuntimeEnv()
 const { replayFlushSetup, summarizeFlushEntries, FLUSH_SETUP_PARAMS } = require('../src/updown/flush-setup')
 const { livePerpCosts } = require('../src/updown/perp-book')
 

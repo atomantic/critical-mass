@@ -24,11 +24,14 @@ const write = (file, contents) => {
 // Run against a copy of the application, so the checkout's own .env and data are never read.
 before(() => {
   root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'script-env-')));
-  for (const entry of ['src', 'shared', 'package.json', 'ecosystem.config.cjs', 'scripts/relink-fills.js', 'scripts/import-updown-app-history.js']) {
+  for (const entry of ['src', 'shared', 'package.json', 'ecosystem.config.cjs', 'scripts/relink-fills.js', 'scripts/import-updown-app-history.js', 'scripts/check-dca-removal.js', 'scripts/backtest-flush-setup.js']) {
     fs.cpSync(path.join(repo, entry), path.join(root, entry), { recursive: true });
   }
   fs.symlinkSync(path.join(repo, 'node_modules'), path.join(root, 'node_modules'));
-  write(path.join(root, '.env'), `CRITICAL_MASS_DATA_DIR=${path.join(root, 'from-env-file')}\n`);
+  write(path.join(root, '.env'), `CRITICAL_MASS_DATA_DIR=${path.join(root, 'from-env-file')}\nUPDOWN_PERP_FEE_PER_CONTRACT=1.25\nUPDOWN_PERP_SLIPPAGE_BPS=7\n`);
+  // A quarantined DCA state exists only in the .env directory, so only a run that reads .env reports it.
+  write(path.join(root, 'from-env-file', 'coinbase', 'BTC-USDC', 'state.json.corrupt-1'), '{}');
+  write(path.join(root, 'backtest-candles.json'), '[]');
   // The stale default copy has no fills or trades; the configured directories have one and two.
   for (const [dir, rows] of /** @type {const} */ ([['data', 0], ['from-env-file', 1], ['from-shell', 2]])) {
     const buys = Array.from({ length: rows }, (_, i) => ({
@@ -43,8 +46,10 @@ before(() => {
 });
 after(() => fs.rmSync(root, { recursive: true, force: true }));
 
+const spawn = (args, env = {}) => spawnSync(process.execPath, args, { cwd: os.tmpdir(), env, encoding: 'utf8', timeout: 20_000 });
+
 const run = (args, env = {}) => {
-  const result = spawnSync(process.execPath, args, { cwd: os.tmpdir(), env, encoding: 'utf8', timeout: 20_000 });
+  const result = spawn(args, env);
   assert.equal(result.status, 0, result.stderr + result.stdout);
   return result.stdout;
 };
@@ -61,5 +66,20 @@ describe('scripts load .env before resolving the data directory', () => {
   it('import-updown-app-history reads the .env directory, and a set variable wins', () => {
     assert.match(importHistory(), /before: \{"count":1,/);
     assert.match(importHistory({ CRITICAL_MASS_DATA_DIR: path.join(root, 'from-shell') }), /before: \{"count":2,/);
+  });
+
+  it('check-dca-removal reads the .env directory, and a set variable wins', () => {
+    const check = (env) => spawn([path.join(root, 'scripts/check-dca-removal.js')], env);
+    const fromEnv = check({});
+    assert.equal(fromEnv.status, 1);
+    assert.match(fromEnv.stdout, /Resolve an interrupted DCA conversion/);
+    const fromShell = check({ CRITICAL_MASS_DATA_DIR: path.join(root, 'from-shell') });
+    assert.doesNotMatch(fromShell.stdout, /Resolve an interrupted DCA conversion/);
+  });
+
+  it('backtest-flush-setup reports the .env costs, and a set variable wins', () => {
+    const costs = (env) => JSON.parse(run([path.join(root, 'scripts/backtest-flush-setup.js'), path.join(root, 'backtest-candles.json')], env)).costs;
+    assert.deepEqual(costs({}), { feePerContract: 1.25, slippageBps: 7 });
+    assert.deepEqual(costs({ UPDOWN_PERP_FEE_PER_CONTRACT: '3', UPDOWN_PERP_SLIPPAGE_BPS: '4' }), { feePerContract: 3, slippageBps: 4 });
   });
 });
