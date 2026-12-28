@@ -21,7 +21,6 @@ function CumulativePnlChart({ points, quoteCurrency = 'USD' }) {
       <div className="h-32 w-full">
         <svg
           viewBox={`0 0 ${width} ${height}`}
-          preserveAspectRatio="none"
           className="w-full h-full block"
           role="img"
           aria-label={`Cumulative P&L line chart, ${n} points, latest ${formatMoney(last.v)}`}

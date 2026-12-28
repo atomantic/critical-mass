@@ -268,103 +268,105 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
 
       {/* Table */}
       <div className="bg-gray-800 rounded-lg overflow-hidden">
-        <ScrollableTableRegion aria-label="Transactions">
-          <table className="w-full text-sm">
-            <caption className="sr-only">Transactions</caption>
-            <thead>
-              <tr className="bg-gray-700 text-gray-300 text-left">
-                {[
-                  { key: 'timestamp', label: 'Time' },
-                  { key: 'cycleId', label: 'Cycle' },
-                  { key: 'side', label: 'Side' },
-                  { key: 'size', label: `Size (${baseCurrency})` },
-                  { key: 'price', label: 'Price' },
-                  { key: 'quoteAmount', label: 'Value' },
-                  { key: 'fee', label: 'Fee' },
-                  { key: 'holdbackAsset', label: 'Holdback' },
-                  { key: 'pnl', label: 'P&L' },
-                ].map(col => (
-                  <th
-                    key={col.key}
-                    scope="col"
-                    aria-sort={sortField === col.key ? (sortDir === 'asc' ? 'ascending' : 'descending') : undefined}
-                  >
-                    {/* eslint-disable-next-line no-restricted-syntax -- sort header */}
-                    <button
-                      type="button"
-                      onClick={() => handleSort(col.key)}
-                      className="flex min-h-10 w-full items-center gap-1 px-4 py-3 hover:bg-gray-600 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-blue-400"
+        {(displayFills.length > 0 || pageInfo.total > 0) && (
+          <ScrollableTableRegion aria-label="Transactions">
+            <table className="w-full text-sm">
+              <caption className="sr-only">Transactions</caption>
+              <thead>
+                <tr className="bg-gray-700 text-gray-300 text-left">
+                  {[
+                    { key: 'timestamp', label: 'Time' },
+                    { key: 'cycleId', label: 'Cycle' },
+                    { key: 'side', label: 'Side' },
+                    { key: 'size', label: `Size (${baseCurrency})` },
+                    { key: 'price', label: 'Price' },
+                    { key: 'quoteAmount', label: 'Value' },
+                    { key: 'fee', label: 'Fee' },
+                    { key: 'holdbackAsset', label: 'Holdback' },
+                    { key: 'pnl', label: 'P&L' },
+                  ].map(col => (
+                    <th
+                      key={col.key}
+                      scope="col"
+                      aria-sort={sortField === col.key ? (sortDir === 'asc' ? 'ascending' : 'descending') : undefined}
                     >
-                      {col.label}
-                      {sortField === col.key && (
-                        <span aria-hidden="true">{sortDir === 'asc' ? '↑' : '↓'}</span>
-                      )}
-                    </button>
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            {displayFills.length > 0 && (
-              <tbody className={reloading ? 'opacity-60 transition-opacity' : 'transition-opacity'}>
-                {displayFills.map((fill, i) => (
-                  <tr key={`${fill.tradeId || fill.orderId}-${pageInfo.start + i}`} className="border-t border-gray-700 hover:bg-gray-700/50">
-                    <td className="px-4 py-3 text-gray-400">
-                      {formatDateTime(fill.timestamp, 'localStamp')}
-                    </td>
-                    <td className="px-4 py-3">
-                      <StatusBadge
-                        tone={!fill.cycleId || fill.cycleId === 'current' ? 'info' : 'muted'}
-                        appearance="soft"
+                      {/* eslint-disable-next-line no-restricted-syntax -- sort header */}
+                      <button
+                        type="button"
+                        onClick={() => handleSort(col.key)}
+                        className="flex min-h-10 w-full items-center gap-1 px-4 py-3 hover:bg-gray-600 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-blue-400"
                       >
-                        {fill.cycleId || 'current'}
-                      </StatusBadge>
-                    </td>
-                    <td className={`px-4 py-3 font-medium ${
-                      fill.side === 'buy' ? 'text-green-400' : 'text-red-400'
-                    }`}>
-                      {fill.side.toUpperCase()}
-                    </td>
-                    <td className="px-4 py-3 font-mono">
-                      {formatAsset(fill.size)}
-                    </td>
-                    <td className="px-4 py-3">
-                      {formatPrice(fill.price)}
-                    </td>
-                    <td className="px-4 py-3">
-                      {formatMoney(fill.quoteAmount || fill.size * fill.price)}
-                    </td>
-                    <td className="px-4 py-3 text-gray-400">
-                      {isBaseAssetFee(fill, baseCurrency)
-                        ? `${formatAsset(Math.abs(fill.netFee ?? fill.fee ?? 0))} ${baseCurrency}`
-                        : formatMoney(fill.netFee ?? fill.fee ?? 0)}
-                    </td>
-                    <td className="px-4 py-3">
-                      {fill.holdbackAsset !== null ? (
-                        <span
-                          className={fill.holdbackAsset < 0 ? 'text-amber-400' : 'text-cyan-400'}
-                          title={fill.holdbackValue == null ? undefined : fill.holdbackAsset < 0 ? `Sold beyond the body's holdings — drawn from reserves (≈${formatMoney(fill.holdbackValue)})` : `≈${formatMoney(fill.holdbackValue)}`}
+                        {col.label}
+                        {sortField === col.key && (
+                          <span aria-hidden="true">{sortDir === 'asc' ? '↑' : '↓'}</span>
+                        )}
+                      </button>
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              {displayFills.length > 0 && (
+                <tbody className={reloading ? 'opacity-60 transition-opacity' : 'transition-opacity'}>
+                  {displayFills.map((fill, i) => (
+                    <tr key={`${fill.tradeId || fill.orderId}-${pageInfo.start + i}`} className="border-t border-gray-700 hover:bg-gray-700/50">
+                      <td className="px-4 py-3 text-gray-400">
+                        {formatDateTime(fill.timestamp, 'localStamp')}
+                      </td>
+                      <td className="px-4 py-3">
+                        <StatusBadge
+                          tone={!fill.cycleId || fill.cycleId === 'current' ? 'info' : 'muted'}
+                          appearance="soft"
                         >
-                          {fill.holdbackAsset < 0 ? '−' : '+'}{formatAsset(Math.abs(fill.holdbackAsset))}
-                        </span>
-                      ) : (
-                        <span className="text-gray-400">—</span>
-                      )}
-                    </td>
-                    <td className="px-4 py-3">
-                      {fill.pnl !== null ? (
-                        <span className={pnlColorClass(fill.pnl)}>
-                          {formatMoney(fill.pnl, { signed: true })}
-                        </span>
-                      ) : (
-                        <span className="text-gray-400">—</span>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            )}
-          </table>
-        </ScrollableTableRegion>
+                          {fill.cycleId || 'current'}
+                        </StatusBadge>
+                      </td>
+                      <td className={`px-4 py-3 font-medium ${
+                        fill.side === 'buy' ? 'text-green-400' : 'text-red-400'
+                      }`}>
+                        {fill.side.toUpperCase()}
+                      </td>
+                      <td className="px-4 py-3 font-mono">
+                        {formatAsset(fill.size)}
+                      </td>
+                      <td className="px-4 py-3">
+                        {formatPrice(fill.price)}
+                      </td>
+                      <td className="px-4 py-3">
+                        {formatMoney(fill.quoteAmount || fill.size * fill.price)}
+                      </td>
+                      <td className="px-4 py-3 text-gray-400">
+                        {isBaseAssetFee(fill, baseCurrency)
+                          ? `${formatAsset(Math.abs(fill.netFee ?? fill.fee ?? 0))} ${baseCurrency}`
+                          : formatMoney(fill.netFee ?? fill.fee ?? 0)}
+                      </td>
+                      <td className="px-4 py-3">
+                        {fill.holdbackAsset !== null ? (
+                          <span
+                            className={fill.holdbackAsset < 0 ? 'text-amber-400' : 'text-cyan-400'}
+                            title={fill.holdbackValue == null ? undefined : fill.holdbackAsset < 0 ? `Sold beyond the body's holdings — drawn from reserves (≈${formatMoney(fill.holdbackValue)})` : `≈${formatMoney(fill.holdbackValue)}`}
+                          >
+                            {fill.holdbackAsset < 0 ? '−' : '+'}{formatAsset(Math.abs(fill.holdbackAsset))}
+                          </span>
+                        ) : (
+                          <span className="text-gray-400">—</span>
+                        )}
+                      </td>
+                      <td className="px-4 py-3">
+                        {fill.pnl !== null ? (
+                          <span className={pnlColorClass(fill.pnl)}>
+                            {formatMoney(fill.pnl, { signed: true })}
+                          </span>
+                        ) : (
+                          <span className="text-gray-400">—</span>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              )}
+            </table>
+          </ScrollableTableRegion>
+        )}
         {displayFills.length === 0 && (
           shellHandlesOffline && fillsError ? (
             <div className="px-4 py-8 text-center text-sm text-gray-400">

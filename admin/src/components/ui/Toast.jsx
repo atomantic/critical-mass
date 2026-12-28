@@ -103,7 +103,7 @@ export function ToastProvider({ children }) {
       {children}
       <div
         data-testid="toast-stack"
-        className="fixed right-4 z-50 flex flex-col gap-2 max-w-sm max-h-[60vh] overflow-y-auto"
+        className="fixed left-4 right-4 sm:left-auto z-50 flex flex-col gap-2 max-w-sm max-h-[60vh] overflow-y-auto overflow-x-hidden"
         style={{ bottom: 'calc(1rem + var(--alert-banner-height, 0px))' }}
       >
         {toasts.map((toast) => (

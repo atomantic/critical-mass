@@ -256,14 +256,16 @@ function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, e
               })()}
             </span>
           )}
-          <ClearableFilterInput
-            aria-label="Filter fills by ID"
-            value={fillSearchId}
-            onChange={setFillSearchId}
-            placeholder="Filter by ID…"
-            clearLabel="Clear fill ID filter"
-            className="w-full sm:w-36"
-          />
+          {!(engineOffline && !isDryRun && visibleFillCount === 0) && (
+            <ClearableFilterInput
+              aria-label="Filter fills by ID"
+              value={fillSearchId}
+              onChange={setFillSearchId}
+              placeholder="Filter by ID…"
+              clearLabel="Clear fill ID filter"
+              className="w-full sm:w-36"
+            />
+          )}
         </div>
       </div>
       {fillsLoading && !isDryRun ? (

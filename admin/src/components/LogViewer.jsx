@@ -16,6 +16,7 @@ import {
 import { plural } from '../utils/plural.mjs'
 import { formatOperatorErrorText } from '../utils/formatOperatorError.mjs'
 import { formatExchangeName } from './exchangeStyles'
+import { useFundConnectivity } from './shell/FundConnectivityContext'
 
 const TAIL_OPTIONS = [100, 250, 500, 1000, 2000]
 const TAIL_SELECT_OPTIONS = TAIL_OPTIONS.map((n) => ({ value: String(n), label: String(n) }))
@@ -68,12 +69,16 @@ const entryCharLength = (entry) => {
 // and label can never disagree on tone. `terminal` (from useLogStream) is
 // set once the log stream child for this service stops on its own — a clean
 // exit is a mild "Stopped", an error/crash reads as a red alert.
-const describeStatus = (subscribed, terminal, error, exchange) => {
-  if (subscribed) return { text: 'Streaming', dotClass: 'bg-green-500 animate-pulse', textClass: 'text-green-400' }
+const describeStatus = (subscribed, terminal, error, exchange, offline = false) => {
+  if (subscribed) {
+    if (offline) return { text: 'Offline (local log)', dotClass: 'bg-amber-400', textClass: 'text-amber-400' }
+    return { text: 'Streaming', dotClass: 'bg-green-500 animate-pulse', textClass: 'text-green-400' }
+  }
   if (error) {
     const formatted = formatOperatorErrorText(error.message, { exchange })
     return { text: `Error: ${formatted || 'stream failed'}`, dotClass: 'bg-red-500', textClass: 'text-red-400' }
   }
+  if (offline) return { text: 'Offline', dotClass: 'bg-amber-400', textClass: 'text-amber-400' }
   if (!terminal) return { text: 'Disconnected', dotClass: 'bg-gray-500', textClass: 'text-gray-400' }
   if (terminal.reason === 'exited') return { text: 'Stopped', dotClass: 'bg-yellow-500', textClass: 'text-yellow-400' }
   const terminalError = formatOperatorErrorText(terminal.message, { exchange })
@@ -85,30 +90,35 @@ const describeStatus = (subscribed, terminal, error, exchange) => {
 
 // Memoized so a row only re-renders when its own entry changes; log entries are
 // immutable once buffered, so new lines don't touch existing rows.
-const LogRow = memo(function LogRow({ entry }) {
+const LogRow = memo(function LogRow({ entry, wrap = false }) {
   const isError = entry.type === 'stderr'
   return (
     <div
       data-log-row=""
-      style={{ height: ROW_HEIGHT }}
+      style={wrap ? { minHeight: ROW_HEIGHT } : { height: ROW_HEIGHT }}
       className={isError
-        ? 'flex items-center gap-2 whitespace-nowrap bg-red-950/45 border-l-2 border-red-500 px-1.5 py-0.5 rounded-r-sm'
-        : 'flex items-center gap-2 whitespace-nowrap px-1.5 py-0.5 rounded-sm hover:bg-gray-900/50'}
+        ? `flex ${wrap ? 'items-start' : 'items-center whitespace-nowrap'} gap-2 bg-red-950/45 border-l-2 border-red-500 px-1.5 py-0.5 rounded-r-sm`
+        : `flex ${wrap ? 'items-start' : 'items-center whitespace-nowrap'} gap-2 px-1.5 py-0.5 rounded-sm hover:bg-gray-900/50`}
     >
       <span className={isError ? 'text-red-300 shrink-0 select-none' : 'text-gray-400 shrink-0 select-none'}>
         {entry.formattedTime ?? formatDateTime(entry.timestamp, 'logTime')}
       </span>
-      <span className={isError ? 'text-red-200' : 'text-gray-300'}>{entry.line}</span>
+      <span className={`${isError ? 'text-red-200' : 'text-gray-300'}${wrap ? ' min-w-0 whitespace-pre-wrap break-words' : ''}`}>
+        {entry.line}
+      </span>
     </div>
   )
 })
 
-export default function LogViewer({ processName, exchange }) {
+export default function LogViewer({ processName, exchange, engineOffline }) {
+  const { shellBannerActive } = useFundConnectivity()
+  const isEngineOffline = Boolean(engineOffline ?? (exchange && shellBannerActive))
   const tailSelectId = useId()
   const searchInputId = useId()
   const [tailLines, setTailLines] = useState(500)
   const [searchQuery, setSearchQuery] = useState('')
   const [errorsOnly, setErrorsOnly] = useState(false)
+  const [wrapLines, setWrapLines] = useState(false)
   const [scrollPaused, setScrollPaused] = useState(false)
   const [anchorEvicted, setAnchorEvicted] = useState(false)
   const [fullscreen, setFullscreen] = useState(false)
@@ -378,8 +388,8 @@ export default function LogViewer({ processName, exchange }) {
     } = renderScrollRef.current
 
     if (autoScrollRef.current) {
-      el.scrollTop = targetTotalScrollHeight
-      scrollTopRef.current = maxScrollTop
+      el.scrollTop = wrapLines ? el.scrollHeight : targetTotalScrollHeight
+      scrollTopRef.current = wrapLines ? Math.max(0, el.scrollHeight - el.clientHeight) : maxScrollTop
       if (scrollAnchorRef.current !== null) {
         scrollAnchorRef.current = null
         setScrollAnchor(null)
@@ -476,7 +486,7 @@ export default function LogViewer({ processName, exchange }) {
       }
       scrollTopRef.current = maxScrollTop
     }
-  }, [visibleLogs, fullscreen, maxScrollTop, filterKey, evictedCount, processName])
+  }, [visibleLogs, fullscreen, maxScrollTop, filterKey, evictedCount, processName, wrapLines])
 
   // Toggling inline/fullscreen remounts the Fullscreen button, so restore
   // focus explicitly to the newly mounted inline trigger after closing.
@@ -494,7 +504,8 @@ export default function LogViewer({ processName, exchange }) {
     const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 50
     autoScrollRef.current = atBottom
     setScrollPaused((prev) => (prev === !atBottom ? prev : !atBottom))
-    const nextScrollTop = Math.min(Math.max(0, el.scrollTop), maxScrollTop)
+    const effectiveMaxScrollTop = wrapLines ? Math.max(0, el.scrollHeight - el.clientHeight) : maxScrollTop
+    const nextScrollTop = Math.min(Math.max(0, el.scrollTop), effectiveMaxScrollTop)
     scrollTopRef.current = nextScrollTop
     if (atBottom) {
       scrollAnchorRef.current = null
@@ -567,7 +578,7 @@ export default function LogViewer({ processName, exchange }) {
     clear()
   }, [clear, processName])
 
-  const status = describeStatus(subscribed, terminal, error, exchange)
+  const status = describeStatus(subscribed, terminal, error, exchange, isEngineOffline)
   const hasStreamError = Boolean(error) || (Boolean(terminal) && terminal.reason !== 'exited')
   const exchangeLabel = exchange ? formatExchangeName(exchange) : null
   const serviceLabel = formatLogServiceLabel(processName, exchange)
@@ -667,7 +678,7 @@ export default function LogViewer({ processName, exchange }) {
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search logs..."
-              className="w-full min-h-11 md:pointer-fine:min-h-6 md:w-44 bg-gray-900 border border-gray-600 text-gray-100 placeholder-gray-400 text-sm md:text-xs rounded-sm pl-9 md:pl-7 pr-8 md:pr-7 py-2 md:py-1 focus:outline-hidden focus:border-blue-500 focus-visible:ring-2 focus-visible:ring-blue-400"
+              className="w-full min-h-11 md:pointer-fine:min-h-6 md:w-44 bg-gray-900 border border-gray-600 text-gray-100 text-sm md:text-xs rounded-sm pl-9 md:pl-7 pr-8 md:pr-7 py-2 md:py-1 focus:outline-hidden focus:border-blue-500 focus-visible:ring-2 focus-visible:ring-blue-400"
             />
             {searchQuery && (
               <Button
@@ -717,67 +728,71 @@ export default function LogViewer({ processName, exchange }) {
           </div>
         </div>
 
-        {/* Row 3 (mobile): Horizontally scrollable action bar with right-edge fade */}
-        <div className="relative md:order-last">
-          <div
-            data-testid="log-viewer-actions"
-            className="flex items-center gap-2 overflow-x-auto no-scrollbar pr-6 md:overflow-visible md:pr-0 md:flex-wrap"
+        {/* Row 3 (mobile): Wrapped action bar so Fullscreen and Wrap never clip */}
+        <div
+          data-testid="log-viewer-actions"
+          className="flex flex-wrap items-center gap-2 md:order-last"
+        >
+          <Button
+            onClick={handleCopy}
+            disabled={visibleLogs.length === 0}
+            variant="secondary"
+            size="xs"
+            className="shrink-0"
           >
-            <Button
-              onClick={handleCopy}
-              disabled={visibleLogs.length === 0}
-              variant="secondary"
-              size="xs"
-              className="shrink-0"
-            >
-              Copy
-            </Button>
+            Copy
+          </Button>
 
-            <Button
-              onClick={handleDownload}
-              disabled={visibleLogs.length === 0}
-              variant="secondary"
-              size="xs"
-              className="shrink-0"
-            >
-              Download
-            </Button>
+          <Button
+            onClick={handleDownload}
+            disabled={visibleLogs.length === 0}
+            variant="secondary"
+            size="xs"
+            className="shrink-0"
+          >
+            Download
+          </Button>
 
-            <Button
-              onClick={handleClear}
-              variant="secondary"
-              size="xs"
-              className="shrink-0"
-            >
-              Clear
-            </Button>
+          <Button
+            onClick={handleClear}
+            variant="secondary"
+            size="xs"
+            className="shrink-0"
+          >
+            Clear
+          </Button>
 
-            <Button
-              onClick={() => setConfirmFlushProcess(processName)}
-              disabled={flushDisabled}
-              title={flushTitle}
-              variant="warning"
-              size="xs"
-              className="shrink-0"
-            >
-              {flushing ? 'Flushing...' : 'Flush'}
-            </Button>
+          <Button
+            onClick={() => setConfirmFlushProcess(processName)}
+            disabled={flushDisabled}
+            title={flushTitle}
+            variant="warning"
+            size="xs"
+            className="shrink-0"
+          >
+            {flushing ? 'Flushing...' : 'Flush'}
+          </Button>
 
-            <Button
-              ref={fullscreen ? undefined : fullscreenButtonRef}
-              data-dialog-initial-focus={fullscreen ? '' : undefined}
-              onClick={() => setFullscreen(!fullscreen)}
-              variant="secondary"
-              size="xs"
-              className="shrink-0"
-            >
-              {fullscreen ? 'Close' : 'Fullscreen'}
-            </Button>
-          </div>
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-y-0 right-0 w-8 bg-gradient-to-l from-gray-800 to-transparent md:hidden"
-          />
+          <Button
+            ref={fullscreen ? undefined : fullscreenButtonRef}
+            data-dialog-initial-focus={fullscreen ? '' : undefined}
+            onClick={() => setFullscreen(!fullscreen)}
+            variant="secondary"
+            size="xs"
+            className="shrink-0"
+          >
+            {fullscreen ? 'Close' : 'Fullscreen'}
+          </Button>
+
+          <Button
+            onClick={() => setWrapLines((prev) => !prev)}
+            aria-pressed={wrapLines}
+            variant={wrapLines ? 'soft-primary' : 'secondary'}
+            size="xs"
+            className="shrink-0"
+          >
+            Wrap
+          </Button>
         </div>
       </div>
 
@@ -848,6 +863,10 @@ export default function LogViewer({ processName, exchange }) {
               <Button onClick={resetFilters} variant="secondary" size="xs">
                 Reset filters
               </Button>
+            </div>
+          ) : wrapLines ? (
+            <div className="flex flex-col w-full" style={{ gap: ROW_GAP }}>
+              {visibleLogs.map((entry) => <LogRow key={entry.id} entry={entry} wrap />)}
             </div>
           ) : (
             <div
