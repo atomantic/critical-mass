@@ -24,7 +24,8 @@ import { useOwnedResource } from '../hooks/useOwnedResource'
 import { useQueryTab } from '../hooks/useQueryTab'
 import { useStickyHeight } from '../hooks/useStickyHeight'
 import useRealtimeRefresh from '../hooks/useRealtimeRefresh'
-import SaveBar from './ui/SaveBar'
+import StickySaveBar from './ui/StickySaveBar'
+import StatusBadge from './ui/StatusBadge'
 import ToggleSwitch from './ui/ToggleSwitch'
 import { useNotify } from './useToast'
 import Button from './ui/Button'
@@ -321,21 +322,10 @@ function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = nul
   return (
     <div>
       {configRetry}
-      {/* Sticky action bar: Save/Discard, instant Dry Run toggle, and cross-tab setting filter */}
+      {/* Sticky utility bar: instant Dry Run toggle and cross-tab setting filter */}
       <div ref={actionBarRef} data-sticky-toolbar="" className="[@media(min-height:480px)]:sticky [@media(min-height:480px)]:top-0 z-10 bg-gray-800 border border-gray-700 rounded-lg px-4 py-3 mb-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-4 sm:gap-6">
-            <SaveBar
-              dirty={isDirty}
-              saving={saving}
-              disabled={locked}
-              saveDisabled={hasClientErrors}
-              showDiscard={isDirty}
-              onSave={handleSave}
-              onDiscard={handleReset}
-              saveLabel="Save Configuration"
-              variant={isDirty ? 'primary' : 'primary-muted'}
-            />
+          <div className="flex flex-wrap items-center gap-3">
             <ToggleSwitch
               label="Dry Run"
               checked={Boolean(config.dryRun)}
@@ -345,6 +335,9 @@ function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = nul
               colorOn="bg-yellow-500"
               hint={dryRunLocked ? 'Stop the fund to change Dry Run.' : undefined}
             />
+            {!dryRunLocked && (
+              <span className="text-xs text-gray-400">Saves immediately</span>
+            )}
           </div>
           <ClearableFilterInput
             type="search"
@@ -366,8 +359,11 @@ function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = nul
         <div className="bg-gray-900/50 border border-gray-700 rounded-md px-3.5 py-3 mb-4 space-y-3 text-xs">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-              <span className="font-medium text-gray-200">
-                Preset: <span className="text-blue-400">{presetLabel}{presetStaged ? ' (staged)' : ''}</span>
+              <span className="inline-flex items-center gap-1.5 font-medium text-gray-200">
+                Preset: <span className="text-blue-400">{presetLabel}</span>
+                {presetStaged && (
+                  <StatusBadge tone="dryRun" appearance="soft" size="compact">Staged</StatusBadge>
+                )}
               </span>
               <span className="text-gray-400" aria-hidden="true">|</span>
               <span className="text-gray-300">
@@ -559,6 +555,19 @@ function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = nul
       <p className="mt-3 text-xs text-gray-400">
         Saved settings are applied to the running engine immediately. Dry Run can be changed while the fund is stopped.
       </p>
+
+      <StickySaveBar
+        dirty={isDirty}
+        saving={saving}
+        disabled={locked}
+        saveDisabled={hasClientErrors}
+        showDiscard={true}
+        onSave={handleSave}
+        onDiscard={handleReset}
+        saveLabel="Save Configuration"
+        hint={presetStaged ? `${presetLabel} preset staged` : undefined}
+        containerClassName="mt-4"
+      />
     </div>
   )
 }

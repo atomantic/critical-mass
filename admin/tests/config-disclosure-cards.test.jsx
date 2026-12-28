@@ -101,9 +101,7 @@ describe('disclosure cards', () => {
     stub()
     await mount({ staleDataMs: 45000 })
     fireEvent.click(card('System Health').querySelector('summary'))
-    const save = screen.getByRole('button', { name: /Save Configuration/ })
-    expect(save.disabled).toBe(true)
-    fireEvent.click(save)
+    expect(screen.queryByRole('button', { name: /Save Configuration/ })).toBeNull()
     expect(fetch.mock.calls.some(([, o]) => o?.method === 'PUT')).toBe(false)
   })
 

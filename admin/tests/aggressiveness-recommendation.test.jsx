@@ -263,16 +263,13 @@ describe('current pacing', () => {
 })
 
 describe('manual level staging', () => {
-  it('warns inline, before staging, that Auto-follow will turn off when saved and stages aggressivenessAutoFollow: false', () => {
+  it('immediately stages aggressivenessAutoFollow: false when Auto-follow is on without writing directly', () => {
     const onStagePreset = vi.fn()
     const props = { config: { aggressiveness: 'moderate', aggressivenessAutoFollow: true }, presets, onStagePreset }
     const fetchMock = stubSave().fetch
     render(<AggressivenessControl {...props} />)
-    expect(screen.queryByText(/turns Auto-follow off/)).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Conservative' }))
-    expect(screen.getByText('Staging a level turns Auto-follow off when saved.')).toBeTruthy()
-    expect(screen.getByText('Stages preset values in the draft until you click Save Configuration.')).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: 'Stage Conservative' }))
+    expect(screen.queryByRole('button', { name: 'Stage Conservative' })).toBeNull()
     expect(onStagePreset).toHaveBeenCalledWith({
       aggressiveness: 'conservative', kFactor: 0.8, aggressivenessAutoFollow: false,
     })
@@ -285,12 +282,11 @@ describe('manual level staging', () => {
     const fetchMock = stubSave().fetch
     render(<AggressivenessControl {...props} />)
     fireEvent.click(screen.getByRole('button', { name: 'Conservative' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Stage Conservative' }))
     expect(onStagePreset).toHaveBeenCalledWith({ aggressiveness: 'conservative', kFactor: 0.8 })
     expect(puts(fetchMock)).toHaveLength(0)
   })
 
-  it('shows staged notice when the previewed active preset differs from baseline', () => {
+  it('shows staged notice immediately when the active preset differs from baseline', () => {
     render(
       <AggressivenessControl
         config={{ aggressiveness: 'conservative', kFactor: 0.8 }}
@@ -299,8 +295,8 @@ describe('manual level staging', () => {
         onStagePreset={vi.fn()}
       />,
     )
-    fireEvent.click(screen.getByRole('button', { name: /Conservative.*Active/ }))
-    expect(screen.getByText('Staged in draft. Click Save Configuration above to apply all changes together.')).toBeTruthy()
+    expect(screen.getByRole('button', { name: /Conservative.*Staged/ })).toBeTruthy()
+    expect(screen.getByText('Staged in draft. Click Save Configuration below to apply all changes together.')).toBeTruthy()
   })
 
   it('shows no warning when Auto-follow is off', () => {

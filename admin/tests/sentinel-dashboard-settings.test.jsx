@@ -82,7 +82,7 @@ describe('Sentinel dashboard settings', () => {
     expect(field('Critical').getAttribute('rows')).toBe('4')
     expect(field('Warning').value).toBe('inflation')
     expect(field('Info').value).toBe('GDP')
-    expect(button('Save Settings').disabled).toBe(true)
+    expect(screen.queryByRole('button', { name: 'Save Settings' })).toBeNull()
 
     change('Poll Interval', '30')
     change('Max Alerts Retained', '5000')
@@ -94,7 +94,7 @@ describe('Sentinel dashboard settings', () => {
     save()
 
     expect(await screen.findByText('Settings saved.')).toBeTruthy()
-    expect(button('Discard').disabled).toBe(true)
+    expect(screen.queryByRole('button', { name: 'Discard' })).toBeNull()
     expect(write).toHaveBeenCalledExactlyOnceWith({
       pollIntervalMs: 1_800_000,
       maxAlerts: 5000,
@@ -169,7 +169,7 @@ describe('Sentinel dashboard settings', () => {
 
     fireEvent.click(button('Discard'))
     expect(field('Max Alerts Retained').value).toBe('200')
-    expect(button('Save Settings').disabled).toBe(true)
+    expect(screen.queryByRole('button', { name: 'Save Settings' })).toBeNull()
     expect(screen.queryByText(/Poll Interval must be/)).toBeNull()
   })
 

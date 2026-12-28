@@ -2,7 +2,7 @@ import { useOwnedResource } from '../hooks/useOwnedResource'
 import { createRequestOwner } from '../utils/requestOwner.mjs'
 import LoadingState from './ui/LoadingState'
 import Card from './ui/Card'
-import SaveBar from './ui/SaveBar'
+import StickySaveBar from './ui/StickySaveBar'
 import StatusBadge from './ui/StatusBadge'
 import { formatDateTime } from '../utils/format.mjs'
 import Button from './ui/Button'
@@ -15,7 +15,6 @@ import { plural } from '../utils/plural.mjs'
 import { apiGet, apiPost, apiPut, apiDelete, describeMutationFailure } from '../utils/apiClient'
 import { useNotify } from './useToast'
 import { useUnsavedChanges } from '../lib/routerContext'
-import { useStickyHeight } from '../hooks/useStickyHeight'
 import { formatExchangeName } from './exchangeStyles'
 
 function getConnectionResult(testResult, exchangeName) {
@@ -79,7 +78,6 @@ function KeysConfig({ exchange, funds = [], onSave }) {
   const writePendingRef = useRef(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const notify = useNotify()
-  const saveBarRef = useStickyHeight('--sticky-bottom-height')
   const [showSecrets, setShowSecrets] = useState(false)
   const [testing, setTesting] = useState(false)
   const [testResult, setTestResult] = useState(null)
@@ -247,8 +245,6 @@ function KeysConfig({ exchange, funds = [], onSave }) {
       </div>
     )
   }
-
-  const showStickySaveBar = hasTypedKeys || saving
 
   return (
     <div className="w-full space-y-6">
@@ -488,28 +484,18 @@ function KeysConfig({ exchange, funds = [], onSave }) {
         </ul>
       </div>
 
-      {showStickySaveBar && (
-        <div
-          ref={saveBarRef}
-          data-settings-save-bar=""
-          className="[@media(min-height:480px)]:sticky bottom-4 z-10 bg-gray-800/95 backdrop-blur-xs border border-gray-700 rounded-lg px-4 py-3 shadow-lg"
-          style={{ bottom: 'calc(1rem + var(--alert-banner-height, 0px))' }}
-        >
-          <SaveBar
-            dirty={hasTypedKeys}
-            saving={saving}
-            disabled={writePending || !hasAllFields}
-            discardDisabled={writePending}
-            hint={!hasAllFields && !writePending ? 'Enter all required credential fields to save keys.' : undefined}
-            onSave={handleSave}
-            onDiscard={handleDiscard}
-            saveLabel="Save Keys"
-            touchTarget="always"
-            className="w-full"
-            actionsClassName="ml-auto"
-          />
-        </div>
-      )}
+      <StickySaveBar
+        dirty={hasTypedKeys}
+        saving={saving}
+        disabled={writePending || !hasAllFields}
+        discardDisabled={writePending}
+        showDiscard={true}
+        hint={!hasAllFields && !writePending ? 'Enter all required credential fields to save keys.' : undefined}
+        onSave={handleSave}
+        onDiscard={handleDiscard}
+        saveLabel="Save Keys"
+        touchTarget="always"
+      />
     </div>
   )
 }

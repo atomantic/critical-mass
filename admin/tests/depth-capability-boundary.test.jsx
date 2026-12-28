@@ -26,17 +26,15 @@ for (const entryMode of ['reactive', 'ladder']) {
     fireEvent.click(screen.getByRole('tab', { name: /Risk & Safety/ }))
     expect(screen.queryByText(/Depth-based entry protection is unavailable in this build/)).toBeNull()
     expect(screen.queryByLabelText(/Min Depth \(USDC\)|Depth Pause \(ms\)/)).toBeNull()
-    const save = button('Save Configuration')
     if (entryMode === 'ladder') {
       expect(screen.getByText(/Ladder mode bypasses tail event checks/)).toBeTruthy()
-      expect(save.disabled).toBe(true)
-      fireEvent.click(save)
+      expect(screen.queryByRole('button', { name: 'Save Configuration' })).toBeNull()
       expect(calls.every(call => call.method === 'GET')).toBe(true)
       return
     }
     change('Max Spread (bps)', '35')
     change('Flash Move Mult', '4')
-    fireEvent.click(save)
+    fireEvent.click(button('Save Configuration'))
     await screen.findByText('Settings saved.')
     expect(await calls.find(call => call.method === 'PUT').json()).toEqual({ regime: { maxSpreadBps: 35, flashMoveMult: 4 } })
     expect(config.regime.minDepthUsdc).toBe(4321)
