@@ -8,6 +8,8 @@ const originalUpdateRegimeConfig = configUtils.updateRegimeConfig;
 configUtils.updateRegimeConfig = () => configUtils.loadConfig();
 const { createRegimeEngine } = require('../src/regime/regime-engine');
 const { DEFAULT_FEE_RATE_PER_SIDE } = require('../shared/fee-defaults.mjs');
+const { buildStoppedRegimeStatus } = require('../src/regime/regime-status');
+const dryRunState = require('../src/engine/dry-run-state');
 
 const engines = [];
 const makeEngine = (dryRun = false) => {
@@ -25,6 +27,46 @@ after(() => {
 });
 
 describe('engine status projection', () => {
+  for (const [label, buildFor] of Object.entries({
+    running: (position) => {
+      const engine = makeEngine();
+      Object.assign(engine._getPositionState(), position);
+      return { status: engine.getStatus(), source: engine._getPositionState() };
+    },
+    stopped: (position) => {
+      const saved = { position, regime: null };
+      const status = buildStoppedRegimeStatus('coinbase', 'BTC-USDC', {
+        dryRun: false, regimeState: saved, config: { productId: 'BTC-USDC' },
+        fillLedger: { getDerivedRealizedPnL: () => ({ realizedPnL: 0, realizedAssetPnL: 0 }) },
+      });
+      return { status, source: saved.position };
+    },
+    'dry-run': (position) => {
+      dryRunState.forceSave('coinbase', { isDryRun: true, position, executor: null }, 'BTC-USDC');
+      const status = buildStoppedRegimeStatus('coinbase', 'BTC-USDC', { dryRun: true, config: { productId: 'BTC-USDC' } });
+      return { status, source: dryRunState.peekState('coinbase', 'BTC-USDC').position };
+    },
+  })) {
+    it(`keeps a ${label} fund's status small however many buys a body holds (#3448)`, () => {
+      const sizes = [10, 1000].map((buys) => {
+        const body = {
+          id: 'body-1', tier: 'moon', tpOrderId: 'tp-1', tpPrice: 110, assetQty: 1, costBasis: 100, avgPrice: 100,
+          assetOnOrder: 0.9, sourceOrderIds: Array.from({ length: buys }, (_, i) => `buy-${i}`),
+          buyOrders: Array.from({ length: buys }, (_, i) => ({ orderId: `buy-${i}`, price: 100, assetQty: 1 / buys, sizeUsdc: 100 / buys, filledAt: i })),
+        };
+        const { status, source } = buildFor({ celestialBodies: [body], completedMergeTps: [{ orderId: 'old-tp' }] });
+        assert.equal('celestialBodies' in status.position, false);
+        assert.equal('completedMergeTps' in status.position, false);
+        assert.equal(status.celestial.bodies[0].buyOrderCount, buys);
+        assert.equal(source.celestialBodies[0].buyOrders.length, buys, 'building status does not change the source state');
+        assert.equal(source.completedMergeTps.length, 1);
+        return JSON.stringify(status).length;
+      });
+      assert.ok(Math.max(...sizes) < 20_000, `status sizes ${sizes}`);
+      assert.ok(Math.abs(sizes[1] - sizes[0]) < 100, `status sizes ${sizes}`);
+    });
+  }
+
   it('reports the held cycle mode when it differs from the configured mode (#2714)', () => {
     const engine = makeEngine();
     const position = engine._getPositionState();
@@ -78,7 +120,8 @@ describe('engine status projection', () => {
     });
 
     const status = engine.getStatus();
-    assert.strictEqual(status.position, position);
+    assert.equal('celestialBodies' in status.position, false);
+    assert.equal(position.celestialBodies.length, 2, 'the engine position keeps its bodies');
     assert.strictEqual(status.market, engine._getMarketState());
     assert.strictEqual(status.pendingOrders[0], orders[0]);
     assert.deepEqual(status.pendingOrders.map(order => order.orderId), ['entry-1', 'tp-1', 'tp-2']);

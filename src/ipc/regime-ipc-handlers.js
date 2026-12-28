@@ -197,6 +197,21 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
     return { success: true, exchange, pair: resolvedPair, running: !startup || startup.state === 'running', status: engine.getStatus(), startup };
   });
 
+  // Read-only: the buy rows the status frame leaves out, from the same source
+  // REGIME_STATUS reads for this fund.
+  ipcServer.onRequest(IPC_CHANNELS.REGIME_BODY_BUYS, async (payload, exchange, pair) => {
+    const resolvedPair = resolvePair(exchange, pair);
+    const reply = { success: true, exchange, pair: resolvedPair };
+    const engine = regimeEngines.get(fundKey(exchange, resolvedPair));
+    if (engine) return { ...reply, bodyBuys: engine.getBodyBuyOrders() };
+    const { state, error } = isDryRunFund(exchange, resolvedPair)
+      ? { state: dryRunState.peekState(exchange, resolvedPair), error: null }
+      : loadFundRegimeStateReadOnlySafe(exchange, resolvedPair);
+    if (error) return { success: false, exchange, pair: resolvedPair, error };
+    const { buildBodyBuyOrders } = require('../regime/celestial-hierarchy');
+    return { ...reply, bodyBuys: buildBodyBuyOrders(state?.position) };
+  });
+
   onRunningEngine(IPC_CHANNELS.REGIME_RESUME, (engine) => {
     engine.resume();
     return { success: true, resumed: true };

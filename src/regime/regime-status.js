@@ -79,7 +79,7 @@ const buildStoppedDryRunStatus = (exchange, pair, options) => {
   const status = {
     isRunning: false,
     health: { mode },
-    position,
+    position: celestialHierarchy.omitBodyHistory(position),
     market,
     regime: regime || null,
     pendingOrders,
@@ -203,7 +203,7 @@ const buildStoppedRegimeStatus = (exchange, pair, options = {}) => {
   const status = {
     isRunning: false,
     health: { mode },
-    position,
+    position: celestialHierarchy.omitBodyHistory(position),
     // Publish the price the position and APY were valued at: a live market
     // with no ticker yet falls back to the ledger price, marked stale.
     market: market?.lastPrice ? market : (lastPrice ? { ...(market || {}), lastPrice, stale: true } : market),

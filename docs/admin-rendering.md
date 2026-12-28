@@ -53,6 +53,20 @@ resize, the actual BTC chart and candle hook, all Celestial tiers with actual
 WebGL draw calls, empty data and unmount cleanup. Missing Chrome or WebGL fails
 the smoke check. It never contacts an exchange or reads operator credentials/data.
 
+## Status frame and on-demand buy rows
+
+A fund's status frame is sent once a second, so it must not grow with the number
+of buys. `position` carries no `celestialBodies` or `completedMergeTps`, and each
+`celestial.bodies[]` entry reports `buyOrderCount` instead of the rows. The
+tooltip, data table, scenes and Open Orders counts need only those fields.
+
+Orders & Execution needs the rows for expansion and search by buy ID. It reads
+`GET /api/:exchange/regime/body-buys` (`{ bodyBuys: { [bodyId]: rows } }`, from
+the running engine or the saved live or dry-run state) while the tab is open,
+and again only when a body's id, `buyOrderCount` or `costBasis` changes. Until
+a body's rows arrive its count stays visible and no other buys are shown under
+it; a failed read offers a retry.
+
 ## Authenticated route-load and idle-network audit
 
 The audit requires 60 idle seconds for a performance verdict. An

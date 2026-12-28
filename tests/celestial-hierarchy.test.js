@@ -22,6 +22,7 @@ const {
   buildBodyTpOrder,
   buildPersistedPendingOrders,
   buildCelestialPayload,
+  buildBodyBuyOrders,
 } = require('../src/regime/celestial-hierarchy');
 
 // ============================================================================
@@ -1015,9 +1016,14 @@ describe('buildCelestialPayload', () => {
     assert.equal(typeof b.emoji, 'string');
   });
 
-  it('whitelists buyOrders fields (does not leak internal annotations)', () => {
-    const payload = buildCelestialPayload({ celestialBodies: [baseBody] });
-    const buyOrders = payload.bodies[0].buyOrders;
+  it('sends a buy count in place of the buy rows', () => {
+    const [b] = buildCelestialPayload({ celestialBodies: [baseBody] }).bodies;
+    assert.equal(b.buyOrderCount, 2);
+    assert.equal('buyOrders' in b, false);
+  });
+
+  it('whitelists the on-demand buy rows (does not leak internal annotations)', () => {
+    const buyOrders = buildBodyBuyOrders({ celestialBodies: [baseBody] })['body-001'];
     assert.equal(buyOrders.length, 2);
     for (const bo of buyOrders) {
       assert.deepEqual(Object.keys(bo).sort(), ['assetQty', 'filledAt', 'orderId', 'price', 'sizeUsdc']);

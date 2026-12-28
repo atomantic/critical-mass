@@ -458,7 +458,7 @@ describe('Dry-Run Ladder Execution and Simulation', () => {
     assert.equal(stateAfterFill.position.lastEntryPrice, topRung.price);
 
     // A celestial body should be created for the filled buy
-    const bodies = stateAfterFill.position.celestialBodies;
+    const bodies = eng._getPositionState().celestialBodies;
     assert.ok(Array.isArray(bodies) && bodies.length > 0, 'Celestial body should be created');
     const body = bodies[0];
     assert.equal(body.assetQty, topRung.assetQty);

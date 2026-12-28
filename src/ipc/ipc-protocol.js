@@ -31,6 +31,7 @@ const IPC_CHANNELS = Object.freeze({
   REGIME_STOP: 'regime:stop',
   REGIME_RECALCULATE: 'regime:recalculate',
   REGIME_CANCEL_LADDER: 'regime:cancel-ladder',
+  REGIME_BODY_BUYS: 'regime:body-buys',
   REGIME_CHART_DATA: 'regime:chart-data',
   REGIME_CLOSE: 'regime:close',
   REGIME_CONVERT_DCA: 'regime:convert-dca',

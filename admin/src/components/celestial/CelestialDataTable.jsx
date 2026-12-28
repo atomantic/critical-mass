@@ -69,7 +69,7 @@ function BodiesTable({
               const effectivePrice = livePrice ? liveTickPrice : body.currentPrice
               const unrealized = unrealizedAt(body.assetQty, body.costBasis, effectivePrice)
               const targetMode = formatTargetMode(body) ?? '—'
-              const buyCount = body.buyOrders?.length
+              const buyCount = body.buyOrderCount
               const born = bodyBirth(body.createdAt)
               const ageText = born ? formatBodyAge(now - born) : '—'
               const tpText = !body.tpOrderId

@@ -1139,3 +1139,72 @@ describe('RegimeDashboard open-orders search filter UX', () => {
     expect(screen.getByText('No sell order')).toBeTruthy()
   })
 })
+
+describe('RegimeDashboard body buy rows (#3448)', () => {
+  const body = { id: 'body-1', tpOrderId: 'tp-1', tier: 'moon', tpPrice: 61000, costBasis: 500, avgPrice: 50000, buyOrderCount: 2 }
+  const row = orderId => ({ orderId, price: 50000, assetQty: 0.005, sizeUsdc: 250, filledAt: 1_700_000_000_000 })
+
+  function serveBodies(readBuys) {
+    fixture.status.celestial = { bodiesActive: 1, bodies: [body] }
+    fixture.status.pendingOrders = [{ orderId: 'tp-1', type: 'body_tp', side: 'sell', status: 'open', size: 0.009, price: 61000 }]
+    const buys = vi.fn(readBuys)
+    mockApi([
+      'GET /api/coinbase/regime/body-buys?pair=BTC-USDC',
+      'GET /api/coinbase/regime/chart-data?pair=BTC-USDC',
+      'GET /api/coinbase/candles?pair=BTC-USDC&granularity=ONE_MINUTE&limit=60',
+      'GET /api/coinbase/regime/config?pair=BTC-USDC',
+      'GET /api/coinbase/regime/fills/cycles?pair=BTC-USDC',
+      'GET /api/coinbase/regime/status?pair=BTC-USDC',
+      'GET /api/coinbase/state?pair=BTC-USDC',
+      'GET /api/presets/aggressiveness',
+    ], async (url) => {
+      if (url.includes('/regime/body-buys')) return buys()
+      if (url.includes('/regime/config')) return { config }
+      if (url.includes('/regime/status')) return { status: fixture.status }
+      if (url.includes('/regime/fills')) return { detailFills: [], fillCount: 0, fillCycleGroups: [] }
+      return url.includes('/presets/') ? { presets } : {}
+    })
+    return buys
+  }
+  const push = async (changes = {}) => {
+    fixture.status = { ...fixture.status, ...changes }
+    await act(async () => { socket.emit('regime:status', { exchange: 'coinbase', pair: 'BTC-USDC', status: fixture.status }) })
+  }
+
+  it('reads them only on Orders & Execution, and again only when a body changes', async () => {
+    let rows = [row('buy-a'), row('buy-b')]
+    const buys = serveBodies(() => ({ bodyBuys: { 'body-1': rows } }))
+    await renderDashboard()
+    await push({ market: { ...fixture.status.market, lastPrice: 60001 } })
+    expect(buys).not.toHaveBeenCalled()
+
+    openTab(/Orders & Execution/)
+    fireEvent.click(await screen.findByRole('button', { name: 'Buy details for open order tp-1' }))
+    expect(await screen.findByText('buy-b')).toBeTruthy()
+    for (const lastPrice of [60002, 60003, 60004]) await push({ market: { ...fixture.status.market, lastPrice } })
+    expect(buys).toHaveBeenCalledTimes(1)
+
+    rows = [...rows, row('buy-c')]
+    await push({ celestial: { bodiesActive: 1, bodies: [{ ...body, buyOrderCount: 3, costBasis: 750 }] } })
+    expect(await screen.findByText('buy-c')).toBeTruthy()
+    expect(buys).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps the orders table and counts when the read fails, and retries', async () => {
+    let fail = true
+    serveBodies(() => fail
+      ? Response.json({ error: 'engine busy' }, { status: 500 })
+      : { bodyBuys: { 'body-1': [row('buy-a'), row('buy-b')] } })
+    await renderDashboard()
+    openTab(/Orders & Execution/)
+    const retry = await screen.findByRole('button', { name: 'Retry' })
+    expect(screen.getByText('(2 buys)')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Buy details for open order tp-1' }))
+    expect(screen.getByText('Buy rows are not loaded yet.')).toBeTruthy()
+
+    fail = false
+    fireEvent.click(retry)
+    expect(await screen.findByText('buy-a')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
+  })
+})

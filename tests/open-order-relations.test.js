@@ -15,11 +15,11 @@ const sell = (orderId, extra = {}) => ({ orderId, side: 'sell', size: 1, price: 
 const tp = (orderId, extra = {}) => ({ orderId, type: 'take_profit', status: 'open', size: 1, price: 120, placedAt: 1000, ...extra });
 const ids = (rows) => rows.map(r => r.orderId);
 
-test('body TP uses the body buyOrders, skipping migration artifacts', async () => {
+test('body TP uses the body buy rows, skipping migration artifacts', async () => {
   const { relatedBuysForOrder } = await load();
-  const body = {
-    tpOrderId: 'tp-body',
-    buyOrders: [
+  const body = { id: 'body-1', tpOrderId: 'tp-body', buyOrderCount: 4 };
+  const bodyBuys = {
+    'body-1': [
       { orderId: 'b1', assetQty: 0.5, price: 90 },
       { orderId: 'core-migration', assetQty: 1 },
       { orderId: 'b2', assetQty: 0 },
@@ -27,13 +27,15 @@ test('body TP uses the body buyOrders, skipping migration artifacts', async () =
     ],
   };
   const bodyLookup = new Map([['tp-body', body]]);
-  // The ledger also links a buy to this TP — body.buyOrders wins.
+  // The ledger also links a buy to this TP — the body's rows win.
   const fills = [buy('ledger', { sellOrderId: 'tp-body' })];
-  assert.deepEqual(ids(relatedBuysForOrder(tp('tp-body', { type: 'body_tp' }), { bodyLookup, fills })), ['b1']);
+  assert.deepEqual(ids(relatedBuysForOrder(tp('tp-body', { type: 'body_tp' }), { bodyLookup, bodyBuys, fills })), ['b1']);
+  // Rows not read yet: relate nothing rather than name other buys.
+  assert.deepEqual(ids(relatedBuysForOrder(tp('tp-body', { type: 'body_tp' }), { bodyLookup, fills })), []);
 
   // Only artifacts left → fall through to the ledger stamp.
-  const artifactsOnly = new Map([['tp-body', { buyOrders: [{ orderId: 'core-migration', assetQty: 1 }] }]]);
-  assert.deepEqual(ids(relatedBuysForOrder(tp('tp-body', { type: 'body_tp' }), { bodyLookup: artifactsOnly, fills })), ['ledger']);
+  const artifactsOnly = { 'body-1': [{ orderId: 'core-migration', assetQty: 1 }] };
+  assert.deepEqual(ids(relatedBuysForOrder(tp('tp-body', { type: 'body_tp' }), { bodyLookup, bodyBuys: artifactsOnly, fills })), ['ledger']);
 });
 
 test('non-TP orders have no related buys', async () => {

@@ -221,7 +221,7 @@ describe('ARIA roles, states, and text alternatives', () => {
         dryRunFilled={[]}
         isDryRun={false}
         celestialBodies={[
-          { id: 'body-1', tpOrderId: 'tp-1', tier: 'moon', tpPrice: 52000, costBasis: 500, avgPrice: 50000, buyOrders: [] },
+          { id: 'body-1', tpOrderId: 'tp-1', tier: 'moon', tpPrice: 52000, costBasis: 500, avgPrice: 50000, buyOrderCount: 0 },
         ]}
         asset="BTC"
         isRunning

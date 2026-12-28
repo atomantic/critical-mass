@@ -125,8 +125,8 @@ describe('read-only regime-state cache (issue #1976)', () => {
     const first = build();
     const snapshot = structuredClone(first);
     first.position.realizedPnL = 123456;
-    first.position.celestialBodies[0].costBasis = 99999;
-    first.position.celestialBodies.push({ id: 'evil', tier: 'MOON' });
+    first.celestial.bodies[0].costBasis = 99999;
+    first.celestial.bodies.push({ id: 'evil', tier: 'MOON' });
     first.regime.mode = 'MUTATED';
     const second = build();
     assert.deepEqual(second, snapshot);
