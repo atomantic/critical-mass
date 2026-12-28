@@ -289,14 +289,14 @@ orders on the fund before restarting it.
 Hourly fund snapshots and full archives now reproduce the presence or absence of
 the accounting files listed below for each included fund. If a snapshot predates
 a file, restore removes the newer
-`manual-trades.json`, `pending-corrective-buys.json`,
-`fill-ledger.json`, `regime-state.json`, or `state.json`.
+`manual-trades.json`, `fill-ledger.json`, `regime-state.json`, or `state.json`.
 Missing `dry-run-state.json` is removed from the restored fund, so the fund starts
 with no simulation.
 
-`closed-trades.json` is retired (issue #2777): nothing reads or writes it, new
-snapshots and archives leave it out, and restore never removes a copy on disk.
-Restoring an older backup that holds one copies it back unchanged. An entry
+`closed-trades.json` is retired (issue #2777), and so is `pending-corrective-buys.json`
+(issue #3445): nothing reads or writes them, new snapshots and archives leave them
+out, and restore never removes a copy on disk. Restoring an older backup that holds
+one copies it back unchanged. An entry
 order that only a closed-trade record could prove unbooked is now logged for
 manual review at startup.
 

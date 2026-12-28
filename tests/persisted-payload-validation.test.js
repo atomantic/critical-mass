@@ -9,7 +9,6 @@ const {
   classifyPayloadPath,
   findIncompatiblePayloadReason,
   findInvalidManualTradesReason,
-  findInvalidCorrectiveBuysReason,
   validatePersistedPayload,
 } = require('../src/storage/persisted-payload-validation');
 
@@ -25,7 +24,7 @@ describe('classifyPayloadPath', () => {
     assert.equal(classifyPayloadPath('coinbase/BTC-USDC/placement-intents.json.lock'), null);
     assert.equal(classifyPayloadPath('backups/fund-state/x/coinbase/BTC-USDC/placement-intents.json'), null);
     assert.equal(classifyPayloadPath('coinbase/BTC-USDC/manual-trades.json'), 'manual-trades');
-    assert.equal(classifyPayloadPath('coinbase/BTC-USDC/pending-corrective-buys.json'), 'corrective-buys');
+    assert.equal(classifyPayloadPath('coinbase/BTC-USDC/pending-corrective-buys.json'), null, 'retired (#3445): no reader contract');
     assert.equal(classifyPayloadPath('backups/fund-state/x/coinbase/BTC-USDC/manual-trades.json'), null);
     assert.equal(classifyPayloadPath('updown-state.json'), 'updown-state');
     assert.equal(classifyPayloadPath('backups/fund-state/x/coinbase/BTC-USDC/fill-ledger.json'), null);
@@ -90,7 +89,6 @@ describe('validatePersistedPayload', () => {
 
 describe('recovery-buy sidecars (#1893)', () => {
   const manualPath = 'coinbase/BTC-USDC/manual-trades.json';
-  const correctivePath = 'coinbase/BTC-USDC/pending-corrective-buys.json';
   const check = (rel, content) => validatePersistedPayload(rel, typeof content === 'string' ? content : JSON.stringify(content));
 
   it('rejects malformed JSON, null/scalar containers and unreadable rows', () => {
@@ -101,9 +99,7 @@ describe('recovery-buy sidecars (#1893)', () => {
       const result = check(manualPath, bad);
       assert.equal(result.ok, false, `manual ${bad}`);
     }
-    for (const bad of ['{not json', 'null', '{}', '{"buyOrderId":"x"}', '7', '[null]', '[1]', '[[]]']) {
-      assert.equal(check(correctivePath, bad).ok, false, `corrective ${bad}`);
-    }
+    assert.deepEqual(check('coinbase/BTC-USDC/pending-corrective-buys.json', '{}'), { ok: true }, 'retired file is not validated (#3445)');
   });
 
   it('accepts current records, legacy empty documents and unknown metadata', () => {
@@ -117,9 +113,6 @@ describe('recovery-buy sidecars (#1893)', () => {
       { trades: [{ id: 'legacy', sellOrderId: 's' }] },
     ];
     for (const good of goodManual) assert.deepEqual(check(manualPath, good), { ok: true });
-    for (const good of [[], [{ buyOrderId: 'b', filled: false, cancelled: false }], [{ buyOrderId: 'b', extra: 1 }]]) {
-      assert.deepEqual(check(correctivePath, good), { ok: true });
-    }
   });
 
   it('exposes pure checks with reasons', () => {
@@ -127,7 +120,5 @@ describe('recovery-buy sidecars (#1893)', () => {
     assert.equal(findInvalidManualTradesReason({}), null);
     assert.match(findInvalidManualTradesReason({ externalOrders: [{}] }), /orderId/);
     assert.equal(findInvalidManualTradesReason({ externalOrders: [] }), null);
-    assert.match(findInvalidCorrectiveBuysReason({}), /not an array/);
-    assert.equal(findInvalidCorrectiveBuysReason([]), null);
   });
 });

@@ -49,7 +49,6 @@ const seedFixture = async (root) => {
     fs.writeFileSync(path.join(fundDir, 'state.json'), JSON.stringify({ orders: [] }));
     fs.writeFileSync(path.join(fundDir, 'dry-run-state.json'), JSON.stringify({ lastUpdated: '2026-10-01T00:00:00.000Z', byExchange: {} }));
     fs.writeFileSync(path.join(fundDir, 'manual-trades.json'), JSON.stringify({ trades: [] }));
-    fs.writeFileSync(path.join(fundDir, 'pending-corrective-buys.json'), JSON.stringify([]));
   }
   fs.writeFileSync(baseConfigFile, JSON.stringify({ exchanges }));
   const paths = { dataDir, baseConfigFile };

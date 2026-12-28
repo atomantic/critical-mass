@@ -148,7 +148,7 @@ const NON_FUND_DIRS = new Set(['backups', 'updown']);
 
 /**
  * Per-fund / UpDown accounting file kinds this module knows how to validate.
- * @typedef {'ledger' | 'fund-state' | 'updown-state' | 'placement-intents' | 'manual-trades' | 'corrective-buys'} PayloadKind
+ * @typedef {'ledger' | 'fund-state' | 'updown-state' | 'placement-intents' | 'manual-trades'} PayloadKind
  */
 
 /**
@@ -166,7 +166,6 @@ const classifyPayloadPath = (relPath) => {
   if (isFundLevel && (name === 'state.json' || name === 'regime-state.json')) return 'fund-state';
   if (isFundLevel && name === PLACEMENT_INTENTS_FILENAME) return 'placement-intents';
   if (isFundLevel && name === 'manual-trades.json') return 'manual-trades';
-  if (isFundLevel && name === 'pending-corrective-buys.json') return 'corrective-buys';
   if (segments.length === 1 && name === 'updown-state.json') return 'updown-state';
   return null;
 };
@@ -208,16 +207,6 @@ const findInvalidManualTradesReason = (doc) => {
 };
 
 /**
- * Pure shape check for pending-corrective-buys.json (an array of rows).
- * @param {unknown} doc - JSON-parsed pending-corrective-buys.json
- * @returns {string | null} reason startup would fail to read it, else null
- */
-const findInvalidCorrectiveBuysReason = (doc) => {
-  if (!Array.isArray(doc)) return `is not an array (got ${describeType(doc)})`;
-  return doc.some(row => !isPlainObject(row)) ? 'contains an unreadable corrective-buy row' : null;
-};
-
-/**
  * Apply the matching reader's refusal rules to a parsed payload.
  * @param {PayloadKind} kind
  * @param {unknown} data - JSON-parsed content
@@ -225,7 +214,6 @@ const findInvalidCorrectiveBuysReason = (doc) => {
  */
 const findIncompatiblePayloadReason = (kind, data) => {
   if (kind === 'manual-trades') return findInvalidManualTradesReason(data);
-  if (kind === 'corrective-buys') return findInvalidCorrectiveBuysReason(data);
   if (kind === 'ledger') {
     if (!Array.isArray(data)) return `is not an array (got ${describeType(data)})`;
     const newerFormat = maxLedgerFormatVersion(data);
@@ -279,6 +267,5 @@ module.exports = {
   classifyPayloadPath,
   findIncompatiblePayloadReason,
   findInvalidManualTradesReason,
-  findInvalidCorrectiveBuysReason,
   validatePersistedPayload,
 };
