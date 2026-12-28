@@ -123,7 +123,7 @@ function ExchangeSelector({ currentExchange, currentPair, exchanges, onChange, o
         aria-expanded={isOpen}
         aria-controls="exchange-selector-options"
         onClick={() => setIsOpen(!isOpen)}
-        className="flex items-center gap-1 md:gap-2 px-1.5 md:px-3 py-1.5 md:py-2 min-h-[40px] bg-gray-700 hover:bg-gray-600 rounded-lg transition-colors"
+        className="flex items-center gap-1 md:gap-2 px-1.5 md:px-3 py-1.5 md:py-2 min-h-11 md:pointer-fine:min-h-10 bg-gray-700 hover:bg-gray-600 rounded-lg transition-colors"
       >
         <span aria-hidden="true" className={`w-5 h-5 md:w-6 md:h-6 text-xs md:text-sm flex items-center justify-center rounded-sm shrink-0 ${EXCHANGE_COLORS[currentExchange] || 'bg-gray-600'}`}>
           {EXCHANGE_ICONS[currentExchange] || '?'}

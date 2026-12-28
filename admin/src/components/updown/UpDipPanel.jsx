@@ -33,6 +33,7 @@ const FEE_PER_SIDE = 1.99
 /** Dollars a $2,000 contract moves per BTC dollar. */
 const SLOPE = 0.5
 const LISTING_LABEL = { legacy: ', any $100 floor', grid: ', listed floors only' }
+const regenerate = (script, report) => `node scripts/${script}.js --candles data/updown/backtest/btc-usd-1m.json --orders data/updown/import/order-history.jsonl --out data/updown/backtest/${report}.json`
 
 function SourceGap({ label, gap }) {
   return <span>{label} {gap.median == null ? `not enough yet (${gap.n}/10)` : `${formatUsd(gap.median, { signed: true })}, 90% within ${formatUsd(gap.p90)}`}</span>
@@ -94,10 +95,10 @@ function BacktestLine({ label, s }) {
   )
 }
 
-function StaleBacktest() {
+function StaleBacktest({ command }) {
   return (
     <div data-testid="up-dip-backtest-stale" className="text-2xs border-t border-gray-700 pt-1.5 text-amber-300">
-      The saved backtest predates the spread, so it is hidden. Ask an administrator to refresh the backtest report on the server.
+      This saved backtest was made before the spread was included, so it is hidden. To replace it, run this from the app folder on the gateway machine: <code className="font-mono wrap-anywhere">{command}</code>
     </div>
   )
 }
@@ -230,7 +231,7 @@ function SideBook({ book, bookKey, onReset }) {
       {s && <ListingSplit summary={s} />}
 
       <CyclesTable cycles={book.cycles} label={`${copy.title} closed cycles`} />
-      {book.backtest?.stale && <StaleBacktest />}
+      {book.backtest?.stale && <StaleBacktest command={regenerate('backtest-swing-dip', 'swing-dip-report')} />}
       {book.backtest && !book.backtest.stale && (
         <div className="text-2xs border-t border-gray-700 pt-1.5 space-y-0.5">
           <div className="text-gray-400">Backtest (listed floors, app spread and fees) — not a forecast:</div>
@@ -345,7 +346,7 @@ function UpDipPanel({ data, error, load }) {
 
       <CyclesTable cycles={data?.cycles} label="Up Dip Setup closed cycles" />
 
-      {data?.backtest?.stale && <StaleBacktest />}
+      {data?.backtest?.stale && <StaleBacktest command={regenerate('backtest-up-dip', 'up-dip-report')} />}
       {data?.backtest && !data.backtest.stale && (
         <div className="text-2xs border-t border-gray-700 pt-1.5 space-y-0.5">
           <div className="text-gray-400">Backtest, all dips (same rules, fees, knock-outs, spread {formatSpread(data.backtest.spread)} a side{LISTING_LABEL[data.backtest.listing] ?? ''}):</div>

@@ -164,13 +164,13 @@ describe('real costs', () => {
     unmountRendered()
   })
 
-  it('hides a pre-spread backtest and directs operators to request a server refresh', async () => {
+  it('hides a pre-spread backtest and shows the command that replaces it', async () => {
     await show({ backtest: { stale: 'pricing' } })
     const stale = screen.getByTestId('up-dip-backtest-stale').textContent
-    expect(stale).toContain('predates the spread')
-    expect(stale).toMatch(/refresh the backtest report on the server/i)
-    expect(stale).not.toContain('node scripts/')
-    expect(stale).not.toContain('data/updown/')
+    expect(stale).toContain('made before the spread was included')
+    expect(stale).toMatch(/run this from the app folder on the gateway machine/)
+    expect(stale).toContain('node scripts/backtest-up-dip.js --candles data/updown/backtest/btc-usd-1m.json')
+    expect(stale).toContain('--out data/updown/backtest/up-dip-report.json')
     expect(screen.queryByText(/Out-of-sample after/)).toBeNull()
   })
 
