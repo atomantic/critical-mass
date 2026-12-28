@@ -67,7 +67,7 @@ const FUND_STATE_INTERVAL_OPTIONS = [
 ]
 
 // Operator names for the scheduler's backup kinds; an unknown kind shows its key.
-const SCHEDULED_BACKUP_LABELS = { archive: 'Scheduled full backup', fundState: 'Fund-state snapshot' }
+const SCHEDULED_BACKUP_LABELS = new Map([['archive', 'Scheduled full backup'], ['fundState', 'Fund-state snapshot']])
 
 // The word follows the snapshot interval: "Hourly" only when the interval really is one hour.
 function fundStateRetentionHint(intervalMs) {
@@ -430,7 +430,7 @@ function BackupRestore() {
           <ul className="mt-2 list-disc pl-5 text-sm break-words">
             {schedulerFailures.map(([kind, { lastFailure, consecutiveFailures }]) => (
               <li key={kind}>
-                {SCHEDULED_BACKUP_LABELS[kind] ?? kind}: {plural(consecutiveFailures, 'consecutive failure')}, last at{' '}
+                {SCHEDULED_BACKUP_LABELS.get(kind) ?? kind}: {plural(consecutiveFailures, 'consecutive failure')}, last at{' '}
                 {formatDateTime(lastFailure.at, 'local')} — {lastFailure.error}
               </li>
             ))}

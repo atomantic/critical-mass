@@ -319,6 +319,12 @@ it('lists each failing scheduled backup kind with its count, time and error', as
   expect(fundState).toBe(`Fund-state snapshot: 1 consecutive failure, last at ${at} — disk full`)
 })
 
+it('names an unknown kind by its key, even one an object would inherit', async () => {
+  schedulerStatus = { constructor: failing('boom', 2) }
+  render(<BackupRestore />)
+  expect(within(await screen.findByRole('alert')).getByRole('listitem').textContent).toMatch(/^constructor: 2 consecutive failures/)
+})
+
 it.each([
   ['absent', undefined],
   ['null', null],
