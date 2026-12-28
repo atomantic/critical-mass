@@ -132,3 +132,168 @@ it('trade refresh failure preserves its previous table and summary until a compl
   expect(screen.getByText('2 trades')).toBeTruthy()
   expect(screen.queryByText('Note: Saved snapshot')).toBeNull()
 })
+
+it('fetches remaining pages with at most 4 in-flight requests and assembles out-of-order replies in offset order', async () => {
+  const total = 22
+  const pageSize = 2
+  const allItems = Array.from({ length: total }, (_, i) => alert(i))
+  const offsets = Array.from({ length: (total - pageSize) / pageSize }, (_, i) => (i + 1) * pageSize)
+  const routes = offsets.map(offset => `GET /api/sentinel/alerts?offset=${offset}`)
+
+  let inFlight = 0
+  let maxInFlight = 0
+  const pending = new Map()
+
+  mockApi(routes, async url => {
+    const offset = Number(new URL(url, 'http://localhost').searchParams.get('offset'))
+    inFlight += 1
+    maxInFlight = Math.max(maxInFlight, inFlight)
+    return await new Promise(resolve => {
+      pending.set(offset, () => {
+        inFlight -= 1
+        resolve(ok(page(allItems.slice(offset, offset + pageSize), total)))
+      })
+    })
+  })
+
+  const loadPromise = completePagedItems('/api/sentinel/alerts', page(allItems.slice(0, pageSize), total))
+
+  // Wait for initial batch of 4 workers to be in flight.
+  await waitFor(() => expect(pending.size).toBe(4))
+  expect(maxInFlight).toBe(4)
+
+  // Resolve in-flight pages in reverse offset order as workers refill slots.
+  for (let resolved = 0; resolved < offsets.length; resolved += 1) {
+    await waitFor(() => expect(pending.size).toBeGreaterThan(0))
+    const batchOffsets = [...pending.keys()].sort((a, b) => b - a)
+    const resolveNext = pending.get(batchOffsets[0])
+    pending.delete(batchOffsets[0])
+    resolveNext()
+  }
+
+  const result = await loadPromise
+  expect(maxInFlight).toBe(4)
+  expect(result.map(item => item.id)).toEqual(allItems.map(item => item.id))
+})
+
+it('respects a custom concurrency limit when fetching remaining pages', async () => {
+  const total = 12
+  const pageSize = 2
+  const allItems = Array.from({ length: total }, (_, i) => alert(i))
+  const offsets = [2, 4, 6, 8, 10]
+  const routes = offsets.map(offset => `GET /api/sentinel/alerts?offset=${offset}`)
+
+  let inFlight = 0
+  let maxInFlight = 0
+  const pending = new Map()
+
+  mockApi(routes, async url => {
+    const offset = Number(new URL(url, 'http://localhost').searchParams.get('offset'))
+    inFlight += 1
+    maxInFlight = Math.max(maxInFlight, inFlight)
+    return await new Promise(resolve => {
+      pending.set(offset, () => {
+        inFlight -= 1
+        resolve(ok(page(allItems.slice(offset, offset + pageSize), total)))
+      })
+    })
+  })
+
+  const loadPromise = completePagedItems('/api/sentinel/alerts', page(allItems.slice(0, pageSize), total), { concurrency: 2 })
+
+  await waitFor(() => expect(pending.size).toBe(2))
+  expect(maxInFlight).toBe(2)
+
+  for (let resolved = 0; resolved < offsets.length; resolved += 1) {
+    await waitFor(() => expect(pending.size).toBeGreaterThan(0))
+    const [offset, resolve] = pending.entries().next().value
+    pending.delete(offset)
+    resolve()
+  }
+
+  const result = await loadPromise
+  expect(maxInFlight).toBe(2)
+  expect(result.map(item => item.id)).toEqual(allItems.map(item => item.id))
+})
+
+it('rejects with AbortError when caller aborts before or during a multi-page fetch', async () => {
+  const preAborted = new AbortController()
+  preAborted.abort()
+  await expect(
+    completePagedItems('/api/sentinel/alerts', page([alert(0)], 4), { signal: preAborted.signal }),
+  ).rejects.toMatchObject({ name: 'AbortError' })
+
+  const total = 14
+  const offsets = [2, 4, 6, 8, 10, 12]
+  const routes = offsets.map(offset => `GET /api/sentinel/alerts?offset=${offset}`)
+  const requestedOffsets = []
+  const abortedSignals = []
+
+  mockApi(routes, async (url, init) => {
+    const offset = Number(new URL(url, 'http://localhost').searchParams.get('offset'))
+    requestedOffsets.push(offset)
+    return await new Promise((resolve, reject) => {
+      const onAbort = () => {
+        abortedSignals.push(offset)
+        reject(new DOMException('Aborted', 'AbortError'))
+      }
+      if (init?.signal?.aborted) {
+        onAbort()
+        return
+      }
+      init?.signal?.addEventListener('abort', onAbort, { once: true })
+    })
+  })
+
+  const caller = new AbortController()
+  const loadPromise = completePagedItems('/api/sentinel/alerts', page([alert(0), alert(1)], total), { signal: caller.signal })
+
+  await waitFor(() => expect(requestedOffsets).toHaveLength(4))
+  caller.abort()
+
+  await expect(loadPromise).rejects.toMatchObject({ name: 'AbortError' })
+  expect(requestedOffsets).toEqual([2, 4, 6, 8])
+  expect(abortedSignals.sort((a, b) => a - b)).toEqual([2, 4, 6, 8])
+})
+
+it('stops claiming new offsets and rejects with a collection error (not AbortError) on mid-batch failure', async () => {
+  const total = 16
+  const offsets = [2, 4, 6, 8, 10, 12, 14]
+  const routes = offsets.map(offset => `GET /api/sentinel/alerts?offset=${offset}`)
+  const requestedOffsets = []
+  const siblingAborted = []
+
+  mockApi(routes, async (url, init) => {
+    const offset = Number(new URL(url, 'http://localhost').searchParams.get('offset'))
+    requestedOffsets.push(offset)
+    if (offset === 4) return unavailable
+    return await new Promise((resolve, reject) => {
+      const onAbort = () => {
+        siblingAborted.push(offset)
+        reject(new DOMException('Aborted', 'AbortError'))
+      }
+      if (init?.signal?.aborted) {
+        onAbort()
+        return
+      }
+      init?.signal?.addEventListener('abort', onAbort, { once: true })
+    })
+  })
+
+  await expect(
+    completePagedItems('/api/sentinel/alerts', page([alert(0), alert(1)], total)),
+  ).rejects.toThrow('Could not load the complete collection.')
+  // Offsets beyond the initial 4-worker batch must not be claimed after failure.
+  expect(requestedOffsets.every(offset => offset <= 8)).toBe(true)
+  expect(siblingAborted.length).toBeGreaterThan(0)
+})
+
+it('rejects empty first page with positive total and rejects short assembled collections', async () => {
+  const api = mockApi(['GET /api/sentinel/alerts?offset=2'], async () => ok(page([alert(2)], 4)))
+
+  await expect(completePagedItems('/api/sentinel/alerts', page([], 5))).rejects.toThrow('Could not load the complete collection.')
+  expect(api.calls).toHaveLength(0)
+
+  // First page has 2 items, total is 4, offset=2 returns only 1 item -> 3 < 4.
+  await expect(completePagedItems('/api/sentinel/alerts', page([alert(0), alert(1)], 4))).rejects.toThrow('Could not load the complete collection.')
+})
