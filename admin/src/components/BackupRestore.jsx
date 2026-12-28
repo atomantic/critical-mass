@@ -66,6 +66,9 @@ const FUND_STATE_INTERVAL_OPTIONS = [
   { label: '12 hours', value: 12 * 60 * 60 * 1000 },
 ]
 
+// Operator names for the scheduler's backup kinds; an unknown kind shows its key.
+const SCHEDULED_BACKUP_LABELS = { archive: 'Scheduled full backup', fundState: 'Fund-state snapshot' }
+
 // The word follows the snapshot interval: "Hourly" only when the interval really is one hour.
 function fundStateRetentionHint(intervalMs) {
   const hours = intervalMs / (60 * 60 * 1000)
@@ -127,6 +130,8 @@ function BackupRestore() {
   const backups = data?.backups || []
   const fundStateBackups = data?.fundStateBackups || []
   const savedConfig = data ? data.config || {} : null
+  // Kinds whose latest scheduled run failed; the server clears each on its next success.
+  const schedulerFailures = Object.entries(data?.schedulerStatus ?? {}).filter(([, status]) => status?.lastFailure)
   const [creating, setCreating] = useState(false)
   const notify = useNotify()
   const { removeToast } = useToast()
@@ -417,6 +422,20 @@ function BackupRestore() {
             <p className="text-yellow-200">This snapshot did not capture unresolved orders. Check the exchange for open or duplicate orders before restarting.</p>
           )}
         </RestoreDialog>
+      )}
+
+      {schedulerFailures.length > 0 && (
+        <StatusAlert tone="error">
+          <p className="font-medium">Scheduled backups are failing</p>
+          <ul className="mt-2 list-disc pl-5 text-sm break-words">
+            {schedulerFailures.map(([kind, { lastFailure, consecutiveFailures }]) => (
+              <li key={kind}>
+                {SCHEDULED_BACKUP_LABELS[kind] ?? kind}: {plural(consecutiveFailures, 'consecutive failure')}, last at{' '}
+                {formatDateTime(lastFailure.at, 'local')} — {lastFailure.error}
+              </li>
+            ))}
+          </ul>
+        </StatusAlert>
       )}
 
       <Card padding="p-6">
