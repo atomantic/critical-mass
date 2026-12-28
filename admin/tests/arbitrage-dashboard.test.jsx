@@ -99,7 +99,7 @@ it('shows the open opportunity, the venue pair table and saves settings changes'
   expect(screen.getByLabelText('Poll every unit').value).toBe('min')
   fireEvent.change(screen.getByLabelText('Poll every unit'), { target: { value: 's' } })
   fireEvent.change(pollInput, { target: { value: '45' } })
-  fireEvent.click(screen.getByRole('button', { name: 'Save settings' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Save Settings' }))
   await waitFor(() => {
     const put = fetch.mock.calls.find(([url, o]) => url === '/api/arbitrage/config' && o?.method === 'PUT')
     expect(put).toBeTruthy()
@@ -149,16 +149,16 @@ it('renders home-currency amounts, validates the code inline and saves it', asyn
   fireEvent.change(home, { target: { value: 'E2' } })
   fireEvent.blur(home)
   expect(home.getAttribute('aria-invalid')).toBe('true')
-  expect(screen.getByRole('button', { name: 'Save settings' }).disabled).toBe(true)
+  expect(screen.getByRole('button', { name: 'Save Settings' }).disabled).toBe(true)
 
   fireEvent.change(home, { target: { value: 'gbp' } })
   expect(home.value).toBe('GBP')
   expect(screen.getByLabelText('Quote routes at (GBP)')).toBeTruthy()
-  fireEvent.click(screen.getByRole('button', { name: 'Save settings' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Save Settings' }))
   await waitFor(() => {
     const put = replyToApi.mock.calls.find(([url, options]) => url === '/api/arbitrage/config' && options?.method === 'PUT')
     expect(JSON.parse(put[1].body)).toEqual({ homeCurrency: 'GBP' })
-    expect(screen.getByRole('button', { name: 'Save settings' }).disabled).toBe(true)
+    expect(screen.queryByRole('button', { name: 'Save Settings' })).toBeNull()
     expect(screen.queryByText('Modified')).toBeNull()
   })
 })
@@ -195,7 +195,7 @@ it('keeps dirty settings across refreshes and ignores a status read that predate
   const input = await screen.findByLabelText('Alert at net edge (bps, after fees)')
   const notional = screen.getByLabelText('Quote routes at ($)')
   const poll = () => fireEvent.click(screen.getByRole('button', { name: 'Poll now' }))
-  const save = () => fireEvent.click(screen.getByRole('button', { name: 'Save settings' }))
+  const save = () => fireEvent.click(screen.getByRole('button', { name: 'Save Settings' }))
 
   current = { ...current, notionalUsd: 1500 }
   poll()
@@ -208,7 +208,7 @@ it('keeps dirty settings across refreshes and ignores a status read that predate
   poll()
   await waitFor(() => expect(finishRead).toBeTypeOf('function'))
   save()
-  const saveBtn = screen.getByRole('button', { name: 'Save settings' })
+  const saveBtn = screen.getByRole('button', { name: 'Save Settings' })
   expect(saveBtn.getAttribute('aria-disabled')).toBe('true')
   expect(saveBtn.getAttribute('aria-busy')).toBe('true')
   expect(input.matches(':disabled')).toBe(true)
@@ -242,12 +242,12 @@ it('keeps confirmed settings and shows the persistence warning when readback fai
   fireEvent.click(screen.getByRole('tab', { name: /Settings/ }))
   const input = await screen.findByLabelText('Alert at net edge (bps, after fees)')
   fireEvent.change(input, { target: { value: '75' } })
-  fireEvent.click(screen.getByRole('button', { name: 'Save settings' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Save Settings' }))
 
   expect(await screen.findByText('Settings saved.')).toBeTruthy()
   expect(screen.getByText(message)).toBeTruthy()
   expect(input.value).toBe('75')
-  expect(screen.getByRole('button', { name: 'Save settings' }).disabled).toBe(true)
+  expect(screen.queryByRole('button', { name: 'Save Settings' })).toBeNull()
 })
 
 it('shows every validation issue when a settings save fails', async () => {
@@ -262,7 +262,7 @@ it('shows every validation issue when a settings save fails', async () => {
   fireEvent.click(screen.getByRole('tab', { name: /Settings/ }))
   const input = await screen.findByLabelText('Alert at net edge (bps, after fees)')
   fireEvent.change(input, { target: { value: '75' } })
-  fireEvent.click(screen.getByRole('button', { name: 'Save settings' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Save Settings' }))
   expect((await screen.findByRole('alert')).textContent).toContain('Invalid threshold; Invalid poll interval')
   expect(input.value).toBe('75')
 })
@@ -454,8 +454,7 @@ it('preserves out-of-range inputs, shows inline range errors on blur without fla
   const netEdge = await screen.findByLabelText('Alert at net edge (bps, after fees)')
   const confirmPolls = screen.getByLabelText('Polls to confirm')
   const takerFee = screen.getByLabelText('Taker fee (bps)')
-  const save = screen.getByRole('button', { name: 'Save settings' })
-  const discard = screen.getByRole('button', { name: 'Discard' })
+  expect(screen.queryByRole('button', { name: 'Save Settings' })).toBeNull()
 
   // Typing out-of-range values does not flash red prematurely before blur.
   fireEvent.change(netEdge, { target: { value: '-5' } })
@@ -479,6 +478,8 @@ it('preserves out-of-range inputs, shows inline range errors on blur without fla
   expect(screen.getByText('Enter a number from 0 to 10,000.')).toBeTruthy()
   expect(screen.getByText('Enter a whole number from 1 to 20.')).toBeTruthy()
   expect(screen.getByText('Enter a number from 0 to 1,000.')).toBeTruthy()
+  const save = screen.getByRole('button', { name: 'Save Settings' })
+  const discard = screen.getByRole('button', { name: 'Discard' })
   expect(save.disabled).toBe(true)
   expect(discard.disabled).toBe(false)
 
@@ -513,11 +514,11 @@ it('clears a prior configWarning banner on a subsequent clean save', async () =>
   const input = await screen.findByLabelText('Alert at net edge (bps, after fees)')
 
   fireEvent.change(input, { target: { value: '75' } })
-  fireEvent.click(screen.getByRole('button', { name: 'Save settings' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Save Settings' }))
   expect(await screen.findByText(warningText)).toBeTruthy()
 
   fireEvent.change(input, { target: { value: '80' } })
-  fireEvent.click(screen.getByRole('button', { name: 'Save settings' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Save Settings' }))
   await waitFor(() => expect(screen.queryByText(warningText)).toBeNull())
 })
 
@@ -561,7 +562,6 @@ it('validates and discards market data and retention settings, then sends a norm
   const depth = screen.getByLabelText('Order book depth (levels)')
   const maxAlerts = screen.getByLabelText('Max alerts retained')
   const enableFx = screen.getByLabelText('Enable Reference FX')
-  const save = screen.getByRole('button', { name: 'Save settings' })
   expect(screen.queryByLabelText('Refresh Reference FX every')).toBeNull()
   fireEvent.click(enableFx)
   const duration = screen.getByLabelText('Refresh Reference FX every')
@@ -572,7 +572,7 @@ it('validates and discards market data and retention settings, then sends a norm
   }
   fireEvent.change(quotes, { target: { value: '' } })
   expect(screen.getByText('Enter 1 to 40 currency codes.')).toBeTruthy()
-  expect(save.disabled).toBe(true)
+  expect(screen.getByRole('button', { name: 'Save Settings' }).disabled).toBe(true)
   expect(fetch.mock.calls.filter(([, options]) => options?.method === 'PUT')).toHaveLength(0)
   fireEvent.click(screen.getByRole('button', { name: 'Discard' }))
   expect([quotes.value, quotes.getAttribute('rows'), depth.value, maxAlerts.value, enableFx.getAttribute('aria-checked')]).toEqual(['USD, CAD', '4', '50', '500', 'false'])
@@ -583,7 +583,7 @@ it('validates and discards market data and retention settings, then sends a norm
   fireEvent.change(maxAlerts, { target: { value: '800' } })
   fireEvent.click(enableFx)
   fireEvent.change(screen.getByLabelText('Refresh Reference FX every'), { target: { value: '10' } })
-  fireEvent.click(save)
+  fireEvent.click(screen.getByRole('button', { name: 'Save Settings' }))
   await waitFor(() => {
     const put = fetch.mock.calls.find(([, options]) => options?.method === 'PUT')
     expect(put).toBeTruthy()
@@ -597,7 +597,7 @@ it('validates and discards market data and retention settings, then sends a norm
     expect(enableFx.disabled).toBe(false)
   })
   fireEvent.click(enableFx)
-  fireEvent.click(save)
+  fireEvent.click(screen.getByRole('button', { name: 'Save Settings' }))
   await waitFor(() => {
     const writes = fetch.mock.calls.filter(([, options]) => options?.method === 'PUT')
     expect(writes).toHaveLength(2)
@@ -676,7 +676,7 @@ it('reconciles ongoing open-alert measurements on arbitrage:status while Monitor
     const input = await screen.findByLabelText('Alert at net edge (bps, after fees)')
     const callsBeforeSave = replyToApi.mock.calls.length
     fireEvent.change(input, { target: { value: '80' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Save settings' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save Settings' }))
     expect(await screen.findByText('Settings saved.')).toBeTruthy()
     const saveUrls = replyToApi.mock.calls.slice(callsBeforeSave).map(([url]) => url)
     expect(saveUrls).not.toContain('/api/arbitrage/alerts?limit=500')

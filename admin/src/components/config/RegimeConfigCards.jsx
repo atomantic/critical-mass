@@ -1,5 +1,6 @@
 import { FormFieldset, FormInput } from '../ui/FormControls'
 import { SectionCard } from '../ui/SectionCard'
+import StatusBadge from '../ui/StatusBadge'
 import DisclosureCard from '../ui/DisclosureCard'
 import { fieldValue } from '../../utils/regimeFieldValue.mjs'
 import { minimumBuyCostNote } from '../../utils/minimumBuyCopy.mjs'
@@ -34,9 +35,9 @@ export function VolatilityClockCard(props) {
             {fields('minimumBuy')}
           </div>
           {isLadderMode && (
-            <span className="mt-2 shrink-0 rounded-full border border-amber-700/60 bg-amber-950/70 px-2.5 py-0.5 text-2xs font-medium text-amber-300">
+            <StatusBadge tone="warning" appearance="soft" size="pill" className="mt-2 shrink-0">
               Paused in Ladder mode
-            </span>
+            </StatusBadge>
           )}
         </div>
         {isLadderMode && (

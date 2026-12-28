@@ -1,5 +1,6 @@
 import Button from '../ui/Button'
 import StatusAlert from '../ui/StatusAlert'
+import StatusBadge from '../ui/StatusBadge'
 import ToggleSwitch from '../ui/ToggleSwitch'
 import { describeConfigSaveError } from '../../utils/configSaveError.mjs'
 import { saveFundConfig } from '../../utils/fundConfigSave.mjs'
@@ -16,6 +17,12 @@ const fieldHint = (key) => REGIME_FIELDS.find(field => field.key === key)?.hint
 const AUTO_FOLLOW_HINT = fieldHint('aggressivenessAutoFollow')
 const CASH_PACING_HINT = fieldHint('cashPacingEnabled')
 const NEUTRAL_STYLE = { border: 'border-gray-700', bg: 'bg-gray-900/40', text: 'text-gray-300' }
+const CACHE_HEALTH_TONES = {
+  full: 'healthy',
+  partial: 'degraded',
+  sparse: 'unreachable',
+  empty: 'muted',
+}
 
 const yesNo = (value) => (value ? 'Yes' : 'No')
 
@@ -150,9 +157,9 @@ function LongTermBiasPanel({ aggressiveness, isRunning, bias, config, presets, e
           Recommended Aggressiveness<ConfigTooltip topic="Recommended Aggressiveness" tip={RECOMMENDED_AGGRESSIVENESS_TOOLTIP} align="left" width="w-80" />
         </h2>
         {bias && (
-          <span className={`px-1.5 py-0.5 rounded-sm text-2xs ${healthStyle.bg} ${healthStyle.text}`}>
+          <StatusBadge tone={CACHE_HEALTH_TONES[cacheHealth] ?? 'muted'} appearance="soft" size="compact">
             {healthStyle.label}
-          </span>
+          </StatusBadge>
         )}
       </div>
 
@@ -183,15 +190,18 @@ function LongTermBiasPanel({ aggressiveness, isRunning, bias, config, presets, e
                 </div>
               )}
               {divergent && canApply && !following && (
-                <Button
-                  type="button"
-                  onClick={handleApplySuggested}
-                  disabled={applying}
-                  title={`Apply ${recommendedLabel} preset to ${exchange}`}
-                  variant="outline" size="micro" className={`mt-2 w-full font-medium border ${style.border} ${style.text}`}
-                >
-                  {applying ? 'Applying…' : `Apply Suggested (${recommendedLabel})`}
-                </Button>
+                <div className="mt-2 space-y-1">
+                  <Button
+                    type="button"
+                    onClick={handleApplySuggested}
+                    disabled={applying}
+                    title={`Apply ${recommendedLabel} preset to ${exchange}`}
+                    variant="outline" size="micro" className={`w-full font-medium border ${style.border} ${style.text}`}
+                  >
+                    {applying ? 'Applying…' : `Apply Suggested (${recommendedLabel})`}
+                  </Button>
+                  <div className="text-2xs text-gray-400 text-center">Saves immediately</div>
+                </div>
               )}
             </>
           ) : (
@@ -223,6 +233,7 @@ function LongTermBiasPanel({ aggressiveness, isRunning, bias, config, presets, e
       )}
 
       <div className="space-y-1 mb-2">
+        <div className="text-2xs text-gray-400">Saves immediately</div>
         <ToggleSwitch
           name="aggressivenessAutoFollow"
           label="Auto-follow Recommendation"

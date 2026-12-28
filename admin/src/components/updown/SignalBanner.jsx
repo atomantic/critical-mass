@@ -204,9 +204,9 @@ function SignalBanner({ signal, indicators, timeRemaining, position }) {
             >
               DIP BUY {formatUsd(flushSetup.entryPrice)} → {formatUsd(flushSetup.targetPrice)}
             </StatusBadge>
-            <span className="bg-amber-950/70 text-amber-300 border border-amber-700/60 px-1.5 py-0.5 rounded text-2xs font-medium whitespace-nowrap">
+            <StatusBadge tone="warning" appearance="soft" size="compact" className="font-medium whitespace-nowrap">
               Unproven
-            </span>
+            </StatusBadge>
             <InfoTooltip
               tip={`Dip buy confirmed off the ${formatUsd(flushSetup.flushLow)} flush low. Entry ${formatUsd(flushSetup.entryPrice)}, take profit ${formatUsd(flushSetup.targetPrice)}, stop ${formatUsd(flushSetup.stopPrice)}. Unproven: replays of past prices have not shown it makes money after costs.`}
               label="Dip buy details"
@@ -227,9 +227,9 @@ function SignalBanner({ signal, indicators, timeRemaining, position }) {
             >
               HOLDING → {formatUsd(compositeHold.targetPrice)}
             </StatusBadge>
-            <span className="bg-red-950/70 text-red-300 border border-red-800/60 px-1.5 py-0.5 rounded text-2xs font-medium whitespace-nowrap">
+            <StatusBadge tone="closed" appearance="soft" size="compact" className="font-medium whitespace-nowrap">
               No stop loss
-            </span>
+            </StatusBadge>
             <InfoTooltip
               tip={`Long opened near ${formatUsd(compositeHold.entryPrice)}. It stays open through score fades and closes at ${formatUsd(compositeHold.targetPrice)}, on a SELL signal, or 48 hours after it opened. There is no stop loss.`}
               label="Holding details"
@@ -310,9 +310,9 @@ function SignalBanner({ signal, indicators, timeRemaining, position }) {
             >
               GATE CLOSED
             </StatusBadge>
-            <span className="bg-amber-950/70 text-amber-300 border border-amber-700/60 px-1.5 py-0.5 rounded text-2xs font-medium whitespace-nowrap">
+            <StatusBadge tone="warning" appearance="soft" size="compact" className="font-medium whitespace-nowrap">
               No new UP entries
-            </span>
+            </StatusBadge>
             <InfoTooltip
               tip={`Long gate closed (${trendGate.reason}) — 15m/1h tape is bearish, no new UP entries`}
               label="Long gate closed details"

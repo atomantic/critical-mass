@@ -15,7 +15,7 @@ import WorkspaceTabs from '../ui/WorkspaceTabs'
 import useServiceAction from '../../hooks/useServiceAction'
 import { useState, useRef, useEffect, useLayoutEffect } from 'react'
 import { DurationInput, FormFieldset, FormInput, FormSelect } from '../ui/FormControls'
-import SaveBar from '../ui/SaveBar'
+import StickySaveBar from '../ui/StickySaveBar'
 import { useDraftConfig } from '../../hooks/useDraftConfig'
 import DestructiveConfirmation from '../ui/DestructiveConfirmation'
 import { useRealtimeConnection } from '../../hooks/useRealtimeConnection'
@@ -158,14 +158,13 @@ function SentinelSettings({
           </fieldset>
         </FormFieldset>
         {/* Outside the fieldset: a disabled fieldset would drop focus from the busy Save button. */}
-        <SaveBar
-          className="pt-4 border-t border-gray-700 justify-end"
+        <StickySaveBar
           dirty={dirty}
           saving={saving}
           disabled={blocked}
+          showDiscard={true}
           saveLabel="Save Settings"
           onDiscard={onReset}
-          size="compact"
           touchTarget="always"
         />
       </form>

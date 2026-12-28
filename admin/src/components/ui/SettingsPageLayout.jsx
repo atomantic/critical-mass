@@ -1,6 +1,6 @@
 import { isValidElement } from 'react'
 import PageHeader from './PageHeader'
-import SaveBar from './SaveBar'
+import StickySaveBar from './StickySaveBar'
 import StatusAlert from './StatusAlert'
 
 // Lightweight layout shell for full-width settings pages. Composes PageHeader
@@ -16,8 +16,6 @@ export default function SettingsPageLayout({
   className = '',
   children,
 }) {
-  const showStickySaveBar = Boolean(saveBar && (saveBar.dirty || saveBar.saving))
-
   let alertNode = null
   if (alert) {
     if (isValidElement(alert)) {
@@ -42,19 +40,7 @@ export default function SettingsPageLayout({
 
       {children}
 
-      {showStickySaveBar && (
-        <div
-          data-settings-save-bar=""
-          className="sticky bottom-4 z-10 bg-gray-800/95 backdrop-blur-xs border border-gray-700 rounded-lg px-4 py-3 shadow-lg"
-          style={{ bottom: 'calc(1rem + var(--alert-banner-height, 0px))' }}
-        >
-          <SaveBar
-            {...saveBar}
-            className={`w-full ${saveBar.className || ''}`.trim()}
-            actionsClassName={`ml-auto ${saveBar.actionsClassName || ''}`.trim()}
-          />
-        </div>
-      )}
+      {saveBar && <StickySaveBar {...saveBar} />}
     </div>
   )
 }

@@ -2,7 +2,7 @@ import { useOwnedResource } from '../hooks/useOwnedResource'
 import { createRequestOwner } from '../utils/requestOwner.mjs'
 import LoadingState from './ui/LoadingState'
 import Card from './ui/Card'
-import SaveBar from './ui/SaveBar'
+import StickySaveBar from './ui/StickySaveBar'
 import StatusBadge from './ui/StatusBadge'
 import { formatDateTime } from '../utils/format.mjs'
 import Button from './ui/Button'
@@ -245,8 +245,6 @@ function KeysConfig({ exchange, funds = [], onSave }) {
     )
   }
 
-  const showStickySaveBar = hasTypedKeys || saving
-
   return (
     <div className="w-full space-y-6">
       {loadError && (
@@ -475,27 +473,18 @@ function KeysConfig({ exchange, funds = [], onSave }) {
         </ul>
       </div>
 
-      {showStickySaveBar && (
-        <div
-          data-settings-save-bar=""
-          className="sticky bottom-4 z-10 bg-gray-800/95 backdrop-blur-xs border border-gray-700 rounded-lg px-4 py-3 shadow-lg"
-          style={{ bottom: 'calc(1rem + var(--alert-banner-height, 0px))' }}
-        >
-          <SaveBar
-            dirty={hasTypedKeys}
-            saving={saving}
-            disabled={writePending || !hasAllFields}
-            discardDisabled={writePending}
-            hint={!hasAllFields && !writePending ? 'Enter all required credential fields to save keys.' : undefined}
-            onSave={handleSave}
-            onDiscard={handleDiscard}
-            saveLabel="Save Keys"
-            touchTarget="always"
-            className="w-full"
-            actionsClassName="ml-auto"
-          />
-        </div>
-      )}
+      <StickySaveBar
+        dirty={hasTypedKeys}
+        saving={saving}
+        disabled={writePending || !hasAllFields}
+        discardDisabled={writePending}
+        showDiscard={true}
+        hint={!hasAllFields && !writePending ? 'Enter all required credential fields to save keys.' : undefined}
+        onSave={handleSave}
+        onDiscard={handleDiscard}
+        saveLabel="Save Keys"
+        touchTarget="always"
+      />
     </div>
   )
 }

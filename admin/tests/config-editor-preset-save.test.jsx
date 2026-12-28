@@ -59,8 +59,7 @@ describe('Global preset save lifecycle', () => {
     expect(JSON.parse(request[1].body)).toEqual(confirmed)
     save.resolve(response(200, { presets: confirmed }))
     await waitFor(() => {
-      const saveButton = screen.getByRole('button', { name: 'Save Presets' })
-      expect(saveButton.disabled).toBe(true)
+      expect(screen.queryByRole('button', { name: 'Save Presets' })).toBeNull()
       expect(screen.getByLabelText('k Factor').matches(':disabled')).toBe(false)
     })
     expect(screen.getByLabelText('k Factor').value).toBe('1.1')
@@ -92,7 +91,7 @@ describe('Global preset save lifecycle', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /Save Presets/ }))
     await waitFor(() => expect(requests).toBe(2))
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Save Presets' }).disabled).toBe(true))
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Save Presets' })).toBeNull())
     expect(screen.getByLabelText('k Factor').value).toBe('1.1')
   })
 })

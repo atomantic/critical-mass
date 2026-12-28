@@ -1,7 +1,7 @@
 import { formatDuration } from '../../utils/format.mjs'
 import RetryBanner from '../ui/RetryBanner'
 import LoadingState from '../ui/LoadingState'
-import Button from '../ui/Button'
+import StatusBadge from '../ui/StatusBadge'
 import { Check } from '../icons'
 import { CONFIG_FIELD_LABELS } from '../../utils/configSaveError.mjs'
 import React, { useState, useMemo } from 'react'
@@ -25,16 +25,17 @@ const PREVIEW_PARAMS = [
 ]
 
 export default function AggressivenessControl({ config, baseline, onStagePreset, presets, presetsLoading = false, presetsError, retryPresets }) {
-  // The level whose parameters are displayed. Selecting is read-only; clicking
-  // Stage copies the preset values into the draft until saved via SaveBar.
+  // Fallback preview level when rendered standalone without a draft baseline.
   const [previewLevel, setPreviewLevel] = useState(null)
 
   const levels = useMemo(() => buildAggressivenessLevels(presets || {}), [presets])
   const currentLevel = detectAggressivenessLevel(config, presets)
   const autoFollowOn = config?.aggressivenessAutoFollow === true
 
-  const handleStageLevel = (level) => {
-    if (level === currentLevel || !presets?.[level]) return
+  const handleSelectLevel = (level) => {
+    if (!presets?.[level]) return
+    setPreviewLevel(level)
+    if (level === currentLevel) return
     const params = computeAggressivenessParams(level, presets)
     // Turn Auto-follow off explicitly: in dry-run it moves the level in memory
     // only, so the clicked level can equal the saved one, which the server
@@ -47,18 +48,18 @@ export default function AggressivenessControl({ config, baseline, onStagePreset,
     onStagePreset?.(updates)
   }
 
-  const previewParams = previewLevel
-    ? computeAggressivenessParams(previewLevel, presets || {})
-    : null
-  const previewMeta = levels.find(l => l.id === previewLevel)
-  const canStage = !!previewParams && previewLevel !== currentLevel
   const isStaged = Boolean(
     baseline &&
-    previewLevel &&
-    previewLevel === currentLevel &&
+    currentLevel &&
+    currentLevel !== 'custom' &&
+    presets?.[currentLevel] &&
     (config?.aggressiveness !== baseline?.aggressiveness ||
       PREVIEW_PARAMS.some(({ key }) => config?.[key] !== baseline?.[key]))
   )
+  const diffLevel = isStaged ? currentLevel : (!baseline ? previewLevel : null)
+  const previewParams = diffLevel && presets?.[diffLevel]
+    ? computeAggressivenessParams(diffLevel, presets)
+    : null
   const comparisonConfig = isStaged ? baseline : config
 
   const colorClasses = {
@@ -85,9 +86,14 @@ export default function AggressivenessControl({ config, baseline, onStagePreset,
       <div className="flex items-center justify-between mb-2">
         <span className="text-xs text-gray-400">{CONFIG_FIELD_LABELS.aggressiveness}</span>
         {currentLevel === 'custom' && (
-          <span className="px-1.5 py-0.5 bg-purple-900/50 text-purple-400 text-2xs rounded-sm">
+          <StatusBadge tone="dryRun" appearance="soft" size="compact">
             Custom
-          </span>
+          </StatusBadge>
+        )}
+        {isStaged && (
+          <StatusBadge tone="dryRun" appearance="soft" size="compact">
+            Staged
+          </StatusBadge>
         )}
       </div>
 
@@ -109,6 +115,7 @@ export default function AggressivenessControl({ config, baseline, onStagePreset,
       <div className="grid grid-cols-2 xl:grid-cols-4 gap-1 mb-2">
         {levels.map((level) => {
           const isActive = currentLevel === level.id
+          const isStagedLevel = isActive && isStaged
           const classes = colorClasses[level.color]
           return (
             // eslint-disable-next-line no-restricted-syntax -- aggressiveness level option
@@ -116,25 +123,31 @@ export default function AggressivenessControl({ config, baseline, onStagePreset,
               key={level.id}
               name="aggressiveness"
               type="button"
-              onClick={() => setPreviewLevel(level.id)}
+              onClick={() => handleSelectLevel(level.id)}
               aria-current={isActive ? 'true' : undefined}
-              aria-pressed={previewLevel === level.id}
+              aria-pressed={isStagedLevel || (!baseline && previewLevel === level.id)}
               disabled={!presets}
               className={`min-w-11 min-h-11 w-full px-2 py-1.5 text-xs font-medium rounded border transition-all ${
                 isActive ? classes.active : classes.inactive
-              } ${previewLevel === level.id && !isActive ? 'underline underline-offset-4 text-white border-gray-300' : ''} ${!presets ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'}`}
+              } ${!presets ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'}`}
             >
               <span className="inline-flex flex-wrap items-center justify-center gap-1">
                 {isActive && <Check size={12} className="shrink-0" />}
                 <span>{level.label}</span>
-                {isActive && <span className="text-2xs uppercase tracking-wide opacity-90">Active</span>}
+                {isStagedLevel ? (
+                  <StatusBadge tone="info" appearance="soft" size="compact" className="text-2xs leading-none">
+                    Staged
+                  </StatusBadge>
+                ) : isActive ? (
+                  <span className="text-2xs uppercase tracking-wide opacity-90">Active</span>
+                ) : null}
               </span>
             </button>
           )
         })}
       </div>
 
-      {/* Preview panel */}
+      {/* Inline parameter diff panel */}
       {previewParams && (
         <div className="bg-gray-900 rounded-sm p-2 text-xs">
           <div className="grid grid-cols-2 md:grid-cols-4 gap-x-3 gap-y-1">
@@ -156,26 +169,9 @@ export default function AggressivenessControl({ config, baseline, onStagePreset,
               )
             })}
           </div>
-          {canStage && autoFollowOn && (
-            <div className="mt-2 text-yellow-400">Staging a level turns Auto-follow off when saved.</div>
-          )}
-          {canStage && (
-            <>
-              <p className="mt-2 text-gray-400">
-                Stages preset values in the draft until you click Save Configuration.
-              </p>
-              <Button
-                type="button"
-                onClick={() => handleStageLevel(previewLevel)}
-                variant="primary" size="compact-xs" touchTarget="always" className="mt-2 w-full font-medium border border-blue-400"
-              >
-                {`Stage ${previewMeta?.label || previewLevel}`}
-              </Button>
-            </>
-          )}
           {isStaged && (
             <p className="mt-2 text-yellow-400">
-              Staged in draft. Click Save Configuration above to apply all changes together.
+              Staged in draft. Click Save Configuration below to apply all changes together.
             </p>
           )}
         </div>
