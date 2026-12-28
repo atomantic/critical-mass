@@ -16,6 +16,7 @@ import {
 import { plural } from '../utils/plural.mjs'
 import { formatOperatorErrorText } from '../utils/formatOperatorError.mjs'
 import { formatExchangeName } from './exchangeStyles'
+import { useFundConnectivity } from './shell/FundConnectivityContext'
 
 const TAIL_OPTIONS = [100, 250, 500, 1000, 2000]
 const TAIL_SELECT_OPTIONS = TAIL_OPTIONS.map((n) => ({ value: String(n), label: String(n) }))
@@ -64,16 +65,112 @@ const entryCharLength = (entry) => {
   return timeLen + lineLen
 }
 
+const getDomMaxScrollTop = (el, fallbackViewportHeight = DEFAULT_VIEWPORT_HEIGHT) => {
+  if (!el) return 0
+  const clientHeight = el.clientHeight > 0 ? el.clientHeight : fallbackViewportHeight
+  return Math.max(0, el.scrollHeight - clientHeight)
+}
+
+const hasDomLayoutRects = (el, rows) => {
+  if (!rows || rows.length === 0) return false
+  const firstRect = rows[0].getBoundingClientRect()
+  if (firstRect.height > 0) return true
+  const lastRect = rows[rows.length - 1].getBoundingClientRect()
+  if (lastRect.height > 0 || lastRect.bottom > firstRect.top) return true
+  return el.getBoundingClientRect().height > 0
+}
+
+// Measure the topmost visible wrapped row directly from DOM geometry in O(log N)
+// so variable-height wrapped lines anchor accurately without fixed ROW_STRIDE drift.
+const measureWrappedAnchor = (el, listEl, visibleLogs) => {
+  if (!el || !visibleLogs || visibleLogs.length === 0) return null
+  const rows = listEl ? listEl.children : el.querySelectorAll('[data-log-row]')
+  if (!rows || rows.length === 0) return null
+
+  if (hasDomLayoutRects(el, rows)) {
+    const elRect = el.getBoundingClientRect()
+    let lo = 0
+    let hi = rows.length - 1
+    let found = rows.length - 1
+    while (lo <= hi) {
+      const mid = (lo + hi) >>> 1
+      if (rows[mid].getBoundingClientRect().bottom > elRect.top) {
+        found = mid
+        hi = mid - 1
+      } else {
+        lo = mid + 1
+      }
+    }
+    const row = rows[found]
+    const entry = visibleLogs[found]
+    if (!row || !entry) return null
+    const rowRect = row.getBoundingClientRect()
+    return {
+      id: entry.id,
+      subRowOffset: elRect.top - rowRect.top,
+      measured: true,
+    }
+  }
+
+  if (rows[0].offsetHeight > 0) {
+    let lo = 0
+    let hi = rows.length - 1
+    let found = rows.length - 1
+    while (lo <= hi) {
+      const mid = (lo + hi) >>> 1
+      if (rows[mid].offsetTop + rows[mid].offsetHeight > el.scrollTop) {
+        found = mid
+        hi = mid - 1
+      } else {
+        lo = mid + 1
+      }
+    }
+    const row = rows[found]
+    const entry = visibleLogs[found]
+    if (!row || !entry) return null
+    return {
+      id: entry.id,
+      subRowOffset: el.scrollTop - row.offsetTop,
+      measured: true,
+    }
+  }
+
+  return null
+}
+
+const resolveWrappedAnchorScrollTop = (el, listEl, anchorIndex, anchor, domMaxScrollTop, fallbackScrollTop) => {
+  const rows = listEl ? listEl.children : el.querySelectorAll('[data-log-row]')
+  const row = rows?.[anchorIndex]
+  if (row) {
+    const elRect = el.getBoundingClientRect()
+    const rowRect = row.getBoundingClientRect()
+    if (rowRect.height > 0 || elRect.height > 0 || rowRect.top !== 0 || elRect.top !== 0) {
+      const offset = anchor.measured ? anchor.subRowOffset : 0
+      const target = el.scrollTop + (rowRect.top - elRect.top) + offset
+      return Math.min(Math.max(0, target), domMaxScrollTop)
+    }
+    if (row.offsetHeight > 0) {
+      const offset = anchor.measured ? anchor.subRowOffset : 0
+      return Math.min(Math.max(0, row.offsetTop + offset), domMaxScrollTop)
+    }
+  }
+  return Math.min(Math.max(0, fallbackScrollTop), domMaxScrollTop)
+}
+
 // Streaming status as one { text, dotClass, textClass } triple, so the dot
 // and label can never disagree on tone. `terminal` (from useLogStream) is
 // set once the log stream child for this service stops on its own — a clean
 // exit is a mild "Stopped", an error/crash reads as a red alert.
-const describeStatus = (subscribed, terminal, error, exchange) => {
-  if (subscribed) return { text: 'Streaming', dotClass: 'bg-green-500 animate-pulse', textClass: 'text-green-400' }
+const describeStatus = (subscribed, terminal, error, exchange, offline = false) => {
+  if (subscribed) {
+    if (offline) return { text: 'Offline (local log)', dotClass: 'bg-amber-400', textClass: 'text-amber-400' }
+    return { text: 'Streaming', dotClass: 'bg-green-500 animate-pulse', textClass: 'text-green-400' }
+  }
   if (error) {
     const formatted = formatOperatorErrorText(error.message, { exchange })
     return { text: `Error: ${formatted || 'stream failed'}`, dotClass: 'bg-red-500', textClass: 'text-red-400' }
   }
+  if (offline) return { text: 'Offline', dotClass: 'bg-amber-400', textClass: 'text-amber-400' }
   if (!terminal) return { text: 'Disconnected', dotClass: 'bg-gray-500', textClass: 'text-gray-400' }
   if (terminal.reason === 'exited') return { text: 'Stopped', dotClass: 'bg-yellow-500', textClass: 'text-yellow-400' }
   const terminalError = formatOperatorErrorText(terminal.message, { exchange })
@@ -85,30 +182,36 @@ const describeStatus = (subscribed, terminal, error, exchange) => {
 
 // Memoized so a row only re-renders when its own entry changes; log entries are
 // immutable once buffered, so new lines don't touch existing rows.
-const LogRow = memo(function LogRow({ entry }) {
+const LogRow = memo(function LogRow({ entry, wrap = false }) {
   const isError = entry.type === 'stderr'
   return (
     <div
       data-log-row=""
-      style={{ height: ROW_HEIGHT }}
+      data-log-id={entry.id}
+      style={wrap ? { minHeight: ROW_HEIGHT } : { height: ROW_HEIGHT }}
       className={isError
-        ? 'flex items-center gap-2 whitespace-nowrap bg-red-950/45 border-l-2 border-red-500 px-1.5 py-0.5 rounded-r-sm'
-        : 'flex items-center gap-2 whitespace-nowrap px-1.5 py-0.5 rounded-sm hover:bg-gray-900/50'}
+        ? `flex ${wrap ? 'items-start' : 'items-center whitespace-nowrap'} gap-2 bg-red-950/45 border-l-2 border-red-500 px-1.5 py-0.5 rounded-r-sm`
+        : `flex ${wrap ? 'items-start' : 'items-center whitespace-nowrap'} gap-2 px-1.5 py-0.5 rounded-sm hover:bg-gray-900/50`}
     >
       <span className={isError ? 'text-red-300 shrink-0 select-none' : 'text-gray-400 shrink-0 select-none'}>
         {entry.formattedTime ?? formatDateTime(entry.timestamp, 'logTime')}
       </span>
-      <span className={isError ? 'text-red-200' : 'text-gray-300'}>{entry.line}</span>
+      <span className={`${isError ? 'text-red-200' : 'text-gray-300'}${wrap ? ' min-w-0 whitespace-pre-wrap break-words' : ''}`}>
+        {entry.line}
+      </span>
     </div>
   )
 })
 
-export default function LogViewer({ processName, exchange }) {
+export default function LogViewer({ processName, exchange, engineOffline }) {
+  const { shellBannerActive } = useFundConnectivity()
+  const isEngineOffline = Boolean(engineOffline ?? (exchange && shellBannerActive))
   const tailSelectId = useId()
   const searchInputId = useId()
   const [tailLines, setTailLines] = useState(500)
   const [searchQuery, setSearchQuery] = useState('')
   const [errorsOnly, setErrorsOnly] = useState(false)
+  const [wrapLines, setWrapLines] = useState(false)
   const [scrollPaused, setScrollPaused] = useState(false)
   const [anchorEvicted, setAnchorEvicted] = useState(false)
   const [fullscreen, setFullscreen] = useState(false)
@@ -136,6 +239,7 @@ export default function LogViewer({ processName, exchange }) {
   } = useLogStream(processName, { lines: tailLines })
   const { addToast } = useToast()
   const containerRef = useRef(null)
+  const wrappedListRef = useRef(null)
   const prevContainerRef = useRef(null)
   const autoScrollRef = useRef(true)
   const scrollTopRef = useRef(0)
@@ -196,8 +300,11 @@ export default function LogViewer({ processName, exchange }) {
     } else if (scrollAnchor && scrollAnchor.filterKey === filterKey && scrollAnchor.processName === processName) {
       const anchorIndex = findLogIndexById(visibleLogs, scrollAnchor.id)
       if (anchorIndex !== -1) {
+        const resolvedSubRowOffset = scrollAnchor.measured
+          ? Math.min(Math.max(0, scrollAnchor.subRowOffset), ROW_STRIDE - 1)
+          : scrollAnchor.subRowOffset
         effectiveScrollTop = Math.min(
-          Math.max(0, anchorIndex * ROW_STRIDE + scrollAnchor.subRowOffset),
+          Math.max(0, anchorIndex * ROW_STRIDE + resolvedSubRowOffset),
           maxScrollTop,
         )
         resolvedAnchorStatus = 'matched'
@@ -368,6 +475,7 @@ export default function LogViewer({ processName, exchange }) {
     prevContainerRef.current = el
     const filterChanged = prevFilterKeyRef.current !== filterKey
     prevFilterKeyRef.current = filterKey
+    const prevEvictedCount = prevEvictedCountRef.current
     prevEvictedCountRef.current = evictedCount
 
     if (!el) return
@@ -378,8 +486,11 @@ export default function LogViewer({ processName, exchange }) {
     } = renderScrollRef.current
 
     if (autoScrollRef.current) {
-      el.scrollTop = targetTotalScrollHeight
-      scrollTopRef.current = maxScrollTop
+      const nextMaxScrollTop = wrapLines
+        ? getDomMaxScrollTop(el, effectiveViewportHeight)
+        : maxScrollTop
+      el.scrollTop = wrapLines ? el.scrollHeight : targetTotalScrollHeight
+      scrollTopRef.current = nextMaxScrollTop
       if (scrollAnchorRef.current !== null) {
         scrollAnchorRef.current = null
         setScrollAnchor(null)
@@ -387,6 +498,109 @@ export default function LogViewer({ processName, exchange }) {
       if (anchorEvictedRef.current) {
         anchorEvictedRef.current = false
         setAnchorEvicted(false)
+      }
+      return
+    }
+
+    if (wrapLines) {
+      const domMaxScrollTop = getDomMaxScrollTop(el, effectiveViewportHeight)
+      let currentScrollTop = 0
+
+      if (visibleLogs.length === 0) {
+        if (scrollAnchorRef.current !== null) {
+          scrollAnchorRef.current = null
+          setScrollAnchor(null)
+        }
+        scrollTopRef.current = 0
+        el.scrollTop = 0
+      } else if (filterChanged) {
+        const clampedScrollTop = Math.min(Math.max(0, scrollTopRef.current), domMaxScrollTop)
+        el.scrollTop = clampedScrollTop
+        scrollTopRef.current = clampedScrollTop
+        currentScrollTop = clampedScrollTop
+        const measured = measureWrappedAnchor(el, wrappedListRef.current, visibleLogs)
+        const nextAnchor = measured
+          ? { ...measured, filterKey, processName }
+          : { id: visibleLogs[0].id, subRowOffset: 0, measured: true, filterKey, processName }
+        scrollAnchorRef.current = nextAnchor
+        setScrollAnchor(nextAnchor)
+        setScrollTop((prev) => (prev === clampedScrollTop ? prev : clampedScrollTop))
+        if (anchorEvictedRef.current) {
+          anchorEvictedRef.current = false
+          setAnchorEvicted(false)
+        }
+      } else {
+        const anchor = scrollAnchorRef.current
+        if (anchor && anchor.filterKey === filterKey && anchor.processName === processName) {
+          const anchorIndex = findLogIndexById(visibleLogs, anchor.id)
+          if (anchorIndex !== -1) {
+            const resolvedScrollTop = resolveWrappedAnchorScrollTop(
+              el,
+              wrappedListRef.current,
+              anchorIndex,
+              anchor,
+              domMaxScrollTop,
+              scrollTopRef.current,
+            )
+            if (containerRemounted || Math.abs(el.scrollTop - resolvedScrollTop) >= 0.5) {
+              el.scrollTop = resolvedScrollTop
+            }
+            scrollTopRef.current = resolvedScrollTop
+            currentScrollTop = resolvedScrollTop
+            if (!anchor.measured) {
+              const nextAnchor = { id: anchor.id, subRowOffset: 0, measured: true, filterKey, processName }
+              scrollAnchorRef.current = nextAnchor
+              setScrollAnchor(nextAnchor)
+            }
+          } else {
+            const wasEvicted = evictedCount > prevEvictedCount
+              || (typeof anchor.id === 'number' && typeof visibleLogs[0].id === 'number' && visibleLogs[0].id > anchor.id)
+            if (wasEvicted) {
+              el.scrollTop = 0
+              scrollTopRef.current = 0
+              currentScrollTop = 0
+              const nextAnchor = { id: visibleLogs[0].id, subRowOffset: 0, measured: true, filterKey, processName }
+              scrollAnchorRef.current = nextAnchor
+              setScrollAnchor(nextAnchor)
+              setScrollTop((prev) => (prev === 0 ? prev : 0))
+              if (!anchorEvictedRef.current) {
+                anchorEvictedRef.current = true
+                setAnchorEvicted(true)
+              }
+            } else {
+              const restoredScrollTop = Math.min(Math.max(0, scrollTopRef.current), domMaxScrollTop)
+              el.scrollTop = restoredScrollTop
+              scrollTopRef.current = restoredScrollTop
+              currentScrollTop = restoredScrollTop
+              const measured = measureWrappedAnchor(el, wrappedListRef.current, visibleLogs)
+              const nextAnchor = measured
+                ? { ...measured, filterKey, processName }
+                : { id: visibleLogs[0].id, subRowOffset: 0, measured: true, filterKey, processName }
+              scrollAnchorRef.current = nextAnchor
+              setScrollAnchor(nextAnchor)
+              setScrollTop((prev) => (prev === restoredScrollTop ? prev : restoredScrollTop))
+            }
+          }
+        } else {
+          const restoredScrollTop = Math.min(Math.max(0, scrollTopRef.current), domMaxScrollTop)
+          if (containerRemounted || Math.abs(el.scrollTop - restoredScrollTop) >= 0.5) {
+            el.scrollTop = restoredScrollTop
+          }
+          scrollTopRef.current = restoredScrollTop
+          currentScrollTop = restoredScrollTop
+        }
+      }
+
+      if (domMaxScrollTop - currentScrollTop < 50) {
+        autoScrollRef.current = true
+        scrollAnchorRef.current = null
+        setScrollAnchor((prev) => (prev === null ? prev : null))
+        setScrollPaused(false)
+        if (anchorEvictedRef.current) {
+          anchorEvictedRef.current = false
+          setAnchorEvicted(false)
+        }
+        scrollTopRef.current = domMaxScrollTop
       }
       return
     }
@@ -476,7 +690,7 @@ export default function LogViewer({ processName, exchange }) {
       }
       scrollTopRef.current = maxScrollTop
     }
-  }, [visibleLogs, fullscreen, maxScrollTop, filterKey, evictedCount, processName])
+  }, [visibleLogs, fullscreen, maxScrollTop, effectiveViewportHeight, filterKey, evictedCount, processName, wrapLines])
 
   // Toggling inline/fullscreen remounts the Fullscreen button, so restore
   // focus explicitly to the newly mounted inline trigger after closing.
@@ -494,7 +708,10 @@ export default function LogViewer({ processName, exchange }) {
     const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 50
     autoScrollRef.current = atBottom
     setScrollPaused((prev) => (prev === !atBottom ? prev : !atBottom))
-    const nextScrollTop = Math.min(Math.max(0, el.scrollTop), maxScrollTop)
+    const effectiveMaxScrollTop = wrapLines
+      ? getDomMaxScrollTop(el, viewportHeightRef.current)
+      : maxScrollTop
+    const nextScrollTop = Math.min(Math.max(0, el.scrollTop), effectiveMaxScrollTop)
     scrollTopRef.current = nextScrollTop
     if (atBottom) {
       scrollAnchorRef.current = null
@@ -504,26 +721,41 @@ export default function LogViewer({ processName, exchange }) {
         setAnchorEvicted(false)
       }
     } else if (visibleLogs.length > 0) {
-      const anchorIdx = Math.min(
-        visibleLogs.length - 1,
-        Math.floor(Math.max(0, nextScrollTop - CONTAINER_PADDING_TOP) / ROW_STRIDE),
-      )
-      const nextAnchor = {
-        id: visibleLogs[anchorIdx].id,
-        subRowOffset: nextScrollTop - anchorIdx * ROW_STRIDE,
-        filterKey,
-        processName,
+      let nextAnchor = null
+      if (wrapLines) {
+        const measured = measureWrappedAnchor(el, wrappedListRef.current, visibleLogs)
+        if (measured) {
+          nextAnchor = {
+            ...measured,
+            filterKey,
+            processName,
+          }
+        }
+      } else {
+        const anchorIdx = Math.min(
+          visibleLogs.length - 1,
+          Math.floor(Math.max(0, nextScrollTop - CONTAINER_PADDING_TOP) / ROW_STRIDE),
+        )
+        nextAnchor = {
+          id: visibleLogs[anchorIdx].id,
+          subRowOffset: nextScrollTop - anchorIdx * ROW_STRIDE,
+          filterKey,
+          processName,
+        }
       }
-      scrollAnchorRef.current = nextAnchor
-      setScrollAnchor((prev) => (
-        prev
-        && prev.id === nextAnchor.id
-        && prev.subRowOffset === nextAnchor.subRowOffset
-        && prev.filterKey === nextAnchor.filterKey
-        && prev.processName === nextAnchor.processName
-          ? prev
-          : nextAnchor
-      ))
+      if (nextAnchor) {
+        scrollAnchorRef.current = nextAnchor
+        setScrollAnchor((prev) => (
+          prev
+          && prev.id === nextAnchor.id
+          && prev.subRowOffset === nextAnchor.subRowOffset
+          && prev.measured === nextAnchor.measured
+          && prev.filterKey === nextAnchor.filterKey
+          && prev.processName === nextAnchor.processName
+            ? prev
+            : nextAnchor
+        ))
+      }
       if (nextScrollTop > 0 && anchorEvictedRef.current) {
         anchorEvictedRef.current = false
         setAnchorEvicted(false)
@@ -540,12 +772,15 @@ export default function LogViewer({ processName, exchange }) {
     anchorEvictedRef.current = false
     setAnchorEvicted(false)
     const el = containerRef.current
+    const targetBottom = wrapLines && el
+      ? getDomMaxScrollTop(el, viewportHeightRef.current)
+      : maxScrollTop
     if (el) {
       el.scrollTop = el.scrollHeight
     }
-    scrollTopRef.current = maxScrollTop
-    setScrollTop((prev) => (prev === maxScrollTop ? prev : maxScrollTop))
-  }, [maxScrollTop])
+    scrollTopRef.current = targetBottom
+    setScrollTop((prev) => (prev === targetBottom ? prev : targetBottom))
+  }, [maxScrollTop, wrapLines])
 
   const resetFilters = useCallback(() => {
     setSearchQuery('')
@@ -567,7 +802,7 @@ export default function LogViewer({ processName, exchange }) {
     clear()
   }, [clear, processName])
 
-  const status = describeStatus(subscribed, terminal, error, exchange)
+  const status = describeStatus(subscribed, terminal, error, exchange, isEngineOffline)
   const hasStreamError = Boolean(error) || (Boolean(terminal) && terminal.reason !== 'exited')
   const exchangeLabel = exchange ? formatExchangeName(exchange) : null
   const serviceLabel = formatLogServiceLabel(processName, exchange)
@@ -667,7 +902,7 @@ export default function LogViewer({ processName, exchange }) {
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search logs..."
-              className="w-full min-h-11 md:pointer-fine:min-h-6 md:w-44 bg-gray-900 border border-gray-600 text-gray-100 placeholder-gray-400 text-sm md:text-xs rounded-sm pl-9 md:pl-7 pr-8 md:pr-7 py-2 md:py-1 focus:outline-hidden focus:border-blue-500 focus-visible:ring-2 focus-visible:ring-blue-400"
+              className="w-full min-h-11 md:pointer-fine:min-h-6 md:w-44 bg-gray-900 border border-gray-600 text-gray-100 text-sm md:text-xs rounded-sm pl-9 md:pl-7 pr-8 md:pr-7 py-2 md:py-1 focus:outline-hidden focus:border-blue-500 focus-visible:ring-2 focus-visible:ring-blue-400"
             />
             {searchQuery && (
               <Button
@@ -717,67 +952,71 @@ export default function LogViewer({ processName, exchange }) {
           </div>
         </div>
 
-        {/* Row 3 (mobile): Horizontally scrollable action bar with right-edge fade */}
-        <div className="relative md:order-last">
-          <div
-            data-testid="log-viewer-actions"
-            className="flex items-center gap-2 overflow-x-auto no-scrollbar pr-6 md:overflow-visible md:pr-0 md:flex-wrap"
+        {/* Row 3 (mobile): Wrapped action bar so Fullscreen and Wrap never clip */}
+        <div
+          data-testid="log-viewer-actions"
+          className="flex flex-wrap items-center gap-2 md:order-last"
+        >
+          <Button
+            onClick={handleCopy}
+            disabled={visibleLogs.length === 0}
+            variant="secondary"
+            size="xs"
+            className="shrink-0"
           >
-            <Button
-              onClick={handleCopy}
-              disabled={visibleLogs.length === 0}
-              variant="secondary"
-              size="xs"
-              className="shrink-0"
-            >
-              Copy
-            </Button>
+            Copy
+          </Button>
 
-            <Button
-              onClick={handleDownload}
-              disabled={visibleLogs.length === 0}
-              variant="secondary"
-              size="xs"
-              className="shrink-0"
-            >
-              Download
-            </Button>
+          <Button
+            onClick={handleDownload}
+            disabled={visibleLogs.length === 0}
+            variant="secondary"
+            size="xs"
+            className="shrink-0"
+          >
+            Download
+          </Button>
 
-            <Button
-              onClick={handleClear}
-              variant="secondary"
-              size="xs"
-              className="shrink-0"
-            >
-              Clear
-            </Button>
+          <Button
+            onClick={handleClear}
+            variant="secondary"
+            size="xs"
+            className="shrink-0"
+          >
+            Clear
+          </Button>
 
-            <Button
-              onClick={() => setConfirmFlushProcess(processName)}
-              disabled={flushDisabled}
-              title={flushTitle}
-              variant="warning"
-              size="xs"
-              className="shrink-0"
-            >
-              {flushing ? 'Flushing...' : 'Flush'}
-            </Button>
+          <Button
+            onClick={() => setConfirmFlushProcess(processName)}
+            disabled={flushDisabled}
+            title={flushTitle}
+            variant="warning"
+            size="xs"
+            className="shrink-0"
+          >
+            {flushing ? 'Flushing...' : 'Flush'}
+          </Button>
 
-            <Button
-              ref={fullscreen ? undefined : fullscreenButtonRef}
-              data-dialog-initial-focus={fullscreen ? '' : undefined}
-              onClick={() => setFullscreen(!fullscreen)}
-              variant="secondary"
-              size="xs"
-              className="shrink-0"
-            >
-              {fullscreen ? 'Close' : 'Fullscreen'}
-            </Button>
-          </div>
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-y-0 right-0 w-8 bg-gradient-to-l from-gray-800 to-transparent md:hidden"
-          />
+          <Button
+            ref={fullscreen ? undefined : fullscreenButtonRef}
+            data-dialog-initial-focus={fullscreen ? '' : undefined}
+            onClick={() => setFullscreen(!fullscreen)}
+            variant="secondary"
+            size="xs"
+            className="shrink-0"
+          >
+            {fullscreen ? 'Close' : 'Fullscreen'}
+          </Button>
+
+          <Button
+            onClick={() => setWrapLines((prev) => !prev)}
+            aria-pressed={wrapLines}
+            variant={wrapLines ? 'soft-primary' : 'secondary'}
+            size="xs"
+            className="shrink-0"
+          >
+            Wrap
+          </Button>
         </div>
       </div>
 
@@ -848,6 +1087,10 @@ export default function LogViewer({ processName, exchange }) {
               <Button onClick={resetFilters} variant="secondary" size="xs">
                 Reset filters
               </Button>
+            </div>
+          ) : wrapLines ? (
+            <div ref={wrappedListRef} className="flex flex-col w-full" style={{ gap: ROW_GAP }}>
+              {visibleLogs.map((entry) => <LogRow key={entry.id} entry={entry} wrap />)}
             </div>
           ) : (
             <div

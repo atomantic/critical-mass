@@ -183,7 +183,7 @@ function PositionTracker({ initialPosition, currentPrice, priceFresh, onPosition
           }}
           error={fieldErrors.entryPrice}
           errorRole="alert"
-          placeholder="97500"
+          placeholder="e.g. 97500"
         />
         <FormInput
           id="contracts"
@@ -197,7 +197,7 @@ function PositionTracker({ initialPosition, currentPrice, priceFresh, onPosition
           }}
           error={fieldErrors.contracts}
           errorRole="alert"
-          placeholder="1"
+          placeholder="e.g. 1"
         />
 
         {/* Computed P&L */}

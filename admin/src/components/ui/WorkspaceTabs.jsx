@@ -37,11 +37,11 @@ export default function WorkspaceTabs({
   }
 
   return (
-    <div className={`border-b border-gray-700 flex flex-wrap items-center justify-between gap-3 ${className}`}>
+    <div className={`border-b border-gray-700 flex items-end justify-between gap-3 ${className}`}>
       <div
         role="tablist"
         aria-label={label}
-        className="flex flex-wrap items-center gap-1 sm:gap-5 -mb-px"
+        className="flex flex-nowrap items-center gap-1 sm:gap-5 overflow-x-auto no-scrollbar min-w-0 flex-1 -mb-px"
       >
         {tabs.map((tab, index) => {
           const isActive = tab.id === activeTab
@@ -59,7 +59,7 @@ export default function WorkspaceTabs({
               tabIndex={isActive ? 0 : -1}
               onClick={() => onChange(tab.id)}
               onKeyDown={event => handleKeyDown(event, index)}
-              className={`min-h-11 ${TOUCH_TARGET_RESET} inline-flex items-center gap-2 px-2 sm:px-1 pb-2.5 pt-1 text-xs sm:text-sm font-medium border-b-2 transition-colors cursor-pointer focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-400 rounded-t-sm ${
+              className={`min-h-11 ${TOUCH_TARGET_RESET} shrink-0 whitespace-nowrap inline-flex items-center gap-2 px-2 sm:px-1 pb-2.5 pt-1 text-xs sm:text-sm font-medium border-b-2 transition-colors cursor-pointer focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-400 rounded-t-sm ${
                 isActive
                   ? 'border-blue-500 text-white'
                   // Forced colors paint the transparent border as a line, so drop it and keep the box height.
@@ -79,7 +79,7 @@ export default function WorkspaceTabs({
           )
         })}
       </div>
-      {trailing && <div className="pb-2 flex items-center">{trailing}</div>}
+      {trailing && <div className="shrink-0 pb-1 flex items-center">{trailing}</div>}
     </div>
   )
 }

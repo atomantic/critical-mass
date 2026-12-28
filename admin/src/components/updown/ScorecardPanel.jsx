@@ -76,7 +76,7 @@ function ScorecardPanel({ scorecard, perp: perpOverride, onPerpReset }) {
 
       {/* Perp long paper book — 0.01 BTC per contract, flatten on Close */}
       <div className="mb-4">
-        <div className="flex items-center justify-between mb-1">
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
           <span className="text-2xs uppercase tracking-wide text-gray-400">
             {perp?.hasLegacyRealizedPnl ? 'Perp P&L includes pre-cost history' : 'Perp paper P&L after modeled costs'}
           </span>

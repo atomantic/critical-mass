@@ -74,7 +74,21 @@ it('transactions treats a 2xx status with an unreadable body as unavailable with
 })
 
 it('transactions uses the fund pair when a separate product ID is unavailable', async () => {
-  stubTransactions()
+  mockApi([
+    'GET /api/coinbase/regime/fills?pair=SOL-USD&paged=true&page=0&pageSize=100&side=all&cycle=all&sortField=timestamp&sortDir=desc&cycleOptionsPaged=true&cycleSearch=&cycleLimit=100',
+    'GET /api/coinbase/regime/manual-trades?pair=SOL-USD',
+    'GET /api/coinbase/regime/status?pair=SOL-USD',
+  ], async url => {
+    url = String(url)
+    if (url.includes('/regime/fills')) return ok({
+      ...fillsBody,
+      fills: [{ tradeId: 't1', orderId: 'o1', side: 'buy', size: 1, price: 150, quoteAmount: 150, fee: 0.1, holdbackAsset: null, pnl: null, timestamp: 1700000000000 }],
+      summary: { ...fillsBody.summary, totalBuys: 1, totalAssetBought: 1 },
+      pageInfo: { page: 0, pageCount: 1, total: 1, start: 1, end: 1, hasPrev: false, hasNext: false },
+    })
+    if (url.includes('/regime/status')) return ok({ status: { isDryRun: true, pendingOrders: [] } })
+    if (url.includes('/manual-trades')) return ok({ success: true, trades: [] })
+  })
   render(<TransactionsRegime exchange="coinbase" pair="SOL-USD" />)
   await screen.findByRole('button', { name: /Reconcile Ledger/ })
   expect(document.body.textContent).toContain('SOL')
