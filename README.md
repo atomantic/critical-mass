@@ -110,7 +110,7 @@ The password is stored as a scrypt hash in `data/operator-auth.json`. After sign
 If you forget the operator password, recover it from the gateway host.
 
 1. Stop the gateway. For Docker, stop the container and use its mounted app data directory for the next step.
-2. Delete `data/operator-auth.json` and remove any leftover `data/operator-bootstrap-secret`. If you set `OPERATOR_BOOTSTRAP_SECRET`, unset it before restarting to enroll from the local browser, or replace it with a newly generated secret for intentional remote enrollment. If `HOST` is set to a network address (for example `0.0.0.0`), also remove it until you have chosen the new password, or set a new `OPERATOR_BOOTSTRAP_SECRET` instead; without a loopback address the gateway refuses to start while no password is enrolled.
+2. Delete `data/operator-auth.json` and remove any leftover `data/operator-bootstrap-secret`. If you set `OPERATOR_BOOTSTRAP_SECRET`, unset it before restarting to enroll from the local browser, or replace it with a newly generated secret for intentional remote enrollment. If `HOST` is set to a network address (for example `0.0.0.0`), also remove it until you have chosen the new password: with no password enrolled and no `OPERATOR_BOOTSTRAP_SECRET` set, the gateway refuses to start on a non-loopback `HOST`.
 3. Start the gateway. On a native install, open the setup screen from the gateway host and choose a password. On Docker, the entrypoint generates a new credential at `data/operator-bootstrap-secret`; enter it in the setup screen.
 
 Failed sign-in attempts share one process-wide limit (5 failures per minute); successful sign-ins do not count.
