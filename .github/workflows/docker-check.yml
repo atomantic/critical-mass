@@ -55,6 +55,7 @@ jobs:
           push: false
           tags: ${{ env.IMAGE }}
           cache-from: type=gha
+          no-cache-filters: runtime
 
       - name: Run Docker smoke tests in parallel
         shell: bash

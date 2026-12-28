@@ -103,6 +103,8 @@ test('the runtime image is rebuilt without cache under the stage name the Docker
   // The upgrade must sit in the final stage, the one that is published.
   assert.match(dockerfile.slice(lastFrom), /^RUN apk upgrade --no-cache && apk add --no-cache zip unzip$/m);
   assert.match(job(docker, 'build'), new RegExp(`^          no-cache-filters: ${finalStage}$`, 'm'));
+  // The PR check must rebuild the same stage fresh, or Trivy scans restored cache layers.
+  assert.match(job(dockerCheck, 'docker-check'), new RegExp(`^          no-cache-filters: ${finalStage}$`, 'm'));
 });
 
 test('write permissions stay on the publication jobs', () => {
