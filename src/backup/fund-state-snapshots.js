@@ -285,7 +285,8 @@ const validateFundStateSnapshotAsync = async (snapshotDir, snapshotId, stagedMan
     try {
       if (!(await handle.stat()).isFile()) throw new Error(`${segments.join('/')} must be a regular file`);
       if (readContents) return await handle.readFile({ encoding: 'utf8' });
-      await handle.read(Buffer.alloc(1), 0, 1, 0);
+      const { bytesRead } = await handle.read(Buffer.alloc(1), 0, 1, 0);
+      if (bytesRead === 0) throw new Error(`${segments.join('/')} is empty`);
       return '';
     } finally {
       await handle.close();
@@ -321,7 +322,7 @@ const validateFundStateSnapshotAsync = async (snapshotDir, snapshotId, stagedMan
         filenames.add(name);
         const file = `${identity}/${name}`;
         const kind = classifyPayloadPath(file) ?? (name === PLACEMENT_INTENTS_FILENAME ? 'placement-intents' : null);
-        if (kind === 'placement-intents' || kind === 'manual-trades') {
+        if (kind) {
           const checked = validatePersistedPayload(file, await openCheckedFile([fund.exchange, fund.pair, name], true), kind);
           if (!checked.ok) throw new Error(checked.error);
         } else {
@@ -352,11 +353,12 @@ const directorySizeBytesAsync = async (root) => {
 
 /**
  * Listing entries keyed by snapshot directory identity. Published snapshots are
- * immutable, so an unchanged directory (ino, mtime, ctime), manifest (ino, mtime,
- * ctime, size), and per-fund subdirectories (ino, mtime, ctime) keep their
- * validated entry instead of re-reading every file on each GET /api/backups,
- * hourly prune, or newest-time lookup.
- * @type {Map<string, {key: string, fundDirsKey: string | null, entry: {snapshotId: string, createdAt: string, funds: Array<{exchange: string, pair: string, files: string[]}>, placementIntentsCaptured: boolean, sizeBytes: number} | null}>}
+ * immutable, so an unchanged directory (dev, ino, mode, mtime, ctime), manifest
+ * (dev, ino, mode, size, mtime, ctime), per-fund subdirectories, and captured
+ * state files keep their validated entry instead of re-reading every file on
+ * each GET /api/backups, hourly prune, or newest-time lookup. Invalid snapshots
+ * are never negatively cached so in-place repairs are observed immediately.
+ * @type {Map<string, {key: string, contentsKey: string, entry: {snapshotId: string, createdAt: string, funds: Array<{exchange: string, pair: string, files: string[]}>, placementIntentsCaptured: boolean, sizeBytes: number}}>}
  */
 const snapshotListingCache = new Map();
 
@@ -365,42 +367,60 @@ const pendingSnapshotListing = new Map();
 
 const snapshotBaseKeyAsync = async (snapshotDir) => {
   const [dir, manifest] = await Promise.all([
-    fs.promises.lstat(snapshotDir),
-    fs.promises.lstat(path.join(snapshotDir, FUND_STATE_MANIFEST_FILENAME)),
+    fs.promises.lstat(snapshotDir, { bigint: true }),
+    fs.promises.lstat(path.join(snapshotDir, FUND_STATE_MANIFEST_FILENAME), { bigint: true }),
   ]);
   if (!dir.isDirectory()) throw new Error('Snapshot path is not a directory');
   if (!manifest.isFile()) throw new Error('Snapshot manifest is not a regular file');
-  return `${dir.ino}:${dir.mtimeMs}:${dir.ctimeMs}:${manifest.ino}:${manifest.mtimeMs}:${manifest.ctimeMs}:${manifest.size}`;
+  return `${dir.dev}:${dir.ino}:${dir.mode}:${dir.mtimeNs}:${dir.ctimeNs}:${manifest.dev}:${manifest.ino}:${manifest.mode}:${manifest.size}:${manifest.mtimeNs}:${manifest.ctimeNs}`;
 };
 
 /**
- * Fingerprint the unique exchange and pair subdirectories of a validated
- * snapshot so unlinked/added files or replaced/symlinked fund directories
- * invalidate cached validation results.
+ * Fingerprint the unique exchange/pair subdirectories and every captured file
+ * of a validated snapshot via `lstat` so in-place truncation/overwrites,
+ * permission changes, unlinked files, or replaced/symlinked entries invalidate
+ * cached validation results.
  * @param {string} snapshotDir
- * @param {Array<{exchange: string, pair: string}>} funds
+ * @param {Array<{exchange: string, pair: string, files: string[]}>} funds
  * @returns {Promise<string>}
  */
-const snapshotFundDirsKeyAsync = async (snapshotDir, funds) => {
-  const relDirs = [];
-  const seen = new Set();
-  for (const { exchange, pair } of funds) {
-    if (!seen.has(exchange)) {
-      seen.add(exchange);
-      relDirs.push(exchange);
+const snapshotContentsKeyAsync = async (snapshotDir, funds) => {
+  const dirRels = [];
+  const seenDirs = new Set();
+  const fileRels = [];
+  for (const { exchange, pair, files } of funds) {
+    if (!isSafeFundStateSegment(exchange) || !isSafeFundStateSegment(pair) || !Array.isArray(files) || files.length === 0) {
+      throw new Error('Snapshot contains a malformed fund identity or empty state file list');
+    }
+    if (!seenDirs.has(exchange)) {
+      seenDirs.add(exchange);
+      dirRels.push(exchange);
     }
     const pairRel = `${exchange}/${pair}`;
-    if (!seen.has(pairRel)) {
-      seen.add(pairRel);
-      relDirs.push(pairRel);
+    if (!seenDirs.has(pairRel)) {
+      seenDirs.add(pairRel);
+      dirRels.push(pairRel);
+    }
+    for (const name of files) {
+      if (!isSafeFundStateSegment(name)) {
+        throw new Error(`Snapshot contains an unsafe state file name: ${name}`);
+      }
+      fileRels.push(`${pairRel}/${name}`);
     }
   }
-  const parts = await Promise.all(relDirs.map(async (rel) => {
-    const stat = await fs.promises.lstat(path.join(snapshotDir, ...rel.split('/')));
-    if (!stat.isDirectory()) throw new Error(`Snapshot directory ${rel} is not a regular directory`);
-    return `${rel}:${stat.ino}:${stat.mtimeMs}:${stat.ctimeMs}`;
-  }));
-  return parts.join('|');
+  const [dirParts, fileParts] = await Promise.all([
+    mapWithConcurrency(dirRels, SNAPSHOT_FSYNC_CONCURRENCY, async (rel) => {
+      const stat = await fs.promises.lstat(path.join(snapshotDir, ...rel.split('/')), { bigint: true });
+      if (!stat.isDirectory()) throw new Error(`Snapshot directory ${rel} is not a regular directory`);
+      return `d:${rel}:${stat.dev}:${stat.ino}:${stat.mode}:${stat.mtimeNs}:${stat.ctimeNs}`;
+    }),
+    mapWithConcurrency(fileRels, SNAPSHOT_FSYNC_CONCURRENCY, async (rel) => {
+      const stat = await fs.promises.lstat(path.join(snapshotDir, ...rel.split('/')), { bigint: true });
+      if (!stat.isFile()) throw new Error(`Snapshot file ${rel} is not a regular file`);
+      return `f:${rel}:${stat.dev}:${stat.ino}:${stat.mode}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`;
+    }),
+  ]);
+  return [...dirParts, ...fileParts].join('|');
 };
 
 /**
@@ -435,8 +455,9 @@ const buildSnapshotListingAsync = async (snapshotDir, name) => {
 
 /**
  * Resolve a snapshot's listing entry from `snapshotListingCache` when top-level
- * directory, manifest, and per-fund subdirectory stats are unchanged; otherwise
- * deduplicate cold-cache disk validation through `pendingSnapshotListing`.
+ * directory, manifest, per-fund subdirectories, and captured files are
+ * unchanged; otherwise deduplicate cold-cache disk validation through
+ * `pendingSnapshotListing`. Invalid snapshots are never negatively cached.
  * @param {string} snapshotDir
  * @param {string} name
  */
@@ -450,28 +471,36 @@ const getCachedSnapshotListingAsync = async (snapshotDir, name) => {
   }
   const hit = snapshotListingCache.get(snapshotDir);
   if (hit?.key === baseKey) {
-    if (!hit.entry) return null;
     try {
-      const fundDirsKey = await snapshotFundDirsKeyAsync(snapshotDir, hit.entry.funds);
-      if (fundDirsKey === hit.fundDirsKey) return hit.entry;
+      const contentsKey = await snapshotContentsKeyAsync(snapshotDir, hit.entry.funds);
+      if (contentsKey === hit.contentsKey) return hit.entry;
     } catch (_error) {
-      // Missing or altered per-fund directory: fall through to re-validation.
+      // Missing or altered directory/file: fall through to re-validation.
     }
+    snapshotListingCache.delete(snapshotDir);
   }
   const pendingKey = `${snapshotDir}:${baseKey}`;
   if (!pendingSnapshotListing.has(pendingKey)) {
     const pending = buildSnapshotListingAsync(snapshotDir, name)
       .then(async (built) => {
-        let fundDirsKey = null;
-        if (built) {
-          try {
-            fundDirsKey = await snapshotFundDirsKeyAsync(snapshotDir, built.funds);
-          } catch (_error) {
-            snapshotListingCache.delete(snapshotDir);
-            return null;
-          }
+        if (!built) {
+          snapshotListingCache.delete(snapshotDir);
+          return null;
         }
-        snapshotListingCache.set(snapshotDir, { key: baseKey, fundDirsKey, entry: built });
+        try {
+          const [currentBaseKey, contentsKey] = await Promise.all([
+            snapshotBaseKeyAsync(snapshotDir),
+            snapshotContentsKeyAsync(snapshotDir, built.funds),
+          ]);
+          if (currentBaseKey === baseKey) {
+            snapshotListingCache.set(snapshotDir, { key: baseKey, contentsKey, entry: built });
+          } else {
+            snapshotListingCache.delete(snapshotDir);
+          }
+        } catch (_error) {
+          snapshotListingCache.delete(snapshotDir);
+          return null;
+        }
         return built;
       })
       .finally(() => pendingSnapshotListing.delete(pendingKey));
@@ -557,11 +586,11 @@ const getNewestFundStateBackupTimeAsync = async ({ paths: pathOverrides } = {}) 
       try {
         const baseKey = await snapshotBaseKeyAsync(snapshotDir);
         if (hit.key === baseKey) {
-          if (hit.entry) {
-            const time = Date.parse(hit.entry.createdAt);
-            if (Number.isFinite(time)) candidates.push({ name, snapshotDir, time, cachedHit: hit });
+          const time = Date.parse(hit.entry.createdAt);
+          if (Number.isFinite(time)) {
+            candidates.push({ name, snapshotDir, time, cachedHit: hit });
+            continue;
           }
-          continue;
         }
       } catch {
         snapshotListingCache.delete(snapshotDir);
@@ -574,12 +603,12 @@ const getNewestFundStateBackupTimeAsync = async ({ paths: pathOverrides } = {}) 
   }
   candidates.sort((a, b) => b.time - a.time);
   for (const { name, snapshotDir, time, cachedHit } of candidates) {
-    if (cachedHit?.entry && cachedHit.fundDirsKey !== null) {
+    if (cachedHit) {
       try {
-        const fundDirsKey = await snapshotFundDirsKeyAsync(snapshotDir, cachedHit.entry.funds);
-        if (fundDirsKey === cachedHit.fundDirsKey) return time;
+        const contentsKey = await snapshotContentsKeyAsync(snapshotDir, cachedHit.entry.funds);
+        if (contentsKey === cachedHit.contentsKey) return time;
       } catch {
-        // Subdirectory missing or altered; fall through to full disk validation.
+        // Directory or captured file missing or altered; fall through to full disk validation.
       }
       snapshotListingCache.delete(snapshotDir);
     }
@@ -795,8 +824,8 @@ const finalizeFundStateBackupAsync = async (snapshot) => {
   };
   try {
     const key = await snapshotBaseKeyAsync(publishedPath);
-    const fundDirsKey = await snapshotFundDirsKeyAsync(publishedPath, funds);
-    snapshotListingCache.set(publishedPath, { key, fundDirsKey, entry });
+    const contentsKey = await snapshotContentsKeyAsync(publishedPath, funds);
+    snapshotListingCache.set(publishedPath, { key, contentsKey, entry });
   } catch (_error) {
     // Best-effort cache seed; next listing will validate from disk.
   }

@@ -775,4 +775,75 @@ describe('async fund-state snapshot capture, finalization, listing, newest looku
     assert.match(failed.error, /Synthetic EIO during copy/);
     assert.deepEqual(fs.readdirSync(path.join(tmpPaths.dataDir, 'backups')), ['fund-state'], 'staging directory must be cleaned up on copy failure');
   });
+
+  for (const [label, filename, corrupt] of /** @type {Array<[string, string, (file: string) => void]>} */ ([
+    ['in-place overwrite of fill-ledger.json', 'fill-ledger.json', (file) => fs.writeFileSync(file, '{corrupt')],
+    ['in-place truncation of regime-state.json', 'regime-state.json', (file) => fs.truncateSync(file, 0)],
+    ['in-place overwrite of manual-trades.json', 'manual-trades.json', (file) => fs.writeFileSync(file, '{not json')],
+  ])) {
+    it(`warm cache detects ${label}, preserves older healthy backup at keep=1, corrects newest lookup, and revalidates after in-place repair`, async (t) => {
+      const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-warm-corrupt-'));
+      t.after(() => fs.rmSync(tmpRoot, { recursive: true, force: true }));
+      const tmpPaths = { dataDir: path.join(tmpRoot, 'data'), baseConfigFile: path.join(tmpRoot, 'config.json') };
+      const liveDir = path.join(tmpPaths.dataDir, 'coinbase', 'BTC-USDC');
+      writeJson(tmpPaths.baseConfigFile, { exchanges: { coinbase: { pairs: { 'BTC-USDC': {} } } } });
+      writeJson(path.join(liveDir, 'fill-ledger.json'), ledgerOf('warm-1'));
+      writeJson(path.join(liveDir, 'regime-state.json'), { position: { totalAsset: 0.5 } });
+      writeJson(path.join(liveDir, 'manual-trades.json'), { trades: [] });
+
+      const older = await createFundStateBackupAsync({ paths: tmpPaths, now: new Date('2026-10-01T00:00:00.000Z'), maxBackups: 10 });
+      const newer = await createFundStateBackupAsync({ paths: tmpPaths, now: new Date('2026-10-02T00:00:00.000Z'), maxBackups: 10 });
+      assert.equal(older.success, true, older.error);
+      assert.equal(newer.success, true, newer.error);
+
+      const snapshotsDir = path.join(tmpPaths.dataDir, 'backups', 'fund-state');
+      const olderDir = path.join(snapshotsDir, older.snapshotId);
+      const newerDir = path.join(snapshotsDir, newer.snapshotId);
+      const manifestFile = path.join(newerDir, 'fund-state-manifest.json');
+      const targetFile = path.join(newerDir, 'coinbase', 'BTC-USDC', filename);
+      const originalBytes = fs.readFileSync(targetFile);
+
+      // Warm the listing cache and newest-time lookup while both backups are healthy.
+      const warmListed = await listFundStateBackupsAsync({ paths: tmpPaths, cached: true });
+      assert.deepEqual(warmListed.map((entry) => entry.snapshotId), [newer.snapshotId, older.snapshotId]);
+      assert.equal(await getNewestFundStateBackupTimeAsync({ paths: tmpPaths }), Date.parse(newer.createdAt));
+
+      const statTuple = (p) => {
+        const s = fs.lstatSync(p, { bigint: true });
+        return `${s.ino}:${s.mtimeNs}:${s.ctimeNs}:${s.size}`;
+      };
+      const dirStatBefore = statTuple(newerDir);
+      const manifestStatBefore = statTuple(manifestFile);
+
+      // Corrupt the newest snapshot's payload in place (leaving directory & manifest metadata unchanged).
+      corrupt(targetFile);
+      assert.equal(statTuple(newerDir), dirStatBefore, 'in-place payload corruption leaves snapshot directory metadata unchanged');
+      assert.equal(statTuple(manifestFile), manifestStatBefore, 'in-place payload corruption leaves manifest metadata unchanged');
+
+      // With keep=1, prune must NOT count the corrupt newest snapshot as valid and must preserve the older healthy snapshot.
+      assert.deepEqual(await pruneFundStateBackupsAsync(1, { paths: tmpPaths }), { pruned: 0, remaining: 1 });
+      assert.equal(fs.existsSync(olderDir), true, 'older healthy snapshot must be preserved when newest payload is corrupt');
+      assert.equal(fs.existsSync(newerDir), true, 'damaged newest snapshot directory must never be deleted');
+
+      // Newest lookup and cached listing must both exclude the corrupt newest snapshot and fall back to the older healthy one.
+      assert.equal(await getNewestFundStateBackupTimeAsync({ paths: tmpPaths }), Date.parse(older.createdAt));
+      assert.deepEqual(
+        (await listFundStateBackupsAsync({ paths: tmpPaths, cached: true })).map((entry) => entry.snapshotId),
+        [older.snapshotId],
+      );
+
+      // Repair the nested file in place without touching the directory or manifest: negative state must revalidate immediately.
+      fs.writeFileSync(targetFile, originalBytes);
+      assert.equal(statTuple(newerDir), dirStatBefore);
+      assert.equal(statTuple(manifestFile), manifestStatBefore);
+      assert.deepEqual(
+        (await listFundStateBackupsAsync({ paths: tmpPaths, cached: true })).map((entry) => entry.snapshotId),
+        [newer.snapshotId, older.snapshotId],
+      );
+      assert.equal(await getNewestFundStateBackupTimeAsync({ paths: tmpPaths }), Date.parse(newer.createdAt));
+      assert.deepEqual(await pruneFundStateBackupsAsync(1, { paths: tmpPaths }), { pruned: 1, remaining: 1 });
+      assert.equal(fs.existsSync(olderDir), false, 'older snapshot is pruned once newer snapshot is repaired');
+      assert.equal(fs.existsSync(newerDir), true, 'repaired newer snapshot survives');
+    });
+  }
 });
