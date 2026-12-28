@@ -459,6 +459,35 @@ describe('createNotifier() integration (fs-mocked config, stubbed fetch)', () =>
     });
   }
 
+  it('keeps trade messages held in quiet hours through a 300-match Sentinel poll (#3420)', async (t) => {
+    enableBatchTimers(t); // noon, inside the quiet window below
+    setupFsMocks({ ...RUNNING_CONFIG, quietHours: { enabled: true, start: 11, end: 13 } });
+    stubFetch();
+    notifier = createNotifier();
+    notifier.start();
+    for (let i = 0; i < 20; i++) emit('tp_filled', `take profit ${i}`);
+    const items = Array.from({ length: 300 }, (_, i) => ({
+      guid: `bulk-${i}`, title: `Selloff ${i}`, description: '', source: 'test',
+      link: `https://example.com/bulk-${i}`, pubDate: new Date().toISOString(),
+    }));
+    const sentinel = require('../src/sentinel/sentinel-service').createSentinelService(
+      { to: () => ({ emit: () => {} }) },
+      {
+        readJSON: () => null,
+        writeJSON: () => {},
+        DATA_DIR: require('../src/config/paths').DATA_DIR,
+        getSentinelConfig: () => ({
+          enabled: true, pollIntervalMs: 60_000, feeds: [{ name: 'test', url: 'https://example.com/feed' }],
+          keywords: { critical: [], warning: ['selloff'], info: [] }, aiClassification: { enabled: false },
+        }),
+        fetchAllFeeds: async () => items,
+      },
+    );
+    await sentinel.forcePoll();
+    // 20 trade messages + 10 news alerts + 1 summary: far under the 200 cap, so none was dropped.
+    assert.equal(notifier.getStats().queueDepth, 31);
+  });
+
   it('multiple events inside one rateLimitMs window produce exactly one fetch call', (t) => {
     enableBatchTimers(t);
     setupFsMocks(RUNNING_CONFIG);
