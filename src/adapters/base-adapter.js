@@ -40,7 +40,7 @@ const restQueueTiming = new AsyncLocalStorage();
  *
  * getProductIncrements(productId) - Get the product's order increments (cached; never reads the live price)
  *   @param {string} productId - Product ID
- *   @returns {Promise<{baseIncrement: string, quoteIncrement: string, baseMinSize: string}>}
+ *   @returns {Promise<{baseIncrement: string, quoteIncrement: string, baseMinSize?: string}>}
  *
  * placeLimitSell(productId, baseAmount, price) - Place limit sell order
  *   @param {string} productId - Product ID

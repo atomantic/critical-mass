@@ -152,7 +152,7 @@
  * @typedef {Object} ProductIncrements
  * @property {string} baseIncrement - Minimum base currency increment
  * @property {string} quoteIncrement - Minimum quote currency increment
- * @property {string} baseMinSize - Minimum order size in base currency
+ * @property {string} [baseMinSize] - Minimum order size in base currency
  */
 
 // ============================================================================
