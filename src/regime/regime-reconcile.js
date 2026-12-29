@@ -235,6 +235,16 @@ const createReconcileLoop = ({
       });
   };
 
+  // When each order's fill lookup was first refused as not found, and the
+  // trades history then showed for it. In memory only: a restart waits out the
+  // settle time again. Cleared once the order is found again or dropped.
+  const notFoundSince = new Map();
+  const historyFills = new Map();
+  const forgetNotFound = (orderId) => {
+    notFoundSince.delete(orderId);
+    historyFills.delete(orderId);
+  };
+
   /** Drop a saved entry/ladder row from positionState and persist. */
   const purgeSavedEntry = (savedEntry, entryType) => {
     if (entryType === 'ladder_entry') {
@@ -244,17 +254,8 @@ const createReconcileLoop = ({
       positionState.pendingEntryOrders = (positionState.pendingEntryOrders || [])
         .filter(e => e.orderId !== savedEntry.orderId);
     }
+    forgetNotFound(savedEntry.orderId);
     saveLiveState();
-  };
-
-  // When each order's fill lookup was first refused as not found, and the
-  // trades history then showed for it. In memory only: a restart waits out the
-  // settle time again. A successful lookup or listing of the order clears both.
-  const notFoundSince = new Map();
-  const historyFills = new Map();
-  const forgetNotFound = (orderId) => {
-    notFoundSince.delete(orderId);
-    historyFills.delete(orderId);
   };
 
   /**
@@ -272,7 +273,11 @@ const createReconcileLoop = ({
       if (isOrderNotFoundError(err)) return notFound;
       throw err;
     }));
-    if (direct !== notFound) return Array.isArray(direct) ? direct : null;
+    if (direct !== notFound) {
+      if (!Array.isArray(direct) || isIncomplete(direct)) return null;
+      forgetNotFound(orderId);
+      return direct;
+    }
     const firstSeen = notFoundSince.get(orderId) ?? Date.now();
     notFoundSince.set(orderId, firstSeen);
     if (Date.now() - firstSeen < CLIENT_ID_SETTLE_MS || !sinceMs) return null;
@@ -632,6 +637,7 @@ const createReconcileLoop = ({
             { bodyId: body.id, orderId, orderType: 'body_tp', error: err.message }
           );
           getOrderExecutor().removeBodyTracking(orderId);
+          forgetNotFound(orderId);
           body.tpOrderId = null;
           body.tpPrice = 0;
           body.assetOnOrder = 0;

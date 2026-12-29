@@ -609,6 +609,15 @@ describe('a not-found body TP with fills is booked, not re-placed (issue #2992)'
     assert.deepEqual(calls, []);
   });
 
+  it('keeps tracking when the fills come back marked incomplete', async () => {
+    const truncated = Object.defineProperty([], 'incomplete', { value: true });
+    const { api, body, placed, booked } = setup({ remoteFills: async () => truncated });
+    await Promise.all(api.reconcileBodyTps());
+    assert.deepEqual(placed, []);
+    assert.deepEqual(booked, []);
+    assert.equal(body.tpOrderId, 'tp-1');
+  });
+
   it('a failed booking keeps the TP identity for the next tick', async () => {
     const { api, body, placed, booked, errors } = setup({
       remoteFills: async () => [{ tradeId: 't1', side: 'sell', size: 1, price: 100 }],
