@@ -174,7 +174,25 @@ const createUpDipHeld = ({ statePath, readJSON, writeJSON, asyncJsonWriter, getC
     return {};
   };
 
-  return { getStatus, set, observe, clear: () => write(null), flush };
+  /**
+   * Clear the tracked contract. When `expectedOpenedAt` is provided, refuse to
+   * clear if the currently stored contract has a different `openedAt`.
+   * @param {unknown} [expectedOpenedAt]
+   * @returns {{error?: string}}
+   */
+  const clear = (expectedOpenedAt) => {
+    if (expectedOpenedAt !== undefined) {
+      const expected = parseFiniteNumber(expectedOpenedAt);
+      const current = read();
+      if (!current || !Number.isFinite(expected) || current.openedAt !== expected) {
+        return { error: 'that is not the currently tracked contract' };
+      }
+    }
+    write(null);
+    return {};
+  };
+
+  return { getStatus, set, observe, clear, flush };
 };
 
 module.exports = { createUpDipHeld };

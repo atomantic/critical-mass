@@ -99,3 +99,48 @@ it('says nothing about a spread it was not given', () => {
   render(<UpDipHeld held={held} onChange={() => {}} />)
   expect(screen.getByTestId('up-dip-held').textContent).not.toContain('spread')
 })
+
+it('does not retarget or clear a newer contract if held changes while confirmation is open', () => {
+  const heldA = { ...held, openedAt: 1000 }
+  const heldB = {
+    contract: { floor: 60200, ceiling: 62200, expiryDate: '2026-12-05' },
+    contracts: 2,
+    cost: 1400,
+    entryPrice: 61600,
+    pnl: -12.5,
+    openedAt: 2000,
+    decision: { action: 'HOLD', reasons: ['holding'] },
+  }
+  const { rerender } = render(<UpDipHeld held={heldA} onChange={() => {}} />)
+  fireEvent.click(screen.getByRole('button', { name: /^clear$/i }))
+  const dialog = screen.getByRole('dialog')
+  expect(dialog.textContent).toContain('Up 59.8k–61.8k ×1 (cost $751.99, exp 2026-11-28)')
+
+  rerender(<UpDipHeld held={heldB} onChange={() => {}} />)
+  expect(dialog.textContent).toContain('Up 59.8k–61.8k ×1 (cost $751.99, exp 2026-11-28)')
+  expect(dialog.textContent).not.toContain('60.2k–62.2k')
+  expect(within(dialog).getByRole('alert').textContent).toMatch(/tracked contract changed/i)
+  const confirmBtn = within(dialog).getByRole('button', { name: 'Clear contract' })
+  expect(confirmBtn.disabled).toBe(true)
+  fireEvent.click(confirmBtn)
+  expect(api.del).not.toHaveBeenCalled()
+
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+  expect(screen.queryByRole('dialog')).toBeNull()
+})
+
+it('keeps confirmation active across live P&L updates for the same contract and sends openedAt on delete', async () => {
+  api.del.mockResolvedValue({ ok: true, data: { success: true } })
+  const onChange = vi.fn()
+  const heldA = { ...held, openedAt: 1700000000000 }
+  const { rerender } = render(<UpDipHeld held={heldA} onChange={onChange} />)
+  fireEvent.click(screen.getByRole('button', { name: /^clear$/i }))
+
+  rerender(<UpDipHeld held={{ ...heldA, pnl: 45.1, decision: { action: 'HOLD', reasons: ['live tick'] } }} onChange={onChange} />)
+  const dialog = screen.getByRole('dialog')
+  const confirmBtn = within(dialog).getByRole('button', { name: 'Clear contract' })
+  expect(confirmBtn.disabled).toBe(false)
+  fireEvent.click(confirmBtn)
+  await waitFor(() => expect(onChange).toHaveBeenCalled())
+  expect(api.del).toHaveBeenCalledWith('/api/updown/up-dip/held?openedAt=1700000000000')
+})

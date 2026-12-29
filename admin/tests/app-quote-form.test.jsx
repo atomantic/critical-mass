@@ -201,6 +201,35 @@ describe('removing the last quote', () => {
     expect(alert.textContent).toContain('Coinbase engine is offline')
     expect(alert.textContent).not.toContain('IPC not connected')
   })
+  it('does not retarget or delete a newer quote if last changes while confirmation is open', () => {
+    const newer = { recordedAt: 456, range: 2000, up: 62172, down: 62074, floor: 61300 }
+    const { rerender } = render(<AppQuoteForm last={last} onRecorded={() => {}} />)
+    fireEvent.click(screen.getByRole('button', { name: /remove last quote/i }))
+    const dialog = screen.getByRole('dialog')
+    expect(dialog.textContent).toContain('Up 61,172, Down 61,074, floor 60,300')
+
+    rerender(<AppQuoteForm last={newer} onRecorded={() => {}} />)
+    expect(dialog.textContent).toContain('Up 61,172, Down 61,074, floor 60,300')
+    expect(dialog.textContent).not.toContain('Up 62,172')
+    expect(within(dialog).getByRole('alert').textContent).toMatch(/last recorded quote changed/i)
+    const confirmBtn = within(dialog).getByRole('button', { name: 'Remove quote' })
+    expect(confirmBtn.disabled).toBe(true)
+    fireEvent.click(confirmBtn)
+    expect(api.del).not.toHaveBeenCalled()
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+  it('invalidates confirmation cleanly if last disappears while dialog is open', () => {
+    const { rerender } = render(<AppQuoteForm last={last} onRecorded={() => {}} />)
+    fireEvent.click(screen.getByRole('button', { name: /remove last quote/i }))
+    rerender(<AppQuoteForm last={null} onRecorded={() => {}} />)
+    const dialog = screen.getByRole('dialog')
+    expect(within(dialog).getByRole('alert').textContent).toMatch(/last recorded quote changed/i)
+    expect(within(dialog).getByRole('button', { name: 'Remove quote' }).disabled).toBe(true)
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
   it('offers nothing to remove without one', () => {
     render(<AppQuoteForm last={null} onRecorded={() => {}} />)
     expect(screen.queryByRole('button', { name: /remove last quote/i })).toBeNull()

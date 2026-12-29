@@ -65,6 +65,7 @@ const RANGE_OPTIONS = [{ value: '2000', label: '$2,000' }, { value: '500', label
 const EMPTY = { range: '2000', shown: '', up: '', down: '', floor: '', captured: '', expiry: '' }
 const REQUIRED_PRICE_FIELDS = ['shown', 'up', 'down', 'floor']
 const PRICE_RULE = { min: 0, exclusiveMin: true, required: true, noun: 'price' }
+const QUOTE_CHANGED_ERROR = 'The last recorded quote changed while this dialog was open. Close and review the latest quote before removing.'
 
 const n = (value) => value.toLocaleString('en-US')
 
@@ -78,9 +79,10 @@ export default function AppQuoteForm({ last = null, onRecorded }) {
   const busy = saving || removing
   const [error, setError] = useState('')
   const [removeError, setRemoveError] = useState('')
-  const [confirmRemoveOpen, setConfirmRemoveOpen] = useState(false)
+  const [pendingRemoveQuote, setPendingRemoveQuote] = useState(null)
   const [done, setDone] = useState(null)
   const [removed, setRemoved] = useState(false)
+  const quoteChanged = Boolean(pendingRemoveQuote && !removing && last?.recordedAt !== pendingRemoveQuote.recordedAt)
   const isDirty = Object.keys(EMPTY).some((key) => form[key] !== EMPTY[key])
   useUnsavedChanges(isDirty || busy)
   const field = (name) => ({
@@ -143,17 +145,22 @@ export default function AppQuoteForm({ last = null, onRecorded }) {
   }
 
   const remove = () => {
-    if (hasLock() || !last) return
+    const target = pendingRemoveQuote
+    if (hasLock() || !target) return
+    if (last?.recordedAt !== target.recordedAt) {
+      setRemoveError(QUOTE_CHANGED_ERROR)
+      return
+    }
     return runLocked('remove', async () => {
       setRemoveError('')
       setError('')
       setDone(null)
       setRemoved(false)
       try {
-        const res = await apiDelete(`${URL}/${last.recordedAt}`)
+        const res = await apiDelete(`${URL}/${target.recordedAt}`)
         if (res?.ok) {
           setRemoved(true)
-          setConfirmRemoveOpen(false)
+          setPendingRemoveQuote(null)
           onRecorded()
         } else {
           setRemoveError(formatOperatorErrorText(describeMutationFailure(res, 'Could not remove the quote')) || 'Could not remove the quote')
@@ -188,21 +195,22 @@ export default function AppQuoteForm({ last = null, onRecorded }) {
         {last && (
           <div className="col-span-2 flex flex-wrap justify-between items-center gap-1.5 text-2xs text-gray-400">
             <span>{`Last: Up ${n(last.up)}, Down ${n(last.down)}, floor ${n(last.floor)}`}</span>
-            <Button onClick={() => { setRemoveError(''); setConfirmRemoveOpen(true) }} disabled={busy} variant="soft-danger" size="sm">Remove last quote</Button>
+            <Button onClick={() => { setRemoveError(''); setPendingRemoveQuote(last) }} disabled={busy} variant="soft-danger" size="sm">Remove last quote</Button>
           </div>
         )}
       </div>
-      {confirmRemoveOpen && last && (
+      {pendingRemoveQuote && (
         <ConfirmDialog
           id="remove-last-quote"
           title="Remove last quote?"
-          description={`Removes the last recorded quote (Up ${n(last.up)}, Down ${n(last.down)}, floor ${n(last.floor)}).`}
+          description={`Removes the last recorded quote (Up ${n(pendingRemoveQuote.up)}, Down ${n(pendingRemoveQuote.down)}, floor ${n(pendingRemoveQuote.floor)}).`}
           confirmLabel="Remove quote"
           busyLabel="Removing..."
           onConfirm={remove}
-          onClose={() => { setConfirmRemoveOpen(false); setRemoveError('') }}
+          onClose={() => { setPendingRemoveQuote(null); setRemoveError('') }}
           busy={removing}
-          error={removeError}
+          confirmDisabled={quoteChanged}
+          error={quoteChanged ? QUOTE_CHANGED_ERROR : removeError}
         />
       )}
     </CollapsibleSection>
