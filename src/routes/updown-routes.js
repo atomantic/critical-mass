@@ -476,7 +476,11 @@ const registerUpdownRoutes = (app, deps) => {
 
   app.delete('/api/updown/up-dip/held', (req, res) => {
     if (!upDipHeld) return res.status(503).json({ success: false, error: 'Up dip contract tracker not running' });
-    upDipHeld.clear();
+    const expectedOpenedAt = req.query?.openedAt;
+    const result = expectedOpenedAt !== undefined && expectedOpenedAt !== ''
+      ? upDipHeld.clear(expectedOpenedAt)
+      : upDipHeld.clear();
+    if (result?.error) return res.status(409).json({ success: false, error: result.error });
     res.json({ success: true });
   });
 
