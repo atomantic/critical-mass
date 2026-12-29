@@ -141,7 +141,11 @@ const createBackupScheduler = ({
     disarm(name);
     if (isStopping() || inFlight.has(name)) return;
     const config = getConfig();
-    if (!config.enabled) return;
+    if (!config.enabled) {
+      // A run in flight when scheduling was turned off may have recorded a failure since.
+      failures.delete(name);
+      return;
+    }
     const token = armTokens.get(name);
     // Snapshot now: reschedule() flips firstArm before a promised newest() settles.
     const startup = firstArm;
@@ -219,6 +223,7 @@ const createBackupScheduler = ({
     const config = getConfig();
     if (!config.enabled) {
       deadlines.clear();
+      failures.clear();
       log('INFO', '💾 Backup scheduler disabled');
       return;
     }
@@ -230,13 +235,16 @@ const createBackupScheduler = ({
 
   const stop = () => Object.keys(kinds).forEach(disarm);
 
-  /** Per-kind last failure, or null when the latest run succeeded. */
+  /** Forget a kind's failure once something else has made it out of date. Timers are left alone. */
+  const clearFailure = (name) => { failures.delete(name); };
+
+  /** Per-kind last failure, or null when there is none since the last success or clear. */
   const getStatus = () => Object.fromEntries(Object.keys(kinds).map((name) => {
     const f = failures.get(name);
     return [name, f ? { lastFailure: { at: f.at, error: f.error }, consecutiveFailures: f.count } : { lastFailure: null, consecutiveFailures: 0 }];
   }));
 
-  return { reschedule, stop, getStatus };
+  return { reschedule, stop, getStatus, clearFailure };
 };
 
 module.exports = { createBackupScheduler, createBackupKinds, MIN_DELAY_MS, MAINTENANCE_RETRY_MS };

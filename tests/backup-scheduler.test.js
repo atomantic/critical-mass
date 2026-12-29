@@ -273,6 +273,54 @@ describe('backup scheduler', () => {
     assert.equal(liveTimers()[0].ms, HOUR);
   });
 
+  it('clears one kind on request, keeps its retry timer, and counts the next failure from 1', async () => {
+    const fail = () => ({ success: false, error: 'no zip' });
+    const h = harness({ runs: { archive: fail, fundState: fail } });
+    h.scheduler.reschedule();
+    const [archive, fund] = h.pending;
+    archive.fn();
+    fund.fn();
+    await h.flush();
+    const armed = h.pending.filter((t) => t.live).slice(-2); // the two retries, archive first
+    h.scheduler.clearFailure('archive');
+    assert.deepEqual(h.scheduler.getStatus().archive, { lastFailure: null, consecutiveFailures: 0 });
+    assert.equal(h.scheduler.getStatus().fundState.consecutiveFailures, 1);
+    assert.ok(armed.every((t) => t.live));
+    armed[0].fn();
+    await h.flush();
+    assert.equal(h.scheduler.getStatus().archive.consecutiveFailures, 1);
+  });
+
+  it('clears both kinds when disabled, including a run that fails after the switch is turned off', async () => {
+    let settle;
+    let archiveRuns = 0;
+    const h = harness({
+      runs: {
+        archive: () => {
+          archiveRuns += 1;
+          return archiveRuns === 1 ? { success: false, error: 'no zip' } : new Promise((resolve) => { settle = resolve; });
+        },
+        fundState: () => ({ success: false, error: 'copy failed' }),
+      },
+    });
+    h.scheduler.reschedule();
+    const [archive, fund] = h.pending;
+    archive.fn();
+    fund.fn();
+    await h.flush();
+    assert.equal(h.scheduler.getStatus().fundState.consecutiveFailures, 1);
+    h.pending.at(-2).fn(); // the archive retry, left in flight
+    await h.flush();
+    assert.equal(archiveRuns, 2);
+    h.state.config.enabled = false;
+    h.scheduler.reschedule();
+    assert.equal(h.scheduler.getStatus().archive.lastFailure, null);
+    assert.equal(h.scheduler.getStatus().fundState.lastFailure, null);
+    settle({ success: false, error: 'no zip' });
+    await h.flush();
+    assert.equal(h.scheduler.getStatus().archive.lastFailure, null);
+  });
+
   it('arms nothing when disabled and stop() clears timers', () => {
     const h = harness({ config: { enabled: false } });
     h.scheduler.reschedule();
