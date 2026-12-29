@@ -445,7 +445,7 @@ run against a disposable data directory, so they never touch your real `data/`.
 - **Rate limit tracking** - After more than `maxRateLimits` (default 3) rate-limit responses in 5 minutes, the fund enters SAFE mode, which pauses new buys
 - **Stale data protection** - Pauses if market data feed goes stale
 - **Dry-run mode** - Test configuration without real trades
-- **Order execution** - Regime entries use post-only limits. Regime take-profit sells are placed post-only, so they pay the maker fee. Only a manual TP edit that the operator chooses to sell immediately executes as a taker.
+- **Order execution** - Regime entries use post-only limits, except Minimum Buy (`minBuyEnabled`, off by default), which buys at the ask and pays the taker fee. Regime take-profit sells are placed post-only, so they pay the maker fee, unless the operator chooses to sell immediately in a manual TP edit.
 - **Auto-sync** - Detects filled sell orders and updates fund balance
 - **Fee accounting** - Accurate cost basis including fees and rebates
 - **Automatic backups** - Periodic state backups with configurable retention
