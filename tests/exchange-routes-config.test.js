@@ -537,7 +537,7 @@ describe('PUT /api/:exchange/config is the one fund-config write (#2634)', () =>
       { dryRun: false, productId: 'BTC-USD', baseSizeUsdc: 25 },
       (saved) => { assert.equal(saved.regime.obsoleteThreshold, undefined); assert.equal(saved.regime.baseSizeUsdc, 25); }],
   ])) {
-    it(`persists ${label} before sending the same engine payload`, async () => {
+    it(`persists ${label} and sends the same engine payload`, async () => {
       const result = await runSave(body);
       assert.equal(result.res.statusCode, 200, JSON.stringify(result.res.body));
       assert.deepEqual(result.res.body, { success: true, persisted: true, applied: true, config: result.saved });
@@ -546,7 +546,8 @@ describe('PUT /api/:exchange/config is the one fund-config write (#2634)', () =>
       assert.equal(result.calls[0].operation, 'regime:update-config');
       assert.deepEqual(result.calls[0].payload, expectedPayload);
       assert.deepEqual([result.calls[0].exchange, result.calls[0].pair], ['coinbase', 'BTC-USDC']);
-      assert.deepEqual(result.calls[0].disk, result.written, 'all disk writes precede IPC');
+      if ('depositedCapital' in expectedPayload) assert.equal(result.calls[0].disk, null, 'a capital change asks the engine first');
+      else assert.deepEqual(result.calls[0].disk, result.written, 'all disk writes precede IPC');
     });
   }
 
@@ -612,6 +613,29 @@ describe('PUT /api/:exchange/config is the one fund-config write (#2634)', () =>
       assert.equal(result.saved.regime.baseSizeUsdc, 25);
     });
   }
+
+  it('writes nothing for a capital change the engine does not take, then saves on retry (#3506)', async () => {
+    const body = { regime: { depositedCapital: 900, maxUsdcDeployed: 22500 } };
+    const failed = await runSave(body, new Error('engine offline'));
+    assert.equal(failed.res.statusCode, 503);
+    assert.equal(failed.res.body.persisted, false);
+    assert.equal(failed.res.body.applied, false);
+    assert.equal(failed.res.body.error, 'Nothing was saved because the engine did not apply it: engine offline');
+    assert.equal(failed.written, null, 'config must not be written');
+
+    const retried = await runSave(body);
+    assert.equal(retried.res.statusCode, 200, JSON.stringify(retried.res.body));
+    assert.equal(retried.calls[0].disk, null, 'the engine is asked before the write');
+    assert.equal(retried.saved.regime.depositedCapital, 900);
+    assert.equal(retried.saved.regime.maxUsdcDeployed, 22500);
+  });
+
+  it('keeps the config-first order for a capital change that also changes Dry Run', async () => {
+    const result = await runSave({ dryRun: false, regime: { depositedCapital: 900 } }, new Error('engine offline'));
+    assert.equal(result.res.body.persisted, true);
+    assert.equal(result.saved.dryRun, false);
+    assert.equal(result.saved.regime.depositedCapital, 900);
+  });
 
   it('reports a start/save race, where the engine refuses a different dryRun, as saved but not applied', async () => {
     const result = await runSave({ dryRun: false, regime: { baseSizeUsdc: 25 } },

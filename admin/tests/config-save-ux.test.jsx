@@ -299,10 +299,10 @@ describe('config save response handling', () => {
   })
 
   it.each([
-    [503, { success: false, persisted: true, applied: false, error: 'engine down' }, 'warning', 'Capital saved, not yet live', 'Restart the engine to apply it.', true],
-    [400, { errors: ['depositedCapital must be 0 (auto-derive) or at least 100'] }, 'error', 'Adjust Failed', 'Deposited Capital must be 0 (auto-derive) or at least 100', false],
-    [502, null, 'error', 'Adjust Failed', 'Could not save settings (HTTP 502)', false],
-  ])('handles capital response %s and refreshes only saved values', async (status, body, type, title, message, refresh) => {
+    [503, { success: false, persisted: false, applied: false, error: 'Nothing was saved because the engine did not apply it: engine down' }, 'error', 'Adjust Failed', 'Nothing was saved because the engine did not apply it: engine down'],
+    [400, { errors: ['depositedCapital must be 0 (auto-derive) or at least 100'] }, 'error', 'Adjust Failed', 'Deposited Capital must be 0 (auto-derive) or at least 100'],
+    [502, null, 'error', 'Adjust Failed', 'Could not save settings (HTTP 502)'],
+  ])('handles capital response %s without refreshing or dropping the draft', async (status, body, type, title, message) => {
     mockApi(['PUT /api/coinbase/config?pair=BTC-USD'], async () => body === null ? new Response('Invalid JSON', { status: status }) : response(status, body))
     const fetchConfig = vi.fn(), fetchStatus = vi.fn(), addToast = vi.fn()
     render(<CapitalAdjust apy={{ availableCapital: 500, capitalBasis: 1000, maxUsdcDeployed: 1000 }} exchange="coinbase" pairQuery="?pair=BTC-USD" {...{ fetchConfig, fetchStatus, addToast }} />)
@@ -310,8 +310,9 @@ describe('config save response handling', () => {
     fireEvent.change(screen.getByLabelText('Available: $'), { target: { value: '750' } })
     fireEvent.click(screen.getByTitle('Apply'))
     await waitFor(() => expect(addToast).toHaveBeenCalledWith({ type, title, message }))
-    expect(fetchConfig).toHaveBeenCalledTimes(refresh ? 1 : 0)
-    expect(fetchStatus).toHaveBeenCalledTimes(refresh ? 1 : 0)
+    expect(fetchConfig).not.toHaveBeenCalled()
+    expect(fetchStatus).not.toHaveBeenCalled()
+    expect(screen.getByLabelText('Available: $').value).toBe('750')
   })
 
   it.each([
