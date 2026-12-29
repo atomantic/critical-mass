@@ -264,6 +264,7 @@ const findPlacementOnExchange = async ({
 
 module.exports = {
   findPlacementOnExchange,
+  CREATED_BEFORE_INTENT_MS,
   MIN_INTENT_AGE_MS,
   CLIENT_ID_SETTLE_MS,
 };

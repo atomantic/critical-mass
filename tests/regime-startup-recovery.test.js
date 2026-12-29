@@ -743,7 +743,7 @@ describe('orphan rectification never fails the fund\'s start, and heals itself (
       assert.equal(openOrdersCalls, 2);
     });
 
-    it('restoreStartupBodyTakeProfits preserves transient errors and clears confirmed-absent not-found TPs in order', async () => {
+    it('restoreStartupBodyTakeProfits keeps a TP tracked after a failed or not-found lookup and places no new sell', async () => {
       const bodies = [
         { id: 'body-0', tier: 'ASTEROID', assetQty: 0.01, costBasis: 1, avgPrice: 100, tpOrderId: 'tp-0', tpPrice: 101, assetOnOrder: 0.01, needsTpReprice: true, buyOrders: [] },
         { id: 'body-1', tier: 'ASTEROID', assetQty: 0.01, costBasis: 1, avgPrice: 100, tpOrderId: 'tp-1', tpPrice: 101, assetOnOrder: 0.01, needsTpReprice: true, buyOrders: [] },
@@ -751,14 +751,16 @@ describe('orphan rectification never fails the fund\'s start, and heals itself (
         { id: 'body-3', tier: 'ASTEROID', assetQty: 0.01, costBasis: 1, avgPrice: 100, tpOrderId: 'tp-3', tpPrice: 101, assetOnOrder: 0.01, needsTpReprice: true, buyOrders: [] },
       ];
       // First getOpenOrders call is checkOfflineOrderFills (keeps all 4 open so it skips them);
-      // subsequent calls (including restoreStartupBodyTakeProfits's lazy check) return [].
+      // subsequent calls return [], so a TP startup checked for absence would be cleared.
       let openOrdersCalls = 0;
       const restoredOrder = [];
+      const placedFor = [];
       const { api, positionState } = make({
         loadLiveState: () => {
           positionState.celestialBodies = bodies;
           return true;
         },
+        placeBodyTp: async (body) => { placedFor.push(body.id); return true; },
       }, {
         adapter: {
           getOpenOrders: async () => {
@@ -788,15 +790,18 @@ describe('orphan rectification never fails the fund\'s start, and heals itself (
       });
 
       assert.equal(await api.restoreAll(), null);
-      // tp-0 (OPEN), tp-2 (transient network error -> preserved), tp-3 (OPEN) restored in original order.
+      // tp-1 (not found) and tp-2 (network error) keep their tracking, like the open TPs.
       assert.deepEqual(restoredOrder, [
         { bodyId: 'body-0', orderId: 'tp-0' },
+        { bodyId: 'body-1', orderId: 'tp-1' },
         { bodyId: 'body-2', orderId: 'tp-2' },
         { bodyId: 'body-3', orderId: 'tp-3' },
       ]);
-      // tp-1 was confirmed absent (orderNotFound + missing from open orders) -> cleared.
-      assert.equal(bodies[1].tpOrderId, null);
-      assert.equal(bodies[1].needsTpReprice, false);
+      // A not-found TP may have filled: the reconcile loop reads the history first.
+      assert.equal(bodies[1].tpOrderId, 'tp-1');
+      assert.equal(bodies[1].needsTpReprice, true);
+      // Only the open TPs are repriced; no sell is requested for the not-found one.
+      assert.deepEqual(placedFor, ['body-0', 'body-3']);
       // tp-2 suffered a transient error -> tracking preserved, not cleared.
       assert.equal(bodies[2].tpOrderId, 'tp-2');
       assert.equal(bodies[2].needsTpReprice, true);
