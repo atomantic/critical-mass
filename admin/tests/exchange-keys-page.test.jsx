@@ -1,7 +1,9 @@
+import React from 'react'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, expect, it, vi } from 'vitest'
 import App from '../src/App'
 import ConfigEditor from '../src/components/ConfigEditor'
+import ExchangeKeysPage from '../src/components/ExchangeKeysPage'
 import { BrowserRouter } from '../src/lib/router'
 import { jsonReply, mockApi } from './fixtures/vitestApi'
 import { fakeRealtime } from './fixtures/fakeRealtime'
@@ -283,4 +285,65 @@ it('does not open AddFundModal on ?resume=add-fund when draft is missing, malfor
   expect(await screen.findByRole('heading', { level: 1, name: 'Exchange Keys' })).toBeTruthy()
   expect(screen.queryByRole('region', { name: 'Fund setup return' })).toBeNull()
   fifth.unmount()
+})
+
+it('cancels in-flight key status requests cleanly under StrictMode and unmount without unhandled AbortError rejections', async () => {
+  const unhandled = []
+  const onUnhandled = (reason) => unhandled.push(reason)
+  process.on('unhandledRejection', onUnhandled)
+
+  try {
+    mockApi([
+      'GET /api/coinbase/keys',
+      'GET /api/gemini/keys',
+      'GET /api/cryptocom/keys',
+    ], (_url, options) => new Promise((_resolve, reject) => {
+      const abortErr = new DOMException('signal is aborted without reason', 'AbortError')
+      if (options?.signal?.aborted) {
+        reject(abortErr)
+        return
+      }
+      options?.signal?.addEventListener('abort', () => reject(abortErr), { once: true })
+    }))
+
+    window.history.replaceState({}, '', '/keys/coinbase')
+    const { unmount } = renderWithToasts(
+      <React.StrictMode>
+        <BrowserRouter>
+          <ExchangeKeysPage funds={[]} />
+        </BrowserRouter>
+      </React.StrictMode>,
+    )
+
+    unmount()
+    await new Promise(resolve => setTimeout(resolve, 25))
+    expect(unhandled).toEqual([])
+  } finally {
+    process.off('unhandledRejection', onUnhandled)
+  }
+})
+
+it('records Unavailable status when an exchange key status request fails with a server error', async () => {
+  mockApi([
+    'GET /api/coinbase/keys',
+    'GET /api/gemini/keys',
+    'GET /api/cryptocom/keys',
+  ], async (url) => {
+    if (url === '/api/gemini/keys') return jsonReply({ error: 'Key store offline' }, 503)
+    return jsonReply({ configured: true, fields: {} })
+  })
+
+  window.history.replaceState({}, '', '/keys/coinbase')
+  renderWithToasts(
+    <BrowserRouter>
+      <ExchangeKeysPage funds={[]} />
+    </BrowserRouter>,
+  )
+
+  const switcher = screen.getByRole('navigation', { name: 'Exchanges' })
+  await waitFor(() => {
+    expect(within(switcher).getByRole('link', { name: /Coinbase/ }).textContent).toContain('Configured')
+    expect(within(switcher).getByRole('link', { name: /Gemini/ }).textContent).toContain('Unavailable')
+    expect(within(switcher).getByRole('link', { name: /Crypto\.com/ }).textContent).toContain('Configured')
+  })
 })

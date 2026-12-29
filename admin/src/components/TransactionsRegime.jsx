@@ -1,4 +1,4 @@
-import { inputClassName } from './ui/FormControls'
+import ClearableFilterInput from './ui/ClearableFilterInput'
 import RetryBanner from './ui/RetryBanner'
 import LoadingState from './ui/LoadingState'
 import EmptyState from './ui/EmptyState'
@@ -266,34 +266,35 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
           setPage(0)
         }}>
           <label htmlFor={cycleFilterId} className="text-sm text-gray-400">Cycle ID</label>
-          <input
+          <ClearableFilterInput
             id={cycleFilterId}
             list={`${cycleFilterId}-suggestions`}
             maxLength={200}
             value={cycleSearch}
-            onChange={e => {
-              const value = e.target.value
+            showClear={cycleFilter !== 'all'}
+            onChange={(value) => {
               setCycleSearch(value)
               if (value === 'current' || cycleIds.includes(value)) {
                 setCycleFilter(value)
                 setPage(0)
               }
             }}
+            onClear={() => {
+              setCycleFilter('all')
+              setCycleSearch('')
+              setPage(0)
+            }}
             placeholder="Search or enter ID"
-            className={`${inputClassName('compact')} min-h-10 w-44`}
+            clearLabel="All cycles"
+            clearTitle="Show all cycles"
+            className="w-44"
+            inputClass="min-h-11 md:pointer-fine:min-h-10"
           />
           <datalist id={`${cycleFilterId}-suggestions`}>
             <option value="current">Current cycle</option>
             {cycleIds.filter(id => id !== 'current').map(id => <option key={id} value={id} />)}
           </datalist>
           <Button type="submit" variant="secondary" size="xs" touchTarget="always" disabled={!cycleSearch.trim()}>Go to cycle</Button>
-          {cycleFilter !== 'all' && (
-            <Button type="button" variant="secondary" size="xs" touchTarget="always" onClick={() => {
-              setCycleFilter('all')
-              setCycleSearch('')
-              setPage(0)
-            }}>All cycles</Button>
-          )}
           <span role="status" className="text-sm text-gray-400">
             {cycleFilter === 'all' ? 'Showing all cycles' : `Showing cycle ${cycleFilter}`}
           </span>

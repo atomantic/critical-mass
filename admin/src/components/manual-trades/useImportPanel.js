@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { apiPost, describeMutationFailure as mutationError } from '../../utils/apiClient'
+import { apiPost, formatMutationFailure as mutationError } from '../../utils/apiClient'
 import { useNotify } from '../useToast'
 import { computeMatchSuggestions, pairRemainder } from './tradeRules'
 
@@ -32,13 +32,14 @@ const newImportDraft = (order) => ({
  * an import still in flight keeps the submit button disabled when the
  * operator opens another order.
  */
-export function useImportPanel({ exchange, pairQuery, unaccountedOrders, onImported, disabled = false, operationLock, onMutation }) {
+export function useImportPanel({ exchange, pairQuery, unaccountedOrders, onImported, disabled = false, operationLock, onMutation, onFeedback }) {
   const notify = useNotify()
   const [importDraft, setImportDraft] = useState(null) // the order being imported and its fields, or null
   const [importing, setImporting] = useState(false)
   const importingRef = useRef(false)
   const operationLockRef = useRef(operationLock)
   const onMutationRef = useRef(onMutation)
+  const onFeedbackRef = useRef(onFeedback)
   // Form validation stays inline in the panel; import results are toasts.
   const [importError, setImportError] = useState(null)
 
@@ -49,6 +50,10 @@ export function useImportPanel({ exchange, pairQuery, unaccountedOrders, onImpor
   useEffect(() => {
     onMutationRef.current = onMutation
   }, [onMutation])
+
+  useEffect(() => {
+    onFeedbackRef.current = onFeedback
+  }, [onFeedback])
 
   const order = importDraft?.order ?? null
   const updateDraft = (changes) => setImportDraft(draft => ({ ...draft, ...changes }))
@@ -71,6 +76,7 @@ export function useImportPanel({ exchange, pairQuery, unaccountedOrders, onImpor
     if (!release) return
     importingRef.current = true
     onMutationRef.current?.()
+    onFeedbackRef.current?.(null)
     setImporting(true)
     try {
       const result = await apiPost(`/api/${exchange}/regime/${path}${pairQuery}`, body)
@@ -85,7 +91,12 @@ export function useImportPanel({ exchange, pairQuery, unaccountedOrders, onImpor
         })
         onImported(importedIds)
       } else {
-        notify('error', mutationError(result, 'Import failed'))
+        const message = mutationError(result, 'Import failed', { exchange })
+        if (onFeedbackRef.current) {
+          onFeedbackRef.current({ tone: 'error', message })
+        } else {
+          notify('error', message)
+        }
       }
     } finally {
       importingRef.current = false

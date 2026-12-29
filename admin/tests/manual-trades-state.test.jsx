@@ -71,3 +71,47 @@ it('renders the trade table when a stored note is invalid', async () => {
   const row = (await screen.findByRole('row', { name: /Completed.*sell-1/ })).closest('tr')
   expect(row.cells[7].textContent).toBe('-')
 })
+
+it('shows a zero-result confirmation naming the scanned start date, clears stale fills on failed rescan, and retries from the error alert', async () => {
+  let mode = 'empty'
+  let scanCalls = 0
+  mockApi([
+    'GET /api/coinbase/regime/manual-trades?pair=BTC-USDC',
+    'POST /api/coinbase/regime/unaccounted-fills?pair=BTC-USDC',
+  ], async url => {
+    if (url.includes('/manual-trades')) return ok({ success: true, trades: [] })
+    scanCalls += 1
+    if (mode === 'empty') return ok({ success: true, pending: false, unaccountedOrders: [] })
+    if (mode === 'orders') return ok({ success: true, pending: false, unaccountedOrders: [order] })
+    return Response.json({ success: false, error: 'Exchange history unavailable' }, { status: 503 })
+  })
+
+  render(<ManualTrades exchange="coinbase" pair="BTC-USDC" />)
+  fireEvent.click(screen.getByRole('button', { name: /Manual Trades/ }))
+  fireEvent.change(screen.getByLabelText('Start Date'), { target: { value: '2026-09-01' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Fetch' }))
+
+  expect(await screen.findByText('No unaccounted fills found since 2026-09-01.')).toBeTruthy()
+  expect(scanCalls).toBe(1)
+
+  // Rescan finds an order
+  mode = 'orders'
+  fireEvent.change(screen.getByLabelText('Start Date'), { target: { value: '2026-08-01' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Fetch' }))
+  expect(await screen.findByRole('button', { name: 'Import' })).toBeTruthy()
+  expect(screen.queryByText(/No unaccounted fills found/)).toBeNull()
+
+  // Subsequent failed rescan clears stale fills and offers Retry
+  mode = 'fail'
+  fireEvent.change(screen.getByLabelText('Start Date'), { target: { value: '2026-07-01' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Fetch' }))
+  const alert = await screen.findByRole('alert')
+  expect(alert.textContent).toContain('Exchange history unavailable')
+  expect(screen.queryByRole('button', { name: 'Import' })).toBeNull()
+
+  // Clicking Retry re-runs the scan and shows zero-result confirmation for 2026-07-01
+  mode = 'empty'
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+  expect(await screen.findByText('No unaccounted fills found since 2026-07-01.')).toBeTruthy()
+  expect(scanCalls).toBe(4)
+})

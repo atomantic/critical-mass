@@ -282,10 +282,16 @@ describe('Standardized heading hierarchy', () => {
       },
     })
     renderWithToasts(<BackupRestore />)
-    expect(await screen.findByRole('heading', { level: 2, name: 'Backup Settings' })).toBeTruthy()
-    expect(screen.getByRole('heading', { level: 2, name: 'Manual Backup' })).toBeTruthy()
-    expect(screen.getByRole('heading', { level: 2, name: /Fund-State Recovery Points/ })).toBeTruthy()
-    expect(screen.getByRole('heading', { level: 2, name: /Backups \(0\)/ })).toBeTruthy()
+    expect(await screen.findByRole('heading', { level: 1, name: 'Backups' })).toBeTruthy()
+    expect(screen.getByRole('heading', { level: 2, name: 'Fund-State Snapshots' })).toBeTruthy()
+    expect(screen.queryAllByRole('heading', { level: 3 })).toHaveLength(0)
+
+    fireEvent.click(screen.getByRole('tab', { name: /Full Archives/ }))
+    expect(screen.getByRole('heading', { level: 2, name: /Full Archives \(0\)/ })).toBeTruthy()
+    expect(screen.queryAllByRole('heading', { level: 3 })).toHaveLength(0)
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Settings' }))
+    expect(screen.getByRole('heading', { level: 2, name: 'Backup Settings' })).toBeTruthy()
     expect(screen.queryAllByRole('heading', { level: 3 })).toHaveLength(0)
   })
 

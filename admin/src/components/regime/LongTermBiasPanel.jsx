@@ -63,7 +63,7 @@ function pacingText({ multiplier, ladderShare }) {
   return ladders ? `Buys at full size while little cash is used. ${ladders}` : 'Using cash freely'
 }
 
-function LongTermBiasPanel({ aggressiveness, isRunning, bias, config, presets, exchange, pairQuery, onConfigUpdate, addToast }) {
+function LongTermBiasPanel({ aggressiveness, isRunning, bias, config, presets, presetsError, onRetryPresets, exchange, pairQuery, onConfigUpdate, addToast }) {
   const [applying, setApplying] = useState(false)
   const [saving, setSaving] = useState(null)
   const [switchError, setSwitchError] = useState(null)
@@ -202,6 +202,26 @@ function LongTermBiasPanel({ aggressiveness, isRunning, bias, config, presets, e
                   </Button>
                   <div className="text-2xs text-gray-400 text-center">Saves immediately</div>
                 </div>
+              )}
+              {presetsError && !presets && (
+                <StatusAlert
+                  tone="warning"
+                  size="compact"
+                  className="mt-2 text-2xs"
+                  action={onRetryPresets && (
+                    <Button
+                      type="button"
+                      onClick={onRetryPresets}
+                      variant="secondary"
+                      size="micro"
+                      className="shrink-0"
+                    >
+                      Retry presets
+                    </Button>
+                  )}
+                >
+                  {presetsError} — Apply Suggested is unavailable.
+                </StatusAlert>
               )}
             </>
           ) : (

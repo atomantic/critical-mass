@@ -10,7 +10,7 @@ import { Chevron } from '../ui/CollapsibleSection'
 import { useState, useCallback, useRef, useEffect, useId } from 'react'
 import { pairQuery as buildPairQuery } from '../../utils/api'
 import { plural } from '../../utils/plural.mjs'
-import { apiGet, apiPost, describeMutationFailure as mutationError } from '../../utils/apiClient'
+import { apiGet, apiPost, formatMutationFailure as mutationError } from '../../utils/apiClient'
 import { getBaseCurrency, getQuoteCurrency } from '../../utils/productId.mjs'
 import { runUnaccountedFillsScan, describeScanProgress } from '../../utils/unaccountedFillsScan.mjs'
 import { useNotify } from '../useToast'
@@ -33,6 +33,7 @@ function ManualTrades({
   onBusyChange,
   onMutation,
   onDataChange,
+  onFeedback,
 }) {
   const unaccountedHeadingId = useId()
   const [expanded, setExpanded] = useState(defaultExpanded || embedded)
@@ -42,11 +43,23 @@ function ManualTrades({
   const [showDismissed, setShowDismissed] = useState(false)
   const [restoring, setRestoring] = useState(null)
   const [unaccountedOrders, setUnaccountedOrders] = useState([])
+  const [lastScan, setLastScan] = useState(null)
   const [loading, setLoading] = useState(false)
   const [scanProgress, setScanProgress] = useState(null)
   // Scan failures stay inline in the panel; import/dismiss results are toasts.
   const [error, setError] = useState(null)
   const notify = useNotify()
+  const onFeedbackRef = useRef(onFeedback)
+  useEffect(() => {
+    onFeedbackRef.current = onFeedback
+  }, [onFeedback])
+  const reportFeedback = useCallback((tone, message) => {
+    if (onFeedbackRef.current) {
+      onFeedbackRef.current({ tone, message })
+    } else {
+      notify(tone, message)
+    }
+  }, [notify])
   const { shellBannerActive } = useFundConnectivity()
 
   const [dismissing, setDismissing] = useState(null)
@@ -66,6 +79,9 @@ function ManualTrades({
     scanRequest.invalidate()
     setLoading(false)
     setScanProgress(null)
+    setUnaccountedOrders([])
+    setLastScan(null)
+    setError(null)
   }, [exchange, pairQuery, scanRequest])
 
   // Load tracked trades with the page, not on first expand, so an outstanding
@@ -100,13 +116,17 @@ function ManualTrades({
     })
     if (outcome.status === 'cancelled' || isCancelled()) return
     if (outcome.status === 'complete') {
-      setUnaccountedOrders(outcome.data.unaccountedOrders || [])
+      const orders = outcome.data.unaccountedOrders || []
+      setUnaccountedOrders(orders)
+      setLastScan({ fund: tradesUrl, startDate, count: orders.length })
     } else {
+      setUnaccountedOrders([])
+      setLastScan(null)
       setError(outcome.error || 'Failed to fetch')
     }
     setScanProgress(null)
     setLoading(false)
-  }, [exchange, pairQuery, startDate, scanRequest])
+  }, [exchange, pairQuery, startDate, scanRequest, tradesUrl])
 
   const fetchManualTrades = useCallback(
     () => (resumeImportRef.current ? Promise.resolve(null) : tracked.reload()),
@@ -185,6 +205,7 @@ function ManualTrades({
     disabled,
     operationLock,
     onMutation,
+    onFeedback,
     onImported: (orderIds) => {
       fetchManualTrades()
       setUnaccountedOrders(prev => prev.filter(o => !orderIds.includes(o.orderId)))
@@ -223,6 +244,7 @@ function ManualTrades({
     if (disabled) return
     const release = acquireManualLock()
     if (!release) return
+    onFeedbackRef.current?.(null)
     setDismissing(orderId)
     try {
       const result = await apiPost(`/api/${exchange}/regime/dismiss-fills${pairQuery}`, { orderIds: [orderId] })
@@ -230,7 +252,7 @@ function ManualTrades({
         setUnaccountedOrders(prev => prev.filter(o => o.orderId !== orderId))
         fetchManualTrades()
       } else {
-        notify('error', `Could not dismiss order ${truncId(orderId)}: ${mutationError(result, 'request failed')}`)
+        reportFeedback('error', `Could not dismiss order ${truncId(orderId)}: ${mutationError(result, 'request failed', { exchange })}`)
       }
     } finally {
       setDismissing(null)
@@ -242,25 +264,26 @@ function ManualTrades({
     if (disabled) return
     const release = acquireManualLock()
     if (!release) return
+    onFeedbackRef.current?.(null)
     setRestoring(orderId)
     try {
       const result = await apiPost(`/api/${exchange}/regime/undismiss-fills${pairQuery}`, { orderIds: [orderId] })
       if (result.ok) {
         // Zero means a tracked trade owns the order now; the re-read drops it.
         if (result.data.restored === 0) {
-          notify('warning', `Order ${truncId(orderId)} belongs to a tracked trade and was not restored.`)
+          reportFeedback('warning', `Order ${truncId(orderId)} belongs to a tracked trade and was not restored.`)
           fetchManualTrades()
         } else {
           fetchManualTrades()
           if (startDate) {
-            notify('success', `Restored order ${truncId(orderId)}.`)
+            reportFeedback('success', `Restored order ${truncId(orderId)}.`)
             await fetchUnaccounted()
           } else {
-            notify('success', `Restored order ${truncId(orderId)}. Set a Start Date and fetch to list it.`)
+            reportFeedback('success', `Restored order ${truncId(orderId)}. Set a Start Date and fetch to list it.`)
           }
         }
       } else {
-        notify('error', `Could not restore order ${truncId(orderId)}: ${mutationError(result, 'request failed')}`)
+        reportFeedback('error', `Could not restore order ${truncId(orderId)}: ${mutationError(result, 'request failed', { exchange })}`)
       }
     } finally {
       setRestoring(null)
@@ -301,11 +324,28 @@ function ManualTrades({
             size="compact"
             className="mb-2"
             action={
-              <IconButton label="Dismiss error" onClick={() => setError(null)} variant="quiet-danger" size="icon">&times;</IconButton>
+              <div className="flex items-center gap-2 shrink-0">
+                <Button
+                  type="button"
+                  onClick={fetchUnaccounted}
+                  disabled={loading || !startDate}
+                  variant="secondary"
+                  size="micro"
+                >
+                  Retry
+                </Button>
+                <IconButton label="Dismiss error" onClick={() => setError(null)} variant="quiet-danger" size="icon">&times;</IconButton>
+              </div>
             }
           >
             {formatOperatorErrorText(error, { exchange })}
           </StatusAlert>
+        )}
+
+        {!loading && !error && lastScan?.fund === tradesUrl && lastScan.count === 0 && unaccountedOrders.length === 0 && (
+          <p className="mb-2 text-xs text-gray-400" role="status">
+            No unaccounted fills found since {lastScan.startDate}.
+          </p>
         )}
 
         {dismissedOrderIds.length > 0 && (

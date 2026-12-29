@@ -47,6 +47,9 @@ async function mount(Page, initialRoutes = {}) {
   Object.assign(routes, initialRoutes)
   const api = mockApi(routes)
   await act(async () => { render(<Page />) })
+  if (Page === BackupRestore) {
+    fireEvent.click(screen.getByRole('tab', { name: /Settings/ }))
+  }
   return { routes, calls: api.calls }
 }
 
@@ -216,6 +219,7 @@ describe('backup list refreshes', () => {
     await act(async () => { click('Create Backup Now') })
     await act(async () => { read.resolve(backupList([backup])) })
     expect(input('Max Backups').value).toBe('9')
+    fireEvent.click(screen.getByRole('tab', { name: /Full Archives/ }))
     expect(screen.getByText(backup.filename)).toBeTruthy()
     expect(toast(/Backup created:/)).toBeTruthy()
   })
@@ -232,6 +236,7 @@ describe('backup list refreshes', () => {
     await act(async () => { click('Save Settings') })
     await act(async () => { read.resolve(backupList([backup])) })
     expect(input('Max Backups').value).toBe('9')
+    fireEvent.click(screen.getByRole('tab', { name: /Full Archives/ }))
     expect(screen.getByText(backup.filename)).toBeTruthy()
     expect(toast('Settings saved.')).toBeTruthy()
   })
@@ -251,6 +256,7 @@ describe('backup list refreshes', () => {
     await act(async () => { stale.resolve(backupList()) })
     expect(input('Max Backups').value).toBe('9')
     expect(screen.queryByText('Unsaved changes')).toBeNull()
+    fireEvent.click(screen.getByRole('tab', { name: /Full Archives/ }))
     expect(screen.getByText(backup.filename)).toBeTruthy()
     expect(calls.filter(request => request.method === 'GET')).toHaveLength(3)
   })
@@ -282,14 +288,16 @@ describe('backup list refreshes', () => {
   it('keeps unsaved retention while deleting a backup refreshes the archive list', async () => {
     const { routes } = await mount(BackupRestore, { [readBackups]: backupList([backup]) })
     change('Max Backups', '9')
+    fireEvent.click(screen.getByRole('tab', { name: /Full Archives/ }))
     click('Delete')
     routes['DELETE /api/backups/fixture.zip'] = { success: true }
     routes[readBackups] = backupList()
     await act(async () => { click('Delete Backup') })
     await waitFor(() => expect(screen.queryByText(backup.filename)).toBeNull())
-    expect(input('Max Backups').value).toBe('9')
     expect(toast('Deleted fixture.zip')).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Delete', exact: true })).toBeNull()
+    fireEvent.click(screen.getByRole('tab', { name: /Settings/ }))
+    expect(input('Max Backups').value).toBe('9')
   })
 
   it('keeps the draft and action result when list refresh fails', async () => {

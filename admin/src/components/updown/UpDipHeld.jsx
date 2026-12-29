@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import Button from '../ui/Button'
+import ConfirmDialog from '../ui/ConfirmDialog'
 import StatusAlert from '../ui/StatusAlert'
 import { FormInput } from '../ui/FormControls'
 import { useMutationLocks } from '../../hooks/useMutationLocks'
@@ -23,6 +24,18 @@ const ACTION_LABELS = {
   STALE: 'Waiting for fresh data',
 }
 const k = (v) => `${(v / 1000).toFixed(1)}k`
+const HELD_CHANGED_ERROR = 'The tracked contract changed while this dialog was open. Close and review before clearing.'
+const heldIdentityKey = (item) => {
+  if (!item) return null
+  return [
+    item.openedAt ?? '',
+    item.contract?.floor ?? '',
+    item.contract?.ceiling ?? '',
+    item.contract?.expiry ?? item.contract?.expiryDate ?? '',
+    item.contracts ?? '',
+    item.cost ?? '',
+  ].join('|')
+}
 
 export default function UpDipHeld({ held, contract, onChange, disabled }) {
   const [form, setForm] = useState({ contracts: '1', cost: '' })
@@ -32,28 +45,57 @@ export default function UpDipHeld({ held, contract, onChange, disabled }) {
   const expiry = Date.parse(contract?.expiry)
   const canTrack = contract?.direction === 'Up' && floor > 0 && [500, 2000].includes(range) &&
     ceiling - floor === range && expiry > Date.now()
-  const { isBusy, runLocked } = useMutationLocks()
-  const busy = isBusy('held')
+  const { hasLock, isBusy, runLocked } = useMutationLocks()
+  const saving = isBusy('save')
+  const clearing = isBusy('clear')
+  const busy = saving || clearing
   const [error, setError] = useState('')
+  const [clearError, setClearError] = useState('')
+  const [pendingClearHeld, setPendingClearHeld] = useState(null)
   const [notice, setNotice] = useState('')
+  const heldChanged = Boolean(pendingClearHeld && !clearing && heldIdentityKey(held) !== heldIdentityKey(pendingClearHeld))
   const field = (name) => ({ value: form[name], onChange: (v) => setForm(f => ({ ...f, [name]: v })) })
 
-  const mutate = (request, fallback, done) => runLocked('held', async () => {
-    setError('')
-    setNotice('')
-    try {
-      const res = await request()
-      if (!res.ok) throw new Error(formatMutationFailure(res, fallback))
-      setNotice(done)
-      onChange()
-    } catch (err) {
-      setError(formatOperatorErrorText(err?.message || fallback))
+  const save = () => {
+    if (hasLock()) return
+    return runLocked('save', async () => {
+      setError('')
+      setNotice('')
+      try {
+        const res = await apiPut('/api/updown/up-dip/held', {
+          floor, ceiling, expiry, contracts: Number(form.contracts), cost: Number(form.cost),
+        })
+        if (!res?.ok) throw new Error(formatMutationFailure(res, 'Failed to save contract'))
+        setNotice('Contract tracked')
+        onChange()
+      } catch (err) {
+        setError(formatOperatorErrorText(err?.message) || 'Failed to save contract')
+      }
+    })
+  }
+  const clear = () => {
+    const target = pendingClearHeld
+    if (hasLock() || !target) return
+    if (heldIdentityKey(held) !== heldIdentityKey(target)) {
+      setClearError(HELD_CHANGED_ERROR)
+      return
     }
-  })
-  const save = () => mutate(() => apiPut('/api/updown/up-dip/held', {
-    floor, ceiling, expiry, contracts: Number(form.contracts), cost: Number(form.cost),
-  }), 'Failed to save contract', 'Contract tracked')
-  const clear = () => mutate(() => apiDelete('/api/updown/up-dip/held'), 'Failed to clear contract', 'Contract cleared')
+    return runLocked('clear', async () => {
+      setClearError('')
+      setError('')
+      setNotice('')
+      try {
+        const query = target.openedAt != null ? `?openedAt=${encodeURIComponent(String(target.openedAt))}` : ''
+        const res = await apiDelete(`/api/updown/up-dip/held${query}`)
+        if (!res?.ok) throw new Error(formatMutationFailure(res, 'Failed to clear contract'))
+        setPendingClearHeld(null)
+        setNotice('Contract cleared')
+        onChange()
+      } catch (err) {
+        setClearError(formatOperatorErrorText(err?.message) || 'Failed to clear contract')
+      }
+    })
+  }
 
   return (
     <div className="bg-gray-900/50 border border-gray-700 rounded-sm px-2 py-1.5 mt-3 text-xs">
@@ -72,17 +114,31 @@ export default function UpDipHeld({ held, contract, onChange, disabled }) {
           </div>
           <div className="flex justify-between items-center">
             <span className="text-2xs text-gray-400">Up {k(held.contract.floor)}–{k(held.contract.ceiling)} ×{held.contracts} · cost {formatUsd(held.cost)} · exp {held.contract.expiryDate}</span>
-            <Button onClick={clear} disabled={busy} variant="soft-danger" size="sm">Clear</Button>
+            <Button onClick={() => { setClearError(''); setPendingClearHeld(held) }} disabled={busy} variant="soft-danger" size="sm">Clear</Button>
           </div>
         </div>
       ) : canTrack ? (
         <div className="grid grid-cols-2 gap-1.5">
           <FormInput label="Contracts" type="number" rawNumber min="1" step="1" {...field('contracts')} />
           <FormInput label="Total cost (with fees)" type="number" rawNumber {...field('cost')} />
-          <Button onClick={save} disabled={busy || disabled || !(Number(form.cost) > 0) || !Number.isInteger(Number(form.contracts)) || Number(form.contracts) < 1} variant="primary" size="sm" className="col-span-2">Track for Up Dip exit advice</Button>
+          <Button onClick={save} loading={saving} loadingLabel="Tracking..." disabled={clearing || disabled || !(Number(form.cost) > 0) || !Number.isInteger(Number(form.contracts)) || Number(form.contracts) < 1} variant="primary" size="sm" className="col-span-2">Track for Up Dip exit advice</Button>
         </div>
       ) : (
         <div className="text-gray-400">Save a current Up contract with a stop and target matching its range to track it here.</div>
+      )}
+      {pendingClearHeld && (
+        <ConfirmDialog
+          id="clear-tracked-contract"
+          title="Clear tracked contract?"
+          description={`Removes Up ${k(pendingClearHeld.contract.floor)}–${k(pendingClearHeld.contract.ceiling)} ×${pendingClearHeld.contracts} (cost ${formatUsd(pendingClearHeld.cost)}, exp ${pendingClearHeld.contract.expiryDate}) from Up Dip exit advice. Advice only: no orders are placed.`}
+          confirmLabel="Clear contract"
+          busyLabel="Clearing..."
+          onConfirm={clear}
+          onClose={() => { setPendingClearHeld(null); setClearError('') }}
+          busy={clearing}
+          confirmDisabled={heldChanged}
+          error={heldChanged ? HELD_CHANGED_ERROR : clearError}
+        />
       )}
     </div>
   )

@@ -35,6 +35,8 @@ function RegimePriceChart({
   height = 280,
   className = '',
   quoteCurrency,
+  error = null,
+  onRetry,
 }) {
   const {
     formatPrice,
@@ -162,6 +164,8 @@ function RegimePriceChart({
       className={className}
       hasData={chartData.length >= 2}
       emptyMessage="Collecting price data..."
+      error={error}
+      onRetry={onRetry}
       headingId={headingId}
       summaryId={summaryId}
       headingClassName="flex items-center gap-1.5"
