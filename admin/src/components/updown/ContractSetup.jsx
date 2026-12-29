@@ -11,6 +11,7 @@ import { FileText } from '../icons'
 import { apiPut, describeMutationFailure } from '../../utils/apiClient'
 import { parseStrictNumber, validateFields } from '../../utils/formValidation.mjs'
 import { pad2 } from '../../utils/format.mjs'
+import { hasContractFields } from '../../utils/screenshotContractFields.mjs'
 
 const CONTRACT_RULES = {
   expiry: { type: 'datetime', required: false },
@@ -241,37 +242,34 @@ function ContractSetup({ initialContract, held, reloadHeld }) {
   const applyScreenshot = (extracted) => {
     if (getDraftState().saving) return false
     const screenType = extracted.screenType || 'select'
-    const hasContractData = extracted.target != null || extracted.stop != null || extracted.range != null || Boolean(extracted.expiryISO)
-    if (screenType === 'select' || screenType === 'order' || hasContractData) {
-      // The screenshot shows an expiry but it could not be read. Saving would
-      // keep the old expiry under the new target and stop, so leave it blank.
-      const expiryUnreadable = !extracted.expiryISO && Boolean(extracted.expiresIn || extracted.expiresOn)
-      const buildNext = current => ({
-        expiry: extracted.expiryISO ? toDateTimeLocal(extracted.expiryISO) : expiryUnreadable ? '' : current.expiry,
-        target: extracted.target?.toString() ?? current.target,
-        stop: extracted.stop?.toString() ?? current.stop,
-        range: extracted.range?.toString() ?? current.range,
-        direction: extracted.direction
-          ? extracted.direction.charAt(0).toUpperCase() + extracted.direction.slice(1).toLowerCase()
-          : current.direction,
-      })
-      const candidate = buildNext(getDraftState().draft)
-      if (extracted.expiryISO) setExpiryUnread(false)
-      if (expiryUnreadable) setExpiryUnread(true)
-      const expiryBlocked = !extracted.expiryISO && checkExpiry(expiryUnreadable || expiryUnread)
-      if (expiryBlocked || Object.keys(validateFields(candidate, CONTRACT_RULES)).length) {
-        for (const [key, value] of Object.entries(candidate)) setField(key, value)
-        setAttemptedSave(true)
-        return false
-      }
-      // Stage the extracted fields and take the same write lock as Save Contract.
-      // A rejected write leaves these fields available for a manual retry.
-      return submit({
-        context: extracted,
-        edit: buildNext,
-      })
+    if (screenType !== 'select' && !hasContractFields(extracted)) return false
+    // The screenshot shows an expiry but it could not be read. Saving would
+    // keep the old expiry under the new target and stop, so leave it blank.
+    const expiryUnreadable = !extracted.expiryISO && Boolean(extracted.expiresIn || extracted.expiresOn)
+    const buildNext = current => ({
+      expiry: extracted.expiryISO ? toDateTimeLocal(extracted.expiryISO) : expiryUnreadable ? '' : current.expiry,
+      target: extracted.target?.toString() ?? current.target,
+      stop: extracted.stop?.toString() ?? current.stop,
+      range: extracted.range?.toString() ?? current.range,
+      direction: extracted.direction
+        ? extracted.direction.charAt(0).toUpperCase() + extracted.direction.slice(1).toLowerCase()
+        : current.direction,
+    })
+    const candidate = buildNext(getDraftState().draft)
+    if (extracted.expiryISO) setExpiryUnread(false)
+    if (expiryUnreadable) setExpiryUnread(true)
+    const expiryBlocked = !extracted.expiryISO && checkExpiry(expiryUnreadable || expiryUnread)
+    if (expiryBlocked || Object.keys(validateFields(candidate, CONTRACT_RULES)).length) {
+      for (const [key, value] of Object.entries(candidate)) setField(key, value)
+      setAttemptedSave(true)
+      return false
     }
-    return true
+    // Stage the extracted fields and take the same write lock as Save Contract.
+    // A rejected write leaves these fields available for a manual retry.
+    return submit({
+      context: extracted,
+      edit: buildNext,
+    })
   }
 
   return (

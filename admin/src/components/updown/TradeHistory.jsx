@@ -366,7 +366,7 @@ function TradeHistory() {
               Amounts come from app fills. Re-import to change them.
             </p>
           )}
-          <FormInput label="Bought at (optional — teaches the dip-buy detector your entry)" type="time" disabled={busy} value={form.boughtTime} onChange={boughtTime => setForm({ ...form, boughtTime })} />
+          <FormInput label="Bought at (optional — records entry time and BTC price)" type="time" disabled={busy} value={form.boughtTime} onChange={boughtTime => setForm({ ...form, boughtTime })} />
           <div>
             <span id={directionId} className="text-2xs text-gray-400 block mb-0.5">Direction</span>
             <div role="group" aria-labelledby={directionId} className="flex gap-1">

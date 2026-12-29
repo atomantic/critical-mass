@@ -95,10 +95,15 @@ function BacktestLine({ label, s }) {
   )
 }
 
-function StaleBacktest({ command }) {
+const STALE_BACKTEST_REASON = {
+  method: 'This saved backtest was made with an older methodology, so it is hidden.',
+  pricing: 'This saved backtest was made before the spread was included, so it is hidden.',
+}
+
+function StaleBacktest({ command, reason }) {
   return (
     <div data-testid="up-dip-backtest-stale" className="text-2xs border-t border-gray-700 pt-1.5 text-amber-300">
-      This saved backtest was made before the spread was included, so it is hidden. To replace it, run this from the app folder on the gateway machine: <code className="font-mono wrap-anywhere">{command}</code>
+      {STALE_BACKTEST_REASON[reason] ?? STALE_BACKTEST_REASON.pricing} To replace it, run this from the app folder on the gateway machine: <code className="font-mono wrap-anywhere">{command}</code>
     </div>
   )
 }
@@ -231,7 +236,7 @@ function SideBook({ book, bookKey, onReset }) {
       {s && <ListingSplit summary={s} />}
 
       <CyclesTable cycles={book.cycles} label={`${copy.title} closed cycles`} />
-      {book.backtest?.stale && <StaleBacktest command={regenerate('backtest-swing-dip', 'swing-dip-report')} />}
+      {book.backtest?.stale && <StaleBacktest reason={book.backtest.stale} command={regenerate('backtest-swing-dip', 'swing-dip-report')} />}
       {book.backtest && !book.backtest.stale && (
         <div className="text-2xs border-t border-gray-700 pt-1.5 space-y-0.5">
           <div className="text-gray-400">Backtest (listed floors, app spread and fees) — not a forecast:</div>
@@ -346,7 +351,7 @@ function UpDipPanel({ data, error, load }) {
 
       <CyclesTable cycles={data?.cycles} label="Up Dip Setup closed cycles" />
 
-      {data?.backtest?.stale && <StaleBacktest command={regenerate('backtest-up-dip', 'up-dip-report')} />}
+      {data?.backtest?.stale && <StaleBacktest reason={data.backtest.stale} command={regenerate('backtest-up-dip', 'up-dip-report')} />}
       {data?.backtest && !data.backtest.stale && (
         <div className="text-2xs border-t border-gray-700 pt-1.5 space-y-0.5">
           <div className="text-gray-400">Backtest, all dips (same rules, fees, knock-outs, spread {formatSpread(data.backtest.spread)} a side{LISTING_LABEL[data.backtest.listing] ?? ''}):</div>

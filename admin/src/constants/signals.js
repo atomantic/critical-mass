@@ -17,6 +17,9 @@ export const signalBadgeColors = {
   CLOSE: 'bg-red-500/20 border-red-500/40 text-red-300',
 }
 
+// Keys are the signal engine's `source` values; `unknown` is rounds opened before it was recorded.
+export const SETUP_LABELS = { composite: 'Composite', 'composite-hold': 'Composite hold', 'flush-setup': 'Flush setup', unknown: 'Unknown setup' }
+
 /**
  * Resolve the operator-facing action for SignalBanner / SignalPanel.
  * When the operator has an active manual position in PositionTracker, resolve

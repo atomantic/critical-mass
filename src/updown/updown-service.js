@@ -859,6 +859,11 @@ const createUpDownService = (io, deps) => {
       overlay: getOverlay(),
       pauseReason: running ? getPauseReason(now) : null,
       substitutesLastHour: active?.substitutesLastHour() ?? 0,
+      // Both venues, so the operator can see one is ready before switching to it.
+      sourcesSeeded: {
+        coinbase: Boolean(priceSources.get('coinbase')?.isSeeded()),
+        cryptocom: Boolean(priceSources.get('cryptocom')?.isSeeded()),
+      },
       candleCounts: Object.fromEntries(CANDLE_COUNT_TIMEFRAMES.map((tf) => [tf, candleAdapter.getCandles(tf).length])),
     };
   };

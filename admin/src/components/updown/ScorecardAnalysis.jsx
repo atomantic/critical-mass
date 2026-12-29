@@ -15,6 +15,9 @@ import { INDICATORS, INDICATOR_LABELS } from '../../../../shared/indicator-confi
 import StatCard from '../ui/StatCard'
 import ScrollableTableRegion from '../ui/ScrollableTableRegion'
 import { TF_ORDER } from '../../utils/timeframes.mjs'
+import { formatUsd } from '../../utils/format.mjs'
+import { PRICE_SOURCE_LABELS } from '../../constants/priceSources'
+import { SETUP_LABELS } from '../../constants/signals'
 
 const RANGES = [
   { label: '1d', days: 1 },
@@ -54,6 +57,7 @@ function formatHour(hour) {
 export default function ScorecardAnalysis() {
   const heatmapHeadingId = useId()
   const failurePatternsHeadingId = useId()
+  const setupHeadingId = useId()
   const rangeId = useId()
   const [range, setRange] = useState(7)
   const { data, loading, error, reload: fetchData } = useOwnedResource(options => {
@@ -66,13 +70,15 @@ export default function ScorecardAnalysis() {
     return apiGet(`/api/updown/scorecard-analysis?${params}`, options)
   }, {
     key: range,
-    events: ['updown:signal', 'updown:scorecard'],
+    events: ['updown:signal', 'updown:scorecard', 'updown:changed'],
     rooms: ['updown'],
     minIntervalMs: 30000,
     refreshOnFocus: false,
     errorMessage: 'Could not load scorecard analysis.',
   })
   const s = data?.summary
+  const priceSourceLabel = PRICE_SOURCE_LABELS[data?.priceSource]
+  const setupRows = Object.entries(data?.perpAnalysis?.bySource ?? {})
   const indicatorCatalog = data?.catalog?.indicators
   const indicators = useMemo(
     () => indicatorCatalog?.map(item => item.key) || INDICATORS,
@@ -171,7 +177,7 @@ export default function ScorecardAnalysis() {
           <PageHeader
             className="flex-1"
             title="Scorecard Analysis"
-            description="Perp-long paper book + directional accuracy"
+            description={`Perp-long paper book + directional accuracy${priceSourceLabel ? ` · Price source: ${priceSourceLabel}` : ''}`}
             actions={<>
               <div role="group" aria-labelledby={rangeId} className="flex items-center gap-2">
                 <span id={rangeId} className="sr-only">Analysis date range</span>
@@ -253,6 +259,37 @@ export default function ScorecardAnalysis() {
               subtext={s.bestIndicatorSamples != null ? `n=${s.bestIndicatorSamples}` : 'Needs 20+ predictions'}
             />
           </div>
+
+          {/* Perp results by the setup that opened each round */}
+          {setupRows.length > 0 && (
+            <div className="bg-gray-800 rounded-lg p-4 border border-gray-700">
+              <h2 id={setupHeadingId} className="text-sm font-semibold mb-3">Perp Results by Setup</h2>
+              <ScrollableTableRegion aria-labelledby={setupHeadingId}>
+                <table aria-labelledby={setupHeadingId} className="w-full text-xs">
+                  <thead>
+                    <tr className="text-gray-400 border-b border-gray-700">
+                      <th scope="col" className="text-left py-2 pr-4">Setup</th>
+                      <th scope="col" className="text-right py-2 px-2">Rounds</th>
+                      <th scope="col" className="text-right py-2 px-2">Wins</th>
+                      <th scope="col" className="text-right py-2 pl-2">Net P&amp;L</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {setupRows.map(([source, tally]) => (
+                      <tr key={source} className="border-b border-gray-700/50">
+                        <th scope="row" className="text-left py-2 pr-4 font-normal text-gray-300">{SETUP_LABELS[source] ?? source}</th>
+                        <td className="text-right py-2 px-2 font-mono text-gray-300">{tally.rounds}</td>
+                        <td className="text-right py-2 px-2 font-mono text-gray-300">{tally.wins}</td>
+                        <td className={`text-right py-2 pl-2 font-mono ${tally.net > 0 ? 'text-green-400' : tally.net < 0 ? 'text-red-400' : 'text-gray-300'}`}>
+                          {formatUsd(tally.net)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </ScrollableTableRegion>
+            </div>
+          )}
 
           {/* Accuracy Over Time */}
           {data.perpAccuracyOverTime?.length > 0 && (

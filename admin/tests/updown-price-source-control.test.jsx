@@ -86,6 +86,17 @@ it('seeding and unreadable states render', async () => {
   expect(screen.getByText("UpDown price source setting can't be read")).toBeTruthy()
 })
 
+it('Crypto.com seeding follows sourcesSeeded whatever the selected source or pause reason', async () => {
+  stubApi()
+  const seeding = { ...coinbase, sourcesSeeded: { coinbase: true, cryptocom: false } }
+  const { rerender } = render(<PriceSourceControl status={seeding} />)
+  expect(await screen.findByText('Seeding Crypto.com candles')).toBeTruthy()
+  rerender(<PriceSourceControl status={{ ...seeding, priceSource: 'cryptocom', pauseReason: 'stale-price' }} />)
+  expect(screen.getByText('Seeding Crypto.com candles')).toBeTruthy()
+  rerender(<PriceSourceControl status={{ ...seeding, priceSource: 'cryptocom', pauseReason: 'candles-not-seeded', sourcesSeeded: { coinbase: true, cryptocom: true } }} />)
+  expect(screen.queryByText('Seeding Crypto.com candles')).toBeNull()
+})
+
 it('the unreadable badge shows why', async () => {
   stubApi()
   render(<PriceSourceControl status={{ ...coinbase, priceSource: null, pauseReason: 'setting-unreadable', settingError: 'Invalid global.updown.priceSource "kraken"; expected one of coinbase, cryptocom' }} />)

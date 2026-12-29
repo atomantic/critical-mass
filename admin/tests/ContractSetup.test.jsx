@@ -1079,3 +1079,67 @@ describe('ContractSetup app quote', () => {
     expect(screen.getByRole('button', { name: 'Apply and record quote' })).toBeTruthy()
   })
 })
+
+describe('ContractSetup position and order screenshots', () => {
+  async function previewScreenshot(extracted, saveResponse = async () => Response.json({ success: true })) {
+    const values = new Map([['updown-screenshot-provider', 'provider-a'], ['updown-screenshot-model', 'model-a']])
+    vi.stubGlobal('localStorage', { getItem: key => values.get(key) || null, setItem: (key, value) => values.set(key, value) })
+    const put = vi.fn(saveResponse)
+    mockApi([
+      'GET /api/updown/providers',
+      'POST /api/updown/screenshot?providerId=provider-a&model=model-a',
+      'PUT /api/updown/contract',
+    ], async (url, options) => {
+      if (url === '/api/updown/providers') return Response.json({ success: true, providers: [{ id: 'provider-a', models: ['model-a'] }] })
+      if (url === '/api/updown/contract') return put(url, options)
+      return Response.json({ success: true, extracted })
+    })
+    render(<ContractSetup />)
+    fireEvent.change(document.querySelector('input[type="file"]'), { target: { files: [new File(['x'], 'x.png', { type: 'image/png' })] } })
+    await screen.findByText('Extracted Values')
+    return put
+  }
+  const click = name => act(async () => { fireEvent.click(screen.getByRole('button', { name })) })
+  const appliedNotice = () => screen.queryByText(/Option details applied to the contract only/)
+
+  it('shows the target, range and stop of a position before Apply writes them', async () => {
+    const put = await previewScreenshot({ screenType: 'position', target: 70000, stop: 65000, range: 2000 })
+    expect(screen.getByText('$70,000')).toBeTruthy()
+    expect(screen.getByText('$65,000')).toBeTruthy()
+    expect(screen.getByText('$2000')).toBeTruthy()
+    expect(put).not.toHaveBeenCalled()
+
+    await click('Apply')
+    expect(JSON.parse(put.mock.calls[0][1].body)).toMatchObject({ target: 70000, stop: 65000, range: 2000 })
+    expect(appliedNotice()).toBeTruthy()
+  })
+
+  it.each(['position', 'order'])('offers no Apply for a %s screenshot without contract fields', async (screenType) => {
+    const put = await previewScreenshot({ screenType, direction: 'Up', contracts: 1, entryPrice: 40, target: null })
+    expect(screen.queryByRole('button', { name: 'Apply' })).toBeNull()
+    expect(screen.getByText(/No contract fields were found/)).toBeTruthy()
+
+    await click('Dismiss')
+    expect(screen.queryByText('Extracted Values')).toBeNull()
+    expect(appliedNotice()).toBeNull()
+    expect(put).not.toHaveBeenCalled()
+  })
+
+  it.each([{ expiresOn: 'sometime' }, { expiresIn: 'soon' }])('reports an unreadable position expiry %o instead of saving', async (expiry) => {
+    const put = await previewScreenshot({ screenType: 'position', entryPrice: 40, ...expiry })
+    await click('Apply')
+    expect(put).not.toHaveBeenCalled()
+    expect(screen.getByText("The screenshot's expiry could not be read. Enter it, or discard the changes.")).toBeTruthy()
+    expect(appliedNotice()).toBeNull()
+  })
+
+  it.each(['position', 'order'])('shows only the errors when a %s screenshot cannot be saved', async (screenType) => {
+    await previewScreenshot({ screenType, target: 70000 }, async () => Response.json({ error: 'save refused' }, { status: 500 }))
+    await click('Apply')
+    expect(screen.getAllByRole('alert').map(alert => alert.textContent)).toEqual([
+      expect.stringContaining('applied to the form but not saved'),
+      expect.stringContaining('save refused'),
+    ])
+    expect(appliedNotice()).toBeNull()
+  })
+})

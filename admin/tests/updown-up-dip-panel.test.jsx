@@ -174,6 +174,15 @@ describe('real costs', () => {
     expect(screen.queryByText(/Out-of-sample after/)).toBeNull()
   })
 
+  it('explains a methodology-mismatched Swing backtest and offers its regeneration command', async () => {
+    await show({ swing: { backtest: { stale: 'method' } } })
+    const stale = screen.getByTestId('up-dip-backtest-stale').textContent
+    expect(stale).toContain('made with an older methodology')
+    expect(stale).not.toContain('before the spread was included')
+    expect(stale).toContain('node scripts/backtest-swing-dip.js')
+    expect(stale).toContain('swing-dip-report.json')
+  })
+
   it('totals listed and assumed cycles apart', async () => {
     const summary = { cycles: 3, wins: 2, losses: 1, pnl: 12, worst: -4, gaps: 0,
       listed: { cycles: 1, wins: 1, losses: 0, pnl: 10 }, assumed: { cycles: 2, wins: 1, losses: 1, pnl: 2 } }

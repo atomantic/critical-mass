@@ -60,7 +60,11 @@ function PriceSourceControl({ status, onSwitched }) {
     if (source !== priceSource) openConfirmation(source)
   }
   const mismatch = pauseReason === 'source-mismatch' && priceSource && stateSource
-  const seedingCandles = pauseReason === 'candles-not-seeded' && priceSource === 'cryptocom'
+  // Shown before a switch too: the gateway seeds Crypto.com candles whichever source is selected and
+  // whether or not UpDown is running. Payloads without sourcesSeeded only know the selected source.
+  const seedingCandles = status?.sourcesSeeded
+    ? status.sourcesSeeded.cryptocom === false
+    : pauseReason === 'candles-not-seeded' && priceSource === 'cryptocom'
 
   return (
     <div className="bg-gray-800 rounded-lg p-4 space-y-2 text-sm">
