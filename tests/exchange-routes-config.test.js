@@ -620,7 +620,7 @@ describe('PUT /api/:exchange/config is the one fund-config write (#2634)', () =>
     assert.equal(failed.res.statusCode, 503);
     assert.equal(failed.res.body.persisted, false);
     assert.equal(failed.res.body.applied, false);
-    assert.equal(failed.res.body.error, 'Nothing was saved because the engine did not apply it: engine offline');
+    assert.equal(failed.res.body.error, 'Nothing was saved because the engine did not confirm the change: engine offline');
     assert.equal(failed.written, null, 'config must not be written');
 
     const retried = await runSave(body);

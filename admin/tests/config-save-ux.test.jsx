@@ -299,7 +299,7 @@ describe('config save response handling', () => {
   })
 
   it.each([
-    [503, { success: false, persisted: false, applied: false, error: 'Nothing was saved because the engine did not apply it: engine down' }, 'error', 'Adjust Failed', 'Nothing was saved because the engine did not apply it: engine down'],
+    [503, { success: false, persisted: false, applied: false, error: 'Nothing was saved because the engine did not confirm the change: engine down' }, 'error', 'Adjust Failed', 'Nothing was saved because the engine did not confirm the change: engine down'],
     [400, { errors: ['depositedCapital must be 0 (auto-derive) or at least 100'] }, 'error', 'Adjust Failed', 'Deposited Capital must be 0 (auto-derive) or at least 100'],
     [502, null, 'error', 'Adjust Failed', 'Could not save settings (HTTP 502)'],
   ])('handles capital response %s without refreshing or dropping the draft', async (status, body, type, title, message) => {

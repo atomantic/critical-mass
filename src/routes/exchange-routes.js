@@ -390,7 +390,7 @@ module.exports = (app, deps) => {
       const { persisted } = result;
       const outcome = persisted
         ? 'Config was saved but the live engine did not apply it'
-        : 'Nothing was saved because the engine did not apply it';
+        : 'Nothing was saved because the engine did not confirm the change';
       logger.error(`❌ 🚨 [${exchange}/${pair}] ${outcome}: ${result.error}`, {
         action: 'update-config', channel: IPC_CHANNELS.REGIME_UPDATE_CONFIG,
         persisted, applied: false, error: result.error,
