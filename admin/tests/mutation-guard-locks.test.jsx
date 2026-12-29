@@ -285,6 +285,8 @@ describe('BackupRestore shared cross-action locks and lock notice', () => {
     })
 
     renderWithToasts(<BackupRestore />)
+    fireEvent.click(await screen.findByRole('button', { name: /snap-1/ }))
+    fireEvent.click(screen.getByRole('button', { name: /snap-2/ }))
     const fundRestoreButtons = await screen.findAllByRole('button', { name: 'Restore Fund State' })
     expect(fundRestoreButtons).toHaveLength(2)
 
@@ -297,11 +299,14 @@ describe('BackupRestore shared cross-action locks and lock notice', () => {
     })
 
     expect(screen.getByRole('button', { name: 'Create Backup Now' }).disabled).toBe(true)
-    expect(screen.getByRole('button', { name: 'Restore' }).disabled).toBe(true)
-    expect(screen.getByRole('button', { name: 'Delete' }).disabled).toBe(true)
     for (const btn of screen.getAllByRole('button', { name: 'Restore Fund State' })) {
       expect(btn.disabled).toBe(true)
     }
+
+    fireEvent.click(screen.getByRole('tab', { name: /Full Archives/ }))
+    expect(screen.getByText('Restore in progress — backup actions are temporarily locked')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Restore' }).disabled).toBe(true)
+    expect(screen.getByRole('button', { name: 'Delete' }).disabled).toBe(true)
 
     await act(async () => {
       restoreDeferred.resolve(jsonReply({ success: true, filesRestored: 1 }))
@@ -331,17 +336,22 @@ describe('BackupRestore shared cross-action locks and lock notice', () => {
     })
 
     renderWithToasts(<BackupRestore />)
+    fireEvent.click(await screen.findByRole('button', { name: /snap-1/ }))
+    fireEvent.click(screen.getByRole('button', { name: /snap-2/ }))
     const createBtn = await screen.findByRole('button', { name: 'Create Backup Now' })
     fireEvent.click(createBtn)
     fireEvent.click(createBtn)
 
     expect(writes).toHaveLength(1)
     expect(screen.getByText('Backup in progress — backup actions are temporarily locked')).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Restore' }).disabled).toBe(true)
-    expect(screen.getByRole('button', { name: 'Delete' }).disabled).toBe(true)
     for (const btn of screen.getAllByRole('button', { name: 'Restore Fund State' })) {
       expect(btn.disabled).toBe(true)
     }
+
+    fireEvent.click(screen.getByRole('tab', { name: /Full Archives/ }))
+    expect(screen.getByText('Backup in progress — backup actions are temporarily locked')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Restore' }).disabled).toBe(true)
+    expect(screen.getByRole('button', { name: 'Delete' }).disabled).toBe(true)
 
     await act(async () => {
       createDeferred.resolve(jsonReply({ filename: 'b-new.tar.gz', sizeBytes: 100 }))
