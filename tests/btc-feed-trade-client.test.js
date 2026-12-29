@@ -57,3 +57,49 @@ describe('Crypto.com trade client', () => {
     assert.deepEqual(socket.frames, [{ id: 7, method: 'public/respond-heartbeat' }]);
   });
 });
+
+describe('Crypto.com trade client subscription rejections', () => {
+  const rejection = JSON.stringify({ id: 1, method: 'subscribe', code: 10006, message: 'TOO_MANY_REQUESTS' });
+
+  it('terminates the socket and reconnects with growing backoff on repeated rejections', (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+    FakeWebSocket.reset();
+    const client = createTradeClient({ onTrade: () => {} });
+    client.connect();
+    t.after(() => client.disconnect());
+
+    // First rejection: 1s (base) backoff before the second attempt.
+    FakeWebSocket.instances[0].open();
+    t.mock.timers.tick(1000);
+    FakeWebSocket.instances[0].receive(rejection);
+    assert.equal(FakeWebSocket.instances.length, 1);
+    t.mock.timers.tick(999);
+    assert.equal(FakeWebSocket.instances.length, 1);
+    t.mock.timers.tick(1);
+    assert.equal(FakeWebSocket.instances.length, 2);
+
+    // Second rejection without a stable connection: backoff doubles to 2s.
+    FakeWebSocket.instances[1].open();
+    t.mock.timers.tick(1000);
+    FakeWebSocket.instances[1].receive(rejection);
+    t.mock.timers.tick(1999);
+    assert.equal(FakeWebSocket.instances.length, 2);
+    t.mock.timers.tick(1);
+    assert.equal(FakeWebSocket.instances.length, 3);
+  });
+
+  it('keeps a successful subscribe acknowledgement (code 0) connected', (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+    FakeWebSocket.reset();
+    const client = createTradeClient({ onTrade: () => {} });
+    client.connect();
+    t.after(() => client.disconnect());
+    const socket = FakeWebSocket.instances[0];
+    socket.open();
+    t.mock.timers.tick(1000);
+    socket.receive(JSON.stringify({ id: 1, method: 'subscribe', code: 0, result: { channel: 'trade', subscription: 'trade.BTC_USD' } }));
+    assert.equal(socket.readyState, FakeWebSocket.OPEN);
+    assert.equal(socket.closeCalls.length, 0);
+    assert.equal(FakeWebSocket.instances.length, 1);
+  });
+});

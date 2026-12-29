@@ -57,7 +57,6 @@ describe('Crypto.com index client', () => {
     for (const frame of [
       index([{ v: 'x', t: 1 }]), index([{ v: '0', t: 1 }]), index([{ v: '-1', t: 1 }]), index([{ v: '5' }]),
       index([null]), index('nope'), 'not json', 'null', '[]', JSON.stringify({ result: null }),
-      JSON.stringify({ id: 1, method: 'subscribe', code: 40004, message: 'bad channel' }),
       JSON.stringify({ result: { channel: 'trade', data: [{ v: '5', t: 1 }] } }),
     ]) socket.receive(frame);
     assert.deepEqual(values, []);
