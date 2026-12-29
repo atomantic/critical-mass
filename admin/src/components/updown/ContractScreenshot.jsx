@@ -14,8 +14,12 @@ import { createRequestOwner } from '../../utils/requestOwner.mjs'
 import { apiGet, apiRequest } from '../../utils/apiClient'
 import { formatOperatorErrorText } from '../../utils/formatOperatorError.mjs'
 import { pnlColorClass } from '../../utils/pnlFormat.mjs'
+import { hasContractFields } from '../../utils/screenshotContractFields.mjs'
 
 const quoteUsdOptions = { decimals: 0, maxDecimals: 3 }
+
+// Order and Position screens describe an option holding; only their contract fields are used.
+const isOptionDetails = extracted => ['order', 'position'].includes(extracted.screenType)
 
 const LS_PROVIDER_KEY = 'updown-screenshot-provider'
 const LS_MODEL_KEY = 'updown-screenshot-model'
@@ -209,13 +213,13 @@ export default function ContractScreenshot({ rootRef: dropZoneRef, saving, onApp
     setQuoteDraft(null)
     if (!await onApply(extracted)) {
       setScreenshotError('Extracted values were applied to the form but not saved — see the error below Save Contract.')
-    }
-    if (['order', 'position'].includes(extracted.screenType)) {
+    } else if (isOptionDetails(extracted)) {
       setScreenshotNotice('Option details applied to the contract only. Option premiums were not imported into the BTC perp tracker.')
     }
   }
 
   const currentProviderModels = providers?.find(p => p.id === selectedProvider)?.models || []
+  const nothingToApply = Boolean(preview) && isOptionDetails(preview) && !hasContractFields(preview)
 
   return (
     <>
@@ -349,19 +353,19 @@ export default function ContractScreenshot({ rootRef: dropZoneRef, saving, onApp
                 </div>
               )}
               {/* Select screen fields */}
-              {preview.screenType !== 'position' && preview.range && (
+              {preview.range != null && (
                 <div className="flex justify-between">
                   <span className="text-gray-400">Range</span>
                   <span className="text-white font-medium">${preview.range}</span>
                 </div>
               )}
-              {preview.screenType !== 'position' && preview.target && (
+              {preview.target != null && (
                 <div className="flex justify-between">
                   <span className="text-gray-400">Target</span>
                   <span className="text-green-400 font-medium">{formatUsd(preview.target, quoteUsdOptions)}</span>
                 </div>
               )}
-              {preview.screenType !== 'position' && preview.stop && (
+              {preview.stop != null && (
                 <div className="flex justify-between">
                   <span className="text-gray-400">Stop</span>
                   <span className="text-red-400 font-medium">{formatUsd(preview.stop, quoteUsdOptions)}</span>
@@ -450,7 +454,7 @@ export default function ContractScreenshot({ rootRef: dropZoneRef, saving, onApp
                   <span className="text-white font-medium">{preview.contracts}</span>
                 </div>
               )}
-              {preview.screenType === 'position' && preview.expiresOn && (
+              {preview.expiresOn && (
                 <div className="flex justify-between col-span-2">
                   <span className="text-gray-400">Expires on</span>
                   <span className="text-white font-medium">{preview.expiresOn}</span>
@@ -459,6 +463,7 @@ export default function ContractScreenshot({ rootRef: dropZoneRef, saving, onApp
             </div>
             {preview.screenType === 'select' && preview.direction === 'Up' && <ScreenshotQuote extracted={preview} onDraft={setQuoteDraft} locked={recordingQuote} />}
             {preview.screenType === 'select' && preview.direction === 'Down' && <div className="text-xs text-gray-400">To record the spread, select Up in the app and take the screenshot again.</div>}
+            {nothingToApply && <div className="text-xs text-gray-400">No contract fields were found. Option position and order details are not imported into the BTC perp tracker.</div>}
             <div className="flex flex-wrap gap-2 pt-1">
               {preview.screenType === 'select' && preview.direction === 'Up' ? (
                 <>
@@ -477,7 +482,7 @@ export default function ContractScreenshot({ rootRef: dropZoneRef, saving, onApp
                     Apply contract only
                   </Button>
                 </>
-              ) : (
+              ) : !nothingToApply && (
                 <Button
                   onClick={() => applyPreview()}
                   disabled={saving}
@@ -491,7 +496,7 @@ export default function ContractScreenshot({ rootRef: dropZoneRef, saving, onApp
                 disabled={recordingQuote}
                 variant="secondary" size="compact-xs" className="flex-1 font-medium gap-1"
               >
-                <X size={12} /> Cancel
+                <X size={12} /> {nothingToApply ? 'Dismiss' : 'Cancel'}
               </Button>
             </div>
           </div>
