@@ -449,6 +449,7 @@ function BackupRestore() {
               label="Enable Scheduled Backups"
               checked={config.enabled}
               onChange={next => setField('enabled', next)}
+              hint="Also turns the fund-state snapshots on or off."
             />
           </div>
 
@@ -531,7 +532,12 @@ function BackupRestore() {
         <h2 className="text-lg font-semibold mb-1">Fund-State Recovery Points ({fundStateBackups.length})</h2>
         <p className="text-sm text-gray-400 mb-4">Small rolling snapshots protect fills and position state even when a fund directory is lost.</p>
         {fundStateBackups.length === 0 ? (
-          <p className="text-gray-400 text-sm">No fund-state snapshots yet. The first one is created on the next scheduled interval.</p>
+          <p className="text-gray-400 text-sm">
+            No fund-state snapshots yet.{' '}
+            {savedConfig.enabled
+              ? 'The first one is created within a few minutes.'
+              : 'Turn on Scheduled Backups to create them.'}
+          </p>
         ) : (
           <div className="space-y-3">
             {fundStateBackups.map(snapshot => (

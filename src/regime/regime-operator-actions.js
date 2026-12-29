@@ -1178,7 +1178,7 @@ const createOperatorActions = ({
     if (orphanGate?.blocks(body.id)) return { refusal: { success: false, message: gatedMessage('Split refused', body) } };
     const maxBodies = config.maxCelestialBodies || 10;
     if (bodies.length >= maxBodies) {
-      return { refusal: { success: false, message: `Already at the ${maxBodies}-body limit — roll up a body or raise Max Bodies first` } };
+      return { refusal: { success: false, message: `Already at the ${maxBodies}-body limit — roll up a body or raise Max Celestial Bodies first` } };
     }
     const units = listSplitUnits(body, legacyConsumedFraction);
     if (units.length < 2) return { refusal: { success: false, message: 'This TP covers a single buy — nothing to split' } };
