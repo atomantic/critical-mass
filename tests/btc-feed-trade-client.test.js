@@ -72,6 +72,7 @@ describe('Crypto.com trade client subscription rejections', () => {
     FakeWebSocket.instances[0].open();
     t.mock.timers.tick(1000);
     FakeWebSocket.instances[0].receive(rejection);
+    assert.equal(FakeWebSocket.instances[0].closeCalls.length, 1, 'rejected socket must be terminated');
     assert.equal(FakeWebSocket.instances.length, 1);
     t.mock.timers.tick(999);
     assert.equal(FakeWebSocket.instances.length, 1);
@@ -82,6 +83,7 @@ describe('Crypto.com trade client subscription rejections', () => {
     FakeWebSocket.instances[1].open();
     t.mock.timers.tick(1000);
     FakeWebSocket.instances[1].receive(rejection);
+    assert.equal(FakeWebSocket.instances[1].closeCalls.length, 1, 'second rejected socket must be terminated');
     t.mock.timers.tick(1999);
     assert.equal(FakeWebSocket.instances.length, 2);
     t.mock.timers.tick(1);
