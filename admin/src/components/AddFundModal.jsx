@@ -12,7 +12,8 @@ import { formatOperatorErrorText } from '../utils/formatOperatorError.mjs'
 import { parseStrictNumber, validateFields } from '../utils/formValidation.mjs'
 import { formatExchangeName } from './exchangeStyles'
 import { AGGRESSIVENESS_LEVEL_META, computeAggressivenessParams } from './regime/aggressiveness'
-import { buildExchangeKeysPath } from '../utils/setupReturn.mjs'
+import { clearAddFundDraft, loadAddFundDraft, saveAddFundDraft } from '../utils/addFundDraft.mjs'
+import { buildExchangeKeysPath, RESUME_ADD_FUND } from '../utils/setupReturn.mjs'
 
 const INITIAL_CAPITAL_RULE = { type: 'number', min: 0, exclusiveMin: true }
 const DEFAULT_PRESET = 'moderate'
@@ -89,13 +90,14 @@ const formatPairForExchange = (input, exchange) => {
 
 // Mounted only while open (ModalDialog's mount-once contract), so every open
 // starts from fresh initial state — no reset-on-open effect needed.
-function AddFundDialog({ onClose, onCreated, exchanges = [] }) {
+function AddFundDialog({ onClose, onCreated, exchanges = [], restoreDraft = false, initialDraft = null }) {
   // List exchanges that already have funds first, then include every supported exchange.
   const exchangeNames = Array.from(new Set([
     ...(exchanges || []).map(fund => fund.name),
     ...Object.keys(EXCHANGE_FORMATS),
   ]))
   const router = useContext(RouterContext)
+  const originPath = router?.location?.pathname || null
   const initialExchange = exchangeNames[0]
   const [initialValues] = useState(() => ({
     exchange: initialExchange,
@@ -104,11 +106,37 @@ function AddFundDialog({ onClose, onCreated, exchanges = [] }) {
     dryRun: true,
     preset: DEFAULT_PRESET,
   }))
-  const [exchange, setExchange] = useState(initialValues.exchange)
-  const [pair, setPair] = useState(initialValues.pair)
-  const [totalAllocation, setTotalAllocation] = useState(initialValues.totalAllocation)
-  const [dryRun, setDryRun] = useState(initialValues.dryRun)
-  const [preset, setPreset] = useState(initialValues.preset)
+  const [restoredValues] = useState(() => {
+    const draft = initialDraft || (restoreDraft
+      ? loadAddFundDraft({
+          expectedReturnTo: originPath || undefined,
+          validExchanges: exchangeNames,
+          validPresets: Object.keys(AGGRESSIVENESS_LEVEL_META),
+        })
+      : null)
+    if (!draft) return initialValues
+    const nextExchange = exchangeNames.includes(draft.exchange) ? draft.exchange : initialValues.exchange
+    const nextPair = typeof draft.pair === 'string'
+      ? draft.pair
+      : (EXCHANGE_FORMATS[nextExchange]?.defaultPair || '')
+    const nextAllocation = typeof draft.totalAllocation === 'string'
+      ? draft.totalAllocation
+      : initialValues.totalAllocation
+    const nextDryRun = typeof draft.dryRun === 'boolean' ? draft.dryRun : initialValues.dryRun
+    const nextPreset = AGGRESSIVENESS_LEVEL_META[draft.preset] ? draft.preset : initialValues.preset
+    return {
+      exchange: nextExchange,
+      pair: nextPair,
+      totalAllocation: nextAllocation,
+      dryRun: nextDryRun,
+      preset: nextPreset,
+    }
+  })
+  const [exchange, setExchange] = useState(restoredValues.exchange)
+  const [pair, setPair] = useState(restoredValues.pair)
+  const [totalAllocation, setTotalAllocation] = useState(restoredValues.totalAllocation)
+  const [dryRun, setDryRun] = useState(restoredValues.dryRun)
+  const [preset, setPreset] = useState(restoredValues.preset)
   const isDirty = (
     exchange !== initialValues.exchange ||
     pair !== initialValues.pair ||
@@ -121,7 +149,7 @@ function AddFundDialog({ onClose, onCreated, exchanges = [] }) {
   const [fieldErrors, setFieldErrors] = useState({})
   const [error, setError] = useState(null)
   const [invalidFocus, setInvalidFocus] = useState(null)
-  const [pendingKeysHref, setPendingKeysHref] = useState(null)
+  const [draftSaveFailureHref, setDraftSaveFailureHref] = useState(null)
 
   useEffect(() => {
     if (invalidFocus) document.getElementById(invalidFocus.id)?.focus()
@@ -158,7 +186,11 @@ function AddFundDialog({ onClose, onCreated, exchanges = [] }) {
       ? `Selected preset "${selectedPresetLabel}" is unavailable. Retry or choose another preset.`
       : null
   const keysConfigured = Boolean(storedKeys?.configured)
-  const keysHref = buildExchangeKeysPath(exchange)
+  const plainKeysHref = buildExchangeKeysPath(exchange)
+  const keysHref = buildExchangeKeysPath(
+    exchange,
+    originPath ? { returnTo: originPath, resume: RESUME_ADD_FUND } : null,
+  )
   const keyBadge = keysLoading
     ? { label: 'Checking', tone: 'muted' }
     : keysError
@@ -173,9 +205,24 @@ function AddFundDialog({ onClose, onCreated, exchanges = [] }) {
       return
     }
     if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.altKey || event.ctrlKey || event.shiftKey) return
-    if (isDirty) {
+    const saved = saveAddFundDraft({
+      exchange,
+      pair,
+      totalAllocation,
+      dryRun,
+      preset,
+      returnTo: originPath || '/',
+    })
+    if (!saved) {
+      if (isDirty) {
+        event.preventDefault()
+        setDraftSaveFailureHref(plainKeysHref)
+        return
+      }
+      if (!router?.navigate) return
       event.preventDefault()
-      setPendingKeysHref(keysHref)
+      onClose?.()
+      router.navigate(plainKeysHref)
       return
     }
     if (!router?.navigate) return
@@ -184,18 +231,25 @@ function AddFundDialog({ onClose, onCreated, exchanges = [] }) {
     router.navigate(keysHref)
   }
 
-  const handleConfirmOpenKeys = () => {
+  const handleConfirmDiscardForKeys = () => {
     if (submittingRef.current || submitting) return
-    const targetHref = pendingKeysHref
-    setPendingKeysHref(null)
+    const targetHref = draftSaveFailureHref || plainKeysHref
+    setDraftSaveFailureHref(null)
+    clearAddFundDraft()
     onClose?.()
     if (targetHref && router?.navigate) {
       router.navigate(targetHref)
     }
   }
 
+  const handleDismiss = () => {
+    clearAddFundDraft()
+    onClose?.()
+  }
+
   const handleCancel = () => {
     if (submittingRef.current || submitting) return
+    clearAddFundDraft()
     onClose?.()
   }
 
@@ -289,7 +343,7 @@ function AddFundDialog({ onClose, onCreated, exchanges = [] }) {
 
     submittingRef.current = true
     setSubmitting(true)
-    setPendingKeysHref(null)
+    setDraftSaveFailureHref(null)
     try {
       const payload = {
         pair: trimmedPair,
@@ -303,6 +357,7 @@ function AddFundDialog({ onClose, onCreated, exchanges = [] }) {
         setError(formatMutationFailure(res, 'Could not create fund', { exchange }))
         return
       }
+      clearAddFundDraft()
       // The fund exists now. Whatever the follow-up refresh does, close the
       // modal so the operator is not invited to create it a second time.
       try {
@@ -321,7 +376,7 @@ function AddFundDialog({ onClose, onCreated, exchanges = [] }) {
   }
 
   return (
-    <ModalDialog onClose={onClose} labelledBy="add-fund-title" describedBy="add-fund-description" dismissible={!submitting} dirty={isDirty}>
+    <ModalDialog onClose={handleDismiss} labelledBy="add-fund-title" describedBy="add-fund-description" dismissible={!submitting} dirty={isDirty}>
       <h2 id="add-fund-title" className="text-lg font-bold text-white mb-4">Add Fund</h2>
       <p id="add-fund-description" className="text-sm text-gray-400 mb-4">
         Create a new trading fund on a supported exchange. The fund is created stopped, and in <span className="text-purple-400">dry-run mode</span> unless you untick the box below. Nothing trades until you press Start, so review your keys and config on the fund dashboard first.
@@ -490,25 +545,34 @@ function AddFundDialog({ onClose, onCreated, exchanges = [] }) {
           </Button>
         </div>
       </form>
-      {pendingKeysHref && isDirty && !submitting && (
+      {draftSaveFailureHref && !submitting && (
         <ModalDialog
-          labelledBy="add-fund-discard-keys-title"
-          describedBy="add-fund-discard-keys-description"
-          maxWidthClassName="max-w-sm"
-          onClose={() => setPendingKeysHref(null)}
+          labelledBy="add-fund-draft-save-failed-title"
+          describedBy="add-fund-draft-save-failed-description"
+          maxWidthClassName="max-w-md"
+          onClose={() => setDraftSaveFailureHref(null)}
         >
-          <h3 id="add-fund-discard-keys-title" className="text-white text-lg font-medium mb-3">
-            Discard Unsaved Changes?
+          <h3 id="add-fund-draft-save-failed-title" className="text-white text-lg font-medium mb-3">
+            Could Not Save Fund Draft
           </h3>
-          <p id="add-fund-discard-keys-description" className="text-gray-300 text-sm mb-4">
-            Your unsaved changes will be lost if you leave this dialog to configure API keys.
+          <p id="add-fund-draft-save-failed-description" className="text-gray-300 text-sm mb-4">
+            Browser session storage is unavailable or full, so your unsaved fund settings cannot be restored automatically after configuring {formatExchangeName(exchange)} API keys. Keep editing, open Exchange Keys in a new tab, or discard your draft and continue.
           </p>
-          <div className="flex justify-end gap-3">
-            <Button variant="cancel" onClick={() => setPendingKeysHref(null)} data-dialog-initial-focus>
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button variant="cancel" onClick={() => setDraftSaveFailureHref(null)} data-dialog-initial-focus>
               Keep Editing
             </Button>
-            <Button variant="destructive" onClick={handleConfirmOpenKeys}>
-              Discard Changes
+            <a
+              href={draftSaveFailureHref}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={() => setDraftSaveFailureHref(null)}
+              className="inline-flex items-center justify-center rounded-md border border-gray-600 bg-gray-700 hover:bg-gray-600 px-3 py-2 text-sm font-medium text-gray-100 transition-colors"
+            >
+              Open Keys in New Tab
+            </a>
+            <Button variant="destructive" onClick={handleConfirmDiscardForKeys}>
+              Discard &amp; Continue
             </Button>
           </div>
         </ModalDialog>

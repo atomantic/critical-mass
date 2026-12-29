@@ -9,8 +9,9 @@ import findFund from '../../utils/findFund'
 // pending action and one inline error.
 export default function FundLifecycleDialogs({
   currentExchange, currentPair, exchanges, navigate, addToast, fetchExchanges,
-  addFundDialogOpen, setAddFundDialogOpen, fundActions,
+  addFundDialogOpen, setAddFundDialogOpen, onCloseAddFund, resumeAddFundDraft = false, initialAddFundDraft = null, fundActions,
 }) {
+  const handleCloseAddFund = onCloseAddFund ?? (() => setAddFundDialogOpen?.(false))
   const { pendingAction, openDialog, dialogError, closeFundReason, setCloseFundReason, confirm, cancel } = fundActions
   const closing = pendingAction === 'close'
   return (
@@ -55,7 +56,9 @@ export default function FundLifecycleDialogs({
       {/* Add Fund modal (triggered from Overview or ExchangeSelector) */}
       <AddFundModal
         open={addFundDialogOpen}
-        onClose={() => setAddFundDialogOpen(false)}
+        restoreDraft={resumeAddFundDraft}
+        initialDraft={initialAddFundDraft}
+        onClose={handleCloseAddFund}
         exchanges={exchanges}
         onCreated={async ({ exchange, pair }) => {
           const funds = await fetchExchanges()
