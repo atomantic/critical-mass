@@ -113,6 +113,7 @@ export function FormCheckbox({
 
 export function FormInput({
   id, name, label, hint, error, errorRole, value, onChange, type = 'text', className = '', controlClassName = '',
+  labelClassName = '', prefix = null, suffix = null,
   readOnly = false, density = 'compact', rawNumber = false, multiline = false,
   'aria-describedby': ariaDescribedBy, 'aria-invalid': ariaInvalid, ...inputProps
 }) {
@@ -129,24 +130,34 @@ export function FormInput({
   const describedBy = numeric
     ? joinIds(ariaDescribedBy, hint && hintId)
     : joinIds(ariaDescribedBy, hint && hintId, error && errorId)
+  const hasAffix = Boolean(prefix || suffix)
+  const control = (
+    <Control
+      id={inputId}
+      name={name}
+      type={multiline ? undefined : decimalText ? 'text' : type}
+      inputMode={decimalText ? 'decimal' : undefined}
+      rows={defaultRows}
+      aria-describedby={describedBy}
+      aria-invalid={error ? true : ariaInvalid}
+      value={value ?? ''}
+      readOnly={readOnly}
+      onChange={numeric ? onChange : event => { if (!readOnly) onChange(event.target.value) }}
+      className={joinClasses(hasAffix ? 'flex-1 min-w-0' : 'w-full', inputClassName(density), resizeClass, controlClassName, readOnly && 'opacity-70 cursor-not-allowed')}
+      {...(numeric ? { error, errorRole, errorClassName: styles.error } : {})}
+      {...inputProps}
+    />
+  )
   return (
     <div className={className}>
-      <label htmlFor={inputId} className={styles.label}>{label}</label>
-      <Control
-        id={inputId}
-        name={name}
-        type={multiline ? undefined : decimalText ? 'text' : type}
-        inputMode={decimalText ? 'decimal' : undefined}
-        rows={defaultRows}
-        aria-describedby={describedBy}
-        aria-invalid={error ? true : ariaInvalid}
-        value={value ?? ''}
-        readOnly={readOnly}
-        onChange={numeric ? onChange : event => { if (!readOnly) onChange(event.target.value) }}
-        className={joinClasses('w-full', inputClassName(density), resizeClass, controlClassName, readOnly && 'opacity-70 cursor-not-allowed')}
-        {...(numeric ? { error, errorRole, errorClassName: styles.error } : {})}
-        {...inputProps}
-      />
+      <label htmlFor={inputId} className={joinClasses(styles.label, labelClassName)}>{label}</label>
+      {hasAffix ? (
+        <div className="flex items-center gap-2">
+          {prefix && <span className="text-gray-400 text-sm shrink-0">{prefix}</span>}
+          {control}
+          {suffix && <span className="text-gray-400 text-sm shrink-0">{suffix}</span>}
+        </div>
+      ) : control}
       {!numeric && error && <div id={errorId} role={errorRole} className={styles.error}>{error}</div>}
       {hint && <div id={hintId} className={styles.hint}>{hint}</div>}
     </div>
@@ -155,7 +166,7 @@ export function FormInput({
 
 export function FormSelect({
   id, name, label, hint, error, errorRole, value, onChange, options, className = '', controlClassName = '',
-  density = 'compact', layout = 'stacked', 'aria-describedby': ariaDescribedBy, 'aria-invalid': ariaInvalid, ...inputProps
+  labelClassName = '', density = 'compact', layout = 'stacked', 'aria-describedby': ariaDescribedBy, 'aria-invalid': ariaInvalid, ...inputProps
 }) {
   const generatedId = useId()
   const selectId = id ?? generatedId
@@ -164,6 +175,7 @@ export function FormSelect({
   const styles = fieldStyles[density]
   const describedBy = joinIds(ariaDescribedBy, hint && hintId, error && errorId)
   const inline = layout === 'inline'
+  const isSrOnly = labelClassName.trim().split(/\s+/).includes('sr-only')
   const inlineLabelClass = density === 'standard'
     ? 'text-sm font-medium text-gray-300 shrink-0'
     : 'text-xs text-gray-400 shrink-0'
@@ -186,13 +198,13 @@ export function FormSelect({
   return (
     <div className={className}>
       {inline ? (
-        <div className="flex items-center gap-2">
-          <label htmlFor={selectId} className={inlineLabelClass}>{label}</label>
+        <div className={isSrOnly ? 'flex items-center' : 'flex items-center gap-2'}>
+          <label htmlFor={selectId} className={isSrOnly ? labelClassName : joinClasses(inlineLabelClass, labelClassName)}>{label}</label>
           {selectElement}
         </div>
       ) : (
         <>
-          <label htmlFor={selectId} className={styles.label}>{label}</label>
+          <label htmlFor={selectId} className={isSrOnly ? labelClassName : joinClasses(styles.label, labelClassName)}>{label}</label>
           {selectElement}
         </>
       )}

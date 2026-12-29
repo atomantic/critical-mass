@@ -906,9 +906,9 @@ export default function ArbitrageDashboard() {
               <div className="flex flex-wrap items-center gap-2 mb-4">
                 <h2 className="text-lg font-semibold text-white">Alert settings</h2>
                 {dirty && (
-                  <span className="text-xs font-medium text-amber-300 bg-amber-900/30 border border-amber-700/50 rounded-full px-2 py-0.5">
+                  <StatusBadge tone="warning" appearance="soft" size="pill">
                     Modified
-                  </span>
+                  </StatusBadge>
                 )}
               </div>
               {draft ? (

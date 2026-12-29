@@ -25,10 +25,11 @@ import Button from './Button'
  * shows a discard confirmation (`Keep Editing` / `Discard Changes`) before
  * calling `onClose`.
  */
-function ModalDialog({ onClose, ariaLabel, labelledBy, describedBy, dismissible = true, dirty = false, fullscreen = false, maxWidthClassName = 'max-w-md', className = '', children }) {
+function ModalDialog({ onClose, ariaLabel, labelledBy, describedBy, dismissible = true, canDismiss, dirty = false, fullscreen = false, drawer = false, maxWidthClassName = 'max-w-md', className = '', children }) {
   const dialogRef = useRef(null)
   const previouslyFocusedRef = useRef(null)
   const dismissibleRef = useRef(dismissible)
+  const canDismissRef = useRef(canDismiss)
   const dirtyRef = useRef(dirty)
   const discardApprovedRef = useRef(false)
   const onCloseRef = useRef(onClose)
@@ -40,12 +41,18 @@ function ModalDialog({ onClose, ariaLabel, labelledBy, describedBy, dismissible 
   }, [dismissible])
 
   useEffect(() => {
+    canDismissRef.current = canDismiss
+  }, [canDismiss])
+
+  useEffect(() => {
     dirtyRef.current = dirty
   }, [dirty])
 
   useEffect(() => {
     onCloseRef.current = onClose
   }, [onClose])
+
+  const isDismissible = () => dismissibleRef.current && (canDismissRef.current?.() ?? true)
 
   // Mount-once: this component only exists in the tree while the dialog
   // should be open, so opening/closing is driven by mount/unmount rather
@@ -68,7 +75,7 @@ function ModalDialog({ onClose, ariaLabel, labelledBy, describedBy, dismissible 
     const handleCancel = (event) => {
       // Escape fires 'cancel' before closing — block it while a pending
       // action guard is active, mirroring the disabled Cancel/Confirm buttons.
-      if (!dismissibleRef.current) {
+      if (!isDismissible()) {
         event.preventDefault()
         return
       }
@@ -84,7 +91,7 @@ function ModalDialog({ onClose, ariaLabel, labelledBy, describedBy, dismissible 
       // interaction, so a second Escape closes the dialog anyway. While a
       // pending action guard is active, put it straight back instead of
       // letting the trigger become clickable again (double submit).
-      if (!dismissibleRef.current) {
+      if (!isDismissible()) {
         dialog.showModal()
         return
       }
@@ -116,7 +123,7 @@ function ModalDialog({ onClose, ariaLabel, labelledBy, describedBy, dismissible 
     // padded wrapper below), so a click whose target is the dialog itself —
     // rather than the wrapper or anything inside it — landed on the
     // ::backdrop area outside the visible card, i.e. a real backdrop click.
-    if (event.target === dialogRef.current && dismissibleRef.current) {
+    if (event.target === dialogRef.current && isDismissible()) {
       if (dirtyRef.current) {
         setConfirmingDiscard(true)
       } else {
@@ -136,6 +143,14 @@ function ModalDialog({ onClose, ariaLabel, labelledBy, describedBy, dismissible 
   const discardTitleId = `${discardId}-discard-title`
   const discardDescId = `${discardId}-discard-description`
 
+  const dialogClassName = fullscreen
+    ? `m-0 w-full h-dvh max-w-none max-h-none border-0 rounded-none bg-gray-900 text-gray-100 overflow-hidden backdrop:bg-black/60 ${className}`
+    : drawer
+      ? `m-0 ml-auto h-dvh w-full sm:w-[540px] lg:w-[640px] max-w-none max-h-none border-0 sm:border-l sm:border-gray-700 rounded-none bg-gray-900 text-gray-100 overflow-hidden backdrop:bg-black/60 p-0 ${className}`
+      : `bg-gray-800 border border-gray-600 rounded-lg ${maxWidthClassName} w-[calc(100%-2rem)] max-h-[calc(100dvh-2rem)] overflow-y-auto backdrop:bg-black/60 ${className}`
+
+  const bodyClassName = fullscreen || drawer ? 'h-full flex flex-col' : 'p-6'
+
   return (
     <>
       <dialog
@@ -144,11 +159,9 @@ function ModalDialog({ onClose, ariaLabel, labelledBy, describedBy, dismissible 
         aria-labelledby={labelledBy}
         aria-describedby={describedBy}
         onClick={handleBackdropClick}
-        className={fullscreen
-          ? `m-0 w-full h-dvh max-w-none max-h-none border-0 rounded-none bg-gray-900 text-gray-100 overflow-hidden backdrop:bg-black/60 ${className}`
-          : `bg-gray-800 border border-gray-600 rounded-lg ${maxWidthClassName} w-[calc(100%-2rem)] max-h-[calc(100dvh-2rem)] overflow-y-auto backdrop:bg-black/60 ${className}`}
+        className={dialogClassName}
       >
-        <div className={fullscreen ? 'h-full flex flex-col' : 'p-6'}>{children}</div>
+        <div className={bodyClassName}>{children}</div>
       </dialog>
       {showDiscardConfirm && (
         <ModalDialog

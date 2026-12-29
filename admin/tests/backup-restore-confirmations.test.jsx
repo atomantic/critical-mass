@@ -51,8 +51,17 @@ function escape() {
   if (dialog.dispatchEvent(event)) dialog.close()
 }
 
+async function openArchivesTab() {
+  fireEvent.click(await screen.findByRole('tab', { name: /Full Archives/ }))
+}
+
+async function expandSnapshot(snapshotId = 'snap-1') {
+  fireEvent.click(await screen.findByRole('button', { name: new RegExp(snapshotId) }))
+}
+
 it('Delete only opens the confirm dialog; Cancel and Escape send no request; Confirm sends exactly one DELETE', async () => {
   render(<BackupRestore />)
+  await openArchivesTab()
   const trigger = await screen.findByRole('button', { name: 'Delete' })
   fireEvent.click(trigger)
   expect(screen.getByRole('heading', { name: 'Delete Backup' })).toBeTruthy()
@@ -76,6 +85,7 @@ it('Delete only opens the confirm dialog; Cancel and Escape send no request; Con
 it('a failed delete reports the server error and sends no second request', async () => {
   writeResponse = () => json(500, { error: 'disk busy' })
   render(<BackupRestore />)
+  await openArchivesTab()
   fireEvent.click(await screen.findByRole('button', { name: 'Delete' }))
   fireEvent.click(screen.getByRole('button', { name: 'Delete Backup' }))
   expect(await screen.findByText(`Could not delete ${FILENAME}: disk busy`)).toBeTruthy()
@@ -84,6 +94,7 @@ it('a failed delete reports the server error and sends no second request', async
 
 it('Restore Fund State only opens the confirm dialog; Cancel sends nothing; Confirm posts once without force', async () => {
   render(<BackupRestore />)
+  await expandSnapshot()
   const trigger = await screen.findByRole('button', { name: 'Restore Fund State' })
   fireEvent.click(trigger)
   const dialog = screen.getByRole('dialog')
@@ -110,6 +121,7 @@ it('shows which sibling needs a manual restart after a successful fund restore',
     success: true, message, restartedEngines: [], restartFailed: [{ fund: 'coinbase BTC-USDC', error: 'start timed out' }],
   })
   render(<BackupRestore />)
+  await expandSnapshot()
   fireEvent.click(await screen.findByRole('button', { name: 'Restore Fund State' }))
   fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Restore Fund State' }))
   expect(await screen.findByText(message)).toBeTruthy()
@@ -121,6 +133,7 @@ it('fund-state restore blocked by unquiesced writers keeps the dialog open, list
     ? json(200, { success: true, forced: true, unconfirmed: [{ exchange: 'coinbase', reason: 'ipc-timeout' }], message: 'Forced restore done' })
     : json(409, { code: 'writers-not-quiesced', error: 'writers still running', unconfirmed: [{ exchange: 'coinbase', reason: 'ipc-timeout' }] })
   render(<BackupRestore />)
+  await expandSnapshot()
   fireEvent.click(await screen.findByRole('button', { name: 'Restore Fund State' }))
   fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Restore Fund State' }))
 
@@ -149,6 +162,7 @@ it('fund-state restore blocked by unquiesced writers keeps the dialog open, list
 it('Cancel on a blocked fund-state restore clears the blocked list so the next dialog starts clean', async () => {
   writeResponse = () => json(409, { code: 'writers-not-quiesced', unconfirmed: [{ exchange: 'coinbase', reason: 'ipc-timeout' }] })
   render(<BackupRestore />)
+  await expandSnapshot()
   const trigger = await screen.findByRole('button', { name: 'Restore Fund State' })
   fireEvent.click(trigger)
   fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Restore Fund State' }))
@@ -165,6 +179,7 @@ it('full archive Restore needs Confirm Restore; Cancel sends nothing; a 409 offe
     ? json(200, { success: true, forced: true, unconfirmed: [{}], message: 'Restored 3 files' })
     : json(409, { code: 'writers-not-quiesced', unconfirmed: [{ exchange: 'gemini', reason: 'no-ack' }] })
   render(<BackupRestore />)
+  await openArchivesTab()
   const trigger = await screen.findByRole('button', { name: 'Restore' })
   fireEvent.click(trigger)
   expect(await screen.findByRole('heading', { name: 'Confirm Restore' })).toBeTruthy()
@@ -193,6 +208,7 @@ it('full archive Restore needs Confirm Restore; Cancel sends nothing; a 409 offe
 it('one confirmation acknowledges only the fund removals shown in the compatibility summary', async () => {
   compatibility.removedFunds = [{ exchange: 'gemini', pair: 'BTC-USD', hasStateOnDisk: true }]
   render(<BackupRestore />)
+  await openArchivesTab()
   fireEvent.click(await screen.findByRole('button', { name: 'Restore' }))
   expect(await screen.findByText(/gemini\/BTC-USD/)).toBeTruthy()
   const dialog = screen.getByRole('dialog')
@@ -210,6 +226,7 @@ it('compatible archive lists each fund with its dry-run or live mode inside the 
     { exchange: 'gemini', pair: 'BTC-USD', productId: 'BTC-USD', totalAllocation: 200, dryRun: false },
   ]
   render(<BackupRestore />)
+  await openArchivesTab()
   fireEvent.click(await screen.findByRole('button', { name: 'Restore' }))
   const dialog = await screen.findByRole('dialog')
   expect(await within(dialog).findByText(/This archive restores 2 funds/)).toBeTruthy()
@@ -221,6 +238,7 @@ it('compatible archive lists each fund with its dry-run or live mode inside the 
 it('a compatible archive with an explicit empty funds list says it carries no configured funds', async () => {
   compatibility.funds = []
   render(<BackupRestore />)
+  await openArchivesTab()
   fireEvent.click(await screen.findByRole('button', { name: 'Restore' }))
   const dialog = await screen.findByRole('dialog')
   expect(await within(dialog).findByText('This archive carries no configured funds.')).toBeTruthy()
@@ -232,6 +250,7 @@ it.each([
 ])('%s does not render the fund preview or empty-funds notice', async (_name, response, shown) => {
   compatibility = response
   render(<BackupRestore />)
+  await openArchivesTab()
   fireEvent.click(await screen.findByRole('button', { name: 'Restore' }))
   const dialog = await screen.findByRole('dialog')
   expect(await within(dialog).findByText(shown)).toBeTruthy()
@@ -245,6 +264,7 @@ it('a legacy archive that unexpectedly carries a funds array still renders no fu
     funds: [{ exchange: 'coinbase', pair: 'ETH-USDC', productId: 'ETH-USDC', totalAllocation: 100, dryRun: true }],
   }
   render(<BackupRestore />)
+  await openArchivesTab()
   fireEvent.click(await screen.findByRole('button', { name: 'Restore' }))
   const dialog = await screen.findByRole('dialog')
   expect(await within(dialog).findByText(/restores data files only/)).toBeTruthy()
@@ -256,6 +276,7 @@ it('full archive Restore confirmation lives in a dialog, returns focus to Restor
   let release
   writeResponse = () => new Promise(resolve => { release = () => resolve(json(200, { success: true, message: 'Restored 1 files' })) })
   render(<BackupRestore />)
+  await openArchivesTab()
   const trigger = await screen.findByRole('button', { name: 'Restore' })
   trigger.focus()
   fireEvent.click(trigger)
@@ -287,6 +308,7 @@ it('a successful restore names its recovery archive and shows the server warning
     warnings: ['UpDown failed to reload restored state: boom'],
   })
   render(<BackupRestore />)
+  await openArchivesTab()
   fireEvent.click(await screen.findByRole('button', { name: 'Restore' }))
   await waitFor(() => expect(screen.getByRole('button', { name: 'Confirm Restore' }).disabled).toBe(false))
   fireEvent.click(screen.getByRole('button', { name: 'Confirm Restore' }))
@@ -348,6 +370,7 @@ it.each([
 ])('shows no scheduler alert when the status is %s', async (_label, status) => {
   schedulerStatus = status
   render(<BackupRestore />)
+  await openArchivesTab()
   await screen.findByRole('button', { name: 'Delete' })
   expect(screen.queryByRole('alert')).toBeNull()
 })

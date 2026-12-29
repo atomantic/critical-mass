@@ -22,7 +22,7 @@ function getExchangeBadge(status) {
   if (!status || status.loading) return { label: 'Checking…', tone: 'muted' }
   if (status.error) return { label: 'Unavailable', tone: 'warning' }
   if (status.configured) return { label: 'Configured', tone: 'running' }
-  return { label: 'Not configured', tone: 'warning' }
+  return { label: 'Not configured', tone: 'muted' }
 }
 
 export default function ExchangeKeysPage({ funds = [], onSave }) {
@@ -87,8 +87,8 @@ export default function ExchangeKeysPage({ funds = [], onSave }) {
       </div>
 
       {/* Exchange selector strip */}
-      <div className="border-b border-gray-700">
-        <nav aria-label="Exchanges" className="flex flex-wrap items-center gap-6 -mb-px">
+      <div className="relative border-b border-gray-700">
+        <nav aria-label="Exchanges" className="flex flex-nowrap items-center gap-6 overflow-x-auto no-scrollbar min-w-0 -mb-px pr-8 sm:pr-0">
           {SUPPORTED_EXCHANGES.map((exchange) => {
             const isSelected = exchange === selectedExchange
             const badge = getExchangeBadge(statuses[exchange])
@@ -97,7 +97,7 @@ export default function ExchangeKeysPage({ funds = [], onSave }) {
                 key={exchange}
                 to={`/keys/${exchange}${location.search}`}
                 aria-current={isSelected ? 'page' : undefined}
-                className={`min-h-11 inline-flex items-center gap-2.5 pb-3 pt-1 text-sm font-medium border-b-2 transition-colors whitespace-nowrap ${
+                className={`min-h-11 shrink-0 inline-flex items-center gap-2.5 pb-3 pt-1 text-sm font-medium border-b-2 transition-colors whitespace-nowrap ${
                   isSelected
                     ? 'text-white border-blue-500'
                     : 'text-gray-400 hover:text-gray-200 border-transparent'
@@ -111,6 +111,10 @@ export default function ExchangeKeysPage({ funds = [], onSave }) {
             )
           })}
         </nav>
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute top-0 right-0 bottom-px w-10 bg-gradient-to-l from-gray-900 via-gray-900/75 to-transparent sm:hidden"
+        />
       </div>
 
       <KeysConfig

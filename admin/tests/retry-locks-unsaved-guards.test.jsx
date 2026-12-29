@@ -188,13 +188,15 @@ describe('UpDown try/finally busy cleanup on thrown errors', () => {
     const last = { recordedAt: 123, range: 2000, up: 61172, down: 61074, floor: 60300 }
     render(<AppQuoteForm last={last} onRecorded={vi.fn()} />)
 
+    fireEvent.click(screen.getByRole('button', { name: /remove last quote/i }))
+    const dialog = screen.getByRole('dialog')
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: /remove last quote/i }))
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Remove quote' }))
     })
 
-    expect(screen.getByRole('alert')).toBeTruthy()
-    expect(screen.getByRole('button', { name: /remove last quote/i }).disabled).toBe(false)
-    expect(screen.getByRole('button', { name: /record quote/i }).disabled).toBe(false)
+    expect(within(dialog).getByRole('alert')).toBeTruthy()
+    expect(within(dialog).getByRole('button', { name: 'Cancel' }).disabled).toBe(false)
+    expect(within(dialog).getByRole('button', { name: 'Remove quote' }).disabled).toBe(false)
   })
 })
 

@@ -6,9 +6,14 @@ import StatusBadge from './ui/StatusBadge'
 import LoadingState from './ui/LoadingState'
 import Card from './ui/Card'
 import SettingsPageLayout from './ui/SettingsPageLayout'
+import WorkspaceTabs from './ui/WorkspaceTabs'
+import CollapsibleSection from './ui/CollapsibleSection'
+import SegmentedControl from './ui/SegmentedControl'
+import { useTablePagination, TablePaginationNav } from './ui/TablePagination'
 import { FormCheckbox, FormInput, FormSelect } from './ui/FormControls'
 import { useDraftConfig } from '../hooks/useDraftConfig'
-import { useState, useRef, useId } from 'react'
+import { useContext, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { RouterContext } from '../lib/routerContext'
 import { formatBytes, formatDateTime } from '../utils/format.mjs'
 import { plural } from '../utils/plural.mjs'
 import { apiGet, apiPost, apiPut, apiDelete, describeMutationFailure } from '../utils/apiClient'
@@ -23,6 +28,28 @@ import { backup as backupSection } from '../../../shared/settings-sections.mjs'
 import { validateFields } from '../utils/formValidation.mjs'
 
 const BACKUP_MUTATION_LOCK = 'backup-mutation'
+const SNAPSHOTS_PAGE_SIZE = 10
+const VALID_TABS = new Set(['snapshots', 'archives', 'settings'])
+const GROUP_BY_OPTIONS = [
+  { value: 'time', label: 'By time' },
+  { value: 'fund', label: 'By fund' },
+]
+
+function parseBackupSearchParams(search) {
+  const params = new URLSearchParams(search || '')
+  const rawTab = params.get('tab')?.trim()
+  const tab = VALID_TABS.has(rawTab) ? rawTab : 'snapshots'
+  const fund = params.get('fund')?.trim() || ''
+  return { tab, fund }
+}
+
+function fundKeyOf(exchange, pair) {
+  return `${exchange}/${pair}`
+}
+
+function fundLabelOf(exchange, pair) {
+  return `${exchange} · ${pair}`
+}
 
 const LOCK_ICON = (
   <svg
@@ -188,9 +215,136 @@ function BackupRestore() {
     key: '/api/backups',
     errorMessage: 'Failed to load backups',
   })
-  const backups = data?.backups || []
-  const fundStateBackups = data?.fundStateBackups || []
+  const router = useContext(RouterContext)
+  const locationSearch = router ? router.location.search : (typeof window !== 'undefined' ? window.location.search : '')
+  const initialParams = parseBackupSearchParams(locationSearch)
+  const [activeTab, setActiveTab] = useState(initialParams.tab)
+  const [selectedFund, setSelectedFund] = useState(initialParams.fund)
+  const [groupBy, setGroupBy] = useState('time')
+  const [snapshotPage, setSnapshotPage] = useState(0)
+
+  useEffect(() => {
+    if (!router) return
+    const next = parseBackupSearchParams(router.location.search)
+    setActiveTab(prev => (prev === next.tab ? prev : next.tab))
+    setSelectedFund(prev => (prev === next.fund ? prev : next.fund))
+  }, [router, router?.location.search])
+
+  const syncSearchParams = (nextTab, nextFund) => {
+    if (!router) return
+    const params = new URLSearchParams(router.location.search)
+    if (nextTab && nextTab !== 'snapshots') params.set('tab', nextTab)
+    else params.delete('tab')
+    if (nextFund) params.set('fund', nextFund)
+    else params.delete('fund')
+    const query = params.toString()
+    const nextUrl = `${router.location.pathname}${query ? `?${query}` : ''}${router.location.hash || ''}`
+    const currentUrl = `${router.location.pathname}${router.location.search || ''}${router.location.hash || ''}`
+    if (nextUrl !== currentUrl) {
+      router.navigate(nextUrl, { replace: true, skipBlocker: true })
+    }
+  }
+
+  const handleTabChange = (nextTab) => {
+    setActiveTab(nextTab)
+    syncSearchParams(nextTab, selectedFund)
+  }
+
+  const handleFundChange = (nextFund) => {
+    setSelectedFund(nextFund)
+    setSnapshotPage(0)
+    syncSearchParams(activeTab, nextFund)
+  }
+
+  const handleGroupByChange = (nextGroupBy) => {
+    setGroupBy(nextGroupBy)
+    setSnapshotPage(0)
+  }
+
+  const backups = useMemo(() => data?.backups || [], [data?.backups])
+  const fundStateBackups = useMemo(() => data?.fundStateBackups || [], [data?.fundStateBackups])
   const savedConfig = data ? data.config || {} : null
+
+  const fundFilterOptions = useMemo(() => {
+    const byKey = new Map()
+    for (const snapshot of fundStateBackups) {
+      for (const fund of snapshot.funds || []) {
+        const key = fundKeyOf(fund.exchange, fund.pair)
+        if (!byKey.has(key)) {
+          byKey.set(key, fundLabelOf(fund.exchange, fund.pair))
+        }
+      }
+    }
+    if (selectedFund && !byKey.has(selectedFund)) {
+      const slashIndex = selectedFund.indexOf('/')
+      const fallbackLabel = slashIndex > 0
+        ? fundLabelOf(selectedFund.slice(0, slashIndex), selectedFund.slice(slashIndex + 1))
+        : selectedFund
+      byKey.set(selectedFund, fallbackLabel)
+    }
+    const sorted = Array.from(byKey.entries())
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([value, label]) => ({ value, label }))
+    return [{ value: '', label: 'All funds' }, ...sorted]
+  }, [fundStateBackups, selectedFund])
+
+  const filteredSnapshots = useMemo(() => {
+    if (!selectedFund) {
+      return fundStateBackups.map(snapshot => {
+        const funds = snapshot.funds || []
+        const totalFiles = funds.reduce((sum, fund) => sum + (fund.files?.length || 0), 0)
+        return { ...snapshot, funds, totalFiles }
+      })
+    }
+    const result = []
+    for (const snapshot of fundStateBackups) {
+      const matchingFunds = (snapshot.funds || []).filter(
+        fund => fundKeyOf(fund.exchange, fund.pair) === selectedFund,
+      )
+      if (matchingFunds.length === 0) continue
+      const totalFiles = matchingFunds.reduce((sum, fund) => sum + (fund.files?.length || 0), 0)
+      result.push({ ...snapshot, funds: matchingFunds, totalFiles })
+    }
+    return result
+  }, [fundStateBackups, selectedFund])
+
+  const groupedByFund = useMemo(() => {
+    const groups = new Map()
+    for (const snapshot of filteredSnapshots) {
+      for (const fund of snapshot.funds) {
+        const key = fundKeyOf(fund.exchange, fund.pair)
+        let group = groups.get(key)
+        if (!group) {
+          group = {
+            key,
+            exchange: fund.exchange,
+            pair: fund.pair,
+            entries: [],
+            totalFiles: 0,
+          }
+          groups.set(key, group)
+        }
+        const fileCount = fund.files?.length || 0
+        group.entries.push({
+          snapshotId: snapshot.snapshotId,
+          createdAt: snapshot.createdAt,
+          snapshotSizeBytes: snapshot.sizeBytes || 0,
+          placementIntentsCaptured: snapshot.placementIntentsCaptured,
+          fileCount,
+        })
+        group.totalFiles += fileCount
+      }
+    }
+    return Array.from(groups.values()).sort((a, b) => a.key.localeCompare(b.key))
+  }, [filteredSnapshots])
+
+  const activeSnapshotRows = groupBy === 'fund' ? groupedByFund : filteredSnapshots
+  const {
+    pageCount: snapshotPageCount,
+    safePage: safeSnapshotPage,
+    from: snapshotFrom,
+    visibleRows: visibleSnapshotRows,
+  } = useTablePagination(activeSnapshotRows, SNAPSHOTS_PAGE_SIZE, snapshotPage, setSnapshotPage)
   // Kinds whose latest scheduled run failed; the server clears each on its next success.
   const schedulerFailures = Object.entries(data?.schedulerStatus ?? {}).filter(([, status]) => status?.lastFailure)
   const [creating, setCreating] = useState(false)
@@ -422,9 +576,63 @@ function BackupRestore() {
     )
   }
 
+  const workspaceTabs = [
+    {
+      id: 'snapshots',
+      label: 'Fund-State Snapshots',
+      badge: {
+        count: fundStateBackups.length,
+        label: String(fundStateBackups.length),
+        tone: 'info',
+        ariaLabel: plural(fundStateBackups.length, 'fund-state snapshot'),
+      },
+    },
+    {
+      id: 'archives',
+      label: 'Full Archives',
+      badge: {
+        count: backups.length,
+        label: String(backups.length),
+        tone: 'info',
+        ariaLabel: plural(backups.length, 'full archive'),
+      },
+    },
+    {
+      id: 'settings',
+      label: 'Settings',
+      badge: dirty
+        ? { label: 'Unsaved', tone: 'warning', ariaLabel: 'Unsaved settings changes' }
+        : undefined,
+    },
+  ]
+
+  const renderLockNotice = () => lockNotice && (
+    <StatusBadge
+      tone="warning"
+      appearance="soft"
+      role="status"
+      icon={LOCK_ICON}
+      className="px-3 py-1.5 rounded-lg gap-2 self-start sm:self-auto font-medium"
+    >
+      {lockNotice}
+    </StatusBadge>
+  )
+
   return (
     <SettingsPageLayout
       title="Backups"
+      description="Manage scheduled backups, full archives, and fund-state recovery points"
+      actions={(
+        <Button
+          variant="success"
+          className="font-medium"
+          onClick={handleCreateBackup}
+          loading={creating}
+          disabled={backupActionBusy && !creating}
+        >
+          Create Backup Now
+        </Button>
+      )}
       alert={error && (
         <StatusAlert
           tone="warning"
@@ -442,14 +650,14 @@ function BackupRestore() {
           Backup list may be out of date: {error}
         </StatusAlert>
       )}
-      saveBar={{
+      saveBar={activeTab === 'settings' ? {
         dirty,
         saving,
         saveDisabled: hasValidationErrors,
         onSave: handleSave,
         onDiscard: reset,
         saveLabel: 'Save Settings',
-      }}
+      } : undefined}
     >
       {/* Delete backup confirmation dialog */}
       {deleteConfirm && (
@@ -484,143 +692,6 @@ function BackupRestore() {
           )}
         </RestoreDialog>
       )}
-
-      {schedulerFailures.length > 0 && (
-        <SchedulerFailuresAlert failures={schedulerFailures} />
-      )}
-
-      <Card padding="p-6">
-        <h2 className="text-xl font-semibold mb-4">Backup Settings</h2>
-
-        <fieldset disabled={saving} className="min-w-0">
-          {/* Enable toggle */}
-          <div className="flex items-center gap-3 mb-4">
-            <ToggleSwitch
-              name="backup-enabled"
-              label="Enable Scheduled Backups"
-              checked={config.enabled}
-              onChange={next => setField('enabled', next)}
-              hint="Also turns the fund-state snapshots on or off."
-            />
-          </div>
-
-          <div className="space-y-4">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <FormSelect
-                id="backup-interval"
-                label="Backup Interval"
-                density="standard"
-                value={config.intervalMs}
-                onChange={value => setField('intervalMs', parseInt(value))}
-                options={INTERVAL_OPTIONS}
-              />
-              <FormSelect
-                id="fund-state-interval"
-                label="Fund-State Snapshot Interval"
-                density="standard"
-                value={config.fundStateIntervalMs}
-                onChange={value => setField('fundStateIntervalMs', parseInt(value))}
-                options={FUND_STATE_INTERVAL_OPTIONS}
-                hint="Small recovery copies of each fund's fills, position, and manual trades"
-              />
-              <FormInput
-                id="backup-max-count"
-                label="Max Backups"
-                density="standard"
-                type="number"
-                value={config.maxBackups}
-                error={validationErrors.maxBackups}
-                onChange={value => setField('maxBackups', value)}
-                min={MAX_BACKUPS.min}
-                max={MAX_BACKUPS.max}
-                hint="Oldest backups are pruned automatically"
-              />
-              <FormInput
-                id="fund-state-max-count"
-                label="Fund-State Snapshots"
-                density="standard"
-                type="number"
-                value={config.fundStateMaxBackups}
-                error={validationErrors.fundStateMaxBackups}
-                onChange={value => setField('fundStateMaxBackups', value)}
-                min={MAX_FUND_STATE_BACKUPS.min}
-                max={MAX_FUND_STATE_BACKUPS.max}
-                hint={fundStateRetentionHint(config.fundStateIntervalMs)}
-              />
-            </div>
-
-            {/* Include price cache */}
-            <FormCheckbox
-              label={
-                <>
-                  Include price cache files{' '}
-                  <span className="text-xs text-gray-400">(~45MB per exchange, can be regenerated)</span>
-                </>
-              }
-              checked={config.includePriceCache}
-              onChange={checked => setField('includePriceCache', checked)}
-            />
-          </div>
-
-        </fieldset>
-      </Card>
-
-      {/* Manual Backup */}
-      <Card padding="p-6">
-        <div className="flex items-center justify-between">
-          <div>
-            <h2 className="text-lg font-semibold">Manual Backup</h2>
-            <p className="text-sm text-gray-400 mt-1">Create a backup of all trading data right now</p>
-          </div>
-          <Button variant="success" className="font-medium" onClick={handleCreateBackup} loading={creating} disabled={backupActionBusy && !creating}>
-            Create Backup Now
-          </Button>
-        </div>
-      </Card>
-
-      {/* Hourly Fund-State Recovery */}
-      <Card padding="p-6">
-        <h2 className="text-lg font-semibold mb-1">Fund-State Recovery Points ({fundStateBackups.length})</h2>
-        <p className="text-sm text-gray-400 mb-4">Small rolling snapshots protect fills and position state even when a fund directory is lost.</p>
-        {fundStateBackups.length === 0 ? (
-          <p className="text-gray-400 text-sm">
-            No fund-state snapshots yet.{' '}
-            {savedConfig.enabled
-              ? 'The first one is created within a few minutes.'
-              : 'Turn on Scheduled Backups to create them.'}
-          </p>
-        ) : (
-          <div className="space-y-3">
-            {fundStateBackups.map(snapshot => (
-              <div key={snapshot.snapshotId} className="p-3 bg-gray-700/50 rounded-lg">
-                <div className="flex items-center justify-between gap-3 mb-2">
-                  <div>
-                    <div className="text-sm font-mono text-gray-200">{snapshot.snapshotId}</div>
-                    <div className="text-xs text-gray-400 mt-0.5">{formatDateTime(snapshot.createdAt, 'local')} &middot; {formatBytes(snapshot.sizeBytes)}</div>
-                  </div>
-                  <span className="text-xs text-gray-400">{plural(snapshot.funds.length, "fund")}</span>
-                </div>
-                <div className="space-y-1">
-                  {snapshot.funds.map(fund => (
-                    <div key={`${snapshot.snapshotId}:${fund.exchange}:${fund.pair}`} className="flex items-center justify-between gap-3 text-xs">
-                      <span className="font-mono text-gray-300">{fund.exchange} &middot; {fund.pair} &middot; {plural(fund.files.length, "file")}</span>
-                      <Button
-                        variant="warning"
-                        size="compact"
-                        className="font-medium"
-                        onClick={() => handleRestoreFundState(snapshot.snapshotId, fund.exchange, fund.pair, snapshot.placementIntentsCaptured)}
-                        disabled={backupActionBusy}
-                      >
-                        Restore Fund State
-                      </Button>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </Card>
 
       {/* Restore Confirmation (dialog so it is always in view, whatever the scroll position) */}
       {restoreTarget && (
@@ -690,60 +761,312 @@ function BackupRestore() {
         </RestoreDialog>
       )}
 
-      {/* Backups List */}
-      <Card padding="p-6">
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-4">
-          <h2 className="text-lg font-semibold">Backups ({backups.length})</h2>
-          {lockNotice && (
-            <StatusBadge
-              tone="warning"
-              appearance="soft"
-              role="status"
-              icon={LOCK_ICON}
-              className="px-3 py-1.5 rounded-lg gap-2 self-start sm:self-auto font-medium"
-            >
-              {lockNotice}
-            </StatusBadge>
-          )}
-        </div>
-        {backups.length === 0 ? (
-          <p className="text-gray-400 text-sm">No backups yet. Create one manually or wait for the scheduled backup.</p>
-        ) : (
-          <div className="space-y-2">
-            {backups.map(backup => (
-              <div key={backup.filename} className="flex items-center justify-between p-3 bg-gray-700/50 rounded-lg">
-                <div className="flex-1 min-w-0">
-                  <div className="text-sm font-mono text-gray-200 truncate">{backup.filename}</div>
-                  <div className="text-xs text-gray-400 mt-0.5">
-                    {formatDateTime(backup.createdAt, 'local')} &middot; {formatBytes(backup.sizeBytes)}
-                  </div>
-                </div>
-                <div className="flex items-center gap-2 ml-4 shrink-0">
-                  <Button
-                    variant="warning"
-                    size="xs"
-                    className="font-medium"
-                    onClick={() => { if (!isLocked(BACKUP_MUTATION_LOCK)) setRestoreTarget(backup.filename) }}
-                    disabled={backupActionBusy}
-                  >
-                    Restore
-                  </Button>
-                  <Button
-                    variant="destructive"
-                    size="xs"
-                    className="font-medium"
-                    onClick={() => handleDelete(backup.filename)}
-                    loading={deleting === backup.filename}
-                    disabled={backupActionBusy || Boolean(deleteConfirm && deleteConfirm.filename === backup.filename)}
-                  >
-                    Delete
-                  </Button>
-                </div>
+      {schedulerFailures.length > 0 && (
+        <SchedulerFailuresAlert failures={schedulerFailures} />
+      )}
+
+      <WorkspaceTabs
+        label="Backup sections"
+        idPrefix="backups-tab"
+        tabs={workspaceTabs}
+        activeTab={activeTab}
+        onChange={handleTabChange}
+      />
+
+      {/* Fund-State Snapshots Tab */}
+      {activeTab === 'snapshots' && (
+        <div
+          id="backups-tab-panel-snapshots"
+          role="tabpanel"
+          aria-labelledby="backups-tab-snapshots"
+        >
+          <Card padding="p-0" className="overflow-hidden">
+            <h2 className="sr-only">Fund-State Snapshots</h2>
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 px-4 sm:px-6 py-3.5 border-b border-gray-700 bg-gray-900/40">
+              <div className="flex flex-wrap items-center gap-3">
+                <FormSelect
+                  id="fund-state-filter"
+                  label="Fund"
+                  layout="inline"
+                  value={selectedFund}
+                  onChange={handleFundChange}
+                  options={fundFilterOptions}
+                  controlClassName="font-mono text-xs"
+                />
+                {renderLockNotice()}
               </div>
-            ))}
-          </div>
-        )}
-      </Card>
+              <SegmentedControl
+                label="Group snapshots"
+                value={groupBy}
+                onChange={handleGroupByChange}
+                options={GROUP_BY_OPTIONS}
+                size="xs"
+                className="flex items-center gap-1 self-start sm:self-auto"
+              />
+            </div>
+
+            {fundStateBackups.length === 0 ? (
+              <div className="px-4 sm:px-6 py-6">
+                <p className="text-gray-400 text-sm">
+                  No fund-state snapshots yet.{' '}
+                  {savedConfig.enabled
+                    ? 'The first one is created within a few minutes.'
+                    : 'Turn on Scheduled Backups in Settings to create them.'}
+                </p>
+              </div>
+            ) : activeSnapshotRows.length === 0 ? (
+              <div className="px-4 sm:px-6 py-6 flex flex-wrap items-center justify-between gap-3">
+                <p className="text-gray-400 text-sm">
+                  No fund-state snapshots found for <span className="font-mono text-gray-200">{selectedFund}</span>.
+                </p>
+                <Button variant="secondary" size="xs" onClick={() => handleFundChange('')}>
+                  Show all funds
+                </Button>
+              </div>
+            ) : (
+              <>
+                <div className="divide-y divide-gray-700/80">
+                  {groupBy === 'time'
+                    ? visibleSnapshotRows.map(snapshot => (
+                      <CollapsibleSection
+                        key={snapshot.snapshotId}
+                        as="button"
+                        defaultOpen={false}
+                        className=""
+                        summaryClassName="min-h-11 px-4 sm:px-6 py-3 text-sm hover:bg-gray-700/40"
+                        contentClassName="px-4 sm:px-6 pb-3.5 pt-2 bg-gray-900/40 border-t border-gray-700/50 space-y-2"
+                        title={(
+                          <span className="font-mono text-xs sm:text-sm text-gray-200 break-all">
+                            {snapshot.snapshotId}
+                            <span className="text-gray-400 font-normal">
+                              {' · '}{formatDateTime(snapshot.createdAt, 'local')}
+                              {' · '}{formatBytes(snapshot.sizeBytes)}{selectedFund ? ' (whole snapshot)' : ''}
+                              {' · '}{plural(snapshot.totalFiles, 'file')}
+                              {' · '}{selectedFund ? plural(snapshot.funds.length, 'matching fund') : plural(snapshot.funds.length, 'fund')}
+                            </span>
+                          </span>
+                        )}
+                      >
+                        {snapshot.funds.map(fund => (
+                          <div
+                            key={`${snapshot.snapshotId}:${fund.exchange}:${fund.pair}`}
+                            className="flex flex-wrap items-center justify-between gap-3 py-2 px-3 rounded-lg bg-gray-900/80 border border-gray-700/70 text-xs"
+                          >
+                            <span className="font-mono text-gray-300">
+                              {fund.exchange} &middot; {fund.pair} &middot; {plural(fund.files.length, 'file')}
+                            </span>
+                            <Button
+                              variant="warning"
+                              size="compact"
+                              className="font-medium"
+                              onClick={() => handleRestoreFundState(snapshot.snapshotId, fund.exchange, fund.pair, snapshot.placementIntentsCaptured)}
+                              disabled={backupActionBusy}
+                            >
+                              Restore Fund State
+                            </Button>
+                          </div>
+                        ))}
+                      </CollapsibleSection>
+                    ))
+                    : visibleSnapshotRows.map(group => (
+                      <CollapsibleSection
+                        key={`fund:${group.key}`}
+                        as="button"
+                        defaultOpen={false}
+                        className=""
+                        summaryClassName="min-h-11 px-4 sm:px-6 py-3 text-sm hover:bg-gray-700/40"
+                        contentClassName="px-4 sm:px-6 pb-3.5 pt-2 bg-gray-900/40 border-t border-gray-700/50 space-y-2"
+                        title={(
+                          <span className="font-mono text-xs sm:text-sm text-gray-200 break-all">
+                            {fundLabelOf(group.exchange, group.pair)}
+                            <span className="text-gray-400 font-normal">
+                              {' · '}{plural(group.entries.length, 'snapshot')}
+                              {' · '}{plural(group.totalFiles, 'file')}
+                            </span>
+                          </span>
+                        )}
+                      >
+                        {group.entries.map(entry => (
+                          <div
+                            key={`${group.key}:${entry.snapshotId}`}
+                            className="flex flex-wrap items-center justify-between gap-3 py-2 px-3 rounded-lg bg-gray-900/80 border border-gray-700/70 text-xs"
+                          >
+                            <span className="font-mono text-gray-300">
+                              {entry.snapshotId}
+                              <span className="text-gray-400">
+                                {' · '}{formatDateTime(entry.createdAt, 'local')}
+                                {' · '}{plural(entry.fileCount, 'file')}
+                                {' · '}{formatBytes(entry.snapshotSizeBytes)} (whole snapshot)
+                              </span>
+                            </span>
+                            <Button
+                              variant="warning"
+                              size="compact"
+                              className="font-medium"
+                              onClick={() => handleRestoreFundState(entry.snapshotId, group.exchange, group.pair, entry.placementIntentsCaptured)}
+                              disabled={backupActionBusy}
+                            >
+                              Restore Fund State
+                            </Button>
+                          </div>
+                        ))}
+                      </CollapsibleSection>
+                    ))}
+                </div>
+                <TablePaginationNav
+                  caption="Fund-state snapshots"
+                  page={safeSnapshotPage}
+                  setPage={setSnapshotPage}
+                  pageCount={snapshotPageCount}
+                  from={snapshotFrom}
+                  visibleLength={visibleSnapshotRows.length}
+                  total={activeSnapshotRows.length}
+                  showPageCount
+                  className="justify-between px-4 sm:px-6 py-3 mt-0 border-t border-gray-700 bg-gray-900/40"
+                />
+              </>
+            )}
+          </Card>
+        </div>
+      )}
+
+      {/* Full Archives Tab */}
+      {activeTab === 'archives' && (
+        <div
+          id="backups-tab-panel-archives"
+          role="tabpanel"
+          aria-labelledby="backups-tab-archives"
+        >
+          <Card padding="p-6">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-4">
+              <h2 className="text-lg font-semibold">Full Archives ({backups.length})</h2>
+              {renderLockNotice()}
+            </div>
+            {backups.length === 0 ? (
+              <p className="text-gray-400 text-sm">No backups yet. Create one manually or wait for the scheduled backup.</p>
+            ) : (
+              <div className="space-y-2">
+                {backups.map(backup => (
+                  <div key={backup.filename} className="flex items-center justify-between p-3 bg-gray-700/50 rounded-lg">
+                    <div className="flex-1 min-w-0">
+                      <div className="text-sm font-mono text-gray-200 truncate">{backup.filename}</div>
+                      <div className="text-xs text-gray-400 mt-0.5">
+                        {formatDateTime(backup.createdAt, 'local')} &middot; {formatBytes(backup.sizeBytes)}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 ml-4 shrink-0">
+                      <Button
+                        variant="warning"
+                        size="xs"
+                        className="font-medium"
+                        onClick={() => { if (!isLocked(BACKUP_MUTATION_LOCK)) setRestoreTarget(backup.filename) }}
+                        disabled={backupActionBusy}
+                      >
+                        Restore
+                      </Button>
+                      <Button
+                        variant="destructive"
+                        size="xs"
+                        className="font-medium"
+                        onClick={() => handleDelete(backup.filename)}
+                        loading={deleting === backup.filename}
+                        disabled={backupActionBusy || Boolean(deleteConfirm && deleteConfirm.filename === backup.filename)}
+                      >
+                        Delete
+                      </Button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </Card>
+        </div>
+      )}
+
+      {/* Settings Tab (kept mounted with hidden + inert so unsaved drafts survive tab switches) */}
+      <div
+        id="backups-tab-panel-settings"
+        role="tabpanel"
+        aria-labelledby="backups-tab-settings"
+        hidden={activeTab !== 'settings'}
+        inert={activeTab !== 'settings'}
+      >
+        <Card padding="p-6">
+          <h2 className="text-xl font-semibold mb-4">Backup Settings</h2>
+
+          <fieldset disabled={saving} className="min-w-0">
+            {/* Enable toggle */}
+            <div className="flex items-center gap-3 mb-4">
+              <ToggleSwitch
+                name="backup-enabled"
+                label="Enable Scheduled Backups"
+                checked={config.enabled}
+                onChange={next => setField('enabled', next)}
+                hint="Also turns the fund-state snapshots on or off."
+              />
+            </div>
+
+            <div className="space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <FormSelect
+                  id="backup-interval"
+                  label="Backup Interval"
+                  density="standard"
+                  value={config.intervalMs}
+                  onChange={value => setField('intervalMs', parseInt(value))}
+                  options={INTERVAL_OPTIONS}
+                />
+                <FormSelect
+                  id="fund-state-interval"
+                  label="Fund-State Snapshot Interval"
+                  density="standard"
+                  value={config.fundStateIntervalMs}
+                  onChange={value => setField('fundStateIntervalMs', parseInt(value))}
+                  options={FUND_STATE_INTERVAL_OPTIONS}
+                  hint="Small recovery copies of each fund's fills, position, and manual trades"
+                />
+                <FormInput
+                  id="backup-max-count"
+                  label="Max Backups"
+                  density="standard"
+                  type="number"
+                  value={config.maxBackups}
+                  error={validationErrors.maxBackups}
+                  onChange={value => setField('maxBackups', value)}
+                  min={MAX_BACKUPS.min}
+                  max={MAX_BACKUPS.max}
+                  hint="Oldest backups are pruned automatically"
+                />
+                <FormInput
+                  id="fund-state-max-count"
+                  label="Fund-State Snapshots"
+                  density="standard"
+                  type="number"
+                  value={config.fundStateMaxBackups}
+                  error={validationErrors.fundStateMaxBackups}
+                  onChange={value => setField('fundStateMaxBackups', value)}
+                  min={MAX_FUND_STATE_BACKUPS.min}
+                  max={MAX_FUND_STATE_BACKUPS.max}
+                  hint={fundStateRetentionHint(config.fundStateIntervalMs)}
+                />
+              </div>
+
+              {/* Include price cache */}
+              <FormCheckbox
+                label={
+                  <>
+                    Include price cache files{' '}
+                    <span className="text-xs text-gray-400">(~45MB per exchange, can be regenerated)</span>
+                  </>
+                }
+                checked={config.includePriceCache}
+                onChange={checked => setField('includePriceCache', checked)}
+              />
+            </div>
+
+          </fieldset>
+        </Card>
+      </div>
     </SettingsPageLayout>
   )
 }
