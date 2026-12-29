@@ -30,6 +30,10 @@ const changesAggressiveness = (current, save) => {
   });
 };
 
+/** Whether a save moves the fund between paper and live. */
+const changesDryRun = (exchange, pair, save) => Object.hasOwn(save, 'dryRun')
+  && (save.dryRun === true) !== (getFundConfig(exchange, pair).dryRun === true);
+
 /**
  * Auto-follow rules for a regime save. Enabling needs the fund's VALUES to sit
  * on a level (the stored label can be wrong), and records that level. A manual
@@ -71,8 +75,7 @@ const prepareConfigUpdate = ({
   onProductRejected = (/** @type {{productId: unknown, errors: string[]}} */ _rejection) => {},
 }) => {
   const fundUpdates = { ...updates };
-  if (Object.hasOwn(fundUpdates, 'dryRun')
-    && (fundUpdates.dryRun === true) !== (getFundConfig(exchange, pair).dryRun === true)
+  if (changesDryRun(exchange, pair, fundUpdates)
     && shouldAutoResumeRegime(exchange, pair)) {
     return { valid: false, status: 409, error: DRY_RUN_WHILE_RUNNING_ERROR, errors: [] };
   }
@@ -101,28 +104,47 @@ const prepareConfigUpdate = ({
   return { valid: true, errors: [], fundUpdates, regimeUpdates, engineUpdates };
 };
 
+/** Send a save's engine-visible values; resolves to the failure reason, or null once applied. */
+const applyToEngine = async (exchange, pair, engineUpdates, ipc) => {
+  try {
+    const result = await ipc.request(IPC_CHANNELS.REGIME_UPDATE_CONFIG, engineUpdates, exchange, pair);
+    if (result?.success === false) return result.error || result.message || 'Engine rejected config update';
+    if (result?.applied === false) return result.error || result.message || 'Engine did not apply config update';
+    return null;
+  } catch (err) {
+    return err.message;
+  }
+};
+
 /**
  * Merge into the stored blocks: a save carries only the fields the operator
  * changed, so engine-owned regime values it omits (e.g. maxUsdcDeployed
  * credited by a take-profit after the form loaded, optimizer outputs,
  * correction metadata) are never reverted to a stale draft (#1395).
  * No engine request is sent when nothing engine-visible changed.
- * Disk errors propagate; only an IPC failure is persisted-but-not-applied.
+ *
+ * A save with `depositedCapital` asks the engine first and writes only once it
+ * accepts: the fund's saved state outranks the config value, and no start copies
+ * the config into it, so a config-only write would never take effect (#3506).
+ * A Dry Run change keeps the config-first order, because the stopped-fund
+ * handler reads the mode from disk. Disk errors propagate.
  */
 const persistConfigUpdate = async (exchange, pair, prepared, ipc) => {
   const { fundUpdates, regimeUpdates, engineUpdates } = prepared;
   const updates = { ...fundUpdates };
   if (Object.keys(regimeUpdates).length) updates.regime = regimeUpdates;
-  if (Object.keys(updates).length) await updateFundConfigAsync(exchange, pair, updates);
-  if (Object.keys(engineUpdates).length) {
-    try {
-      const result = await ipc.request(IPC_CHANNELS.REGIME_UPDATE_CONFIG, engineUpdates, exchange, pair);
-      if (result?.success === false) throw new Error(result.error || result.message || 'Engine rejected config update');
-      if (result?.applied === false) throw new Error(result.error || result.message || 'Engine did not apply config update');
-    } catch (err) {
-      return { persisted: true, applied: false, error: err.message };
-    }
-  }
+  const persist = async () => {
+    if (Object.keys(updates).length) await updateFundConfigAsync(exchange, pair, updates);
+  };
+  const engineFirst = Object.hasOwn(engineUpdates, 'depositedCapital')
+    && !changesDryRun(exchange, pair, fundUpdates);
+
+  if (!engineFirst) await persist();
+  const error = Object.keys(engineUpdates).length
+    ? await applyToEngine(exchange, pair, engineUpdates, ipc)
+    : null;
+  if (error !== null) return { persisted: !engineFirst, applied: false, error };
+  if (engineFirst) await persist();
   return { persisted: true, applied: true };
 };
 

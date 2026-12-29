@@ -387,13 +387,17 @@ module.exports = (app, deps) => {
 
     const result = await persistConfigUpdate(exchange, pair, prepared, getIPC(exchange));
     if (!result.applied) {
-      logger.error(`❌ 🚨 [${exchange}/${pair}] Config persisted but live engine update failed: ${result.error}`, {
+      const { persisted } = result;
+      const outcome = persisted
+        ? 'Config was saved but the live engine did not apply it'
+        : 'Nothing was saved because the engine did not confirm the change';
+      logger.error(`❌ 🚨 [${exchange}/${pair}] ${outcome}: ${result.error}`, {
         action: 'update-config', channel: IPC_CHANNELS.REGIME_UPDATE_CONFIG,
-        persisted: true, applied: false, error: result.error,
+        persisted, applied: false, error: result.error,
       });
       return res.status(503).json({
-        success: false, persisted: true, applied: false,
-        error: `Config was saved but the live engine did not apply it: ${result.error}`,
+        success: false, persisted, applied: false,
+        error: `${outcome}: ${result.error}`,
         config: getFundConfig(exchange, pair),
       });
     }

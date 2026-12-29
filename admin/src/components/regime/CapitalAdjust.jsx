@@ -70,10 +70,6 @@ function CapitalAdjust({ apy, exchange, pairQuery, fetchConfig, fetchStatus, add
           message: `${formatMoney(delta, { signed: true })} applied — deposited: ${formatMoney(appliedDeposited)}, max: ${formatMoney(appliedMax)}`,
         })
         await Promise.all([fetchConfig?.(), fetchStatus?.()])
-      } else if (kind === 'notApplied') {
-        saved = true
-        addToast?.({ type: 'warning', title: 'Capital saved, not yet live', message: 'Restart the engine to apply it.' })
-        await Promise.all([fetchConfig?.(), fetchStatus?.()])
       } else {
         addToast?.({ type: 'error', title: 'Adjust Failed', message })
       }
