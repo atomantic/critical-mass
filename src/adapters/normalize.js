@@ -66,7 +66,7 @@ const validateProductIncrements = (raw, exchange, productId, endpoint) => {
   const field = (/** @type {'baseIncrement'|'quoteIncrement'|'baseMinSize'} */ name) => {
     const value = raw[name];
     if (!isPositiveDecimal(value)) {
-      throw createNetworkError(`${exchange} returned invalid ${name} for ${productId}: ${String(value)}`, endpoint);
+      throw createNetworkError(`${exchange} returned invalid ${name} for ${productId}: ${JSON.stringify(value)}`, endpoint);
     }
     return String(value).trim();
   };
