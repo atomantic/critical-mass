@@ -1,6 +1,7 @@
 import { memo } from 'react'
 import Button from './ui/Button'
 import ClearableFilterInput from './ui/ClearableFilterInput'
+import { FormSelect } from './ui/FormControls'
 import SegmentedControl from './ui/SegmentedControl'
 import { formatExchangeName } from './exchangeStyles'
 import { SORT_OPTIONS, TRIAGE_FILTERS } from '../utils/fleetTriage.mjs'
@@ -80,33 +81,37 @@ const FleetTriageToolbar = memo(function FleetTriageToolbar({
             inputClass="!bg-gray-900 min-h-11 md:pointer-fine:min-h-8 text-xs rounded-md"
           />
         )}
-        <select
-          aria-label="Filter by exchange"
+        <FormSelect
+          label="Filter by exchange"
+          labelClassName="sr-only"
+          layout="inline"
+          density="compact"
           value={exchangeFilter}
-          onChange={(event) => onExchangeFilterChange(event.target.value)}
-          className="min-h-11 md:pointer-fine:min-h-8 bg-gray-900 border border-gray-600 text-gray-200 text-xs rounded-md px-2.5 py-1.5 focus:outline-hidden focus:border-blue-500 focus-visible:ring-2 focus-visible:ring-blue-400"
-        >
-          <option value="all">All exchanges</option>
-          {exchangeOptions.map((exchange) => (
-            <option key={exchange} value={exchange}>
-              {formatExchangeName(exchange)}
-            </option>
-          ))}
-        </select>
+          onChange={onExchangeFilterChange}
+          options={[
+            { value: 'all', label: 'All exchanges' },
+            ...exchangeOptions.map((exchange) => ({
+              value: exchange,
+              label: formatExchangeName(exchange),
+            })),
+          ]}
+          controlClassName="!bg-gray-900 min-h-11 md:pointer-fine:min-h-8 text-xs rounded-md"
+        />
 
         <div className="inline-flex items-center gap-1">
-          <select
-            aria-label="Sort funds"
+          <FormSelect
+            label="Sort funds"
+            labelClassName="sr-only"
+            layout="inline"
+            density="compact"
             value={sortField}
-            onChange={(event) => onSortFieldChange(event.target.value)}
-            className="min-h-11 md:pointer-fine:min-h-8 bg-gray-900 border border-gray-600 text-gray-200 text-xs rounded-md px-2.5 py-1.5 focus:outline-hidden focus:border-blue-500 focus-visible:ring-2 focus-visible:ring-blue-400"
-          >
-            {SORT_OPTIONS.map((option) => (
-              <option key={option.id} value={option.id}>
-                Sort: {option.label}
-              </option>
-            ))}
-          </select>
+            onChange={onSortFieldChange}
+            options={SORT_OPTIONS.map((option) => ({
+              value: option.id,
+              label: `Sort: ${option.label}`,
+            }))}
+            controlClassName="!bg-gray-900 min-h-11 md:pointer-fine:min-h-8 text-xs rounded-md"
+          />
           <Button
             type="button"
             variant="secondary"

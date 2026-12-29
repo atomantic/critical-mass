@@ -14,6 +14,7 @@ export default function SegmentedControl({
   size = 'sm',
   touchTarget,
   className = 'flex gap-2',
+  buttonClassName = '',
   ...rest
 }) {
   const groupLabel = typeof label === 'string' ? label.trim() : ''
@@ -33,6 +34,7 @@ export default function SegmentedControl({
             variant={isSelected ? activeVariant : inactiveVariant}
             size={size}
             touchTarget={touchTarget}
+            className={buttonClassName}
             aria-pressed={isSelected}
             disabled={option.disabled}
           >

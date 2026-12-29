@@ -349,9 +349,11 @@ function KeysConfig({ exchange, funds = [], onSave }) {
           )}
         </div>
         <p className="text-gray-400 text-sm mb-3">
-          {fundPairs.length > 0
-            ? `These keys are shared by all ${plural(funds.length, `${exchangeName} fund`)}: ${pairList}.`
-            : `These keys will be shared by all ${exchangeName} funds you create.`}
+          {fundPairs.length === 1
+            ? `These keys are used by 1 ${exchangeName} fund: ${pairList}.`
+            : fundPairs.length > 1
+              ? `These keys are shared by all ${plural(fundPairs.length, `${exchangeName} fund`)}: ${pairList}.`
+              : `These keys will be shared by all ${exchangeName} funds you create.`}
         </p>
         <p className="text-gray-400 text-xs mb-6">
           {configured && createdAt ? `Stored on ${formatDateTime(createdAt, 'local')}` : ' '}
