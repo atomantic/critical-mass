@@ -10,7 +10,7 @@ const {
 } = require('../base-adapter');
 const {
   parseStrictNonNegativeDecimal, parseOpenOrderFilledSize, withFilledSizeKnown, prepareLimitOrder, buildRejectedLimitOrderResult, toOrderFill, toReconciliationFill,
-  takeReconciliationTradeId, priceTradeFees: priceTradeFeesShared, toAccountFeeRates,
+  takeReconciliationTradeId, priceTradeFees: priceTradeFeesShared, toAccountFeeRates, parseBidAsk,
 } = require('../normalize');
 const {
   createNetworkError, createPublicNetworkError, createPublicRequester, createExchangeRequester,
@@ -347,10 +347,7 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep, random = M
   adapter.getBidAsk = async (productId) => {
     const symbol = toGeminiSymbol(productId);
     const ticker = await readPublic(`/v1/pubticker/${symbol}`);
-    return {
-      bid: parseFloat(ticker.bid),
-      ask: parseFloat(ticker.ask),
-    };
+    return parseBidAsk('gemini', productId, ticker?.bid, ticker?.ask);
   };
 
   /**
