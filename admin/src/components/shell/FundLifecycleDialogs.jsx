@@ -21,9 +21,9 @@ export default function FundLifecycleDialogs({
           id="close-fund"
           title={<>Close <span className="font-mono text-yellow-400">{currentExchange}/{currentPair}</span>?</>}
           description={<>
-            This blocks all new entries immediately. Existing take-profit orders
-            will remain in place, and the fund will close automatically
-            after the current cycle's TP fills.
+            This blocks all new buys and cancels any resting buy orders. Take-profit orders stay in place.
+            The fund closes automatically once every open position has sold. If it holds no positions,
+            it closes as soon as any resting buys are cancelled and outstanding orders settle.
           </>}
           descriptionClassName="text-gray-300 text-sm mb-2"
           confirmLabel="Close Fund"
@@ -36,6 +36,7 @@ export default function FundLifecycleDialogs({
         >
           <p className="text-gray-400 text-xs mb-4">
             You can reactivate the fund while it is still draining, or reopen it after it closes.
+            Cancelled buy orders are not restored.
           </p>
           <FormInput
             id="close-fund-reason"

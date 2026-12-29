@@ -38,7 +38,7 @@ function RegimeControls({ regimeRunning, regimeDryRun, regimeLifecycle, wsConnec
                   className="font-medium"
                   onClick={requestClose}
                   loading={pendingAction === 'close'}
-                  title="Block new entries; auto-close after current cycle's TP fills"
+                  title="Block new buys and cancel resting ones. The fund closes once every open position has sold."
                 >
                   Close Fund
                 </Button>

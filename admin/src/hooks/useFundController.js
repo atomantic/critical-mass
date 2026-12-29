@@ -263,7 +263,7 @@ export default function useFundController({ location, navigate, addToast, isGlob
     onSuccess: () => updateRegimeControls({ regimeRunning: false }),
   })
 
-  // Close drains the current cycle, then auto-stops.
+  // Close drains all open positions, then auto-stops.
   const submitClose = () => runFundAction('close', {
     path: 'close',
     body: { reason: closeFundReason || undefined },
@@ -276,7 +276,7 @@ export default function useFundController({ location, navigate, addToast, isGlob
       addToast({
         type: 'success',
         title: `Draining ${currentExchange}/${currentPair}`,
-        message: 'New entries blocked. Fund will close after the current cycle\'s TP fills.',
+        message: 'New buys blocked. The fund closes once every open position has sold.',
       })
     },
   })
