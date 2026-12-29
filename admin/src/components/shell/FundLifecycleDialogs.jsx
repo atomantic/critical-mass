@@ -111,7 +111,7 @@ export default function FundLifecycleDialogs({
           onClose={cancel}
         >
           <p className="text-gray-400 text-xs mb-4">
-            This wipes the in-memory dry-run history. Live positions and fills are not affected.
+            This removes the simulated position, orders and history, and returns settings tuned during the simulation to their saved values. Live positions and fills are not affected.
           </p>
         </ConfirmDialog>
       )}

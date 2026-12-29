@@ -373,7 +373,7 @@ function VenueCard({ venue, status, alertBps }) {
             <p className="mt-1 text-xs text-gray-400">* The order book ran out before the quoted size.</p>
           )}
           {venue.failedBooks?.length > 0 && (
-            <p className="mt-1 text-xs text-yellow-300">{venue.failedBooks.length} order book(s) failed to load this poll.</p>
+            <p className="mt-1 text-xs text-yellow-300">{plural(venue.failedBooks.length, 'order book')} failed to load this poll.</p>
           )}
           {topRoute && (
             <p className="mt-2 text-xs text-gray-300">
