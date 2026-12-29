@@ -241,8 +241,7 @@ function ContractSetup({ initialContract, held, reloadHeld }) {
 
   const applyScreenshot = (extracted) => {
     if (getDraftState().saving) return false
-    const screenType = extracted.screenType || 'select'
-    if (screenType !== 'select' && !hasContractFields(extracted)) return false
+    if (!hasContractFields(extracted)) return false
     // The screenshot shows an expiry but it could not be read. Saving would
     // keep the old expiry under the new target and stop, so leave it blank.
     const expiryUnreadable = !extracted.expiryISO && Boolean(extracted.expiresIn || extracted.expiresOn)
