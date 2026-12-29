@@ -206,3 +206,56 @@ it('reopens a dirty ModalDialog and prompts if a second Escape fires close direc
   expect(onClose).not.toHaveBeenCalled()
   expect(screen.getByRole('dialog', { name: 'Discard Unsaved Changes?' })).toBeTruthy()
 })
+
+it('supports right-aligned drawer layout mode with focus, Escape, backdrop click, and canDismiss guard', () => {
+  let locked = true
+  const onClose = vi.fn()
+  function DrawerHost() {
+    const [open, setOpen] = useState(false)
+    return (
+      <>
+        <button onClick={() => setOpen(true)}>Open Drawer</button>
+        {open && (
+          <ModalDialog
+            drawer
+            labelledBy="drawer-title"
+            canDismiss={() => !locked}
+            onClose={() => { onClose(); setOpen(false) }}
+          >
+            <h2 id="drawer-title">Reconcile Ledger</h2>
+            <button data-dialog-initial-focus="">Close Drawer</button>
+          </ModalDialog>
+        )}
+      </>
+    )
+  }
+
+  render(<DrawerHost />)
+  const invoker = screen.getByRole('button', { name: 'Open Drawer' })
+  invoker.focus()
+  fireEvent.click(invoker)
+
+  const dialog = screen.getByRole('dialog', { name: 'Reconcile Ledger' })
+  expect(dialog.className).toContain('ml-auto')
+  expect(dialog.className).toContain('h-dvh')
+  expect(dialog.className).toContain('overflow-hidden')
+  expect(dialog.firstElementChild.className).toContain('h-full')
+  expect(dialog.firstElementChild.className).toContain('flex-col')
+  expect(dialog.firstElementChild.className).not.toContain('p-6')
+  expect(document.activeElement).toBe(within(dialog).getByRole('button', { name: 'Close Drawer' }))
+
+  // Blocked while canDismiss returns false
+  const blockedCancel = new Event('cancel', { cancelable: true })
+  act(() => { dialog.dispatchEvent(blockedCancel) })
+  expect(blockedCancel.defaultPrevented).toBe(true)
+  fireEvent.click(dialog)
+  expect(onClose).not.toHaveBeenCalled()
+  expect(screen.getByRole('dialog', { name: 'Reconcile Ledger' })).toBe(dialog)
+
+  // Unlocking allows backdrop click to close and restore focus
+  locked = false
+  fireEvent.click(dialog)
+  expect(onClose).toHaveBeenCalledTimes(1)
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(document.activeElement).toBe(invoker)
+})

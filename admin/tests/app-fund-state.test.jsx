@@ -38,6 +38,7 @@ beforeAll(async () => {
   window.history.replaceState({}, '', '/coinbase/BTC-USDC/config')
   const warmupApi = mockApi([
     'GET /api/coinbase/regime/status?pair=BTC-USDC',
+    'GET /api/coinbase/regime/manual-trades?pair=BTC-USDC',
     'GET /api/coinbase/config?pair=BTC-USDC',
     'GET /api/exchanges',
     'GET /api/gemini/regime/status?pair=BTC-USDC',
@@ -51,6 +52,7 @@ beforeAll(async () => {
     })) }))
     if (url.includes('/gemini/')) return Promise.resolve(response({}, false))
     if (url.includes('/regime/status')) return Promise.resolve(response(status(true, true)))
+    if (url.includes('/regime/manual-trades')) return Promise.resolve(response({ success: true, trades: [] }))
     return Promise.resolve(response(config(111, true)))
   }, { manualCleanup: true })
   try {

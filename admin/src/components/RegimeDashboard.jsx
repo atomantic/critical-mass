@@ -76,9 +76,16 @@ function RegimeDashboard({ exchange = 'coinbase', pair, onStart, starting = fals
   const { addToast } = useToast()
   const [activeTab, setActiveTab] = useQueryTab(DASHBOARD_TAB_IDS, 'overview')
   const {
-    status, config, loading, fillsLoading, chartLoading, error, stale, retry, fillsUnavailable, liveFills, fillAggregates, presets, isRunning, prevPrice,
+    status, config, loading, fillsLoading, chartLoading, chartError, candleError, retryChart, retryCandles, error, stale, retry, fillsUnavailable, liveFills, fillAggregates, presets, presetsError, retryPresets, isRunning, prevPrice,
     priceHistory, atrHistory, regimeHistory, unreachable, fetchStatus, fetchConfig, fetchFills,
   } = useRegimeDashboardData(exchange, pair, pairQuery)
+  const formattedChartError = chartError ? formatOperatorErrorText(chartError, { exchange }) : null
+  const formattedCandleError = candleError ? formatOperatorErrorText(candleError, { exchange }) : null
+  const formattedPriceChartError = [formattedChartError, formattedCandleError].filter(Boolean).join(' ') || null
+  const retryPriceChart = useCallback(() => Promise.all([
+    ...(chartError ? [retryChart()] : []),
+    ...(!chartError && candleError ? [retryCandles()] : []),
+  ]), [chartError, candleError, retryChart, retryCandles])
   const { shellBannerActive, statusError } = useFundConnectivity()
   const forceRefreshFills = useCallback(() => fetchFills({ force: true }), [fetchFills])
   useRegisterFundRetry(retry)
@@ -639,6 +646,8 @@ function RegimeDashboard({ exchange = 'coinbase', pair, onStart, starting = fals
                       atr={atrHistory.length ? atrHistory.at(-1).atr1m : market.atr1m}
                       kFactor={config?.kFactor}
                       height={280}
+                      error={formattedPriceChartError}
+                      onRetry={retryPriceChart}
                     />}
                   </PanelErrorBoundary>
 
@@ -703,6 +712,8 @@ function RegimeDashboard({ exchange = 'coinbase', pair, onStart, starting = fals
                       atrData={atrHistory}
                       regimeData={regimeHistory}
                       height={200}
+                      error={formattedChartError}
+                      onRetry={retryChart}
                     />
                   )}
                 </PanelErrorBoundary>
@@ -749,6 +760,8 @@ function RegimeDashboard({ exchange = 'coinbase', pair, onStart, starting = fals
                     isRunning={isRunning}
                     config={config}
                     presets={presets}
+                    presetsError={presetsError}
+                    onRetryPresets={retryPresets}
                     exchange={exchange}
                     pairQuery={pairQuery}
                     onConfigUpdate={fetchConfig}

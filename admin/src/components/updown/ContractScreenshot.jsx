@@ -15,6 +15,7 @@ import { apiGet, apiRequest } from '../../utils/apiClient'
 import { formatOperatorErrorText } from '../../utils/formatOperatorError.mjs'
 import { pnlColorClass } from '../../utils/pnlFormat.mjs'
 import { hasContractFields } from '../../utils/screenshotContractFields.mjs'
+import { readStorageItem, writeStorageItem } from '../../utils/safeStorage.mjs'
 
 const quoteUsdOptions = { decimals: 0, maxDecimals: 3 }
 
@@ -56,8 +57,8 @@ async function prepareScreenshot(file) {
 export default function ContractScreenshot({ rootRef: dropZoneRef, saving, onApply }) {
   // Screenshot AI state
   const { data: providers, error: providersError, reload: loadProviders } = useOwnedResource(readProviders) // null = not loaded
-  const [selectedProvider, setSelectedProvider] = useState(() => localStorage.getItem(LS_PROVIDER_KEY) || '')
-  const [selectedModel, setSelectedModel] = useState(() => localStorage.getItem(LS_MODEL_KEY) || '')
+  const [selectedProvider, setSelectedProvider] = useState(() => readStorageItem(LS_PROVIDER_KEY, '') || '')
+  const [selectedModel, setSelectedModel] = useState(() => readStorageItem(LS_MODEL_KEY, '') || '')
   const [analyzing, setAnalyzing] = useState(false)
   const [preview, setPreview] = useState(null) // extracted data from AI
   const [quoteDraft, setQuoteDraft] = useState(null) // quote body that the app accepted for this preview
@@ -98,10 +99,10 @@ export default function ContractScreenshot({ rootRef: dropZoneRef, saving, onApp
 
   // Persist provider/model selection
   useEffect(() => {
-    if (selectedProvider) localStorage.setItem(LS_PROVIDER_KEY, selectedProvider)
+    if (selectedProvider) writeStorageItem(LS_PROVIDER_KEY, selectedProvider)
   }, [selectedProvider])
   useEffect(() => {
-    if (selectedModel) localStorage.setItem(LS_MODEL_KEY, selectedModel)
+    if (selectedModel) writeStorageItem(LS_MODEL_KEY, selectedModel)
   }, [selectedModel])
 
   // Auto-select model when provider changes

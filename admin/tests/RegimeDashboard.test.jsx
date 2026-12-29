@@ -82,6 +82,7 @@ beforeEach(() => {
     if (url.includes('/regime/config')) return { config }
     if (url.includes('/regime/status')) return { status: fixture.status }
     if (url.includes('/regime/fills')) return { detailFills: [], fillCount: 0, fillCycleGroups: [] }
+    if (url.includes('/candles')) return { candles: [] }
     if (url.includes('/presets/')) return { presets }
     return {}
   })

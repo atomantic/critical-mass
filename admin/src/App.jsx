@@ -23,7 +23,9 @@ import {
   BackupRestore, RegimeDashboard, Systems, AIProviders, LogViewer, GatewayAccess, UpDownDashboard,
   ScorecardAnalysis, SentinelDashboard, ArbitrageDashboard,
 } from './routeChunks'
-import { buildExchangeKeysPath } from './utils/setupReturn.mjs'
+import { buildExchangeKeysPath, RESUME_ADD_FUND } from './utils/setupReturn.mjs'
+import { clearAddFundDraft, consumeAddFundDraft } from './utils/addFundDraft.mjs'
+import { AGGRESSIVENESS_LEVEL_META } from './components/regime/aggressiveness'
 import AlertBanner from './components/sentinel/AlertBanner'
 import SentinelProvider from './components/sentinel/SentinelProvider'
 import LegacyDcaBanner from './components/LegacyDcaBanner'
@@ -270,7 +272,39 @@ function AppContent() {
   })
 
   const [addFundDialogOpen, setAddFundDialogOpen] = useState(false)
-  const openAddFund = () => setAddFundDialogOpen(true)
+  const [restoredAddFundDraft, setRestoredAddFundDraft] = useState(null)
+  const openAddFund = () => {
+    clearAddFundDraft()
+    setRestoredAddFundDraft(null)
+    setAddFundDialogOpen(true)
+  }
+  const closeAddFund = useCallback(() => {
+    setAddFundDialogOpen(false)
+    setRestoredAddFundDraft(null)
+  }, [])
+  useEffect(() => {
+    if (!location.search) return
+    const params = new URLSearchParams(location.search)
+    if (params.get('resume') !== RESUME_ADD_FUND || params.has('returnTo')) return
+    params.delete('resume')
+    const nextSearch = params.toString()
+    const nextUrl = `${location.pathname}${nextSearch ? `?${nextSearch}` : ''}${location.hash}`
+    navigate(nextUrl, { replace: true, skipBlocker: true })
+    const validExchanges = Array.from(new Set([
+      'coinbase',
+      'gemini',
+      'cryptocom',
+      ...(exchanges || []).map((fund) => fund.name).filter(Boolean),
+    ]))
+    const draft = consumeAddFundDraft({
+      expectedReturnTo: location.pathname,
+      validExchanges,
+      validPresets: Object.keys(AGGRESSIVENESS_LEVEL_META),
+    })
+    if (!draft) return
+    setRestoredAddFundDraft(draft)
+    setAddFundDialogOpen(true)
+  }, [location.pathname, location.search, location.hash, navigate, exchanges])
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const [backgroundWarning, setBackgroundWarning] = useState(null)
   const dismissBackgroundWarning = useCallback(() => setBackgroundWarning(null), [])
@@ -403,8 +437,8 @@ function AppContent() {
 
         <LedgerHealthBannerRegistrar
           active={ledgerHealth.reconcileAvailable && ledgerHealth.hasLedgerAttention}
-          coverage={positionCoverage}
-          fillDrift={fillDrift}
+          coverage={ledgerHealth.hasLedgerGap ? positionCoverage : null}
+          fillDrift={ledgerHealth.ownMissingOrders > 0 || ledgerHealth.hasLedgerGap ? fillDrift : null}
           manualTradesAttentionCount={ledgerHealth.manualTradesAttentionCount}
           asset={ledgerHealth.asset}
           exchange={currentExchange}
@@ -420,7 +454,8 @@ function AppContent() {
           addToast={addToast}
           fetchExchanges={fetchExchanges}
           addFundDialogOpen={addFundDialogOpen}
-          setAddFundDialogOpen={setAddFundDialogOpen}
+          onCloseAddFund={closeAddFund}
+          initialAddFundDraft={restoredAddFundDraft}
           fundActions={fundActions}
         />
 
@@ -505,7 +540,7 @@ function AppContent() {
                     <Route path={routePaths.keys} element={<Navigate to={buildExchangeKeysPath(currentExchange, { exchange: currentExchange, pair: currentPair })} replace />} />
 
                     {/* PM2 Logs - per exchange engine */}
-                    <Route path={routePaths.logs} element={<LogViewer key={currentExchange} processName={`critical-mass-${currentExchange}`} exchange={currentExchange} />} />
+                    <Route path={routePaths.logs} element={<LogViewer key={currentExchange} processName={`critical-mass-${currentExchange}`} exchange={currentExchange} pair={currentPair} />} />
 
                   </>)}
 
@@ -539,6 +574,7 @@ function AppContent() {
           asset={ledgerHealth.asset}
           quoteCurrency={ledgerHealth.quoteCurrency}
           isDryRun={Boolean(regimeDryRun)}
+          engineUnavailable={ledgerHealth.engineUnavailable}
           fetchStatus={ledgerHealth.refreshStatus}
           fetchFills={ledgerHealth.refreshFills}
           addToast={addToast}

@@ -69,3 +69,32 @@ export function buildLogDownloadFilename(processName, exchange, now = new Date()
   ].join('-') + `-${pad2(now.getHours())}${pad2(now.getMinutes())}${pad2(now.getSeconds())}`
   return `${slug}-${stamp}.log`
 }
+
+const REGEX_META_CHARS = /[.*+?^${}()|[\]\\]/g
+
+/**
+ * Build an exact delimited matcher for a trading pair in shared exchange log lines.
+ * Requires non-identifier boundaries around the pair token so prefixes/suffixes
+ * never collide (e.g. `BTC-USD` will not match `[BTC-USDC]`, `[WBTC-USD]`, or `BTC-USD-PERP`).
+ *
+ * @param {string | null | undefined} pair
+ * @returns {RegExp | null}
+ */
+export function buildPairLogMatcher(pair) {
+  const normalized = typeof pair === 'string' ? pair.trim().toLowerCase() : ''
+  if (!normalized) return null
+  const escaped = normalized.replace(REGEX_META_CHARS, '\\$&')
+  return new RegExp(`(?:^|[^a-z0-9_-])${escaped}(?:$|[^a-z0-9_-])`)
+}
+
+/**
+ * Test whether a lowercased log line contains an exact delimited match for `matcher`.
+ *
+ * @param {string} lineLower
+ * @param {RegExp | null} matcher
+ * @returns {boolean}
+ */
+export function matchesPairLogLine(lineLower, matcher) {
+  if (!matcher) return true
+  return matcher.test(lineLower)
+}

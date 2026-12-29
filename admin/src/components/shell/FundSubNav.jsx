@@ -132,22 +132,30 @@ export default function FundSubNav({
     <nav aria-label="Fund views" className="bg-gray-800 border-b border-gray-700">
       <div className="max-w-[95%] xl:max-w-[1400px] 2xl:max-w-[1800px] 3xl:max-w-[2000px] mx-auto px-4 2xl:px-6">
         <div className="flex flex-col xl:flex-row xl:items-center gap-0 xl:gap-2">
-          <div className="flex flex-wrap w-full xl:w-auto gap-x-1 gap-y-1 min-w-0">
-            {!fundsUnavailable && tabs.map(tab => (
-              <Link
-                key={tab.path}
-                to={buildPath(tab.path)}
-                aria-current={isActiveTab(tab.path) ? 'page' : undefined}
-                className={`min-h-11 inline-flex items-center px-3 sm:px-4 py-2.5 sm:py-3 text-xs sm:text-sm font-medium transition-colors whitespace-nowrap border-b-2 ${
-                  isActiveTab(tab.path)
-                    ? 'text-white border-blue-500'
-                    : 'text-gray-400 hover:text-white border-transparent forced-colors:border-b-0 forced-colors:pb-[calc(0.625rem+2px)] sm:forced-colors:pb-[calc(0.75rem+2px)]'
-                }`}
-              >
-                {tab.name}
-              </Link>
-            ))}
-          </div>
+          {!fundsUnavailable && (
+            <div className="relative w-full xl:w-auto min-w-0 border-b border-gray-700 xl:border-b-0">
+              <div className="flex flex-nowrap items-center gap-x-1 overflow-x-auto no-scrollbar min-w-0 -mb-px pr-6 sm:pr-0">
+                {tabs.map(tab => (
+                  <Link
+                    key={tab.path}
+                    to={buildPath(tab.path)}
+                    aria-current={isActiveTab(tab.path) ? 'page' : undefined}
+                    className={`min-h-11 shrink-0 inline-flex items-center px-3 sm:px-4 py-2.5 sm:py-3 text-xs sm:text-sm font-medium transition-colors whitespace-nowrap border-b-2 ${
+                      isActiveTab(tab.path)
+                        ? 'text-white border-blue-500'
+                        : 'text-gray-400 hover:text-white border-transparent forced-colors:border-b-0 forced-colors:pb-[calc(0.625rem+2px)] sm:forced-colors:pb-[calc(0.75rem+2px)]'
+                    }`}
+                  >
+                    {tab.name}
+                  </Link>
+                ))}
+              </div>
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute top-0 right-0 bottom-px w-8 bg-gradient-to-l from-gray-800 via-gray-800/75 to-transparent sm:hidden"
+              />
+            </div>
+          )}
           <div className="flex items-center gap-2 md:gap-3 flex-wrap max-w-full px-3 md:px-0 py-1.5 shrink-0 xl:ml-auto">
             {fundsUnavailable ? (
               <RetryBanner

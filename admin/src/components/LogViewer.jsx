@@ -4,14 +4,17 @@ import Button from './ui/Button'
 import ConfirmDialog from './ui/ConfirmDialog'
 import { FormSelect } from './ui/FormControls'
 import ModalDialog from './ui/ModalDialog'
+import SegmentedControl from './ui/SegmentedControl'
 import { memo, useState, useEffect, useLayoutEffect, useRef, useId, useMemo, useCallback, useDeferredValue } from 'react'
 import { useLogStream } from '../hooks/useLogStream'
 import { useToast } from './useToast'
 import { flushResultToast } from '../utils/flushResult.mjs'
 import {
   buildLogDownloadFilename,
+  buildPairLogMatcher,
   formatLogEntriesForExport,
   formatLogServiceLabel,
+  matchesPairLogLine,
 } from '../utils/logService.mjs'
 import { plural } from '../utils/plural.mjs'
 import { formatOperatorErrorText } from '../utils/formatOperatorError.mjs'
@@ -204,12 +207,20 @@ const LogRow = memo(function LogRow({ entry, wrap = false, rowRef }) {
   )
 })
 
-export default function LogViewer({ processName, exchange, engineOffline }) {
+export default function LogViewer({ processName, exchange, pair, engineOffline }) {
   const { shellBannerActive } = useFundConnectivity()
   const isEngineOffline = Boolean(engineOffline ?? (exchange && shellBannerActive))
   const tailSelectId = useId()
   const searchInputId = useId()
+  const normalizedPair = typeof pair === 'string' ? pair.trim().toLowerCase() : ''
   const [tailLines, setTailLines] = useState(500)
+  const [scopeMode, setScopeMode] = useState(normalizedPair ? 'pair' : 'all')
+  const [prevPairProp, setPrevPairProp] = useState(normalizedPair)
+  if (normalizedPair !== prevPairProp) {
+    setPrevPairProp(normalizedPair)
+    setScopeMode(normalizedPair ? 'pair' : 'all')
+  }
+  const pairScopeActive = Boolean(normalizedPair) && scopeMode === 'pair'
   const [searchQuery, setSearchQuery] = useState('')
   const [errorsOnly, setErrorsOnly] = useState(false)
   const [wrapLines, setWrapLines] = useState(false)
@@ -286,19 +297,29 @@ export default function LogViewer({ processName, exchange, engineOffline }) {
 
   const deferredSearchQuery = useDeferredValue(searchQuery)
   const normalizedQuery = deferredSearchQuery.trim().toLowerCase()
-  const hasActiveFilter = Boolean(normalizedQuery) || errorsOnly
-  const filterKey = `${errorsOnly ? '1' : '0'}:${normalizedQuery}`
+  const hasActiveFilter = pairScopeActive || Boolean(normalizedQuery) || errorsOnly
+  const filterKey = `${pairScopeActive ? normalizedPair : '*'}:${errorsOnly ? '1' : '0'}:${normalizedQuery}`
+
+  const pairMatcher = useMemo(() => buildPairLogMatcher(normalizedPair), [normalizedPair])
+
+  const scopedLogs = useMemo(() => {
+    if (!pairScopeActive) return logs
+    return logs.filter((entry) => {
+      const haystack = entry.lineLower ?? String(entry.line ?? '').toLowerCase()
+      return matchesPairLogLine(haystack, pairMatcher)
+    })
+  }, [logs, pairScopeActive, pairMatcher])
 
   const errorCount = useMemo(
-    () => (typeof streamErrorCount === 'number'
+    () => (!pairScopeActive && typeof streamErrorCount === 'number'
       ? streamErrorCount
-      : logs.reduce((count, entry) => count + (entry.type === 'stderr' ? 1 : 0), 0)),
-    [streamErrorCount, logs],
+      : scopedLogs.reduce((count, entry) => count + (entry.type === 'stderr' ? 1 : 0), 0)),
+    [pairScopeActive, streamErrorCount, scopedLogs],
   )
 
   const visibleLogs = useMemo(() => {
-    if (!hasActiveFilter) return logs
-    return logs.filter((entry) => {
+    if (!errorsOnly && !normalizedQuery) return scopedLogs
+    return scopedLogs.filter((entry) => {
       if (errorsOnly && entry.type !== 'stderr') return false
       if (normalizedQuery) {
         const haystack = entry.lineLower ?? String(entry.line ?? '').toLowerCase()
@@ -306,7 +327,7 @@ export default function LogViewer({ processName, exchange, engineOffline }) {
       }
       return true
     })
-  }, [logs, hasActiveFilter, errorsOnly, normalizedQuery])
+  }, [scopedLogs, errorsOnly, normalizedQuery])
 
   // Prune evicted entry IDs from the wrapped height cache so memory stays bounded.
   if (wrapLines) {
@@ -1110,9 +1131,16 @@ export default function LogViewer({ processName, exchange, engineOffline }) {
   }, [maxScrollTop, wrapLines])
 
   const resetFilters = useCallback(() => {
+    if (pairScopeActive && !searchQuery && !errorsOnly) {
+      setScopeMode('all')
+      return
+    }
     setSearchQuery('')
     setErrorsOnly(false)
-  }, [])
+    if (pairScopeActive && scopedLogs.length === 0) {
+      setScopeMode('all')
+    }
+  }, [pairScopeActive, searchQuery, errorsOnly, scopedLogs.length])
 
   const handleClear = useCallback(() => {
     layoutGenRef.current += 1
@@ -1194,15 +1222,25 @@ export default function LogViewer({ processName, exchange, engineOffline }) {
   const logContent = (
     <div className={fullscreen ? 'flex-1 min-h-0 bg-gray-900 flex flex-col' : ''}>
       {exchangeLabel && (
-        <div className="px-4 pt-3">
+        <div className="px-4 pt-3 pb-2 border-b border-gray-700/70 flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
           <h2 className="text-sm font-semibold text-gray-100">Exchange Engine Logs</h2>
-          <p className="text-xs text-gray-400">Shared stream across every {exchangeLabel} pair on this exchange.</p>
+          <p className="text-xs text-gray-400">
+            {pair
+              ? pairScopeActive
+                ? logs.length > 0
+                  ? `Filtered to ${pair} (${scopedLogs.length} of ${logs.length} shared ${exchangeLabel} ${logs.length === 1 ? 'line' : 'lines'}) · Switch to All ${exchangeLabel} logs for untagged exchange events.`
+                  : `Filtered to ${pair} — switch to All ${exchangeLabel} logs for untagged shared ${exchangeLabel} events.`
+                : logs.length > 0
+                  ? `Showing all ${exchangeLabel} logs, including untagged shared exchange events (${plural(logs.length, 'line')}).`
+                  : `Shared stream across every ${exchangeLabel} pair and untagged exchange events.`
+              : `Shared stream across every ${exchangeLabel} pair on this exchange.`}
+          </p>
         </div>
       )}
       {/* Header bar */}
       <div className="bg-gray-800 border-b border-gray-700 p-3.5 space-y-3 md:space-y-0 md:px-4 md:py-2 md:flex md:items-center md:gap-2.5 md:flex-wrap">
-        {/* Row 1 (mobile): Tail select + 44px search input */}
-        <div className="flex items-center gap-2.5 md:contents">
+        {/* Row 1 (mobile): Tail select, scope toggle + 44px search input */}
+        <div className="flex flex-wrap items-center gap-2.5 md:contents">
           <FormSelect
             id={tailSelectId}
             label="Tail:"
@@ -1215,7 +1253,23 @@ export default function LogViewer({ processName, exchange, engineOffline }) {
             options={TAIL_SELECT_OPTIONS}
           />
 
-          <div className="relative flex items-center flex-1 min-w-0 md:flex-none">
+          {pair && (
+            <SegmentedControl
+              label="Log scope"
+              value={scopeMode}
+              onChange={setScopeMode}
+              size="xs"
+              activeVariant="primary"
+              inactiveVariant="ghost"
+              className="inline-flex items-center rounded-sm border border-gray-600 bg-gray-900 p-0.5 gap-0.5 shrink-0"
+              options={[
+                { value: 'pair', label: `${pair} only` },
+                { value: 'all', label: exchangeLabel ? `All ${exchangeLabel} logs` : 'All exchange logs' },
+              ]}
+            />
+          )}
+
+          <div className="relative flex items-center flex-1 min-w-44 md:flex-none">
             <svg
               aria-hidden="true"
               className="w-4 h-4 md:w-3.5 md:h-3.5 text-gray-400 absolute left-3 md:left-2.5 pointer-events-none"
@@ -1414,9 +1468,15 @@ export default function LogViewer({ processName, exchange, engineOffline }) {
             </div>
           ) : visibleLogs.length === 0 ? (
             <div className="text-gray-400 text-center py-8 flex flex-col items-center gap-3">
-              <span>No log lines match the current filters.</span>
+              <span>
+                {pairScopeActive && !normalizedQuery && !errorsOnly
+                  ? `No ${pair} log lines in the current buffer. Untagged shared ${exchangeLabel ? `${exchangeLabel} ` : ''}events are hidden in pair-only view.`
+                  : 'No log lines match the current filters.'}
+              </span>
               <Button onClick={resetFilters} variant="secondary" size="xs">
-                Reset filters
+                {pairScopeActive && !normalizedQuery && !errorsOnly
+                  ? `Show all ${exchangeLabel ? `${exchangeLabel} ` : ''}logs`
+                  : 'Reset filters'}
               </Button>
             </div>
           ) : wrapLines ? (

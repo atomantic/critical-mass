@@ -71,7 +71,7 @@ function TimeframeGrid({ indicators, tickMomentum }) {
   return (
     <div className={`bg-gray-800 rounded-lg border p-2 ${alignmentTint} lg:col-span-1`}>
       <div className="flex items-center justify-between gap-1 mb-1">
-        <h2 className="text-2xs font-semibold text-gray-400 uppercase tracking-wider">Timeframe Alignment</h2>
+        <h2 className="text-xs font-semibold text-gray-400 uppercase tracking-wider">Timeframe Alignment</h2>
         <InfoTooltip
           tip={`Shows weighted indicator scores across ${TF_ORDER.length} timeframes. When most timeframes agree on direction, signals are stronger. The 5 core timeframes (1m, 3m, 5m, 15m, 1h) contribute to the composite score.`}
           label="Timeframe alignment info"
@@ -114,7 +114,7 @@ function TimeframeGrid({ indicators, tickMomentum }) {
 
           return (
             <div key={row.key} className={`relative flex flex-wrap items-center gap-x-1.5 gap-y-0.5 px-1.5 rounded-sm ${cfg.bgTint}`}>
-              <span className="text-2xs font-mono text-gray-400 w-6 text-right shrink-0">{row.key}</span>
+              <span className="text-xs font-mono text-gray-400 w-6 text-right shrink-0">{row.key}</span>
               <cfg.Icon size={12} className={cfg.color} />
               <div className="min-w-8 flex-1 h-1.5 bg-gray-700 rounded-full overflow-hidden">
                 <div
@@ -122,23 +122,23 @@ function TimeframeGrid({ indicators, tickMomentum }) {
                   style={{ width: `${barWidth}%` }}
                 />
               </div>
-              <span className={`text-2xs font-mono w-8 text-right ${cfg.color}`}>
+              <span className={`text-xs font-mono w-8 text-right ${cfg.color}`}>
                 {signedPrefix(row.score)}{row.score.toFixed(0)}
               </span>
               {row.volumeSurge?.surgeRatio > 1.5 && (
-                <span className="text-2xs font-mono text-yellow-400 shrink-0">
+                <span className="text-xs font-mono text-yellow-400 shrink-0">
                   V{row.volumeSurge.surgeRatio.toFixed(1)}x
                 </span>
               )}
               {hasDivergence && (
-                <span className={`text-2xs font-bold shrink-0 ${bullish ? 'text-green-400' : 'text-red-400'}`}>
+                <span className={`text-xs font-bold shrink-0 ${bullish ? 'text-green-400' : 'text-red-400'}`}>
                   <span aria-hidden="true">{bullish ? 'DIV↑' : 'DIV↓'}</span>
                   <span className="sr-only">{bullish ? 'Bullish divergence' : 'Bearish divergence'}</span>
                   {' '}{(row.divergence.strength * 100).toFixed(0)}%
                 </span>
               )}
               {row.momentum?.acceleration === 'accelerating' && (
-                <span className={`shrink-0 text-2xs ${momentumUp ? 'text-green-400' : 'text-red-400'}`}>
+                <span className={`shrink-0 text-xs ${momentumUp ? 'text-green-400' : 'text-red-400'}`}>
                   <span className="flex items-center" aria-hidden="true">
                     <ChevronsUp size={10} aria-hidden="true" />
                     {momentumUp ? '↑' : '↓'}
@@ -170,9 +170,9 @@ function TimeframeGrid({ indicators, tickMomentum }) {
 
         {/* Tick momentum row */}
         <div className={`flex items-center gap-1.5 px-1.5 rounded-sm border-t border-gray-700 mt-1 pt-1 ${tickCfg.bgTint}`}>
-          <span className="text-2xs font-mono text-gray-400 w-6 text-right shrink-0">Tick</span>
+          <span className="text-xs font-mono text-gray-400 w-6 text-right shrink-0">Tick</span>
           <tickCfg.Icon size={12} className={tickCfg.color} />
-          <div className="flex-1 text-2xs font-mono text-gray-400">
+          <div className="flex-1 text-xs font-mono text-gray-400">
             {tickMomentum
               ? `${tickMomentum.magnitude.toFixed(1)}bp ${signedPrefix(tickMomentum.velocity)}${tickMomentum.velocity.toFixed(1)}$/s`
               : '---'}
@@ -187,7 +187,7 @@ function TimeframeGrid({ indicators, tickMomentum }) {
       </div>
 
       {/* Alignment summary */}
-      <div className="mt-1 flex items-center justify-between gap-2 text-2xs font-mono">
+      <div className="mt-1 flex items-center justify-between gap-2 text-xs font-mono">
         <div className="flex items-center gap-2">
           <span className="text-green-400">{alignment.up}&#8593;</span>
           <span className="text-red-400">{alignment.down}&#8595;</span>

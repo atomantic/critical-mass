@@ -12,7 +12,7 @@ const TABS = [
   { path: '/logs', name: 'Logs' },
 ]
 
-it('wraps fund tabs with flex-wrap instead of overflow-x-auto and preserves native links and aria-current', () => {
+it('renders fund tabs on a single horizontally scrollable row with flush underline and preserves native links and aria-current', () => {
   render(
     <BrowserRouter>
       <FundSubNav
@@ -41,8 +41,16 @@ it('wraps fund tabs with flex-wrap instead of overflow-x-auto and preserves nati
   expect(links.map((link) => link.textContent)).toEqual(['Dashboard', 'Transactions', 'Config', 'API Keys', 'Logs'])
 
   const tabStrip = links[0].parentElement
-  expect(tabStrip.className).toContain('flex-wrap')
-  expect(tabStrip.className).not.toContain('overflow-x-auto')
+  expect(tabStrip.className).toContain('flex-nowrap')
+  expect(tabStrip.className).toContain('overflow-x-auto')
+  expect(tabStrip.className).toContain('no-scrollbar')
+  expect(tabStrip.className).toContain('-mb-px')
+  expect(tabStrip.className).not.toContain('flex-wrap')
+
+  for (const link of links) {
+    expect(link.className).toContain('shrink-0')
+    expect(link.className).toContain('min-h-11')
+  }
 
   const activeLink = within(nav).getByRole('link', { name: 'API Keys' })
   expect(activeLink.getAttribute('aria-current')).toBe('page')

@@ -4,8 +4,11 @@ import { TOUCH_TARGET_RESET } from '../ui/touchTarget'
 
 export default function SetupReturnBanner({ returnContext, saved = false, className = '' }) {
   if (!returnContext) return null
-  const { path, exchange, pair } = returnContext
+  const { path, exchange, pair, mode } = returnContext
+  const isAddFund = mode === 'add-fund'
   const exchangeLabel = formatExchangeName(exchange)
+  const fundLabel = pair ? `${exchangeLabel} / ${pair}` : `new ${exchangeLabel} fund`
+  const returnLinkLabel = isAddFund ? 'Return to fund setup' : `Return to ${pair} setup`
 
   return (
     <section
@@ -23,7 +26,7 @@ export default function SetupReturnBanner({ returnContext, saved = false, classN
         />
         <span className="truncate">
           {saved ? 'Saved — ready to finish ' : 'Setting up '}
-          <strong className="font-medium text-white">{exchangeLabel} / {pair}</strong>
+          <strong className="font-medium text-white">{fundLabel}</strong>
         </span>
       </div>
       <Link
@@ -34,7 +37,7 @@ export default function SetupReturnBanner({ returnContext, saved = false, classN
             : 'bg-gray-700 hover:bg-gray-600 border-gray-600 text-gray-100'
         }`}
       >
-        Return to {pair} setup
+        {returnLinkLabel}
       </Link>
     </section>
   )

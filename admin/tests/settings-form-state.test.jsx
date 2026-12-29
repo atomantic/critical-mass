@@ -311,6 +311,7 @@ describe('BackupRestore validation', () => {
       fundStateBackups: [],
     }))
     render(<BackupRestore />)
+    fireEvent.click(await screen.findByRole('tab', { name: 'Settings' }))
     const maxBackups = await screen.findByLabelText('Max Backups')
     const snapshots = screen.getByLabelText('Fund-State Snapshots')
 
@@ -349,6 +350,9 @@ describe('settings navigation guard', () => {
     ], async url => ok(url === endpoint ? settings : {}))
     render(<BrowserRouter><Link to="/other-settings">Other settings</Link><Page /></BrowserRouter>)
 
+    if (Page === BackupRestore) {
+      fireEvent.click(await screen.findByRole('tab', { name: 'Settings' }))
+    }
     const field = await screen.findByLabelText(label)
     fireEvent.change(field, { target: { value: edit } })
     fireEvent.blur(field)

@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { apiGet } from '../utils/apiClient'
 import { pairQuery as buildPairQuery } from '../utils/api'
 import { getBaseCurrency, getQuoteCurrency } from '../utils/productId.mjs'
@@ -23,7 +23,12 @@ export default function useFundLedgerHealth({
   fetchRegimeStatus,
 }) {
   const fundKey = exchange && pair ? `${exchange}::${pair}` : null
-  const reconcileAvailable = Boolean(enabled && fundKey && hasStatus && !unreachable && !isDryRun)
+  // The engine is ready to serve status and accept reconciliation actions.
+  // Dry-run funds retain manual-only drawer access (FillRecalculation stays
+  // hidden via isDryRun) while ledger-gap and fill-drift alerts stay live-only.
+  const engineReady = Boolean(enabled && fundKey && hasStatus && !unreachable)
+  const reconcileAvailable = engineReady
+  const liveReconcileAvailable = Boolean(engineReady && !isDryRun)
   const pairQuery = pair ? buildPairQuery(pair) : ''
   const manualTradesUrl = exchange && pair ? `/api/${exchange}/regime/manual-trades${pairQuery}` : ''
 
@@ -41,11 +46,26 @@ export default function useFundLedgerHealth({
   const { setData: setManualTradesData, reload: reloadManualTrades } = manualTradesResource
 
   const [openFundKey, setOpenFundKey] = useState(null)
-  const reconcileOpen = reconcileAvailable && openFundKey !== null && openFundKey === fundKey
+
+  // Explicitly clear open intent on scope change (leaving fund routes or
+  // switching to a different fund) so returning to a previously visited fund
+  // never auto-reopens a historical drawer. Do NOT clear on transient
+  // same-fund connection/status loss so an in-flight mutation keeps its
+  // mounted ReconcileLedgerDrawerBody and operationLock intact.
+  useEffect(() => {
+    if (!enabled || !fundKey) {
+      setOpenFundKey(null)
+      return
+    }
+    setOpenFundKey(prev => (prev !== null && prev !== fundKey ? null : prev))
+  }, [enabled, fundKey])
+
+  const reconcileOpen = Boolean(enabled && fundKey && openFundKey === fundKey)
+  const engineUnavailable = Boolean(enabled && fundKey && !engineReady)
 
   const openReconcileDrawer = useCallback(() => {
-    if (fundKey) setOpenFundKey(fundKey)
-  }, [fundKey])
+    if (fundKey && engineReady) setOpenFundKey(fundKey)
+  }, [fundKey, engineReady])
 
   const closeReconcileDrawer = useCallback(() => {
     setOpenFundKey(null)
@@ -81,8 +101,8 @@ export default function useFundLedgerHealth({
     ])
   }, [fetchRegimeStatus, refreshFills])
 
-  const hasLedgerGap = reconcileAvailable && positionCoverage?.hasLedgerGap === true
-  const ownMissingOrders = reconcileAvailable && fillDrift?.own?.orders > 0 ? fillDrift.own.orders : 0
+  const hasLedgerGap = liveReconcileAvailable && positionCoverage?.hasLedgerGap === true
+  const ownMissingOrders = liveReconcileAvailable && fillDrift?.own?.orders > 0 ? fillDrift.own.orders : 0
   const manualTradesAttentionCount = useMemo(() => {
     if (!reconcileAvailable) return 0
     const trades = manualTradesResource.data?.trades
@@ -107,6 +127,7 @@ export default function useFundLedgerHealth({
   return {
     reconcileAvailable,
     reconcileOpen,
+    engineUnavailable,
     openReconcileDrawer,
     closeReconcileDrawer,
     hasLedgerGap,

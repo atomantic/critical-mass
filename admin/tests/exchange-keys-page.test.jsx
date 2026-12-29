@@ -1,7 +1,9 @@
+import React from 'react'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, expect, it, vi } from 'vitest'
 import App from '../src/App'
 import ConfigEditor from '../src/components/ConfigEditor'
+import ExchangeKeysPage from '../src/components/ExchangeKeysPage'
 import { BrowserRouter } from '../src/lib/router'
 import { jsonReply, mockApi } from './fixtures/vitestApi'
 import { fakeRealtime } from './fixtures/fakeRealtime'
@@ -124,4 +126,226 @@ it('shows the Return to fund setup bar on ConfigEditor when arriving from fund s
   const returnBanner = await screen.findByRole('region', { name: 'Fund setup return' })
   expect(returnBanner.textContent).toContain('Setting up Coinbase / BTC-USDC')
   expect(within(returnBanner).getByRole('link', { name: 'Return to BTC-USDC setup' }).getAttribute('href')).toBe('/coinbase/BTC-USDC')
+})
+
+it('preserves AddFundModal draft across Exchange Keys setup, updates banner after saving, and restores the modal on return', async () => {
+  let coinbaseConfigured = false
+  mockApi([
+    'GET /api/exchanges',
+    'GET /api/coinbase/keys',
+    'GET /api/gemini/keys',
+    'GET /api/cryptocom/keys',
+    'PUT /api/coinbase/keys',
+    'GET /api/presets/aggressiveness',
+  ], async (url, options) => {
+    if (url === '/api/exchanges') return jsonReply({ exchanges: [] })
+    if (url === '/api/presets/aggressiveness') {
+      return jsonReply({
+        presets: {
+          conservative: { kFactor: 0.8, minIntervalMs: 180000 },
+          moderate: { kFactor: 0.65, minIntervalMs: 120000 },
+          aggressive: { kFactor: 0.5, minIntervalMs: 90000 },
+          maximum: { kFactor: 0.3, minIntervalMs: 60000 },
+        },
+      })
+    }
+    if (options?.method === 'PUT' && url === '/api/coinbase/keys') {
+      coinbaseConfigured = true
+      return jsonReply({ success: true })
+    }
+    if (url === '/api/coinbase/keys') return jsonReply({ configured: coinbaseConfigured, fields: {} })
+    return jsonReply({ configured: false, fields: {} })
+  })
+
+  window.history.replaceState({}, '', '/')
+  render(<BrowserRouter><App /></BrowserRouter>)
+
+  // Open AddFundModal from Overview and fill in draft values
+  fireEvent.click(await screen.findByRole('button', { name: '+ Add Fund' }))
+  const dialog = await screen.findByRole('dialog', { name: 'Add Fund' })
+  expect(await within(dialog).findByText('Not configured')).toBeTruthy()
+  fireEvent.change(within(dialog).getByLabelText('Pair'), { target: { value: 'SOL-USDC' } })
+  fireEvent.change(within(dialog).getByLabelText('Initial Capital (quote currency)'), { target: { value: '4200' } })
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Aggressive' }))
+  fireEvent.click(within(dialog).getByLabelText(/Start in dry-run mode/))
+
+  // Click Configure keys -> navigates directly to /keys/coinbase with return banner
+  fireEvent.click(within(dialog).getByRole('link', { name: 'Configure keys' }))
+  expect(screen.queryByRole('dialog', { name: 'Discard Unsaved Changes?' })).toBeNull()
+  await waitFor(() => expect(window.location.pathname).toBe('/keys/coinbase'))
+  const returnBanner = await screen.findByRole('region', { name: 'Fund setup return' })
+  expect(returnBanner.textContent).toContain('Setting up Coinbase / SOL-USDC')
+
+  // Save keys -> banner updates to Saved state
+  fireEvent.change(await screen.findByLabelText(/API Key Name/), { target: { value: 'organizations/org/apiKeys/key' } })
+  fireEvent.change(screen.getByLabelText(/Private Key/), { target: { value: '-----BEGIN EC PRIVATE KEY-----\nabc\n-----END EC PRIVATE KEY-----' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Save Keys' }))
+  await waitFor(() => expect(returnBanner.textContent).toContain('Saved — ready to finish Coinbase / SOL-USDC'))
+
+  // Click Return to fund setup -> restores origin route, reopens AddFundModal with draft values and Configured badge
+  fireEvent.click(within(returnBanner).getByRole('link', { name: 'Return to fund setup' }))
+  const restoredDialog = await screen.findByRole('dialog', { name: 'Add Fund' })
+  expect(window.location.pathname).toBe('/')
+  expect(window.location.search).toBe('')
+  expect(within(restoredDialog).getByLabelText('Exchange').value).toBe('coinbase')
+  expect(within(restoredDialog).getByLabelText('Pair').value).toBe('SOL-USDC')
+  expect(within(restoredDialog).getByLabelText('Initial Capital (quote currency)').value).toBe('4200')
+  expect(within(restoredDialog).getByLabelText(/Start in dry-run mode/).checked).toBe(false)
+  expect(within(restoredDialog).getByRole('button', { name: 'Aggressive' }).getAttribute('aria-pressed')).toBe('true')
+  expect(await within(restoredDialog).findByText('Configured')).toBeTruthy()
+})
+
+it('rejects external or traversal returnTo parameters to prevent open redirects', async () => {
+  const { parseSetupReturn, buildExchangeKeysPath } = await import('../src/utils/setupReturn.mjs')
+  expect(parseSetupReturn('?returnTo=https%3A%2F%2Fevil.example&resume=add-fund')).toBeNull()
+  expect(parseSetupReturn('?returnTo=%2F%2Fevil.example&resume=add-fund')).toBeNull()
+  expect(parseSetupReturn('?returnTo=%2F..%2Fsecret&resume=add-fund')).toBeNull()
+  expect(parseSetupReturn('?returnTo=%2Ffoo%3Fbar%3D1&resume=add-fund')).toBeNull()
+  expect(parseSetupReturn('?returnTo=%2F&resume=add-fund')).toEqual({
+    mode: 'add-fund',
+    path: '/?resume=add-fund',
+    returnTo: '/',
+    resume: 'add-fund',
+  })
+  expect(buildExchangeKeysPath('coinbase', { returnTo: '//evil.example', resume: 'add-fund' })).toBe('/keys/coinbase')
+})
+
+it('does not open AddFundModal on ?resume=add-fund when draft is missing, malformed, or belongs to a different origin', async () => {
+  const { clearAddFundDraft, saveAddFundDraft, loadAddFundDraft } = await import('../src/utils/addFundDraft.mjs')
+  clearAddFundDraft()
+  mockApi([
+    'GET /api/exchanges',
+    'GET /api/coinbase/keys',
+    'GET /api/gemini/keys',
+    'GET /api/cryptocom/keys',
+    'GET /api/coinbase/regime/status?pair=BTC-USDC',
+    'GET /api/presets/aggressiveness',
+  ], async (url) => {
+    if (url === '/api/exchanges') {
+      return jsonReply({ exchanges: [{ name: 'coinbase', pair: 'BTC-USDC', productId: 'BTC-USDC' }] })
+    }
+    if (url === '/api/presets/aggressiveness') {
+      return jsonReply({
+        presets: {
+          conservative: { kFactor: 0.8, minIntervalMs: 180000 },
+          moderate: { kFactor: 0.65, minIntervalMs: 120000 },
+          aggressive: { kFactor: 0.5, minIntervalMs: 90000 },
+          maximum: { kFactor: 0.3, minIntervalMs: 60000 },
+        },
+      })
+    }
+    if (url.endsWith('/keys')) return jsonReply({ configured: true, fields: {} })
+    return jsonReply({ status: { isRunning: false } })
+  })
+
+  // 1. Missing draft on /?resume=add-fund strips query param and never opens a default modal
+  window.history.replaceState({}, '', '/?resume=add-fund')
+  const first = render(<BrowserRouter><App /></BrowserRouter>)
+  await waitFor(() => expect(window.location.search).toBe(''))
+  expect(screen.queryByRole('dialog', { name: 'Add Fund' })).toBeNull()
+  first.unmount()
+
+  // 2. Malformed/stale draft on /?resume=add-fund is cleared and never opens a default modal
+  sessionStorage.setItem('critical-mass:add-fund-draft', JSON.stringify({ exchange: 'coinbase' }))
+  window.history.replaceState({}, '', '/?resume=add-fund')
+  const second = render(<BrowserRouter><App /></BrowserRouter>)
+  await waitFor(() => expect(window.location.search).toBe(''))
+  expect(screen.queryByRole('dialog', { name: 'Add Fund' })).toBeNull()
+  expect(sessionStorage.getItem('critical-mass:add-fund-draft')).toBeNull()
+  second.unmount()
+
+  // 3. Valid draft for /coinbase/BTC-USDC is NOT consumed on /?resume=add-fund,
+  //    and IS consumed once on /coinbase/BTC-USDC?resume=add-fund
+  expect(saveAddFundDraft({
+    exchange: 'coinbase',
+    pair: 'SOL-USDC',
+    totalAllocation: '2100',
+    dryRun: false,
+    preset: 'aggressive',
+    returnTo: '/coinbase/BTC-USDC',
+  })).toBe(true)
+
+  window.history.replaceState({}, '', '/?resume=add-fund')
+  const third = render(<BrowserRouter><App /></BrowserRouter>)
+  await waitFor(() => expect(window.location.search).toBe(''))
+  expect(screen.queryByRole('dialog', { name: 'Add Fund' })).toBeNull()
+  expect(loadAddFundDraft({ expectedReturnTo: '/coinbase/BTC-USDC' })?.pair).toBe('SOL-USDC')
+  third.unmount()
+
+  window.history.replaceState({}, '', '/coinbase/BTC-USDC?resume=add-fund')
+  const fourth = render(<BrowserRouter><App /></BrowserRouter>)
+  const restoredDialog = await screen.findByRole('dialog', { name: 'Add Fund' })
+  expect(window.location.search).toBe('')
+  expect(within(restoredDialog).getByLabelText('Pair').value).toBe('SOL-USDC')
+  expect(within(restoredDialog).getByLabelText('Initial Capital (quote currency)').value).toBe('2100')
+  expect(loadAddFundDraft()).toBeNull()
+  fourth.unmount()
+
+  // 4. ExchangeKeysPage hides SetupReturnBanner when ?resume=add-fund has no matching draft
+  window.history.replaceState({}, '', '/keys/coinbase?returnTo=%2F&resume=add-fund')
+  const fifth = render(<BrowserRouter><App /></BrowserRouter>)
+  expect(await screen.findByRole('heading', { level: 1, name: 'Exchange Keys' })).toBeTruthy()
+  expect(screen.queryByRole('region', { name: 'Fund setup return' })).toBeNull()
+  fifth.unmount()
+})
+
+it('cancels in-flight key status requests cleanly under StrictMode and unmount without unhandled AbortError rejections', async () => {
+  const unhandled = []
+  const onUnhandled = (reason) => unhandled.push(reason)
+  process.on('unhandledRejection', onUnhandled)
+
+  try {
+    mockApi([
+      'GET /api/coinbase/keys',
+      'GET /api/gemini/keys',
+      'GET /api/cryptocom/keys',
+    ], (_url, options) => new Promise((_resolve, reject) => {
+      const abortErr = new DOMException('signal is aborted without reason', 'AbortError')
+      if (options?.signal?.aborted) {
+        reject(abortErr)
+        return
+      }
+      options?.signal?.addEventListener('abort', () => reject(abortErr), { once: true })
+    }))
+
+    window.history.replaceState({}, '', '/keys/coinbase')
+    const { unmount } = renderWithToasts(
+      <React.StrictMode>
+        <BrowserRouter>
+          <ExchangeKeysPage funds={[]} />
+        </BrowserRouter>
+      </React.StrictMode>,
+    )
+
+    unmount()
+    await new Promise(resolve => setTimeout(resolve, 25))
+    expect(unhandled).toEqual([])
+  } finally {
+    process.off('unhandledRejection', onUnhandled)
+  }
+})
+
+it('records Unavailable status when an exchange key status request fails with a server error', async () => {
+  mockApi([
+    'GET /api/coinbase/keys',
+    'GET /api/gemini/keys',
+    'GET /api/cryptocom/keys',
+  ], async (url) => {
+    if (url === '/api/gemini/keys') return jsonReply({ error: 'Key store offline' }, 503)
+    return jsonReply({ configured: true, fields: {} })
+  })
+
+  window.history.replaceState({}, '', '/keys/coinbase')
+  renderWithToasts(
+    <BrowserRouter>
+      <ExchangeKeysPage funds={[]} />
+    </BrowserRouter>,
+  )
+
+  const switcher = screen.getByRole('navigation', { name: 'Exchanges' })
+  await waitFor(() => {
+    expect(within(switcher).getByRole('link', { name: /Coinbase/ }).textContent).toContain('Configured')
+    expect(within(switcher).getByRole('link', { name: /Gemini/ }).textContent).toContain('Unavailable')
+    expect(within(switcher).getByRole('link', { name: /Crypto\.com/ }).textContent).toContain('Configured')
+  })
 })

@@ -1,10 +1,12 @@
 import React from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import App from '../src/App'
 import { BrowserRouter } from '../src/lib/router'
 import { mockApi } from './fixtures/vitestApi'
+import { deferred } from './fixtures/deferred'
 import { fakeRealtime } from './fixtures/fakeRealtime'
+import { updateFundStatus } from '../src/hooks/useFundStatus'
 
 vi.mock('../src/hooks/useTradeEvents', () => ({ useTradeEvents: () => {} }))
 vi.mock('../src/hooks/useRealtimeConnection', () => ({ useRealtimeConnection: () => true }))
@@ -302,5 +304,248 @@ describe('Unified ledger health and reconciliation shell', () => {
     fireEvent.click(link)
     await waitFor(() => expect(window.location.pathname).toBe('/coinbase/BTC-USDC/transactions'))
     await screen.findByRole('group', { name: 'Filter transactions by side' })
+  })
+
+  it('keeps drawer and operationLock mounted across temporary engineDown/recovery during deferred manual import', async () => {
+    window.history.replaceState({}, '', '/coinbase/BTC-USDC')
+    const importPending = deferred()
+    let importDispatches = 0
+    let recalcDispatches = 0
+    const statusRef = { current: baseStatus({ positionCoverage: ledgerGapCoverage }) }
+
+    setupShellMocks({
+      statusRef,
+      extraRoutes: {
+        'POST /api/coinbase/regime/unaccounted-fills?pair=BTC-USDC': {
+          success: true,
+          pending: false,
+          unaccountedOrders: [{
+            orderId: 'order-race-1',
+            side: 'buy',
+            totalBtc: 0.01,
+            avgPrice: 94000,
+            totalUsdc: 940,
+            time: '2026-12-01T12:00:00Z',
+          }],
+        },
+        'POST /api/coinbase/regime/manual-trade-buy?pair=BTC-USDC': () => {
+          importDispatches += 1
+          return importPending.promise
+        },
+        'POST /api/coinbase/regime/recalculate?pair=BTC-USDC': () => {
+          recalcDispatches += 1
+          return { success: true, applied: false, orphansFixed: 0, changes: {}, cycleDetails: [] }
+        },
+      },
+    })
+
+    render(<BrowserRouter><App /></BrowserRouter>)
+    await screen.findByText(/Position ledger gap/)
+
+    const subNav = screen.getByRole('navigation', { name: 'Fund views' })
+    fireEvent.click(within(subNav).getByRole('button', { name: /Reconcile Ledger/ }))
+    const dialog = await screen.findByRole('dialog', { name: 'Reconcile Ledger' })
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Fetch' }))
+    fireEvent.click(await within(dialog).findByRole('button', { name: 'Import' }))
+    fireEvent.click(await within(dialog).findByRole('button', { name: 'Import & Create Body' }))
+
+    await waitFor(() => {
+      expect(importDispatches).toBe(1)
+      expect(within(dialog).getByRole('button', { name: 'Importing...' }).disabled).toBe(true)
+      expect(within(dialog).getByRole('button', { name: 'Recalculate from Fills' }).disabled).toBe(true)
+      expect(within(dialog).getByRole('button', { name: 'Close' }).disabled).toBe(true)
+    })
+
+    // Simulate transient engine connection loss on the same fund
+    act(() => {
+      updateFundStatus('coinbase', 'BTC-USDC', { engineDown: true })
+    })
+
+    // Drawer must stay mounted with its busy lock intact and show the offline warning
+    expect(screen.getByRole('dialog', { name: 'Reconcile Ledger' })).toBe(dialog)
+    expect(within(dialog).getByTestId('reconcile-drawer-offline-notice')).toBeTruthy()
+    expect(within(dialog).getByRole('button', { name: 'Importing...' }).disabled).toBe(true)
+    expect(within(dialog).getByRole('button', { name: 'Recalculate from Fills' }).disabled).toBe(true)
+    expect(within(dialog).getByRole('button', { name: 'Close' }).disabled).toBe(true)
+
+    // Simulate engine recovery while the deferred import is STILL in flight
+    act(() => {
+      updateFundStatus('coinbase', 'BTC-USDC', { engineDown: false, regimeRunning: true })
+    })
+
+    await waitFor(() => {
+      expect(within(dialog).queryByTestId('reconcile-drawer-offline-notice')).toBeNull()
+    })
+    // Same mounted drawer instance and lock remain active; competing recalc is still blocked
+    expect(screen.getByRole('dialog', { name: 'Reconcile Ledger' })).toBe(dialog)
+    expect(within(dialog).getByRole('button', { name: 'Importing...' }).disabled).toBe(true)
+    expect(within(dialog).getByRole('button', { name: 'Recalculate from Fills' }).disabled).toBe(true)
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Recalculate from Fills' }))
+    expect(recalcDispatches).toBe(0)
+
+    // Settle the deferred import — lock releases and controls re-enable
+    await act(async () => {
+      importPending.resolve(Response.json({ success: true }))
+    })
+    await waitFor(() => {
+      expect(within(dialog).getByRole('button', { name: 'Recalculate from Fills' }).disabled).toBe(false)
+      expect(within(dialog).getByRole('button', { name: 'Close' }).disabled).toBe(false)
+    })
+  })
+
+  it('keeps drawer mounted during deferred recalc on engineDown and blocks new admission until recovery', async () => {
+    window.history.replaceState({}, '', '/coinbase/BTC-USDC')
+    const recalcPending = deferred()
+    let recalcDispatches = 0
+    const statusRef = { current: baseStatus({ positionCoverage: ledgerGapCoverage }) }
+
+    setupShellMocks({
+      statusRef,
+      extraRoutes: {
+        'POST /api/coinbase/regime/recalculate?pair=BTC-USDC': () => {
+          recalcDispatches += 1
+          if (recalcDispatches === 1) return recalcPending.promise
+          return {
+            success: true,
+            applied: false,
+            orphansFixed: 0,
+            changes: {
+              cyclesCompleted: { before: 1, after: 1 },
+              realizedPnL: { before: 0, after: 0 },
+              realizedAssetPnL: { before: 0, after: 0 },
+              cycleBuys: { before: 0, after: 0 },
+            },
+            cycleDetails: [],
+          }
+        },
+      },
+    })
+
+    render(<BrowserRouter><App /></BrowserRouter>)
+    await screen.findByText(/Position ledger gap/)
+
+    const subNav = screen.getByRole('navigation', { name: 'Fund views' })
+    fireEvent.click(within(subNav).getByRole('button', { name: /Reconcile Ledger/ }))
+    const dialog = await screen.findByRole('dialog', { name: 'Reconcile Ledger' })
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Recalculate from Fills' }))
+    await waitFor(() => {
+      expect(recalcDispatches).toBe(1)
+      expect(within(dialog).getByRole('button', { name: 'Close' }).disabled).toBe(true)
+    })
+
+    // Engine drops while recalc is in flight
+    act(() => {
+      updateFundStatus('coinbase', 'BTC-USDC', { engineDown: true })
+    })
+    expect(screen.getByRole('dialog', { name: 'Reconcile Ledger' })).toBe(dialog)
+    expect(within(dialog).getByTestId('reconcile-drawer-offline-notice')).toBeTruthy()
+    expect(within(dialog).getByRole('button', { name: 'Fetch' }).disabled).toBe(true)
+
+    // In-flight recalc settles while engine is STILL down — new admission must stay disabled
+    await act(async () => {
+      recalcPending.resolve(Response.json({
+        success: true,
+        applied: false,
+        orphansFixed: 0,
+        changes: {
+          cyclesCompleted: { before: 1, after: 1 },
+          realizedPnL: { before: 0, after: 0 },
+          realizedAssetPnL: { before: 0, after: 0 },
+          cycleBuys: { before: 0, after: 0 },
+        },
+        cycleDetails: [],
+      }))
+    })
+
+    await waitFor(() => {
+      expect(within(dialog).getByRole('button', { name: 'Close' }).disabled).toBe(false)
+    })
+    expect(within(dialog).getByRole('button', { name: 'Apply Changes' }).disabled).toBe(true)
+    expect(within(dialog).getByRole('button', { name: 'Fetch' }).disabled).toBe(true)
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Apply Changes' }))
+    expect(recalcDispatches).toBe(1)
+
+    // Engine recovers — new admission unlocks
+    act(() => {
+      updateFundStatus('coinbase', 'BTC-USDC', { engineDown: false, regimeRunning: true })
+    })
+    await waitFor(() => {
+      expect(within(dialog).queryByTestId('reconcile-drawer-offline-notice')).toBeNull()
+      expect(within(dialog).getByRole('button', { name: 'Apply Changes' }).disabled).toBe(false)
+      expect(within(dialog).getByRole('button', { name: 'Fetch' }).disabled).toBe(false)
+    })
+  })
+
+  it('explicitly clears drawer open intent on scope change so returning to a historical fund does not auto-reopen', async () => {
+    window.history.replaceState({}, '', '/coinbase/BTC-USDC')
+    const statusRef = { current: baseStatus({ positionCoverage: ledgerGapCoverage }) }
+    setupShellMocks({
+      statusRef,
+      extraRoutes: {
+        'GET /api/overview': { funds: [] },
+        'GET /api/coinbase/regime/manual-trades?pair=ETH-USDC': { success: true, trades: [] },
+        'GET /api/coinbase/regime/status?pair=ETH-USDC': { status: baseStatus({ config: { ...config, productId: 'ETH-USDC' } }) },
+        'GET /api/coinbase/regime/config?pair=ETH-USDC': { config: { ...config, productId: 'ETH-USDC' } },
+        'GET /api/coinbase/regime/chart-data?pair=ETH-USDC': {},
+        'GET /api/coinbase/candles?pair=ETH-USDC&granularity=ONE_MINUTE&limit=60': {},
+        'GET /api/coinbase/regime/fills/cycles?pair=ETH-USDC': { detailFills: [], fillCount: 0, fillCycleGroups: [] },
+        'GET /api/coinbase/state?pair=ETH-USDC': {},
+      },
+      handler: async (url) => {
+        if (url === '/api/exchanges') {
+          return {
+            exchanges: [
+              { name: 'coinbase', pair: 'BTC-USDC', productId: 'BTC-USDC' },
+              { name: 'coinbase', pair: 'ETH-USDC', productId: 'ETH-USDC' },
+            ],
+          }
+        }
+        return undefined
+      },
+    })
+
+    render(<BrowserRouter><App /></BrowserRouter>)
+    await screen.findByText(/Position ledger gap/)
+
+    const subNav = screen.getByRole('navigation', { name: 'Fund views' })
+    fireEvent.click(within(subNav).getByRole('button', { name: /Reconcile Ledger/ }))
+    expect(await screen.findByRole('dialog', { name: 'Reconcile Ledger' })).toBeTruthy()
+
+    // Switch fund to ETH-USDC — drawer closes and open intent is cleared
+    fireEvent.click(within(subNav).getByRole('button', { name: /BTC-USDC/ }))
+    fireEvent.click(await screen.findByRole('button', { name: /ETH-USDC/ }))
+    await waitFor(() => expect(window.location.pathname).toBe('/coinbase/ETH-USDC'))
+    expect(screen.queryByRole('dialog', { name: 'Reconcile Ledger' })).toBeNull()
+
+    // Return to BTC-USDC — historical drawer must NOT auto-reopen
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Fund views' })).getByRole('button', { name: /ETH-USDC/ }))
+    fireEvent.click(await screen.findByRole('button', { name: /BTC-USDC/ }))
+    await waitFor(() => expect(window.location.pathname).toBe('/coinbase/BTC-USDC'))
+    await screen.findByText(/Position ledger gap/)
+    expect(screen.queryByRole('dialog', { name: 'Reconcile Ledger' })).toBeNull()
+  })
+
+  it('retains manual-only Reconcile Ledger drawer on Transactions during dry-run while hiding ledger gap banner and recalc', async () => {
+    window.history.replaceState({}, '', '/coinbase/BTC-USDC/transactions')
+    const statusRef = {
+      current: baseStatus({
+        isDryRun: true,
+        positionCoverage: ledgerGapCoverage,
+      }),
+    }
+    setupShellMocks({ statusRef })
+
+    render(<BrowserRouter><App /></BrowserRouter>)
+    await screen.findByRole('group', { name: 'Filter transactions by side' })
+
+    expect(screen.queryByText(/Position ledger gap/)).toBeNull()
+    const subNav = screen.getByRole('navigation', { name: 'Fund views' })
+    fireEvent.click(within(subNav).getByRole('button', { name: /Reconcile Ledger/ }))
+
+    const dialog = await screen.findByRole('dialog', { name: 'Reconcile Ledger' })
+    expect(within(dialog).getByLabelText('Start Date')).toBeTruthy()
+    expect(within(dialog).queryByRole('button', { name: 'Recalculate from Fills' })).toBeNull()
   })
 })
