@@ -10,7 +10,7 @@ import { Chevron } from '../ui/CollapsibleSection'
 import { useState, useCallback, useRef, useEffect, useId } from 'react'
 import { pairQuery as buildPairQuery } from '../../utils/api'
 import { plural } from '../../utils/plural.mjs'
-import { apiGet, apiPost, describeMutationFailure as mutationError } from '../../utils/apiClient'
+import { apiGet, apiPost, formatMutationFailure as mutationError } from '../../utils/apiClient'
 import { getBaseCurrency, getQuoteCurrency } from '../../utils/productId.mjs'
 import { runUnaccountedFillsScan, describeScanProgress } from '../../utils/unaccountedFillsScan.mjs'
 import { useNotify } from '../useToast'
@@ -33,6 +33,7 @@ function ManualTrades({
   onBusyChange,
   onMutation,
   onDataChange,
+  onFeedback,
 }) {
   const unaccountedHeadingId = useId()
   const [expanded, setExpanded] = useState(defaultExpanded || embedded)
@@ -47,6 +48,17 @@ function ManualTrades({
   // Scan failures stay inline in the panel; import/dismiss results are toasts.
   const [error, setError] = useState(null)
   const notify = useNotify()
+  const onFeedbackRef = useRef(onFeedback)
+  useEffect(() => {
+    onFeedbackRef.current = onFeedback
+  }, [onFeedback])
+  const reportFeedback = useCallback((tone, message) => {
+    if (onFeedbackRef.current) {
+      onFeedbackRef.current({ tone, message })
+    } else {
+      notify(tone, message)
+    }
+  }, [notify])
   const { shellBannerActive } = useFundConnectivity()
 
   const [dismissing, setDismissing] = useState(null)
@@ -185,6 +197,7 @@ function ManualTrades({
     disabled,
     operationLock,
     onMutation,
+    onFeedback,
     onImported: (orderIds) => {
       fetchManualTrades()
       setUnaccountedOrders(prev => prev.filter(o => !orderIds.includes(o.orderId)))
@@ -223,6 +236,7 @@ function ManualTrades({
     if (disabled) return
     const release = acquireManualLock()
     if (!release) return
+    onFeedbackRef.current?.(null)
     setDismissing(orderId)
     try {
       const result = await apiPost(`/api/${exchange}/regime/dismiss-fills${pairQuery}`, { orderIds: [orderId] })
@@ -230,7 +244,7 @@ function ManualTrades({
         setUnaccountedOrders(prev => prev.filter(o => o.orderId !== orderId))
         fetchManualTrades()
       } else {
-        notify('error', `Could not dismiss order ${truncId(orderId)}: ${mutationError(result, 'request failed')}`)
+        reportFeedback('error', `Could not dismiss order ${truncId(orderId)}: ${mutationError(result, 'request failed', { exchange })}`)
       }
     } finally {
       setDismissing(null)
@@ -242,25 +256,26 @@ function ManualTrades({
     if (disabled) return
     const release = acquireManualLock()
     if (!release) return
+    onFeedbackRef.current?.(null)
     setRestoring(orderId)
     try {
       const result = await apiPost(`/api/${exchange}/regime/undismiss-fills${pairQuery}`, { orderIds: [orderId] })
       if (result.ok) {
         // Zero means a tracked trade owns the order now; the re-read drops it.
         if (result.data.restored === 0) {
-          notify('warning', `Order ${truncId(orderId)} belongs to a tracked trade and was not restored.`)
+          reportFeedback('warning', `Order ${truncId(orderId)} belongs to a tracked trade and was not restored.`)
           fetchManualTrades()
         } else {
           fetchManualTrades()
           if (startDate) {
-            notify('success', `Restored order ${truncId(orderId)}.`)
+            reportFeedback('success', `Restored order ${truncId(orderId)}.`)
             await fetchUnaccounted()
           } else {
-            notify('success', `Restored order ${truncId(orderId)}. Set a Start Date and fetch to list it.`)
+            reportFeedback('success', `Restored order ${truncId(orderId)}. Set a Start Date and fetch to list it.`)
           }
         }
       } else {
-        notify('error', `Could not restore order ${truncId(orderId)}: ${mutationError(result, 'request failed')}`)
+        reportFeedback('error', `Could not restore order ${truncId(orderId)}: ${mutationError(result, 'request failed', { exchange })}`)
       }
     } finally {
       setRestoring(null)

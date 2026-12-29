@@ -20,6 +20,7 @@ function FillRecalculation({
   disabled = false,
   invalidationKey = 0,
   operationLock,
+  onFeedback,
 }) {
   const { formatMoney } = quoteFormatters(quoteCurrency)
   const [recalculating, setRecalculating] = useState(false)
@@ -35,6 +36,7 @@ function FillRecalculation({
   const prevFundKeyRef = useRef(`${exchange}:${pairQuery}`)
   const operationLockRef = useRef(operationLock)
   const onBusyChangeRef = useRef(onBusyChange)
+  const onFeedbackRef = useRef(onFeedback)
 
   const getPreviewGeneration = useCallback(
     () => previewGenerationRef.current + (operationLockRef.current?.getGeneration?.() ?? 0),
@@ -52,6 +54,10 @@ function FillRecalculation({
   useEffect(() => {
     onBusyChangeRef.current = onBusyChange
   }, [onBusyChange])
+
+  useEffect(() => {
+    onFeedbackRef.current = onFeedback
+  }, [onFeedback])
 
   useEffect(() => {
     onBusyChangeRef.current?.(recalculating)
@@ -101,6 +107,7 @@ function FillRecalculation({
     if (!release) return
     const generation = getPreviewGeneration()
     recalculatingRef.current = true
+    onFeedbackRef.current?.(null)
     if (!apply) {
       previewInFlightRef.current = true
       previewInFlightGenerationRef.current = generation
@@ -120,19 +127,29 @@ function FillRecalculation({
           await maybePromise
         }
       } else {
-        addToast?.({
-          type: 'error',
-          title: 'Recalculate failed',
-          message: formatMutationFailure(result, describeActionFailure(result.status, data), { exchange }),
-        })
+        const message = formatMutationFailure(result, describeActionFailure(result.status, data), { exchange })
+        if (onFeedbackRef.current) {
+          onFeedbackRef.current({ tone: 'error', title: 'Recalculate failed', message })
+        } else {
+          addToast?.({
+            type: 'error',
+            title: 'Recalculate failed',
+            message,
+          })
+        }
       }
     } catch (err) {
       if (!apply && generation !== getPreviewGeneration()) return
-      addToast?.({
-        type: 'error',
-        title: 'Recalculate failed',
-        message: formatOperatorErrorText(err?.message || 'Network error', { exchange }),
-      })
+      const message = formatOperatorErrorText(err?.message || 'Network error', { exchange })
+      if (onFeedbackRef.current) {
+        onFeedbackRef.current({ tone: 'error', title: 'Recalculate failed', message })
+      } else {
+        addToast?.({
+          type: 'error',
+          title: 'Recalculate failed',
+          message,
+        })
+      }
     } finally {
       if (!apply) {
         previewInFlightRef.current = false
@@ -156,6 +173,10 @@ function FillRecalculation({
     setRecalcPreview(null)
     // Apply re-tags fill cycleIds, which the fill-marker refresh does not see.
     await Promise.all([fetchStatus?.(), fetchFills?.()])
+    onFeedbackRef.current?.({
+      tone: 'success',
+      message: 'Ledger updated from recalculated fills.',
+    })
   })
 
   return (
