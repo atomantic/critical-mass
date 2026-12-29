@@ -309,7 +309,8 @@ const createReconcileLoop = ({
    * so ladder rebuild and fund close unblock. A filled one is booked from its
    * trade rows through handleOrderFill, once they cover any size already known
    * to have filled. Anything less, or a history that cannot be read yet, keeps
-   * the row for a later tick.
+   * the row for a later tick. Fills an adapter still lists by order id are not
+   * booked here: Manual Trades reads them the same way.
    * @param {{orderId: string, knownFilledSize?: number, placedAt?: number}} savedEntry
    * @param {'entry'|'ladder_entry'} entryType
    * @param {Error} err
@@ -341,6 +342,11 @@ const createReconcileLoop = ({
       );
       purgeSavedEntry(savedEntry, entryType);
       return;
+    }
+    // Only a history read leaves the order marked not-found.
+    if (!notFoundSince.has(orderId)) {
+      stampKnownFilledSize(orderId, filled);
+      return keep('the exchange still reports fills for it', 'import the fill through Manual Trades');
     }
     // Another path may have taken the order while its fills were read.
     const isSaved = () => [...(positionState.pendingEntryOrders || []), ...(positionState.pendingLadderOrders || [])]
