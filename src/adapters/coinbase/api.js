@@ -7,7 +7,7 @@ const { paginateCursor } = require('./paginate');
 const { createBaseAdapter, isUsableOrderId, createPriceUnavailableError, markIncomplete } = require('../base-adapter');
 const {
   parseStrictNonNegativeDecimal, parseOpenOrderFilledSize, withFilledSizeKnown, prepareLimitOrder, buildRejectedLimitOrderResult,
-  toOrderFill, toReconciliationFill, toAccountFeeRates,
+  toOrderFill, toReconciliationFill, toAccountFeeRates, parseBidAsk,
 } = require('../normalize');
 const { createExchangeRequester, readRetryDelay, createNetworkError, describeTransportError } = require('../http');
 const { finiteFloat, parseFiniteNumber, sleep: defaultSleep } = require('../../shared-utils');
@@ -453,12 +453,9 @@ const createCoinbaseAdapter = (keysPath = null, { sleep = defaultSleep, random =
    * @returns {Promise<{bid: number, ask: number}>} Bid and ask prices
    */
   adapter.getBidAsk = async (productId) => {
-    const data = await makeRequest('GET', `/api/v3/brokerage/best_bid_ask?product_ids=${productId}`);
-    const pricebook = data.pricebooks?.[0];
-    return {
-      bid: parseFloat(pricebook?.bids?.[0]?.price || 0),
-      ask: parseFloat(pricebook?.asks?.[0]?.price || 0),
-    };
+    const data = await makeRequest('GET', `/api/v3/brokerage/best_bid_ask?product_ids=${productId}`).catch(malformedAsNull);
+    const pricebook = data?.pricebooks?.[0];
+    return parseBidAsk('coinbase', productId, pricebook?.bids?.[0]?.price, pricebook?.asks?.[0]?.price);
   };
 
   /**

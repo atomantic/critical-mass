@@ -20,6 +20,27 @@ const parseStrictNonNegativeDecimal = (raw) => {
 };
 
 /**
+ * Validate a raw top-of-book quote. A missing, blank, non-positive,
+ * non-numeric or crossed quote throws instead of becoming 0 or NaN: callers
+ * fall back only on a rejection.
+ * @param {string} exchange
+ * @param {string} productId
+ * @param {unknown} rawBid
+ * @param {unknown} rawAsk
+ * @returns {{bid: number, ask: number}}
+ */
+const parseBidAsk = (exchange, productId, rawBid, rawAsk) => {
+  const parse = (/** @type {unknown} */ raw) =>
+    typeof raw === 'number' ? raw : typeof raw === 'string' && raw.trim() ? Number(raw) : NaN;
+  const bid = parse(rawBid);
+  const ask = parse(rawAsk);
+  if (!(Number.isFinite(bid) && Number.isFinite(ask) && bid > 0 && bid <= ask)) {
+    throw createPriceUnavailableError(exchange, productId, { bid: rawBid, ask: rawAsk });
+  }
+  return { bid, ask };
+};
+
+/**
  * Parse a raw executed-size field from an open-orders summary without
  * confusing missing/malformed values with a verified zero fill.
  * @param {unknown} raw
@@ -218,6 +239,7 @@ const toAccountFeeRates = ({ maker, taker, tier, divisor = 1 }) => {
 
 module.exports = {
   toAccountFeeRates,
+  parseBidAsk,
   parseStrictNonNegativeDecimal,
   parseOpenOrderFilledSize,
   withFilledSizeKnown,

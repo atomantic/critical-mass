@@ -10,7 +10,7 @@ const {
 } = require('../base-adapter');
 const {
   parseStrictNonNegativeDecimal, parseOpenOrderFilledSize, withFilledSizeKnown, prepareLimitOrder, buildRejectedLimitOrderResult, toOrderFill, toReconciliationFill,
-  takeReconciliationTradeId, priceTradeFees: priceTradeFeesShared, toAccountFeeRates,
+  takeReconciliationTradeId, priceTradeFees: priceTradeFeesShared, toAccountFeeRates, parseBidAsk,
 } = require('../normalize');
 const {
   createNetworkError, createPublicRequester, createExchangeRequester, createRestThrottle,
@@ -342,16 +342,9 @@ const createCryptocomAdapter = (keysPath = null, { sleep = defaultSleep, random 
       instrument_name: instrument,
     });
 
-    const ticker = result.data?.find(t => t.i === instrument);
-    if (!ticker) {
-      throw new Error(`Ticker not found for ${instrument}`);
-    }
-
+    const ticker = result?.data?.find(t => t.i === instrument);
     // 'b' is best bid, 'k' is best ask
-    return {
-      bid: parseFloat(ticker.b || 0),
-      ask: parseFloat(ticker.k || 0),
-    };
+    return parseBidAsk('cryptocom', productId, ticker?.b, ticker?.k);
   };
 
   /**

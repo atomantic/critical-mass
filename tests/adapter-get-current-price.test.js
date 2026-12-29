@@ -99,6 +99,59 @@ describe('Crypto.com getCurrentPrice', () => {
   }
 });
 
+describe('getBidAsk', () => {
+  // Each venue's envelope around one top-of-book quote, plus the envelopes that carry none.
+  const venues = {
+    coinbase: {
+      productId: 'BTC-USDC',
+      adapter: () => coinbase,
+      reply: (bid, ask) => ({ pricebooks: [{ bids: [{ price: bid }], asks: [{ price: ask }] }] }),
+      missing: [null, {}, { pricebooks: [] }, { pricebooks: [{ bids: [], asks: [] }] }],
+    },
+    gemini: {
+      productId: 'ETH-USD',
+      adapter: () => gemini,
+      reply: (bid, ask) => ({ bid, ask }),
+      missing: [null, {}],
+    },
+    cryptocom: {
+      productId: 'BTC-USDT',
+      adapter: () => cryptocom,
+      reply: (b, k) => ({ code: 0, result: { data: [{ i: 'BTC_USDT', b, k }] } }),
+      missing: [{ code: 0 }, { code: 0, result: null }, { code: 0, result: {} }, { code: 0, result: { data: [] } }],
+    },
+  };
+  const invalid = [
+    [undefined, '101'], ['100', undefined], ['', ''], [' ', '101'], ['0', '101'], ['100', '0'],
+    ['-1', '101'], ['n/a', '101'], ['100', '101x'], ['Infinity', 'Infinity'], ['102', '101'],
+  ];
+
+  for (const [name, venue] of Object.entries(venues)) {
+    const read = (body) => {
+      global.fetch = fetchFixture(async () => okJson(body));
+      return venue.adapter().getBidAsk(venue.productId);
+    };
+    const unavailable = { code: 'PRICE_UNAVAILABLE', message: new RegExp(`^Price temporarily unavailable from ${name} for ${venue.productId}`) };
+
+    it(`${name} returns a valid quote, including a locked book`, async () => {
+      assert.deepEqual(await read(venue.reply('100.5', '101')), { bid: 100.5, ask: 101 });
+      assert.deepEqual(await read(venue.reply('101', '101')), { bid: 101, ask: 101 });
+    });
+
+    it(`${name} rejects blank, zero, non-numeric and crossed quotes`, async () => {
+      for (const [bid, ask] of invalid) {
+        await assert.rejects(() => read(venue.reply(bid, ask)), unavailable, `bid=${bid} ask=${ask}`);
+      }
+    });
+
+    it(`${name} rejects a response without a quote envelope`, async () => {
+      for (const body of venue.missing) {
+        await assert.rejects(() => read(body), unavailable, JSON.stringify(body));
+      }
+    });
+  }
+});
+
 describe('getProductIncrements shape and ticker independence', () => {
   const adapters = {
     coinbase: {

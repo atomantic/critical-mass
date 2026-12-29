@@ -323,16 +323,16 @@ describe('Crypto.com getCandles mapping', () => {
 });
 
 describe('Crypto.com getBidAsk and getProductIncrements mapping', () => {
-  it('maps b to bid and k to ask, defaulting blanks to 0', async () => {
+  it('maps b to bid and k to ask, rejecting blanks', async () => {
     mockReply({ code: 0, result: { data: [{ i: 'BTC_USDT', b: '60000.5', k: '60001' }] } });
     assert.deepEqual(await adapter.getBidAsk('BTC-USDT'), { bid: 60000.5, ask: 60001 });
     mockReply({ code: 0, result: { data: [{ i: 'BTC_USDT' }] } });
-    assert.deepEqual(await adapter.getBidAsk('BTC-USDT'), { bid: 0, ask: 0 });
+    await assert.rejects(() => adapter.getBidAsk('BTC-USDT'), { code: 'PRICE_UNAVAILABLE' });
   });
 
   it('throws when the ticker for the instrument is absent', async () => {
     mockReply({ code: 0, result: { data: [{ i: 'ETH_USDT', b: '1', k: '2' }] } });
-    await assert.rejects(() => adapter.getBidAsk('BTC-USDT'), /Ticker not found for BTC_USDT/);
+    await assert.rejects(() => adapter.getBidAsk('BTC-USDT'), { code: 'PRICE_UNAVAILABLE' });
   });
 
   it('maps instrument tick sizes and falls back to defaults when absent', async () => {

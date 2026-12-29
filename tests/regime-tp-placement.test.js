@@ -419,6 +419,26 @@ describe('planBodyTp / sizeBodyTpAt agree with placeBodyTp', () => {
     assert.equal(calls.filter((c) => c[0] === 'saveLiveStateGuarded').length, 1);
   });
 
+  it('re-prices from the market state when the fresh quote is unavailable', async () => {
+    const { api, positionState, live } = make({
+      productId: 'BTC-USD',
+      getAdapter: () => ({ getBidAsk: async () => { throw Object.assign(new Error('no quote'), { code: 'PRICE_UNAVAILABLE' }); } }),
+    });
+    const prices = [];
+    live.orderExecutor = {
+      ...live.orderExecutor,
+      placeBodyTpOrder: async (sellQty, tpPrice) => {
+        prices.push(tpPrice);
+        return prices.length < 2 ? { success: false, errorMessage: 'post only', postOnlyRejected: true } : { success: true, orderId: 'tp-rest' };
+      },
+    };
+    live.marketState = { recentSwing: 0, lastPrice: 103, bid: 103, ask: 103.05 };
+    const b = body('buy-1', 1, 100);
+    positionState.celestialBodies = [b];
+    assert.equal(await api.placeBodyTp(b), true);
+    assert.deepEqual(prices, [103.05, 103.07]);
+  });
+
   it('gives up after three post-only rejections and leaves the body without a TP for the reconcile tick', async () => {
     const { api, positionState, live } = make();
     let attempts = 0;
