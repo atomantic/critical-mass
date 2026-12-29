@@ -33,6 +33,7 @@ function ManualTrades({
   onBusyChange,
   onMutation,
   onDataChange,
+  onReconciled,
 }) {
   const unaccountedHeadingId = useId()
   const [expanded, setExpanded] = useState(defaultExpanded || embedded)
@@ -165,6 +166,11 @@ function ManualTrades({
     onMutationRef.current = onMutation
   }, [onMutation])
 
+  const onReconciledRef = useRef(onReconciled)
+  useEffect(() => {
+    onReconciledRef.current = onReconciled
+  }, [onReconciled])
+
   const acquireManualLock = () => {
     if (operationLockRef.current) {
       const release = operationLockRef.current.acquire('manual')
@@ -188,12 +194,17 @@ function ManualTrades({
     onImported: (orderIds) => {
       fetchManualTrades()
       setUnaccountedOrders(prev => prev.filter(o => !orderIds.includes(o.orderId)))
+      onReconciledRef.current?.()
     },
   })
   const tradeActions = useTradeActions({
     exchange,
     pairQuery,
-    onRefresh: fetchManualTrades,
+    onRefresh: () => {
+      const res = fetchManualTrades()
+      onReconciledRef.current?.()
+      return res
+    },
     onTradesChange: (update) => tracked.setData(current => current && { ...current, trades: update(current.trades) }),
     onHoldReads: holdTradesReads,
     disabled,

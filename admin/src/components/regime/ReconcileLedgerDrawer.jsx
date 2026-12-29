@@ -52,6 +52,7 @@ function ReconcileLedgerDrawerBody({
   fetchFills,
   addToast,
   onManualTradesChange,
+  onManualTradeComplete,
 }) {
   const titleId = useId()
   const dialogRef = useRef(null)
@@ -166,6 +167,7 @@ function ReconcileLedgerDrawerBody({
               operationLock={operationLock}
               onBusyChange={setManualBusy}
               onDataChange={onManualTradesChange}
+              onReconciled={onManualTradeComplete}
             />
           </section>
 

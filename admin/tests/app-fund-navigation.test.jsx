@@ -32,9 +32,12 @@ it('shows fund health toasts across routes and releases the listener on unmount'
   mockApi([
     'GET /api/exchanges',
     'GET /api/gemini/regime/status?pair=BTCUSD',
+    'GET /api/gemini/regime/manual-trades?pair=BTCUSD',
   ], async url => response(url === '/api/exchanges'
     ? { exchanges: [geminiFund] }
-    : { config: { productId: 'BTCUSD' }, status: { isRunning: false } }))
+    : url.includes('/regime/manual-trades')
+      ? { success: true, trades: [] }
+      : { config: { productId: 'BTCUSD' }, status: { isRunning: false } }))
   const { unmount } = mount('/gemini/BTCUSD/config')
   await screen.findByRole('heading', { name: 'Config for gemini/BTCUSD' })
   const health = { exchange: 'coinbase', pair: 'ETH-USD' }
@@ -77,9 +80,15 @@ it('stays on a direct Arbitrage visit after the fund list arrives', async () => 
 it('waits for a configured pair before redirecting a legacy exchange URL', async () => {
   let release
   const pending = new Promise(resolve => { release = resolve })
-  mockApi(['GET /api/exchanges', 'GET /api/gemini/regime/status?pair=BTCUSD'], url => url === '/api/exchanges'
+  mockApi([
+    'GET /api/exchanges',
+    'GET /api/gemini/regime/status?pair=BTCUSD',
+    'GET /api/gemini/regime/manual-trades?pair=BTCUSD',
+  ], url => url === '/api/exchanges'
     ? pending
-    : Promise.resolve(response({ status: { isRunning: false } })))
+    : Promise.resolve(response(url.includes('/regime/manual-trades')
+      ? { success: true, trades: [] }
+      : { status: { isRunning: false } })))
   mount('/gemini')
   expect(screen.getByText('Loading...').textContent).toBe('Loading...')
   expect(window.location.pathname).toBe('/gemini')
@@ -90,9 +99,15 @@ it('waits for a configured pair before redirecting a legacy exchange URL', async
 
 it('opens the regime views for a fund whose config still carries a Simple DCA enabled flag, and sends old Charts links to its dashboard', async () => {
   const dcaFund = { name: 'gemini', pair: 'BTCUSD', productId: 'BTCUSD', enabled: true }
-  mockApi(['GET /api/exchanges', 'GET /api/gemini/regime/status?pair=BTCUSD'], async url => response(url === '/api/exchanges'
+  mockApi([
+    'GET /api/exchanges',
+    'GET /api/gemini/regime/status?pair=BTCUSD',
+    'GET /api/gemini/regime/manual-trades?pair=BTCUSD',
+  ], async url => response(url === '/api/exchanges'
     ? { exchanges: [dcaFund] }
-    : { status: { isRunning: false, lifecycle: { lifecycle: 'active' } } }))
+    : url.includes('/regime/manual-trades')
+      ? { success: true, trades: [] }
+      : { status: { isRunning: false, lifecycle: { lifecycle: 'active' } } }))
   mount('/gemini/BTCUSD/charts')
   await waitFor(() => expect(window.location.pathname).toBe('/gemini/BTCUSD'))
   await screen.findByRole('heading', { name: 'Regime dashboard' })
@@ -119,12 +134,15 @@ it('creates a fund from Overview and waits for the shell list before opening the
     'GET /api/gemini/keys',
     'GET /api/presets/aggressiveness',
     'GET /api/gemini/regime/status?pair=BTCUSD',
+    'GET /api/gemini/regime/manual-trades?pair=BTCUSD',
     'GET /api/gemini/regime/status?pair=ETHUSD',
+    'GET /api/gemini/regime/manual-trades?pair=ETHUSD',
     'POST /api/gemini/funds',
   ], async (url, options) => {
     if (url === '/api/exchanges') return created ? pending : response({ exchanges: [geminiFund] })
     if (url === '/api/gemini/keys') return response({ configured: true })
     if (url === '/api/presets/aggressiveness') return response({ presets: { moderate: { kFactor: 0.65, minIntervalMs: 120000 } } })
+    if (url.includes('/regime/manual-trades')) return response({ success: true, trades: [] })
     if (url === '/api/gemini/funds' && options?.method === 'POST') {
       created = true
       return response({ success: true })

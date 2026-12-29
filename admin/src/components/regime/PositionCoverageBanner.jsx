@@ -31,11 +31,20 @@ function OwnMissingFills({ own, exchange, pair, hasDirectAction }) {
   )
 }
 
-function PositionCoverageBanner({ coverage, fillDrift, asset, exchange, pair, onReconcile }) {
+function ManualTradesAttentionLine({ count }) {
+  return (
+    <div className="text-yellow-200 text-xs mt-1">
+      {plural(count, 'manual trade')} {count === 1 ? 'needs' : 'need'} attention.
+    </div>
+  )
+}
+
+function PositionCoverageBanner({ coverage, fillDrift, manualTradesAttentionCount = 0, asset, exchange, pair, onReconcile }) {
   const own = fillDrift?.own
   const hasOwnMissing = own?.orders > 0
   const hasLedgerGap = coverage?.hasLedgerGap === true
-  if (!hasLedgerGap && !hasOwnMissing) return null
+  const hasManualTradesAttention = manualTradesAttentionCount > 0
+  if (!hasLedgerGap && !hasOwnMissing && !hasManualTradesAttention) return null
 
   const hasDirectAction = typeof onReconcile === 'function'
   const actionButton = hasDirectAction ? (
@@ -49,6 +58,18 @@ function PositionCoverageBanner({ coverage, fillDrift, asset, exchange, pair, on
     </Button>
   ) : null
 
+  if (!hasLedgerGap && !hasOwnMissing) {
+    return (
+      <div role="status" className="bg-yellow-900/40 border border-yellow-600/60 rounded-lg px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0">
+          <div className="text-yellow-300 font-medium text-sm">Manual trades need attention</div>
+          <ManualTradesAttentionLine count={manualTradesAttentionCount} />
+        </div>
+        {actionButton}
+      </div>
+    )
+  }
+
   if (!hasLedgerGap) {
     const sweepTime = new Date(fillDrift.checkedAt)
     return (
@@ -56,6 +77,7 @@ function PositionCoverageBanner({ coverage, fillDrift, asset, exchange, pair, on
         <div className="min-w-0">
           <div className="text-yellow-300 font-medium text-sm">Fills missing from the ledger</div>
           <OwnMissingFills own={own} exchange={exchange} pair={pair} hasDirectAction={hasDirectAction} />
+          {hasManualTradesAttention && <ManualTradesAttentionLine count={manualTradesAttentionCount} />}
           {Number.isFinite(fillDrift.checkedAt) && (
             <div className="text-gray-400 text-xs mt-0.5">
               Last sweep <time dateTime={sweepTime.toISOString()}>{formatDateTime(sweepTime, 'local')}</time>
@@ -82,6 +104,7 @@ function PositionCoverageBanner({ coverage, fillDrift, asset, exchange, pair, on
           {ledger.untrackedSold > 0 && <> · Untracked sells {quantity.format(ledger.untrackedSold)} {asset}</>}
         </div>
         {hasOwnMissing && <OwnMissingFills own={own} exchange={exchange} pair={pair} hasDirectAction={hasDirectAction} />}
+        {hasManualTradesAttention && <ManualTradesAttentionLine count={manualTradesAttentionCount} />}
         <div className="text-gray-400 text-xs mt-0.5">
           Last sweep <time dateTime={sweepTime.toISOString()}>{formatDateTime(sweepTime, 'localStamp')}</time>
           {missingFills > 0 && (

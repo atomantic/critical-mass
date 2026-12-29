@@ -30,13 +30,11 @@ import TpSplitDialog from './regime/TpSplitDialog'
 import DcaConvertDialog from './regime/DcaConvertDialog'
 import OpenOrdersTable, { REGIME_ORDER_TOUCH_TARGET } from './regime/OpenOrdersTable'
 import FilledOrdersSection from './regime/FilledOrdersSection'
-import ReconcileLedgerDrawer from './regime/ReconcileLedgerDrawer'
 import PositionCard from './regime/PositionCard'
 import LadderPanel from './regime/LadderPanel'
 import BuysPausedBanner from './regime/BuysPausedBanner'
 import DrawdownPausedBanner from './regime/DrawdownPausedBanner'
 import OpenOrdersSummaryStrip from './regime/OpenOrdersSummaryStrip'
-import PositionCoverageBanner from './regime/PositionCoverageBanner'
 import LegacyDcaPanel from './regime/LegacyDcaPanel'
 import VolatilityMetrics from './regime/VolatilityMetrics'
 import CumulativePnlCard from './regime/CumulativePnlCard'
@@ -55,6 +53,7 @@ import useRegimeDashboardData from './regime/useRegimeDashboardData'
 import useDcaConversion from './regime/useDcaConversion'
 import useRegimeDashboardActions from './regime/useRegimeDashboardActions'
 import { useFundConnectivity, useRegisterFundRetry } from './shell/FundConnectivityContext'
+import { useRegisterFillsRefresh } from './shell/FundLedgerHealthContext'
 import { formatOperatorErrorText, isTransportError } from '../utils/formatOperatorError.mjs'
 import { countLegacyDcaRecords, hasLegacyDcaRecords } from '../../../shared/legacy-dca.mjs'
 import { BANNER_PRIORITY } from '../utils/bannerPriority.mjs'
@@ -81,7 +80,9 @@ function RegimeDashboard({ exchange = 'coinbase', pair, onStart, starting = fals
     priceHistory, atrHistory, regimeHistory, unreachable, fetchStatus, fetchConfig, fetchFills,
   } = useRegimeDashboardData(exchange, pair, pairQuery)
   const { shellBannerActive, statusError } = useFundConnectivity()
+  const forceRefreshFills = useCallback(() => fetchFills({ force: true }), [fetchFills])
   useRegisterFundRetry(retry)
+  useRegisterFillsRefresh(forceRefreshFills)
   const shellHandlesOffline = shellBannerActive && unreachable
   const shellCoversError = shellBannerActive && (
     unreachable
@@ -104,11 +105,8 @@ function RegimeDashboard({ exchange = 'coinbase', pair, onStart, starting = fals
     splitTp, setSplitTp, splittingTp, splitTpError, handleSplitTp,
   } = useRegimeDashboardActions({ exchange, pairQuery, addToast, fetchStatus, fetchConfig, fetchFills })
   const [openSearchId, setOpenSearchId] = useState('')
-  const [reconcileOpen, setReconcileOpen] = useState(false)
   const [dismissedChecklist, setDismissedChecklist] = useState(false)
   const clearOpenSearch = useCallback(() => setOpenSearchId(''), [])
-  const openReconcileDrawer = useCallback(() => setReconcileOpen(true), [])
-  const closeReconcileDrawer = useCallback(() => setReconcileOpen(false), [])
   const handleTabChange = useCallback((nextTab) => {
     setActiveTab(nextTab)
     setOpenSearchId('')
@@ -179,8 +177,6 @@ function RegimeDashboard({ exchange = 'coinbase', pair, onStart, starting = fals
   const equityDepleted = Boolean(risk?.equityDepleted)
   const drawdownResetHours = risk?.drawdownResetHours
   const drawdownPair = pair || config?.productId
-  const positionCoverage = status?.positionCoverage
-  const fillDrift = status?.fillDrift
 
   const dashboardBanners = useMemo(() => {
     const banners = []
@@ -312,24 +308,6 @@ function RegimeDashboard({ exchange = 'coinbase', pair, onStart, starting = fals
       })
     }
 
-    if (positionCoverage?.hasLedgerGap === true || fillDrift?.own?.orders > 0) {
-      banners.push({
-        id: 'position-coverage',
-        priority: BANNER_PRIORITY.POSITION_COVERAGE,
-        label: 'Ledger gap',
-        element: (
-          <PositionCoverageBanner
-            coverage={positionCoverage}
-            fillDrift={fillDrift}
-            asset={asset}
-            exchange={exchange}
-            pair={pair}
-            onReconcile={openReconcileDrawer}
-          />
-        ),
-      })
-    }
-
     if (legacyDcaPanelActive) {
       banners.push({
         id: 'legacy-dca-panel',
@@ -381,11 +359,6 @@ function RegimeDashboard({ exchange = 'coinbase', pair, onStart, starting = fals
     drawdownResetHours,
     drawdownPair,
     openDrawdownResume,
-    positionCoverage,
-    fillDrift,
-    asset,
-    pair,
-    openReconcileDrawer,
     legacyDcaPanelActive,
     dcaState,
     dcaStateError,
@@ -526,6 +499,10 @@ function RegimeDashboard({ exchange = 'coinbase', pair, onStart, starting = fals
     </Card>
   )
 
+  const transactionsPath = exchange && (pair || config?.productId)
+    ? `/${exchange}/${pair || config?.productId}/transactions`
+    : undefined
+
   const filledOrdersPanel = (
     <PanelErrorBoundary title="Filled orders">
       <FilledOrdersSection
@@ -540,7 +517,7 @@ function RegimeDashboard({ exchange = 'coinbase', pair, onStart, starting = fals
         dryRunFilled={dryRunState?.filledOrders}
         pendingOrdersList={pendingOrdersList}
         asset={asset}
-        onReconcile={isDryRun ? undefined : openReconcileDrawer}
+        transactionsPath={transactionsPath}
       />
     </PanelErrorBoundary>
   )
@@ -822,18 +799,6 @@ function RegimeDashboard({ exchange = 'coinbase', pair, onStart, starting = fals
         busy={converting}
         onClose={closeConvertConfirm}
         onConfirm={handleExecuteConvert}
-      />
-      <ReconcileLedgerDrawer
-        open={reconcileOpen}
-        onClose={closeReconcileDrawer}
-        exchange={exchange}
-        pair={pair || config?.productId}
-        asset={asset}
-        quoteCurrency={quoteCurrency}
-        isDryRun={Boolean(isDryRun)}
-        fetchStatus={fetchStatus}
-        fetchFills={fetchFills}
-        addToast={addToast}
       />
     </div>
     </FundReturnsContext>

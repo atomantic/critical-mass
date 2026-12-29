@@ -126,6 +126,7 @@ export default function FundSubNav({
   tabs, buildPath, isActiveTab, fundsUnavailable, exchangesError, retryExchanges,
   currentExchange, currentPair, exchanges, onExchangeChange, onAddFund,
   regimeRunning, regimeDryRun, regimeLifecycle, wsConnected, fundActions,
+  showReconcile = false, reconcileAttentionCount = 0, manualTradesNeedAttention = false, onOpenReconcile,
 }) {
   return (
     <nav aria-label="Fund views" className="bg-gray-800 border-b border-gray-700">
@@ -164,6 +165,32 @@ export default function FundSubNav({
                 onRefresh={retryExchanges}
                 onAddFund={onAddFund}
               />
+            )}
+            {!fundsUnavailable && showReconcile && typeof onOpenReconcile === 'function' && (
+              <Button
+                type="button"
+                onClick={onOpenReconcile}
+                variant="secondary"
+                size="responsive"
+                className={`gap-2 font-medium border ${reconcileAttentionCount > 0 ? 'border-amber-500/60' : 'border-gray-600/80'}`}
+              >
+                <span>Reconcile Ledger</span>
+                {reconcileAttentionCount > 0 && (
+                  <>
+                    <span
+                      aria-hidden="true"
+                      className="inline-flex items-center justify-center min-w-5 h-5 px-1.5 rounded-full bg-amber-400 text-gray-950 font-mono text-xs font-semibold tabular-nums"
+                    >
+                      {reconcileAttentionCount}
+                    </span>
+                    <span className="sr-only">
+                      {manualTradesNeedAttention
+                        ? `${reconcileAttentionCount} ledger items including manual trades need attention`
+                        : `${reconcileAttentionCount} ledger ${reconcileAttentionCount === 1 ? 'item needs' : 'items need'} attention`}
+                    </span>
+                  </>
+                )}
+              </Button>
             )}
             {!fundsUnavailable && regimeRunning !== null && (
               <RegimeControls

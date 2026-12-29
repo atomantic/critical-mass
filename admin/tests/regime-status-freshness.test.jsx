@@ -629,7 +629,7 @@ describe('status shared by mounted regime tabs', () => {
     await screen.findByRole('heading', { name: 'Position' })
     expect(statusReads()).toBe(1)
     view.rerender(<TransactionsRegime {...fundProps} />)
-    await screen.findByRole('button', { name: /Reconcile Ledger/ })
+    await screen.findByRole('group', { name: 'Filter transactions by side' })
     expect(screen.queryByRole('heading', { name: 'Open Orders' })).toBeNull()
     expect(socket.rooms.has('regime:status:coinbase:BTC-USDC')).toBe(false)
     expect(statusReads()).toBe(1)

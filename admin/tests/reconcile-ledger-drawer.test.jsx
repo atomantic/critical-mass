@@ -1,17 +1,25 @@
 import React from 'react'
-import { describe, expect, it, vi } from 'vitest'
-import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { renderWithToasts } from './renderWithToasts'
 import { BrowserRouter } from '../src/lib/router'
-import RegimeDashboard from '../src/components/RegimeDashboard'
-import TransactionsRegime from '../src/components/TransactionsRegime'
+import App from '../src/App'
 import ManualTrades from '../src/components/manual-trades/ManualTrades'
 import FillRecalculation from '../src/components/regime/FillRecalculation'
 import ReconcileLedgerDrawer from '../src/components/regime/ReconcileLedgerDrawer'
 import { mockApi } from './fixtures/vitestApi'
 import { deferred } from './fixtures/deferred'
+import { fakeRealtime } from './fixtures/fakeRealtime'
 
+vi.mock('../src/hooks/useTradeEvents', () => ({ useTradeEvents: () => {} }))
+vi.mock('../src/hooks/useRealtimeConnection', () => ({ useRealtimeConnection: () => true }))
+vi.mock('../src/components/sentinel/AlertBanner', () => ({ default: () => null }))
+vi.mock('../src/components/LegacyDcaBanner', () => ({ default: () => null }))
 vi.mock('../src/components/celestial/CelestialVisualization', () => ({ default: () => null }))
+
+beforeEach(() => {
+  fakeRealtime({ shared: true, startConnected: true })
+})
 
 const config = { productId: 'BTC-USDC', maxCycleBuys: 3, kFactor: 0.6, tpMinPercent: 1, tpMaxPercent: 2, aggressiveness: 'conservative' }
 const checkedAt = Date.UTC(2026, 11, 2, 8, 30)
@@ -38,12 +46,14 @@ const baseStatus = (overrides = {}) => ({
   ...overrides,
 })
 
-function mockDashboardApi({ statusRef, routes = {}, handler } = {}) {
+function mockShellApi({ statusRef, routes = {}, handler } = {}) {
   const defaultRoutes = [
+    'GET /api/exchanges',
     'GET /api/coinbase/regime/chart-data?pair=BTC-USDC',
     'GET /api/coinbase/candles?pair=BTC-USDC&granularity=ONE_MINUTE&limit=60',
     'GET /api/coinbase/regime/config?pair=BTC-USDC',
     'GET /api/coinbase/regime/fills/cycles?pair=BTC-USDC',
+    'GET /api/coinbase/regime/fills?pair=BTC-USDC&paged=true&page=0&pageSize=100&side=all&cycle=all&sortField=timestamp&sortDir=desc&cycleOptionsPaged=true&cycleSearch=&cycleLimit=100',
     'GET /api/coinbase/regime/status?pair=BTC-USDC',
     'GET /api/coinbase/state?pair=BTC-USDC',
     'GET /api/coinbase/regime/manual-trades?pair=BTC-USDC',
@@ -59,9 +69,21 @@ function mockDashboardApi({ statusRef, routes = {}, handler } = {}) {
     if (routes[key]) {
       return typeof routes[key] === 'function' ? routes[key](url, init) : routes[key]
     }
+    if (url === '/api/exchanges') {
+      return { exchanges: [{ name: 'coinbase', pair: 'BTC-USDC', productId: 'BTC-USDC' }] }
+    }
     if (url.includes('/regime/config')) return { config }
     if (url.includes('/regime/status')) return { status: statusRef.current }
-    if (url.includes('/regime/fills')) return { detailFills: [], fillCount: 0, fillCycleGroups: [] }
+    if (url.includes('/regime/fills/cycles')) return { detailFills: [], fillCount: 0, fillCycleGroups: [] }
+    if (url.includes('/regime/fills')) {
+      return {
+        revision: 'r1',
+        fills: [],
+        cycleIds: [],
+        summary: { totalBuys: 0, totalSells: 0, totalAssetBought: 0, totalBtcSold: 0, totalFees: 0, totalPnL: 0, totalHoldbackBtc: 0, totalHoldbackValue: 0 },
+        pageInfo: { page: 0, pageCount: 1, total: 0, start: 0, end: 0, hasPrev: false, hasNext: false },
+      }
+    }
     if (url.includes('/regime/manual-trades')) return { success: true, trades: [], scanStartDate: '2026-12-01T00:00:00Z' }
     if (url.includes('/presets/')) return { presets: {} }
     return {}
@@ -70,14 +92,14 @@ function mockDashboardApi({ statusRef, routes = {}, handler } = {}) {
 
 describe('ReconcileLedgerDrawer integration', () => {
   it('opens from PositionCoverageBanner with ManualTrades expanded and FillRecalculation visible, and clears banner after Apply Changes', async () => {
-    window.history.replaceState(null, '', '/')
+    window.history.replaceState(null, '', '/coinbase/BTC-USDC')
     const statusRef = {
       current: baseStatus({
         positionCoverage: ledgerGapCoverage,
         fillDrift: { checkedAt, fills: 2, orders: 2 },
       }),
     }
-    mockDashboardApi({
+    mockShellApi({
       statusRef,
       routes: {
         'POST /api/coinbase/regime/recalculate?pair=BTC-USDC': () => ({}),
@@ -108,11 +130,7 @@ describe('ReconcileLedgerDrawer integration', () => {
       },
     })
 
-    renderWithToasts(
-      <BrowserRouter>
-        <RegimeDashboard exchange="coinbase" pair="BTC-USDC" />
-      </BrowserRouter>,
-    )
+    render(<BrowserRouter><App /></BrowserRouter>)
 
     const banner = (await screen.findByText(/Position ledger gap/)).closest('[role="status"]')
     fireEvent.click(within(banner).getByRole('button', { name: 'Reconcile Ledger' }))
@@ -128,60 +146,63 @@ describe('ReconcileLedgerDrawer integration', () => {
     await waitFor(() => expect(screen.queryByText(/Position ledger gap/)).toBeNull())
   })
 
-  it('replaces the Maintenance section on Orders & Execution with a Reconcile Ledger button in FilledOrdersSection (hidden in dry-run)', async () => {
-    window.history.replaceState(null, '', '/?tab=orders')
+  it('hosts a single Reconcile Ledger button in the fund sub-nav and removes the standalone button from FilledOrdersSection', async () => {
+    window.history.replaceState(null, '', '/coinbase/BTC-USDC?tab=orders')
     const statusRef = { current: baseStatus({ isDryRun: false }) }
-    mockDashboardApi({ statusRef })
+    mockShellApi({ statusRef })
 
-    renderWithToasts(
-      <BrowserRouter>
-        <RegimeDashboard exchange="coinbase" pair="BTC-USDC" />
-      </BrowserRouter>,
-    )
+    render(<BrowserRouter><App /></BrowserRouter>)
 
     await screen.findByRole('heading', { name: 'Filled Orders' })
     expect(screen.queryByText('Maintenance')).toBeNull()
 
     const filledCard = screen.getByRole('heading', { name: 'Filled Orders' }).closest('.bg-gray-800')
-    fireEvent.click(within(filledCard).getByRole('button', { name: 'Reconcile Ledger' }))
+    expect(within(filledCard).queryByRole('button', { name: /Reconcile Ledger/ })).toBeNull()
+
+    const subNav = screen.getByRole('navigation', { name: 'Fund views' })
+    fireEvent.click(within(subNav).getByRole('button', { name: /Reconcile Ledger/ }))
     expect(await screen.findByRole('dialog', { name: 'Reconcile Ledger' })).toBeTruthy()
   })
 
-  it('hides the Reconcile Ledger button in FilledOrdersSection in dry-run mode', async () => {
-    window.history.replaceState(null, '', '/?tab=orders')
-    const dryRunStatus = { current: baseStatus({ isDryRun: true, dryRun: { filledOrders: [] } }) }
-    mockDashboardApi({ statusRef: dryRunStatus })
-    renderWithToasts(
-      <BrowserRouter>
-        <RegimeDashboard exchange="coinbase" pair="BTC-USDC" />
-      </BrowserRouter>,
-    )
+  it('hides the Reconcile Ledger trigger and ledger gap banner in dry-run mode', async () => {
+    window.history.replaceState(null, '', '/coinbase/BTC-USDC?tab=orders')
+    const dryRunStatus = {
+      current: baseStatus({
+        isDryRun: true,
+        positionCoverage: ledgerGapCoverage,
+        dryRun: { filledOrders: [] },
+      }),
+    }
+    mockShellApi({ statusRef: dryRunStatus })
+    render(<BrowserRouter><App /></BrowserRouter>)
     await screen.findByRole('heading', { name: 'Filled Orders' })
-    const dryFilledCard = screen.getByRole('heading', { name: 'Filled Orders' }).closest('.bg-gray-800')
-    expect(within(dryFilledCard).queryByRole('button', { name: 'Reconcile Ledger' })).toBeNull()
+    expect(screen.queryByRole('button', { name: /Reconcile Ledger/ })).toBeNull()
+    expect(screen.queryByText(/Position ledger gap/)).toBeNull()
   })
 
-  it('replaces inline ManualTrades on TransactionsRegime with header Reconcile Ledger button and attention indicator', async () => {
-    mockApi({
-      'GET /api/coinbase/regime/fills?pair=BTC-USDC&paged=true&page=0&pageSize=100&side=all&cycle=all&sortField=timestamp&sortDir=desc&cycleOptionsPaged=true&cycleSearch=&cycleLimit=100': {
-        revision: 'r1',
-        fills: [],
-        cycleIds: [],
-        summary: { totalBuys: 0, totalSells: 0, totalAssetBought: 0, totalBtcSold: 0, totalFees: 0, totalPnL: 0, totalHoldbackBtc: 0, totalHoldbackValue: 0 },
-        pageInfo: { page: 0, pageCount: 1, total: 0, start: 0, end: 0, hasPrev: false, hasNext: false },
-      },
-      'GET /api/coinbase/regime/status?pair=BTC-USDC': { status: { isRunning: true, isDryRun: false } },
-      'GET /api/coinbase/regime/manual-trades?pair=BTC-USDC': {
-        success: true,
-        trades: [{ id: 't-1', tradeType: 'sell_first', status: 'buy_pending', sellOrderId: 's-1', sellPrice: 95000, sellSize: 0.01 }],
-        scanStartDate: '2026-12-01T00:00:00Z',
+  it('shows the unified banner and sub-nav Reconcile Ledger attention badge on TransactionsRegime without duplicate inline controls', async () => {
+    window.history.replaceState(null, '', '/coinbase/BTC-USDC/transactions')
+    const statusRef = { current: baseStatus({ isDryRun: false }) }
+    mockShellApi({
+      statusRef,
+      routes: {
+        'GET /api/coinbase/regime/manual-trades?pair=BTC-USDC': {
+          success: true,
+          trades: [{ id: 't-1', tradeType: 'sell_first', status: 'buy_pending', sellOrderId: 's-1', sellPrice: 95000, sellSize: 0.01 }],
+          scanStartDate: '2026-12-01T00:00:00Z',
+        },
       },
     })
 
-    renderWithToasts(<TransactionsRegime exchange="coinbase" pair="BTC-USDC" />)
+    render(<BrowserRouter><App /></BrowserRouter>)
 
-    const trigger = await screen.findByRole('button', { name: /Reconcile Ledger/ })
-    expect(within(trigger).getByText('Manual trades need attention')).toBeTruthy()
+    await screen.findByRole('group', { name: 'Filter transactions by side' })
+    const banner = (await screen.findByText('1 manual trade needs attention.')).closest('[role="status"]')
+    expect(within(banner).getByText('Manual trades need attention')).toBeTruthy()
+
+    const subNav = screen.getByRole('navigation', { name: 'Fund views' })
+    const trigger = within(subNav).getByRole('button', { name: /Reconcile Ledger/ })
+    expect(within(trigger).getByText('1')).toBeTruthy()
     // Inline ManualTrades card is not mounted
     expect(document.getElementById('manual-trades-content')).toBeNull()
 

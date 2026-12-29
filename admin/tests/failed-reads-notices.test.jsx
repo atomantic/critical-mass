@@ -90,7 +90,7 @@ it('transactions uses the fund pair when a separate product ID is unavailable', 
     if (url.includes('/manual-trades')) return ok({ success: true, trades: [] })
   })
   render(<TransactionsRegime exchange="coinbase" pair="SOL-USD" />)
-  await screen.findByRole('button', { name: /Reconcile Ledger/ })
+  await screen.findByRole('group', { name: 'Filter transactions by side' })
   expect(document.body.textContent).toContain('SOL')
   expect(document.body.textContent).not.toContain('BTC')
 })
