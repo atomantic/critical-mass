@@ -54,6 +54,19 @@ for (const c of cases) {
   })
 }
 
+it('Close Fund explains buy cancellation and when the fund closes', () => {
+  render(<FundLifecycleDialogs {...props({ openDialog: 'close' })} />)
+  const dialog = screen.getByRole('dialog', {
+    description: 'This blocks all new buys and cancels any resting buy orders. Take-profit orders stay in place. ' +
+      'The fund closes automatically once every open position has sold. If it holds no positions, ' +
+      'it closes as soon as any resting buys are cancelled and outstanding orders settle.',
+  })
+  expect(within(dialog).getByText(
+    'You can reactivate the fund while it is still draining, or reopen it after it closes. ' +
+    'Cancelled buy orders are not restored.',
+  )).toBeTruthy()
+})
+
 it('Close Fund keeps the reason input labelled, forwards edits and disables it while closing', () => {
   const p = props({ openDialog: 'close' })
   const { rerender } = render(<FundLifecycleDialogs {...p} />)
