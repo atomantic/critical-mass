@@ -197,6 +197,14 @@ describe('UpDown price sources', () => {
     assert.equal(h.service.getStatus().perp.contracts, 1)
   })
 
+  it('status reports each venue seeding independently of the selected source', async t => {
+    const h = await harness(t, { source: 'coinbase', venueOpts: { cryptocomSeeded: false } })
+    assert.deepEqual(h.service.getStatus().sourcesSeeded, { coinbase: true, cryptocom: false })
+    h.v.state.cryptocomSeeded = true
+    h.v.state.coinbaseSeeded = false
+    assert.deepEqual(h.service.getStatus().sourcesSeeded, { coinbase: false, cryptocom: true })
+  })
+
   it('an unreadable setting pauses with no cycle and no sample', async t => {
     const h = await harness(t, { source: null })
     h.service.handlePriceTick(100, Date.now(), 'coinbase')
