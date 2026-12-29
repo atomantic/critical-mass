@@ -24,7 +24,7 @@ import { useDraftConfig } from '../../hooks/useDraftConfig'
 import { useMutationLocks } from '../../hooks/useMutationLocks'
 import { apiFetch, apiGet, apiPost, apiPut, apiDelete, formatMutationFailure } from '../../utils/apiClient'
 import { describeActionFailure } from '../../utils/actionFailure.mjs'
-import { formatOperatorErrorText } from '../../utils/formatOperatorError.mjs'
+import { formatOperatorErrorText, formatOperatorReason } from '../../utils/formatOperatorError.mjs'
 import { useNotify } from '../useToast'
 import { arbitrage as arbitrageSection } from '../../../../shared/settings-sections.mjs'
 import { formatDurationBound, parseStrictNumber, validateFields, validateNumericField } from '../../utils/formValidation.mjs'
@@ -203,7 +203,7 @@ function OpportunityCard({ alert, onDismiss, dismissing = false }) {
             </StatusBadge>
             <span className="text-white font-semibold">{alert.venueLabel}</span>
             <span className="text-gray-300">{alert.pair}</span>
-            {!open && <span className="text-xs text-gray-400">closed{alert.closeReason ? `: ${alert.closeReason}` : ''}</span>}
+            {!open && <span className="text-xs text-gray-400">closed{alert.closeReason ? `: ${formatOperatorReason(alert.closeReason)}` : ''}</span>}
           </div>
           {isOpportunity ? (
             <p className="mt-1 text-sm text-gray-200">
@@ -781,7 +781,7 @@ export default function ArbitrageDashboard() {
               <span>Polls: {status.pollCount}</span>
               <span>Last poll: {status.lastPollAt ? formatDateTime(status.lastPollAt, 'local') : '-'}</span>
               <span>Open opportunities: <span className={status.openOpportunities ? 'text-green-300 font-semibold' : ''}>{status.openOpportunities}</span></span>
-              {status.referenceFx?.enabled && <span>Reference FX: {status.referenceFx.error ? `unavailable (${status.referenceFx.error})` : status.referenceFx.fetchedAt ? formatDateTime(status.referenceFx.fetchedAt, 'local') : '-'}</span>}
+              {status.referenceFx?.enabled && <span>Reference FX: {status.referenceFx.error ? `unavailable (${formatOperatorErrorText(status.referenceFx.error)})` : status.referenceFx.fetchedAt ? formatDateTime(status.referenceFx.fetchedAt, 'local') : '-'}</span>}
             </div>
           ) : !monitorError ? (
             <div aria-hidden="true" className="flex flex-wrap items-center gap-3">

@@ -103,7 +103,7 @@ const createBackupScheduler = ({
     if (count === 1 || (atCap && !entry.capAlerted)) {
       if (atCap) entry.capAlerted = true;
       try {
-        alert(`${kind.failLabel} failed ${count} time(s): ${error}. Next retry in ${Math.round(retryMs / 60000)} min.`, { kind: name, failures: count, error });
+        alert(`${kind.failLabel} failed ${count} time(s): ${error}. Next retry in ${Math.round(retryMs / 60000)} min.`, { kind: name, failures: count, error, atCap });
       } catch (err) {
         log('ERROR', `💾 ${kind.failLabel} alert failed: ${err.message}`);
       }
@@ -247,4 +247,4 @@ const createBackupScheduler = ({
   return { reschedule, stop, getStatus, clearFailure };
 };
 
-module.exports = { createBackupScheduler, createBackupKinds, MIN_DELAY_MS, MAINTENANCE_RETRY_MS };
+module.exports = { createBackupScheduler, createBackupKinds, MIN_DELAY_MS, FAILURE_RETRY_MS, MAINTENANCE_RETRY_MS };

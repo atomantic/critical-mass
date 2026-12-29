@@ -1,0 +1,389 @@
+import React from 'react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import { BrowserRouter } from '../src/lib/router'
+import App from '../src/App'
+import PlacementIntentsPanel from '../src/components/regime/PlacementIntentsPanel'
+import SignalBanner from '../src/components/updown/SignalBanner'
+import FundLifecycleDialogs from '../src/components/shell/FundLifecycleDialogs'
+import {
+  formatOperatorAction,
+  formatOperatorError,
+  formatOperatorErrorText,
+  formatOperatorReason,
+  isTransportError,
+} from '../src/utils/formatOperatorError.mjs'
+import { isBackgroundSystemWarning, tradeEventToToast } from '../src/utils/tradeEventToToast.mjs'
+import { fakeRealtime } from './fixtures/fakeRealtime'
+import { jsonReply, mockApi } from './fixtures/vitestApi'
+
+vi.mock('../src/components/sentinel/AlertBanner', () => ({ default: () => null }))
+
+let socket
+beforeEach(() => {
+  socket = fakeRealtime({ shared: true, startConnected: true })
+})
+
+describe('formatOperatorError, formatOperatorReason, and formatOperatorAction', () => {
+  it('translates Engine <exchange> is disconnected transport errors cleanly', () => {
+    expect(isTransportError('Engine coinbase is disconnected')).toBe(true)
+    const parsed = formatOperatorError('Engine coinbase is disconnected')
+    expect(parsed.headline).toBe('Coinbase engine is offline')
+    expect(parsed.technicalDetail).toBe('Engine coinbase is disconnected')
+    expect(parsed.isTransport).toBe(true)
+
+    const formatted = formatOperatorErrorText('Scheduled backup failed 1 time(s): Engine coinbase is disconnected. Next retry in 5 min.')
+    expect(formatted).toBe('Scheduled backup failed 1 time(s): Coinbase engine is offline. Next retry in 5 min.')
+    expect(formatted).not.toContain('Engine coinbase is disconnected')
+  })
+
+  it('translates known backend reason tokens and humanizes unknown underscore/kebab tokens safely', () => {
+    expect(formatOperatorReason('ipc-timeout')).toBe('did not respond in time')
+    expect(formatOperatorReason('no-ack')).toBe('did not confirm shutdown')
+    expect(formatOperatorReason('pending-writes-in-flight')).toBe('still writing data')
+    expect(formatOperatorReason('ema-bearish')).toBe('1h EMA trend is bearish')
+    expect(formatOperatorReason('macd-obv-bearish')).toBe('15m/1h momentum and volume are bearish')
+    expect(formatOperatorReason('insufficient-data')).toBe('not enough candle history')
+    expect(formatOperatorReason('knock_out_floor')).toBe('KO floor')
+    expect(formatOperatorReason('knock_out_ceiling')).toBe('KO ceiling')
+    expect(formatOperatorReason('venue_disabled')).toBe('venue disabled')
+    expect(formatOperatorReason('monitor_stopped')).toBe('monitor stopped')
+    expect(formatOperatorReason('cancel_unconfirmed')).toBe('order cancellation not confirmed')
+
+    // Unknown tokens degrade gracefully to readable humanized text
+    expect(formatOperatorReason('custom_backend_reason')).toBe('custom backend reason')
+    expect(formatOperatorReason('exchange-rate-limit')).toBe('exchange rate limit')
+
+    // Plain sentences and embedded transport errors
+    expect(formatOperatorReason('cooling down after exit (30 min)')).toBe('cooling down after exit (30 min)')
+    expect(formatOperatorReason('IPC not connected (gemini)')).toContain('Gemini engine is offline')
+
+    // Nullish/empty fallback
+    expect(formatOperatorReason(null)).toBe('')
+    expect(formatOperatorReason('', { fallback: 'unknown' })).toBe('unknown')
+  })
+
+  it('translates uppercase action enums and humanizes unknown action tokens', () => {
+    expect(formatOperatorAction('ENTER')).toBe('Enter position')
+    expect(formatOperatorAction('ADD')).toBe('Add to position')
+    expect(formatOperatorAction('EXIT')).toBe('Exit position')
+    expect(formatOperatorAction('HOLD')).toBe('Hold position')
+    expect(formatOperatorAction('STAND_ASIDE')).toBe('Stand aside')
+    expect(formatOperatorAction('CHECK_APP')).toBe('Check app')
+    expect(formatOperatorAction('STALE')).toBe('Waiting for fresh data')
+    expect(formatOperatorAction('FORCE_CLOSE')).toBe('Force close')
+    expect(formatOperatorAction(null)).toBe('')
+  })
+})
+
+describe('scheduled backup retry warning routing on /backups', () => {
+  it('routes scheduled backup retries to the non-blocking header warning instead of a red [system] Error toast', async () => {
+    mockApi([
+      'GET /api/exchanges',
+      'GET /api/sentinel/status',
+      'GET /api/legacy-dca',
+      'GET /api/backups',
+    ], async (url) => {
+      if (url === '/api/exchanges') return jsonReply({ exchanges: [] })
+      if (url === '/api/sentinel/status') return jsonReply({ criticalAlerts: 0, warningAlerts: 0 })
+      if (url === '/api/legacy-dca') return jsonReply({ success: true, funds: [] })
+      if (url === '/api/backups') {
+        return jsonReply({
+          config: { enabled: true, intervalMs: 24 * 60 * 60 * 1000, maxBackups: 7, fundStateIntervalMs: 3600000, fundStateMaxBackups: 24 },
+          backups: [],
+          fundStateBackups: [],
+          schedulerStatus: {},
+        })
+      }
+      return jsonReply({})
+    })
+
+    window.history.replaceState({}, '', '/backups')
+    render(<BrowserRouter><App /></BrowserRouter>)
+    await screen.findByRole('heading', { level: 1, name: 'Backups' })
+
+    const retryEvent = {
+      type: 'error',
+      exchange: 'system',
+      message: 'Scheduled backup failed 1 time(s): Engine coinbase is disconnected. Next retry in 5 min.',
+      data: { kind: 'archive', failures: 1, error: 'Engine coinbase is disconnected' },
+    }
+    expect(isBackgroundSystemWarning(retryEvent)).toBe(true)
+    expect(tradeEventToToast(retryEvent)).toMatchObject({
+      type: 'warning',
+      title: 'Scheduled backup warning',
+      sticky: false,
+    })
+
+    act(() => {
+      socket.emit('trade:event', retryEvent)
+    })
+
+    // No red [system] Error toast is pinned over /backups
+    const toastStack = screen.getByTestId('toast-stack')
+    expect(within(toastStack).queryByRole('alert')).toBeNull()
+    expect(within(toastStack).queryByText(/\[system\] Error/)).toBeNull()
+
+    // Non-blocking dismissible header warning appears with formatted exchange name
+    const indicator = await screen.findByTestId('background-warning-indicator')
+    expect(indicator.getAttribute('role')).toBe('status')
+    expect(indicator.textContent).toContain('Coinbase engine is offline')
+    expect(indicator.textContent).not.toContain('Engine coinbase is disconnected')
+
+    fireEvent.click(within(indicator).getByRole('button', { name: 'Dismiss background status notice' }))
+    expect(screen.queryByTestId('background-warning-indicator')).toBeNull()
+
+    // A one-time retry-cap escalation (failures > 1) MUST remain a persistent high-severity error toast
+    const escalationEvent = {
+      type: 'error',
+      exchange: 'system',
+      message: 'Scheduled backup failed 5 time(s): Engine coinbase is disconnected. Next retry in 1440 min.',
+      data: { kind: 'archive', failures: 5, error: 'Engine coinbase is disconnected' },
+    }
+    expect(isBackgroundSystemWarning(escalationEvent)).toBe(false)
+    expect(tradeEventToToast(escalationEvent)).toMatchObject({
+      type: 'error',
+      title: '[system] Error',
+    })
+
+    act(() => {
+      socket.emit('trade:event', escalationEvent)
+    })
+
+    const alertToast = await within(toastStack).findByRole('alert')
+    expect(alertToast.textContent).toContain('[system] Error')
+    expect(alertToast.textContent).toContain('Scheduled backup failed 5 time(s): Coinbase engine is offline')
+    expect(alertToast.textContent).not.toContain('Engine coinbase is disconnected')
+  })
+
+  it('auto-dismisses first routine archive retry on fund routes while keeping capped escalation persistent across toast expiration and navigation', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      mockApi([
+        'GET /api/exchanges',
+        'GET /api/sentinel/status',
+        'GET /api/legacy-dca',
+        'GET /api/presets/aggressiveness',
+        'GET /api/backups',
+        'GET /api/coinbase/keys',
+        'GET /api/coinbase/state?pair=BTC-USDC',
+        'GET /api/coinbase/regime/status?pair=BTC-USDC',
+        'GET /api/coinbase/regime/config?pair=BTC-USDC',
+        'GET /api/coinbase/regime/fills/cycles?pair=BTC-USDC',
+        'GET /api/coinbase/regime/chart-data?pair=BTC-USDC',
+        'GET /api/coinbase/candles?pair=BTC-USDC&granularity=ONE_MINUTE&limit=60',
+      ], async (url) => {
+        if (url === '/api/exchanges') return jsonReply({ exchanges: [{ name: 'coinbase', pair: 'BTC-USDC', productId: 'BTC-USDC' }] })
+        if (url === '/api/sentinel/status') return jsonReply({ criticalAlerts: 0, warningAlerts: 0 })
+        if (url === '/api/legacy-dca') return jsonReply({ success: true, funds: [] })
+        if (url === '/api/backups') {
+          return jsonReply({
+            config: { enabled: true, intervalMs: 24 * 60 * 60 * 1000, maxBackups: 7, fundStateIntervalMs: 3600000, fundStateMaxBackups: 24 },
+            backups: [],
+            fundStateBackups: [],
+            schedulerStatus: {},
+          })
+        }
+        if (url === '/api/coinbase/keys') return jsonReply({ configured: true })
+        if (url.includes('/api/coinbase/state')) return jsonReply({ orders: [] })
+        if (url.includes('/presets/aggressiveness')) return jsonReply({ presets: {} })
+        if (url.includes('/regime/status')) {
+          return jsonReply({
+            status: { isRunning: true, health: { mode: 'ACTIVE' }, regime: { mode: 'HARVEST' }, market: { lastPrice: 64000 }, position: { cycleBuys: 0, totalAsset: 0 }, pendingOrders: [], lifecycle: { lifecycle: 'active' } },
+          })
+        }
+        if (url.includes('/regime/config')) return jsonReply({ config: { productId: 'BTC-USDC', maxCycleBuys: 3 } })
+        if (url.includes('/regime/fills/cycles')) return jsonReply({ detailFills: [], fillCount: 0, fillCycleGroups: [] })
+        return jsonReply({})
+      })
+
+      window.history.replaceState({}, '', '/coinbase/BTC-USDC')
+      render(<BrowserRouter><App /></BrowserRouter>)
+      await screen.findByRole('heading', { level: 1, name: 'Fund Dashboard' })
+
+      const toastStack = screen.getByTestId('toast-stack')
+
+      // First routine retry (atCap: false) on a fund route shows an auto-dismissing warning toast
+      // for both archive and fundState
+      for (const [kind, label, title] of [
+        ['archive', 'Scheduled backup', 'Scheduled backup warning'],
+        ['fundState', 'Fund-state snapshot', 'Background snapshot warning'],
+      ]) {
+        act(() => {
+          socket.emit('trade:event', {
+            type: 'error',
+            exchange: 'system',
+            message: `${label} failed 1 time(s): Engine coinbase is disconnected. Next retry in 5 min.`,
+            data: { kind, failures: 1, error: 'Engine coinbase is disconnected', atCap: false },
+          })
+        })
+        const warningToast = await within(toastStack).findByRole('alert')
+        expect(warningToast.textContent).toContain(title)
+        expect(warningToast.textContent).toContain('Coinbase engine is offline')
+        expect(warningToast.className).toContain('bg-yellow-900/90')
+
+        act(() => {
+          vi.advanceTimersByTime(10000)
+        })
+        expect(within(toastStack).queryByRole('alert')).toBeNull()
+      }
+
+      // At the supported 5-minute minimum interval (300,000ms === FAILURE_RETRY_MS),
+      // failure #1 is already at cap (atCap: true) for both archive and fundState.
+      // Verify both stay persistent on the fund route across toast expiration instead of auto-dismissing.
+      for (const [kind, label] of [['archive', 'Scheduled backup'], ['fundState', 'Fund-state snapshot']]) {
+        act(() => {
+          socket.emit('trade:event', {
+            type: 'error',
+            exchange: 'system',
+            message: `${label} failed 1 time(s): disk full. Next retry in 5 min.`,
+            data: { kind, failures: 1, error: 'disk full', atCap: true },
+          })
+        })
+        const capOnFirstAlert = await within(toastStack).findByRole('alert')
+        expect(capOnFirstAlert.textContent).toContain('[system] Error')
+        expect(capOnFirstAlert.textContent).toContain(`${label} failed 1 time(s): disk full`)
+        expect(capOnFirstAlert.className).toContain('bg-red-900/90')
+
+        act(() => {
+          vi.advanceTimersByTime(20000)
+        })
+        expect(within(toastStack).getByRole('alert').textContent).toContain(`${label} failed 1 time(s): disk full`)
+
+        fireEvent.click(within(toastStack).getByRole('button', { name: 'Dismiss notification' }))
+        expect(within(toastStack).queryByRole('alert')).toBeNull()
+      }
+
+      // Capped escalation on a fund route MUST stay pinned and NOT auto-dismiss
+      act(() => {
+        socket.emit('trade:event', {
+          type: 'error',
+          exchange: 'system',
+          message: 'Scheduled backup failed 5 time(s): disk full. Next retry in 1440 min.',
+          data: { kind: 'archive', failures: 5, error: 'disk full', atCap: true },
+        })
+      })
+      const persistentAlert = await within(toastStack).findByRole('alert')
+      expect(persistentAlert.textContent).toContain('[system] Error')
+      expect(persistentAlert.textContent).toContain('Scheduled backup failed 5 time(s): disk full')
+      expect(persistentAlert.className).toContain('bg-red-900/90')
+
+      // Remains visible after toast expiration on the fund route
+      act(() => {
+        vi.advanceTimersByTime(20000)
+      })
+      expect(within(toastStack).getByRole('alert').textContent).toContain('Scheduled backup failed 5 time(s): disk full')
+
+      // Remains visible across route navigation until explicitly dismissed
+      const backupsLinks = screen.getAllByRole('link', { name: 'Backups' })
+      fireEvent.click(backupsLinks[0])
+      await screen.findByRole('heading', { level: 1, name: 'Backups' })
+      const alertAfterNav = within(toastStack).getByRole('alert')
+      expect(alertAfterNav.textContent).toContain('Scheduled backup failed 5 time(s): disk full')
+
+      fireEvent.click(within(alertAfterNav).getByRole('button', { name: 'Dismiss notification' }))
+      expect(within(toastStack).queryByRole('alert')).toBeNull()
+
+      // On global /backups route, 5-minute minimum cap-on-first-failure (atCap: true)
+      // also raises a persistent error toast instead of routing to the header strip
+      for (const [kind, label] of [['archive', 'Scheduled backup'], ['fundState', 'Fund-state snapshot']]) {
+        act(() => {
+          socket.emit('trade:event', {
+            type: 'error',
+            exchange: 'system',
+            message: `${label} failed 1 time(s): disk full. Next retry in 5 min.`,
+            data: { kind, failures: 1, error: 'disk full', atCap: true },
+          })
+        })
+        const globalCapAlert = await within(toastStack).findByRole('alert')
+        expect(globalCapAlert.textContent).toContain('[system] Error')
+        expect(globalCapAlert.textContent).toContain(`${label} failed 1 time(s): disk full`)
+        expect(screen.queryByTestId('background-warning-indicator')).toBeNull()
+
+        fireEvent.click(within(globalCapAlert).getByRole('button', { name: 'Dismiss notification' }))
+        expect(within(toastStack).queryByRole('alert')).toBeNull()
+      }
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})
+
+describe('operational views translate raw tokens and hide host paths behind disclosures', () => {
+  it('PlacementIntentsPanel formats raw intent.reason tokens instead of displaying underscore identifiers', () => {
+    render(
+      <PlacementIntentsPanel
+        placementIntents={[{
+          id: 'intent-1',
+          status: 'unresolved',
+          needsAttention: true,
+          action: 'buy',
+          side: 'buy',
+          createdAt: Date.UTC(2026, 9, 20, 12, 0, 0),
+          reason: 'exchange_timeout',
+        }]}
+        asset="BTC"
+        exchange="coinbase"
+        pairQuery=""
+        addToast={vi.fn()}
+        fetchStatus={vi.fn()}
+        fetchFills={vi.fn()}
+      />,
+    )
+    expect(screen.getByText(/exchange did not respond in time/)).toBeTruthy()
+    expect(screen.queryByText(/exchange_timeout/)).toBeNull()
+  })
+
+  it('SignalBanner translates trendGate.reason inside the GATE CLOSED tooltip', () => {
+    render(
+      <SignalBanner
+        signal={null}
+        indicators={{
+          type: 'NEUTRAL',
+          action: 'HOLD',
+          score: 12,
+          confidence: 0.4,
+          timeframes: {},
+          trendGate: { open: false, reason: 'macd-obv-bearish' },
+        }}
+      />,
+    )
+    const tipButton = screen.getByRole('button', { name: 'Long gate closed details' })
+    fireEvent.click(tipButton)
+    expect(screen.getByRole('tooltip').textContent).toContain('15m/1h momentum and volume are bearish')
+    expect(screen.getByRole('tooltip').textContent).not.toContain('macd-obv-bearish')
+  })
+
+  it('FundLifecycleDialogs hides the gateway data/{exchange}/{pair}/ path behind Technical details by default', () => {
+    render(
+      <FundLifecycleDialogs
+        currentExchange="coinbase"
+        currentPair="BTC-USDC"
+        exchanges={[]}
+        navigate={vi.fn()}
+        addToast={vi.fn()}
+        fetchExchanges={vi.fn()}
+        addFundDialogOpen={false}
+        setAddFundDialogOpen={vi.fn()}
+        fundActions={{
+          pendingAction: null,
+          openDialog: 'remove',
+          dialogError: '',
+          closeFundReason: '',
+          setCloseFundReason: vi.fn(),
+          confirm: vi.fn(),
+          cancel: vi.fn(),
+        }}
+      />,
+    )
+    const dialog = screen.getByRole('dialog')
+    expect(dialog.textContent).toContain('move or archive its saved data on the gateway host')
+    expect(dialog.textContent).not.toContain('data/coinbase/BTC-USDC/')
+
+    const toggle = within(dialog).getByRole('button', { name: 'Technical details' })
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(toggle)
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    expect(dialog.textContent).toContain('data/coinbase/BTC-USDC/')
+  })
+})

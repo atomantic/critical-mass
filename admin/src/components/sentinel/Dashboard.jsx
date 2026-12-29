@@ -21,6 +21,7 @@ import { useMutationLocks } from '../../hooks/useMutationLocks'
 import DestructiveConfirmation from '../ui/DestructiveConfirmation'
 import { useRealtimeConnection } from '../../hooks/useRealtimeConnection'
 import { apiPost, apiPut, apiDelete, describeMutationFailure } from '../../utils/apiClient'
+import { formatOperatorErrorText } from '../../utils/formatOperatorError.mjs'
 import { useNotify } from '../useToast'
 import { useSentinelContext } from './SentinelContext'
 import SentinelProvider from './SentinelProvider'
@@ -134,7 +135,7 @@ function SentinelSettings({
             )}
             {aiLastError ? (
               <p className="text-xs text-yellow-300 sm:col-span-full">
-                Last AI classification failed ({aiLastError}){aiLastErrorAt ? ` at ${new Date(aiLastErrorAt).toLocaleString()}` : ''}. Alerts keep keyword severity.
+                Last AI classification failed ({formatOperatorErrorText(aiLastError)}){aiLastErrorAt ? ` at ${new Date(aiLastErrorAt).toLocaleString()}` : ''}. Alerts keep keyword severity.
               </p>
             ) : aiLastSuccessAt ? (
               <p className="text-xs text-gray-400 sm:col-span-full">

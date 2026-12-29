@@ -5,6 +5,71 @@ const ENGINE_ERROR_PREFIX_RE = /^Engine error:\s*/i
 const IPC_NOT_CONNECTED_RE = /^(?:Engine unavailable:\s*)?IPC not connected(?:\s*\(([^)]+)\))?$/i
 const IPC_WS_CLOSED_RE = /^(?:Engine unavailable:\s*)?IPC (?:WebSocket not open|connection closed|client disconnected)(?:\s*\(([^)]+)\))?$/i
 const IPC_TIMEOUT_RE = /^(?:Engine unavailable:\s*)?IPC request timeout(?::\s*[^\s(]+)?(?:\s*\(([^)]+)\))?$/i
+const ENGINE_DISCONNECTED_RE = /^(?:Engine unavailable:\s*)?Engine\s+([a-z0-9_-]+)\s+is disconnected$/i
+
+const OPERATOR_REASON_LABELS = {
+  // Restore blocked writer reasons
+  'ipc-timeout': 'did not respond in time',
+  'ipc-disconnected': 'engine is offline',
+  'no-ipc-client': 'engine connection unavailable',
+  'no-ack': 'did not confirm shutdown',
+  'malformed-ack': 'returned an invalid shutdown response',
+  'stop-reported-failure': 'reported a shutdown failure',
+  'stop-request-failed': 'shutdown request failed',
+  'pending-writes-in-flight': 'still writing data',
+  'gateway-writer-stop-failed': 'gateway service did not stop',
+
+  // Arbitrage close reasons
+  'venue disabled': 'venue disabled',
+  'venue_disabled': 'venue disabled',
+  'venue-disabled': 'venue disabled',
+  'monitor stopped': 'monitor stopped',
+  'monitor_stopped': 'monitor stopped',
+  'monitor-stopped': 'monitor stopped',
+
+  // UpDown trend gate reasons
+  'insufficient-data': 'not enough candle history',
+  'insufficient_data': 'not enough candle history',
+  'ema-bearish': '1h EMA trend is bearish',
+  'macd-obv-bearish': '15m/1h momentum and volume are bearish',
+  open: 'open',
+
+  // UpDown closed cycle reasons
+  exit: 'exit',
+  knock_out_floor: 'KO floor',
+  knock_out_ceiling: 'KO ceiling',
+  expiry: 'expiry',
+
+  // Regime placement intent & risk reasons
+  ipc_timeout: 'did not respond in time',
+  exchange_timeout: 'exchange did not respond in time',
+  network_error: 'network error',
+  unknown_outcome: 'exchange outcome could not be confirmed',
+  ambiguous_response: 'exchange returned an unclear response',
+  persist_failed: 'could not save order record',
+  unreadable_intent_file: 'order record file could not be read',
+  cancel_unconfirmed: 'order cancellation not confirmed',
+  spread_pause: 'paused due to wide spread',
+  scaling_disabled: 'position scaling disabled',
+  macro_paused: 'paused by macro filter',
+  cycle_buys_limit: 'cycle buy limit reached',
+  asset_cap: 'asset limit reached',
+  empty_ladder: 'no ladder levels available',
+  open_orders_limit: 'open orders limit reached',
+}
+
+const OPERATOR_ACTION_LABELS = {
+  ENTER: 'Enter position',
+  ADD: 'Add to position',
+  EXIT: 'Exit position',
+  HOLD: 'Hold position',
+  STAND_ASIDE: 'Stand aside',
+  CHECK_APP: 'Check app',
+  STALE: 'Waiting for fresh data',
+}
+
+const UNDERSCORE_TOKEN_RE = /^[a-z0-9]+(?:_[a-z0-9]+)+$/i
+const KEBAB_TOKEN_RE = /^[a-z0-9]+(?:-[a-z0-9]+)+$/
 
 export function isTransportError(rawError) {
   if (typeof rawError !== 'string') return false
@@ -12,6 +77,7 @@ export function isTransportError(rawError) {
   return IPC_NOT_CONNECTED_RE.test(text)
     || IPC_WS_CLOSED_RE.test(text)
     || IPC_TIMEOUT_RE.test(text)
+    || ENGINE_DISCONNECTED_RE.test(text)
 }
 
 /**
@@ -32,7 +98,8 @@ export function formatOperatorError(rawError, {
   const notConnectedMatch = trimmed.match(IPC_NOT_CONNECTED_RE)
   const wsClosedMatch = trimmed.match(IPC_WS_CLOSED_RE)
   const timeoutMatch = trimmed.match(IPC_TIMEOUT_RE)
-  const matchedExchange = notConnectedMatch?.[1] || wsClosedMatch?.[1] || timeoutMatch?.[1] || exchange
+  const disconnectedMatch = trimmed.match(ENGINE_DISCONNECTED_RE)
+  const matchedExchange = notConnectedMatch?.[1] || wsClosedMatch?.[1] || timeoutMatch?.[1] || disconnectedMatch?.[1] || exchange
   const exchangeName = formatExchangeName(typeof matchedExchange === 'string' ? matchedExchange.trim() : '') || 'Exchange'
 
   if (timeoutMatch) {
@@ -47,7 +114,7 @@ export function formatOperatorError(rawError, {
   }
 
   const syntheticUnreachable = /^Engine unreachable$/i.test(trimmed)
-  if (notConnectedMatch || wsClosedMatch || syntheticUnreachable) {
+  if (notConnectedMatch || wsClosedMatch || disconnectedMatch || syntheticUnreachable) {
     return {
       headline: `${exchangeName} engine is offline`,
       summary: statusSilent
@@ -56,7 +123,7 @@ export function formatOperatorError(rawError, {
           ? `Showing last known data${marketStale ? ' (prices may be stale)' : ''} until the engine reconnects.`
           : 'Live status and order fills are paused until the engine reconnects.',
       technicalDetail: syntheticUnreachable ? null : (trimmed || null),
-      isTransport: Boolean(notConnectedMatch || wsClosedMatch),
+      isTransport: Boolean(notConnectedMatch || wsClosedMatch || disconnectedMatch),
     }
   }
 
@@ -135,4 +202,61 @@ export function formatOperatorErrorText(rawError, { exchange } = {}) {
     return rewritten.join('. ')
   }
   return trimmed
+}
+
+/**
+ * Translate backend reason tokens (kebab-case, snake_case, or transport errors)
+ * into plain-language operator copy with a safe humanized fallback for unknown tokens.
+ *
+ * @param {string | null | undefined} rawReason
+ * @param {{ exchange?: string, fallback?: string }} [options]
+ * @returns {string}
+ */
+export function formatOperatorReason(rawReason, { exchange, fallback = '' } = {}) {
+  if (typeof rawReason !== 'string') return fallback
+  const trimmed = rawReason.trim()
+  if (!trimmed) return fallback
+
+  const lower = trimmed.toLowerCase()
+  if (Object.hasOwn(OPERATOR_REASON_LABELS, lower)) {
+    return OPERATOR_REASON_LABELS[lower]
+  }
+
+  const formattedError = formatOperatorErrorText(trimmed, { exchange })
+  if (formattedError !== trimmed) {
+    return formattedError
+  }
+
+  if (UNDERSCORE_TOKEN_RE.test(trimmed)) {
+    return trimmed.replace(/_/g, ' ').toLowerCase()
+  }
+
+  if (KEBAB_TOKEN_RE.test(trimmed)) {
+    return trimmed.replace(/-/g, ' ')
+  }
+
+  return trimmed
+}
+
+/**
+ * Translate uppercase/underscore backend action enums (e.g. STAND_ASIDE, ENTER)
+ * into plain-language operator labels with a safe humanized fallback.
+ *
+ * @param {string | null | undefined} rawAction
+ * @param {{ fallback?: string }} [options]
+ * @returns {string}
+ */
+export function formatOperatorAction(rawAction, { fallback = '' } = {}) {
+  if (typeof rawAction !== 'string') return fallback
+  const trimmed = rawAction.trim()
+  if (!trimmed) return fallback
+
+  const upper = trimmed.toUpperCase()
+  if (Object.hasOwn(OPERATOR_ACTION_LABELS, upper)) {
+    return OPERATOR_ACTION_LABELS[upper]
+  }
+
+  const words = trimmed.replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase()
+  if (!words) return fallback
+  return `${words[0].toUpperCase()}${words.slice(1)}`
 }
