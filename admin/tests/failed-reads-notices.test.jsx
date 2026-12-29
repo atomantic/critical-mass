@@ -5,7 +5,9 @@ import { act, fireEvent, renderHook, screen, waitFor } from '@testing-library/re
 import { renderWithToasts as render } from './renderWithToasts'
 import TransactionsRegime from '../src/components/TransactionsRegime'
 import AggressivenessControl from '../src/components/regime/AggressivenessControl'
+import RegimeDashboard from '../src/components/RegimeDashboard'
 import useRegimeDashboardData from '../src/components/regime/useRegimeDashboardData'
+import { BrowserRouter } from '../src/lib/router'
 import { jsonReply, mockApi } from './fixtures/vitestApi'
 import { fakeRealtime } from './fixtures/fakeRealtime'
 
@@ -188,6 +190,128 @@ it('regime dashboard exposes chartError/retryChart, retries failed chart and can
   await act(async () => { await result.current.retry() })
   await waitFor(() => expect(result.current.error).toBe(''))
   expect(candleRequests).toBe(3)
+})
+
+it('regime dashboard exposes candleError and retryCandles on candle-only failure and distinguishes valid empty candles from malformed HTTP-OK payloads', async () => {
+  let candleMode = 'http-error'
+  let chartRequests = 0
+  let candleRequests = 0
+  mockApi([
+    'GET /api/coinbase/regime/chart-data?pair=BTC-USD',
+    'GET /api/coinbase/candles?pair=BTC-USD&granularity=ONE_MINUTE&limit=60',
+    'GET /api/coinbase/regime/config?pair=BTC-USD',
+    'GET /api/coinbase/regime/fills/cycles?pair=BTC-USD',
+    'GET /api/coinbase/regime/status?pair=BTC-USD',
+    'GET /api/presets/aggressiveness',
+  ], async url => {
+    url = String(url)
+    if (url.includes('/regime/chart-data')) {
+      chartRequests += 1
+      return ok({ data: { priceHistory: [], atrHistory: [], regimeHistory: [] } })
+    }
+    if (url.includes('/candles')) {
+      candleRequests += 1
+      if (candleMode === 'http-error') return fail(502)
+      if (candleMode === 'malformed') return ok({})
+      return ok({ candles: [] })
+    }
+    if (url.includes('/presets/aggressiveness')) return ok({ presets: PRESETS })
+    return ok({ status: {}, config: {}, detailFills: [] })
+  })
+
+  const { result } = renderHook(() => useRegimeDashboardData('coinbase', 'BTC-USD', '?pair=BTC-USD'))
+  await waitFor(() => {
+    expect(result.current.loading).toBe(false)
+    expect(result.current.chartLoading).toBe(false)
+    expect(result.current.candleError).toBeTruthy()
+  })
+  expect(result.current.chartError).toBeNull()
+  expect(chartRequests).toBe(1)
+  expect(candleRequests).toBe(1)
+
+  // Malformed HTTP-OK body (missing candles array) must remain an error, not a valid empty response
+  candleMode = 'malformed'
+  await act(async () => { await result.current.retryCandles() })
+  await waitFor(() => expect(result.current.candleError).toBe('Candle history unavailable: invalid response.'))
+  expect(result.current.chartError).toBeNull()
+  expect(chartRequests).toBe(1)
+  expect(candleRequests).toBe(2)
+
+  // Valid empty HTTP-OK body ({ candles: [] }) clears candleError cleanly
+  candleMode = 'empty'
+  await act(async () => { await result.current.retryCandles() })
+  await waitFor(() => expect(result.current.candleError).toBeNull())
+  expect(result.current.priceHistory).toEqual([])
+  expect(chartRequests).toBe(1)
+  expect(candleRequests).toBe(3)
+})
+
+it('RegimeDashboard exposes candle-only failure to the price chart without failing the volatility chart, and recovers on Retry', async () => {
+  window.history.replaceState(null, '', '/')
+  let candlesDown = true
+  let candleRequests = 0
+  let chartRequests = 0
+  mockApi([
+    'GET /api/coinbase/regime/chart-data?pair=BTC-USDC',
+    'GET /api/coinbase/candles?pair=BTC-USDC&granularity=ONE_MINUTE&limit=60',
+    'GET /api/coinbase/regime/config?pair=BTC-USDC',
+    'GET /api/coinbase/regime/fills/cycles?pair=BTC-USDC',
+    'GET /api/coinbase/regime/status?pair=BTC-USDC',
+    'GET /api/coinbase/state?pair=BTC-USDC',
+    'GET /api/presets/aggressiveness',
+  ], async url => {
+    url = String(url)
+    if (url.includes('/regime/chart-data')) {
+      chartRequests += 1
+      return ok({ data: { priceHistory: [], atrHistory: [], regimeHistory: [] } })
+    }
+    if (url.includes('/candles')) {
+      candleRequests += 1
+      return candlesDown
+        ? jsonReply({ error: 'Candle feed unavailable' }, 502)
+        : ok({ candles: [] })
+    }
+    if (url.includes('/regime/config')) return ok({ config: { productId: 'BTC-USDC', kFactor: 0.6 } })
+    if (url.includes('/regime/fills/cycles')) return ok({ detailFills: [] })
+    if (url.includes('/presets/aggressiveness')) return ok({ presets: PRESETS })
+    if (url.includes('/state')) return ok({})
+    return ok({
+      status: {
+        isRunning: true,
+        market: { lastPrice: 60000, atr1m: 120 },
+        position: { totalAsset: 0.1, totalCostBasis: 6000, avgCostBasis: 60000, cycleBuys: 1 },
+        regime: { mode: 'HARVEST', since: Date.now() },
+        health: { mode: 'ACTIVE' },
+      },
+    })
+  })
+
+  const { container } = render(
+    <BrowserRouter>
+      <RegimeDashboard exchange="coinbase" pair="BTC-USDC" />
+    </BrowserRouter>,
+  )
+
+  // Overview price chart shows inline error + Retry instead of "Collecting price data..."
+  await waitFor(() => expect(container.querySelector('[data-chart-error]')).not.toBeNull())
+  expect(container.querySelector('[data-chart-error]').textContent).toContain('Candle feed unavailable')
+  expect(container.textContent).not.toContain('Collecting price data...')
+
+  // Analytics volatility chart does NOT show an error for a candle-only failure
+  fireEvent.click(screen.getByRole('tab', { name: 'Analytics & Risk' }))
+  await waitFor(() => expect(screen.getByText('Collecting volatility data...')).toBeTruthy())
+  expect(container.querySelector('[data-chart-error]')).toBeNull()
+  expect(container.querySelector('[data-chart-warning]')).toBeNull()
+
+  // Switch back to Overview and click Retry to reload candles only
+  fireEvent.click(screen.getByRole('tab', { name: 'Overview' }))
+  await waitFor(() => expect(container.querySelector('[data-chart-error]')).not.toBeNull())
+  candlesDown = false
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+  await waitFor(() => expect(container.querySelector('[data-chart-error]')).toBeNull())
+  expect(screen.getByText('Collecting price data...')).toBeTruthy()
+  expect(candleRequests).toBe(2)
+  expect(chartRequests).toBe(1)
 })
 
 it('aggressiveness control shows Presets unavailable with Retry', () => {

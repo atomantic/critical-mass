@@ -61,15 +61,16 @@ export default function useRegimeDashboardData(exchange, pair, pairQuery) {
   // A silent engine adds no synthetic point at its frozen price.
   const { priceHistory: livePrices, atrHistory, regimeHistory, initializeFromCache } = useChartDataBuffer(unreachable || statusError ? null : status)
   // The last hour of 1-minute candles backfills the price chart, so a stopped
-  // fund still draws a line. A failed or empty candle read is ignored (the live
-  // buffer still feeds the chart). Only candles older than the live buffer's
-  // first point are kept, and the result is sorted, so candle points never
-  // overlap or reorder live points.
+  // fund still draws a line. Failed or malformed candle reads are surfaced via
+  // candleError while the live buffer still feeds the chart. Only candles older
+  // than the live buffer's first point are kept, and the result is sorted, so
+  // candle points never overlap or reorder live points.
   const readCandles = useCallback(async options => {
     const result = await apiGet(`/api/${exchange}/candles${pairQuery}&granularity=ONE_MINUTE&limit=60`, options)
     if (!result.ok) return { ok: false, error: result.error || 'Candle history unavailable.' }
     const candles = result.data?.candles
-    if (!Array.isArray(candles) || !candles.length) return { ok: true, data: EMPTY_CANDLES }
+    if (!Array.isArray(candles)) return { ok: false, error: 'Candle history unavailable: invalid response.' }
+    if (!candles.length) return { ok: true, data: EMPTY_CANDLES }
     return {
       ok: true,
       data: candles
@@ -233,5 +234,5 @@ export default function useRegimeDashboardData(exchange, pair, pairQuery) {
     fetchFills()
   }, [exchange, fetchConfig, fetchFills])
 
-  return { status, config, loading, fillsLoading, chartLoading, chartError, retryChart, error, stale, retry, fillsUnavailable: Boolean(reads.fills.error), liveFills, fillAggregates, presets, presetsError, retryPresets, isRunning, prevPrice, priceHistory, atrHistory, regimeHistory, unreachable, fetchStatus, fetchConfig, fetchFills }
+  return { status, config, loading, fillsLoading, chartLoading, chartError, candleError, retryChart, retryCandles: reloadCandles, error, stale, retry, fillsUnavailable: Boolean(reads.fills.error), liveFills, fillAggregates, presets, presetsError, retryPresets, isRunning, prevPrice, priceHistory, atrHistory, regimeHistory, unreachable, fetchStatus, fetchConfig, fetchFills }
 }

@@ -140,11 +140,36 @@ describe('RegimePriceChart layout', () => {
     expect(retryVol).toHaveBeenCalledTimes(1)
   })
 
-  it('keeps existing chart SVG visible when live data is present despite a chart error', () => {
-    const { container } = render(
-      <RegimePriceChart priceData={priceData} regimeData={[]} height={280} error="Chart cache unavailable" onRetry={vi.fn()} />,
+  it('keeps existing chart SVG visible and shows a compact warning with Retry when live data is present despite a history error', () => {
+    const retryPrice = vi.fn()
+    const { container: priceContainer, unmount } = render(
+      <RegimePriceChart priceData={priceData} regimeData={[]} height={280} error="Chart cache unavailable" onRetry={retryPrice} />,
     )
-    expect(container.querySelector('svg[role="img"]')).not.toBeNull()
-    expect(container.querySelector('[data-chart-error]')).toBeNull()
+    expect(priceContainer.querySelector('svg[role="img"]')).not.toBeNull()
+    expect(priceContainer.querySelector('[data-chart-error]')).toBeNull()
+    const priceWarning = priceContainer.querySelector('[data-chart-warning]')
+    expect(priceWarning).not.toBeNull()
+    expect(priceWarning.getAttribute('role')).toBe('alert')
+    expect(priceWarning.textContent).toContain('Chart cache unavailable')
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(retryPrice).toHaveBeenCalledTimes(1)
+    unmount()
+
+    const retryVol = vi.fn()
+    const atrData = [
+      { timestamp: now - 60_000, atr1m: 120, atr5m: 200, realizedVol: 1.5, volBaseline: 1.2 },
+      { timestamp: now, atr1m: 130, atr5m: 210, realizedVol: 1.6, volBaseline: 1.2 },
+    ]
+    const { container: volContainer } = render(
+      <VolatilityChart atrData={atrData} regimeData={[]} height={200} error="Chart history unavailable." onRetry={retryVol} />,
+    )
+    expect(volContainer.querySelector('svg[role="img"]')).not.toBeNull()
+    expect(volContainer.querySelector('[data-chart-error]')).toBeNull()
+    const volWarning = volContainer.querySelector('[data-chart-warning]')
+    expect(volWarning).not.toBeNull()
+    expect(volWarning.getAttribute('role')).toBe('alert')
+    expect(volWarning.textContent).toContain('Chart history unavailable.')
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(retryVol).toHaveBeenCalledTimes(1)
   })
 })

@@ -77,10 +77,16 @@ function RegimeDashboard({ exchange = 'coinbase', pair, onStart, starting = fals
   const { addToast } = useToast()
   const [activeTab, setActiveTab] = useQueryTab(DASHBOARD_TAB_IDS, 'overview')
   const {
-    status, config, loading, fillsLoading, chartLoading, chartError, retryChart, error, stale, retry, fillsUnavailable, liveFills, fillAggregates, presets, presetsError, retryPresets, isRunning, prevPrice,
+    status, config, loading, fillsLoading, chartLoading, chartError, candleError, retryChart, retryCandles, error, stale, retry, fillsUnavailable, liveFills, fillAggregates, presets, presetsError, retryPresets, isRunning, prevPrice,
     priceHistory, atrHistory, regimeHistory, unreachable, fetchStatus, fetchConfig, fetchFills,
   } = useRegimeDashboardData(exchange, pair, pairQuery)
   const formattedChartError = chartError ? formatOperatorErrorText(chartError, { exchange }) : null
+  const formattedCandleError = candleError ? formatOperatorErrorText(candleError, { exchange }) : null
+  const formattedPriceChartError = [formattedChartError, formattedCandleError].filter(Boolean).join(' ') || null
+  const retryPriceChart = useCallback(() => Promise.all([
+    ...(chartError ? [retryChart()] : []),
+    ...(!chartError && candleError ? [retryCandles()] : []),
+  ]), [chartError, candleError, retryChart, retryCandles])
   const { shellBannerActive, statusError } = useFundConnectivity()
   useRegisterFundRetry(retry)
   const shellHandlesOffline = shellBannerActive && unreachable
@@ -663,8 +669,8 @@ function RegimeDashboard({ exchange = 'coinbase', pair, onStart, starting = fals
                       atr={atrHistory.length ? atrHistory.at(-1).atr1m : market.atr1m}
                       kFactor={config?.kFactor}
                       height={280}
-                      error={formattedChartError}
-                      onRetry={retryChart}
+                      error={formattedPriceChartError}
+                      onRetry={retryPriceChart}
                     />}
                   </PanelErrorBoundary>
 

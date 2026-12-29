@@ -3,6 +3,7 @@ import { CHART_CONTRAST, regimeZoneFill } from './chartStyles'
 import ChartDataAlternative from './ChartDataAlternative'
 import { Axis } from './primitives/Axis'
 import Button from '../ui/Button'
+import StatusAlert from '../ui/StatusAlert'
 import { AlertTriangle, RefreshCw } from '../icons'
 
 /**
@@ -92,6 +93,28 @@ export default function RegimeChartFrame({
       <h2 id={headingId} className={headingClass}>
         {heading}
       </h2>
+      {error && (
+        <StatusAlert
+          tone="warning"
+          size="compact"
+          data-chart-warning
+          className="mb-2"
+          action={onRetry ? (
+            <Button
+              type="button"
+              onClick={onRetry}
+              variant="secondary"
+              size="micro"
+              className="shrink-0 gap-1"
+            >
+              <RefreshCw size={12} />
+              <span>Retry</span>
+            </Button>
+          ) : null}
+        >
+          {error}
+        </StatusAlert>
+      )}
       <svg
         role="img"
         aria-labelledby={headingId}
