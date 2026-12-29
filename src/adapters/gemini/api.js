@@ -9,7 +9,7 @@ const {
   collectOrderFillsWithRetry, FILL_SCAN_RETRIES, isUsableOrderId, createPriceUnavailableError, isIncomplete, markIncomplete,
 } = require('../base-adapter');
 const {
-  parseStrictNonNegativeDecimal, parseOpenOrderFilledSize, withFilledSizeKnown, prepareLimitOrder, buildRejectedLimitOrderResult, toOrderFill, toReconciliationFill,
+  parseStrictNonNegativeDecimal, parseOpenOrderFilledSize, withFilledSizeKnown, validateProductIncrements, prepareLimitOrder, buildRejectedLimitOrderResult, toOrderFill, toReconciliationFill,
   takeReconciliationTradeId, priceTradeFees: priceTradeFeesShared, toAccountFeeRates, parseBidAsk,
 } = require('../normalize');
 const {
@@ -358,12 +358,16 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep, random = M
    * @returns {Promise<Readonly<ProductIncrements>>}
    */
   adapter.getProductIncrements = (productId) => incrementsCache(productId, async () => {
-    const details = await readPublic(`/v1/symbols/details/${toGeminiSymbol(productId)}`);
-    return {
-      baseIncrement: details.tick_size?.toString() || '0.00000001',
-      quoteIncrement: details.quote_increment?.toString() || '0.01',
-      baseMinSize: details.min_order_size?.toString() || '0.00001',
-    };
+    const endpoint = `/v1/symbols/details/${toGeminiSymbol(productId)}`;
+    const details = await readPublic(endpoint);
+    if (!details || typeof details !== 'object' || details.result === 'error') {
+      throw createNetworkError(`gemini returned no product details for ${productId}`, endpoint);
+    }
+    return validateProductIncrements({
+      baseIncrement: details.tick_size,
+      quoteIncrement: details.quote_increment,
+      baseMinSize: details.min_order_size ?? '0.00001',
+    }, 'gemini', productId, endpoint);
   });
 
   /**

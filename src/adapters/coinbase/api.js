@@ -6,7 +6,7 @@ const { getAuthHeaders } = require('./auth');
 const { paginateCursor } = require('./paginate');
 const { createBaseAdapter, isUsableOrderId, createPriceUnavailableError, markIncomplete } = require('../base-adapter');
 const {
-  parseStrictNonNegativeDecimal, parseOpenOrderFilledSize, withFilledSizeKnown, prepareLimitOrder, buildRejectedLimitOrderResult,
+  parseStrictNonNegativeDecimal, parseOpenOrderFilledSize, withFilledSizeKnown, validateProductIncrements, prepareLimitOrder, buildRejectedLimitOrderResult,
   toOrderFill, toReconciliationFill, toAccountFeeRates, parseBidAsk,
 } = require('../normalize');
 const { createExchangeRequester, readRetryDelay, createNetworkError, describeTransportError } = require('../http');
@@ -466,12 +466,13 @@ const createCoinbaseAdapter = (keysPath = null, { sleep = defaultSleep, random =
    * @returns {Promise<Readonly<ProductIncrements>>}
    */
   adapter.getProductIncrements = (productId) => incrementsCache(productId, async () => {
-    const data = await makeRequest('GET', `/api/v3/brokerage/products/${productId}`);
-    return {
-      baseIncrement: data.base_increment,
-      quoteIncrement: data.quote_increment,
-      baseMinSize: data.base_min_size,
-    };
+    const endpoint = `/api/v3/brokerage/products/${productId}`;
+    const data = await makeRequest('GET', endpoint);
+    return validateProductIncrements({
+      baseIncrement: data?.base_increment,
+      quoteIncrement: data?.quote_increment,
+      baseMinSize: data?.base_min_size,
+    }, 'coinbase', productId, endpoint);
   });
 
   /**

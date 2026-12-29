@@ -335,7 +335,7 @@ describe('Crypto.com getBidAsk and getProductIncrements mapping', () => {
     await assert.rejects(() => adapter.getBidAsk('BTC-USDT'), { code: 'PRICE_UNAVAILABLE' });
   });
 
-  it('maps instrument tick sizes and falls back to defaults when absent', async () => {
+  it('maps instrument tick sizes and rejects an instrument that has none', async () => {
     global.fetch = fetchFixture(async (url) => {
       const u = String(url);
       assert.ok(u.includes('get-instruments'), 'increments never read the ticker');
@@ -344,10 +344,7 @@ describe('Crypto.com getBidAsk and getProductIncrements mapping', () => {
     });
     const btc = await adapter.getProductIncrements('BTC-USDT');
     assert.deepEqual(btc, { baseIncrement: '0.0001', quoteIncrement: '0.5', baseMinSize: '0.002' });
-    const eth = await adapter.getProductIncrements('ETH-USDT');
-    assert.equal(eth.baseIncrement, '0.00000001');
-    assert.equal(eth.quoteIncrement, '0.01');
-    assert.equal(eth.baseMinSize, '0.00001');
+    await assert.rejects(() => adapter.getProductIncrements('ETH-USDT'), /invalid baseIncrement/);
     await assert.rejects(() => adapter.getProductIncrements('DOGE-USDT'), /Instrument not found: DOGE_USDT/);
   });
 });

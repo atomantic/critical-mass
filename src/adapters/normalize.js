@@ -2,6 +2,7 @@
 const { floorToIncrement, incrementToDecimals } = require('../shared-utils');
 const { ORDER_STATUS } = require('../engine/order-status');
 const { buildFill, createPriceUnavailableError } = require('./base-adapter');
+const { createNetworkError } = require('./http');
 
 /**
  * Parse execution evidence without letting coercion or underflow turn an
@@ -42,6 +43,40 @@ const parseBidAsk = (exchange, productId, rawBid, rawAsk) => {
   return { bid, ask };
 };
 
+/** @param {unknown} raw */
+const isPositiveDecimal = (raw) => {
+  try {
+    return parseStrictNonNegativeDecimal(raw) > 0;
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * Validate an instrument's increments before they are cached. A malformed
+ * response throws, so the increments cache evicts it and the next call retries.
+ * `baseMinSize` is optional.
+ * @param {{baseIncrement?: unknown, quoteIncrement?: unknown, baseMinSize?: unknown}} raw
+ * @param {string} exchange
+ * @param {string} productId
+ * @param {string} endpoint
+ * @returns {import('../types').ProductIncrements}
+ */
+const validateProductIncrements = (raw, exchange, productId, endpoint) => {
+  const field = (/** @type {'baseIncrement'|'quoteIncrement'|'baseMinSize'} */ name) => {
+    const value = raw[name];
+    if (!isPositiveDecimal(value)) {
+      throw createNetworkError(`${exchange} returned invalid ${name} for ${productId}: ${String(value)}`, endpoint);
+    }
+    return String(value).trim();
+  };
+  return {
+    baseIncrement: field('baseIncrement'),
+    quoteIncrement: field('quoteIncrement'),
+    ...(raw.baseMinSize == null ? {} : { baseMinSize: field('baseMinSize') }),
+  };
+};
+
 /**
  * Parse a raw executed-size field from an open-orders summary without
  * confusing missing/malformed values with a verified zero fill.
@@ -79,6 +114,10 @@ const formatAtIncrement = (rounded, increment) => rounded.toFixed(incrementToDec
  */
 const prepareOrderSize = (product, baseAmount) => {
   const baseIncrement = parseFloat(product.baseIncrement);
+  if (!isPositiveDecimal(product.baseIncrement) || !isPositiveDecimal(baseAmount)) {
+    const rejected = `Invalid order quantity ${baseAmount} or base increment ${product.baseIncrement}`;
+    return { roundedAmount: 0, minimum: 0, baseIncrement, rejected };
+  }
   const roundedAmount = floorToIncrement(baseAmount, baseIncrement);
   const minimum = parseFloat(product.baseMinSize) || baseIncrement;
   const amounts = { roundedAmount, minimum, baseIncrement };
@@ -95,7 +134,12 @@ const prepareOrderSize = (product, baseAmount) => {
  */
 const prepareLimitOrder = (product, baseAmount, price) => {
   const size = prepareOrderSize(product, baseAmount);
-  const roundedPrice = floorToIncrement(price, parseFloat(product.quoteIncrement));
+  const valid = isPositiveDecimal(product.quoteIncrement) && isPositiveDecimal(price);
+  const roundedPrice = valid ? floorToIncrement(price, parseFloat(product.quoteIncrement)) : 0;
+  if (!(roundedPrice > 0)) {
+    const rejected = `Invalid limit price ${price} at quote increment ${product.quoteIncrement}`;
+    return { ...size, rejected, roundedPrice, size: undefined, price: undefined };
+  }
   return { ...size, roundedPrice, price: size.rejected ? undefined : formatAtIncrement(roundedPrice, product.quoteIncrement) };
 };
 
@@ -240,6 +284,7 @@ const toAccountFeeRates = ({ maker, taker, tier, divisor = 1 }) => {
 };
 
 module.exports = {
+  validateProductIncrements,
   toAccountFeeRates,
   parseBidAsk,
   parseStrictNonNegativeDecimal,

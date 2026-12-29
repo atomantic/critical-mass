@@ -187,3 +187,43 @@ describe('Crypto.com limit placement resilience', () => {
     assert.equal(calls.filter((c) => c === 'ticker').length, 0);
   });
 });
+
+describe('malformed product increments are not cached', () => {
+  const cases = [
+    {
+      name: 'coinbase',
+      create: () => createCoinbaseAdapter(writeKeys().cbKeys),
+      bad: [{}, { base_increment: '0.001', quote_increment: '0' }, { base_increment: 'x', quote_increment: '0.01' }],
+      good: { base_increment: '0.001', quote_increment: '0.01', base_min_size: '0.001' },
+      expected: { baseIncrement: '0.001', quoteIncrement: '0.01', baseMinSize: '0.001' },
+    },
+    {
+      name: 'gemini',
+      create: () => createGeminiAdapter(writeKeys().stdKeys),
+      bad: [{}, { result: 'error', tick_size: 0.001, quote_increment: 0.01 }, { tick_size: 0.001 }],
+      good: { tick_size: 1e-8, quote_increment: 0.01, min_order_size: '0.001' },
+      expected: { baseIncrement: '1e-8', quoteIncrement: '0.01', baseMinSize: '0.001' },
+    },
+    {
+      name: 'cryptocom',
+      create: () => createCryptocomAdapter(writeKeys().stdKeys),
+      bad: [{ code: 0 }, { code: 0, result: { data: [{ symbol: 'BTC_USDT', qty_tick_size: '0.001' }] } }],
+      good: { code: 0, result: { data: [{ symbol: 'BTC_USDT', qty_tick_size: '0.001', price_tick_size: '0.1' }] } },
+      expected: { baseIncrement: '0.001', quoteIncrement: '0.1', baseMinSize: '0.00001' },
+    },
+  ];
+
+  for (const { name, create, bad, good, expected } of cases) {
+    it(`${name} rejects each malformed payload and retries on the next call`, async () => {
+      const adapter = create();
+      const bodies = [...bad, good];
+      global.fetch = fetchFixture(async () => okJson(bodies.shift()));
+
+      for (let i = 0; i < bad.length; i += 1) {
+        await assert.rejects(() => adapter.getProductIncrements('BTC-USDT'));
+      }
+      assert.deepEqual(await adapter.getProductIncrements('BTC-USDT'), expected);
+      assert.equal(bodies.length, 0);
+    });
+  }
+});

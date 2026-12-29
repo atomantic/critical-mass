@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const { createCoinbaseAdapter } = require('../../../src/adapters/coinbase/api');
 const { createCryptocomAdapter } = require('../../../src/adapters/cryptocom/api');
 const { createGeminiAdapter } = require('../../../src/adapters/gemini/api');
-const { prepareLimitOrder, buildRejectedLimitOrderResult } = require('../../../src/adapters/normalize');
+const { prepareLimitOrder, buildRejectedLimitOrderResult, validateProductIncrements } = require('../../../src/adapters/normalize');
 
 it('buildRejectedLimitOrderResult constructs the standard rejected payload and merges extra fields', () => {
   const prepared = prepareLimitOrder(
@@ -56,4 +56,39 @@ it('rejects below-minimum limit orders locally and returns the caller client ord
       }
     });
   }
+});
+
+it('rejects non-finite or non-positive increments, quantities and prices without formatting them', () => {
+  const product = { baseIncrement: '0.001', quoteIncrement: '0.01', baseMinSize: '0.002' };
+  /** @type {[object, number, number][]} */
+  const cases = [
+    [{ ...product, baseIncrement: undefined }, 1.6, 100.5],
+    [{ ...product, quoteIncrement: undefined }, 1.6, 100.5],
+    [{ ...product, baseIncrement: '0' }, 1.6, 100.5],
+    [{ ...product, quoteIncrement: 'abc' }, 1.6, 100.5],
+    [product, NaN, 100.5],
+    [product, Infinity, 100.5],
+    [product, -1, 100.5],
+    [product, 1.6, NaN],
+    [product, 1.6, 0],
+    [product, 1.6, 0.001],
+  ];
+  for (const [details, amount, price] of cases) {
+    const prepared = prepareLimitOrder(/** @type {any} */ (details), amount, price);
+    const label = JSON.stringify([details, String(amount), String(price)]);
+    assert.ok(prepared.rejected, label);
+    assert.equal(prepared.size, undefined, label);
+    assert.equal(prepared.price, undefined, label);
+  }
+});
+
+it('validateProductIncrements keeps valid string and numeric ticks and omits an absent minimum', () => {
+  assert.deepEqual(
+    validateProductIncrements({ baseIncrement: 1e-8, quoteIncrement: '0.01' }, 'coinbase', 'BTC-USD', '/p'),
+    { baseIncrement: '1e-8', quoteIncrement: '0.01' },
+  );
+  assert.throws(
+    () => validateProductIncrements({ baseIncrement: '0.1', quoteIncrement: '0.01', baseMinSize: '0' }, 'coinbase', 'BTC-USD', '/p'),
+    (/** @type {any} */ err) => err.status === 'network' && /baseMinSize/.test(err.message),
+  );
 });

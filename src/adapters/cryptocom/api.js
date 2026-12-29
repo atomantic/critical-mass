@@ -9,7 +9,7 @@ const {
   FILL_SCAN_RETRIES, collectOrderFillsWithRetry, createPriceUnavailableError,
 } = require('../base-adapter');
 const {
-  parseStrictNonNegativeDecimal, parseOpenOrderFilledSize, withFilledSizeKnown, prepareLimitOrder, buildRejectedLimitOrderResult, toOrderFill, toReconciliationFill,
+  parseStrictNonNegativeDecimal, parseOpenOrderFilledSize, withFilledSizeKnown, validateProductIncrements, prepareLimitOrder, buildRejectedLimitOrderResult, toOrderFill, toReconciliationFill,
   takeReconciliationTradeId, priceTradeFees: priceTradeFeesShared, toAccountFeeRates, parseBidAsk,
 } = require('../normalize');
 const {
@@ -358,17 +358,17 @@ const createCryptocomAdapter = (keysPath = null, { sleep = defaultSleep, random 
     const instrument = toCryptocomSymbol(productId);
     const result = await readPublic('public/get-instruments', {});
 
-    const instrumentData = result.data?.find(i => i.symbol === instrument);
+    const instrumentData = Array.isArray(result?.data) ? result.data.find(i => i?.symbol === instrument) : undefined;
     if (!instrumentData) {
       throw new Error(`Instrument not found: ${instrument}`);
     }
 
     // Crypto.com uses qty_tick_size for base increment and price_tick_size for quote
-    return {
-      baseIncrement: instrumentData.qty_tick_size?.toString() || '0.00000001',
-      quoteIncrement: instrumentData.price_tick_size?.toString() || '0.01',
-      baseMinSize: instrumentData.min_quantity?.toString() || '0.00001',
-    };
+    return validateProductIncrements({
+      baseIncrement: instrumentData.qty_tick_size,
+      quoteIncrement: instrumentData.price_tick_size,
+      baseMinSize: instrumentData.min_quantity ?? '0.00001',
+    }, 'cryptocom', productId, 'public/get-instruments');
   });
 
   /**
