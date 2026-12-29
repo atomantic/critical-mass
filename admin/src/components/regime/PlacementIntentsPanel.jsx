@@ -6,7 +6,7 @@ import ConfirmDialog from '../ui/ConfirmDialog'
 import { useMutationLocks } from '../../hooks/useMutationLocks'
 import { describeActionFailure } from '../../utils/actionFailure.mjs'
 import { apiPost, formatMutationFailure } from '../../utils/apiClient'
-import { formatOperatorErrorText } from '../../utils/formatOperatorError.mjs'
+import { formatOperatorErrorText, formatOperatorReason } from '../../utils/formatOperatorError.mjs'
 import { LEGACY_DCA_CHANGED_EVENT } from '../../utils/legacyDca.mjs'
 
 const canReconcile = intent => intent.id !== 'unreadable-intent-file' && intent.needsAttention !== false
@@ -126,7 +126,7 @@ function PlacementIntentsPanel({ placementIntents, asset, exchange, pairQuery, a
                 <div className="mt-1 text-gray-400 font-mono">
                   {intent.clientOrderId ? `client order ${intent.clientOrderId} · ` : ''}
                   {formatTimestamp(intent.createdAt)}
-                  {intent.reason ? ` · ${intent.reason}` : ''}
+                  {intent.reason ? ` · ${formatOperatorReason(intent.reason, { exchange })}` : ''}
                 </div>
               </div>
             ))}

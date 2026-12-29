@@ -124,7 +124,8 @@ it('fund-state restore blocked by unquiesced writers keeps the dialog open, list
   fireEvent.click(await screen.findByRole('button', { name: 'Restore Fund State' }))
   fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Restore Fund State' }))
 
-  expect(await screen.findByText(/coinbase · ipc-timeout/)).toBeTruthy()
+  expect(await screen.findByText(/Coinbase · did not respond in time/)).toBeTruthy()
+  expect(screen.queryByText(/ipc-timeout/)).toBeNull()
   const dialog = screen.getByRole('dialog')
   // Blocking writers are surfaced inline inside the open dialog, not via a background toast.
   expect(screen.queryByText('writers still running')).toBeNull()
@@ -151,11 +152,11 @@ it('Cancel on a blocked fund-state restore clears the blocked list so the next d
   const trigger = await screen.findByRole('button', { name: 'Restore Fund State' })
   fireEvent.click(trigger)
   fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Restore Fund State' }))
-  await screen.findByText(/ipc-timeout/)
+  await screen.findByText(/did not respond in time/)
   fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }))
   expect(screen.queryByRole('dialog')).toBeNull()
   fireEvent.click(trigger)
-  expect(screen.queryByText(/ipc-timeout/)).toBeNull()
+  expect(screen.queryByText(/did not respond in time/)).toBeNull()
   expect(within(screen.getByRole('dialog')).queryByRole('button', { name: 'Force Restore Anyway' })).toBeNull()
 })
 
@@ -175,7 +176,8 @@ it('full archive Restore needs Confirm Restore; Cancel sends nothing; a 409 offe
   fireEvent.click(trigger)
   await waitFor(() => expect(screen.getByRole('button', { name: 'Confirm Restore' }).disabled).toBe(false))
   fireEvent.click(screen.getByRole('button', { name: 'Confirm Restore' }))
-  expect(await screen.findByText(/gemini · no-ack/)).toBeTruthy()
+  expect(await screen.findByText(/Gemini · did not confirm shutdown/)).toBeTruthy()
+  expect(screen.queryByText(/no-ack/)).toBeNull()
   expect(screen.queryByText(/Restore blocked: writers did not confirm shutdown/)).toBeNull()
   expect(writes).toHaveLength(1)
   expect(writes[0].url).toBe(`/api/backups/${FILENAME}/restore`)
@@ -323,6 +325,20 @@ it('names an unknown kind by its key, even one an object would inherit', async (
   schedulerStatus = { constructor: failing('boom', 2) }
   render(<BackupRestore />)
   expect(within(await screen.findByRole('alert')).getByRole('listitem').textContent).toMatch(/^constructor: 2 consecutive failures/)
+})
+
+it('translates raw engine disconnect scheduler failures and tucks the raw string behind Technical details', async () => {
+  schedulerStatus = { archive: failing('Engine coinbase is disconnected', 2) }
+  render(<BackupRestore />)
+  const alert = await screen.findByRole('alert')
+  expect(alert.textContent).toContain('Coinbase engine is offline')
+  expect(alert.textContent).not.toContain('Engine coinbase is disconnected')
+
+  const toggle = within(alert).getByRole('button', { name: 'Technical details' })
+  expect(toggle.getAttribute('aria-expanded')).toBe('false')
+  fireEvent.click(toggle)
+  expect(toggle.getAttribute('aria-expanded')).toBe('true')
+  expect(alert.textContent).toContain('Engine coinbase is disconnected · attempt 2')
 })
 
 it.each([

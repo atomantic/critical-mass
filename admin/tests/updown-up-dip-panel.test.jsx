@@ -53,8 +53,8 @@ it('retries a failed Up Dip read from the inline alert', async () => {
 it('headlines the market signal and labels the paper book decision separately', async () => {
   api.body = body()
   render(<UpDipPanel />)
-  expect((await screen.findByTestId('up-dip-signal')).textContent).toContain('ENTER')
-  expect(screen.getByTestId('up-dip-book').textContent).toContain('HOLD')
+  expect((await screen.findByTestId('up-dip-signal')).textContent).toContain('Enter position')
+  expect(screen.getByTestId('up-dip-book').textContent).toContain('Hold position')
 })
 
 it('keeps paper books collapsed without duplicating the held-contract controls', async () => {
@@ -86,7 +86,7 @@ it('falls back to the book decision when the gateway predates the signal field',
   delete b.lastEntrySignal
   api.body = b
   render(<UpDipPanel />)
-  expect((await screen.findByTestId('up-dip-signal')).textContent).toContain('HOLD')
+  expect((await screen.findByTestId('up-dip-signal')).textContent).toContain('Hold position')
 })
 
 it('shows why the paper book is not taking a signal during its cooldown', async () => {
@@ -164,23 +164,32 @@ describe('real costs', () => {
     unmountRendered()
   })
 
-  it('hides a pre-spread backtest and shows the command that replaces it', async () => {
+  it('hides a pre-spread backtest and tucks the replacement command behind Technical details', async () => {
     await show({ backtest: { stale: 'pricing' } })
-    const stale = screen.getByTestId('up-dip-backtest-stale').textContent
-    expect(stale).toContain('made before the spread was included')
-    expect(stale).toMatch(/run this from the app folder on the gateway machine/)
-    expect(stale).toContain('node scripts/backtest-up-dip.js --candles data/updown/backtest/btc-usd-1m.json')
-    expect(stale).toContain('--out data/updown/backtest/up-dip-report.json')
+    const staleEl = screen.getByTestId('up-dip-backtest-stale')
+    expect(staleEl.textContent).toContain('made before the spread was included')
+    expect(staleEl.textContent).not.toContain('node scripts/backtest-up-dip.js')
     expect(screen.queryByText(/Out-of-sample after/)).toBeNull()
+
+    const toggle = within(staleEl).getByRole('button', { name: 'Technical details' })
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(toggle)
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    expect(staleEl.textContent).toContain('Run from the app folder on the gateway machine:')
+    expect(staleEl.textContent).toContain('node scripts/backtest-up-dip.js --candles data/updown/backtest/btc-usd-1m.json')
+    expect(staleEl.textContent).toContain('--out data/updown/backtest/up-dip-report.json')
   })
 
-  it('explains a methodology-mismatched Swing backtest and offers its regeneration command', async () => {
+  it('explains a methodology-mismatched Swing backtest and tucks its regeneration command behind Technical details', async () => {
     await show({ swing: { backtest: { stale: 'method' } } })
-    const stale = screen.getByTestId('up-dip-backtest-stale').textContent
-    expect(stale).toContain('made with an older methodology')
-    expect(stale).not.toContain('before the spread was included')
-    expect(stale).toContain('node scripts/backtest-swing-dip.js')
-    expect(stale).toContain('swing-dip-report.json')
+    const staleEl = screen.getByTestId('up-dip-backtest-stale')
+    expect(staleEl.textContent).toContain('made with an older methodology')
+    expect(staleEl.textContent).not.toContain('before the spread was included')
+    expect(staleEl.textContent).not.toContain('node scripts/backtest-swing-dip.js')
+
+    fireEvent.click(within(staleEl).getByRole('button', { name: 'Technical details' }))
+    expect(staleEl.textContent).toContain('node scripts/backtest-swing-dip.js')
+    expect(staleEl.textContent).toContain('swing-dip-report.json')
   })
 
   it('totals listed and assumed cycles apart', async () => {

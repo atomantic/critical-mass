@@ -107,29 +107,6 @@ export default function AppHeader({
 
           {/* Bottom row on mobile / Right side on desktop */}
           <div className="hidden lg:flex items-center justify-end gap-2 xl:gap-4 min-w-0">
-            {backgroundWarning && (
-              <div
-                role="status"
-                data-testid="background-warning-indicator"
-                title={backgroundWarning}
-                className="inline-flex items-center gap-1.5 rounded-full border border-amber-700/60 bg-amber-950/60 px-2.5 py-1 text-xs text-amber-200 max-w-xs"
-              >
-                <span className="h-2 w-2 rounded-full bg-amber-400 shrink-0" aria-hidden="true" />
-                <span className="truncate">{backgroundWarning}</span>
-                {onDismissBackgroundWarning && (
-                  <Button
-                    type="button"
-                    variant="quiet-muted"
-                    size="xs"
-                    onClick={onDismissBackgroundWarning}
-                    aria-label="Dismiss background status notice"
-                    className="px-1 py-0 text-amber-200 hover:text-white"
-                  >
-                    ×
-                  </Button>
-                )}
-              </div>
-            )}
             <nav aria-label="Sections" className="flex items-center justify-end gap-1 xl:gap-4">
               {SECTION_LINKS.map(({ to, label }) => (
                 <NavLink
@@ -162,6 +139,43 @@ export default function AppHeader({
           </nav>
         )}
       </div>
+      {backgroundWarning && (
+        <div className="border-t border-amber-700/40 bg-amber-950/60">
+          <div
+            role="status"
+            data-testid="background-warning-indicator"
+            className="max-w-[95%] xl:max-w-[1400px] 2xl:max-w-[1800px] 3xl:max-w-[2000px] mx-auto px-4 2xl:px-6 py-2 flex items-center justify-between gap-3 text-xs sm:text-sm text-amber-200"
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <svg
+                aria-hidden="true"
+                className="w-4 h-4 text-amber-400 shrink-0"
+                fill="currentColor"
+                viewBox="0 0 24 24"
+              >
+                <path
+                  fillRule="evenodd"
+                  clipRule="evenodd"
+                  d="M9.401 3.003c1.155-2 4.043-2 5.197 0l7.355 12.748c1.154 2-.29 4.5-2.599 4.5H4.645c-2.309 0-3.752-2.5-2.598-4.5L9.4 3.003zM12 8.25a.75.75 0 01.75.75v3.75a.75.75 0 01-1.5 0V9a.75.75 0 01.75-.75zm0 8.25a.75.75 0 100-1.5.75.75 0 000 1.5z"
+                />
+              </svg>
+              <span className="break-words">{backgroundWarning}</span>
+            </div>
+            {onDismissBackgroundWarning && (
+              <Button
+                type="button"
+                variant="quiet-muted"
+                size="xs"
+                onClick={onDismissBackgroundWarning}
+                aria-label="Dismiss background status notice"
+                className="shrink-0 text-amber-200 hover:text-white"
+              >
+                Dismiss
+              </Button>
+            )}
+          </div>
+        </div>
+      )}
     </header>
   )
 }

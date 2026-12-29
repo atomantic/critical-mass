@@ -295,27 +295,37 @@ describe('background system snapshot error scoping', () => {
     }
     expect(isBackgroundSystemSnapshotError(messageOnlySnapshot)).toBe(true)
 
-    // Scheduled full archive backup failure (data.kind === 'archive') is NOT downgraded to a snapshot warning
+    // Scheduled full archive backup retries (data.kind === 'archive') also route as background warnings
     const archiveEvent = {
       type: 'error',
       exchange: 'system',
-      message: 'Scheduled backup failed 1 time(s): disk full. Next retry in 5 min.',
-      data: { kind: 'archive', failures: 1, error: 'disk full' },
+      message: 'Scheduled backup failed 1 time(s): Engine coinbase is disconnected. Next retry in 5 min.',
+      data: { kind: 'archive', failures: 1, error: 'Engine coinbase is disconnected' },
     }
-    expect(isBackgroundSystemSnapshotError(archiveEvent)).toBe(false)
+    expect(isBackgroundSystemSnapshotError(archiveEvent)).toBe(true)
     const archiveToast = tradeEventToToast(archiveEvent)
-    expect(archiveToast.type).toBe('error')
-    expect(archiveToast.title).toBe('[system] Error')
-    expect(archiveToast.sticky).not.toBe(false)
+    expect(archiveToast.type).toBe('warning')
+    expect(archiveToast.title).toBe('Scheduled backup warning')
+    expect(archiveToast.sticky).toBe(false)
+    expect(archiveToast.message).toContain('Coinbase engine is offline')
+    expect(archiveToast.message).not.toContain('Engine coinbase is disconnected')
 
-    // Explicit non-snapshot kind wins even if the error text mentions "fund-state snapshot"
-    const archiveMentioningSnapshot = {
+    // Message-only scheduled backup fallback also matches
+    const messageOnlyArchive = {
       type: 'error',
       exchange: 'system',
-      message: 'Scheduled backup failed 1 time(s): waiting on fund-state snapshot lock',
-      data: { kind: 'archive', failures: 1 },
+      message: 'Scheduled backup failed 1 time(s): disk full. Next retry in 5 min.',
     }
-    expect(isBackgroundSystemSnapshotError(archiveMentioningSnapshot)).toBe(false)
+    expect(isBackgroundSystemSnapshotError(messageOnlyArchive)).toBe(true)
+
+    // Explicit unrelated kind stays a persistent error even if the message mentions "fund-state snapshot"
+    const unrelatedKindEvent = {
+      type: 'error',
+      exchange: 'system',
+      message: 'System service failed: waiting on fund-state snapshot lock',
+      data: { kind: 'gateway', failures: 1 },
+    }
+    expect(isBackgroundSystemSnapshotError(unrelatedKindEvent)).toBe(false)
 
     // Generic [system] error without snapshot metadata or label stays a standard error toast
     const genericSystemEvent = {
@@ -370,18 +380,29 @@ describe('background system snapshot error scoping', () => {
     expect(indicator.getAttribute('role')).toBe('status')
     expect(indicator.textContent).toContain('Fund-state snapshot failed')
 
-    // A non-snapshot [system] error (e.g. scheduled full backup archive failure) STILL raises a persistent error toast
+    // Scheduled backup retries ALSO route to the non-blocking header warning instead of a red toast
     act(() => {
       socket.emit('trade:event', {
         type: 'error',
         exchange: 'system',
-        message: 'Scheduled backup failed 1 time(s): disk full. Next retry in 5 min.',
-        data: { kind: 'archive', failures: 1, error: 'disk full' },
+        message: 'Scheduled backup failed 1 time(s): Engine coinbase is disconnected. Next retry in 5 min.',
+        data: { kind: 'archive', failures: 1, error: 'Engine coinbase is disconnected' },
+      })
+    })
+    expect(within(toastStack).queryByRole('alert')).toBeNull()
+    expect(indicator.textContent).toContain('Scheduled backup failed 1 time(s): Coinbase engine is offline')
+
+    // A generic non-backup [system] error STILL raises a persistent error toast
+    act(() => {
+      socket.emit('trade:event', {
+        type: 'error',
+        exchange: 'system',
+        message: 'Disk quota exceeded on gateway host',
       })
     })
     const alertToast = await within(toastStack).findByRole('alert')
     expect(alertToast.textContent).toContain('[system] Error')
-    expect(alertToast.textContent).toContain('Scheduled backup failed')
+    expect(alertToast.textContent).toContain('Disk quota exceeded on gateway host')
   })
 
   it('shows an auto-dismissing warning toast on a fund route for a [system] snapshot error', async () => {

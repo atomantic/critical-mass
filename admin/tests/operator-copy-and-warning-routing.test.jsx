@@ -1,0 +1,215 @@
+import React from 'react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import { BrowserRouter } from '../src/lib/router'
+import App from '../src/App'
+import PlacementIntentsPanel from '../src/components/regime/PlacementIntentsPanel'
+import SignalBanner from '../src/components/updown/SignalBanner'
+import FundLifecycleDialogs from '../src/components/shell/FundLifecycleDialogs'
+import {
+  formatOperatorAction,
+  formatOperatorError,
+  formatOperatorErrorText,
+  formatOperatorReason,
+  isTransportError,
+} from '../src/utils/formatOperatorError.mjs'
+import { isBackgroundSystemWarning, tradeEventToToast } from '../src/utils/tradeEventToToast.mjs'
+import { fakeRealtime } from './fixtures/fakeRealtime'
+import { jsonReply, mockApi } from './fixtures/vitestApi'
+
+vi.mock('../src/components/sentinel/AlertBanner', () => ({ default: () => null }))
+
+let socket
+beforeEach(() => {
+  socket = fakeRealtime({ shared: true, startConnected: true })
+})
+
+describe('formatOperatorError, formatOperatorReason, and formatOperatorAction', () => {
+  it('translates Engine <exchange> is disconnected transport errors cleanly', () => {
+    expect(isTransportError('Engine coinbase is disconnected')).toBe(true)
+    const parsed = formatOperatorError('Engine coinbase is disconnected')
+    expect(parsed.headline).toBe('Coinbase engine is offline')
+    expect(parsed.technicalDetail).toBe('Engine coinbase is disconnected')
+    expect(parsed.isTransport).toBe(true)
+
+    const formatted = formatOperatorErrorText('Scheduled backup failed 1 time(s): Engine coinbase is disconnected. Next retry in 5 min.')
+    expect(formatted).toBe('Scheduled backup failed 1 time(s): Coinbase engine is offline. Next retry in 5 min.')
+    expect(formatted).not.toContain('Engine coinbase is disconnected')
+  })
+
+  it('translates known backend reason tokens and humanizes unknown underscore/kebab tokens safely', () => {
+    expect(formatOperatorReason('ipc-timeout')).toBe('did not respond in time')
+    expect(formatOperatorReason('no-ack')).toBe('did not confirm shutdown')
+    expect(formatOperatorReason('pending-writes-in-flight')).toBe('still writing data')
+    expect(formatOperatorReason('ema-bearish')).toBe('1h EMA trend is bearish')
+    expect(formatOperatorReason('macd-obv-bearish')).toBe('15m/1h momentum and volume are bearish')
+    expect(formatOperatorReason('insufficient-data')).toBe('not enough candle history')
+    expect(formatOperatorReason('knock_out_floor')).toBe('KO floor')
+    expect(formatOperatorReason('knock_out_ceiling')).toBe('KO ceiling')
+    expect(formatOperatorReason('venue_disabled')).toBe('venue disabled')
+    expect(formatOperatorReason('monitor_stopped')).toBe('monitor stopped')
+    expect(formatOperatorReason('cancel_unconfirmed')).toBe('order cancellation not confirmed')
+
+    // Unknown tokens degrade gracefully to readable humanized text
+    expect(formatOperatorReason('custom_backend_reason')).toBe('custom backend reason')
+    expect(formatOperatorReason('exchange-rate-limit')).toBe('exchange rate limit')
+
+    // Plain sentences and embedded transport errors
+    expect(formatOperatorReason('cooling down after exit (30 min)')).toBe('cooling down after exit (30 min)')
+    expect(formatOperatorReason('IPC not connected (gemini)')).toContain('Gemini engine is offline')
+
+    // Nullish/empty fallback
+    expect(formatOperatorReason(null)).toBe('')
+    expect(formatOperatorReason('', { fallback: 'unknown' })).toBe('unknown')
+  })
+
+  it('translates uppercase action enums and humanizes unknown action tokens', () => {
+    expect(formatOperatorAction('ENTER')).toBe('Enter position')
+    expect(formatOperatorAction('ADD')).toBe('Add to position')
+    expect(formatOperatorAction('EXIT')).toBe('Exit position')
+    expect(formatOperatorAction('HOLD')).toBe('Hold position')
+    expect(formatOperatorAction('STAND_ASIDE')).toBe('Stand aside')
+    expect(formatOperatorAction('CHECK_APP')).toBe('Check app')
+    expect(formatOperatorAction('STALE')).toBe('Waiting for fresh data')
+    expect(formatOperatorAction('FORCE_CLOSE')).toBe('Force close')
+    expect(formatOperatorAction(null)).toBe('')
+  })
+})
+
+describe('scheduled backup retry warning routing on /backups', () => {
+  it('routes scheduled backup retries to the non-blocking header warning instead of a red [system] Error toast', async () => {
+    mockApi([
+      'GET /api/exchanges',
+      'GET /api/sentinel/status',
+      'GET /api/legacy-dca',
+      'GET /api/backups',
+    ], async (url) => {
+      if (url === '/api/exchanges') return jsonReply({ exchanges: [] })
+      if (url === '/api/sentinel/status') return jsonReply({ criticalAlerts: 0, warningAlerts: 0 })
+      if (url === '/api/legacy-dca') return jsonReply({ success: true, funds: [] })
+      if (url === '/api/backups') {
+        return jsonReply({
+          config: { enabled: true, intervalMs: 24 * 60 * 60 * 1000, maxBackups: 7, fundStateIntervalMs: 3600000, fundStateMaxBackups: 24 },
+          backups: [],
+          fundStateBackups: [],
+          schedulerStatus: {},
+        })
+      }
+      return jsonReply({})
+    })
+
+    window.history.replaceState({}, '', '/backups')
+    render(<BrowserRouter><App /></BrowserRouter>)
+    await screen.findByRole('heading', { level: 1, name: 'Backups' })
+
+    const retryEvent = {
+      type: 'error',
+      exchange: 'system',
+      message: 'Scheduled backup failed 1 time(s): Engine coinbase is disconnected. Next retry in 5 min.',
+      data: { kind: 'archive', failures: 1, error: 'Engine coinbase is disconnected' },
+    }
+    expect(isBackgroundSystemWarning(retryEvent)).toBe(true)
+    expect(tradeEventToToast(retryEvent)).toMatchObject({
+      type: 'warning',
+      title: 'Scheduled backup warning',
+      sticky: false,
+    })
+
+    act(() => {
+      socket.emit('trade:event', retryEvent)
+    })
+
+    // No red [system] Error toast is pinned over /backups
+    const toastStack = screen.getByTestId('toast-stack')
+    expect(within(toastStack).queryByRole('alert')).toBeNull()
+    expect(within(toastStack).queryByText(/\[system\] Error/)).toBeNull()
+
+    // Non-blocking dismissible header warning appears with formatted exchange name
+    const indicator = await screen.findByTestId('background-warning-indicator')
+    expect(indicator.getAttribute('role')).toBe('status')
+    expect(indicator.textContent).toContain('Coinbase engine is offline')
+    expect(indicator.textContent).not.toContain('Engine coinbase is disconnected')
+
+    fireEvent.click(within(indicator).getByRole('button', { name: 'Dismiss background status notice' }))
+    expect(screen.queryByTestId('background-warning-indicator')).toBeNull()
+  })
+})
+
+describe('operational views translate raw tokens and hide host paths behind disclosures', () => {
+  it('PlacementIntentsPanel formats raw intent.reason tokens instead of displaying underscore identifiers', () => {
+    render(
+      <PlacementIntentsPanel
+        placementIntents={[{
+          id: 'intent-1',
+          status: 'unresolved',
+          needsAttention: true,
+          action: 'buy',
+          side: 'buy',
+          createdAt: Date.UTC(2026, 9, 20, 12, 0, 0),
+          reason: 'exchange_timeout',
+        }]}
+        asset="BTC"
+        exchange="coinbase"
+        pairQuery=""
+        addToast={vi.fn()}
+        fetchStatus={vi.fn()}
+        fetchFills={vi.fn()}
+      />,
+    )
+    expect(screen.getByText(/exchange did not respond in time/)).toBeTruthy()
+    expect(screen.queryByText(/exchange_timeout/)).toBeNull()
+  })
+
+  it('SignalBanner translates trendGate.reason inside the GATE CLOSED tooltip', () => {
+    render(
+      <SignalBanner
+        signal={null}
+        indicators={{
+          type: 'NEUTRAL',
+          action: 'HOLD',
+          score: 12,
+          confidence: 0.4,
+          timeframes: {},
+          trendGate: { open: false, reason: 'macd-obv-bearish' },
+        }}
+      />,
+    )
+    const tipButton = screen.getByRole('button', { name: 'Long gate closed details' })
+    fireEvent.click(tipButton)
+    expect(screen.getByRole('tooltip').textContent).toContain('15m/1h momentum and volume are bearish')
+    expect(screen.getByRole('tooltip').textContent).not.toContain('macd-obv-bearish')
+  })
+
+  it('FundLifecycleDialogs hides the gateway data/{exchange}/{pair}/ path behind Technical details by default', () => {
+    render(
+      <FundLifecycleDialogs
+        currentExchange="coinbase"
+        currentPair="BTC-USDC"
+        exchanges={[]}
+        navigate={vi.fn()}
+        addToast={vi.fn()}
+        fetchExchanges={vi.fn()}
+        addFundDialogOpen={false}
+        setAddFundDialogOpen={vi.fn()}
+        fundActions={{
+          pendingAction: null,
+          openDialog: 'remove',
+          dialogError: '',
+          closeFundReason: '',
+          setCloseFundReason: vi.fn(),
+          confirm: vi.fn(),
+          cancel: vi.fn(),
+        }}
+      />,
+    )
+    const dialog = screen.getByRole('dialog')
+    expect(dialog.textContent).toContain('move or archive its saved data on the gateway host')
+    expect(dialog.textContent).not.toContain('data/coinbase/BTC-USDC/')
+
+    const toggle = within(dialog).getByRole('button', { name: 'Technical details' })
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(toggle)
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    expect(dialog.textContent).toContain('data/coinbase/BTC-USDC/')
+  })
+})

@@ -12,21 +12,26 @@ export const TOAST_TRADE_EVENT_TYPES = new Set([
   'error',
 ])
 
-export function isBackgroundSystemSnapshotError(event) {
+export function isBackgroundSystemWarning(event) {
   if (event?.type !== 'error') return false
   if (String(event?.exchange || '').trim().toLowerCase() !== 'system') return false
   const kind = String(event?.data?.kind || '').trim().toLowerCase()
-  if (kind) return kind === 'fundstate'
+  if (kind) return kind === 'fundstate' || kind === 'archive'
   const message = String(event?.message || '')
-  return /\bfund[- ]state snapshot\b/i.test(message)
+  return /\bfund[- ]state snapshot\b/i.test(message) || /\bscheduled backup\b/i.test(message)
 }
+
+export const isBackgroundSystemSnapshotError = isBackgroundSystemWarning
 
 // Map trade event types to toast types
 export function tradeEventToToast(event) {
-  if (isBackgroundSystemSnapshotError(event)) {
+  if (isBackgroundSystemWarning(event)) {
+    const kind = String(event?.data?.kind || '').trim().toLowerCase()
+    const rawMessage = String(event?.message || '')
+    const isScheduledArchive = kind === 'archive' || (!kind && /\bscheduled backup\b/i.test(rawMessage))
     return {
       type: 'warning',
-      title: 'Background snapshot warning',
+      title: isScheduledArchive ? 'Scheduled backup warning' : 'Background snapshot warning',
       message: formatOperatorErrorText(event.message) || event.message,
       sticky: false,
     }

@@ -1,7 +1,39 @@
+import { useId, useState } from 'react'
+import Button from '../ui/Button'
 import ConfirmDialog from '../ui/ConfirmDialog'
 import AddFundModal from '../AddFundModal'
 import { FormInput } from '../ui/FormControls'
 import findFund from '../../utils/findFund'
+
+function RemoveFundStorageNotice({ exchange, pair }) {
+  const [showDetails, setShowDetails] = useState(false)
+  const detailsId = useId()
+  return (
+    <div className="text-gray-400 text-xs mb-4 space-y-2">
+      <p>
+        To add this pair again later, move or archive its saved data on the gateway host first so the new fund starts clean.
+      </p>
+      <div>
+        <Button
+          type="button"
+          variant="quiet-muted"
+          size="xs"
+          aria-expanded={showDetails}
+          aria-controls={detailsId}
+          onClick={() => setShowDetails(open => !open)}
+        >
+          {showDetails ? 'Hide technical details' : 'Technical details'}
+        </Button>
+      </div>
+      {showDetails && (
+        <div id={detailsId} className="rounded border border-gray-700 bg-gray-950/60 px-2.5 py-2 space-y-1">
+          <div>Path relative to the app folder on the gateway machine:</div>
+          <code className="block font-mono wrap-anywhere text-gray-300">data/{exchange}/{pair}/</code>
+        </div>
+      )}
+    </div>
+  )
+}
 
 // Fund lifecycle confirmation dialogs (close, remove, reset dry-run) and the
 // Add Fund modal, in the DOM order the shell has always used. The lifecycle
@@ -90,10 +122,7 @@ export default function FundLifecycleDialogs({
           onConfirm={confirm}
           onClose={cancel}
         >
-          <p className="text-gray-400 text-xs mb-4">
-            To add this pair again later, first move or archive its folder on the gateway machine. The path is relative to the app folder:
-            <code className="block font-mono wrap-anywhere text-gray-300 mt-1">data/{currentExchange}/{currentPair}/</code>
-          </p>
+          <RemoveFundStorageNotice exchange={currentExchange} pair={currentPair} />
         </ConfirmDialog>
       )}
 

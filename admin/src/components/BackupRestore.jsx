@@ -8,10 +8,12 @@ import Card from './ui/Card'
 import SettingsPageLayout from './ui/SettingsPageLayout'
 import { FormCheckbox, FormInput, FormSelect } from './ui/FormControls'
 import { useDraftConfig } from '../hooks/useDraftConfig'
-import { useState, useRef } from 'react'
+import { useState, useRef, useId } from 'react'
 import { formatBytes, formatDateTime } from '../utils/format.mjs'
 import { plural } from '../utils/plural.mjs'
 import { apiGet, apiPost, apiPut, apiDelete, describeMutationFailure } from '../utils/apiClient'
+import { formatExchangeName } from './exchangeStyles'
+import { formatOperatorErrorText, formatOperatorReason } from '../utils/formatOperatorError.mjs'
 import ConfirmDialog from './ui/ConfirmDialog'
 import DestructiveConfirmation from './ui/DestructiveConfirmation'
 import Button from './ui/Button'
@@ -84,6 +86,58 @@ function formatRestoreToast(data, fallback, extra = []) {
   return [summary, ...extra, ...(data.warnings || [])].join(' ')
 }
 
+function SchedulerFailuresAlert({ failures }) {
+  const [showDetails, setShowDetails] = useState(false)
+  const detailsId = useId()
+  const rows = failures.map(([kind, { lastFailure, consecutiveFailures }]) => {
+    const rawError = lastFailure?.error || ''
+    const formattedError = formatOperatorErrorText(rawError) || rawError
+    const hasTechnicalDetail = Boolean(rawError && formattedError !== rawError)
+    return { kind, lastFailure, consecutiveFailures, rawError, formattedError, hasTechnicalDetail }
+  })
+  const technicalRows = rows.filter(row => row.hasTechnicalDetail)
+
+  return (
+    <StatusAlert
+      tone="error"
+      action={technicalRows.length > 0 && (
+        <Button
+          type="button"
+          variant="quiet-muted"
+          size="xs"
+          aria-expanded={showDetails}
+          aria-controls={detailsId}
+          onClick={() => setShowDetails(open => !open)}
+        >
+          {showDetails ? 'Hide technical details' : 'Technical details'}
+        </Button>
+      )}
+    >
+      <p className="font-medium">Scheduled backups are failing</p>
+      <ul className="mt-2 list-disc pl-5 text-sm break-words">
+        {rows.map(({ kind, lastFailure, consecutiveFailures, formattedError }) => (
+          <li key={kind}>
+            {SCHEDULED_BACKUP_LABELS.get(kind) ?? kind}: {plural(consecutiveFailures, 'consecutive failure')}, last at{' '}
+            {formatDateTime(lastFailure.at, 'local')} — {formattedError}
+          </li>
+        ))}
+      </ul>
+      {technicalRows.length > 0 && showDetails && (
+        <div
+          id={detailsId}
+          className="mt-2 rounded border border-red-800/60 bg-gray-950/60 px-3 py-2 font-mono text-xs text-red-200 space-y-1 break-words"
+        >
+          {technicalRows.map(({ kind, rawError, consecutiveFailures }) => (
+            <div key={kind}>
+              {rawError} · attempt {consecutiveFailures}
+            </div>
+          ))}
+        </div>
+      )}
+    </StatusAlert>
+  )
+}
+
 function RestoreDialog({ blockedWriters, busy, blocked = false, onRestore, children, confirmLabel, ...props }) {
   return (
     <ConfirmDialog
@@ -108,9 +162,16 @@ function RestoreDialog({ blockedWriters, busy, blocked = false, onRestore, child
           <StatusAlert tone="error">
             <p>These engines did not confirm shutdown. No files were changed.</p>
             <ul className="my-2 list-disc pl-5">
-              {blockedWriters.map(w => (
-                <li key={`${w.exchange}:${w.reason}`}>{w.exchange} · {w.reason}{w.error ? ` — ${w.error}` : ''}</li>
-              ))}
+              {blockedWriters.map(w => {
+                const exchangeLabel = formatExchangeName(w.exchange) || 'Engine'
+                const reasonLabel = formatOperatorReason(w.reason, { exchange: w.exchange, fallback: 'did not confirm shutdown' })
+                const errorLabel = w.error ? formatOperatorErrorText(w.error, { exchange: w.exchange }) : ''
+                return (
+                  <li key={`${w.exchange}:${w.reason}`}>
+                    {exchangeLabel} · {reasonLabel}{errorLabel ? ` — ${errorLabel}` : ''}
+                  </li>
+                )
+              })}
             </ul>
             <p>Force only after verifying that these engines have stopped. A running engine can overwrite restored data.</p>
           </StatusAlert>
@@ -425,17 +486,7 @@ function BackupRestore() {
       )}
 
       {schedulerFailures.length > 0 && (
-        <StatusAlert tone="error">
-          <p className="font-medium">Scheduled backups are failing</p>
-          <ul className="mt-2 list-disc pl-5 text-sm break-words">
-            {schedulerFailures.map(([kind, { lastFailure, consecutiveFailures }]) => (
-              <li key={kind}>
-                {SCHEDULED_BACKUP_LABELS.get(kind) ?? kind}: {plural(consecutiveFailures, 'consecutive failure')}, last at{' '}
-                {formatDateTime(lastFailure.at, 'local')} — {lastFailure.error}
-              </li>
-            ))}
-          </ul>
-        </StatusAlert>
+        <SchedulerFailuresAlert failures={schedulerFailures} />
       )}
 
       <Card padding="p-6">
