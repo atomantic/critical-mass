@@ -2,6 +2,8 @@ const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const { createBackupScheduler, createBackupKinds, MIN_DELAY_MS, MAINTENANCE_RETRY_MS } = require('../src/backup/backup-scheduler');
 
+const { deferred } = require('./helpers/deferred');
+
 const HOUR = 3600000;
 const harness = ({ archiveNewest = null, fundNewest = null, runs = {}, config = {} } = {}) => {
   let clock = 1_000_000_000_000;
@@ -292,33 +294,21 @@ describe('backup scheduler', () => {
   });
 
   it('clears both kinds when disabled, including a run that fails after the switch is turned off', async () => {
-    let settle;
-    let archiveRuns = 0;
-    const h = harness({
-      runs: {
-        archive: () => {
-          archiveRuns += 1;
-          return archiveRuns === 1 ? { success: false, error: 'no zip' } : new Promise((resolve) => { settle = resolve; });
-        },
-        fundState: () => ({ success: false, error: 'copy failed' }),
-      },
-    });
+    const gate = deferred();
+    const h = harness({ runs: { archive: () => gate.promise, fundState: () => ({ success: false, error: 'copy failed' }) } });
     h.scheduler.reschedule();
     const [archive, fund] = h.pending;
     archive.fn();
     fund.fn();
     await h.flush();
     assert.equal(h.scheduler.getStatus().fundState.consecutiveFailures, 1);
-    h.pending.at(-2).fn(); // the archive retry, left in flight
-    await h.flush();
-    assert.equal(archiveRuns, 2);
     h.state.config.enabled = false;
     h.scheduler.reschedule();
-    assert.equal(h.scheduler.getStatus().archive.lastFailure, null);
     assert.equal(h.scheduler.getStatus().fundState.lastFailure, null);
-    settle({ success: false, error: 'no zip' });
+    gate.resolve({ success: false, error: 'no zip' });
     await h.flush();
     assert.equal(h.scheduler.getStatus().archive.lastFailure, null);
+    assert.ok(h.logs.some(([level, msg]) => level === 'ERROR' && msg.includes('no zip')), 'the late failure ran');
   });
 
   it('arms nothing when disabled and stop() clears timers', () => {

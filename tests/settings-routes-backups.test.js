@@ -208,15 +208,7 @@ describe('POST /api/backups and the scheduled failure status', () => {
   });
 
   it('clears the archive failure after a successful manual backup only', async () => {
-    const { loadWithFakes } = require('./helpers/module-fakes');
-    const registerRoutes = loadWithFakes('routes/settings-routes', {
-      'backup/backup-service': (actual) => ({
-        ...actual,
-        listBackups: async () => [],
-        listFundStateBackupsAsync: async () => [],
-      }),
-      'config/config-utils': (actual) => ({ ...actual, getBackupConfig: () => BASE_CONFIG.global.backup }),
-    });
+    setupFsMocks(BASE_CONFIG);
     const timers = [];
     const scheduler = createBackupScheduler({
       getConfig: () => BASE_CONFIG.global.backup,
@@ -235,7 +227,7 @@ describe('POST /api/backups and the scheduled failure status', () => {
     /** @type {{success: boolean, error?: string, filename?: string, sizeBytes?: number}} */
     let manualResult = { success: false, error: 'zip not found' };
     const app = createFakeApp();
-    registerRoutes(app, {
+    registerSettingsRoutes(app, {
       runBackup: async () => manualResult,
       notifier: {},
       exchangeIPCMap: {},
