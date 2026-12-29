@@ -56,6 +56,17 @@ const toOrderFillRow = ({ timestamp, fee, rebate = 0, quoteAmount, ...row }) => 
   tradeTime: timestamp > 0 ? new Date(timestamp).toISOString() : '',
 });
 
+/**
+ * The order-status figures of an order the exchange no longer knows, summed
+ * from its trades.
+ * @param {Array<{size: number, price: number}>} fills
+ */
+const sumTrades = (fills) => {
+  const filledSize = fills.reduce((sum, fill) => sum + Number(fill.size), 0);
+  const filledValue = fills.reduce((sum, fill) => sum + Number(fill.size) * Number(fill.price), 0);
+  return { filledSize, filledValue, averageFilledPrice: filledValue / filledSize };
+};
+
 /** @typedef {import('./regime-engine-context').FundContext} FundContext */
 /** @typedef {Pick<import('../types').OrderExecutor, 'capabilities'|'checkPendingOrderFills'|'getPendingOrdersList'|'restorePendingOrder'|'markSettled'|'removeBodyTracking'>} ReconcileExecutor */
 /**
@@ -273,9 +284,12 @@ const createReconcileLoop = ({
    * has stayed not-found for the settle time, the trade history answers.
    * @param {string} orderId
    * @param {number|undefined} sinceMs - When the order can first have filled
-   * @returns {Promise<Array<{size: number, price: number, tradeId?: string}>|null>} null when unknown
+   * @param {boolean} [cacheEmpty] - Also hold an empty history for the settle
+   *   time, for a row no empty read can retire
+   * @returns {Promise<{fills: Array<{size: number, price: number, tradeId?: string}>, fromHistory: boolean}|null>}
+   *   null when unknown
    */
-  const readAbsentOrderFills = async (orderId, sinceMs) => {
+  const readAbsentOrderFills = async (orderId, sinceMs, cacheEmpty = false) => {
     const notFound = Symbol('order-not-found');
     const direct = await lookupOrNull('getOrderFills', orderId, getAdapter().getOrderFills(orderId).catch((err) => {
       if (isOrderNotFoundError(err)) return notFound;
@@ -284,7 +298,7 @@ const createReconcileLoop = ({
     if (direct !== notFound) {
       if (!Array.isArray(direct) || isIncomplete(direct)) return null;
       forgetNotFound(orderId);
-      return direct;
+      return { fills: direct, fromHistory: false };
     }
     const firstSeen = notFoundSince.get(orderId) ?? Date.now();
     notFoundSince.set(orderId, firstSeen);
@@ -292,15 +306,15 @@ const createReconcileLoop = ({
     // An order its trades cannot resolve stays parked, possibly for days: do
     // not walk the whole history again on every pass.
     const cached = historyFills.get(orderId);
-    if (cached && Date.now() - cached.readAt < CLIENT_ID_SETTLE_MS) return cached.fills;
+    if (cached && Date.now() - cached.readAt < CLIENT_ID_SETTLE_MS) return { fills: cached.fills, fromHistory: true };
     const history = await lookupOrNull('getReconciliationFills', orderId,
       getAdapter().getReconciliationFills(productId, sinceMs - CREATED_BEFORE_INTENT_MS));
     if (!Array.isArray(history) || isIncomplete(history)) return null;
     // A trade once seen stays evidence, even if a later read no longer has it.
     const rows = history.filter(row => row?.orderId === orderId).map(toOrderFillRow);
     const fills = [...new Map([...(cached?.fills ?? []), ...rows].map(fill => [fill.tradeId, fill])).values()];
-    if (fills.length > 0) historyFills.set(orderId, { readAt: Date.now(), fills });
-    return fills;
+    if (fills.length > 0 || cacheEmpty) historyFills.set(orderId, { readAt: Date.now(), fills });
+    return { fills, fromHistory: true };
   };
 
   /**
@@ -323,14 +337,15 @@ const createReconcileLoop = ({
       { orderId, entryType, knownFilledSize, error: err.message }
     );
     const recheck = 'checking again on a later reconcile';
-    const fills = await readAbsentOrderFills(orderId, savedEntry.placedAt);
-    if (!fills) {
+    const read = await readAbsentOrderFills(orderId, savedEntry.placedAt, knownFilledSize > 0);
+    if (!read) {
       return keep('its fills are not confirmed yet', savedEntry.placedAt
         ? recheck
         : 'it has no placement time to read the history from, so check the order on the exchange');
     }
-    const executed = fills.filter(fill => Number(fill?.size) > 0);
-    const filled = executed.reduce((sum, fill) => sum + Number(fill.size), 0);
+    const executed = read.fills.filter(fill => Number(fill?.size) > 0);
+    const trades = sumTrades(executed);
+    const filled = trades.filledSize;
     if (filled < knownFilledSize - 1e-8) {
       return keep(`its trades show ${filled} of the ${knownFilledSize} known to have filled`,
         `${recheck}; if this persists, check the order on the exchange`);
@@ -343,8 +358,7 @@ const createReconcileLoop = ({
       purgeSavedEntry(savedEntry, entryType);
       return;
     }
-    // Only a history read leaves the order marked not-found.
-    if (!notFoundSince.has(orderId)) {
+    if (!read.fromHistory) {
       stampKnownFilledSize(orderId, filled);
       return keep('the exchange still reports fills for it', 'import the fill through Manual Trades');
     }
@@ -354,13 +368,7 @@ const createReconcileLoop = ({
     if (!isSaved() || recentlyProcessedFills.has(orderId) || incompleteFillRetries.has(orderId)) return;
     // Saved first, so a failed booking or a later empty read cannot purge a filled order.
     stampKnownFilledSize(orderId, filled);
-    const filledValue = executed.reduce((sum, fill) => sum + Number(fill.size) * Number(fill.price), 0);
-    await catchUpTerminalEntry(savedEntry, {
-      status: 'CANCELLED',
-      filledSize: filled,
-      filledValue,
-      averageFilledPrice: filledValue / filled,
-    }, entryType, executed);
+    await catchUpTerminalEntry(savedEntry, { status: 'CANCELLED', ...trades }, entryType, executed);
     if (!isSaved()) forgetNotFound(orderId);
   };
 
@@ -525,7 +533,7 @@ const createReconcileLoop = ({
     // exchange still reports. A synthetic coverage row stands in for real
     // trades it overlaps, so it is never added to them: the ledger's own rows
     // are used instead when they cover more than the merged real trades.
-    const remoteFills = executed(remote);
+    const remoteFills = executed(remote.fills);
     const remoteIds = new Set(remoteFills.map(fill => fill.tradeId));
     const ledgerFills = executed(fillLedger.getFillsForOrder(orderId)).filter(fill => fill.side === 'sell');
     const ledgerOnlyTrades = ledgerFills.filter(fill => !fill.syntheticCoverage && !remoteIds.has(fill.tradeId));
@@ -536,7 +544,6 @@ const createReconcileLoop = ({
     // The body moved on to another TP while the fills were read.
     if (body.tpOrderId !== orderId) return 'unknown';
 
-    const filledValue = fills.reduce((sum, fill) => sum + Number(fill.size) * Number(fill.price), 0);
     // A partial goes through the partial-sell freeze, which cannot confirm an
     // order the exchange no longer knows: it stays tracked for the operator.
     const fullTp = isFullTpExecution(body, filledSize);
@@ -547,9 +554,7 @@ const createReconcileLoop = ({
     getOrderExecutor().markSettled(orderId);
     await handleOrderFill(normalizeOrderStatusToFillData(orderId, 'sell', {
       status: fullTp ? 'FILLED' : 'CANCELLED',
-      filledSize,
-      filledValue,
-      averageFilledPrice: filledValue / filledSize,
+      ...sumTrades(fills),
     }, { confirmedFills: fills }));
     return 'routed';
   };
