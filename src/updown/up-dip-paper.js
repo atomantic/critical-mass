@@ -400,9 +400,10 @@ const createUpDipPaper = ({ getCandles, statePath, getHalfSpread, pick = pickCon
       const signature = `${stat.size}:${stat.mtimeMs}`;
       if (backtestCache?.signature === signature) return backtestCache.summary;
       const r = JSON.parse(fs.readFileSync(backtestPath, 'utf8'));
+      // An older methodology must say so, so the dashboard offers the regeneration command instead of hiding the report.
       if (backtestMethod && r.method !== backtestMethod) {
-        backtestCache = { signature, summary: null };
-        return null;
+        backtestCache = { signature, summary: { stale: 'method' } };
+        return backtestCache.summary;
       }
       // A report priced without the spread must not sit beside a book that charges it.
       if (PRICING.spread && !(r.spread > 0)) {
