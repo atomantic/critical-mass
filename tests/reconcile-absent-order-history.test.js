@@ -48,7 +48,7 @@ after(() => {
 });
 
 /**
- * @typedef {{orderId: string, tradeId: string, price: number, size: number, fee: number, time: number}} Trade
+ * @typedef {{orderId: string, tradeId: string, price: number, size: number, fee: number, time: number, side?: 'Buy'|'Sell'}} Trade
  * @typedef {'ok'|'incomplete'|'failed'} HistoryMode `incomplete` is Gemini only: Crypto.com rejects instead
  * @typedef {{trades: Trade[], history: HistoryMode, historyReads: number}} Exchange
  */
@@ -74,7 +74,7 @@ const EXCHANGES = {
       if (exchange.history === 'failed') return reply(400, { result: 'error', reason: 'InvalidSignature' });
       if (exchange.history === 'incomplete') return reply(200, { result: 'unexpected' });
       return reply(200, exchange.trades.map(trade => ({
-        tid: trade.tradeId, order_id: trade.orderId, symbol: 'BTCUSD', type: 'Sell',
+        tid: trade.tradeId, order_id: trade.orderId, symbol: 'BTCUSD', type: trade.side ?? 'Sell',
         price: String(trade.price), amount: String(trade.size), fee_amount: String(trade.fee),
         fee_currency: 'USD', timestampms: trade.time,
       })));
@@ -90,7 +90,7 @@ const EXCHANGES = {
       exchange.historyReads++;
       if (exchange.history === 'failed') return reply(200, { code: 10002, message: 'UNAUTHORIZED' });
       return reply(200, { code: 0, result: { data: exchange.trades.map(trade => ({
-        trade_id: trade.tradeId, order_id: trade.orderId, instrument_name: 'BTC_USD', side: 'SELL',
+        trade_id: trade.tradeId, order_id: trade.orderId, instrument_name: 'BTC_USD', side: (trade.side ?? 'Sell').toUpperCase(),
         traded_price: String(trade.price), traded_quantity: String(trade.size),
         // `fees` is a cash flow: a charge is negative, a rebate positive.
         fees: String(-trade.fee), fee_instrument_name: 'USD', create_time: trade.time,
@@ -129,6 +129,7 @@ const makeFund = (name) => {
     markSettled: () => {},
     removeBodyTracking: () => {},
     handleOrderFill: () => {},
+    getPendingLadderOrders: () => [],
     cancelBodyTpOrder: async () => ({ cancelled: true }),
     placeBodyTpOrder: async (...args) => { sells.push(args); return { success: true, orderId: 'tp-new' }; },
   });
@@ -185,18 +186,67 @@ for (const name of /** @type {Array<keyof typeof EXCHANGES>} */ (['gemini', 'cry
       assert.deepEqual(position.pendingLadderOrders, []);
     });
 
-    it('keeps a saved entry that did fill, with its size saved, and stops reading the history', async () => {
+    for (const [list, label] of /** @type {const} */ ([['pendingEntryOrders', 'entry'], ['pendingLadderOrders', 'ladder rung']])) {
+      for (const [feeLabel, fee] of /** @type {const} */ ([['a fee', 0.11], ['a rebate', -0.11]])) {
+        it(`books a filled ${label} from the history with its own time and ${feeLabel}, and removes the row`, async () => {
+          const { engine, exchange, position, sells, passAt } = makeFund(name);
+          position[list] = [{ orderId: 'buy-gone', price: 100, assetQty: 1, sizeUsdc: 100, placedAt: Date.now(), ladderIndex: 0 }];
+          const time = Date.now() + MINUTE;
+          exchange.trades = [{ orderId: 'buy-gone', tradeId: 'trade-1', side: 'Buy', price: 100, size: 1, fee, time }];
+
+          await passAt(0);
+          await passAt(11 * MINUTE);
+
+          const rows = engine.getFillLedger().getFillsForOrder('buy-gone');
+          assert.equal(rows.length, 1);
+          assert.equal(rows[0].timestamp, time);
+          assert.equal(rows[0].netFee, fee);
+          assert.equal(position.celestialBodies.length, 1);
+          assert.equal(position.celestialBodies[0].assetQty, 1);
+          assert.ok(Math.abs(position.celestialBodies[0].costBasis - (100 + fee)) < 1e-9);
+          assert.equal(sells.length, 1, 'the new body gets its take-profit');
+          assert.deepEqual(position[list], []);
+        });
+      }
+    }
+
+    it('books only once the history covers the size already known to have filled', async () => {
       const { exchange, position, passAt } = makeFund(name);
-      position.pendingEntryOrders = [{ orderId: 'entry-gone', price: 100, assetQty: 1, sizeUsdc: 100, placedAt: Date.now() }];
-      exchange.trades = [{ orderId: 'entry-gone', tradeId: 'trade-1', price: 100, size: 1, fee: 0, time: Date.now() }];
+      position.pendingEntryOrders = [{
+        orderId: 'buy-gone', price: 100, assetQty: 1, sizeUsdc: 100, placedAt: Date.now(), knownFilledSize: 1,
+      }];
+      const trade = (tradeId, size) => ({ orderId: 'buy-gone', tradeId, side: /** @type {const} */ ('Buy'), price: 100, size, fee: 0, time: Date.now() });
+      exchange.trades = [trade('trade-1', 0.4)];
 
       await passAt(0);
       await passAt(11 * MINUTE);
-      exchange.trades = [];
-      await passAt(22 * MINUTE);
+      assert.equal(position.pendingEntryOrders.length, 1);
+      assert.deepEqual(position.celestialBodies ?? [], []);
 
-      assert.equal(exchange.historyReads, 1);
+      exchange.trades = [trade('trade-1', 0.4), trade('trade-2', 0.6)];
+      await passAt(22 * MINUTE);
+      assert.deepEqual(position.pendingEntryOrders, []);
+      assert.equal(position.celestialBodies[0].assetQty, 1);
+    });
+
+    it('keeps the row and retries, without re-arming tracking, when booking fails', async () => {
+      const { engine, exchange, position, passAt } = makeFund(name);
+      const rearmed = [];
+      engine._test.getOrderExecutor().restorePendingOrder = (orderId) => rearmed.push(orderId);
+      position.pendingEntryOrders = [{ orderId: 'buy-gone', price: 100, assetQty: 1, sizeUsdc: 100, placedAt: Date.now() }];
+      exchange.trades = [{ orderId: 'buy-gone', tradeId: 'trade-1', side: 'Buy', price: 100, size: 1, fee: 0, time: Date.now() }];
+      const ledger = engine.getFillLedger();
+      const failing = mock.method(ledger, 'aggregateFills', () => { throw new Error('booking failed'); });
+
+      await passAt(0);
+      await passAt(11 * MINUTE);
       assert.equal(position.pendingEntryOrders[0].knownFilledSize, 1);
+      assert.deepEqual(rearmed, []);
+
+      failing.mock.restore();
+      await passAt(12 * MINUTE);
+      assert.deepEqual(position.pendingEntryOrders, []);
+      assert.equal(position.celestialBodies.length, 1);
     });
 
     it('keeps a partly sold take-profit parked, even once the history stops returning the trade', async () => {
