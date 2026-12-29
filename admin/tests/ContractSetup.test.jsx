@@ -1125,6 +1125,25 @@ describe('ContractSetup position and order screenshots', () => {
     expect(put).not.toHaveBeenCalled()
   })
 
+  it.each([
+    { screenType: 'select', direction: 'Up', target: null, stop: null, range: null },
+    { screenType: 'select', direction: 'Down' },
+    { screenType: null, target: null, stop: null, range: null, expiresIn: null },
+    {},
+  ])('offers only Dismiss for an unread screenshot %o', async (extracted) => {
+    const put = await previewScreenshot(extracted)
+    expect(screen.getByText('No contract values could be read from this screenshot.')).toBeTruthy()
+    expect(screen.getByText('The screenshot has nothing to apply')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /Apply/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull()
+    expect(screen.queryByText(/select Up in the app/)).toBeNull()
+
+    await click('Dismiss')
+    expect(screen.queryByText('Extracted Values')).toBeNull()
+    expect(screen.queryByText('Contract saved')).toBeNull()
+    expect(put).not.toHaveBeenCalled()
+  })
+
   it.each([{ expiresOn: 'sometime' }, { expiresIn: 'soon' }])('reports an unreadable position expiry %o instead of saving', async (expiry) => {
     const put = await previewScreenshot({ screenType: 'position', entryPrice: 40, ...expiry })
     await click('Apply')

@@ -219,7 +219,10 @@ export default function ContractScreenshot({ rootRef: dropZoneRef, saving, onApp
   }
 
   const currentProviderModels = providers?.find(p => p.id === selectedProvider)?.models || []
-  const nothingToApply = Boolean(preview) && isOptionDetails(preview) && !hasContractFields(preview)
+  const nothingToApply = Boolean(preview) && !hasContractFields(preview)
+  const nothingToApplyMessage = nothingToApply && (isOptionDetails(preview)
+    ? 'No contract fields were found. Option position and order details are not imported into the BTC perp tracker.'
+    : 'No contract values could be read from this screenshot.')
 
   return (
     <>
@@ -315,7 +318,7 @@ export default function ContractScreenshot({ rootRef: dropZoneRef, saving, onApp
         />
         <div className="sr-only" role="status" aria-live="polite">
           {analyzing && 'Analyzing screenshot...'}
-          {preview && 'Extracted screenshot values are ready'}
+          {preview && (nothingToApply ? 'The screenshot has nothing to apply' : 'Extracted screenshot values are ready')}
         </div>
 
         {/* Error display */}
@@ -461,11 +464,11 @@ export default function ContractScreenshot({ rootRef: dropZoneRef, saving, onApp
                 </div>
               )}
             </div>
-            {preview.screenType === 'select' && preview.direction === 'Up' && <ScreenshotQuote extracted={preview} onDraft={setQuoteDraft} locked={recordingQuote} />}
-            {preview.screenType === 'select' && preview.direction === 'Down' && <div className="text-xs text-gray-400">To record the spread, select Up in the app and take the screenshot again.</div>}
-            {nothingToApply && <div className="text-xs text-gray-400">No contract fields were found. Option position and order details are not imported into the BTC perp tracker.</div>}
+            {!nothingToApply && preview.screenType === 'select' && preview.direction === 'Up' && <ScreenshotQuote extracted={preview} onDraft={setQuoteDraft} locked={recordingQuote} />}
+            {!nothingToApply && preview.screenType === 'select' && preview.direction === 'Down' && <div className="text-xs text-gray-400">To record the spread, select Up in the app and take the screenshot again.</div>}
+            {nothingToApply && <div className="text-xs text-gray-400">{nothingToApplyMessage}</div>}
             <div className="flex flex-wrap gap-2 pt-1">
-              {preview.screenType === 'select' && preview.direction === 'Up' ? (
+              {nothingToApply ? null : preview.screenType === 'select' && preview.direction === 'Up' ? (
                 <>
                   <Button
                     onClick={() => applyPreview({ withQuote: true })}
@@ -482,7 +485,7 @@ export default function ContractScreenshot({ rootRef: dropZoneRef, saving, onApp
                     Apply contract only
                   </Button>
                 </>
-              ) : !nothingToApply && (
+              ) : (
                 <Button
                   onClick={() => applyPreview()}
                   disabled={saving}
