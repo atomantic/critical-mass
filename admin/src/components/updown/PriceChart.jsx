@@ -8,6 +8,7 @@ import { OTHER_PRICE_SOURCE, PRICE_SOURCE_LABELS, PRICE_SOURCE_SHORT_LABELS } fr
 import { tfScoreToSignal } from '../../utils/timeframes.mjs'
 import { useOverlayTicks } from '../../hooks/useOverlayTicks'
 import { shallowEqual, useIndicatorSelector } from '../../hooks/useIndicatorSelector'
+import { readStorageItem, writeStorageItem } from '../../utils/safeStorage.mjs'
 
 const PRIMARY_TF = { interval: '1m', range: '1h' }
 const SECONDARY_TFS = [
@@ -51,20 +52,10 @@ const HISTORY_URL = '/api/updown/candles'
 const SHOW_OVERLAY_KEY = 'updown.showOverlay'
 const OVERLAY_STROKE = '#94a3b8'
 
-const readShowOverlay = () => {
-  try {
-    return localStorage.getItem(SHOW_OVERLAY_KEY) !== 'false'
-  } catch {
-    return true
-  }
-}
+const readShowOverlay = () => readStorageItem(SHOW_OVERLAY_KEY) !== 'false'
 
 const writeShowOverlay = (on) => {
-  try {
-    localStorage.setItem(SHOW_OVERLAY_KEY, String(on))
-  } catch {
-    // Storage blocked: the choice lasts for this page only.
-  }
+  writeStorageItem(SHOW_OVERLAY_KEY, String(on))
 }
 
 const TimeframePriceChart = memo(function TimeframePriceChart({

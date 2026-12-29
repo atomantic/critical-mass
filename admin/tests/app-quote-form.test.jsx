@@ -1,6 +1,6 @@
 import React from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import AppQuoteForm, { ScreenshotQuote } from '../src/components/updown/AppQuoteForm.jsx'
 
 const api = vi.hoisted(() => ({ post: vi.fn(), del: vi.fn() }))
@@ -115,7 +115,7 @@ describe('manual quote', () => {
     expect(bodies()[0].capturedAt).toBe(new Date(2026, 10, 23, 14, 58, 7).getTime())
   })
 
-  it('locks the draft until the save finishes', async () => {
+  it('locks the draft until the save finishes and shows Recording...', async () => {
     let finish
     api.post.mockReturnValue(new Promise(resolve => { finish = resolve }))
     render(<AppQuoteForm onRecorded={() => {}} />)
@@ -124,9 +124,33 @@ describe('manual quote', () => {
     const fields = [/range/i, /bitcoin price/i, /^up/i, /^down/i, /stop/i, /expiry/i, /captured/i]
       .map(label => screen.getByLabelText(label))
     expect(fields.every(field => field.disabled)).toBe(true)
+    expect(screen.getByRole('button', { name: 'Recording...' })).toBeTruthy()
     await act(async () => { finish(bad('gateway down')) })
     expect(fields.every(field => !field.disabled)).toBe(true)
+    expect(record()).toBeTruthy()
     expect(screen.getByLabelText(/^up/i).value).toBe('61172')
+  })
+
+  it('blocks submission and shows inline errors for blank or non-positive numeric fields', () => {
+    render(<AppQuoteForm onRecorded={() => {}} />)
+    fireEvent.click(record())
+    expect(api.post).not.toHaveBeenCalled()
+    for (const label of [/bitcoin price/i, /^up/i, /^down/i, /stop/i]) {
+      const input = screen.getByLabelText(label)
+      expect(input.getAttribute('aria-invalid')).toBe('true')
+    }
+    expect(screen.getAllByText(/enter a price greater than 0/i)).toHaveLength(4)
+
+    type(/bitcoin price/i, '0')
+    type(/^up/i, '-10')
+    type(/^down/i, '61074')
+    type(/stop/i, '60200')
+    fireEvent.click(record())
+    expect(api.post).not.toHaveBeenCalled()
+    expect(screen.getByLabelText(/bitcoin price/i).getAttribute('aria-invalid')).toBe('true')
+    expect(screen.getByLabelText(/^up/i).getAttribute('aria-invalid')).toBe('true')
+    expect(screen.getByLabelText(/^down/i).getAttribute('aria-invalid')).toBeNull()
+    expect(screen.getByLabelText(/stop/i).getAttribute('aria-invalid')).toBeNull()
   })
 
   it('shows a rejection and keeps what was typed', async () => {
@@ -141,28 +165,41 @@ describe('manual quote', () => {
 
 describe('removing the last quote', () => {
   const last = { recordedAt: 123, range: 2000, up: 61172, down: 61074, floor: 60300 }
-  it('names it and removes it', async () => {
-    api.del.mockResolvedValue({ ok: true, data: { success: true } })
+  it('opens a confirmation dialog naming the quote, shows Removing..., and removes on confirm', async () => {
+    let finish
+    api.del.mockReturnValue(new Promise(resolve => { finish = resolve }))
     const onRecorded = vi.fn()
     render(<AppQuoteForm last={last} onRecorded={onRecorded} />)
     expect(screen.getByText(/last: up 61,172, down 61,074, floor 60,300/i)).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: /remove last quote/i }))
+    expect(api.del).not.toHaveBeenCalled()
+    const dialog = screen.getByRole('dialog')
+    expect(dialog.textContent).toContain('Up 61,172, Down 61,074, floor 60,300')
+    expect(within(dialog).getByRole('button', { name: 'Cancel' }).hasAttribute('data-dialog-initial-focus')).toBe(true)
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Remove quote' }))
+    expect(within(dialog).getByRole('button', { name: 'Removing...' })).toBeTruthy()
+    await act(async () => { finish({ ok: true, data: { success: true } }) })
     await waitFor(() => expect(onRecorded).toHaveBeenCalled())
     expect(api.del).toHaveBeenCalledWith('/api/updown/app-quotes/123')
+    expect(screen.queryByRole('dialog')).toBeNull()
     expect(screen.getByRole('status').textContent).toBe('Last quote removed')
   })
   it('announces no removal when it fails', async () => {
     api.del.mockResolvedValue(bad('a newer quote was recorded'))
     render(<AppQuoteForm last={last} onRecorded={() => {}} />)
     fireEvent.click(screen.getByRole('button', { name: /remove last quote/i }))
-    await screen.findByRole('alert')
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Remove quote' }))
+    await within(screen.getByRole('dialog')).findByRole('alert')
     expect(screen.getByRole('status').textContent).toBe('')
   })
-  it('shows why it could not be removed', async () => {
-    api.del.mockResolvedValue(bad('a newer quote was recorded'))
+  it('shows why it could not be removed and formats raw transport errors', async () => {
+    api.del.mockRejectedValue(new Error('IPC not connected (coinbase)'))
     render(<AppQuoteForm last={last} onRecorded={() => {}} />)
     fireEvent.click(screen.getByRole('button', { name: /remove last quote/i }))
-    expect((await screen.findByRole('alert')).textContent).toContain('a newer quote was recorded')
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Remove quote' }))
+    const alert = await within(screen.getByRole('dialog')).findByRole('alert')
+    expect(alert.textContent).toContain('Coinbase engine is offline')
+    expect(alert.textContent).not.toContain('IPC not connected')
   })
   it('offers nothing to remove without one', () => {
     render(<AppQuoteForm last={null} onRecorded={() => {}} />)

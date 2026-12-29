@@ -1,6 +1,6 @@
 import React from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import UpDipHeld from '../src/components/updown/UpDipHeld.jsx'
 
 const api = vi.hoisted(() => ({ put: vi.fn(), del: vi.fn() }))
@@ -38,17 +38,49 @@ it('shows the server reason when a fill is rejected', async () => {
   expect((await screen.findByRole('alert')).textContent).toContain('contracts must be')
 })
 
-it('shows the exit call on the operator contract and clears it', async () => {
-  api.del.mockResolvedValue({ ok: true, data: { success: true } })
+it('shows Tracking... while saving a tracked fill', async () => {
+  let finish
+  api.put.mockReturnValue(new Promise(resolve => { finish = resolve }))
+  render(<UpDipHeld held={null} contract={contract} onChange={() => {}} />)
+  fireEvent.change(screen.getByLabelText(/total cost/i), { target: { value: '751.99' } })
+  fireEvent.click(screen.getByRole('button', { name: /track for up dip exit advice/i }))
+  expect(screen.getByRole('button', { name: 'Tracking...' })).toBeTruthy()
+  await act(async () => { finish({ ok: true, data: { success: true } }) })
+  await waitFor(() => expect(screen.getByRole('status').textContent).toBe('Contract tracked'))
+})
+
+it('shows the exit call on the operator contract and clears it after confirmation', async () => {
+  let finish
+  api.del.mockReturnValue(new Promise(resolve => { finish = resolve }))
   const onChange = vi.fn()
   render(<UpDipHeld held={held} onChange={onChange} />)
   expect(screen.getByTestId('up-dip-held').textContent).toContain('Exit position')
   expect(screen.getByTestId('up-dip-held').textContent).not.toContain('EXIT')
   expect(screen.getByTestId('up-dip-held').textContent).toContain('33.52')
-  fireEvent.click(screen.getByRole('button', { name: /clear/i }))
+  fireEvent.click(screen.getByRole('button', { name: /^clear$/i }))
+  expect(api.del).not.toHaveBeenCalled()
+  const dialog = screen.getByRole('dialog')
+  expect(dialog.textContent).toContain('Clear tracked contract?')
+  expect(dialog.textContent).toContain('Up 59.8k–61.8k ×1 (cost $751.99, exp 2026-11-28)')
+  expect(within(dialog).getByRole('button', { name: 'Cancel' }).hasAttribute('data-dialog-initial-focus')).toBe(true)
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Clear contract' }))
+  expect(within(dialog).getByRole('button', { name: 'Clearing...' })).toBeTruthy()
+  await act(async () => { finish({ ok: true, data: { success: true } }) })
   await waitFor(() => expect(onChange).toHaveBeenCalled())
   expect(api.del).toHaveBeenCalledWith('/api/updown/up-dip/held')
+  expect(screen.queryByRole('dialog')).toBeNull()
   expect(screen.getByRole('status').textContent).toBe('Contract cleared')
+})
+
+it('keeps the clear confirmation open and shows a formatted error when clearing fails', async () => {
+  api.del.mockRejectedValue(new Error('IPC not connected (coinbase)'))
+  render(<UpDipHeld held={held} onChange={() => {}} />)
+  fireEvent.click(screen.getByRole('button', { name: /^clear$/i }))
+  const dialog = screen.getByRole('dialog')
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Clear contract' }))
+  const alert = await within(dialog).findByRole('alert')
+  expect(alert.textContent).toContain('Coinbase engine is offline')
+  expect(alert.textContent).not.toContain('IPC not connected')
 })
 
 it('shows no P&L while candles are stale', () => {
