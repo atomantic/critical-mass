@@ -5,11 +5,9 @@ import { INDICATORS, INDICATOR_LABELS } from '../../../../shared/indicator-confi
 import { formatUsd } from '../../utils/format.mjs'
 import InfoTooltip from '../ui/InfoTooltip'
 import ResetBookButton from './ResetBookButton'
+import { SETUP_LABELS } from '../../constants/signals'
 
 const WINDOW_ORDER = ['1m', '5m', '15m', '1h']
-
-// Keys are the signal engine's `source` values; `unknown` is rounds opened before it was recorded.
-const SETUP_LABELS = { composite: 'Composite', 'composite-hold': 'Composite hold', 'flush-setup': 'Flush setup', unknown: 'Unknown setup' }
 
 function accuracyColor(accuracy) {
   if (accuracy == null) return 'text-gray-400'
