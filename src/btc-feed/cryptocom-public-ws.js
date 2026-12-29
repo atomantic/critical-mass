@@ -5,7 +5,7 @@
  * channel name and the handler for that channel's result frames.
  */
 
-const { createWebSocketLifecycle } = require('../websocket-lifecycle');
+const { createWebSocketLifecycle, tagFrameError } = require('../websocket-lifecycle');
 const { safeJsonParse } = require('../shared-utils');
 
 const CRYPTOCOM_WS_URL = 'wss://stream.crypto.com/exchange/v1/market';
@@ -41,9 +41,12 @@ const createCryptocomPublicSocket = ({ channel, label, subscribeTarget, logger, 
       onHeartbeat?.();
       return;
     }
-    if (message.method === 'subscribe' && message.code) {
-      logger.error(`❌ [cryptocom] ${label} subscription error: ${message.message || message.code}`, { code: message.code });
-      return;
+    // A rejected subscribe leaves the socket useless but still heartbeating, so
+    // throw: the lifecycle terminates it and reconnects with backoff that keeps growing.
+    if (message.method === 'subscribe' && message.code !== undefined && message.code !== 0) {
+      const errorMsg = message.message || `Subscription error code ${message.code}`;
+      logger.error(`❌ [cryptocom] ${label} subscription error: ${errorMsg}`, { code: message.code });
+      throw tagFrameError(new Error(errorMsg), 'subscription', true);
     }
     const result = message.result;
     if (result?.channel !== channel || !Array.isArray(result.data)) return;

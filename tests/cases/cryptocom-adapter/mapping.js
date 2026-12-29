@@ -323,16 +323,16 @@ describe('Crypto.com getCandles mapping', () => {
 });
 
 describe('Crypto.com getBidAsk and getProductIncrements mapping', () => {
-  it('maps b to bid and k to ask, defaulting blanks to 0', async () => {
+  it('maps b to bid and k to ask, rejecting blanks', async () => {
     mockReply({ code: 0, result: { data: [{ i: 'BTC_USDT', b: '60000.5', k: '60001' }] } });
     assert.deepEqual(await adapter.getBidAsk('BTC-USDT'), { bid: 60000.5, ask: 60001 });
     mockReply({ code: 0, result: { data: [{ i: 'BTC_USDT' }] } });
-    assert.deepEqual(await adapter.getBidAsk('BTC-USDT'), { bid: 0, ask: 0 });
+    await assert.rejects(() => adapter.getBidAsk('BTC-USDT'), { code: 'PRICE_UNAVAILABLE' });
   });
 
   it('throws when the ticker for the instrument is absent', async () => {
     mockReply({ code: 0, result: { data: [{ i: 'ETH_USDT', b: '1', k: '2' }] } });
-    await assert.rejects(() => adapter.getBidAsk('BTC-USDT'), /Ticker not found for BTC_USDT/);
+    await assert.rejects(() => adapter.getBidAsk('BTC-USDT'), { code: 'PRICE_UNAVAILABLE' });
   });
 
   it('maps instrument tick sizes and falls back to defaults when absent', async () => {
@@ -468,6 +468,42 @@ describe('Crypto.com transport failures', () => {
         return true;
       });
     }
+  });
+});
+
+describe('Crypto.com getOrderFills executed-quantity guard', () => {
+  const detailOnly = (orderInfo) => {
+    global.fetch = fetchFixture(async (_url, options) => {
+      const { method } = parseFixtureJson(options.body);
+      const result = method === 'private/get-order-detail'
+        ? { order_info: { instrument_name: 'BTC_USDT', create_time: Date.now() - 1000, update_time: Date.now() - 1000, ...orderInfo } }
+        : { data: [] };
+      return { ok: true, status: 200, text: async () => JSON.stringify({ code: 0, result }) };
+    });
+  };
+
+  const bad = [
+    ['omits both quantity fields', {}],
+    ['empty cumulative_quantity', { cumulative_quantity: '' }],
+    ['null cumulative_quantity', { cumulative_quantity: null }],
+    ['non-numeric cumulative_quantity', { cumulative_quantity: 'abc' }],
+    ['negative cumulative_quantity', { cumulative_quantity: '-1' }],
+    ['empty filled_quantity fallback', { filled_quantity: '' }],
+  ];
+  for (const [label, orderInfo] of bad) {
+    it(`fails closed with incompleteFills when ${label}`, async (t) => {
+      const clock = useVirtualClock(t);
+      const adapter = createCryptocomAdapter(keysPath, { sleep: async () => {} });
+      detailOnly(orderInfo);
+      await assert.rejects(clock.run(adapter.getOrderFills('order-1')), { incompleteFills: true });
+    });
+  }
+
+  it('resolves an empty fill set when the executed quantity is a valid zero', async (t) => {
+    const clock = useVirtualClock(t);
+    const adapter = createCryptocomAdapter(keysPath, { sleep: async () => {} });
+    detailOnly({ cumulative_quantity: '0' });
+    assert.deepEqual(await clock.run(adapter.getOrderFills('order-1')), []);
   });
 });
 

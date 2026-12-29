@@ -6,11 +6,11 @@ const { getRestAuthHeaders } = require('./auth');
 const { toGeminiSymbol, splitGeminiSymbol } = require('./symbol');
 const {
   createBaseAdapter, defaultSleep,
-  collectOrderFillsWithRetry, isUsableOrderId, createPriceUnavailableError, isIncomplete, markIncomplete,
+  collectOrderFillsWithRetry, FILL_SCAN_RETRIES, isUsableOrderId, createPriceUnavailableError, isIncomplete, markIncomplete,
 } = require('../base-adapter');
 const {
   parseStrictNonNegativeDecimal, parseOpenOrderFilledSize, withFilledSizeKnown, prepareLimitOrder, buildRejectedLimitOrderResult, toOrderFill, toReconciliationFill,
-  takeReconciliationTradeId, priceTradeFees: priceTradeFeesShared, toAccountFeeRates,
+  takeReconciliationTradeId, priceTradeFees: priceTradeFeesShared, toAccountFeeRates, parseBidAsk,
 } = require('../normalize');
 const {
   createNetworkError, createPublicNetworkError, createPublicRequester, createExchangeRequester,
@@ -347,10 +347,7 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep, random = M
   adapter.getBidAsk = async (productId) => {
     const symbol = toGeminiSymbol(productId);
     const ticker = await readPublic(`/v1/pubticker/${symbol}`);
-    return {
-      bid: parseFloat(ticker.bid),
-      ask: parseFloat(ticker.ask),
-    };
+    return parseBidAsk('gemini', productId, ticker?.bid, ticker?.ask);
   };
 
   /**
@@ -798,14 +795,22 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep, random = M
       return Number.isFinite(matched) && matched >= executedAmount - 1e-9;
     };
     const scanState = { byTid: new Map(), sinceMs };
+    let attempt = 0;
 
     const matching = await collectOrderFillsWithRetry({
       expected: executedAmount,
       label: '[gemini]',
       orderId,
       sumOf: (trade) => trade.size,
+      retries: FILL_SCAN_RETRIES,
       sleep,
       fetchMatching: async () => {
+        // Intermediate retries resume from the cursor to save requests. A fill
+        // that indexes late can be older than a trade already seen, so the
+        // final retry rescans from the order's creation bound (byTid dedups,
+        // shouldStop still exits early).
+        if (attempt === FILL_SCAN_RETRIES) scanState.sinceMs = sinceMs;
+        attempt++;
         const trades = await fetchTradesSince(symbol, sinceMs, {
           shouldStop,
           holdCursorAt: isUnpricedOrderTrade,

@@ -10,7 +10,7 @@ const {
 } = require('../base-adapter');
 const {
   parseStrictNonNegativeDecimal, parseOpenOrderFilledSize, withFilledSizeKnown, prepareLimitOrder, buildRejectedLimitOrderResult, toOrderFill, toReconciliationFill,
-  takeReconciliationTradeId, priceTradeFees: priceTradeFeesShared, toAccountFeeRates,
+  takeReconciliationTradeId, priceTradeFees: priceTradeFeesShared, toAccountFeeRates, parseBidAsk,
 } = require('../normalize');
 const {
   createNetworkError, createPublicRequester, createExchangeRequester, createRestThrottle,
@@ -342,16 +342,9 @@ const createCryptocomAdapter = (keysPath = null, { sleep = defaultSleep, random 
       instrument_name: instrument,
     });
 
-    const ticker = result.data?.find(t => t.i === instrument);
-    if (!ticker) {
-      throw new Error(`Ticker not found for ${instrument}`);
-    }
-
+    const ticker = Array.isArray(result?.data) ? result.data.find(t => t?.i === instrument) : undefined;
     // 'b' is best bid, 'k' is best ask
-    return {
-      bid: parseFloat(ticker.b || 0),
-      ask: parseFloat(ticker.k || 0),
-    };
+    return parseBidAsk('cryptocom', productId, ticker?.b, ticker?.k);
   };
 
   /**
@@ -834,7 +827,18 @@ const createCryptocomAdapter = (keysPath = null, { sleep = defaultSleep, random 
     const instrument = orderInfo.instrument_name;
     const createTime = Number(orderInfo.create_time || 0);
     const updateTime = Number(orderInfo.update_time || 0);
-    const cumulativeQuantity = parseFloat(orderInfo.cumulative_quantity || orderInfo.filled_quantity || 0);
+    // Fail closed: a missing, empty, or malformed executed quantity must not
+    // coerce to 0 and report an empty fill set as complete.
+    const quantityField = Object.hasOwn(orderInfo, 'cumulative_quantity') ? 'cumulative_quantity' : 'filled_quantity';
+    let cumulativeQuantity;
+    try {
+      cumulativeQuantity = parseStrictNonNegativeDecimal(orderInfo[quantityField]);
+    } catch {
+      throw Object.assign(
+        new Error(`Crypto.com getOrderFills: invalid executed quantity for ${orderId}: ${JSON.stringify(orderInfo[quantityField] ?? null)}`),
+        { incompleteFills: true },
+      );
+    }
 
     if (!(createTime > 0)) {
       throw new Error(`Crypto.com getOrderFills: order-detail for ${orderId} has no create_time — cannot bound the trade scan`);
