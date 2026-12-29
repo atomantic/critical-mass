@@ -18,6 +18,7 @@ const path = require('path');
 
 const configUtils = require('../src/config/config-utils');
 const registerSettingsRoutes = require('../src/routes/settings-routes');
+const { createBackupScheduler } = require('../src/backup/backup-scheduler');
 
 const BASE_CONFIG_FILE = path.join(__dirname, '..', 'config.json');
 const { BACKUPS_DIR } = require('../src/backup/backup-common');
@@ -197,6 +198,53 @@ describe('PUT /api/backups/config', () => {
     assert.equal(res3.statusCode, 200, JSON.stringify(res3.body));
     assert.equal(res3.body.config.intervalMs, 2147483647);
     assert.equal(res3.body.config.fundStateIntervalMs, 2147483647);
+  });
+});
+
+describe('POST /api/backups and the scheduled failure status', () => {
+  afterEach(() => {
+    mock.restoreAll();
+    configUtils._resetConfigCacheForTests();
+  });
+
+  it('clears the archive failure after a successful manual backup only', async () => {
+    setupFsMocks(BASE_CONFIG);
+    const timers = [];
+    const scheduler = createBackupScheduler({
+      getConfig: () => BASE_CONFIG.global.backup,
+      setTimer: (fn) => { const t = { fn }; timers.push(t); return t; },
+      clearTimer: () => {},
+      log: () => {},
+      kinds: Object.fromEntries(['archive', 'fundState'].map((name) => [name, {
+        label: name, failLabel: name, intervalKey: 'intervalMs', newest: () => null,
+        run: async () => ({ success: false, error: 'zip not found' }),
+      }])),
+    });
+    scheduler.reschedule();
+    timers.slice(0, 2).forEach((t) => t.fn());
+    await new Promise((r) => setImmediate(r));
+
+    /** @type {{success: boolean, error?: string, filename?: string, sizeBytes?: number}} */
+    let manualResult = { success: false, error: 'zip not found' };
+    const app = createFakeApp();
+    registerSettingsRoutes(app, {
+      runBackup: async () => manualResult,
+      notifier: {},
+      exchangeIPCMap: {},
+      rescheduleBackupTimer: () => {},
+      getBackupSchedulerStatus: () => scheduler.getStatus(),
+      clearBackupFailure: () => scheduler.clearFailure('archive'),
+    });
+    const status = async () => (await invoke(app, 'GET /api/backups')).body.schedulerStatus;
+
+    assert.equal((await invoke(app, 'POST /api/backups')).statusCode, 500);
+    assert.equal((await status()).archive.consecutiveFailures, 1);
+
+    manualResult = { success: true, filename: 'manual.zip', sizeBytes: 42 };
+    assert.equal((await invoke(app, 'POST /api/backups')).statusCode, 200);
+    const after = await status();
+    assert.deepEqual(after.archive, { lastFailure: null, consecutiveFailures: 0 });
+    assert.equal(after.fundState.consecutiveFailures, 1);
   });
 });
 
