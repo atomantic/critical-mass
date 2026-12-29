@@ -121,12 +121,12 @@ describe('Up dip paper book with the swing rule', () => {
     assert.equal(closedAt.at(-1), T0 + 56 * MIN)
   })
 
-  it('omits legacy Swing backtests that truncated cycles or used held-out prices in training', () => {
+  it('hides the figures of legacy Swing backtests that truncated cycles or used held-out prices in training', () => {
     const backtestPath = path.join(dir, 'swing-report.json')
     const paper = make(stubRule(), { backtestPath, backtestMethod: SWING_BACKTEST_METHOD })
     const report = { spread: 35, defaults: { train: { cycles: 50 }, test: { cycles: 15 } } }
     fs.writeFileSync(backtestPath, JSON.stringify(report))
-    assert.equal(paper.getStatus().backtest, null)
+    assert.deepEqual(paper.getStatus().backtest, { stale: 'method' })
 
     fs.writeFileSync(backtestPath, JSON.stringify({ ...report, method: SWING_BACKTEST_METHOD }))
     assert.equal(paper.getStatus().backtest.train.cycles, 50)
