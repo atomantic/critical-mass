@@ -90,13 +90,14 @@ const formatPairForExchange = (input, exchange) => {
 
 // Mounted only while open (ModalDialog's mount-once contract), so every open
 // starts from fresh initial state — no reset-on-open effect needed.
-function AddFundDialog({ onClose, onCreated, exchanges = [], restoreDraft = false }) {
+function AddFundDialog({ onClose, onCreated, exchanges = [], restoreDraft = false, initialDraft = null }) {
   // List exchanges that already have funds first, then include every supported exchange.
   const exchangeNames = Array.from(new Set([
     ...(exchanges || []).map(fund => fund.name),
     ...Object.keys(EXCHANGE_FORMATS),
   ]))
   const router = useContext(RouterContext)
+  const originPath = router?.location?.pathname || null
   const initialExchange = exchangeNames[0]
   const [initialValues] = useState(() => ({
     exchange: initialExchange,
@@ -106,8 +107,13 @@ function AddFundDialog({ onClose, onCreated, exchanges = [], restoreDraft = fals
     preset: DEFAULT_PRESET,
   }))
   const [restoredValues] = useState(() => {
-    if (!restoreDraft) return initialValues
-    const draft = loadAddFundDraft()
+    const draft = initialDraft || (restoreDraft
+      ? loadAddFundDraft({
+          expectedReturnTo: originPath || undefined,
+          validExchanges: exchangeNames,
+          validPresets: Object.keys(AGGRESSIVENESS_LEVEL_META),
+        })
+      : null)
     if (!draft) return initialValues
     const nextExchange = exchangeNames.includes(draft.exchange) ? draft.exchange : initialValues.exchange
     const nextPair = typeof draft.pair === 'string'
@@ -143,6 +149,7 @@ function AddFundDialog({ onClose, onCreated, exchanges = [], restoreDraft = fals
   const [fieldErrors, setFieldErrors] = useState({})
   const [error, setError] = useState(null)
   const [invalidFocus, setInvalidFocus] = useState(null)
+  const [draftSaveFailureHref, setDraftSaveFailureHref] = useState(null)
 
   useEffect(() => {
     if (invalidFocus) document.getElementById(invalidFocus.id)?.focus()
@@ -179,7 +186,7 @@ function AddFundDialog({ onClose, onCreated, exchanges = [], restoreDraft = fals
       ? `Selected preset "${selectedPresetLabel}" is unavailable. Retry or choose another preset.`
       : null
   const keysConfigured = Boolean(storedKeys?.configured)
-  const originPath = router?.location?.pathname || null
+  const plainKeysHref = buildExchangeKeysPath(exchange)
   const keysHref = buildExchangeKeysPath(
     exchange,
     originPath ? { returnTo: originPath, resume: RESUME_ADD_FUND } : null,
@@ -198,7 +205,7 @@ function AddFundDialog({ onClose, onCreated, exchanges = [], restoreDraft = fals
       return
     }
     if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.altKey || event.ctrlKey || event.shiftKey) return
-    saveAddFundDraft({
+    const saved = saveAddFundDraft({
       exchange,
       pair,
       totalAllocation,
@@ -206,10 +213,33 @@ function AddFundDialog({ onClose, onCreated, exchanges = [], restoreDraft = fals
       preset,
       returnTo: originPath || '/',
     })
+    if (!saved) {
+      if (isDirty) {
+        event.preventDefault()
+        setDraftSaveFailureHref(plainKeysHref)
+        return
+      }
+      if (!router?.navigate) return
+      event.preventDefault()
+      onClose?.()
+      router.navigate(plainKeysHref)
+      return
+    }
     if (!router?.navigate) return
     event.preventDefault()
     onClose?.()
     router.navigate(keysHref)
+  }
+
+  const handleConfirmDiscardForKeys = () => {
+    if (submittingRef.current || submitting) return
+    const targetHref = draftSaveFailureHref || plainKeysHref
+    setDraftSaveFailureHref(null)
+    clearAddFundDraft()
+    onClose?.()
+    if (targetHref && router?.navigate) {
+      router.navigate(targetHref)
+    }
   }
 
   const handleDismiss = () => {
@@ -313,6 +343,7 @@ function AddFundDialog({ onClose, onCreated, exchanges = [], restoreDraft = fals
 
     submittingRef.current = true
     setSubmitting(true)
+    setDraftSaveFailureHref(null)
     try {
       const payload = {
         pair: trimmedPair,
@@ -514,6 +545,38 @@ function AddFundDialog({ onClose, onCreated, exchanges = [], restoreDraft = fals
           </Button>
         </div>
       </form>
+      {draftSaveFailureHref && !submitting && (
+        <ModalDialog
+          labelledBy="add-fund-draft-save-failed-title"
+          describedBy="add-fund-draft-save-failed-description"
+          maxWidthClassName="max-w-md"
+          onClose={() => setDraftSaveFailureHref(null)}
+        >
+          <h3 id="add-fund-draft-save-failed-title" className="text-white text-lg font-medium mb-3">
+            Could Not Save Fund Draft
+          </h3>
+          <p id="add-fund-draft-save-failed-description" className="text-gray-300 text-sm mb-4">
+            Browser session storage is unavailable or full, so your unsaved fund settings cannot be restored automatically after configuring {formatExchangeName(exchange)} API keys. Keep editing, open Exchange Keys in a new tab, or discard your draft and continue.
+          </p>
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button variant="cancel" onClick={() => setDraftSaveFailureHref(null)} data-dialog-initial-focus>
+              Keep Editing
+            </Button>
+            <a
+              href={draftSaveFailureHref}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={() => setDraftSaveFailureHref(null)}
+              className="inline-flex items-center justify-center rounded-md border border-gray-600 bg-gray-700 hover:bg-gray-600 px-3 py-2 text-sm font-medium text-gray-100 transition-colors"
+            >
+              Open Keys in New Tab
+            </a>
+            <Button variant="destructive" onClick={handleConfirmDiscardForKeys}>
+              Discard &amp; Continue
+            </Button>
+          </div>
+        </ModalDialog>
+      )}
     </ModalDialog>
   )
 }

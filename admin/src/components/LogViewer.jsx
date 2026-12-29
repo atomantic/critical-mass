@@ -11,8 +11,10 @@ import { useToast } from './useToast'
 import { flushResultToast } from '../utils/flushResult.mjs'
 import {
   buildLogDownloadFilename,
+  buildPairLogMatcher,
   formatLogEntriesForExport,
   formatLogServiceLabel,
+  matchesPairLogLine,
 } from '../utils/logService.mjs'
 import { plural } from '../utils/plural.mjs'
 import { formatOperatorErrorText } from '../utils/formatOperatorError.mjs'
@@ -298,13 +300,15 @@ export default function LogViewer({ processName, exchange, pair, engineOffline }
   const hasActiveFilter = pairScopeActive || Boolean(normalizedQuery) || errorsOnly
   const filterKey = `${pairScopeActive ? normalizedPair : '*'}:${errorsOnly ? '1' : '0'}:${normalizedQuery}`
 
+  const pairMatcher = useMemo(() => buildPairLogMatcher(normalizedPair), [normalizedPair])
+
   const scopedLogs = useMemo(() => {
     if (!pairScopeActive) return logs
     return logs.filter((entry) => {
       const haystack = entry.lineLower ?? String(entry.line ?? '').toLowerCase()
-      return haystack.includes(normalizedPair)
+      return matchesPairLogLine(haystack, pairMatcher)
     })
-  }, [logs, pairScopeActive, normalizedPair])
+  }, [logs, pairScopeActive, pairMatcher])
 
   const errorCount = useMemo(
     () => (!pairScopeActive && typeof streamErrorCount === 'number'
@@ -1224,11 +1228,11 @@ export default function LogViewer({ processName, exchange, pair, engineOffline }
             {pair
               ? pairScopeActive
                 ? logs.length > 0
-                  ? `Filtered to ${pair} (${scopedLogs.length} of ${logs.length} shared ${exchangeLabel} ${logs.length === 1 ? 'line' : 'lines'})`
-                  : `Filtered to ${pair} — shared ${exchangeLabel} exchange stream.`
+                  ? `Filtered to ${pair} (${scopedLogs.length} of ${logs.length} shared ${exchangeLabel} ${logs.length === 1 ? 'line' : 'lines'}) · Switch to All ${exchangeLabel} logs for untagged exchange events.`
+                  : `Filtered to ${pair} — switch to All ${exchangeLabel} logs for untagged shared ${exchangeLabel} events.`
                 : logs.length > 0
-                  ? `Showing all ${exchangeLabel} logs (${plural(logs.length, 'shared line')})`
-                  : `Shared stream across every ${exchangeLabel} pair on this exchange.`
+                  ? `Showing all ${exchangeLabel} logs, including untagged shared exchange events (${plural(logs.length, 'line')}).`
+                  : `Shared stream across every ${exchangeLabel} pair and untagged exchange events.`
               : `Shared stream across every ${exchangeLabel} pair on this exchange.`}
           </p>
         </div>
@@ -1466,7 +1470,7 @@ export default function LogViewer({ processName, exchange, pair, engineOffline }
             <div className="text-gray-400 text-center py-8 flex flex-col items-center gap-3">
               <span>
                 {pairScopeActive && !normalizedQuery && !errorsOnly
-                  ? `No ${pair} log lines in the current buffer.`
+                  ? `No ${pair} log lines in the current buffer. Untagged shared ${exchangeLabel ? `${exchangeLabel} ` : ''}events are hidden in pair-only view.`
                   : 'No log lines match the current filters.'}
               </span>
               <Button onClick={resetFilters} variant="secondary" size="xs">

@@ -6,9 +6,11 @@ import { ToastProvider } from '../src/components/ui/Toast'
 import { flushResultToast } from '../src/utils/flushResult.mjs'
 import {
   buildLogDownloadFilename,
+  buildPairLogMatcher,
   formatLogEntriesForExport,
   formatLogServiceLabel,
   formatLogServiceSlug,
+  matchesPairLogLine,
 } from '../src/utils/logService.mjs'
 
 const { stream } = vi.hoisted(() => ({
@@ -1230,8 +1232,8 @@ describe('LogViewer triage toolbar, export, scroll-pause pill, and plain labels'
 
     const { rerender } = renderViewer({ pair: 'BTC-USDC' })
 
-    // Defaults to BTC-USDC only and shows filtered subtitle and scope-local error count
-    expect(screen.getByText('Filtered to BTC-USDC (2 of 4 shared Coinbase lines)')).toBeTruthy()
+    // Defaults to BTC-USDC only and shows filtered subtitle with untagged-events notice and scope-local error count
+    expect(screen.getByText('Filtered to BTC-USDC (2 of 4 shared Coinbase lines) · Switch to All Coinbase logs for untagged exchange events.')).toBeTruthy()
     const scopeGroup = screen.getByRole('group', { name: 'Log scope' })
     const pairButton = within(scopeGroup).getByRole('button', { name: 'BTC-USDC only' })
     const allButton = within(scopeGroup).getByRole('button', { name: 'All Coinbase logs' })
@@ -1252,7 +1254,7 @@ describe('LogViewer triage toolbar, export, scroll-pause pill, and plain labels'
     fireEvent.click(allButton)
     expect(allButton.getAttribute('aria-pressed')).toBe('true')
     expect(searchInput.value).toBe('timeout')
-    expect(screen.getByText('Showing all Coinbase logs (4 shared lines)')).toBeTruthy()
+    expect(screen.getByText('Showing all Coinbase logs, including untagged shared exchange events (4 lines).')).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Errors only (2)' })).toBeTruthy()
     expect(screen.getByText('3 of 4 lines')).toBeTruthy()
     expect(screen.getByText(/Quote refresh timeout retry/)).toBeTruthy()
@@ -1265,9 +1267,54 @@ describe('LogViewer triage toolbar, export, scroll-pause pill, and plain labels'
         <LogViewer processName="critical-mass-coinbase" exchange="coinbase" pair="ETH-USDC" />
       </ToastProvider>,
     )
-    expect(screen.getByText('Filtered to ETH-USDC (1 of 4 shared Coinbase lines)')).toBeTruthy()
+    expect(screen.getByText('Filtered to ETH-USDC (1 of 4 shared Coinbase lines) · Switch to All Coinbase logs for untagged exchange events.')).toBeTruthy()
     expect(screen.getByRole('button', { name: 'ETH-USDC only' }).getAttribute('aria-pressed')).toBe('true')
     expect(screen.getByText(/Quote refresh timeout retry/)).toBeTruthy()
     expect(screen.queryByText(/L2 order book synchronized/)).toBeNull()
+  })
+
+  it('uses exact delimited pair matching so BTC-USD never matches BTC-USDC, WBTC-USD, or BTC-USD-PERP', () => {
+    const btcUsdMatcher = buildPairLogMatcher('BTC-USD')
+    expect(matchesPairLogLine('[info] [btc-usd] order placed', btcUsdMatcher)).toBe(true)
+    expect(matchesPairLogLine('[info] [coinbase/btc-usd] synced', btcUsdMatcher)).toBe(true)
+    expect(matchesPairLogLine('{"productid":"btc-usd","status":"filled"}', btcUsdMatcher)).toBe(true)
+    expect(matchesPairLogLine('[info] [btc-usdc] order placed', btcUsdMatcher)).toBe(false)
+    expect(matchesPairLogLine('[error] [btc-usdt] rate limited', btcUsdMatcher)).toBe(false)
+    expect(matchesPairLogLine('[info] [wbtc-usd] order placed', btcUsdMatcher)).toBe(false)
+    expect(matchesPairLogLine('[info] [btc-usd-perp] funding tick', btcUsdMatcher)).toBe(false)
+
+    const geminiMatcher = buildPairLogMatcher('BTCUSD')
+    expect(matchesPairLogLine('[info] [btcusd] fill recorded', geminiMatcher)).toBe(true)
+    expect(matchesPairLogLine('[info] [btcusdc] fill recorded', geminiMatcher)).toBe(false)
+    expect(matchesPairLogLine('[info] [wbtcusd] fill recorded', geminiMatcher)).toBe(false)
+
+    const cryptocomMatcher = buildPairLogMatcher('BTC_USD')
+    expect(matchesPairLogLine('[info] [btc_usd] fill recorded', cryptocomMatcher)).toBe(true)
+    expect(matchesPairLogLine('[info] [btc_usdc] fill recorded', cryptocomMatcher)).toBe(false)
+    expect(matchesPairLogLine('[info] [btc_usdt] fill recorded', cryptocomMatcher)).toBe(false)
+    expect(matchesPairLogLine('[info] [wbtc_usd] fill recorded', cryptocomMatcher)).toBe(false)
+
+    stream.logs = [
+      { id: 1, timestamp: '2026-12-24T19:00:01.104Z', type: 'stdout', line: '[INFO] [BTC-USD] Buy limit placed at 95000' },
+      { id: 2, timestamp: '2026-12-24T19:00:02.250Z', type: 'stderr', line: '[ERROR] [BTC-USDC] Order rejected: insufficient funds' },
+      { id: 3, timestamp: '2026-12-24T19:00:03.500Z', type: 'stdout', line: '[INFO] [WBTC-USD] Spread check skipped' },
+      { id: 4, timestamp: '2026-12-24T19:00:04.819Z', type: 'stderr', line: '[ERROR] Shared Coinbase WebSocket reconnecting' },
+    ]
+
+    renderViewer({ pair: 'BTC-USD' })
+
+    // Only exact BTC-USD line is shown; BTC-USDC error is NOT misattributed to BTC-USD
+    expect(screen.getByText('Filtered to BTC-USD (1 of 4 shared Coinbase lines) · Switch to All Coinbase logs for untagged exchange events.')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Errors only (0)' })).toBeTruthy()
+    expect(screen.getByText(/Buy limit placed at 95000/)).toBeTruthy()
+    expect(screen.queryByText(/BTC-USDC/)).toBeNull()
+    expect(screen.queryByText(/WBTC-USD/)).toBeNull()
+    expect(screen.queryByText(/Shared Coinbase WebSocket reconnecting/)).toBeNull()
+
+    // Switching to All Coinbase logs reveals both BTC-USDC and untagged shared exchange errors
+    fireEvent.click(screen.getByRole('button', { name: 'All Coinbase logs' }))
+    expect(screen.getByRole('button', { name: 'Errors only (2)' })).toBeTruthy()
+    expect(screen.getByText(/Order rejected: insufficient funds/)).toBeTruthy()
+    expect(screen.getByText(/Shared Coinbase WebSocket reconnecting/)).toBeTruthy()
   })
 })

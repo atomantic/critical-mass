@@ -30,13 +30,17 @@ export default function ExchangeKeysPage({ funds = [], onSave }) {
   const location = useLocation()
   const selectedExchange = resolveSelectedExchange(location.pathname)
   const parsedReturn = parseSetupReturn(location.search)
-  const pendingDraft = parsedReturn?.mode === 'add-fund' ? loadAddFundDraft() : null
+  const pendingDraft = parsedReturn?.mode === 'add-fund'
+    ? loadAddFundDraft({ expectedReturnTo: parsedReturn.returnTo })
+    : null
   const returnContext = parsedReturn?.mode === 'add-fund'
-    ? {
-        ...parsedReturn,
-        exchange: pendingDraft?.exchange || selectedExchange,
-        pair: pendingDraft?.pair || '',
-      }
+    ? pendingDraft
+      ? {
+          ...parsedReturn,
+          exchange: pendingDraft.exchange || selectedExchange,
+          pair: pendingDraft.pair || '',
+        }
+      : null
     : parsedReturn
   const [saved, setSaved] = useState(false)
   const [statuses, setStatuses] = useState(() => Object.fromEntries(

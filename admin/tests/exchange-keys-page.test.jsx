@@ -205,3 +205,82 @@ it('rejects external or traversal returnTo parameters to prevent open redirects'
   })
   expect(buildExchangeKeysPath('coinbase', { returnTo: '//evil.example', resume: 'add-fund' })).toBe('/keys/coinbase')
 })
+
+it('does not open AddFundModal on ?resume=add-fund when draft is missing, malformed, or belongs to a different origin', async () => {
+  const { clearAddFundDraft, saveAddFundDraft, loadAddFundDraft } = await import('../src/utils/addFundDraft.mjs')
+  clearAddFundDraft()
+  mockApi([
+    'GET /api/exchanges',
+    'GET /api/coinbase/keys',
+    'GET /api/gemini/keys',
+    'GET /api/cryptocom/keys',
+    'GET /api/coinbase/regime/status?pair=BTC-USDC',
+    'GET /api/presets/aggressiveness',
+  ], async (url) => {
+    if (url === '/api/exchanges') {
+      return jsonReply({ exchanges: [{ name: 'coinbase', pair: 'BTC-USDC', productId: 'BTC-USDC' }] })
+    }
+    if (url === '/api/presets/aggressiveness') {
+      return jsonReply({
+        presets: {
+          conservative: { kFactor: 0.8, minIntervalMs: 180000 },
+          moderate: { kFactor: 0.65, minIntervalMs: 120000 },
+          aggressive: { kFactor: 0.5, minIntervalMs: 90000 },
+          maximum: { kFactor: 0.3, minIntervalMs: 60000 },
+        },
+      })
+    }
+    if (url.endsWith('/keys')) return jsonReply({ configured: true, fields: {} })
+    return jsonReply({ status: { isRunning: false } })
+  })
+
+  // 1. Missing draft on /?resume=add-fund strips query param and never opens a default modal
+  window.history.replaceState({}, '', '/?resume=add-fund')
+  const first = render(<BrowserRouter><App /></BrowserRouter>)
+  await waitFor(() => expect(window.location.search).toBe(''))
+  expect(screen.queryByRole('dialog', { name: 'Add Fund' })).toBeNull()
+  first.unmount()
+
+  // 2. Malformed/stale draft on /?resume=add-fund is cleared and never opens a default modal
+  sessionStorage.setItem('critical-mass:add-fund-draft', JSON.stringify({ exchange: 'coinbase' }))
+  window.history.replaceState({}, '', '/?resume=add-fund')
+  const second = render(<BrowserRouter><App /></BrowserRouter>)
+  await waitFor(() => expect(window.location.search).toBe(''))
+  expect(screen.queryByRole('dialog', { name: 'Add Fund' })).toBeNull()
+  expect(sessionStorage.getItem('critical-mass:add-fund-draft')).toBeNull()
+  second.unmount()
+
+  // 3. Valid draft for /coinbase/BTC-USDC is NOT consumed on /?resume=add-fund,
+  //    and IS consumed once on /coinbase/BTC-USDC?resume=add-fund
+  expect(saveAddFundDraft({
+    exchange: 'coinbase',
+    pair: 'SOL-USDC',
+    totalAllocation: '2100',
+    dryRun: false,
+    preset: 'aggressive',
+    returnTo: '/coinbase/BTC-USDC',
+  })).toBe(true)
+
+  window.history.replaceState({}, '', '/?resume=add-fund')
+  const third = render(<BrowserRouter><App /></BrowserRouter>)
+  await waitFor(() => expect(window.location.search).toBe(''))
+  expect(screen.queryByRole('dialog', { name: 'Add Fund' })).toBeNull()
+  expect(loadAddFundDraft({ expectedReturnTo: '/coinbase/BTC-USDC' })?.pair).toBe('SOL-USDC')
+  third.unmount()
+
+  window.history.replaceState({}, '', '/coinbase/BTC-USDC?resume=add-fund')
+  const fourth = render(<BrowserRouter><App /></BrowserRouter>)
+  const restoredDialog = await screen.findByRole('dialog', { name: 'Add Fund' })
+  expect(window.location.search).toBe('')
+  expect(within(restoredDialog).getByLabelText('Pair').value).toBe('SOL-USDC')
+  expect(within(restoredDialog).getByLabelText('Initial Capital (quote currency)').value).toBe('2100')
+  expect(loadAddFundDraft()).toBeNull()
+  fourth.unmount()
+
+  // 4. ExchangeKeysPage hides SetupReturnBanner when ?resume=add-fund has no matching draft
+  window.history.replaceState({}, '', '/keys/coinbase?returnTo=%2F&resume=add-fund')
+  const fifth = render(<BrowserRouter><App /></BrowserRouter>)
+  expect(await screen.findByRole('heading', { level: 1, name: 'Exchange Keys' })).toBeTruthy()
+  expect(screen.queryByRole('region', { name: 'Fund setup return' })).toBeNull()
+  fifth.unmount()
+})

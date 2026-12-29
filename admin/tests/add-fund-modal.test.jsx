@@ -8,6 +8,7 @@ import { mockApi } from './fixtures/vitestApi'
 
 afterEach(() => {
   clearAddFundDraft()
+  window.history.replaceState({}, '', '/')
 })
 
 const TEST_PRESETS = {
@@ -557,4 +558,59 @@ it('blocks Configure keys navigation synchronously and while fund creation POST 
   await waitFor(() => expect(onCreated).toHaveBeenCalledWith({ exchange: 'coinbase', pair: 'BTC-USDC' }))
   expect(onClose).toHaveBeenCalledTimes(1)
   expect(window.location.pathname).toBe('/')
+})
+
+it('retains AddFundModal on sessionStorage failure when dirty and offers explicit recovery or discard', async () => {
+  mockApi({
+    'GET /api/coinbase/keys': { configured: false },
+    'GET /api/presets/aggressiveness': { presets: TEST_PRESETS },
+  })
+  window.history.replaceState({}, '', '/coinbase/BTC-USDC')
+  const setItemSpy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+    throw new DOMException('QuotaExceededError', 'QuotaExceededError')
+  })
+
+  const onClose = vi.fn()
+  function Modal() {
+    const [open, setOpen] = useState(true)
+    return (
+      <BrowserRouter>
+        <AddFundModal open={open} exchanges={[{ name: 'coinbase' }]} onClose={() => { onClose(); setOpen(false) }} />
+      </BrowserRouter>
+    )
+  }
+
+  try {
+    render(<Modal />)
+    await screen.findByText('Not configured')
+    fireEvent.change(screen.getByLabelText('Pair'), { target: { value: 'SOL-USDC' } })
+    fireEvent.change(screen.getByLabelText('Initial Capital (quote currency)'), { target: { value: '3300' } })
+
+    fireEvent.click(screen.getByRole('link', { name: 'Configure keys' }))
+
+    // Modal stays open, does not navigate, and presents explicit recovery dialog
+    expect(onClose).not.toHaveBeenCalled()
+    expect(window.location.pathname).toBe('/coinbase/BTC-USDC')
+    const failureDialog = screen.getByRole('dialog', { name: 'Could Not Save Fund Draft' })
+    expect(failureDialog.textContent).toContain('session storage is unavailable or full')
+    const newTabLink = screen.getByRole('link', { name: 'Open Keys in New Tab' })
+    expect(newTabLink.getAttribute('href')).toBe('/keys/coinbase')
+    expect(newTabLink.getAttribute('target')).toBe('_blank')
+
+    // Keep Editing retains entered values
+    fireEvent.click(screen.getByRole('button', { name: 'Keep Editing' }))
+    expect(screen.queryByRole('dialog', { name: 'Could Not Save Fund Draft' })).toBeNull()
+    expect(screen.getByLabelText('Pair').value).toBe('SOL-USDC')
+    expect(screen.getByLabelText('Initial Capital (quote currency)').value).toBe('3300')
+
+    // Explicit Discard & Continue closes modal and navigates to plain /keys/coinbase (no resume param)
+    fireEvent.click(screen.getByRole('link', { name: 'Configure keys' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Discard & Continue' }))
+    expect(onClose).toHaveBeenCalledTimes(1)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(window.location.pathname).toBe('/keys/coinbase')
+    expect(window.location.search).toBe('')
+  } finally {
+    setItemSpy.mockRestore()
+  }
 })
