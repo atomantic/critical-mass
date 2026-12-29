@@ -27,7 +27,7 @@ const { backfillEngineStart: _backfillEngineStart } = require('../ledger/apy-cal
 const { roundAsset, roundPrice } = require('./volatility-utils');
 const { hasOrderExecution } = require('../engine/order-status');
 const { isIncomplete } = require('../adapters/base-adapter');
-const { fmtCurrency: fmtPrice, isOpenStatus, isFilledStatus, isCancelledStatus, isTerminalStatus, isOrderNotFoundError, isOrderConfirmedAbsent } = require('../shared-utils');
+const { fmtCurrency: fmtPrice, isOpenStatus, isFilledStatus, isCancelledStatus, isTerminalStatus, isOrderConfirmedAbsent } = require('../shared-utils');
 const { normalizeOrderStatusToFillData, isBuyAlreadyCommitted, isUnsettledBuyRow } = require('./regime-pure-helpers');
 const { restorePersistedCycleId, repairHistoricalFillAnnotations } = require('./regime-fill-annotations');
 const { planUntrackedSellRectification, placedSizeOf, sameQuantity } = require('../storage/orphan-sell-rectifier');
@@ -793,9 +793,11 @@ const createStartupRecovery = ({
           try {
             const bodyStatus = await getAdapter().getOrder(/** @type {string} */ (body.tpOrderId));
             return { body, bodyStatus, bodyLookupFailed: false };
-          } catch (err) {
-            // Ordinary lookup failures leave tracking in place.
-            return { body, bodyStatus: null, bodyLookupFailed: !isOrderNotFoundError(err) };
+          } catch {
+            // A failed lookup leaves tracking in place, a not-found one too:
+            // the TP may have filled, and only the reconcile loop reads the
+            // trade history before it re-places or books it.
+            return { body, bodyStatus: null, bodyLookupFailed: true };
           }
         }));
         for (const { body, bodyStatus, bodyLookupFailed } of results) {

@@ -21,6 +21,10 @@
  * still comes only from the fill ledger's cycle-pair annotations
  * (refreshRealizedFromCyclePairs).
  *
+ * An order the exchange no longer recognises is judged by the trade history:
+ * Gemini and Crypto.com cannot look up its fills by order id either
+ * (`readAbsentOrderFills`).
+ *
  * `positionState` is passed directly: the engine keeps one object identity
  * (replacePositionState, #1594). `getIsRunning`, `getAdapter` and
  * `getOrderExecutor` are accessors because the engine
@@ -28,8 +32,29 @@
  */
 
 const celestialHierarchy = require('./celestial-hierarchy');
-const { isOpenStatus, isFilledStatus, isCancelledStatus, isTerminalStatus, isOrderNotFoundError, isOrderConfirmedAbsent } = require('../shared-utils');
+const { isOpenStatus, isFilledStatus, isCancelledStatus, isTerminalStatus, isOrderNotFoundError, isOrderConfirmedAbsent, isOrderStillOpen } = require('../shared-utils');
 const { normalizeOrderStatusToFillData, isFullTpExecution } = require('./regime-pure-helpers');
+const { isIncomplete, buildFill } = require('../adapters/base-adapter');
+// Shared with placement resolution: the time a new order gets to reach the
+// exchange's history (here, history that lags a fresh fill), and the margin for
+// a host clock running ahead of the exchange's.
+const { CLIENT_ID_SETTLE_MS, CREATED_BEFORE_INTENT_MS } = require('../storage/placement-evidence');
+
+/**
+ * A history row in the order-fill shape the ledger ingests. Its `fee` is
+ * already net of any rebate.
+ * @param {import('../types').ReconciliationFill} row
+ */
+const toOrderFillRow = ({ timestamp, fee, rebate = 0, quoteAmount, ...row }) => buildFill({
+  ...row,
+  productId: undefined,
+  commission: fee + rebate,
+  rebate,
+  netFee: fee,
+  sizeInQuote: quoteAmount,
+  // Empty when the row carries no time: the ledger then stamps the ingest time.
+  tradeTime: timestamp > 0 ? new Date(timestamp).toISOString() : '',
+});
 
 /** @typedef {import('./regime-engine-context').FundContext} FundContext */
 /** @typedef {Pick<import('../types').OrderExecutor, 'capabilities'|'checkPendingOrderFills'|'getPendingOrdersList'|'restorePendingOrder'|'markSettled'|'removeBodyTracking'>} ReconcileExecutor */
@@ -210,6 +235,16 @@ const createReconcileLoop = ({
       });
   };
 
+  // When each order's fill lookup was first refused as not found, and the
+  // trades history then showed for it. In memory only: a restart waits out the
+  // settle time again. Cleared once the order is found again or dropped.
+  const notFoundSince = new Map();
+  const historyFills = new Map();
+  const forgetNotFound = (orderId) => {
+    notFoundSince.delete(orderId);
+    historyFills.delete(orderId);
+  };
+
   /** Drop a saved entry/ladder row from positionState and persist. */
   const purgeSavedEntry = (savedEntry, entryType) => {
     if (entryType === 'ladder_entry') {
@@ -219,7 +254,45 @@ const createReconcileLoop = ({
       positionState.pendingEntryOrders = (positionState.pendingEntryOrders || [])
         .filter(e => e.orderId !== savedEntry.orderId);
     }
+    forgetNotFound(savedEntry.orderId);
     saveLiveState();
+  };
+
+  /**
+   * The fills of an order whose status lookup says it does not exist. An
+   * adapter that can still list them by order id answers directly. Gemini and
+   * Crypto.com start that read with the same order lookup, so once the order
+   * has stayed not-found for the settle time, the trade history answers.
+   * @param {string} orderId
+   * @param {number|undefined} sinceMs - When the order can first have filled
+   * @returns {Promise<Array<{size: number, price: number, tradeId?: string}>|null>} null when unknown
+   */
+  const readAbsentOrderFills = async (orderId, sinceMs) => {
+    const notFound = Symbol('order-not-found');
+    const direct = await lookupOrNull('getOrderFills', orderId, getAdapter().getOrderFills(orderId).catch((err) => {
+      if (isOrderNotFoundError(err)) return notFound;
+      throw err;
+    }));
+    if (direct !== notFound) {
+      if (!Array.isArray(direct) || isIncomplete(direct)) return null;
+      forgetNotFound(orderId);
+      return direct;
+    }
+    const firstSeen = notFoundSince.get(orderId) ?? Date.now();
+    notFoundSince.set(orderId, firstSeen);
+    if (Date.now() - firstSeen < CLIENT_ID_SETTLE_MS || !sinceMs) return null;
+    // An order its trades cannot resolve stays parked, possibly for days: do
+    // not walk the whole history again on every pass.
+    const cached = historyFills.get(orderId);
+    if (cached && Date.now() - cached.readAt < CLIENT_ID_SETTLE_MS) return cached.fills;
+    const history = await lookupOrNull('getReconciliationFills', orderId,
+      getAdapter().getReconciliationFills(productId, sinceMs - CREATED_BEFORE_INTENT_MS));
+    if (!Array.isArray(history) || isIncomplete(history)) return null;
+    // A trade once seen stays evidence, even if a later read no longer has it.
+    const rows = history.filter(row => row?.orderId === orderId).map(toOrderFillRow);
+    const fills = [...new Map([...(cached?.fills ?? []), ...rows].map(fill => [fill.tradeId, fill])).values()];
+    if (fills.length > 0) historyFills.set(orderId, { readAt: Date.now(), fills });
+    return fills;
   };
 
   /**
@@ -227,24 +300,34 @@ const createReconcileLoop = ({
    * from a complete open-order listing). Only an order with no execution is
    * retired, so ladder rebuild and fund close unblock. A known partial, or
    * fills the exchange still reports, are not booked here: there is no order
-   * status and no fee to book them with, and re-arming executor tracking for an
+   * status to book them with, and re-arming executor tracking for an
    * order the exchange cannot look up would block every new entry. That row
-   * stays for the operator to import through Manual Trades.
-   * @param {{orderId: string, knownFilledSize?: number}} savedEntry
+   * stays for the operator to import through Manual Trades. A history that
+   * cannot be read yet keeps the row for a later tick.
+   * @param {{orderId: string, knownFilledSize?: number, placedAt?: number}} savedEntry
    * @param {'entry'|'ladder_entry'} entryType
    * @param {Error} err
    */
   const retireAbsentSavedEntry = async (savedEntry, entryType, err) => {
     const { orderId } = savedEntry;
     const knownFilledSize = savedEntry.knownFilledSize || 0;
-    const keep = (why) => logger.warn(
-      `⚠️ [${exchange}] Reconcile: saved ${entryType} ${orderId.slice(0, 8)} not found on exchange, but ${why} — keeping the row; import the fill through Manual Trades`,
+    const keep = (why, next = 'import the fill through Manual Trades') => logger.warn(
+      `⚠️ [${exchange}] Reconcile: saved ${entryType} ${orderId.slice(0, 8)} not found on exchange, but ${why} — keeping the row; ${next}`,
       { orderId, entryType, knownFilledSize, error: err.message }
     );
     if (knownFilledSize > 0) return keep(`${knownFilledSize} of it is known to have filled`);
-    const fills = await lookupOrNull('getOrderFills', orderId, getAdapter().getOrderFills(orderId));
-    if (!Array.isArray(fills)) return keep('its fills could not be read');
-    if (fills.some(fill => fill?.size > 0)) return keep('the exchange still reports fills for it');
+    const fills = await readAbsentOrderFills(orderId, savedEntry.placedAt);
+    if (!fills) {
+      return keep('its fills are not confirmed yet', savedEntry.placedAt
+        ? 'checking again next reconcile'
+        : 'it has no placement time to read the history from, so check the order on the exchange');
+    }
+    const filled = fills.reduce((sum, fill) => sum + (fill?.size > 0 ? Number(fill.size) : 0), 0);
+    if (filled > 0) {
+      // Saved, so a restart or a later empty read cannot purge a filled order.
+      stampKnownFilledSize(orderId, filled);
+      return keep('the exchange still reports fills for it');
+    }
     logger.warn(
       `⚠️ [${exchange}] Reconcile: saved ${entryType} ${orderId.slice(0, 8)} not found on exchange and never filled — purging row`,
       { orderId, entryType, error: err.message }
@@ -343,6 +426,7 @@ const createReconcileLoop = ({
           }
 
           const orderStatus = outcome.value;
+          forgetNotFound(savedEntry.orderId);
           if (!isTerminalStatus(orderStatus)) {
             // Still live on the exchange (OPEN/PARTIALLY_FILLED) — re-arm
             // executor tracking instead of merely skipping it, so the
@@ -375,6 +459,7 @@ const createReconcileLoop = ({
   const confirmTpAbsent = async (orderId, status, kind = 'TP') => {
     const openOrders = await lookupOrNull('getOpenOrders', productId, getAdapter().getOpenOrders(productId));
     if (isOrderConfirmedAbsent(openOrders, orderId)) return true;
+    if (isOrderStillOpen(openOrders, orderId)) forgetNotFound(orderId);
     logger.warn(
       `⚠️ [${exchange}] ${kind} ${orderId} reported ${status}, but the open-order listing did not confirm absence — retaining tracking`,
       { orderId, status }
@@ -390,14 +475,16 @@ const createReconcileLoop = ({
    * @param {import('./celestial-hierarchy').CelestialBody} body
    * @param {string} orderId
    * @returns {Promise<'none'|'unknown'|'routed'>} `none`: no fill anywhere, safe to
-   *   re-place; `unknown`: the exchange fills could not be read, retry next tick;
+   *   re-place; `unknown`: the exchange fills are not confirmed, retry next tick;
    *   `routed`: fills were sent to handleOrderFill
    */
   const routeAbsentTpFills = async (body, orderId) => {
-    const remote = await lookupOrNull('getOrderFills', orderId, getAdapter().getOrderFills(orderId));
-    if (!Array.isArray(remote)) {
+    // The TP cannot have sold before the body's first buy.
+    const starts = [body.createdAt, ...(body.buyOrders || []).map(buy => buy.filledAt ?? 0)].filter(ms => ms > 0);
+    const remote = await readAbsentOrderFills(orderId, starts.length > 0 ? Math.min(...starts) : undefined);
+    if (!remote) {
       logger.warn(
-        `⚠️ [${exchange}] Body ${body.id.slice(-8)} TP ${orderId.slice(0, 8)} not found on exchange, but its fills could not be read — retaining tracking for the next reconcile`,
+        `⚠️ [${exchange}] Body ${body.id.slice(-8)} TP ${orderId.slice(0, 8)} not found on exchange, but its fills are not confirmed yet — retaining tracking for the next reconcile`,
         { bodyId: body.id, orderId, orderType: 'body_tp' }
       );
       return 'unknown';
@@ -457,6 +544,7 @@ const createReconcileLoop = ({
       if (!orderId) continue;
       chains.push(readOrder(orderId)
         .then(async (bodyStatus) => {
+          if (bodyStatus) forgetNotFound(orderId);
           if (body.tpOrderId !== orderId) return;
           if (isFilledStatus(bodyStatus)) {
             const tierCfg = celestialHierarchy.getTierConfig(body.tier);
@@ -560,6 +648,7 @@ const createReconcileLoop = ({
             { bodyId: body.id, orderId, orderType: 'body_tp', error: err.message }
           );
           getOrderExecutor().removeBodyTracking(orderId);
+          forgetNotFound(orderId);
           body.tpOrderId = null;
           body.tpPrice = 0;
           body.assetOnOrder = 0;
