@@ -261,28 +261,28 @@ function TradeHistory() {
       {summary && (<>
         <div className="grid grid-cols-2 gap-1.5 mb-2 text-xs">
           <div className="bg-gray-900 rounded-sm px-2 py-1">
-            <div className="text-gray-400 text-2xs">P&L</div>
+            <div className="text-gray-400 text-xs">P&L</div>
             <div className={`font-mono font-semibold ${pnlColor(summary.totalPnl)}`}>
               {formatUsd(summary.totalPnl, { compact: true, decimals: 0, signed: true })}
             </div>
           </div>
           <div className="bg-gray-900 rounded-sm px-2 py-1">
-            <div className="text-gray-400 text-2xs">Win Rate</div>
+            <div className="text-gray-400 text-xs">Win Rate</div>
             <div className="font-mono font-medium text-white">
-              {winRate}% <span className="text-gray-400 text-2xs">{summary.wins}W/{summary.losses}L</span>
+              {winRate}% <span className="text-gray-400 text-xs">{summary.wins}W/{summary.losses}L</span>
             </div>
           </div>
           <div className="bg-gray-900 rounded-sm px-2 py-1">
-            <div className="text-gray-400 text-2xs">Cost</div>
+            <div className="text-gray-400 text-xs">Cost</div>
             <div className="font-mono font-medium text-white">{fmt(summary.totalCost)}</div>
           </div>
           <div className="bg-gray-900 rounded-sm px-2 py-1">
-            <div className="text-gray-400 text-2xs">Return</div>
+            <div className="text-gray-400 text-xs">Return</div>
             <div className="font-mono font-medium text-white">{fmt(summary.totalReturn)}</div>
           </div>
         </div>
         {summary.totalFees > 0 && (
-          <div className="text-2xs text-gray-400 mb-2">
+          <div className="text-xs text-gray-400 mb-2">
             Fees {formatUsd(summary.totalFees)} across {plural(summary.appSourcedCount, 'app-imported trade')}
           </div>
         )}
@@ -332,10 +332,10 @@ function TradeHistory() {
                 aria-describedby={editingImported ? importedAmountsId : validationErrors.cost ? costErrorId : undefined}
               />
               {validationErrors.cost && (
-                <StatusAlert id={costErrorId} tone="error" variant="inline" className="text-2xs mt-0.5">{validationErrors.cost}</StatusAlert>
+                <StatusAlert id={costErrorId} tone="error" variant="inline" className="text-xs mt-0.5">{validationErrors.cost}</StatusAlert>
               )}
               {isExpression(form.cost) && !Number.isNaN(parsedCost) && (
-                <div className="text-2xs text-emerald-400 mt-0.5">= {fmt(parsedCost)}</div>
+                <div className="text-xs text-emerald-400 mt-0.5">= {fmt(parsedCost)}</div>
               )}
             </div>
             <div>
@@ -354,21 +354,21 @@ function TradeHistory() {
                 aria-describedby={editingImported ? importedAmountsId : validationErrors.returnAmount ? returnErrorId : undefined}
               />
               {validationErrors.returnAmount && (
-                <StatusAlert id={returnErrorId} tone="error" variant="inline" className="text-2xs mt-0.5">{validationErrors.returnAmount}</StatusAlert>
+                <StatusAlert id={returnErrorId} tone="error" variant="inline" className="text-xs mt-0.5">{validationErrors.returnAmount}</StatusAlert>
               )}
               {isExpression(form.returnAmount) && !Number.isNaN(parsedReturnAmount) && (
-                <div className="text-2xs text-emerald-400 mt-0.5">= {fmt(parsedReturnAmount)}</div>
+                <div className="text-xs text-emerald-400 mt-0.5">= {fmt(parsedReturnAmount)}</div>
               )}
             </div>
           </div>
           {editingImported && (
-            <p id={importedAmountsId} className="text-2xs text-gray-400">
+            <p id={importedAmountsId} className="text-xs text-gray-400">
               Amounts come from app fills. Re-import to change them.
             </p>
           )}
           <FormInput label="Bought at (optional — records entry time and BTC price)" type="time" disabled={busy} value={form.boughtTime} onChange={boughtTime => setForm({ ...form, boughtTime })} />
           <div>
-            <span id={directionId} className="text-2xs text-gray-400 block mb-0.5">Direction</span>
+            <span id={directionId} className="text-xs text-gray-400 block mb-0.5">Direction</span>
             <div role="group" aria-labelledby={directionId} className="flex gap-1">
               {['', 'up', 'down'].map(d => (
                 <Button
@@ -458,11 +458,11 @@ function TradeHistory() {
                         <ChevronsDown size={12} className={expanded ? 'shrink-0 rotate-180' : 'shrink-0'} />
                         <span>
                           {dateLabel}
-                          {line && <span className="block text-2xs text-gray-400">{line}</span>}
+                          {line && <span className="block text-xs text-gray-400">{line}</span>}
                         </span>
                       </button>
                     ) : dateLabel}
-                    {note && <div className="max-w-48 whitespace-normal wrap-anywhere text-2xs text-gray-400">Note: {note}</div>}
+                    {note && <div className="max-w-48 whitespace-normal wrap-anywhere text-xs text-gray-400">Note: {note}</div>}
                   </td>
                   <td className="py-1 px-1 text-right font-mono text-gray-300">{fmt(t.cost)}</td>
                   <td className="py-1 px-1 text-right font-mono text-gray-300">{fmt(t.returnAmount)}</td>
@@ -487,7 +487,7 @@ function TradeHistory() {
                 </tr>
                 {expanded && (
                   <tr className="border-b border-gray-700/50 bg-gray-900/60">
-                    <td colSpan={5} className="py-1.5 px-1 text-2xs text-gray-300">
+                    <td colSpan={5} className="py-1.5 px-1 text-xs text-gray-300">
                       <div className="mb-1 text-gray-400">
                         BTC {t.btcPriceAtEntry?.toLocaleString() ?? '---'} → {t.btcPriceAtExit?.toLocaleString() ?? '---'}
                         {t.holdMinutes != null && ` · ${Math.round(t.holdMinutes)} min`}

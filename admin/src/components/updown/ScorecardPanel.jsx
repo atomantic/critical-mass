@@ -75,12 +75,12 @@ function ScorecardPanel({ scorecard, perp: perpOverride, onPerpReset }) {
       {/* Perp long paper book — 0.01 BTC per contract, flatten on Close */}
       <div className="mb-4">
         <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
-          <span className="text-2xs uppercase tracking-wide text-gray-400">
+          <span className="text-xs uppercase tracking-wide text-gray-400">
             {perp?.hasLegacyRealizedPnl ? 'Perp P&L includes pre-cost history' : 'Perp paper P&L after modeled costs'}
           </span>
           {perp?.hasLegacyRealizedPnl && <ResetBookButton book="perp" name="perp" pnl={perp.totalPnl} onReset={onPerpReset} />}
           {perp?.contracts > 0 && (
-            <span className="text-2xs font-mono text-teal-400">{perp.contracts} open @ {scoreUsd(perp.avgEntry)}</span>
+            <span className="text-xs font-mono text-teal-400">{perp.contracts} open @ {scoreUsd(perp.avgEntry)}</span>
           )}
         </div>
         <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 mb-1">
@@ -120,7 +120,7 @@ function ScorecardPanel({ scorecard, perp: perpOverride, onPerpReset }) {
       {/* Directional accuracy of UP calls */}
       <div className="mb-4">
         <div className="flex items-center justify-between mb-1">
-          <span className="text-2xs uppercase tracking-wide text-gray-400">UP precision (options)</span>
+          <span className="text-xs uppercase tracking-wide text-gray-400">UP precision (options)</span>
           <div className="flex items-center gap-1">
             <StreakIcon size={14} className={streakColor} />
             <span className={`text-xs font-mono tabular-nums ${streakColor}`}>
@@ -128,7 +128,7 @@ function ScorecardPanel({ scorecard, perp: perpOverride, onPerpReset }) {
             </span>
             {overall?.streakWindow && (
               <>
-                <span className="text-2xs text-gray-400">{overall.streakWindow}</span>
+                <span className="text-xs text-gray-400">{overall.streakWindow}</span>
                 <InfoTooltip tip={`Streak of ${overall.streakWindow} outcomes`} label="About outcome streak" className="ml-0" />
               </>
             )}
@@ -216,7 +216,7 @@ function ScorecardPanel({ scorecard, perp: perpOverride, onPerpReset }) {
                     detail={data?.total > 0 ? `${data.correct}/${data.total}${perpDetail}` : null}
                   />
                   {data?.baseline != null && (
-                    <div className="flex items-center justify-end gap-0.5 text-2xs text-gray-400">
+                    <div className="flex items-center justify-end gap-0.5 text-xs text-gray-400">
                       <span>
                         UP {data.accuracy != null ? `${data.accuracy.toFixed(0)}%` : '---'} vs base {data.baseline.toFixed(0)}% · {data.total} {data.total === 1 ? 'entry' : 'entries'}
                       </span>
@@ -248,10 +248,10 @@ function ScorecardPanel({ scorecard, perp: perpOverride, onPerpReset }) {
                   }`}
                 >
                   <div className="font-medium">{tf}</div>
-                  <div className="font-mono text-2xs">
+                  <div className="font-mono text-xs">
                     {data?.accuracy != null ? `${data.accuracy.toFixed(0)}%` : '---'}
                   </div>
-                  <div className="text-2xs text-gray-400">n={data?.predictions ?? 0}</div>
+                  <div className="text-xs text-gray-400">n={data?.predictions ?? 0}</div>
                 </div>
               )
             })}

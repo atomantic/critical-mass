@@ -5,16 +5,18 @@ export default function ClearableFilterInput({
   value,
   onChange,
   onClear,
+  showClear = false,
   type = 'text',
   placeholder = 'Filter…',
   clearLabel = 'Clear filter',
   clearTitle = 'Clear filter',
   className = '',
   inputClass = '',
-  'aria-label': ariaLabel = 'Filter',
+  'aria-label': ariaLabel,
   ...rest
 }) {
-  const hasValue = Boolean(value)
+  const hasValue = Boolean(value) || Boolean(showClear)
+  const resolvedAriaLabel = ariaLabel ?? (rest.id || rest['aria-labelledby'] ? undefined : 'Filter')
   const handleClear = () => {
     if (onClear) onClear()
     else onChange('')
@@ -23,7 +25,7 @@ export default function ClearableFilterInput({
   return (
     <div className={`relative flex items-center ${className}`.trim()}>
       <input
-        aria-label={ariaLabel}
+        aria-label={resolvedAriaLabel}
         type={type}
         value={value}
         onChange={e => onChange(e.target.value)}

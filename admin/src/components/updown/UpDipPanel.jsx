@@ -1,5 +1,6 @@
 import RetryBanner from '../ui/RetryBanner'
 import StatusAlert from '../ui/StatusAlert'
+import StatusBadge from '../ui/StatusBadge'
 import LoadingState from '../ui/LoadingState'
 import Card from '../ui/Card'
 import { DARK_TEXT_TOKENS } from '../ui/contrastTokens.mjs'
@@ -45,7 +46,7 @@ function Costs({ quotes }) {
   const roundTrip = 2 * (spread.value * SLOPE + FEE_PER_SIDE)
   const { last, comparison: { coinbase, index, btcUsd = { n: 0 } } } = quotes
   return (
-    <div data-testid="up-dip-costs" className="text-2xs text-gray-300 mb-2 space-y-0.5">
+    <div data-testid="up-dip-costs" className="text-xs text-gray-300 mb-2 space-y-0.5">
       <div>
         Spread {formatSpread(spread.value)} a side ({spread.source === 'quote' ? `your quote, ${formatDuration(spread.ageMs, 'age')} old` : 'default: no quote in 24h'})
         {' · '}Round trip {formatUsd(roundTrip)} a contract{last && ` (${((100 * roundTrip) / (SLOPE * (last.up - last.floor) + FEE_PER_SIDE)).toFixed(1)}% of cost)`}
@@ -60,11 +61,11 @@ function Costs({ quotes }) {
 
 function ArchivedBook({ archived }) {
   if (!archived) return null
-  if (archived.unreadable) return <div data-testid="up-dip-archived" className="text-2xs text-gray-400 mt-1">Previous book could not be read and was archived as it was</div>
+  if (archived.unreadable) return <div data-testid="up-dip-archived" className="text-xs text-gray-400 mt-1">Previous book could not be read and was archived as it was</div>
   const { openPosition } = archived
   const open = openPosition ? (openPosition.pnl == null ? ', open position unpriced' : `, open ${formatUsd(openPosition.pnl, { signed: true })} at archive`) : ''
   return (
-    <div data-testid="up-dip-archived" className="text-2xs text-gray-400 mt-1">
+    <div data-testid="up-dip-archived" className="text-xs text-gray-400 mt-1">
       {`Previous book${archived.pricing?.spread ? '' : ' (no spread)'}: ${archived.closedCycles} closed, ${formatUsd(archived.pnl, { signed: true })}${open}`}
     </div>
   )
@@ -102,7 +103,7 @@ const STALE_BACKTEST_REASON = {
 
 function StaleBacktest({ command, reason }) {
   return (
-    <div data-testid="up-dip-backtest-stale" className="text-2xs border-t border-gray-700 pt-1.5 text-amber-300">
+    <div data-testid="up-dip-backtest-stale" className="text-xs border-t border-gray-700 pt-1.5 text-amber-300">
       {STALE_BACKTEST_REASON[reason] ?? STALE_BACKTEST_REASON.pricing} To replace it, run this from the app folder on the gateway machine: <code className="font-mono wrap-anywhere">{command}</code>
     </div>
   )
@@ -113,7 +114,7 @@ function ListingSplit({ summary }) {
   if (!summary.cycles || !summary.assumed) return null
   const part = (label, t) => <span>{label}: {t.wins}/{t.losses} W/L, <span className={pnlColor(t.pnl)}>{formatUsd(t.pnl, { signed: true })}</span></span>
   return (
-    <div data-testid="up-dip-listing-split" className="text-2xs text-gray-400 mb-2">
+    <div data-testid="up-dip-listing-split" className="text-xs text-gray-400 mb-2">
       {part('Listed contracts', summary.listed)} · {part('Assumed listing', summary.assumed)}
     </div>
   )
@@ -123,7 +124,7 @@ function CyclesTable({ cycles, label = 'Closed cycles' }) {
   if (!cycles?.length) return null
   return (
     <ScrollableTableRegion overflow="both" aria-label={label} className="max-h-48 mb-2">
-      <table className="w-full text-2xs">
+      <table className="w-full text-xs">
         <caption className="sr-only">{label}</caption>
         <thead>
           <tr className="text-gray-400 border-b border-gray-700">
@@ -171,9 +172,9 @@ function SideBook({ book, bookKey, onReset }) {
     <div data-testid={`up-dip-${bookKey}`} className="bg-gray-800 rounded-lg p-4 border border-dashed border-purple-700">
       <div className="flex items-center justify-between mb-2 gap-2">
         <h2 className="text-sm font-semibold">{copy.title}</h2>
-        <span className="text-2xs uppercase tracking-wide text-purple-300 border border-purple-700 rounded-sm px-1.5 py-0.5 text-right">{copy.badge}</span>
+        <span className="text-xs uppercase tracking-wide text-purple-300 border border-purple-700 rounded-sm px-1.5 py-0.5 text-right">{copy.badge}</span>
       </div>
-      <div className={`text-2xs ${DARK_TEXT_TOKENS.amberAccent} mb-2`}>{copy.note}</div>
+      <div className={`text-xs ${DARK_TEXT_TOKENS.amberAccent} mb-2`}>{copy.note}</div>
       {book.needsReset && <NeedsReset book={bookKey} bookKey={bookKey} pnl={book.summary?.pnl} onReset={onReset} />}
 
       {f && (
@@ -216,19 +217,19 @@ function SideBook({ book, bookKey, onReset }) {
       {s && (
         <div className="grid grid-cols-2 gap-1.5 mb-2 text-xs">
           <div className="min-w-0 wrap-anywhere bg-gray-900 rounded-sm px-2 py-1">
-            <div className="text-gray-400 text-2xs">Trades</div>
+            <div className="text-gray-400 text-xs">Trades</div>
             <div className="font-mono">{s.cycles}</div>
           </div>
           <div className="min-w-0 wrap-anywhere bg-gray-900 rounded-sm px-2 py-1">
-            <div className="text-gray-400 text-2xs">Wins</div>
+            <div className="text-gray-400 text-xs">Wins</div>
             <div className="font-mono">{s.wins}</div>
           </div>
           <div className="min-w-0 wrap-anywhere bg-gray-900 rounded-sm px-2 py-1">
-            <div className="text-gray-400 text-2xs">Losses</div>
+            <div className="text-gray-400 text-xs">Losses</div>
             <div className="font-mono">{s.losses}</div>
           </div>
           <div className="min-w-0 wrap-anywhere bg-gray-900 rounded-sm px-2 py-1">
-            <div className="text-gray-400 text-2xs">P&L</div>
+            <div className="text-gray-400 text-xs">P&L</div>
             <div className={`font-mono font-semibold ${pnlColor(s.pnl)}`}>{formatUsd(s.pnl, { signed: true })}</div>
           </div>
         </div>
@@ -238,14 +239,14 @@ function SideBook({ book, bookKey, onReset }) {
       <CyclesTable cycles={book.cycles} label={`${copy.title} closed cycles`} />
       {book.backtest?.stale && <StaleBacktest reason={book.backtest.stale} command={regenerate('backtest-swing-dip', 'swing-dip-report')} />}
       {book.backtest && !book.backtest.stale && (
-        <div className="text-2xs border-t border-gray-700 pt-1.5 space-y-0.5">
+        <div className="text-xs border-t border-gray-700 pt-1.5 space-y-0.5">
           <div className="text-gray-400">Backtest (listed floors, app spread and fees) — not a forecast:</div>
           <BacktestLine label={`In-sample through ${book.backtest.split?.slice(0, 10)}`} s={book.backtest.train} />
           <BacktestLine label="Out-of-sample after" s={book.backtest.test} />
         </div>
       )}
       <ArchivedBook archived={book.archived} />
-      {book.startedAt && <div className="text-2xs text-gray-400 mt-1">{copy.tracking} {formatDateTime(book.startedAt)}</div>}
+      {book.startedAt && <div className="text-xs text-gray-400 mt-1">{copy.tracking} {formatDateTime(book.startedAt)}</div>}
     </div>
   )
 }
@@ -276,7 +277,9 @@ function UpDipPanel({ data, error, load }) {
           <TrendingUp size={16} className="text-green-400" />
           <h2 className="text-sm font-semibold">Up Dip Setup</h2>
         </div>
-        <span className="text-2xs uppercase tracking-wide text-amber-300 border border-amber-700 rounded-sm px-1.5 py-0.5">Paper only</span>
+        <StatusBadge tone="warning" appearance="soft" size="compact" className="uppercase tracking-wide">
+          Paper only
+        </StatusBadge>
       </div>
 
       {data?.needsReset && <NeedsReset book="Up-dip" bookKey="main" pnl={s?.pnl} onReset={load} />}
@@ -286,8 +289,8 @@ function UpDipPanel({ data, error, load }) {
       {decision && (
         <div data-testid="up-dip-signal" className={`border rounded-sm px-2 py-1.5 mb-2 ${ACTION_STYLE[decision.action] || ACTION_STYLE.STAND_ASIDE}`}>
           <div className="flex justify-between items-baseline">
-            <span className="font-semibold text-sm">{hasSignal && <span className="text-2xs font-normal text-gray-400">If flat: </span>}{decision.action.replace('_', ' ')}</span>
-            <span className="text-2xs text-gray-400">{data.latest.at ? formatDateTime(data.latest.at) : '---'} · BTC {data.latest.features?.price?.toLocaleString() ?? '---'}</span>
+            <span className="font-semibold text-sm">{hasSignal && <span className="text-xs font-normal text-gray-400">If flat: </span>}{decision.action.replace('_', ' ')}</span>
+            <span className="text-xs text-gray-400">{data.latest.at ? formatDateTime(data.latest.at) : '---'} · BTC {data.latest.features?.price?.toLocaleString() ?? '---'}</span>
           </div>
           {decision.contract && (
             <div className="text-xs mt-0.5">
@@ -295,54 +298,54 @@ function UpDipPanel({ data, error, load }) {
             </div>
           )}
           {decision.expected && (
-            <div className="text-2xs mt-0.5 text-gray-300">
+            <div className="text-xs mt-0.5 text-gray-300">
               cost {formatUsd(decision.expected.costUsd)} · target BTC {decision.expected.targetBtc?.toLocaleString()} → {formatUsd(decision.expected.targetPnlUsd, { signed: true })} · floor KO {formatUsd(decision.expected.floorLossUsd, { signed: true })}
             </div>
           )}
-          <ul className="text-2xs mt-1 text-gray-300 list-disc pl-4">
+          <ul className="text-xs mt-1 text-gray-300 list-disc pl-4">
             {decision.reasons.map((r, i) => <li key={i}>{r}</li>)}
           </ul>
           {hasSignal && decision.action === 'ENTER' && pos && !data.needsReset && (
-            <div className="text-2xs mt-1 text-amber-300">An earlier paper entry is still open. In the held-out backtest, repeat signals an hour or more into an open trade lost money.</div>
+            <div className="text-xs mt-1 text-amber-300">An earlier paper entry is still open. In the held-out backtest, repeat signals an hour or more into an open trade lost money.</div>
           )}
         </div>
       )}
 
       {lastEntry && decision?.action !== 'ENTER' && (
-        <div data-testid="up-dip-last-entry" className="text-2xs text-gray-400 mb-2">
+        <div data-testid="up-dip-last-entry" className="text-xs text-gray-400 mb-2">
           Last ENTER signal {lastEntry.at ? formatDateTime(lastEntry.at) : '---'} · BTC {lastEntry.btc?.toLocaleString()} · Up {k(lastEntry.contract.floor)}–{k(lastEntry.contract.ceiling)}{lastEntry.bookHeld && ' · paper book was already holding'}
         </div>
       )}
 
       {hasSignal && book && (pos || book.action !== decision.action) && (
-        <div data-testid="up-dip-book" className="text-2xs mb-2">
+        <div data-testid="up-dip-book" className="text-xs mb-2">
           <span className="text-gray-400">Paper book: </span>{book.action.replace('_', ' ')}{book.reasons?.[0] && ` · ${book.reasons[0]}`}
         </div>
       )}
 
       {pos && (
         <div className="bg-gray-900 rounded-sm px-2 py-1.5 mb-2 text-xs">
-          <div className="text-gray-400 text-2xs">Paper position{data.needsReset && ` · frozen ${data.frozenAt ? formatDateTime(data.frozenAt) : '---'}, no longer tracked`}</div>
+          <div className="text-gray-400 text-xs">Paper position{data.needsReset && ` · frozen ${data.frozenAt ? formatDateTime(data.frozenAt) : '---'}, no longer tracked`}</div>
           <div className="flex justify-between">
             <span>Up {k(pos.contract.floor)}–{k(pos.contract.ceiling)} ×{pos.contracts} @ {pos.entryPrice?.toLocaleString()}</span>
             <span className={`font-mono ${pnlColor(pos.pnl)}`}>{formatUsd(pos.pnl, { signed: true })}</span>
           </div>
-          <div className="text-2xs text-gray-400">cost {formatUsd(pos.cost)} · opened {pos.openedAt ? formatDateTime(pos.openedAt) : '---'}</div>
+          <div className="text-xs text-gray-400">cost {formatUsd(pos.cost)} · opened {pos.openedAt ? formatDateTime(pos.openedAt) : '---'}</div>
         </div>
       )}
 
       {s && (
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-2 xl:grid-cols-3 gap-1.5 mb-2 text-xs">
           <div className="min-w-0 wrap-anywhere bg-gray-900 rounded-sm px-2 py-1">
-            <div className="text-gray-400 text-2xs">Paper P&L</div>
+            <div className="text-gray-400 text-xs">Paper P&L</div>
             <div className={`font-mono font-semibold ${pnlColor(s.pnl)}`}>{formatUsd(s.pnl, { signed: true })}</div>
           </div>
           <div className="min-w-0 wrap-anywhere bg-gray-900 rounded-sm px-2 py-1">
-            <div className="text-gray-400 text-2xs">W/L</div>
+            <div className="text-gray-400 text-xs">W/L</div>
             <div className="font-mono">{s.wins}/{s.losses}</div>
           </div>
           <div className="min-w-0 wrap-anywhere bg-gray-900 rounded-sm px-2 py-1">
-            <div className="text-gray-400 text-2xs">Worst</div>
+            <div className="text-gray-400 text-xs">Worst</div>
             <div className={`font-mono ${pnlColor(s.worst)}`}>{formatUsd(s.worst, { signed: true })}</div>
           </div>
         </div>
@@ -353,16 +356,16 @@ function UpDipPanel({ data, error, load }) {
 
       {data?.backtest?.stale && <StaleBacktest reason={data.backtest.stale} command={regenerate('backtest-up-dip', 'up-dip-report')} />}
       {data?.backtest && !data.backtest.stale && (
-        <div className="text-2xs border-t border-gray-700 pt-1.5 space-y-0.5">
+        <div className="text-xs border-t border-gray-700 pt-1.5 space-y-0.5">
           <div className="text-gray-400">Backtest, all dips (same rules, fees, knock-outs, spread {formatSpread(data.backtest.spread)} a side{LISTING_LABEL[data.backtest.listing] ?? ''}):</div>
           <BacktestLine label={`In-sample through ${data.backtest.split?.slice(0, 10)}`} s={data.backtest.train} />
           <BacktestLine label="Out-of-sample after" s={data.backtest.test} />
           <div className={DARK_TEXT_TOKENS.amberAccent}>High win rate, rare full-cost floor knock-outs.</div>
         </div>
       )}
-      {data && <div className={`text-2xs ${DARK_TEXT_TOKENS.amberAccent} mt-1`}>This rule lost money out of sample after costs. Watch, don&apos;t trade it.</div>}
+      {data && <div className={`text-xs ${DARK_TEXT_TOKENS.amberAccent} mt-1`}>This rule lost money out of sample after costs. Watch, don&apos;t trade it.</div>}
       <ArchivedBook archived={data?.archived} />
-      {data?.startedAt && <div className="text-2xs text-gray-400 mt-1">Paper tracking since {formatDateTime(data.startedAt)}{s?.gaps > 0 && <span className={DARK_TEXT_TOKENS.amberAccent}> · {plural(s.gaps, 'candle gap')} (restart outage, bars missed)</span>}</div>}
+      {data?.startedAt && <div className="text-xs text-gray-400 mt-1">Paper tracking since {formatDateTime(data.startedAt)}{s?.gaps > 0 && <span className={DARK_TEXT_TOKENS.amberAccent}> · {plural(s.gaps, 'candle gap')} (restart outage, bars missed)</span>}</div>}
     </div>
     {data?.shadow && <SideBook book={data.shadow} bookKey="shadow" onReset={load} />}
     {data?.swing && <SideBook book={data.swing} bookKey="swing" onReset={load} />}
