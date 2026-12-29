@@ -584,6 +584,12 @@ describe('backtest report pricing', () => {
       assert.deepEqual(make({ backtestPath }).getStatus().backtest, { stale: 'pricing' });
     }
   });
+
+  it('reports a report from an older methodology as stale, not hidden', () => {
+    const backtestPath = path.join(dir, 'swing-dip-report.json');
+    fs.writeFileSync(backtestPath, JSON.stringify({ method: 'old-method', spread: 35, defaults: { test: { cycles: 5 } } }));
+    assert.deepEqual(make({ backtestPath, backtestMethod: 'new-method' }).getStatus().backtest, { stale: 'method' });
+  });
 });
 
 describe('backtest report cache', () => {
