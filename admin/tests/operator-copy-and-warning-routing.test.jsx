@@ -156,7 +156,7 @@ describe('scheduled backup retry warning routing on /backups', () => {
     expect(alertToast.textContent).not.toContain('Engine coinbase is disconnected')
   })
 
-  it('auto-dismisses first routine archive retry on fund routes while keeping capped escalation persistent', async () => {
+  it('auto-dismisses first routine archive retry on fund routes while keeping capped escalation persistent across toast expiration and navigation', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     try {
       mockApi([
@@ -164,6 +164,9 @@ describe('scheduled backup retry warning routing on /backups', () => {
         'GET /api/sentinel/status',
         'GET /api/legacy-dca',
         'GET /api/presets/aggressiveness',
+        'GET /api/backups',
+        'GET /api/coinbase/keys',
+        'GET /api/coinbase/state?pair=BTC-USDC',
         'GET /api/coinbase/regime/status?pair=BTC-USDC',
         'GET /api/coinbase/regime/config?pair=BTC-USDC',
         'GET /api/coinbase/regime/fills/cycles?pair=BTC-USDC',
@@ -173,6 +176,16 @@ describe('scheduled backup retry warning routing on /backups', () => {
         if (url === '/api/exchanges') return jsonReply({ exchanges: [{ name: 'coinbase', pair: 'BTC-USDC', productId: 'BTC-USDC' }] })
         if (url === '/api/sentinel/status') return jsonReply({ criticalAlerts: 0, warningAlerts: 0 })
         if (url === '/api/legacy-dca') return jsonReply({ success: true, funds: [] })
+        if (url === '/api/backups') {
+          return jsonReply({
+            config: { enabled: true, intervalMs: 24 * 60 * 60 * 1000, maxBackups: 7, fundStateIntervalMs: 3600000, fundStateMaxBackups: 24 },
+            backups: [],
+            fundStateBackups: [],
+            schedulerStatus: {},
+          })
+        }
+        if (url === '/api/coinbase/keys') return jsonReply({ configured: true })
+        if (url.includes('/api/coinbase/state')) return jsonReply({ orders: [] })
         if (url.includes('/presets/aggressiveness')) return jsonReply({ presets: {} })
         if (url.includes('/regime/status')) {
           return jsonReply({
@@ -223,10 +236,21 @@ describe('scheduled backup retry warning routing on /backups', () => {
       expect(persistentAlert.textContent).toContain('Scheduled backup failed 5 time(s): disk full')
       expect(persistentAlert.className).toContain('bg-red-900/90')
 
+      // Remains visible after toast expiration on the fund route
       act(() => {
         vi.advanceTimersByTime(20000)
       })
       expect(within(toastStack).getByRole('alert').textContent).toContain('Scheduled backup failed 5 time(s): disk full')
+
+      // Remains visible across route navigation until explicitly dismissed
+      const backupsLinks = screen.getAllByRole('link', { name: 'Backups' })
+      fireEvent.click(backupsLinks[0])
+      await screen.findByRole('heading', { level: 1, name: 'Backups' })
+      const alertAfterNav = within(toastStack).getByRole('alert')
+      expect(alertAfterNav.textContent).toContain('Scheduled backup failed 5 time(s): disk full')
+
+      fireEvent.click(within(alertAfterNav).getByRole('button', { name: 'Dismiss notification' }))
+      expect(within(toastStack).queryByRole('alert')).toBeNull()
     } finally {
       vi.useRealTimers()
     }
