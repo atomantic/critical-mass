@@ -24,6 +24,10 @@ function getBackupFailureCount(event) {
   return match ? Number(match[1]) : null
 }
 
+function isBackupRetryAtCap(event) {
+  return event?.data?.atCap === true || event?.data?.capReached === true
+}
+
 export function isBackgroundSystemWarning(event) {
   if (event?.type !== 'error') return false
   if (String(event?.exchange || '').trim().toLowerCase() !== 'system') return false
@@ -32,8 +36,11 @@ export function isBackgroundSystemWarning(event) {
   const failureCount = getBackupFailureCount(event)
 
   // The backup scheduler emits once on the first failure and once more when retry
-  // backoff hits the cap (failures > 1). Keep repeated/capped escalations as
-  // persistent high-severity error toasts so they cannot auto-dismiss unseen.
+  // backoff hits the cap (failures > 1, or failures === 1 when the configured
+  // interval is at the 5-minute minimum so the first failure is already at cap).
+  // Keep repeated/capped escalations as persistent high-severity error toasts so
+  // they cannot auto-dismiss unseen.
+  if (isBackupRetryAtCap(event)) return false
   if (failureCount !== null && failureCount > 1) return false
 
   if (kind) {

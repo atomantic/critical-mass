@@ -203,24 +203,56 @@ describe('scheduled backup retry warning routing on /backups', () => {
 
       const toastStack = screen.getByTestId('toast-stack')
 
-      // First routine retry on a fund route shows an auto-dismissing warning toast
-      act(() => {
-        socket.emit('trade:event', {
-          type: 'error',
-          exchange: 'system',
-          message: 'Scheduled backup failed 1 time(s): Engine coinbase is disconnected. Next retry in 5 min.',
-          data: { kind: 'archive', failures: 1, error: 'Engine coinbase is disconnected' },
+      // First routine retry (atCap: false) on a fund route shows an auto-dismissing warning toast
+      // for both archive and fundState
+      for (const [kind, label, title] of [
+        ['archive', 'Scheduled backup', 'Scheduled backup warning'],
+        ['fundState', 'Fund-state snapshot', 'Background snapshot warning'],
+      ]) {
+        act(() => {
+          socket.emit('trade:event', {
+            type: 'error',
+            exchange: 'system',
+            message: `${label} failed 1 time(s): Engine coinbase is disconnected. Next retry in 5 min.`,
+            data: { kind, failures: 1, error: 'Engine coinbase is disconnected', atCap: false },
+          })
         })
-      })
-      const warningToast = await within(toastStack).findByRole('alert')
-      expect(warningToast.textContent).toContain('Scheduled backup warning')
-      expect(warningToast.textContent).toContain('Coinbase engine is offline')
-      expect(warningToast.className).toContain('bg-yellow-900/90')
+        const warningToast = await within(toastStack).findByRole('alert')
+        expect(warningToast.textContent).toContain(title)
+        expect(warningToast.textContent).toContain('Coinbase engine is offline')
+        expect(warningToast.className).toContain('bg-yellow-900/90')
 
-      act(() => {
-        vi.advanceTimersByTime(10000)
-      })
-      expect(within(toastStack).queryByRole('alert')).toBeNull()
+        act(() => {
+          vi.advanceTimersByTime(10000)
+        })
+        expect(within(toastStack).queryByRole('alert')).toBeNull()
+      }
+
+      // At the supported 5-minute minimum interval (300,000ms === FAILURE_RETRY_MS),
+      // failure #1 is already at cap (atCap: true) for both archive and fundState.
+      // Verify both stay persistent on the fund route across toast expiration instead of auto-dismissing.
+      for (const [kind, label] of [['archive', 'Scheduled backup'], ['fundState', 'Fund-state snapshot']]) {
+        act(() => {
+          socket.emit('trade:event', {
+            type: 'error',
+            exchange: 'system',
+            message: `${label} failed 1 time(s): disk full. Next retry in 5 min.`,
+            data: { kind, failures: 1, error: 'disk full', atCap: true },
+          })
+        })
+        const capOnFirstAlert = await within(toastStack).findByRole('alert')
+        expect(capOnFirstAlert.textContent).toContain('[system] Error')
+        expect(capOnFirstAlert.textContent).toContain(`${label} failed 1 time(s): disk full`)
+        expect(capOnFirstAlert.className).toContain('bg-red-900/90')
+
+        act(() => {
+          vi.advanceTimersByTime(20000)
+        })
+        expect(within(toastStack).getByRole('alert').textContent).toContain(`${label} failed 1 time(s): disk full`)
+
+        fireEvent.click(within(toastStack).getByRole('button', { name: 'Dismiss notification' }))
+        expect(within(toastStack).queryByRole('alert')).toBeNull()
+      }
 
       // Capped escalation on a fund route MUST stay pinned and NOT auto-dismiss
       act(() => {
@@ -228,7 +260,7 @@ describe('scheduled backup retry warning routing on /backups', () => {
           type: 'error',
           exchange: 'system',
           message: 'Scheduled backup failed 5 time(s): disk full. Next retry in 1440 min.',
-          data: { kind: 'archive', failures: 5, error: 'disk full' },
+          data: { kind: 'archive', failures: 5, error: 'disk full', atCap: true },
         })
       })
       const persistentAlert = await within(toastStack).findByRole('alert')
@@ -251,6 +283,26 @@ describe('scheduled backup retry warning routing on /backups', () => {
 
       fireEvent.click(within(alertAfterNav).getByRole('button', { name: 'Dismiss notification' }))
       expect(within(toastStack).queryByRole('alert')).toBeNull()
+
+      // On global /backups route, 5-minute minimum cap-on-first-failure (atCap: true)
+      // also raises a persistent error toast instead of routing to the header strip
+      for (const [kind, label] of [['archive', 'Scheduled backup'], ['fundState', 'Fund-state snapshot']]) {
+        act(() => {
+          socket.emit('trade:event', {
+            type: 'error',
+            exchange: 'system',
+            message: `${label} failed 1 time(s): disk full. Next retry in 5 min.`,
+            data: { kind, failures: 1, error: 'disk full', atCap: true },
+          })
+        })
+        const globalCapAlert = await within(toastStack).findByRole('alert')
+        expect(globalCapAlert.textContent).toContain('[system] Error')
+        expect(globalCapAlert.textContent).toContain(`${label} failed 1 time(s): disk full`)
+        expect(screen.queryByTestId('background-warning-indicator')).toBeNull()
+
+        fireEvent.click(within(globalCapAlert).getByRole('button', { name: 'Dismiss notification' }))
+        expect(within(toastStack).queryByRole('alert')).toBeNull()
+      }
     } finally {
       vi.useRealTimers()
     }

@@ -329,12 +329,62 @@ describe('background system snapshot error scoping', () => {
       type: 'error',
       exchange: 'system',
       message: 'Fund-state snapshot failed 5 time(s): disk full. Next retry in 60 min.',
-      data: { kind: 'fundState', failures: 5, error: 'disk full' },
+      data: { kind: 'fundState', failures: 5, error: 'disk full', atCap: true },
     }
     expect(isBackgroundSystemSnapshotError(escalatedSnapshotEvent)).toBe(false)
     const escalatedSnapshotToast = tradeEventToToast(escalatedSnapshotEvent)
     expect(escalatedSnapshotToast.type).toBe('error')
     expect(escalatedSnapshotToast.sticky).not.toBe(false)
+
+    // At the supported 5-minute minimum interval (300,000ms === FAILURE_RETRY_MS),
+    // failure #1 is already at cap (atCap: true / capReached: true) and no later
+    // escalation is emitted — preserve persistent error toast visibility for both kinds.
+    const minIntervalArchiveEvent = {
+      type: 'error',
+      exchange: 'system',
+      message: 'Scheduled backup failed 1 time(s): Engine coinbase is disconnected. Next retry in 5 min.',
+      data: { kind: 'archive', failures: 1, error: 'Engine coinbase is disconnected', atCap: true },
+    }
+    expect(isBackgroundSystemSnapshotError(minIntervalArchiveEvent)).toBe(false)
+    const minIntervalArchiveToast = tradeEventToToast(minIntervalArchiveEvent)
+    expect(minIntervalArchiveToast.type).toBe('error')
+    expect(minIntervalArchiveToast.title).toBe('[system] Error')
+    expect(minIntervalArchiveToast.sticky).not.toBe(false)
+    expect(minIntervalArchiveToast.message).toContain('Coinbase engine is offline')
+
+    const minIntervalSnapshotEvent = {
+      type: 'error',
+      exchange: 'system',
+      message: 'Fund-state snapshot failed 1 time(s): disk full. Next retry in 5 min.',
+      data: { kind: 'fundState', failures: 1, error: 'disk full', atCap: true },
+    }
+    expect(isBackgroundSystemSnapshotError(minIntervalSnapshotEvent)).toBe(false)
+    const minIntervalSnapshotToast = tradeEventToToast(minIntervalSnapshotEvent)
+    expect(minIntervalSnapshotToast.type).toBe('error')
+    expect(minIntervalSnapshotToast.title).toBe('[system] Error')
+    expect(minIntervalSnapshotToast.sticky).not.toBe(false)
+
+    // capReached: true alias is also respected even on failure #1
+    expect(isBackgroundSystemSnapshotError({
+      type: 'error',
+      exchange: 'system',
+      message: 'Fund-state snapshot failed 1 time(s): disk full. Next retry in 5 min.',
+      data: { kind: 'fundState', failures: 1, error: 'disk full', capReached: true },
+    })).toBe(false)
+
+    // Ordinary first-retry (atCap: false) still routes as non-sticky background warning
+    expect(isBackgroundSystemSnapshotError({
+      type: 'error',
+      exchange: 'system',
+      message: 'Scheduled backup failed 1 time(s): disk full. Next retry in 5 min.',
+      data: { kind: 'archive', failures: 1, error: 'disk full', atCap: false },
+    })).toBe(true)
+    expect(isBackgroundSystemSnapshotError({
+      type: 'error',
+      exchange: 'system',
+      message: 'Fund-state snapshot failed 1 time(s): disk full. Next retry in 5 min.',
+      data: { kind: 'fundState', failures: 1, error: 'disk full', atCap: false },
+    })).toBe(true)
 
     // Message-only scheduled backup fallback matches first routine retry, but escalates repeated or uncounted failures
     const messageOnlyArchive = {
