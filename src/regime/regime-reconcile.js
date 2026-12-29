@@ -346,7 +346,8 @@ const createReconcileLoop = ({
     const executed = read.fills.filter(fill => Number(fill?.size) > 0);
     const trades = sumTrades(executed);
     const filled = trades.filledSize;
-    if (filled < knownFilledSize - 1e-8) {
+    // The tolerance is for summing trades: no trades never cover a known fill.
+    if (filled < knownFilledSize - 1e-8 || (knownFilledSize > 0 && !(filled > 0))) {
       return keep(`its trades show ${filled} of the ${knownFilledSize} known to have filled`,
         `${recheck}; if this persists, check the order on the exchange`);
     }
