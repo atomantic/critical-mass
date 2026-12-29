@@ -30,13 +30,15 @@ const parseStrictNonNegativeDecimal = (raw) => {
  * @returns {{bid: number, ask: number}}
  */
 const parseBidAsk = (exchange, productId, rawBid, rawAsk) => {
-  const parse = (/** @type {unknown} */ raw) =>
-    typeof raw === 'number' ? raw : typeof raw === 'string' && raw.trim() ? Number(raw) : NaN;
-  const bid = parse(rawBid);
-  const ask = parse(rawAsk);
-  if (!(Number.isFinite(bid) && Number.isFinite(ask) && bid > 0 && bid <= ask)) {
-    throw createPriceUnavailableError(exchange, productId, { bid: rawBid, ask: rawAsk });
+  const unavailable = () => createPriceUnavailableError(exchange, productId, { bid: rawBid, ask: rawAsk });
+  let bid, ask;
+  try {
+    bid = parseStrictNonNegativeDecimal(rawBid);
+    ask = parseStrictNonNegativeDecimal(rawAsk);
+  } catch {
+    throw unavailable();
   }
+  if (!(bid > 0 && bid <= ask)) throw unavailable();
   return { bid, ask };
 };
 

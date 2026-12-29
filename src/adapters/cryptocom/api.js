@@ -342,7 +342,7 @@ const createCryptocomAdapter = (keysPath = null, { sleep = defaultSleep, random 
       instrument_name: instrument,
     });
 
-    const ticker = result?.data?.find(t => t.i === instrument);
+    const ticker = Array.isArray(result?.data) ? result.data.find(t => t?.i === instrument) : undefined;
     // 'b' is best bid, 'k' is best ask
     return parseBidAsk('cryptocom', productId, ticker?.b, ticker?.k);
   };

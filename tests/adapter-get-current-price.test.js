@@ -118,12 +118,12 @@ describe('getBidAsk', () => {
       productId: 'BTC-USDT',
       adapter: () => cryptocom,
       reply: (b, k) => ({ code: 0, result: { data: [{ i: 'BTC_USDT', b, k }] } }),
-      missing: [{ code: 0 }, { code: 0, result: null }, { code: 0, result: {} }, { code: 0, result: { data: [] } }],
+      missing: [{ code: 0 }, { code: 0, result: null }, { code: 0, result: {} }, { code: 0, result: { data: [] } }, { code: 0, result: { data: {} } }, { code: 0, result: { data: [null] } }],
     },
   };
   const invalid = [
     [undefined, '101'], ['100', undefined], ['', ''], [' ', '101'], ['0', '101'], ['100', '0'],
-    ['-1', '101'], ['n/a', '101'], ['100', '101x'], ['Infinity', 'Infinity'], ['102', '101'],
+    ['-1', '101'], ['n/a', '101'], ['100', '101x'], ['0x64', '101'], ['0b1100100', '101'], ['Infinity', 'Infinity'], ['102', '101'],
   ];
 
   for (const [name, venue] of Object.entries(venues)) {
