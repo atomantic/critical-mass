@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link } from '../lib/router'
 import { useLocation } from '../lib/routerContext'
 import { apiGet } from '../utils/apiClient'
+import { loadAddFundDraft } from '../utils/addFundDraft.mjs'
 import { parseSetupReturn } from '../utils/setupReturn.mjs'
 import { formatExchangeName } from './exchangeStyles'
 import KeysConfig from './KeysConfig'
@@ -28,7 +29,15 @@ function getExchangeBadge(status) {
 export default function ExchangeKeysPage({ funds = [], onSave }) {
   const location = useLocation()
   const selectedExchange = resolveSelectedExchange(location.pathname)
-  const returnContext = parseSetupReturn(location.search)
+  const parsedReturn = parseSetupReturn(location.search)
+  const pendingDraft = parsedReturn?.mode === 'add-fund' ? loadAddFundDraft() : null
+  const returnContext = parsedReturn?.mode === 'add-fund'
+    ? {
+        ...parsedReturn,
+        exchange: pendingDraft?.exchange || selectedExchange,
+        pair: pendingDraft?.pair || '',
+      }
+    : parsedReturn
   const [saved, setSaved] = useState(false)
   const [statuses, setStatuses] = useState(() => Object.fromEntries(
     SUPPORTED_EXCHANGES.map(ex => [ex, { loading: true, configured: false, error: null }]),

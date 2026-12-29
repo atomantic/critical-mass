@@ -1219,4 +1219,55 @@ describe('LogViewer triage toolbar, export, scroll-pause pill, and plain labels'
       globalThis.ResizeObserver = OriginalResizeObserver
     }
   })
+
+  it('defaults to active-pair scope when pair prop is provided, toggles to All exchange logs without clearing search, and resets on pair change', () => {
+    stream.logs = [
+      { id: 1, timestamp: '2026-12-24T19:00:01.104Z', type: 'stdout', line: '[INFO] [BTC-USDC] L2 order book synchronized' },
+      { id: 2, timestamp: '2026-12-24T19:00:02.250Z', type: 'stderr', line: '[ERROR] [BTC-USDC] HTTP 429 rate limit timeout' },
+      { id: 3, timestamp: '2026-12-24T19:00:03.500Z', type: 'stdout', line: '[INFO] [ETH-USDC] Quote refresh timeout retry' },
+      { id: 4, timestamp: '2026-12-24T19:00:04.819Z', type: 'stderr', line: '[ERROR] Shared Coinbase feed reconnect timeout' },
+    ]
+
+    const { rerender } = renderViewer({ pair: 'BTC-USDC' })
+
+    // Defaults to BTC-USDC only and shows filtered subtitle and scope-local error count
+    expect(screen.getByText('Filtered to BTC-USDC (2 of 4 shared Coinbase lines)')).toBeTruthy()
+    const scopeGroup = screen.getByRole('group', { name: 'Log scope' })
+    const pairButton = within(scopeGroup).getByRole('button', { name: 'BTC-USDC only' })
+    const allButton = within(scopeGroup).getByRole('button', { name: 'All Coinbase logs' })
+    expect(pairButton.getAttribute('aria-pressed')).toBe('true')
+    expect(allButton.getAttribute('aria-pressed')).toBe('false')
+    expect(screen.getByRole('button', { name: 'Errors only (1)' })).toBeTruthy()
+    expect(screen.getByText(/L2 order book synchronized/)).toBeTruthy()
+    expect(screen.queryByText(/ETH-USDC/)).toBeNull()
+    expect(screen.queryByText(/Shared Coinbase feed/)).toBeNull()
+
+    // Combine with search query, then toggle to All Coinbase logs without clearing search
+    const searchInput = screen.getByRole('textbox', { name: 'Search logs' })
+    fireEvent.change(searchInput, { target: { value: 'timeout' } })
+    expect(screen.getByText('1 of 4 lines')).toBeTruthy()
+    expect(screen.getByText(/HTTP 429 rate limit timeout/)).toBeTruthy()
+    expect(screen.queryByText(/Quote refresh timeout/)).toBeNull()
+
+    fireEvent.click(allButton)
+    expect(allButton.getAttribute('aria-pressed')).toBe('true')
+    expect(searchInput.value).toBe('timeout')
+    expect(screen.getByText('Showing all Coinbase logs (4 shared lines)')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Errors only (2)' })).toBeTruthy()
+    expect(screen.getByText('3 of 4 lines')).toBeTruthy()
+    expect(screen.getByText(/Quote refresh timeout retry/)).toBeTruthy()
+    expect(screen.getByText(/Shared Coinbase feed reconnect timeout/)).toBeTruthy()
+
+    // Changing pair prop resets scope back to active-pair filtering
+    fireEvent.change(searchInput, { target: { value: '' } })
+    rerender(
+      <ToastProvider>
+        <LogViewer processName="critical-mass-coinbase" exchange="coinbase" pair="ETH-USDC" />
+      </ToastProvider>,
+    )
+    expect(screen.getByText('Filtered to ETH-USDC (1 of 4 shared Coinbase lines)')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'ETH-USDC only' }).getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByText(/Quote refresh timeout retry/)).toBeTruthy()
+    expect(screen.queryByText(/L2 order book synchronized/)).toBeNull()
+  })
 })

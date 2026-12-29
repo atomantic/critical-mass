@@ -123,3 +123,85 @@ it('shows the Return to fund setup bar on ConfigEditor when arriving from fund s
   expect(returnBanner.textContent).toContain('Setting up Coinbase / BTC-USDC')
   expect(within(returnBanner).getByRole('link', { name: 'Return to BTC-USDC setup' }).getAttribute('href')).toBe('/coinbase/BTC-USDC')
 })
+
+it('preserves AddFundModal draft across Exchange Keys setup, updates banner after saving, and restores the modal on return', async () => {
+  let coinbaseConfigured = false
+  mockApi([
+    'GET /api/exchanges',
+    'GET /api/coinbase/keys',
+    'GET /api/gemini/keys',
+    'GET /api/cryptocom/keys',
+    'PUT /api/coinbase/keys',
+    'GET /api/presets/aggressiveness',
+  ], async (url, options) => {
+    if (url === '/api/exchanges') return jsonReply({ exchanges: [] })
+    if (url === '/api/presets/aggressiveness') {
+      return jsonReply({
+        presets: {
+          conservative: { kFactor: 0.8, minIntervalMs: 180000 },
+          moderate: { kFactor: 0.65, minIntervalMs: 120000 },
+          aggressive: { kFactor: 0.5, minIntervalMs: 90000 },
+          maximum: { kFactor: 0.3, minIntervalMs: 60000 },
+        },
+      })
+    }
+    if (options?.method === 'PUT' && url === '/api/coinbase/keys') {
+      coinbaseConfigured = true
+      return jsonReply({ success: true })
+    }
+    if (url === '/api/coinbase/keys') return jsonReply({ configured: coinbaseConfigured, fields: {} })
+    return jsonReply({ configured: false, fields: {} })
+  })
+
+  window.history.replaceState({}, '', '/')
+  render(<BrowserRouter><App /></BrowserRouter>)
+
+  // Open AddFundModal from Overview and fill in draft values
+  fireEvent.click(await screen.findByRole('button', { name: '+ Add Fund' }))
+  const dialog = await screen.findByRole('dialog', { name: 'Add Fund' })
+  expect(await within(dialog).findByText('Not configured')).toBeTruthy()
+  fireEvent.change(within(dialog).getByLabelText('Pair'), { target: { value: 'SOL-USDC' } })
+  fireEvent.change(within(dialog).getByLabelText('Initial Capital (quote currency)'), { target: { value: '4200' } })
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Aggressive' }))
+  fireEvent.click(within(dialog).getByLabelText(/Start in dry-run mode/))
+
+  // Click Configure keys -> navigates directly to /keys/coinbase with return banner
+  fireEvent.click(within(dialog).getByRole('link', { name: 'Configure keys' }))
+  expect(screen.queryByRole('dialog', { name: 'Discard Unsaved Changes?' })).toBeNull()
+  await waitFor(() => expect(window.location.pathname).toBe('/keys/coinbase'))
+  const returnBanner = await screen.findByRole('region', { name: 'Fund setup return' })
+  expect(returnBanner.textContent).toContain('Setting up Coinbase / SOL-USDC')
+
+  // Save keys -> banner updates to Saved state
+  fireEvent.change(await screen.findByLabelText(/API Key Name/), { target: { value: 'organizations/org/apiKeys/key' } })
+  fireEvent.change(screen.getByLabelText(/Private Key/), { target: { value: '-----BEGIN EC PRIVATE KEY-----\nabc\n-----END EC PRIVATE KEY-----' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Save Keys' }))
+  await waitFor(() => expect(returnBanner.textContent).toContain('Saved — ready to finish Coinbase / SOL-USDC'))
+
+  // Click Return to fund setup -> restores origin route, reopens AddFundModal with draft values and Configured badge
+  fireEvent.click(within(returnBanner).getByRole('link', { name: 'Return to fund setup' }))
+  const restoredDialog = await screen.findByRole('dialog', { name: 'Add Fund' })
+  expect(window.location.pathname).toBe('/')
+  expect(window.location.search).toBe('')
+  expect(within(restoredDialog).getByLabelText('Exchange').value).toBe('coinbase')
+  expect(within(restoredDialog).getByLabelText('Pair').value).toBe('SOL-USDC')
+  expect(within(restoredDialog).getByLabelText('Initial Capital (quote currency)').value).toBe('4200')
+  expect(within(restoredDialog).getByLabelText(/Start in dry-run mode/).checked).toBe(false)
+  expect(within(restoredDialog).getByRole('button', { name: 'Aggressive' }).getAttribute('aria-pressed')).toBe('true')
+  expect(await within(restoredDialog).findByText('Configured')).toBeTruthy()
+})
+
+it('rejects external or traversal returnTo parameters to prevent open redirects', async () => {
+  const { parseSetupReturn, buildExchangeKeysPath } = await import('../src/utils/setupReturn.mjs')
+  expect(parseSetupReturn('?returnTo=https%3A%2F%2Fevil.example&resume=add-fund')).toBeNull()
+  expect(parseSetupReturn('?returnTo=%2F%2Fevil.example&resume=add-fund')).toBeNull()
+  expect(parseSetupReturn('?returnTo=%2F..%2Fsecret&resume=add-fund')).toBeNull()
+  expect(parseSetupReturn('?returnTo=%2Ffoo%3Fbar%3D1&resume=add-fund')).toBeNull()
+  expect(parseSetupReturn('?returnTo=%2F&resume=add-fund')).toEqual({
+    mode: 'add-fund',
+    path: '/?resume=add-fund',
+    returnTo: '/',
+    resume: 'add-fund',
+  })
+  expect(buildExchangeKeysPath('coinbase', { returnTo: '//evil.example', resume: 'add-fund' })).toBe('/keys/coinbase')
+})

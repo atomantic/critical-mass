@@ -20,7 +20,8 @@ import {
   BackupRestore, RegimeDashboard, Systems, AIProviders, LogViewer, GatewayAccess, UpDownDashboard,
   ScorecardAnalysis, SentinelDashboard, ArbitrageDashboard,
 } from './routeChunks'
-import { buildExchangeKeysPath } from './utils/setupReturn.mjs'
+import { buildExchangeKeysPath, RESUME_ADD_FUND } from './utils/setupReturn.mjs'
+import { clearAddFundDraft } from './utils/addFundDraft.mjs'
 import AlertBanner from './components/sentinel/AlertBanner'
 import SentinelProvider from './components/sentinel/SentinelProvider'
 import LegacyDcaBanner from './components/LegacyDcaBanner'
@@ -222,7 +223,27 @@ function AppContent() {
     : fundTitle
 
   const [addFundDialogOpen, setAddFundDialogOpen] = useState(false)
-  const openAddFund = () => setAddFundDialogOpen(true)
+  const [resumeAddFundDraft, setResumeAddFundDraft] = useState(false)
+  const openAddFund = () => {
+    clearAddFundDraft()
+    setResumeAddFundDraft(false)
+    setAddFundDialogOpen(true)
+  }
+  const closeAddFund = useCallback(() => {
+    setAddFundDialogOpen(false)
+    setResumeAddFundDraft(false)
+  }, [])
+  useEffect(() => {
+    if (!location.search) return
+    const params = new URLSearchParams(location.search)
+    if (params.get('resume') !== RESUME_ADD_FUND || params.has('returnTo')) return
+    setResumeAddFundDraft(true)
+    setAddFundDialogOpen(true)
+    params.delete('resume')
+    const nextSearch = params.toString()
+    const nextUrl = `${location.pathname}${nextSearch ? `?${nextSearch}` : ''}${location.hash}`
+    navigate(nextUrl, { replace: true, skipBlocker: true })
+  }, [location.pathname, location.search, location.hash, navigate])
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const [backgroundWarning, setBackgroundWarning] = useState(null)
   const dismissBackgroundWarning = useCallback(() => setBackgroundWarning(null), [])
@@ -357,7 +378,8 @@ function AppContent() {
           addToast={addToast}
           fetchExchanges={fetchExchanges}
           addFundDialogOpen={addFundDialogOpen}
-          setAddFundDialogOpen={setAddFundDialogOpen}
+          onCloseAddFund={closeAddFund}
+          resumeAddFundDraft={resumeAddFundDraft}
           fundActions={fundActions}
         />
 
@@ -441,7 +463,7 @@ function AppContent() {
                     <Route path={routePaths.keys} element={<Navigate to={buildExchangeKeysPath(currentExchange, { exchange: currentExchange, pair: currentPair })} replace />} />
 
                     {/* PM2 Logs - per exchange engine */}
-                    <Route path={routePaths.logs} element={<LogViewer key={currentExchange} processName={`critical-mass-${currentExchange}`} exchange={currentExchange} />} />
+                    <Route path={routePaths.logs} element={<LogViewer key={currentExchange} processName={`critical-mass-${currentExchange}`} exchange={currentExchange} pair={currentPair} />} />
 
                   </>)}
 

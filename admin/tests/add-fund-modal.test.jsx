@@ -1,9 +1,14 @@
 import { useState } from 'react'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { expect, it, vi } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import AddFundModal from '../src/components/AddFundModal'
 import { BrowserRouter } from '../src/lib/router'
+import { clearAddFundDraft, loadAddFundDraft } from '../src/utils/addFundDraft.mjs'
 import { mockApi } from './fixtures/vitestApi'
+
+afterEach(() => {
+  clearAddFundDraft()
+})
 
 const TEST_PRESETS = {
   conservative: { kFactor: 0.8, minIntervalMs: 180000 },
@@ -396,12 +401,12 @@ it('blocks Create when the selected aggressiveness preset is missing from the se
   }))
 })
 
-it('confirms before discarding an edited form when clicking Configure keys', async () => {
+it('saves edited draft fields to sessionStorage and navigates directly to Exchange Keys without a discard prompt', async () => {
   mockApi({
     'GET /api/coinbase/keys': { configured: false },
     'GET /api/presets/aggressiveness': { presets: TEST_PRESETS },
   })
-  window.history.replaceState({}, '', '/')
+  window.history.replaceState({}, '', '/coinbase/BTC-USDC')
   const onClose = vi.fn()
   function Modal() {
     const [open, setOpen] = useState(true)
@@ -415,25 +420,91 @@ it('confirms before discarding an edited form when clicking Configure keys', asy
 
   await screen.findByText('Not configured')
   fireEvent.change(screen.getByLabelText('Pair'), { target: { value: 'ETH-USDC' } })
+  fireEvent.change(screen.getByLabelText('Initial Capital (quote currency)'), { target: { value: '2500' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Aggressive' }))
+  fireEvent.click(screen.getByLabelText(/Start in dry-run mode/))
 
-  // Clicking Configure keys on an edited form prompts before closing or navigating.
-  fireEvent.click(screen.getByRole('link', { name: 'Configure keys' }))
-  expect(screen.getByRole('dialog', { name: 'Discard Unsaved Changes?' })).toBeTruthy()
-  expect(onClose).not.toHaveBeenCalled()
-  expect(window.location.pathname).toBe('/')
+  // Clicking Configure Coinbase keys in the live-mode warning saves the draft and navigates directly.
+  const configureExchangeLink = screen.getByRole('link', { name: 'Configure Coinbase keys' })
+  expect(configureExchangeLink.getAttribute('href')).toBe('/keys/coinbase?returnTo=%2Fcoinbase%2FBTC-USDC&resume=add-fund')
+  fireEvent.click(configureExchangeLink)
 
-  // Keep Editing preserves the edited draft and stays on the current route.
-  fireEvent.click(screen.getByRole('button', { name: 'Keep Editing' }))
   expect(screen.queryByRole('dialog', { name: 'Discard Unsaved Changes?' })).toBeNull()
-  expect(screen.getByLabelText('Pair').value).toBe('ETH-USDC')
-  expect(window.location.pathname).toBe('/')
-
-  // Confirming Discard Changes closes the modal and navigates to /keys/coinbase.
-  fireEvent.click(screen.getByRole('link', { name: 'Configure keys' }))
-  fireEvent.click(screen.getByRole('button', { name: 'Discard Changes' }))
   expect(onClose).toHaveBeenCalledTimes(1)
   expect(screen.queryByRole('dialog')).toBeNull()
   expect(window.location.pathname).toBe('/keys/coinbase')
+  expect(window.location.search).toBe('?returnTo=%2Fcoinbase%2FBTC-USDC&resume=add-fund')
+  expect(loadAddFundDraft()).toEqual({
+    exchange: 'coinbase',
+    pair: 'ETH-USDC',
+    totalAllocation: '2500',
+    dryRun: false,
+    preset: 'aggressive',
+    returnTo: '/coinbase/BTC-USDC',
+  })
+})
+
+it('restores saved draft fields when restoreDraft is true and clears draft on cancel or successful creation', async () => {
+  const postMock = vi.fn(async () => Response.json({ success: true }, { status: 201 }))
+  mockApi([
+    'GET /api/coinbase/keys',
+    'GET /api/gemini/keys',
+    'GET /api/presets/aggressiveness',
+    'POST /api/gemini/funds',
+  ], async (url, options) => {
+    if (options?.method === 'POST') return postMock(url, options)
+    if (url.endsWith('/keys')) return Response.json({ configured: true })
+    return Response.json({ presets: TEST_PRESETS })
+  })
+  sessionStorage.setItem('critical-mass:add-fund-draft', JSON.stringify({
+    exchange: 'gemini',
+    pair: 'ETHUSD',
+    totalAllocation: '3200',
+    dryRun: false,
+    preset: 'aggressive',
+    returnTo: '/',
+  }))
+
+  const onClose = vi.fn()
+  const { unmount } = render(
+    <BrowserRouter>
+      <AddFundModal open restoreDraft exchanges={[{ name: 'coinbase' }]} onClose={onClose} />
+    </BrowserRouter>,
+  )
+
+  expect(screen.getByLabelText('Exchange').value).toBe('gemini')
+  expect(screen.getByLabelText('Pair').value).toBe('ETHUSD')
+  expect(screen.getByLabelText('Initial Capital (quote currency)').value).toBe('3200')
+  expect(screen.getByLabelText(/Start in dry-run mode/).checked).toBe(false)
+  expect(screen.getByRole('button', { name: 'Aggressive' }).getAttribute('aria-pressed')).toBe('true')
+  expect(await screen.findByText('Configured')).toBeTruthy()
+
+  // Explicit Cancel clears the saved draft.
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+  expect(onClose).toHaveBeenCalledTimes(1)
+  expect(loadAddFundDraft()).toBeNull()
+  unmount()
+
+  // Successful fund creation also clears the saved draft.
+  sessionStorage.setItem('critical-mass:add-fund-draft', JSON.stringify({
+    exchange: 'gemini',
+    pair: 'SOLUSD',
+    totalAllocation: '1500',
+    dryRun: true,
+    preset: 'conservative',
+    returnTo: '/',
+  }))
+  const onCreated = vi.fn()
+  render(
+    <BrowserRouter>
+      <AddFundModal open restoreDraft exchanges={[{ name: 'coinbase' }]} onCreated={onCreated} onClose={vi.fn()} />
+    </BrowserRouter>,
+  )
+  const submitButton = screen.getByRole('button', { name: 'Create Fund' })
+  await waitFor(() => expect(submitButton.disabled).toBe(false))
+  fireEvent.click(submitButton)
+  await waitFor(() => expect(onCreated).toHaveBeenCalledWith({ exchange: 'gemini', pair: 'SOLUSD' }))
+  expect(loadAddFundDraft()).toBeNull()
 })
 
 it('blocks Configure keys navigation synchronously and while fund creation POST is in flight', async () => {
