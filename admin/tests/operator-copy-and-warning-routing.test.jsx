@@ -168,11 +168,13 @@ describe('scheduled backup retry warning routing on /backups', () => {
         'GET /api/coinbase/keys',
         'GET /api/coinbase/state?pair=BTC-USDC',
         'GET /api/coinbase/regime/status?pair=BTC-USDC',
+        'GET /api/coinbase/regime/manual-trades?pair=BTC-USDC',
         'GET /api/coinbase/regime/config?pair=BTC-USDC',
         'GET /api/coinbase/regime/fills/cycles?pair=BTC-USDC',
         'GET /api/coinbase/regime/chart-data?pair=BTC-USDC',
         'GET /api/coinbase/candles?pair=BTC-USDC&granularity=ONE_MINUTE&limit=60',
       ], async (url) => {
+        if (url.includes('/regime/manual-trades')) return jsonReply({ success: true, trades: [] })
         if (url === '/api/exchanges') return jsonReply({ exchanges: [{ name: 'coinbase', pair: 'BTC-USDC', productId: 'BTC-USDC' }] })
         if (url === '/api/sentinel/status') return jsonReply({ criticalAlerts: 0, warningAlerts: 0 })
         if (url === '/api/legacy-dca') return jsonReply({ success: true, funds: [] })
