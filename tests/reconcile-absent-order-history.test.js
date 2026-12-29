@@ -151,7 +151,7 @@ const makeFund = (name) => {
     elapsed = ms;
     await engine._test.reconcileTick();
   };
-  return { engine, exchange, position, sells, addBody, passAt };
+  return { engine, adapter, exchange, position, sells, addBody, passAt };
 };
 
 for (const name of /** @type {Array<keyof typeof EXCHANGES>} */ (['gemini', 'cryptocom'])) {
@@ -227,6 +227,22 @@ for (const name of /** @type {Array<keyof typeof EXCHANGES>} */ (['gemini', 'cry
       await passAt(22 * MINUTE);
       assert.deepEqual(position.pendingEntryOrders, []);
       assert.equal(position.celestialBodies[0].assetQty, 1);
+    });
+
+    it('judges the trades against a known size raised while they were being read', async () => {
+      const { adapter, position, passAt } = makeFund(name);
+      position.pendingEntryOrders = [{ orderId: 'buy-gone', price: 100, assetQty: 1, sizeUsdc: 100, placedAt: Date.now() }];
+      const read = adapter.getReconciliationFills;
+      adapter.getReconciliationFills = async (...args) => {
+        const fills = await read(...args);
+        position.pendingEntryOrders[0].knownFilledSize = 1;
+        return fills;
+      };
+
+      await passAt(0);
+      await passAt(11 * MINUTE);
+
+      assert.equal(position.pendingEntryOrders.length, 1);
     });
 
     it('keeps the row and retries, without re-arming tracking, when booking fails', async () => {

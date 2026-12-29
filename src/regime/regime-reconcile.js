@@ -331,7 +331,7 @@ const createReconcileLoop = ({
    */
   const retireAbsentSavedEntry = async (savedEntry, entryType, err) => {
     const { orderId } = savedEntry;
-    const knownFilledSize = savedEntry.knownFilledSize || 0;
+    let knownFilledSize = savedEntry.knownFilledSize || 0;
     const keep = (why, next) => logger.warn(
       `⚠️ [${exchange}] Reconcile: saved ${entryType} ${orderId.slice(0, 8)} not found on exchange, but ${why} — keeping the row; ${next}`,
       { orderId, entryType, knownFilledSize, error: err.message }
@@ -343,6 +343,13 @@ const createReconcileLoop = ({
         ? recheck
         : 'it has no placement time to read the history from, so check the order on the exchange');
     }
+    // Another path may have taken the order, or raised its known size, while
+    // its fills were read.
+    const savedRow = () => [...(positionState.pendingEntryOrders || []), ...(positionState.pendingLadderOrders || [])]
+      .find(row => row.orderId === orderId);
+    const current = savedRow();
+    if (!current || recentlyProcessedFills.has(orderId) || incompleteFillRetries.has(orderId)) return;
+    knownFilledSize = current.knownFilledSize || 0;
     const executed = read.fills.filter(fill => Number(fill?.size) > 0);
     const trades = sumTrades(executed);
     const filled = trades.filledSize;
@@ -363,14 +370,10 @@ const createReconcileLoop = ({
       stampKnownFilledSize(orderId, filled);
       return keep('the exchange still reports fills for it', 'import the fill through Manual Trades');
     }
-    // Another path may have taken the order while its fills were read.
-    const isSaved = () => [...(positionState.pendingEntryOrders || []), ...(positionState.pendingLadderOrders || [])]
-      .some(row => row.orderId === orderId);
-    if (!isSaved() || recentlyProcessedFills.has(orderId) || incompleteFillRetries.has(orderId)) return;
     // Saved first, so a failed booking or a later empty read cannot purge a filled order.
     stampKnownFilledSize(orderId, filled);
-    await catchUpTerminalEntry(savedEntry, { status: 'CANCELLED', ...trades }, entryType, executed);
-    if (!isSaved()) forgetNotFound(orderId);
+    await catchUpTerminalEntry(current, { status: 'CANCELLED', ...trades }, entryType, executed);
+    if (!savedRow()) forgetNotFound(orderId);
   };
 
   /**
