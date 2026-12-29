@@ -283,7 +283,7 @@ way, and Convert DCA reads their older state fields.
 | `tpMinPercent` / `tpMaxPercent` | Take-profit range |
 | `holdbackRatio` | Base share of gross TP profit allocated to retained asset (0–1, default 0.5); tier-adjusted and capped at 0.95 |
 | `tpFeeBasis` | Which account fee rate a take-profit must clear: `maker` (default) or `taker`. The rate is the one the exchange charges the account on the fund's pair |
-| `maxUsdcDeployed` | Maximum capital deployed at once |
+| `maxUsdcDeployed` | Maximum capital deployed at once. While the fund is running, changing this value counts as a deposit or withdrawal and moves Deposited Capital by the same amount. Stop the fund first to change only the limit. |
 | `maxAssetExposure` | Maximum base asset exposure (0 = uncapped) |
 | `ladderSizeMode` | Ladder sizing: `flat`, `linear`, `sqrt`, `fibonacci` |
 
