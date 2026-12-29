@@ -518,7 +518,7 @@ export const REGIME_FIELDS = /** @type {const} */ ([
   {
     key: 'depositedCapital', default: 0, type: 'number', min: 0, max: Number.MAX_VALUE, allowZero: true,
     card: 'riskCaps', input: 'number', editable: true, label: 'Deposited Capital',
-    hint: 'Your actual cash deposits (0 = auto-derive)',
+    hint: 'Your actual cash deposits, used for return percentages and the drawdown limit (0 = auto-derive)',
   },
   {
     key: 'maxAssetExposure', default: 0, type: 'number', min: 0, max: Number.MAX_VALUE, allowZero: true,
@@ -529,7 +529,7 @@ export const REGIME_FIELDS = /** @type {const} */ ([
   {
     key: 'maxUsdcDeployed', default: 10000, type: 'number', min: MAX_USDC_DEPLOYED_MIN, max: Number.MAX_VALUE,
     card: 'riskCaps', input: 'number', editable: true, label: 'Max Deployed ({quoteCurrency})',
-    hint: 'Max {quoteCurrency} deployed across open positions and pending buys',
+    hint: 'Max {quoteCurrency} deployed across open positions and pending buys. While the fund is running, a change here counts as a deposit or withdrawal and moves Deposited Capital by the same amount. Stop the fund first to change only the limit.',
     errorLabel: 'Max Deployed',
   },
   {
