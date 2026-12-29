@@ -61,14 +61,16 @@ export default function useRegimeDashboardData(exchange, pair, pairQuery) {
   // A silent engine adds no synthetic point at its frozen price.
   const { priceHistory: livePrices, atrHistory, regimeHistory, initializeFromCache } = useChartDataBuffer(unreachable || statusError ? null : status)
   // The last hour of 1-minute candles backfills the price chart, so a stopped
-  // fund still draws a line. A failed or empty candle read is ignored (the live
-  // buffer still feeds the chart). Only candles older than the live buffer's
-  // first point are kept, and the result is sorted, so candle points never
-  // overlap or reorder live points.
+  // fund still draws a line. Failed or malformed candle reads are surfaced via
+  // candleError while the live buffer still feeds the chart. Only candles older
+  // than the live buffer's first point are kept, and the result is sorted, so
+  // candle points never overlap or reorder live points.
   const readCandles = useCallback(async options => {
     const result = await apiGet(`/api/${exchange}/candles${pairQuery}&granularity=ONE_MINUTE&limit=60`, options)
-    const candles = result.ok ? result.data?.candles : null
-    if (!Array.isArray(candles) || !candles.length) return { ok: false, error: 'No candles' }
+    if (!result.ok) return { ok: false, error: result.error || 'Candle history unavailable.' }
+    const candles = result.data?.candles
+    if (!Array.isArray(candles)) return { ok: false, error: 'Candle history unavailable: invalid response.' }
+    if (!candles.length) return { ok: true, data: EMPTY_CANDLES }
     return {
       ok: true,
       data: candles
@@ -76,7 +78,7 @@ export default function useRegimeDashboardData(exchange, pair, pairQuery) {
         .sort((a, b) => a.timestamp - b.timestamp),
     }
   }, [exchange, pairQuery])
-  const { data: candleData } = useOwnedResource(readCandles, { key: `candles|${fundKey}` })
+  const { data: candleData, error: candleError, reload: reloadCandles } = useOwnedResource(readCandles, { key: `candles|${fundKey}` })
   const candlePrices = candleData ?? EMPTY_CANDLES
   const priceHistory = useMemo(() => {
     if (!candlePrices.length) return livePrices
@@ -87,11 +89,15 @@ export default function useRegimeDashboardData(exchange, pair, pairQuery) {
 
   // Cached chart history seeds the live buffer; it loads behind its own
   // placeholder (not the first-paint gate).
-  const { loading: chartLoading } = useOwnedResource(`/api/${exchange}/regime/chart-data${pairQuery}`, {
+  const { loading: chartLoading, error: chartError, reload: reloadChart } = useOwnedResource(`/api/${exchange}/regime/chart-data${pairQuery}`, {
     key: `chart|${fundKey}`,
     errorMessage: 'Chart history unavailable.',
     onData: data => { if (data?.data) initializeFromCache(data.data) },
   })
+  const retryChart = useCallback(() => Promise.all([
+    reloadChart(),
+    ...(candleError ? [reloadCandles()] : []),
+  ]), [reloadChart, candleError, reloadCandles])
 
   // Aggressiveness presets: a failed read is reported (presets stay null).
   const readPresets = useCallback(async options => {
@@ -100,7 +106,7 @@ export default function useRegimeDashboardData(exchange, pair, pairQuery) {
     if (result.ok && result.data?.presets && typeof result.data.presets === 'object') return { ok: true, data: result.data.presets }
     return { ok: false, error: `Presets unavailable${result.ok ? '' : ` (HTTP ${result.status})`}` }
   }, [])
-  const { data: presets, error: presetsError, reload: fetchPresets } = useOwnedResource(readPresets, { key: 'presets' })
+  const { data: presets, error: presetsError, reload: retryPresets } = useOwnedResource(readPresets, { key: 'presets' })
 
   // Sync config from status updates (hot-reload without refresh)
   useEffect(() => {
@@ -116,15 +122,20 @@ export default function useRegimeDashboardData(exchange, pair, pairQuery) {
     const isFills = name === 'fills'
     const revision = isFills ? fillsRevisionRef.current : null
     const revisionQuery = revision ? `&revision=${encodeURIComponent(revision)}` : ''
-    const { owned, ok, data } = await owner.read(`/api/${exchange}/regime/${isFills ? 'fills/cycles' : name}${pairQuery}${revisionQuery}`)
+    const { owned, ok, status: httpStatus, data, error: readError } = await owner.read(`/api/${exchange}/regime/${isFills ? 'fills/cycles' : name}${pairQuery}${revisionQuery}`)
     if (!owned) return false
     const value = isFills ? data : data?.[name]
     const unchanged = isFills && Boolean(revision) && data?.unchanged === true && data.revision === revision
     const valid = ok && (unchanged || (isFills ? Array.isArray(value?.detailFills) : value && typeof value === 'object'))
     if (valid && !unchanged) commit(value)
+    const label = isFills ? 'Fills' : 'Configuration'
+    const detail = !ok && httpStatus
+      ? (readError && !/^The server /.test(readError) ? readError : `HTTP ${httpStatus}`)
+      : null
+    const errorText = detail ? `${label} request failed (${detail})` : `${label} request failed`
     setReads(prev => ({ ...prev, [name]: valid
       ? { state: 'ready', hasData: true }
-      : { ...prev[name], state: 'error', error: `${name === 'fills' ? 'Fills' : 'Configuration'} request failed` },
+      : { ...prev[name], state: 'error', error: errorText },
     }))
     return Boolean(valid)
   }, [exchange, pairQuery])
@@ -152,11 +163,13 @@ export default function useRegimeDashboardData(exchange, pair, pairQuery) {
     setLiveFills(data.detailFills)
   }), [readSnapshot, fillsOwner])
   const retry = useCallback(() => Promise.all([
-    ...(presetsError ? [fetchPresets()] : []),
+    ...(presetsError ? [retryPresets()] : []),
     ...(statusError ? [reload()] : []),
+    ...(chartError ? [reloadChart()] : []),
+    ...(candleError ? [reloadCandles()] : []),
     ...(reads.config.state === 'error' ? [fetchConfig()] : []),
     ...(reads.fills.state === 'error' ? [fetchFills()] : []),
-  ]), [reads, presetsError, statusError, reload, fetchPresets, fetchConfig, fetchFills])
+  ]), [reads, presetsError, statusError, chartError, candleError, reload, retryPresets, reloadChart, reloadCandles, fetchConfig, fetchFills])
   // One dropped request must not leave its error up until the page is reloaded.
   // Keyed on the read record, which every attempt replaces: a retry that fails
   // at once can go from error to error without rendering the loading state.
@@ -221,5 +234,5 @@ export default function useRegimeDashboardData(exchange, pair, pairQuery) {
     fetchFills()
   }, [exchange, fetchConfig, fetchFills])
 
-  return { status, config, loading, fillsLoading, chartLoading, error, stale, retry, fillsUnavailable: Boolean(reads.fills.error), liveFills, fillAggregates, presets, isRunning, prevPrice, priceHistory, atrHistory, regimeHistory, unreachable, fetchStatus, fetchConfig, fetchFills }
+  return { status, config, loading, fillsLoading, chartLoading, chartError, candleError, retryChart, retryCandles: reloadCandles, error, stale, retry, fillsUnavailable: Boolean(reads.fills.error), liveFills, fillAggregates, presets, presetsError, retryPresets, isRunning, prevPrice, priceHistory, atrHistory, regimeHistory, unreachable, fetchStatus, fetchConfig, fetchFills }
 }

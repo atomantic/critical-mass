@@ -36,7 +36,22 @@ export default function ExchangeKeysPage({ funds = [], onSave }) {
   const mountedRef = useRef(true)
 
   const fetchExchangeStatus = useCallback(async (exchange, signal) => {
-    const result = await apiGet(`/api/${exchange}/keys`, { signal, allowEmpty: true })
+    let result
+    try {
+      result = await apiGet(`/api/${exchange}/keys`, { signal, allowEmpty: true })
+    } catch (err) {
+      if (err?.name === 'AbortError' || signal?.aborted) return
+      if (!mountedRef.current) return
+      setStatuses(prev => ({
+        ...prev,
+        [exchange]: {
+          loading: false,
+          configured: false,
+          error: err?.message || 'Failed to load key status',
+        },
+      }))
+      return
+    }
     if (!mountedRef.current || signal?.aborted) return
     if (result.ok || result.status === 404) {
       setStatuses(prev => ({

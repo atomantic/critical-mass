@@ -2,6 +2,9 @@ import { AXIS_STROKE, formatHourMinute, solidAxis } from './chartUtils'
 import { CHART_CONTRAST, regimeZoneFill } from './chartStyles'
 import ChartDataAlternative from './ChartDataAlternative'
 import { Axis } from './primitives/Axis'
+import Button from '../ui/Button'
+import StatusAlert from '../ui/StatusAlert'
+import { AlertTriangle, RefreshCw } from '../icons'
 
 /**
  * Shared card, empty-state, accessible SVG frame, regime zone backdrop,
@@ -14,6 +17,8 @@ export default function RegimeChartFrame({
   className = '',
   hasData,
   emptyMessage,
+  error = null,
+  onRetry,
   headingId,
   summaryId,
   heading,
@@ -34,18 +39,48 @@ export default function RegimeChartFrame({
     : 'text-sm font-medium text-gray-400 mb-2'
 
   if (!hasData) {
+    const genericChartError = error && /^chart history unavailable\.?$/i.test(String(error).trim())
     return (
       <div ref={containerRef} className={`bg-gray-800 rounded-lg p-4 ${className}`}>
         <h2 id={headingId} className={headingClass}>
           {heading}
         </h2>
-        <div
-          data-chart-empty
-          className="flex items-center justify-center"
-          style={{ height }}
-        >
-          <span className="text-sm text-gray-400">{emptyMessage}</span>
-        </div>
+        {error ? (
+          <div
+            role="alert"
+            data-chart-error
+            className="flex flex-col items-center justify-center rounded-lg border border-gray-700/80 bg-gray-900/60 p-4 text-center"
+            style={{ height }}
+          >
+            <div className="mb-2.5 flex h-9 w-9 items-center justify-center rounded-full border border-amber-500/30 bg-amber-500/15 text-amber-300">
+              <AlertTriangle size={18} />
+            </div>
+            <p className="text-sm font-medium text-gray-100">Chart history unavailable</p>
+            <p className="mt-1 max-w-md text-xs text-gray-400">
+              {genericChartError ? 'Live updates remain active.' : error}
+            </p>
+            {onRetry && (
+              <Button
+                type="button"
+                onClick={onRetry}
+                variant="secondary"
+                size="compact-xs"
+                className="mt-3 gap-1.5 border border-gray-600"
+              >
+                <RefreshCw size={14} />
+                <span>Retry</span>
+              </Button>
+            )}
+          </div>
+        ) : (
+          <div
+            data-chart-empty
+            className="flex items-center justify-center"
+            style={{ height }}
+          >
+            <span className="text-sm text-gray-400">{emptyMessage}</span>
+          </div>
+        )}
         <div aria-hidden="true" className="mt-1.5 text-xs leading-4 invisible select-none">
           &nbsp;
         </div>
@@ -58,6 +93,28 @@ export default function RegimeChartFrame({
       <h2 id={headingId} className={headingClass}>
         {heading}
       </h2>
+      {error && (
+        <StatusAlert
+          tone="warning"
+          size="compact"
+          data-chart-warning
+          className="mb-2"
+          action={onRetry ? (
+            <Button
+              type="button"
+              onClick={onRetry}
+              variant="secondary"
+              size="micro"
+              className="shrink-0 gap-1"
+            >
+              <RefreshCw size={12} />
+              <span>Retry</span>
+            </Button>
+          ) : null}
+        >
+          {error}
+        </StatusAlert>
+      )}
       <svg
         role="img"
         aria-labelledby={headingId}

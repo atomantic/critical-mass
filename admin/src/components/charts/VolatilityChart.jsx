@@ -36,6 +36,8 @@ function VolatilityChart({
   height = 300,
   className = '',
   quoteCurrency,
+  error = null,
+  onRetry,
 }) {
   const {
     formatPrice,
@@ -129,6 +131,8 @@ function VolatilityChart({
       className={className}
       hasData={chartData.length >= 2}
       emptyMessage="Collecting volatility data..."
+      error={error}
+      onRetry={onRetry}
       headingId={headingId}
       summaryId={summaryId}
       heading="Volatility"
