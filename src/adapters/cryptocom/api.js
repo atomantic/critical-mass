@@ -827,7 +827,18 @@ const createCryptocomAdapter = (keysPath = null, { sleep = defaultSleep, random 
     const instrument = orderInfo.instrument_name;
     const createTime = Number(orderInfo.create_time || 0);
     const updateTime = Number(orderInfo.update_time || 0);
-    const cumulativeQuantity = parseFloat(orderInfo.cumulative_quantity || orderInfo.filled_quantity || 0);
+    // Fail closed: a missing, empty, or malformed executed quantity must not
+    // coerce to 0 and report an empty fill set as complete.
+    const quantityField = Object.hasOwn(orderInfo, 'cumulative_quantity') ? 'cumulative_quantity' : 'filled_quantity';
+    let cumulativeQuantity;
+    try {
+      cumulativeQuantity = parseStrictNonNegativeDecimal(orderInfo[quantityField]);
+    } catch {
+      throw Object.assign(
+        new Error(`Crypto.com getOrderFills: invalid executed quantity for ${orderId}: ${JSON.stringify(orderInfo[quantityField] ?? null)}`),
+        { incompleteFills: true },
+      );
+    }
 
     if (!(createTime > 0)) {
       throw new Error(`Crypto.com getOrderFills: order-detail for ${orderId} has no create_time — cannot bound the trade scan`);
