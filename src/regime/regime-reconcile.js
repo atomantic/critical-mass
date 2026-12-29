@@ -288,7 +288,9 @@ const createReconcileLoop = ({
     const history = await lookupOrNull('getReconciliationFills', orderId,
       getAdapter().getReconciliationFills(productId, sinceMs - CREATED_BEFORE_INTENT_MS));
     if (!Array.isArray(history) || isIncomplete(history)) return null;
-    const fills = history.filter(row => row?.orderId === orderId).map(toOrderFillRow);
+    // A trade once seen stays evidence, even if a later read no longer has it.
+    const rows = history.filter(row => row?.orderId === orderId).map(toOrderFillRow);
+    const fills = [...new Map([...(cached?.fills ?? []), ...rows].map(fill => [fill.tradeId, fill])).values()];
     if (fills.length > 0) historyFills.set(orderId, { readAt: Date.now(), fills });
     return fills;
   };
@@ -315,8 +317,17 @@ const createReconcileLoop = ({
     );
     if (knownFilledSize > 0) return keep(`${knownFilledSize} of it is known to have filled`);
     const fills = await readAbsentOrderFills(orderId, savedEntry.placedAt);
-    if (!fills) return keep('its fills are not confirmed yet', 'checking again next reconcile');
-    if (fills.some(fill => fill?.size > 0)) return keep('the exchange still reports fills for it');
+    if (!fills) {
+      return keep('its fills are not confirmed yet', savedEntry.placedAt
+        ? 'checking again next reconcile'
+        : 'it has no placement time to read the history from, so check the order on the exchange');
+    }
+    const filled = fills.reduce((sum, fill) => sum + (fill?.size > 0 ? Number(fill.size) : 0), 0);
+    if (filled > 0) {
+      // Saved, so a restart or a later empty read cannot purge a filled order.
+      stampKnownFilledSize(orderId, filled);
+      return keep('the exchange still reports fills for it');
+    }
     logger.warn(
       `⚠️ [${exchange}] Reconcile: saved ${entryType} ${orderId.slice(0, 8)} not found on exchange and never filled — purging row`,
       { orderId, entryType, error: err.message }

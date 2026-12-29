@@ -185,20 +185,35 @@ for (const name of /** @type {Array<keyof typeof EXCHANGES>} */ (['gemini', 'cry
       assert.deepEqual(position.pendingLadderOrders, []);
     });
 
-    it('parks a saved entry that did fill, without re-reading the history every pass', async () => {
+    it('keeps a saved entry that did fill, with its size saved, and stops reading the history', async () => {
       const { exchange, position, passAt } = makeFund(name);
       position.pendingEntryOrders = [{ orderId: 'entry-gone', price: 100, assetQty: 1, sizeUsdc: 100, placedAt: Date.now() }];
       exchange.trades = [{ orderId: 'entry-gone', tradeId: 'trade-1', price: 100, size: 1, fee: 0, time: Date.now() }];
 
       await passAt(0);
       await passAt(11 * MINUTE);
-      await passAt(12 * MINUTE);
-      assert.equal(exchange.historyReads, 1);
-      assert.equal(position.pendingEntryOrders.length, 1);
+      exchange.trades = [];
+      await passAt(22 * MINUTE);
 
+      assert.equal(exchange.historyReads, 1);
+      assert.equal(position.pendingEntryOrders[0].knownFilledSize, 1);
+    });
+
+    it('keeps a partly sold take-profit parked, even once the history stops returning the trade', async () => {
+      const { exchange, sells, addBody, passAt } = makeFund(name);
+      const body = addBody();
+      exchange.trades = [{ orderId: 'tp-old', tradeId: 'trade-1', price: 110, size: 0.4, fee: 0, time: Date.now() }];
+
+      await passAt(0);
+      await passAt(11 * MINUTE);
+      await passAt(12 * MINUTE);
+      assert.equal(exchange.historyReads, 1, 'a parked order is not re-read every pass');
+
+      exchange.trades = [];
       await passAt(22 * MINUTE);
       assert.equal(exchange.historyReads, 2);
-      assert.equal(position.pendingEntryOrders.length, 1);
+      assert.equal(body.tpOrderId, 'tp-old');
+      assert.equal(sells.length, 0);
     });
 
     for (const [label, fee] of [['a fee', 0.11], ['a rebate', -0.11]]) {
