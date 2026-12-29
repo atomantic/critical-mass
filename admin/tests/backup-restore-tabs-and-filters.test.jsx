@@ -135,6 +135,85 @@ describe('BackupRestore tabs, fund filter, grouping, pagination, and URL params'
     expect(screen.getByText(/2026-12-28T01-00-00Z/)).toBeTruthy()
   })
 
+  it('labels whole-snapshot sizes explicitly and omits per-fund byte sums for multi-fund snapshots', async () => {
+    const mixedFundSnapshots = [
+      {
+        snapshotId: '2026-12-28T10-00-00Z',
+        createdAt: '2026-12-28T10:00:00Z',
+        sizeBytes: 100 * 1024 * 1024,
+        funds: [
+          { exchange: 'coinbase', pair: 'BTC-USD', files: ['regime-state.json'] },
+          {
+            exchange: 'kraken',
+            pair: 'ETH-USD',
+            files: ['regime-state.json', 'fill-ledger.json', 'manual-trades.json', 'orders.json', 'meta.json'],
+          },
+        ],
+      },
+      {
+        snapshotId: '2026-12-28T09-00-00Z',
+        createdAt: '2026-12-28T09:00:00Z',
+        sizeBytes: 50 * 1024 * 1024,
+        funds: [
+          { exchange: 'coinbase', pair: 'BTC-USD', files: ['regime-state.json'] },
+          {
+            exchange: 'kraken',
+            pair: 'ETH-USD',
+            files: ['regime-state.json', 'fill-ledger.json', 'manual-trades.json', 'orders.json', 'meta.json'],
+          },
+        ],
+      },
+    ]
+
+    mountPage('/backups', {
+      ...DEFAULT_PAYLOAD,
+      fundStateBackups: mixedFundSnapshots,
+    })
+
+    // Unfiltered By time shows the whole snapshot size alongside all funds/files
+    const firstSnapshot = await screen.findByRole('button', { name: /2026-12-28T10-00-00Z/ })
+    expect(firstSnapshot.textContent).toContain('100.0 MB')
+    expect(firstSnapshot.textContent).not.toContain('(whole snapshot)')
+    expect(firstSnapshot.textContent).toContain('6 files')
+    expect(firstSnapshot.textContent).toContain('2 funds')
+
+    // Filtered By time labels the whole snapshot size alongside the matching fund/file count
+    const fundSelect = screen.getByLabelText('Fund')
+    fireEvent.change(fundSelect, { target: { value: 'coinbase/BTC-USD' } })
+    const filteredFirst = screen.getByRole('button', { name: /2026-12-28T10-00-00Z/ })
+    expect(filteredFirst.textContent).toContain('100.0 MB (whole snapshot)')
+    expect(filteredFirst.textContent).toContain('1 file')
+    expect(filteredFirst.textContent).toContain('1 matching fund')
+
+    const filteredSecond = screen.getByRole('button', { name: /2026-12-28T09-00-00Z/ })
+    expect(filteredSecond.textContent).toContain('50.0 MB (whole snapshot)')
+    expect(filteredSecond.textContent).toContain('1 file')
+    expect(filteredSecond.textContent).toContain('1 matching fund')
+
+    // By fund omits invented per-fund byte sums from group summaries and labels entry sizes as whole snapshot
+    fireEvent.change(fundSelect, { target: { value: '' } })
+    const groupToggle = screen.getByRole('group', { name: 'Group snapshots' })
+    fireEvent.click(within(groupToggle).getByRole('button', { name: 'By fund' }))
+
+    const tinyFundGroup = screen.getByRole('button', { name: /coinbase · BTC-USD/ })
+    expect(tinyFundGroup.textContent).toContain('2 snapshots')
+    expect(tinyFundGroup.textContent).toContain('2 files')
+    expect(tinyFundGroup.textContent).not.toMatch(/\b(B|KB|MB|GB)\b/)
+
+    const largeFundGroup = screen.getByRole('button', { name: /kraken · ETH-USD/ })
+    expect(largeFundGroup.textContent).toContain('2 snapshots')
+    expect(largeFundGroup.textContent).toContain('10 files')
+    expect(largeFundGroup.textContent).not.toMatch(/\b(B|KB|MB|GB)\b/)
+
+    fireEvent.click(tinyFundGroup)
+    expect(screen.getByText(/1 file · 100\.0 MB \(whole snapshot\)/)).toBeTruthy()
+    expect(screen.getByText(/1 file · 50\.0 MB \(whole snapshot\)/)).toBeTruthy()
+
+    fireEvent.click(largeFundGroup)
+    expect(screen.getByText(/5 files · 100\.0 MB \(whole snapshot\)/)).toBeTruthy()
+    expect(screen.getByText(/5 files · 50\.0 MB \(whole snapshot\)/)).toBeTruthy()
+  })
+
   it('paginates snapshots at 10 items per page with Previous and Next controls', async () => {
     mountPage()
     await screen.findByRole('button', { name: /2026-12-28T24-00-00Z/ })

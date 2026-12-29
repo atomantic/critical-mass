@@ -260,7 +260,6 @@ function BackupRestore() {
             pair: fund.pair,
             entries: [],
             totalFiles: 0,
-            totalSizeBytes: 0,
           }
           groups.set(key, group)
         }
@@ -268,12 +267,11 @@ function BackupRestore() {
         group.entries.push({
           snapshotId: snapshot.snapshotId,
           createdAt: snapshot.createdAt,
-          sizeBytes: snapshot.sizeBytes || 0,
+          snapshotSizeBytes: snapshot.sizeBytes || 0,
           placementIntentsCaptured: snapshot.placementIntentsCaptured,
           fileCount,
         })
         group.totalFiles += fileCount
-        group.totalSizeBytes += snapshot.sizeBytes || 0
       }
     }
     return Array.from(groups.values()).sort((a, b) => a.key.localeCompare(b.key))
@@ -791,7 +789,7 @@ function BackupRestore() {
                             {snapshot.snapshotId}
                             <span className="text-gray-400 font-normal">
                               {' · '}{formatDateTime(snapshot.createdAt, 'local')}
-                              {' · '}{formatBytes(snapshot.sizeBytes)}
+                              {' · '}{formatBytes(snapshot.sizeBytes)}{selectedFund ? ' (whole snapshot)' : ''}
                               {' · '}{plural(snapshot.totalFiles, 'file')}
                               {' · '}{selectedFund ? plural(snapshot.funds.length, 'matching fund') : plural(snapshot.funds.length, 'fund')}
                             </span>
@@ -833,7 +831,6 @@ function BackupRestore() {
                             <span className="text-gray-400 font-normal">
                               {' · '}{plural(group.entries.length, 'snapshot')}
                               {' · '}{plural(group.totalFiles, 'file')}
-                              {' · '}{formatBytes(group.totalSizeBytes)}
                             </span>
                           </span>
                         )}
@@ -848,7 +845,7 @@ function BackupRestore() {
                               <span className="text-gray-400">
                                 {' · '}{formatDateTime(entry.createdAt, 'local')}
                                 {' · '}{plural(entry.fileCount, 'file')}
-                                {' · '}{formatBytes(entry.sizeBytes)}
+                                {' · '}{formatBytes(entry.snapshotSizeBytes)} (whole snapshot)
                               </span>
                             </span>
                             <Button
