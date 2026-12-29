@@ -169,7 +169,7 @@ describe('Gemini getOrderFills early-stop pagination and retry cursor resume', (
       fee_amount: '0.50',
       timestampms: boundaryMs,
     });
-    // Remaining 0.3 fill appears only on Attempt 3 after the boundary timestamp.
+    // Remaining 0.3 fill appears only on Attempt 2 after the boundary timestamp.
     const delayedFill = makeTrade({
       tid: '900002',
       order_id: '777',
@@ -184,7 +184,7 @@ describe('Gemini getOrderFills early-stop pagination and retry cursor resume', (
       }
       if (endpoint === '/v1/mytrades') {
         const sinceMs = payload.timestamp * 1000;
-        const pool = attempt >= 3 ? [...baseTrades, delayedFill] : baseTrades;
+        const pool = attempt >= 2 ? [...baseTrades, delayedFill] : baseTrades;
         return pool.filter(tr => tr.timestampms >= sinceMs).slice(0, PAGE_SIZE);
       }
       throw new Error(`unexpected endpoint ${endpoint}`);
@@ -193,16 +193,48 @@ describe('Gemini getOrderFills early-stop pagination and retry cursor resume', (
     const fills = await clock.run(adapter.getOrderFills('777'));
     const mt = mytradesCalls(calls);
 
-    // Attempt 1 scans 10 pages; Attempt 2 & 3 each resume at boundaryMs (1 call each) -> 12 total instead of 30.
-    assert.equal(mt.length, 12);
+    // Attempt 1 scans 10 pages; Attempt 2 resumes at boundaryMs (1 call) -> 11 total instead of 20.
+    assert.equal(mt.length, 11);
     assert.equal(mt[0].payload.timestamp, Math.floor((BASE_MS - 60_000) / 1000));
     assert.equal(mt[10].payload.timestamp, Math.floor(boundaryMs / 1000), 'Attempt 2 must resume from prior high-water timestamp');
-    assert.equal(mt[11].payload.timestamp, Math.floor(boundaryMs / 1000), 'Attempt 3 must resume from prior high-water timestamp');
 
     // Boundary trade 900001 must appear once (deduped by tid), plus delayedFill 900002.
     assert.equal(fills.length, 2);
     assert.deepEqual(fills.map(f => f.tradeId), ['900001', '900002']);
     assert.equal(fills.reduce((sum, f) => sum + f.size, 0), 0.5);
+  });
+
+  it('recovers a lagging fill older than an already-seen trade on the final full-window retry', async (t) => {
+    const clock = useVirtualClock(t, { now: BASE_MS + 3600_000 });
+    let attempt = 1;
+    const adapter = createGeminiAdapter(keysPath, {
+      sleep: async () => { attempt++; },
+    });
+
+    // Another order's trade on the same symbol, newer than the unindexed fill.
+    const newerTrade = makeTrade({ tid: '920002', order_id: '9999', timestampms: BASE_MS + 2000 });
+    const laggingFill = makeTrade({ tid: '920001', order_id: '777', timestampms: BASE_MS });
+
+    const { calls } = installFetchMock((endpoint, payload) => {
+      if (endpoint === '/v1/order/status') {
+        return { order_id: '777', symbol: 'ETHUSD', timestampms: BASE_MS, executed_amount: '0.5' };
+      }
+      if (endpoint === '/v1/mytrades') {
+        const sinceMs = payload.timestamp * 1000;
+        const pool = attempt >= 2 ? [laggingFill, newerTrade] : [newerTrade];
+        return pool.filter(tr => tr.timestampms >= sinceMs);
+      }
+      throw new Error(`unexpected endpoint ${endpoint}`);
+    });
+
+    const fills = await clock.run(adapter.getOrderFills('777'));
+
+    const creationBound = Math.floor((BASE_MS - 60_000) / 1000);
+    assert.deepEqual(
+      mytradesCalls(calls).map(c => c.payload.timestamp),
+      [creationBound, Math.floor(newerTrade.timestampms / 1000), creationBound],
+    );
+    assert.deepEqual(fills.map(f => f.tradeId), ['920001']);
   });
 
   it('holds the retry resume cursor at an unpriced target trade so a later retry refreshes its fee_amount', async (t) => {
@@ -272,8 +304,9 @@ describe('Gemini getOrderFills early-stop pagination and retry cursor resume', (
       { incompleteFills: true, message: /fills incomplete for 777: 0\.2 of 0\.5/ },
     );
 
-    // Attempt 1 scans 3 pages, Attempts 2 and 3 resume at the tail (1 call each) -> 5 calls total.
-    assert.equal(mytradesCalls(calls).length, 5);
+    // Attempt 1 scans 3 pages, Attempt 2 resumes at the tail (1 call), and the
+    // final Attempt 3 rescans the 3-page window -> 7 calls total.
+    assert.equal(mytradesCalls(calls).length, 7);
   });
 
   it('keeps getReconciliationFills scanning all pages to completion and marking truncated scans incomplete', async (t) => {
