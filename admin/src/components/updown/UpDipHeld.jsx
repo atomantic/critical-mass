@@ -5,7 +5,7 @@ import StatusAlert from '../ui/StatusAlert'
 import { FormInput } from '../ui/FormControls'
 import { useMutationLocks } from '../../hooks/useMutationLocks'
 import { apiPut, apiDelete, formatMutationFailure } from '../../utils/apiClient'
-import { formatOperatorErrorText } from '../../utils/formatOperatorError.mjs'
+import { formatOperatorAction, formatOperatorErrorText, formatOperatorReason } from '../../utils/formatOperatorError.mjs'
 import { formatSpread, formatUsd } from '../../utils/format.mjs'
 import { pnlColorClass } from '../../utils/pnlFormat.mjs'
 
@@ -16,12 +16,6 @@ const ACTION_STYLE = {
   EXIT: 'text-amber-300 border-amber-700 bg-amber-900/30',
   CHECK_APP: 'text-red-300 border-red-700 bg-red-900/30',
   HOLD: 'text-blue-300 border-blue-700 bg-blue-900/30',
-}
-const ACTION_LABELS = {
-  EXIT: 'Exit position',
-  CHECK_APP: 'Check app',
-  HOLD: 'Hold position',
-  STALE: 'Waiting for fresh data',
 }
 const k = (v) => `${(v / 1000).toFixed(1)}k`
 const HELD_CHANGED_ERROR = 'The tracked contract changed while this dialog was open. Close and review before clearing.'
@@ -106,10 +100,10 @@ export default function UpDipHeld({ held, contract, onChange, disabled }) {
         <div data-testid="up-dip-held">
           <div className={`border rounded-sm px-2 py-1 mb-1 ${ACTION_STYLE[held.decision.action] || 'text-gray-300 border-gray-600'}`}>
             <div className="flex justify-between">
-              <span className="font-semibold">{ACTION_LABELS[held.decision.action] || held.decision.action.replace('_', ' ')}</span>
+              <span className="font-semibold">{formatOperatorAction(held.decision.action)}</span>
               <span className={`font-mono ${pnlColorClass(held.pnl)}`}>{formatUsd(held.pnl, { signed: true })}</span>
             </div>
-            {held.decision.reasons?.[0] && <div className="text-2xs text-gray-300">{held.decision.reasons[0]}</div>}
+            {held.decision.reasons?.[0] && <div className="text-2xs text-gray-300">{formatOperatorReason(held.decision.reasons[0])}</div>}
             {held.halfSpread > 0 && held.pnlBeforeSpread != null && <div className="text-2xs text-gray-400">{formatUsd(held.pnlBeforeSpread, { signed: true })} before the {formatSpread(held.halfSpread)} spread</div>}
           </div>
           <div className="flex justify-between items-center">

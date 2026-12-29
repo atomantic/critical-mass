@@ -34,7 +34,7 @@ import { BannerStackProvider, BannerStackSlot } from './components/ui/BannerStac
 import { useRegisterBanners } from './components/ui/bannerStackStore'
 import { BANNER_PRIORITY } from './utils/bannerPriority.mjs'
 import { useToast } from './components/useToast'
-import { tradeEventToToast, TOAST_TRADE_EVENT_TYPES, isBackgroundSystemSnapshotError } from './utils/tradeEventToToast.mjs'
+import { tradeEventToToast, TOAST_TRADE_EVENT_TYPES, isBackgroundSystemWarning } from './utils/tradeEventToToast.mjs'
 import { useTradeEvents } from './hooks/useTradeEvents'
 import useFundController from './hooks/useFundController'
 import useFundLedgerHealth from './hooks/useFundLedgerHealth'
@@ -118,9 +118,11 @@ function RouteLoadingFallback({ hasPageHeader = false }) {
 }
 
 // Component that listens to trade events and shows toasts.
-// Background system snapshot errors only toast as auto-dismissing warnings on
-// fund routes; on unrelated global routes they update a non-blocking status
-// indicator instead of pinning a blocking error toast over the page.
+// Routine first-retry background system warnings (fund-state snapshots and
+// scheduled backups) toast as auto-dismissing warnings on fund routes and
+// update a non-blocking header warning on unrelated global routes. Repeated or
+// capped escalations (failures > 1) and generic [system] errors remain
+// persistent error toasts across all routes.
 function TradeEventListener({ isFundRoute, onBackgroundWarning }) {
   const { addToast } = useToast()
   // Toast each event as it arrives; state-based delivery would collapse bursts.
@@ -128,7 +130,7 @@ function TradeEventListener({ isFundRoute, onBackgroundWarning }) {
   const onEvent = useCallback((event) => {
     if (!TOAST_TRADE_EVENT_TYPES.has(event.type)) return
     const toast = tradeEventToToast(event)
-    if (isBackgroundSystemSnapshotError(event)) {
+    if (isBackgroundSystemWarning(event)) {
       if (isFundRoute) addToast(toast)
       else onBackgroundWarning?.(toast.message || toast.title)
       return

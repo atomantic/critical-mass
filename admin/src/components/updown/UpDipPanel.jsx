@@ -7,12 +7,14 @@ import { DARK_TEXT_TOKENS } from '../ui/contrastTokens.mjs'
 import CollapsibleSection from '../ui/CollapsibleSection'
 import ScrollableTableRegion from '../ui/ScrollableTableRegion'
 import { plural } from '../../utils/plural.mjs'
-import { memo } from 'react'
+import { memo, useId, useState } from 'react'
 import { TrendingUp } from '../icons'
+import Button from '../ui/Button'
 import AppQuoteForm from './AppQuoteForm'
 import ResetBookButton from './ResetBookButton'
 import { formatSpread, formatUsd, formatDateTime, formatDuration } from '../../utils/format.mjs'
 import { signedPrefix } from '../../utils/pnlFormat.mjs'
+import { formatOperatorAction, formatOperatorReason } from '../../utils/formatOperatorError.mjs'
 
 // Paper-only: shows what the Up dip setup would do and how its paper book is
 // doing, plus the SHADOW book (same rule + daily-trend filter) and the SWING book
@@ -26,7 +28,6 @@ const ACTION_STYLE = {
   HOLD: 'text-blue-300 border-blue-700 bg-blue-900/30',
   STAND_ASIDE: 'text-gray-300 border-gray-600 bg-gray-900',
 }
-const REASON_LABEL = { exit: 'exit', knock_out_floor: 'KO floor', knock_out_ceiling: 'KO ceiling', expiry: 'expiry' }
 
 const pnlColor = (v) => (v > 0 ? 'text-green-400' : v < 0 ? 'text-red-400' : 'text-gray-400')
 const k = (v) => `${(v / 1000).toFixed(1)}k`
@@ -102,9 +103,32 @@ const STALE_BACKTEST_REASON = {
 }
 
 function StaleBacktest({ command, reason }) {
+  const [showDetails, setShowDetails] = useState(false)
+  const detailsId = useId()
   return (
-    <div data-testid="up-dip-backtest-stale" className="text-xs border-t border-gray-700 pt-1.5 text-amber-300">
-      {STALE_BACKTEST_REASON[reason] ?? STALE_BACKTEST_REASON.pricing} To replace it, run this from the app folder on the gateway machine: <code className="font-mono wrap-anywhere">{command}</code>
+    <div data-testid="up-dip-backtest-stale" className="text-xs border-t border-gray-700 pt-1.5 text-amber-300 space-y-1.5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span>
+          {STALE_BACKTEST_REASON[reason] ?? STALE_BACKTEST_REASON.pricing} Regenerate the backtest report on the gateway host to display updated results.
+        </span>
+        <Button
+          type="button"
+          variant="quiet-muted"
+          size="xs"
+          aria-expanded={showDetails}
+          aria-controls={detailsId}
+          onClick={() => setShowDetails(open => !open)}
+          className="shrink-0"
+        >
+          {showDetails ? 'Hide technical details' : 'Technical details'}
+        </Button>
+      </div>
+      {showDetails && (
+        <div id={detailsId} className="rounded border border-amber-800/60 bg-gray-950/60 px-2.5 py-2 text-gray-300 space-y-1">
+          <div>Run from the app folder on the gateway machine:</div>
+          <code className="block font-mono wrap-anywhere text-amber-200">{command}</code>
+        </div>
+      )}
     </div>
   )
 }
@@ -139,7 +163,7 @@ function CyclesTable({ cycles, label = 'Closed cycles' }) {
             <tr key={`${c.openedAt}-${c.closedAt}`} className="border-b border-gray-700/50">
               <td className="py-0.5 pr-2 whitespace-nowrap">{c.closedAt ? formatDateTime(c.closedAt) : '---'}</td>
               <td className="px-1.5 text-right font-mono whitespace-nowrap">{c.entryBtc?.toLocaleString()}→{c.exitBtc?.toLocaleString()}</td>
-              <td className="px-1.5 text-right">{`${REASON_LABEL[c.reason] || c.reason}${c.uncertain ? ' · assumed' : c.coinbaseTouched === false ? ' · index only' : ''}${c.contract?.assumedListing ? ' · assumed listing' : ''}`}</td>
+              <td className="px-1.5 text-right">{`${formatOperatorReason(c.reason)}${c.uncertain ? ' · assumed' : c.coinbaseTouched === false ? ' · index only' : ''}${c.contract?.assumedListing ? ' · assumed listing' : ''}`}</td>
               <td className={`pl-1.5 text-right font-mono whitespace-nowrap ${pnlColor(c.pnl)}`}>{formatUsd(c.pnl, { signed: true })}</td>
             </tr>
           ))}
@@ -202,8 +226,8 @@ function SideBook({ book, bookKey, onReset }) {
       {decision && (
         <div className="text-xs mb-2">
           <span className="text-gray-400">Now: </span>
-          <span className="font-semibold">{decision.action.replace('_', ' ')}</span>
-          {decision.reasons?.[0] && <span className="text-gray-400"> · {decision.reasons[0]}</span>}
+          <span className="font-semibold">{formatOperatorAction(decision.action)}</span>
+          {decision.reasons?.[0] && <span className="text-gray-400"> · {formatOperatorReason(decision.reasons[0])}</span>}
         </div>
       )}
 
@@ -289,7 +313,7 @@ function UpDipPanel({ data, error, load }) {
       {decision && (
         <div data-testid="up-dip-signal" className={`border rounded-sm px-2 py-1.5 mb-2 ${ACTION_STYLE[decision.action] || ACTION_STYLE.STAND_ASIDE}`}>
           <div className="flex justify-between items-baseline">
-            <span className="font-semibold text-sm">{hasSignal && <span className="text-xs font-normal text-gray-400">If flat: </span>}{decision.action.replace('_', ' ')}</span>
+            <span className="font-semibold text-sm">{hasSignal && <span className="text-xs font-normal text-gray-400">If flat: </span>}{formatOperatorAction(decision.action)}</span>
             <span className="text-xs text-gray-400">{data.latest.at ? formatDateTime(data.latest.at) : '---'} · BTC {data.latest.features?.price?.toLocaleString() ?? '---'}</span>
           </div>
           {decision.contract && (
@@ -303,7 +327,7 @@ function UpDipPanel({ data, error, load }) {
             </div>
           )}
           <ul className="text-xs mt-1 text-gray-300 list-disc pl-4">
-            {decision.reasons.map((r, i) => <li key={i}>{r}</li>)}
+            {decision.reasons.map((r, i) => <li key={i}>{formatOperatorReason(r)}</li>)}
           </ul>
           {hasSignal && decision.action === 'ENTER' && pos && !data.needsReset && (
             <div className="text-xs mt-1 text-amber-300">An earlier paper entry is still open. In the held-out backtest, repeat signals an hour or more into an open trade lost money.</div>
@@ -319,7 +343,7 @@ function UpDipPanel({ data, error, load }) {
 
       {hasSignal && book && (pos || book.action !== decision.action) && (
         <div data-testid="up-dip-book" className="text-xs mb-2">
-          <span className="text-gray-400">Paper book: </span>{book.action.replace('_', ' ')}{book.reasons?.[0] && ` · ${book.reasons[0]}`}
+          <span className="text-gray-400">Paper book: </span>{formatOperatorAction(book.action)}{book.reasons?.[0] && ` · ${formatOperatorReason(book.reasons[0])}`}
         </div>
       )}
 

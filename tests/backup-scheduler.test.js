@@ -1,6 +1,6 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const { createBackupScheduler, createBackupKinds, MIN_DELAY_MS, MAINTENANCE_RETRY_MS } = require('../src/backup/backup-scheduler');
+const { createBackupScheduler, createBackupKinds, MIN_DELAY_MS, FAILURE_RETRY_MS, MAINTENANCE_RETRY_MS } = require('../src/backup/backup-scheduler');
 
 const { deferred } = require('./helpers/deferred');
 
@@ -233,12 +233,63 @@ describe('backup scheduler', () => {
     }
     assert.deepEqual(delays, [5, 10, 20, 30, 30].map((m) => m * 60_000));
     assert.equal(alerts.length, 2); // first failure + cap reached
+    assert.deepEqual(alerts[0][1], { kind: 'fundState', failures: 1, error: 'no zip', atCap: false });
+    assert.deepEqual(alerts[1][1], { kind: 'fundState', failures: 4, error: 'no zip', atCap: true });
     assert.equal(s2.getStatus().fundState.lastFailure.error, 'no zip');
     fail = false;
     pending.filter((t) => t.live)[0].fn();
     await h.flush();
     assert.equal(s2.getStatus().fundState.lastFailure, null);
     assert.equal(alerts.length, 2);
+  });
+
+  it('marks failure #1 with atCap=true at the 5-minute minimum interval vs atCap=false on longer intervals for both archive and fundState', async () => {
+    for (const [name, intervalKey] of [['archive', 'intervalMs'], ['fundState', 'fundStateIntervalMs']]) {
+      const flush = () => new Promise((r) => setImmediate(r));
+
+      // Supported 5-minute minimum interval (300,000ms === FAILURE_RETRY_MS):
+      // failure #1 is immediately at cap and no later escalation is emitted.
+      const minAlerts = [];
+      const minTimers = [];
+      const minScheduler = createBackupScheduler({
+        getConfig: () => ({ enabled: true, [intervalKey]: FAILURE_RETRY_MS }),
+        now: () => 1_000_000_000_000,
+        log: () => {},
+        alert: (m, d) => minAlerts.push([m, d]),
+        setTimer: (fn, ms) => { const t = { fn, ms, live: true }; minTimers.push(t); return t; },
+        clearTimer: (t) => { t.live = false; },
+        kinds: { [name]: { label: name, failLabel: name, intervalKey, newest: () => null, run: async () => ({ success: false, error: 'disk full' }) } },
+      });
+      minScheduler.reschedule();
+      for (let i = 0; i < 3; i += 1) {
+        minTimers.filter((t) => t.live)[0].fn();
+        await flush();
+      }
+      assert.equal(minAlerts.length, 1, `${name} at 5-minute minimum emits only the initial cap alert`);
+      assert.deepEqual(minAlerts[0][1], { kind: name, failures: 1, error: 'disk full', atCap: true });
+
+      // Ordinary longer interval (> FAILURE_RETRY_MS):
+      // failure #1 is not at cap; cap is reached on a later retry.
+      const ordinaryAlerts = [];
+      const ordinaryTimers = [];
+      const ordinaryScheduler = createBackupScheduler({
+        getConfig: () => ({ enabled: true, [intervalKey]: 15 * 60_000 }),
+        now: () => 1_000_000_000_000,
+        log: () => {},
+        alert: (m, d) => ordinaryAlerts.push([m, d]),
+        setTimer: (fn, ms) => { const t = { fn, ms, live: true }; ordinaryTimers.push(t); return t; },
+        clearTimer: (t) => { t.live = false; },
+        kinds: { [name]: { label: name, failLabel: name, intervalKey, newest: () => null, run: async () => ({ success: false, error: 'disk full' }) } },
+      });
+      ordinaryScheduler.reschedule();
+      for (let i = 0; i < 3; i += 1) {
+        ordinaryTimers.filter((t) => t.live)[0].fn();
+        await flush();
+      }
+      assert.equal(ordinaryAlerts.length, 2, `${name} on longer interval emits first retry and cap escalation`);
+      assert.deepEqual(ordinaryAlerts[0][1], { kind: name, failures: 1, error: 'disk full', atCap: false });
+      assert.deepEqual(ordinaryAlerts[1][1], { kind: name, failures: 3, error: 'disk full', atCap: true });
+    }
   });
 
   it('arms from a promised newest() once it settles, and drops a lookup superseded by a later arm', async () => {

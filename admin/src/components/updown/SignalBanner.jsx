@@ -5,6 +5,7 @@ import InfoTooltip from '../ui/InfoTooltip'
 import StatusBadge from '../ui/StatusBadge'
 import { resolveDisplayAction } from '../../constants/signals'
 import { signedPrefix } from '../../utils/pnlFormat.mjs'
+import { formatOperatorReason } from '../../utils/formatOperatorError.mjs'
 
 const CONFLUENCE_META = {
   selective: { tone: 'running', label: 'Selective' },
@@ -288,16 +289,21 @@ function SignalBanner({ signal, indicators, timeRemaining, position }) {
             FLAT
           </SignalPill>
         )}
-        {trendGate && !trendGate.open && (
-          <SignalPill
-            tone="draining"
-            riskTag="No new UP entries"
-            tip={`Long gate closed (${trendGate.reason}) — 15m/1h tape is bearish, no new UP entries`}
-            tooltipLabel="Long gate closed details"
-          >
-            GATE CLOSED
-          </SignalPill>
-        )}
+        {trendGate && !trendGate.open && (() => {
+          const gateReason = formatOperatorReason(trendGate.reason)
+          return (
+            <SignalPill
+              tone="draining"
+              riskTag="No new UP entries"
+              tip={gateReason
+                ? `Long gate closed (${gateReason}) — 15m/1h tape is bearish, no new UP entries`
+                : 'Long gate closed — 15m/1h tape is bearish, no new UP entries'}
+              tooltipLabel="Long gate closed details"
+            >
+              GATE CLOSED
+            </SignalPill>
+          )
+        })()}
 
         {/* Daily SMA trend pill */}
         {dailySMA?.sma200 > 0 && (() => {
