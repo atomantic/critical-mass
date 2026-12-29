@@ -79,10 +79,12 @@ function ReconcileLedgerDrawerBody({
   asset,
   quoteCurrency,
   isDryRun = false,
+  engineUnavailable = false,
   fetchStatus,
   fetchFills,
   addToast,
   onManualTradesChange,
+  onManualTradeComplete,
 }) {
   const titleId = useId()
   const [manualBusy, setManualBusy] = useState(false)
@@ -157,6 +159,20 @@ function ReconcileLedgerDrawerBody({
         </IconButton>
       </div>
 
+      {/* Offline / Connection Lost Notice */}
+      {engineUnavailable && (
+        <StatusAlert
+          tone="warning"
+          size="compact"
+          data-testid="reconcile-drawer-offline-notice"
+          className="rounded-none border-x-0 border-t-0 px-5 py-2.5 text-xs shrink-0"
+        >
+          {busy
+            ? 'Engine connection lost while an operation is in progress. New actions stay disabled until it finishes and connection recovers.'
+            : 'Engine connection lost. New ledger actions are disabled until connection recovers.'}
+        </StatusAlert>
+      )}
+
       {/* Pinned Inline Feedback Banner */}
       {feedback && (
         <StatusAlert
@@ -195,10 +211,11 @@ function ReconcileLedgerDrawerBody({
             pair={pair}
             embedded
             defaultExpanded
-            disabled={recalcBusy}
+            disabled={recalcBusy || engineUnavailable}
             operationLock={operationLock}
             onBusyChange={setManualBusy}
             onDataChange={onManualTradesChange}
+            onReconciled={onManualTradeComplete}
             onFeedback={handleManualFeedback}
           />
         </section>
@@ -214,7 +231,7 @@ function ReconcileLedgerDrawerBody({
               fetchFills={fetchFills}
               addToast={addToast}
               quoteCurrency={quoteCurrency}
-              disabled={manualBusy}
+              disabled={manualBusy || engineUnavailable}
               invalidationKey={previewInvalidationKey}
               operationLock={operationLock}
               onBusyChange={setRecalcBusy}

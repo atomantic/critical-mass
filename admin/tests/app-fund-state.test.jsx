@@ -38,6 +38,7 @@ beforeAll(async () => {
   window.history.replaceState({}, '', '/coinbase/BTC-USDC/config')
   const warmupApi = mockApi([
     'GET /api/coinbase/regime/status?pair=BTC-USDC',
+    'GET /api/coinbase/regime/manual-trades?pair=BTC-USDC',
     'GET /api/coinbase/config?pair=BTC-USDC',
     'GET /api/exchanges',
     'GET /api/gemini/regime/status?pair=BTC-USDC',
@@ -51,6 +52,7 @@ beforeAll(async () => {
     })) }))
     if (url.includes('/gemini/')) return Promise.resolve(response({}, false))
     if (url.includes('/regime/status')) return Promise.resolve(response(status(true, true)))
+    if (url.includes('/regime/manual-trades')) return Promise.resolve(response({ success: true, trades: [] }))
     return Promise.resolve(response(config(111, true)))
   }, { manualCleanup: true })
   try {
@@ -74,6 +76,7 @@ beforeEach(() => {
   read = vi.fn(url => {
     if (url.includes('/config?')) return response(config(111, true))
     if (url.includes('/regime/status')) return response(status(true, true))
+    if (url.includes('/regime/manual-trades')) return response({ success: true, trades: [] })
     return response({})
   })
   replyToApi = vi.fn((url, options) => {
@@ -88,17 +91,20 @@ beforeEach(() => {
     })
   mockApi([
     'GET /api/coinbase/regime/status?pair=BTC-USDC',
+    'GET /api/coinbase/regime/manual-trades?pair=BTC-USDC',
     'GET /api/coinbase/regime/config?pair=BTC-USDC',
     'GET /api/coinbase/regime/fills/cycles?pair=BTC-USDC',
     'GET /api/coinbase/regime/chart-data?pair=BTC-USDC',
     'GET /api/coinbase/candles?pair=BTC-USDC&granularity=ONE_MINUTE&limit=60',
     'GET /api/coinbase/regime/status?pair=ETH-USDC',
+    'GET /api/coinbase/regime/manual-trades?pair=ETH-USDC',
     'GET /api/coinbase/config?pair=BTC-USDC',
     'GET /api/coinbase/config?pair=ETH-USDC',
     // Legacy state is read only for a stopped fund (see the stopped-fund test below).
     'GET /api/coinbase/state?pair=BTC-USDC',
     'GET /api/exchanges',
     'GET /api/gemini/regime/status?pair=BTC-USDC',
+    'GET /api/gemini/regime/manual-trades?pair=BTC-USDC',
     'GET /api/gemini/regime/config?pair=BTC-USDC',
     'GET /api/gemini/regime/fills/cycles?pair=BTC-USDC',
     'GET /api/gemini/regime/chart-data?pair=BTC-USDC',

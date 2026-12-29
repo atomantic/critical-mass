@@ -3,6 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, renderHook, screen, waitFor, within, cleanup as unmountRendered } from '@testing-library/react'
 import RegimeDashboard from '../src/components/RegimeDashboard'
 import ConfigurationSummary from '../src/components/regime/ConfigurationSummary'
+import PositionCoverageBanner from '../src/components/regime/PositionCoverageBanner'
+import ReconcileLedgerDrawer from '../src/components/regime/ReconcileLedgerDrawer'
+import { FundLedgerHealthContext } from '../src/components/shell/FundLedgerHealthContext'
 import useRegimeDashboardData from '../src/components/regime/useRegimeDashboardData'
 import { mockApi } from './fixtures/vitestApi'
 import { fakeRealtime } from './fixtures/fakeRealtime'
@@ -232,19 +235,19 @@ describe('RegimeDashboard progressive paint', () => {
   })
 })
 
-describe('RegimeDashboard position ledger coverage', () => {
+describe('PositionCoverageBanner ledger coverage and attention states', () => {
   const checkedAt = Date.UTC(2026, 11, 2, 8, 30)
   const ledger = { net: 0.75, inBodies: 0.875, reserves: 0.125, unmodelled: -0.25, untrackedSold: 0.25 }
 
-  beforeEach(() => {
-    fixture.status.risk = { ...fixture.status.risk, isDrawdownPaused: false }
-    fixture.status.position = { ...fixture.status.position, cycleBuys: 0 }
-  })
-
-  it('shows actionable sweep details and unaccounted fills', async () => {
-    fixture.status.positionCoverage = { checkedAt, hasLedgerGap: true, ledger }
-    fixture.status.fillDrift = { fills: 2 }
-    await renderDashboard()
+  it('shows actionable sweep details and unaccounted fills', () => {
+    render(
+      <PositionCoverageBanner
+        coverage={{ checkedAt, hasLedgerGap: true, ledger }}
+        fillDrift={{ fills: 2 }}
+        asset="BTC"
+        onReconcile={() => {}}
+      />,
+    )
 
     const warning = screen.getByText('Position ledger gap (-0.25 BTC unmodelled)').closest('[role="status"]')
     expect(warning.textContent).toContain('Ledger net 0.75 BTC · In bodies 0.875 BTC · Reserves 0.125 BTC · Untracked sells 0.25 BTC')
@@ -253,21 +256,31 @@ describe('RegimeDashboard position ledger coverage', () => {
     expect(within(warning).getByRole('button', { name: 'Reconcile Ledger' })).toBeTruthy()
   })
 
-  it('omits zero sell and fill counts while showing a ledger gap', async () => {
-    fixture.status.positionCoverage = { checkedAt, hasLedgerGap: true, ledger: { ...ledger, untrackedSold: 0 } }
-    fixture.status.fillDrift = { fills: 0 }
-    await renderDashboard()
+  it('omits zero sell and fill counts while showing a ledger gap', () => {
+    render(
+      <PositionCoverageBanner
+        coverage={{ checkedAt, hasLedgerGap: true, ledger: { ...ledger, untrackedSold: 0 } }}
+        fillDrift={{ fills: 0 }}
+        asset="BTC"
+        onReconcile={() => {}}
+      />,
+    )
 
     expect(screen.getByText(/Position ledger gap/)).toBeTruthy()
     expect(screen.queryByText(/Untracked sells|unaccounted exchange fill/)).toBeNull()
   })
 
-  it('shows the fund\'s own missing fills without a ledger gap, naming the orders and linking Manual Trades', async () => {
-    fixture.status.positionCoverage = { checkedAt, hasLedgerGap: false, ledger: { ...ledger, unmodelled: 0 } }
-    fixture.status.fillDrift = {
-      checkedAt, fills: 3, orders: 3, own: { fills: 2, orders: 2, netAsset: 0.02, usd: 50, orderIds: ['ord-aaa', 'ord-bbb'] }, unknownOrders: 0,
-    }
-    await renderDashboard()
+  it('shows the fund\'s own missing fills without a ledger gap, naming the orders and linking Reconcile Ledger', () => {
+    render(
+      <PositionCoverageBanner
+        coverage={{ checkedAt, hasLedgerGap: false, ledger: { ...ledger, unmodelled: 0 } }}
+        fillDrift={{
+          checkedAt, fills: 3, orders: 3, own: { fills: 2, orders: 2, netAsset: 0.02, usd: 50, orderIds: ['ord-aaa', 'ord-bbb'] }, unknownOrders: 0,
+        }}
+        asset="BTC"
+        onReconcile={() => {}}
+      />,
+    )
 
     const banner = screen.getByText('Fills missing from the ledger').closest('[role="status"]')
     expect(banner.textContent).toContain("2 of this fund's own orders have fills missing from the ledger")
@@ -276,41 +289,77 @@ describe('RegimeDashboard position ledger coverage', () => {
     expect(screen.queryByText(/Position ledger gap/)).toBeNull()
   })
 
-  it('says when the listed own order ids are only part of the total', async () => {
-    fixture.status.positionCoverage = { checkedAt, hasLedgerGap: false, ledger }
-    fixture.status.fillDrift = { checkedAt, fills: 30, orders: 30, own: { fills: 30, orders: 30, netAsset: 0.3, usd: 750, orderIds: ['ord-1', 'ord-2'] }, unknownOrders: 0 }
-    await renderDashboard()
+  it('says when the listed own order ids are only part of the total', () => {
+    render(
+      <PositionCoverageBanner
+        coverage={{ checkedAt, hasLedgerGap: false, ledger }}
+        fillDrift={{ checkedAt, fills: 30, orders: 30, own: { fills: 30, orders: 30, netAsset: 0.3, usd: 750, orderIds: ['ord-1', 'ord-2'] }, unknownOrders: 0 }}
+        asset="BTC"
+        onReconcile={() => {}}
+      />,
+    )
 
     const banner = screen.getByText('Fills missing from the ledger').closest('[role="status"]')
     expect(banner.textContent).toContain("30 of this fund's own orders have fills missing from the ledger (showing 2): ord-1, ord-2")
     expect(within(banner).getByRole('button', { name: 'Reconcile Ledger' })).toBeTruthy()
   })
 
-  it('stays quiet for foreign-only drift', async () => {
-    fixture.status.positionCoverage = { checkedAt, hasLedgerGap: false, ledger }
-    fixture.status.fillDrift = {
-      checkedAt, fills: 3, orders: 3, own: { fills: 0, orders: 0, netAsset: 0, usd: 0, orderIds: [] }, unknownOrders: 1,
-    }
-    await renderDashboard()
+  it('stays quiet for foreign-only drift', () => {
+    render(
+      <PositionCoverageBanner
+        coverage={{ checkedAt, hasLedgerGap: false, ledger }}
+        fillDrift={{
+          checkedAt, fills: 3, orders: 3, own: { fills: 0, orders: 0, netAsset: 0, usd: 0, orderIds: [] }, unknownOrders: 1,
+        }}
+        asset="BTC"
+        onReconcile={() => {}}
+      />,
+    )
 
     expect(screen.queryByText(/missing from the ledger/)).toBeNull()
   })
 
-  it('adds the own-order line to the ledger gap banner', async () => {
-    fixture.status.positionCoverage = { checkedAt, hasLedgerGap: true, ledger }
-    fixture.status.fillDrift = { checkedAt, fills: 1, orders: 1, own: { fills: 1, orders: 1, netAsset: 0.01, usd: 25, orderIds: ['ord-only'] }, unknownOrders: 0 }
-    await renderDashboard()
+  it('adds the own-order line to the ledger gap banner', () => {
+    render(
+      <PositionCoverageBanner
+        coverage={{ checkedAt, hasLedgerGap: true, ledger }}
+        fillDrift={{ checkedAt, fills: 1, orders: 1, own: { fills: 1, orders: 1, netAsset: 0.01, usd: 25, orderIds: ['ord-only'] }, unknownOrders: 0 }}
+        asset="BTC"
+        onReconcile={() => {}}
+      />,
+    )
 
     const banner = screen.getByText('Position ledger gap (-0.25 BTC unmodelled)').closest('[role="status"]')
     expect(banner.textContent).toContain("1 of this fund's own order has fills missing from the ledger: ord-only")
   })
 
+  it('shows manual trades attention when pending manual trades exist without a ledger gap', () => {
+    render(
+      <PositionCoverageBanner
+        coverage={{ checkedAt, hasLedgerGap: false, ledger: { ...ledger, unmodelled: 0 } }}
+        fillDrift={{ fills: 0 }}
+        manualTradesAttentionCount={2}
+        asset="BTC"
+        onReconcile={() => {}}
+      />,
+    )
+
+    const banner = screen.getByText('Manual trades need attention').closest('[role="status"]')
+    expect(banner.textContent).toContain('2 manual trades need attention.')
+    expect(within(banner).getByRole('button', { name: 'Reconcile Ledger' })).toBeTruthy()
+  })
+
   it.each([undefined, null, { ledger }, { hasLedgerGap: false, ledger: { ...ledger, unmodelled: 0.00001 } }])(
     'stays quiet with unaccounted fills and coverage %j',
-    async (coverage) => {
-      fixture.status.positionCoverage = coverage
-      fixture.status.fillDrift = { fills: 2 }
-      await renderDashboard()
+    (coverage) => {
+      render(
+        <PositionCoverageBanner
+          coverage={coverage}
+          fillDrift={{ fills: 2 }}
+          asset="BTC"
+          onReconcile={() => {}}
+        />,
+      )
 
       expect(screen.queryByText(/Position ledger gap|unaccounted exchange fill/)).toBeNull()
     },
@@ -708,11 +757,31 @@ describe('RegimeDashboard recalculate apply', () => {
       if (url.includes('/presets/')) return { presets }
       return {}
     })
-    await renderDashboard()
+    const listeners = new Set()
+    const contextValue = {
+      registerFillsRefresh: (fn) => {
+        listeners.add(fn)
+        return () => listeners.delete(fn)
+      },
+    }
+    render(
+      <FundLedgerHealthContext.Provider value={contextValue}>
+        <RegimeDashboard exchange="coinbase" pair="BTC-USDC" />
+        <ReconcileLedgerDrawer
+          open
+          onClose={() => {}}
+          exchange="coinbase"
+          pair="BTC-USDC"
+          asset="BTC"
+          quoteCurrency="USDC"
+          fetchFills={() => { listeners.forEach(fn => fn()) }}
+        />
+      </FundLedgerHealthContext.Provider>,
+    )
+    await screen.findByRole('heading', { name: 'Position' })
     openTab(/Orders & Execution/)
     const fillReads = () => fetch.mock.calls.filter(([url]) => String(url).includes('/regime/fills/cycles')).length
 
-    fireEvent.click(screen.getByRole('button', { name: 'Reconcile Ledger' }))
     fireEvent.click(screen.getByRole('button', { name: 'Recalculate from Fills' }))
     const apply = await screen.findByRole('button', { name: 'Apply Changes' })
     const readsBeforeApply = fillReads()
@@ -724,14 +793,7 @@ describe('RegimeDashboard recalculate apply', () => {
 describe('RegimeDashboard recalculate preview rows (issue #2603)', () => {
   it('shows a body-owned cycle with its buys and non-zero P&L', async () => {
     mockApi([
-      'GET /api/coinbase/regime/chart-data?pair=BTC-USDC',
-      'GET /api/coinbase/candles?pair=BTC-USDC&granularity=ONE_MINUTE&limit=60',
-      'GET /api/coinbase/regime/config?pair=BTC-USDC',
-      'GET /api/coinbase/regime/fills/cycles?pair=BTC-USDC',
-      'GET /api/coinbase/regime/status?pair=BTC-USDC',
-      'GET /api/coinbase/state?pair=BTC-USDC',
       'GET /api/coinbase/regime/manual-trades?pair=BTC-USDC',
-      'GET /api/presets/aggressiveness',
       'POST /api/coinbase/regime/recalculate?pair=BTC-USDC',
     ], async (url, init) => {
       if (init?.method === 'POST') {
@@ -741,18 +803,21 @@ describe('RegimeDashboard recalculate preview rows (issue #2603)', () => {
           cycleDetails: [{ cycleId: 'cycle-1', buys: 2, sells: 1, pnl: 12.5, holdbackAsset: 0.0005 }],
         }
       }
-      if (url.includes('/regime/config')) return { config }
-      if (url.includes('/regime/status')) return { status: fixture.status }
-      if (url.includes('/regime/fills')) return { detailFills: [], fillCount: 0, fillCycleGroups: [] }
       if (url.includes('/regime/manual-trades')) return { success: true, trades: [] }
-      if (url.includes('/presets/')) return { presets }
       return {}
     })
-    await renderDashboard()
-    openTab(/Orders & Execution/)
+    render(
+      <ReconcileLedgerDrawer
+        open
+        onClose={() => {}}
+        exchange="coinbase"
+        pair="BTC-USDC"
+        asset="BTC"
+        quoteCurrency="USDC"
+      />,
+    )
 
-    fireEvent.click(screen.getByRole('button', { name: 'Reconcile Ledger' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Recalculate from Fills' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Recalculate from Fills' }))
     await screen.findByRole('button', { name: 'Apply Changes' })
 
     const row = screen.getByText(/#1 - 2 buys/)

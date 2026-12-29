@@ -1,19 +1,34 @@
 import React from 'react'
-import { expect, it } from 'vitest'
+import { beforeEach, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
-import TransactionsRegime from '../src/components/TransactionsRegime'
+import App from '../src/App'
+import { BrowserRouter } from '../src/lib/router'
 import { mockApi } from './fixtures/vitestApi'
+import { fakeRealtime } from './fixtures/fakeRealtime'
 
+vi.mock('../src/hooks/useTradeEvents', () => ({ useTradeEvents: () => {} }))
+vi.mock('../src/hooks/useRealtimeConnection', () => ({ useRealtimeConnection: () => true }))
+vi.mock('../src/components/sentinel/AlertBanner', () => ({ default: () => null }))
+vi.mock('../src/components/LegacyDcaBanner', () => ({ default: () => null }))
+
+beforeEach(() => {
+  fakeRealtime({ shared: true, startConnected: true })
+})
 
 const ok = body => Response.json(body)
 
 it('keeps the Manual Trades panel and its input across a fills filter change', async () => {
+  window.history.replaceState({}, '', '/coinbase/BTC-USDC/transactions')
   mockApi([
+    'GET /api/exchanges',
     'GET /api/coinbase/regime/fills?pair=BTC-USDC&paged=true&page=0&pageSize=100&side=all&cycle=all&sortField=timestamp&sortDir=desc&cycleOptionsPaged=true&cycleSearch=&cycleLimit=100',
     'GET /api/coinbase/regime/fills?pair=BTC-USDC&paged=true&page=0&pageSize=100&side=buy&cycle=all&sortField=timestamp&sortDir=desc&cycleOptionsPaged=true&cycleSearch=&cycleLimit=100&revision=r1',
     'GET /api/coinbase/regime/manual-trades?pair=BTC-USDC',
     'GET /api/coinbase/regime/status?pair=BTC-USDC',
   ], async url => {
+    if (url === '/api/exchanges') {
+      return ok({ exchanges: [{ name: 'coinbase', pair: 'BTC-USDC', productId: 'BTC-USDC' }] })
+    }
     if (url.includes('/regime/fills')) {
       return ok({
         revision: 'r1',
@@ -26,7 +41,7 @@ it('keeps the Manual Trades panel and its input across a fills filter change', a
     if (url.includes('/regime/status')) return ok({ status: { isDryRun: false } })
     if (url.includes('/manual-trades')) return ok({ success: true, trades: [] })
   })
-  render(<TransactionsRegime exchange="coinbase" pair="BTC-USDC" />)
+  render(<BrowserRouter><App /></BrowserRouter>)
 
   expect(screen.queryByRole('heading', { name: 'Open Orders' })).toBeNull()
   expect(screen.queryByRole('columnheader', { name: 'Type' })).toBeNull()

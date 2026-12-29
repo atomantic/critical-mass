@@ -76,6 +76,7 @@ it('redirects legacy /:exchange/:pair/keys links to /keys/:exchange and returns 
     'GET /api/cryptocom/keys',
     'PUT /api/coinbase/keys',
     'GET /api/coinbase/regime/status?pair=BTC-USDC',
+    'GET /api/coinbase/regime/manual-trades?pair=BTC-USDC',
   ], async (url, options) => {
     if (url === '/api/exchanges') return jsonReply({ exchanges: [{ name: 'coinbase', pair: 'BTC-USDC', productId: 'BTC-USDC' }] })
     if (options?.method === 'PUT' && url === '/api/coinbase/keys') {
@@ -84,6 +85,7 @@ it('redirects legacy /:exchange/:pair/keys links to /keys/:exchange and returns 
     }
     if (url === '/api/coinbase/keys') return jsonReply({ configured: coinbaseConfigured, fields: {} })
     if (url.endsWith('/keys')) return jsonReply({ configured: false, fields: {} })
+    if (url.includes('/regime/manual-trades')) return jsonReply({ success: true, trades: [] })
     return jsonReply({ status: { isRunning: false } })
   })
 

@@ -23,6 +23,7 @@ beforeEach(() => {
   mockApi([
     'GET /api/coinbase/keys',
     'GET /api/coinbase/regime/status?pair=BTC-USDC',
+    'GET /api/coinbase/regime/manual-trades?pair=BTC-USDC',
     'GET /api/coinbase/config?pair=BTC-USDC',
     'GET /api/exchanges',
     'GET /api/presets/aggressiveness',
@@ -33,6 +34,7 @@ beforeEach(() => {
     if (url === '/api/presets/aggressiveness') return Promise.resolve(response({ presets: { moderate: { kFactor: 0.65, minIntervalMs: 120000 } } }))
     if (options?.method === 'POST' && url === '/api/coinbase/funds') { created = true; return Promise.resolve(response({ success: true })) }
     if (url.includes('/regime/status')) return Promise.resolve(response({ status: { isRunning: false, isDryRun: false, lifecycle: { lifecycle: 'active' } } }))
+    if (url.includes('/regime/manual-trades')) return Promise.resolve(response({ success: true, trades: [] }))
     return Promise.resolve(response({ productId: 'BTC-USDC', regime: { enabled: true } }))
   })
 })

@@ -33,6 +33,7 @@ function ManualTrades({
   onBusyChange,
   onMutation,
   onDataChange,
+  onReconciled,
   onFeedback,
 }) {
   const unaccountedHeadingId = useId()
@@ -99,7 +100,7 @@ function ManualTrades({
   const startDate = typedDate?.fund === tradesUrl ? typedDate.value : tracked.data?.scanStartDate?.slice(0, 10) ?? ''
 
   const fetchUnaccounted = useCallback(async () => {
-    if (!startDate) return
+    if (!startDate || disabled) return
     const generation = scanRequest.claim()
     const isCancelled = () => !scanRequest.owns(generation)
     setLoading(true)
@@ -126,7 +127,7 @@ function ManualTrades({
     }
     setScanProgress(null)
     setLoading(false)
-  }, [exchange, pairQuery, startDate, scanRequest, tradesUrl])
+  }, [disabled, exchange, pairQuery, startDate, scanRequest, tradesUrl])
 
   const fetchManualTrades = useCallback(
     () => (resumeImportRef.current ? Promise.resolve(null) : tracked.reload()),
@@ -185,6 +186,11 @@ function ManualTrades({
     onMutationRef.current = onMutation
   }, [onMutation])
 
+  const onReconciledRef = useRef(onReconciled)
+  useEffect(() => {
+    onReconciledRef.current = onReconciled
+  }, [onReconciled])
+
   const acquireManualLock = () => {
     if (operationLockRef.current) {
       const release = operationLockRef.current.acquire('manual')
@@ -209,12 +215,17 @@ function ManualTrades({
     onImported: (orderIds) => {
       fetchManualTrades()
       setUnaccountedOrders(prev => prev.filter(o => !orderIds.includes(o.orderId)))
+      onReconciledRef.current?.()
     },
   })
   const tradeActions = useTradeActions({
     exchange,
     pairQuery,
-    onRefresh: fetchManualTrades,
+    onRefresh: () => {
+      const res = fetchManualTrades()
+      onReconciledRef.current?.()
+      return res
+    },
     onTradesChange: (update) => tracked.setData(current => current && { ...current, trades: update(current.trades) }),
     onHoldReads: holdTradesReads,
     disabled,
@@ -305,7 +316,7 @@ function ManualTrades({
           />
           <Button
             onClick={fetchUnaccounted}
-            disabled={loading || !startDate}
+            disabled={disabled || loading || !startDate}
             variant="soft-purple" size="xs" className="font-medium"
           >
             {loading ? 'Fetching...' : 'Fetch'}
@@ -328,7 +339,7 @@ function ManualTrades({
                 <Button
                   type="button"
                   onClick={fetchUnaccounted}
-                  disabled={loading || !startDate}
+                  disabled={disabled || loading || !startDate}
                   variant="secondary"
                   size="micro"
                 >

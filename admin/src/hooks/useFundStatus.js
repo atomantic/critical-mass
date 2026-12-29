@@ -14,7 +14,7 @@ const statusRoom = (exchange, pair) => pair
 const fundKey = (exchange, pair) => JSON.stringify([exchange, pair || ''])
 const EMPTY_VIEW = Object.freeze({ status: null, loading: true, error: null, stale: false, unreachable: false, socketStatus: null })
 const INACTIVE_VIEW = Object.freeze({ ...EMPTY_VIEW, loading: false })
-const EMPTY_HEADER = Object.freeze({ hasStatus: false, isRunning: null, isDryRun: false, lifecycle: null, engineDown: false, statusSilent: false, marketStale: false, error: null })
+const EMPTY_HEADER = Object.freeze({ hasStatus: false, isRunning: null, isDryRun: false, lifecycle: null, engineDown: false, statusSilent: false, marketStale: false, error: null, positionCoverage: null, fillDrift: null })
 const readView = entry => entry?.view ?? EMPTY_VIEW
 const readHeader = entry => entry?.header ?? EMPTY_HEADER
 
@@ -45,6 +45,8 @@ function createEntry(exchange, pair) {
         statusSilent: isSilent,
         marketStale: Boolean(status?.engineDown && status?.market?.stale),
         error: probeError,
+        positionCoverage: status?.positionCoverage ?? null,
+        fillDrift: status?.fillDrift ?? null,
       }
       // Price ticks update dashboard data without changing the shell snapshot.
       if (Object.keys(header).some(key => entry.header[key] !== header[key])) entry.header = header

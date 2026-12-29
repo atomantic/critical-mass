@@ -8,6 +8,8 @@ import { DARK_TEXT_TOKENS } from '../ui/contrastTokens.mjs'
 import ScrollableTableRegion from '../ui/ScrollableTableRegion'
 import { Chevron } from '../ui/CollapsibleSection'
 import { quoteFormatters, formatDateTime, formatAsset, formatDuration } from '../../utils/format.mjs'
+import { Link } from '../../lib/router'
+import { RouterContext } from '../../lib/routerContext'
 import Button from '../ui/Button'
 import React, { useContext, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { plural } from '../../utils/plural.mjs'
@@ -146,8 +148,9 @@ function FillsTableHeader({ asset }) {
  * shared/cycle-pairing.mjs via deriveRegimeFillGroups; dry-run:
  * deriveDryRunFillGroups). Parent passes only fetched data.
  */
-function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, engineOffline = false, retry, liveFills, fillAggregates, isDryRun, dryRunFilled: dryRunFilledProp, pendingOrdersList, asset, quoteCurrency = 'USD', onReconcile }) {
+function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, engineOffline = false, retry, liveFills, fillAggregates, isDryRun, dryRunFilled: dryRunFilledProp, pendingOrdersList, asset, quoteCurrency = 'USD', transactionsPath }) {
   const { formatMoney, formatPrice } = quoteFormatters(quoteCurrency)
+  const hasRouter = Boolean(useContext(RouterContext))
   const disclosureId = useId()
   const dryRunFilled = dryRunFilledProp || EMPTY
   const [showAllCycles, setShowAllCycles] = useState(true)
@@ -229,6 +232,11 @@ function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, e
   const visibleFillCount = showAllCycles
     ? (fillAggregates?.fillCount ?? filteredFills.length)
     : (selectedCycle ? selectedCycle.entryCount + selectedCycle.exitCount : filteredFills.length)
+  const hasTruncation = !isDryRun && Boolean(
+    fillAggregates?.detailsTruncated
+    || fillAggregates?.openFillsTruncated
+    || fillAggregates?.fillCyclesTruncated,
+  )
 
   return (
     <Card>
@@ -266,15 +274,22 @@ function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, e
               className="w-full sm:w-36"
             />
           )}
-          {!isDryRun && onReconcile && (
-            <Button
-              type="button"
-              onClick={onReconcile}
-              variant="secondary"
-              size="xs"
-            >
-              Reconcile Ledger
-            </Button>
+          {hasTruncation && transactionsPath && (
+            hasRouter ? (
+              <Link
+                to={transactionsPath}
+                className="text-xs font-medium text-blue-400 hover:text-blue-300 hover:underline whitespace-nowrap"
+              >
+                View all in Transactions
+              </Link>
+            ) : (
+              <a
+                href={transactionsPath}
+                className="text-xs font-medium text-blue-400 hover:text-blue-300 hover:underline whitespace-nowrap"
+              >
+                View all in Transactions
+              </a>
+            )
           )}
         </div>
       </div>

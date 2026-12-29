@@ -417,6 +417,8 @@ export default function useFundController({ location, navigate, addToast, isGlob
     statusSilent: header.statusSilent,
     hasStatus: header.hasStatus,
     marketStale: header.marketStale,
+    positionCoverage: header.positionCoverage,
+    fillDrift: header.fillDrift,
     // Tabs
     tabs, isActiveTab, buildPath,
     // Reads

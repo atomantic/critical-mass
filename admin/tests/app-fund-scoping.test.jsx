@@ -54,11 +54,13 @@ beforeEach(() => {
       urls.push(url)
       if (url === '/api/exchanges') return Promise.resolve(response(exchangesPayload))
       if (url.includes('/regime/status')) return Promise.resolve(response({ status: { isRunning: false, isDryRun: false, lifecycle: { lifecycle: 'active' } } }))
+      if (url.includes('/manual-trades')) return Promise.resolve(response({ success: true, trades: [] }))
       if (url.includes('/config?')) return Promise.resolve(response({ productId: 'BTC-USDC', regime: { enabled: true, baseSizeUsdc: 111 } }))
       return Promise.resolve(response({}))
     })
   mockApi([
     'GET /api/coinbase/regime/status?pair=BTC-USDC',
+    'GET /api/coinbase/regime/manual-trades?pair=BTC-USDC',
     'GET /api/coinbase/config?pair=BTC-USDC',
     'GET /api/exchanges',
     'GET /api/presets/aggressiveness',

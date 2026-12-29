@@ -10,6 +10,9 @@ import FundLifecycleDialogs from './components/shell/FundLifecycleDialogs'
 import RealtimeOfflineBanner from './components/shell/RealtimeOfflineBanner'
 import EngineConnectivityBanner from './components/shell/EngineConnectivityBanner'
 import { FundConnectivityContext } from './components/shell/FundConnectivityContext'
+import { FundLedgerHealthContext } from './components/shell/FundLedgerHealthContext'
+import PositionCoverageBanner from './components/regime/PositionCoverageBanner'
+import ReconcileLedgerDrawer from './components/regime/ReconcileLedgerDrawer'
 import Button from './components/ui/Button'
 import PageHeader from './components/ui/PageHeader'
 import RetryBanner from './components/ui/RetryBanner'
@@ -34,6 +37,7 @@ import { useToast } from './components/useToast'
 import { tradeEventToToast, TOAST_TRADE_EVENT_TYPES, isBackgroundSystemWarning } from './utils/tradeEventToToast.mjs'
 import { useTradeEvents } from './hooks/useTradeEvents'
 import useFundController from './hooks/useFundController'
+import useFundLedgerHealth from './hooks/useFundLedgerHealth'
 
 const fundPageTitles = [
   [routePaths.fund, 'Fund Dashboard'],
@@ -173,6 +177,37 @@ function EngineConnectivityRegistrar({
   return null
 }
 
+function LedgerHealthBannerRegistrar({
+  active,
+  coverage,
+  fillDrift,
+  manualTradesAttentionCount,
+  asset,
+  exchange,
+  pair,
+  onReconcile,
+}) {
+  const items = useMemo(() => (active ? [{
+    id: 'position-coverage',
+    priority: BANNER_PRIORITY.POSITION_COVERAGE,
+    label: 'Ledger attention',
+    element: (
+      <PositionCoverageBanner
+        key={`${exchange}:${pair}`}
+        coverage={coverage}
+        fillDrift={fillDrift}
+        manualTradesAttentionCount={manualTradesAttentionCount}
+        asset={asset}
+        exchange={exchange}
+        pair={pair}
+        onReconcile={onReconcile}
+      />
+    ),
+  }] : EMPTY_BANNERS), [active, coverage, fillDrift, manualTradesAttentionCount, asset, exchange, pair, onReconcile])
+  useRegisterBanners('ledger-health', items)
+  return null
+}
+
 const regimeHealthToasts = new Map([
   ['AUTH_DENIED', { type: 'error', title: 'API key denied — trading paused' }],
   ['SAFE', { type: 'warning', title: 'Entered SAFE mode' }],
@@ -209,7 +244,7 @@ function AppContent() {
     exchanges, exchangesLoaded, fundsUnavailable, exchangesError, awaitingFundList, fundMissing,
     pollRegime,
     regimeRunning, regimeDryRun, regimeLifecycle, statusError, wsConnected,
-    unreachable, statusSilent, hasStatus, marketStale,
+    unreachable, statusSilent, hasStatus, marketStale, positionCoverage, fillDrift,
     tabs, isActiveTab, buildPath,
     fetchExchanges, retryExchanges, fetchRegimeStatus, handleExchangeChange,
     fundActions,
@@ -224,6 +259,19 @@ function AppContent() {
   const fundDocumentTitle = fundTitle && currentExchange && currentPair
     ? `${fundTitle} - ${currentExchange}/${currentPair}`
     : fundTitle
+
+  const ledgerHealth = useFundLedgerHealth({
+    enabled: pollRegime,
+    exchange: currentExchange,
+    pair: currentPair,
+    productId,
+    isDryRun: regimeDryRun,
+    unreachable,
+    hasStatus,
+    positionCoverage,
+    fillDrift,
+    fetchRegimeStatus,
+  })
 
   const [addFundDialogOpen, setAddFundDialogOpen] = useState(false)
   const [restoredAddFundDraft, setRestoredAddFundDraft] = useState(null)
@@ -360,6 +408,10 @@ function AppContent() {
             regimeLifecycle={regimeLifecycle}
             wsConnected={wsConnected}
             fundActions={fundActions}
+            showReconcile={ledgerHealth.reconcileAvailable}
+            reconcileAttentionCount={ledgerHealth.attentionCount}
+            manualTradesNeedAttention={ledgerHealth.manualTradesNeedAttention}
+            onOpenReconcile={ledgerHealth.openReconcileDrawer}
           />
         )}
 
@@ -385,6 +437,17 @@ function AppContent() {
           retrying={retryingConnection}
         />
 
+        <LedgerHealthBannerRegistrar
+          active={ledgerHealth.reconcileAvailable && ledgerHealth.hasLedgerAttention}
+          coverage={ledgerHealth.hasLedgerGap ? positionCoverage : null}
+          fillDrift={ledgerHealth.ownMissingOrders > 0 || ledgerHealth.hasLedgerGap ? fillDrift : null}
+          manualTradesAttentionCount={ledgerHealth.manualTradesAttentionCount}
+          asset={ledgerHealth.asset}
+          exchange={currentExchange}
+          pair={currentPair}
+          onReconcile={ledgerHealth.openReconcileDrawer}
+        />
+
         <FundLifecycleDialogs
           currentExchange={currentExchange}
           currentPair={currentPair}
@@ -403,6 +466,7 @@ function AppContent() {
           {fundTitle && <PageHeader title={fundTitle} documentTitle={fundDocumentTitle} className="mb-4" />}
           <BannerStackSlot />
           <FundConnectivityContext value={connectivityValue}>
+          <FundLedgerHealthContext value={ledgerHealth.contextValue}>
           {awaitingFundList ? (
             <RouteLoadingFallback hasPageHeader={Boolean(fundTitle)} />
           ) : fundMissing ? (
@@ -501,8 +565,24 @@ function AppContent() {
               </Suspense>
             </AppErrorBoundary>
           )}
+          </FundLedgerHealthContext>
           </FundConnectivityContext>
         </main>
+        <ReconcileLedgerDrawer
+          open={ledgerHealth.reconcileOpen}
+          onClose={ledgerHealth.closeReconcileDrawer}
+          exchange={currentExchange}
+          pair={currentPair || productId}
+          asset={ledgerHealth.asset}
+          quoteCurrency={ledgerHealth.quoteCurrency}
+          isDryRun={Boolean(regimeDryRun)}
+          engineUnavailable={ledgerHealth.engineUnavailable}
+          fetchStatus={ledgerHealth.refreshStatus}
+          fetchFills={ledgerHealth.refreshFills}
+          addToast={addToast}
+          onManualTradesChange={ledgerHealth.handleManualTradesChange}
+          onManualTradeComplete={ledgerHealth.refreshAfterManualTrade}
+        />
         </SentinelProvider>
       </div>
     </BannerStackProvider>

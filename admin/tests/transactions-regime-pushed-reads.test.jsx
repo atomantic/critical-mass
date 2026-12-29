@@ -101,7 +101,7 @@ it('shows a stopped fund’s persisted take profit from its status', async () =>
     ] } },
   })
   render(<TransactionsRegime exchange="coinbase" pair="BTC-USDC" />)
-  expect(await screen.findByRole('button', { name: /Reconcile Ledger/ })).toBeTruthy()
+  expect(await screen.findByRole('group', { name: 'Filter transactions by side' })).toBeTruthy()
   expect(screen.queryByText('stopped-tp')).toBeNull()
   expect(screen.queryByRole('heading', { name: 'Open Orders' })).toBeNull()
 })

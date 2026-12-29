@@ -58,7 +58,9 @@ beforeEach(() => {
   mocks.mounts.length = 0
   mockApi([
     'GET /api/coinbase/regime/status?pair=BTC-USDC',
+    'GET /api/coinbase/regime/manual-trades?pair=BTC-USDC',
     'GET /api/coinbase/regime/status?pair=ETH-USDC',
+    'GET /api/coinbase/regime/manual-trades?pair=ETH-USDC',
     'GET /api/exchanges',
   ], (url) => {
     if (url === '/api/exchanges') {
@@ -66,6 +68,7 @@ beforeEach(() => {
       return Promise.resolve(response({ exchanges: [fund('coinbase', 'BTC-USDC'), fund('coinbase', 'ETH-USDC')] }))
     }
     if (url.includes('/regime/status')) return Promise.resolve(response({ status: { isRunning: false, lifecycle: { lifecycle: 'active' } } }))
+    if (url.includes('/regime/manual-trades')) return Promise.resolve(response({ success: true, trades: [] }))
     return Promise.resolve(response({}))
   })
 })

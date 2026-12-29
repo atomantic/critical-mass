@@ -51,9 +51,11 @@ beforeEach(() => {
   replyToApi = vi.fn(async url => response(url === '/api/exchanges'
       ? { exchanges }
       : url.includes('/config') ? { productId: 'BTC-USDC', regime: {} }
-        : url.includes('/regime/status') ? { status: { isRunning: false } } : {}))
+        : url.includes('/regime/status') ? { status: { isRunning: false } }
+          : url.includes('/regime/manual-trades') ? { success: true, trades: [] } : {}))
   mockApi([
     'GET /api/coinbase/regime/status?pair=BTC-USDC',
+    'GET /api/coinbase/regime/manual-trades?pair=BTC-USDC',
     'GET /api/coinbase/config?pair=BTC-USDC',
     'GET /api/exchanges',
     'GET /api/presets/aggressiveness',
