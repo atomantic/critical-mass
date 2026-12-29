@@ -132,6 +132,104 @@ describe('scheduled backup retry warning routing on /backups', () => {
 
     fireEvent.click(within(indicator).getByRole('button', { name: 'Dismiss background status notice' }))
     expect(screen.queryByTestId('background-warning-indicator')).toBeNull()
+
+    // A one-time retry-cap escalation (failures > 1) MUST remain a persistent high-severity error toast
+    const escalationEvent = {
+      type: 'error',
+      exchange: 'system',
+      message: 'Scheduled backup failed 5 time(s): Engine coinbase is disconnected. Next retry in 1440 min.',
+      data: { kind: 'archive', failures: 5, error: 'Engine coinbase is disconnected' },
+    }
+    expect(isBackgroundSystemWarning(escalationEvent)).toBe(false)
+    expect(tradeEventToToast(escalationEvent)).toMatchObject({
+      type: 'error',
+      title: '[system] Error',
+    })
+
+    act(() => {
+      socket.emit('trade:event', escalationEvent)
+    })
+
+    const alertToast = await within(toastStack).findByRole('alert')
+    expect(alertToast.textContent).toContain('[system] Error')
+    expect(alertToast.textContent).toContain('Scheduled backup failed 5 time(s): Coinbase engine is offline')
+    expect(alertToast.textContent).not.toContain('Engine coinbase is disconnected')
+  })
+
+  it('auto-dismisses first routine archive retry on fund routes while keeping capped escalation persistent', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      mockApi([
+        'GET /api/exchanges',
+        'GET /api/sentinel/status',
+        'GET /api/legacy-dca',
+        'GET /api/presets/aggressiveness',
+        'GET /api/coinbase/regime/status?pair=BTC-USDC',
+        'GET /api/coinbase/regime/config?pair=BTC-USDC',
+        'GET /api/coinbase/regime/fills/cycles?pair=BTC-USDC',
+        'GET /api/coinbase/regime/chart-data?pair=BTC-USDC',
+        'GET /api/coinbase/candles?pair=BTC-USDC&granularity=ONE_MINUTE&limit=60',
+      ], async (url) => {
+        if (url === '/api/exchanges') return jsonReply({ exchanges: [{ name: 'coinbase', pair: 'BTC-USDC', productId: 'BTC-USDC' }] })
+        if (url === '/api/sentinel/status') return jsonReply({ criticalAlerts: 0, warningAlerts: 0 })
+        if (url === '/api/legacy-dca') return jsonReply({ success: true, funds: [] })
+        if (url.includes('/presets/aggressiveness')) return jsonReply({ presets: {} })
+        if (url.includes('/regime/status')) {
+          return jsonReply({
+            status: { isRunning: true, health: { mode: 'ACTIVE' }, regime: { mode: 'HARVEST' }, market: { lastPrice: 64000 }, position: { cycleBuys: 0, totalAsset: 0 }, pendingOrders: [], lifecycle: { lifecycle: 'active' } },
+          })
+        }
+        if (url.includes('/regime/config')) return jsonReply({ config: { productId: 'BTC-USDC', maxCycleBuys: 3 } })
+        if (url.includes('/regime/fills/cycles')) return jsonReply({ detailFills: [], fillCount: 0, fillCycleGroups: [] })
+        return jsonReply({})
+      })
+
+      window.history.replaceState({}, '', '/coinbase/BTC-USDC')
+      render(<BrowserRouter><App /></BrowserRouter>)
+      await screen.findByRole('heading', { level: 1, name: 'Fund Dashboard' })
+
+      const toastStack = screen.getByTestId('toast-stack')
+
+      // First routine retry on a fund route shows an auto-dismissing warning toast
+      act(() => {
+        socket.emit('trade:event', {
+          type: 'error',
+          exchange: 'system',
+          message: 'Scheduled backup failed 1 time(s): Engine coinbase is disconnected. Next retry in 5 min.',
+          data: { kind: 'archive', failures: 1, error: 'Engine coinbase is disconnected' },
+        })
+      })
+      const warningToast = await within(toastStack).findByRole('alert')
+      expect(warningToast.textContent).toContain('Scheduled backup warning')
+      expect(warningToast.textContent).toContain('Coinbase engine is offline')
+      expect(warningToast.className).toContain('bg-yellow-900/90')
+
+      act(() => {
+        vi.advanceTimersByTime(10000)
+      })
+      expect(within(toastStack).queryByRole('alert')).toBeNull()
+
+      // Capped escalation on a fund route MUST stay pinned and NOT auto-dismiss
+      act(() => {
+        socket.emit('trade:event', {
+          type: 'error',
+          exchange: 'system',
+          message: 'Scheduled backup failed 5 time(s): disk full. Next retry in 1440 min.',
+          data: { kind: 'archive', failures: 5, error: 'disk full' },
+        })
+      })
+      const persistentAlert = await within(toastStack).findByRole('alert')
+      expect(persistentAlert.textContent).toContain('[system] Error')
+      expect(persistentAlert.textContent).toContain('Scheduled backup failed 5 time(s): disk full')
+      expect(persistentAlert.className).toContain('bg-red-900/90')
+
+      act(() => {
+        vi.advanceTimersByTime(20000)
+      })
+      expect(within(toastStack).getByRole('alert').textContent).toContain('Scheduled backup failed 5 time(s): disk full')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
 

@@ -112,10 +112,11 @@ function RouteLoadingFallback({ hasPageHeader = false }) {
 }
 
 // Component that listens to trade events and shows toasts.
-// Background system warnings (fund-state snapshots and scheduled backups) only
-// toast as auto-dismissing warnings on fund routes; on unrelated global routes
-// they update a non-blocking header warning instead of pinning a blocking error
-// toast over the page.
+// Routine first-retry background system warnings (fund-state snapshots and
+// scheduled backups) toast as auto-dismissing warnings on fund routes and
+// update a non-blocking header warning on unrelated global routes. Repeated or
+// capped escalations (failures > 1) and generic [system] errors remain
+// persistent error toasts across all routes.
 function TradeEventListener({ isFundRoute, onBackgroundWarning }) {
   const { addToast } = useToast()
   // Toast each event as it arrives; state-based delivery would collapse bursts.
