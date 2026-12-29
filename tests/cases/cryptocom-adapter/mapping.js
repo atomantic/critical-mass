@@ -471,6 +471,42 @@ describe('Crypto.com transport failures', () => {
   });
 });
 
+describe('Crypto.com getOrderFills executed-quantity guard', () => {
+  const detailOnly = (orderInfo) => {
+    global.fetch = fetchFixture(async (_url, options) => {
+      const { method } = parseFixtureJson(options.body);
+      const result = method === 'private/get-order-detail'
+        ? { order_info: { instrument_name: 'BTC_USDT', create_time: Date.now() - 1000, update_time: Date.now() - 1000, ...orderInfo } }
+        : { data: [] };
+      return { ok: true, status: 200, text: async () => JSON.stringify({ code: 0, result }) };
+    });
+  };
+
+  const bad = [
+    ['omits both quantity fields', {}],
+    ['empty cumulative_quantity', { cumulative_quantity: '' }],
+    ['null cumulative_quantity', { cumulative_quantity: null }],
+    ['non-numeric cumulative_quantity', { cumulative_quantity: 'abc' }],
+    ['negative cumulative_quantity', { cumulative_quantity: '-1' }],
+    ['empty filled_quantity fallback', { filled_quantity: '' }],
+  ];
+  for (const [label, orderInfo] of bad) {
+    it(`fails closed with incompleteFills when ${label}`, async (t) => {
+      const clock = useVirtualClock(t);
+      const adapter = createCryptocomAdapter(keysPath, { sleep: async () => {} });
+      detailOnly(orderInfo);
+      await assert.rejects(clock.run(adapter.getOrderFills('order-1')), { incompleteFills: true });
+    });
+  }
+
+  it('resolves an empty fill set when the executed quantity is a valid zero', async (t) => {
+    const clock = useVirtualClock(t);
+    const adapter = createCryptocomAdapter(keysPath, { sleep: async () => {} });
+    detailOnly({ cumulative_quantity: '0' });
+    assert.deepEqual(await clock.run(adapter.getOrderFills('order-1')), []);
+  });
+});
+
 describe('Crypto.com getOrderFills fill-scan pacing', () => {
   it('waits between incomplete scans on the injected sleep', async (t) => {
     const clock = useVirtualClock(t);
