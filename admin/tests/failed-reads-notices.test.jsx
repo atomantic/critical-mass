@@ -120,10 +120,74 @@ it('regime dashboard presets failure leaves presets null until retry() reloads t
     expect(presetRequests).toBe(1)
   })
   expect(result.current.presets).toBeNull()
+  expect(result.current.presetsError).toBe('Presets unavailable (HTTP 500)')
   down = false
-  await act(async () => { await result.current.retry() })
+  await act(async () => { await result.current.retryPresets() })
   await waitFor(() => expect(result.current.presets).toEqual(PRESETS))
+  expect(result.current.presetsError).toBeNull()
   expect(presetRequests).toBe(2)
+})
+
+it('regime dashboard exposes chartError/retryChart, retries failed chart and candle reads, and preserves readSnapshot HTTP/server error details', async () => {
+  let chartDown = true
+  let candlesDown = true
+  let configDown = true
+  let fillsDown = true
+  let chartRequests = 0
+  let candleRequests = 0
+  mockApi([
+    'GET /api/coinbase/regime/chart-data?pair=BTC-USD',
+    'GET /api/coinbase/candles?pair=BTC-USD&granularity=ONE_MINUTE&limit=60',
+    'GET /api/coinbase/regime/config?pair=BTC-USD',
+    'GET /api/coinbase/regime/fills/cycles?pair=BTC-USD',
+    'GET /api/coinbase/regime/status?pair=BTC-USD',
+    'GET /api/presets/aggressiveness',
+  ], async url => {
+    url = String(url)
+    if (url.includes('/regime/chart-data')) {
+      chartRequests += 1
+      return chartDown ? jsonReply({ error: 'Chart cache unavailable' }, 503) : ok({ data: { priceHistory: [], atrHistory: [], regimeHistory: [] } })
+    }
+    if (url.includes('/candles')) {
+      candleRequests += 1
+      return candlesDown ? fail(502) : ok({ candles: [] })
+    }
+    if (url.includes('/regime/config')) {
+      return configDown ? jsonReply({ error: 'Config store locked' }, 503) : ok({ config: {} })
+    }
+    if (url.includes('/regime/fills/cycles')) {
+      return fillsDown ? fail(500) : ok({ detailFills: [] })
+    }
+    if (url.includes('/presets/aggressiveness')) return ok({ presets: PRESETS })
+    return ok({ status: {} })
+  })
+
+  const { result } = renderHook(() => useRegimeDashboardData('coinbase', 'BTC-USD', '?pair=BTC-USD'))
+  await waitFor(() => {
+    expect(result.current.loading).toBe(false)
+    expect(result.current.chartLoading).toBe(false)
+  })
+
+  expect(result.current.chartError).toBe('Chart cache unavailable')
+  expect(result.current.error).toContain('Configuration request failed (Config store locked)')
+  expect(result.current.error).toContain('Fills request failed (HTTP 500)')
+  expect(chartRequests).toBe(1)
+  expect(candleRequests).toBe(1)
+
+  // retryChart reloads both chart-data and failed candles
+  chartDown = false
+  await act(async () => { await result.current.retryChart() })
+  await waitFor(() => expect(result.current.chartError).toBeNull())
+  expect(chartRequests).toBe(2)
+  expect(candleRequests).toBe(2)
+
+  // retry() reloads remaining failed candles, config, and fills
+  candlesDown = false
+  configDown = false
+  fillsDown = false
+  await act(async () => { await result.current.retry() })
+  await waitFor(() => expect(result.current.error).toBe(''))
+  expect(candleRequests).toBe(3)
 })
 
 it('aggressiveness control shows Presets unavailable with Retry', () => {

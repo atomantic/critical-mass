@@ -1,7 +1,8 @@
 import React from 'react'
 import { describe, expect, it, vi } from 'vitest'
-import { render } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import RegimePriceChart from '../src/components/charts/RegimePriceChart'
+import VolatilityChart from '../src/components/charts/VolatilityChart'
 import RegimeTimeline from '../src/components/charts/RegimeTimeline'
 import { ensureSortedByTimestamp, isSortedByTimestamp } from '../src/components/charts/chartSeries'
 
@@ -113,5 +114,37 @@ describe('RegimePriceChart layout', () => {
     } finally {
       sortSpy.mockRestore()
     }
+  })
+
+  it('renders an inline error state with Retry button on empty RegimePriceChart and VolatilityChart when error is set', () => {
+    const retryPrice = vi.fn()
+    const { container: priceContainer, unmount } = render(
+      <RegimePriceChart priceData={[]} regimeData={[]} height={280} error="Chart cache unavailable (HTTP 500)" onRetry={retryPrice} />,
+    )
+    expect(priceContainer.querySelector('[data-chart-error]')).not.toBeNull()
+    expect(priceContainer.textContent).toContain('Chart history unavailable')
+    expect(priceContainer.textContent).toContain('Chart cache unavailable (HTTP 500)')
+    expect(priceContainer.textContent).not.toContain('Collecting price data...')
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(retryPrice).toHaveBeenCalledTimes(1)
+    unmount()
+
+    const retryVol = vi.fn()
+    const { container: volContainer } = render(
+      <VolatilityChart atrData={[]} regimeData={[]} height={200} error="Chart cache unavailable (HTTP 500)" onRetry={retryVol} />,
+    )
+    expect(volContainer.querySelector('[data-chart-error]')).not.toBeNull()
+    expect(volContainer.textContent).toContain('Chart history unavailable')
+    expect(volContainer.textContent).not.toContain('Collecting volatility data...')
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(retryVol).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps existing chart SVG visible when live data is present despite a chart error', () => {
+    const { container } = render(
+      <RegimePriceChart priceData={priceData} regimeData={[]} height={280} error="Chart cache unavailable" onRetry={vi.fn()} />,
+    )
+    expect(container.querySelector('svg[role="img"]')).not.toBeNull()
+    expect(container.querySelector('[data-chart-error]')).toBeNull()
   })
 })

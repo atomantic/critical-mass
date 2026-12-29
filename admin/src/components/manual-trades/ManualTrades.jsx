@@ -42,6 +42,7 @@ function ManualTrades({
   const [showDismissed, setShowDismissed] = useState(false)
   const [restoring, setRestoring] = useState(null)
   const [unaccountedOrders, setUnaccountedOrders] = useState([])
+  const [lastScan, setLastScan] = useState(null)
   const [loading, setLoading] = useState(false)
   const [scanProgress, setScanProgress] = useState(null)
   // Scan failures stay inline in the panel; import/dismiss results are toasts.
@@ -66,6 +67,9 @@ function ManualTrades({
     scanRequest.invalidate()
     setLoading(false)
     setScanProgress(null)
+    setUnaccountedOrders([])
+    setLastScan(null)
+    setError(null)
   }, [exchange, pairQuery, scanRequest])
 
   // Load tracked trades with the page, not on first expand, so an outstanding
@@ -100,13 +104,17 @@ function ManualTrades({
     })
     if (outcome.status === 'cancelled' || isCancelled()) return
     if (outcome.status === 'complete') {
-      setUnaccountedOrders(outcome.data.unaccountedOrders || [])
+      const orders = outcome.data.unaccountedOrders || []
+      setUnaccountedOrders(orders)
+      setLastScan({ fund: tradesUrl, startDate, count: orders.length })
     } else {
+      setUnaccountedOrders([])
+      setLastScan(null)
       setError(outcome.error || 'Failed to fetch')
     }
     setScanProgress(null)
     setLoading(false)
-  }, [exchange, pairQuery, startDate, scanRequest])
+  }, [exchange, pairQuery, startDate, scanRequest, tradesUrl])
 
   const fetchManualTrades = useCallback(
     () => (resumeImportRef.current ? Promise.resolve(null) : tracked.reload()),
@@ -301,11 +309,28 @@ function ManualTrades({
             size="compact"
             className="mb-2"
             action={
-              <IconButton label="Dismiss error" onClick={() => setError(null)} variant="quiet-danger" size="icon">&times;</IconButton>
+              <div className="flex items-center gap-2 shrink-0">
+                <Button
+                  type="button"
+                  onClick={fetchUnaccounted}
+                  disabled={loading || !startDate}
+                  variant="secondary"
+                  size="micro"
+                >
+                  Retry
+                </Button>
+                <IconButton label="Dismiss error" onClick={() => setError(null)} variant="quiet-danger" size="icon">&times;</IconButton>
+              </div>
             }
           >
             {formatOperatorErrorText(error, { exchange })}
           </StatusAlert>
+        )}
+
+        {!loading && !error && lastScan?.fund === tradesUrl && lastScan.count === 0 && unaccountedOrders.length === 0 && (
+          <p className="mb-2 text-xs text-gray-400" role="status">
+            No unaccounted fills found since {lastScan.startDate}.
+          </p>
         )}
 
         {dismissedOrderIds.length > 0 && (

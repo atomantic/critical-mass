@@ -95,6 +95,23 @@ describe('recommendation panel', () => {
       aggressiveness={aggressivenessStatus({ autoFollow: true })} />)
     expect(screen.queryByRole('button', { name: /Apply Suggested/ })).toBeNull()
   })
+
+  it('renders an inline preset error alert with Retry presets when presets fail to load while a recommendation is present', () => {
+    const onRetryPresets = vi.fn()
+    render(
+      <LongTermBiasPanel
+        {...baseProps()}
+        presets={null}
+        presetsError="Presets unavailable (HTTP 503)"
+        onRetryPresets={onRetryPresets}
+      />,
+    )
+    const alert = screen.getByRole('alert')
+    expect(alert.textContent).toContain('Presets unavailable (HTTP 503)')
+    expect(screen.queryByRole('button', { name: /Apply Suggested/ })).toBeNull()
+    fireEvent.click(within(alert).getByRole('button', { name: 'Retry presets' }))
+    expect(onRetryPresets).toHaveBeenCalledTimes(1)
+  })
 })
 
 describe('the two switches', () => {
