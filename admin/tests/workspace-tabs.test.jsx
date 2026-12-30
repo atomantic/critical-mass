@@ -1,6 +1,6 @@
 import React from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { renderWithToasts } from './renderWithToasts'
 import { renderFundConfig } from './fixtures/renderFundConfig'
 import { mockApi } from './fixtures/vitestApi'
@@ -319,7 +319,15 @@ describe('WorkspaceTabs badges and keyboard navigation', () => {
     expect(onChange).toHaveBeenLastCalledWith('settings')
   })
 
-  it('stacks the trailing slot above the tablist on mobile, toggles the scroll fade at the right edge, and scrolls active/focused tabs into view', () => {
+  it('aligns visual and DOM/focus order across mobile and desktop viewports, avoids false overflow padding, and scrolls focused tabs clear of the 40px scroll fade', () => {
+    const originalInnerWidth = window.innerWidth
+    const setViewportWidth = (width) => {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: width })
+      act(() => {
+        window.dispatchEvent(new Event('resize'))
+      })
+    }
+
     const onChange = vi.fn()
     const tabs = [
       { id: 'core', label: 'Core Strategy' },
@@ -327,59 +335,68 @@ describe('WorkspaceTabs badges and keyboard navigation', () => {
       { id: 'risk', label: 'Risk & Safety' },
       { id: 'engine', label: 'Engine & Health' },
     ]
-    const { rerender } = render(
-      <WorkspaceTabs
-        label="Configuration sections"
-        idPrefix="cfg"
-        activeTab="core"
-        onChange={onChange}
-        tabs={tabs}
-        trailing={<button type="button">About this engine</button>}
-      />,
-    )
 
-    const tablist = screen.getByRole('tablist', { name: 'Configuration sections' })
-    const trailingBtn = screen.getByRole('button', { name: 'About this engine' })
-    const outer = trailingBtn.parentElement.parentElement
-    expect(outer.className).toContain('flex-col')
-    expect(outer.className).toContain('sm:flex-row')
-    expect(trailingBtn.parentElement.className).toContain('justify-end')
-    expect(trailingBtn.parentElement.className).toContain('sm:order-last')
+    try {
+      // Desktop (>= 640px): tablist precedes trailing in DOM/focus order (no CSS order override)
+      Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 1024 })
+      const { container } = render(
+        <WorkspaceTabs
+          label="Configuration sections"
+          idPrefix="cfg"
+          activeTab="core"
+          onChange={onChange}
+          tabs={tabs}
+          trailing={<button type="button">About this engine</button>}
+        />,
+      )
 
-    // Simulate horizontal overflow on a narrow mobile tablist
-    Object.defineProperty(tablist, 'clientWidth', { configurable: true, value: 300 })
-    Object.defineProperty(tablist, 'scrollWidth', { configurable: true, value: 500 })
-    tablist.scrollLeft = 0
-    fireEvent.scroll(tablist)
+      const getFocusableOrder = () => [...container.querySelectorAll('button:not([disabled]):not([tabindex="-1"])')]
+        .map(el => el.textContent.trim())
 
-    const fade = screen.getByTestId('workspace-tabs-scroll-fade')
-    expect(fade.className).toContain('sm:hidden')
-    expect(fade.className).toContain('pointer-events-none')
+      expect(getFocusableOrder()).toEqual(['Core Strategy', 'About this engine'])
+      expect(screen.getByRole('button', { name: 'About this engine' }).parentElement.className).not.toContain('order-')
 
-    // Scroll to the right edge -> fade hides automatically
-    tablist.scrollLeft = 200
-    fireEvent.scroll(tablist)
-    expect(screen.queryByTestId('workspace-tabs-scroll-fade')).toBeNull()
+      // Resize to mobile (< 640px): trailing moves above tablist visually AND in DOM/focus order
+      setViewportWidth(390)
+      expect(getFocusableOrder()).toEqual(['About this engine', 'Core Strategy'])
 
-    // Scroll back to start and select an off-screen tab -> scrollLeft adjusts horizontally
-    tablist.scrollLeft = 0
-    fireEvent.scroll(tablist)
-    expect(screen.getByTestId('workspace-tabs-scroll-fade')).toBeTruthy()
+      const tablist = screen.getByRole('tablist', { name: 'Configuration sections' })
+      // No unconditional right padding that would trigger false horizontal overflow
+      expect(tablist.className).not.toContain('pr-8')
 
-    const engineTab = screen.getByRole('tab', { name: 'Engine & Health' })
-    tablist.getBoundingClientRect = () => ({ left: 0, right: 300, width: 300, top: 0, bottom: 44, height: 44 })
-    engineTab.getBoundingClientRect = () => ({ left: 340, right: 470, width: 130, top: 0, bottom: 44, height: 44 })
+      // Tabs fit without overflow -> no scroll fade rendered
+      Object.defineProperty(tablist, 'clientWidth', { configurable: true, value: 300 })
+      Object.defineProperty(tablist, 'scrollWidth', { configurable: true, value: 300 })
+      tablist.scrollLeft = 0
+      fireEvent.scroll(tablist)
+      expect(screen.queryByTestId('workspace-tabs-scroll-fade')).toBeNull()
 
-    rerender(
-      <WorkspaceTabs
-        label="Configuration sections"
-        idPrefix="cfg"
-        activeTab="engine"
-        onChange={onChange}
-        tabs={tabs}
-        trailing={<button type="button">About this engine</button>}
-      />,
-    )
-    expect(tablist.scrollLeft).toBeGreaterThan(0)
+      // Simulate horizontal overflow on mobile -> scroll fade appears
+      Object.defineProperty(tablist, 'scrollWidth', { configurable: true, value: 500 })
+      tablist.scrollLeft = 0
+      fireEvent.scroll(tablist)
+      expect(screen.getByTestId('workspace-tabs-scroll-fade')).toBeTruthy()
+
+      // Focusing a tab whose right edge falls under the 40px scroll fade ([260, 300])
+      // must scroll it clear of the fade even though tabRect.right <= listRect.right
+      const riskTab = screen.getByRole('tab', { name: 'Risk & Safety' })
+      tablist.getBoundingClientRect = () => ({ left: 0, right: 300, width: 300, top: 0, bottom: 44, height: 44 })
+      riskTab.getBoundingClientRect = () => ({ left: 210, right: 290, width: 80, top: 0, bottom: 44, height: 44 })
+      fireEvent.focus(riskTab)
+      // visibleRight = 300 - 40 = 260; tabRect.right = 290 -> must advance by >= 30px
+      expect(tablist.scrollLeft).toBeGreaterThanOrEqual(30)
+
+      // Focusing the last off-screen tab clamps scrollLeft to maxScroll (200) and hides the fade
+      const engineTab = screen.getByRole('tab', { name: 'Engine & Health' })
+      tablist.scrollLeft = 0
+      fireEvent.scroll(tablist)
+      expect(screen.getByTestId('workspace-tabs-scroll-fade')).toBeTruthy()
+      engineTab.getBoundingClientRect = () => ({ left: 370, right: 500, width: 130, top: 0, bottom: 44, height: 44 })
+      fireEvent.focus(engineTab)
+      expect(tablist.scrollLeft).toBe(200)
+      expect(screen.queryByTestId('workspace-tabs-scroll-fade')).toBeNull()
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: originalInnerWidth })
+    }
   })
 })

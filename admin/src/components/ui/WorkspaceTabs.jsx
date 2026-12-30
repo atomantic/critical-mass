@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import useMinWidth from '../../hooks/useMinWidth'
 import { TOUCH_TARGET_RESET } from './touchTarget'
+
+const SCROLL_FADE_WIDTH = 40
 
 const BADGE_TONES = {
   error: 'bg-red-900/60 text-red-300 border border-red-700/50',
@@ -23,6 +26,7 @@ export default function WorkspaceTabs({
   fadeFrom = 'from-gray-900 via-gray-900/75',
   className = '',
 }) {
+  const isDesktop = useMinWidth(640)
   const tablistRef = useRef(null)
   const tabRefs = useRef([])
   const [canScrollRight, setCanScrollRight] = useState(false)
@@ -32,9 +36,9 @@ export default function WorkspaceTabs({
     if (!el) return
     const hasOverflow = el.scrollWidth - el.clientWidth > 2
     const atEnd = el.scrollLeft + el.clientWidth >= el.scrollWidth - 2
-    const next = hasOverflow && !atEnd
+    const next = !isDesktop && hasOverflow && !atEnd
     setCanScrollRight(prev => (prev === next ? prev : next))
-  }, [])
+  }, [isDesktop])
 
   const scrollTabIntoView = useCallback((tabEl) => {
     const listEl = tablistRef.current
@@ -44,17 +48,22 @@ export default function WorkspaceTabs({
     const listRect = listEl.getBoundingClientRect()
     const tabRect = tabEl.getBoundingClientRect()
     if (tabRect.width > 0 && listRect.width > 0) {
-      const gutter = 16
+      const gutter = 8
+      const rightInset = !isDesktop ? SCROLL_FADE_WIDTH : 0
+      const visibleRight = listRect.right - rightInset
+      const maxScroll = Math.max(0, listEl.scrollWidth - listEl.clientWidth)
       if (tabRect.left < listRect.left) {
-        listEl.scrollLeft -= (listRect.left - tabRect.left) + gutter
-      } else if (tabRect.right > listRect.right) {
-        listEl.scrollLeft += (tabRect.right - listRect.right) + gutter
+        listEl.scrollLeft = Math.max(0, listEl.scrollLeft - (listRect.left - tabRect.left) - gutter)
+      } else if (tabRect.right > visibleRight) {
+        const desiredDelta = (tabRect.right - visibleRight) + gutter
+        const maxDeltaBeforeClippingLeft = Math.max(0, tabRect.left - listRect.left)
+        listEl.scrollLeft = Math.min(maxScroll, listEl.scrollLeft + Math.min(desiredDelta, maxDeltaBeforeClippingLeft))
       }
     } else if (typeof tabEl.scrollIntoView === 'function') {
       tabEl.scrollIntoView({ block: 'nearest', inline: 'nearest' })
     }
     updateScrollCue()
-  }, [updateScrollCue])
+  }, [isDesktop, updateScrollCue])
 
   useEffect(() => {
     const listEl = tablistRef.current
@@ -100,20 +109,22 @@ export default function WorkspaceTabs({
     scrollTabIntoView(nextTabEl)
   }
 
+  const trailingSlot = trailing && (
+    <div className="flex justify-end items-center sm:shrink-0 sm:pb-1">
+      {trailing}
+    </div>
+  )
+
   return (
     <div className={`border-b border-gray-700 flex flex-col sm:flex-row sm:items-end sm:justify-between gap-1 sm:gap-3 ${className}`}>
-      {trailing && (
-        <div className="flex justify-end items-center sm:order-last sm:shrink-0 sm:pb-1">
-          {trailing}
-        </div>
-      )}
+      {!isDesktop && trailingSlot}
       <div className="relative min-w-0 flex-1">
         <div
           ref={tablistRef}
           role="tablist"
           aria-label={label}
           onScroll={updateScrollCue}
-          className="flex flex-nowrap items-center gap-1 sm:gap-5 overflow-x-auto no-scrollbar min-w-0 -mb-px pr-8 sm:pr-0"
+          className="flex flex-nowrap items-center gap-1 sm:gap-5 overflow-x-auto no-scrollbar min-w-0 -mb-px"
         >
           {tabs.map((tab, index) => {
             const isActive = tab.id === activeTab
@@ -160,6 +171,7 @@ export default function WorkspaceTabs({
           />
         )}
       </div>
+      {isDesktop && trailingSlot}
     </div>
   )
 }
