@@ -1,7 +1,7 @@
 import Button from '../ui/Button'
 import StatusAlert from '../ui/StatusAlert'
 import { DARK_TEXT_TOKENS } from '../ui/contrastTokens.mjs'
-import React, { useId, useState } from 'react'
+import { memo, useId, useState } from 'react'
 
 function AuthDeniedBanner({ health, handleResumeFromAuthDenied, resumingAuth }) {
   const [showDetails, setShowDetails] = useState(false)
@@ -65,4 +65,4 @@ function AuthDeniedBanner({ health, handleResumeFromAuthDenied, resumingAuth }) 
   )
 }
 
-export default React.memo(AuthDeniedBanner)
+export default memo(AuthDeniedBanner)

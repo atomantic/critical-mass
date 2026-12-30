@@ -1,6 +1,6 @@
 import Button from '../ui/Button'
 import StatusAlert from '../ui/StatusAlert'
-import React from 'react'
+import { memo } from 'react'
 
 function BuysPausedBanner({ buysPaused, cycleBuys, maxCycleBuys, isRunning, isDrainingOrClosed, onResetCycle, resettingCycle, cycleResetHours }) {
   if (!buysPaused) return null
@@ -38,4 +38,4 @@ function BuysPausedBanner({ buysPaused, cycleBuys, maxCycleBuys, isRunning, isDr
   )
 }
 
-export default React.memo(BuysPausedBanner)
+export default memo(BuysPausedBanner)

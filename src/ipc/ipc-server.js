@@ -389,8 +389,8 @@ const createIPCServer = (port, name, options = {}) => {
     }
     if (reply) queuedReplyBytes.set(client, (queuedReplyBytes.get(client) ?? 0) + bytes);
     if (kind === 'pong') pongQueued.add(client);
-    let complete;
-    const sent = new Promise((resolve) => { complete = resolve; });
+    /** @type {PromiseWithResolvers<void>} */
+    const { promise: sent, resolve: complete } = Promise.withResolvers();
     pendingBroadcasts.add(sent);
     let settled = false;
     const onSent = (err) => {

@@ -413,6 +413,29 @@ describe('perp rounds record the setup that opened them', () => {
     restored.applySignal('SELL', 99_000, 4)
     assert.deepEqual(restored.snapshot().bySource, { unknown: { rounds: 4, wins: 2, net: -3 } })
   })
+
+  it('returns openedBy on OPEN fills and omits lots/closedTrades when includeHistory is false', () => {
+    const book = createPerpBook({}, { feePerContract: 0.5, slippageBps: 2 })
+    const firstOpen = book.applySignal('BUY', 100_000, 1, 'flush-setup')
+    assert.equal(firstOpen.action, 'OPEN')
+    assert.equal(firstOpen.fill.openedBy, 'flush-setup')
+    book.applySignal('SELL', 101_000, 2, 'composite')
+
+    const secondOpen = book.applyFill('OPEN', 100_500, 3)
+    assert.equal(secondOpen.action, 'OPEN')
+    assert.equal('openedBy' in secondOpen.fill, false)
+
+    const full = book.snapshot(101_200)
+    const summary = book.snapshot(101_200, { includeHistory: false })
+
+    assert.equal(full.lots.length, 1)
+    assert.equal(full.closedTrades.length, 1)
+    assert.equal('lots' in summary, false)
+    assert.equal('closedTrades' in summary, false)
+
+    const { lots: _lots, closedTrades: _closedTrades, ...fullScalars } = full
+    assert.deepEqual(summary, fullScalars)
+  })
 })
 
 describe('UpDown perpetual contract sizing', () => {

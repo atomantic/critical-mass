@@ -2,7 +2,7 @@ import Card from '../ui/Card'
 import SafeLink from '../ui/SafeLink'
 import StatusBadge from '../ui/StatusBadge'
 import { TOUCH_TARGET_RESET } from '../ui/touchTarget'
-import React from 'react'
+import { memo } from 'react'
 import { formatDuration, isUsdQuote, quoteFormatters } from '../../utils/format.mjs'
 import { fieldValue } from '../../utils/regimeFieldValue.mjs'
 import { AGGRESSIVENESS_LEVEL_META, detectAggressivenessLevel } from './aggressiveness'
@@ -164,4 +164,4 @@ function ConfigurationSummary({ config, entryMode, quoteCurrency = 'USD', exchan
   )
 }
 
-export default React.memo(ConfigurationSummary)
+export default memo(ConfigurationSummary)

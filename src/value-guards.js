@@ -26,4 +26,20 @@ const isFiniteNumber = (value) => typeof value === 'number' && Number.isFinite(v
  */
 const round2 = (n) => Math.round(n * 100) / 100;
 
-module.exports = { isPlainObject, isFiniteNumber, round2 };
+/**
+ * Recursively freeze objects and arrays in place so shared read-only caches
+ * cannot be mutated accidentally by callers.
+ * @template T
+ * @param {T} value
+ * @returns {T}
+ */
+const deepFreeze = (value) => {
+  if (!value || typeof value !== 'object' || Object.isFrozen(value)) return value;
+  Object.freeze(value);
+  for (const child of Object.values(value)) {
+    if (child && typeof child === 'object') deepFreeze(child);
+  }
+  return value;
+};
+
+module.exports = { isPlainObject, isFiniteNumber, round2, deepFreeze };

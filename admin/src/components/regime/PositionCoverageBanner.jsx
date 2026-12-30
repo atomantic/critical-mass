@@ -3,7 +3,7 @@ import { formatDateTime } from '../../utils/format.mjs'
 import { Link } from '../../lib/router'
 import Button from '../ui/Button'
 import StatusAlert from '../ui/StatusAlert'
-import React from 'react'
+import { memo } from 'react'
 
 const quantity = new Intl.NumberFormat(undefined, { maximumFractionDigits: 8 })
 
@@ -119,4 +119,4 @@ function PositionCoverageBanner({ coverage, fillDrift, manualTradesAttentionCoun
   )
 }
 
-export default React.memo(PositionCoverageBanner)
+export default memo(PositionCoverageBanner)

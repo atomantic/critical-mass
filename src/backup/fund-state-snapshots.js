@@ -18,6 +18,7 @@ const { JOURNAL_FILENAME: DCA_IMPORT_JOURNAL_FILENAME } = require('../dca-legacy
 const { PLACEMENT_INTENTS_FILENAME, parsePlacementIntentsDocument, assertPlacementIntentRows } = require('../storage/placement-intent-document');
 const { ensureBackupsDirAsync, FUND_STATE_MANIFEST_FILENAME, mapWithConcurrency, readEffectiveConfig, resolvePaths, RETIRED_FUND_STATE_FILENAMES, SILENT_LOGGER } = require('./backup-common');
 const { NON_EXCHANGE_DIRS } = require('./backup-layout-translation');
+const { mapWithConcurrency } = require('../concurrency');
 
 const FUND_STATE_MANIFEST_VERSION = 1;
 // manual-trades.json names the sell and recovery-buy pairs the manual trade

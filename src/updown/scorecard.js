@@ -976,7 +976,10 @@ const createScorecard = ({ io, lastPriceFn, contractFn, getContractHalfSpread, r
     }
   }
 
-  const getMetrics = () => {
+  /**
+   * @param {{perp?: ReturnType<ReturnType<typeof import('./perp-book').createPerpBook>['snapshot']> | null}} [options]
+   */
+  const getMetrics = ({ perp: perpOverride } = {}) => {
     if (cachedOutcomeMetrics?.version !== outcomeVersion) {
       const scored = outcomeBuffer.filter(isScoredOutcome)
       const evaluated = scored.filter(o => o.compositeCorrect != null)
@@ -1019,7 +1022,9 @@ const createScorecard = ({ io, lastPriceFn, contractFn, getContractHalfSpread, r
     }
     const outcomeMetrics = cachedOutcomeMetrics
 
-    const perp = perpBook ? perpBook.snapshot(lastPriceFn()) : null
+    const perp = perpOverride !== undefined
+      ? perpOverride
+      : (perpBook ? perpBook.snapshot(lastPriceFn(), { includeHistory: false }) : null)
 
     return {
       totalPredictions,

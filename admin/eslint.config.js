@@ -115,6 +115,18 @@ export default [
     rules: {
       'no-alert': 'error',
       'no-restricted-imports': ['error', {
+        paths: [
+          {
+            name: 'react',
+            importNames: ['default'],
+            message: "Use direct named imports from 'react' (e.g. import { memo, useState } from 'react') instead of default React import.",
+          },
+          {
+            name: 'react-dom/client',
+            importNames: ['default'],
+            message: "Use direct named imports from 'react-dom/client' (e.g. import { createRoot } from 'react-dom/client') instead of default ReactDOM import.",
+          },
+        ],
         patterns: [{
           group: ['**/usePolling', '**/usePolling.js'],
           message: 'Refresh from realtime events instead of polling',
