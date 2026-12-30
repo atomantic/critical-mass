@@ -356,7 +356,6 @@ function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = nul
             placeholder="Filter settings..."
             clearLabel="Clear"
             className="w-full sm:w-64"
-            inputClass="placeholder-gray-400"
           />
         </div>
       </div>
