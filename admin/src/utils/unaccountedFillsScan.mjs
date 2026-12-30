@@ -93,17 +93,12 @@ export const runUnaccountedFillsScan = async ({
     try {
       const res = await fetchImpl(`/api/${exchange}/regime/unaccounted-fills/jobs/${encodeURIComponent(jobId)}${pairQuery}`)
       const next = await readBody(res)
-      // A 5xx without a job status (e.g. 503 "Engine unavailable" on an IPC
-      // timeout, or a proxy 502/504 HTML page) says nothing about the job itself
-      // — treat it as transient. A failed job answers with its jobId and is
-      // surfaced as terminal below.
-      if (Number(res.status) >= 500 && !next?.jobId) {
+      // A reply with no JSON body, or a 5xx without a job status (e.g. 503
+      // "Engine unavailable" on an IPC timeout, or a proxy 502/504 HTML page),
+      // says nothing about the job itself — treat it as transient. A failed job
+      // answers with its jobId and is surfaced as terminal below.
+      if (next === null || (Number(res.status) >= 500 && !next?.jobId)) {
         throw new Error(replyFailure(res.status, next, 'Scan status unavailable', exchange))
-      }
-      // A non-5xx reply with no JSON body carries no job status to keep polling on.
-      if (next === null) {
-        if (isCancelled()) return { status: 'cancelled' }
-        return { status: 'failed', error: replyFailure(res.status, next, 'Scan status unavailable', exchange) }
       }
       pollErrors = 0
       data = next

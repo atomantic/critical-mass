@@ -153,13 +153,29 @@ describe('runUnaccountedFillsScan (issue #966)', () => {
     });
   }
 
-  it('does not treat a non-JSON 404 status reply as transient', async () => {
-    const gw = fakeGateway({ success: true, pending: true, jobId: 'job-9' }, [htmlReply(404)]);
+  it('gives up after repeated non-JSON 404 status replies with a readable message', async () => {
+    const gw = fakeGateway(
+      { success: true, pending: true, jobId: 'job-9' },
+      [htmlReply(404), htmlReply(404), htmlReply(404)],
+    );
     const out = await mod.runUnaccountedFillsScan({ exchange: 'cryptocom', pairQuery: '', startDate: '2026-01-01', fetchImpl: gw.fetchImpl, sleep });
     assert.equal(out.status, 'failed');
     assert.match(out.error, /^Scan status unavailable: /);
     assert.match(out.error, /could not be found/);
-    assert.equal(gw.calls.length, 2, 'one start and one status read');
+    assert.doesNotMatch(out.error, PARSER_ERROR_RE);
+    assert.equal(gw.calls.length, 4, 'one start and three status reads');
+  });
+
+  it('completes when a malformed 200 status reply is followed by a valid one', async () => {
+    const gw = fakeGateway(
+      { success: true, pending: true, jobId: 'job-13' },
+      [
+        { status: 200, json: async () => { throw new SyntaxError('Unexpected end of JSON input'); } },
+        { success: true, pending: false, jobId: 'job-13', status: 'complete', unaccountedOrders: [] },
+      ],
+    );
+    const out = await mod.runUnaccountedFillsScan({ exchange: 'cryptocom', pairQuery: '', startDate: '2026-01-01', fetchImpl: gw.fetchImpl, sleep });
+    assert.equal(out.status, 'complete');
   });
 
   it('counts a connection cut while reading a 200 status body as transient', async () => {
