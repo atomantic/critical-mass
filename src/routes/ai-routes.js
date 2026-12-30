@@ -36,6 +36,10 @@ module.exports = (app, { providers }) => {
 
   app.get('/api/providers/samples', (req, res) => sendRedacted(res, { providers: providers.samples() }));
 
+  app.post('/api/providers/probe', asyncRoute(async (req, res) => {
+    sendRedacted(res, await providers.probe(req.body || {}));
+  }));
+
   app.post('/api/providers', (req, res) => {
     res.status(201);
     sendRedacted(res, providers.create(req.body || {}));

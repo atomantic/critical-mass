@@ -13,7 +13,9 @@ import ModalDialog from '../ui/ModalDialog'
 import DestructiveConfirmation from '../ui/DestructiveConfirmation'
 import { apiGet, apiPost, apiPut, apiDelete, formatMutationFailure } from '../../utils/apiClient'
 import { formatOperatorErrorText } from '../../utils/formatOperatorError.mjs'
+import { plural } from '../../utils/plural.mjs'
 import { createRequestOwner } from '../../utils/requestOwner.mjs'
+import { Check } from '../icons'
 import { useNotify } from '../useToast'
 
 const PROVIDER_TYPES = { cli: 'CLI (unavailable)', api: 'API' }
@@ -496,8 +498,18 @@ export default function AIProviders() {
 
 function ProviderForm({ provider, onClose, onBeforeSave, onSave }) {
   const [pending, setPending] = useState(false)
+  const [probing, setProbing] = useState(false)
+  const [probeResult, setProbeResult] = useState(null)
   const [error, setError] = useState('')
   const pendingLock = useRef(false)
+  const probeOwnerRef = useRef(null)
+  if (!probeOwnerRef.current) probeOwnerRef.current = createRequestOwner()
+  useEffect(() => () => probeOwnerRef.current.invalidate(), [])
+  const invalidateProbe = () => {
+    probeOwnerRef.current.invalidate()
+    setProbing(false)
+    setProbeResult(null)
+  }
   // Null when the stored endpoint is missing or unparseable; any valid endpoint then counts as a change.
   const originalOrigin = endpointOrigin(provider?.endpoint)
   const hadSavedKey = provider?.apiKey === REDACTED_SECRET
@@ -516,6 +528,7 @@ function ProviderForm({ provider, onClose, onBeforeSave, onSave }) {
   const originChanged = Boolean(hadSavedKey && currentOrigin && currentOrigin !== originalOrigin)
 
   const handleEndpointChange = (endpoint) => {
+    invalidateProbe()
     const nextOrigin = endpointOrigin(endpoint)
     const changedOrigin = Boolean(hadSavedKey && nextOrigin && nextOrigin !== originalOrigin)
     if (changedOrigin && formData.apiKey === REDACTED_SECRET) {
@@ -550,9 +563,46 @@ function ProviderForm({ provider, onClose, onBeforeSave, onSave }) {
     setFormData(prev => ({ ...prev, models }))
   }
 
+  const handleProbe = async () => {
+    if (pendingLock.current || !formData.endpoint.trim()) return
+    const owner = probeOwnerRef.current
+    const generation = owner.claim()
+    const signal = owner.getSignal()
+    setProbing(true)
+    setProbeResult(null)
+    const payload = {
+      endpoint: formData.endpoint,
+      apiKey: formData.apiKey,
+      ...(provider?.id ? { providerId: provider.id } : {}),
+    }
+    const result = await apiPost('/api/providers/probe', payload, { signal })
+    if (!owner.owns(generation)) return
+    setProbing(false)
+    if (result.ok && result.data?.success) {
+      const models = Array.isArray(result.data.models) ? result.data.models : []
+      if (models.length > 0) {
+        setModelsText(models.join(', '))
+        setFormData(prev => ({
+          ...prev,
+          models,
+          defaultModel: prev.defaultModel || models[0],
+        }))
+      }
+      setProbeResult({ success: true, count: models.length })
+      return
+    }
+    const rawError = result.data?.error
+    const message = typeof rawError === 'string' && rawError.trim()
+      ? formatOperatorErrorText(rawError)
+      : formatMutationFailure(result, 'Connection test failed')
+    setProbeResult({ success: false, error: message })
+  }
+
   const handleSubmit = async (e) => {
     e.preventDefault()
     if (pendingLock.current) return
+    probeOwnerRef.current.invalidate()
+    setProbing(false)
     pendingLock.current = true
     setPending(true)
     setError('')
@@ -643,20 +693,52 @@ function ProviderForm({ provider, onClose, onBeforeSave, onSave }) {
             type="password"
             value={formData.apiKey}
             onChange={(apiKey) => {
+              invalidateProbe()
               setKeyClearedForOriginChange(false)
               setFormData(prev => ({ ...prev, apiKey }))
             }}
           />
+          <div className="flex flex-wrap items-center gap-3">
+            <Button
+              variant="secondary"
+              size="compact"
+              onClick={handleProbe}
+              loading={probing}
+              disabled={pending || !formData.endpoint.trim()}
+            >
+              Test &amp; Load Models
+            </Button>
+            {probeResult?.success && (
+              <StatusAlert
+                tone="success"
+                variant="banner"
+                size="compact"
+                className="inline-flex items-center gap-1.5"
+              >
+                <Check size={14} className="shrink-0" aria-hidden="true" />
+                <span>
+                  {probeResult.count > 0
+                    ? `Connected — ${plural(probeResult.count, 'model')} loaded`
+                    : 'Connected — no models returned'}
+                </span>
+              </StatusAlert>
+            )}
+            {probeResult && !probeResult.success && (
+              <StatusAlert
+                tone="error"
+                variant="banner"
+                size="compact"
+                className="w-full"
+              >
+                {probeResult.error}
+              </StatusAlert>
+            )}
+          </div>
           <FormInput
             id={availableModelsId}
             density="standard"
             multiline
-            label={(
-              <>
-                Available Models
-                {formData.type === 'api' && <span className="text-xs text-gray-400 ml-2">(Use Refresh after saving)</span>}
-              </>
-            )}
+            label="Available Models"
             value={modelsText}
             onChange={setModelsText}
             onBlur={handleModelsBlur}

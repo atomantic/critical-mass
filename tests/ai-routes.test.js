@@ -525,6 +525,100 @@ describe('owned AI provider routes', () => {
       assert.deepEqual(readProvidersFile().providers.fixture.models, ['m1']);
     }
   });
+
+  it('probes unsaved credentials without writing providers.json and scrubs errors', async () => {
+    providerBehavior['/v1/models'] = (req, res) => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ data: [{ id: 'gpt-4o' }, { id: 'gpt-4o-mini' }] }));
+
+    const probed = await api('/api/providers/probe', {
+      method: 'POST',
+      body: { endpoint: `${provider.origin}/v1/`, apiKey: 'sk-unsaved-secret' },
+    });
+    assert.equal(probed.status, 200);
+    assert.deepEqual(probed.json, {
+      success: true,
+      endpoint: `${provider.origin}/v1`,
+      models: ['gpt-4o', 'gpt-4o-mini'],
+      error: null,
+    });
+    assert.equal(providerRequests.at(-1)?.auth, 'Bearer sk-unsaved-secret');
+    assert.equal(fs.existsSync(path.join(dataDir, 'providers.json')), false, 'probe must not create providers.json');
+
+    // Invalid endpoint fails validation with 400.
+    const invalid = await api('/api/providers/probe', { method: 'POST', body: { endpoint: 'file:///etc/passwd', apiKey: '' } });
+    assert.equal(invalid.status, 400);
+    assert.match(invalid.json.error, /must use http or https/);
+
+    // Scrubs raw API keys from probe error responses.
+    const secretKey = 'fixture-probe-secret-key';
+    providerFetch = async () => { throw new Error(`Auth failed for ${secretKey} with Bearer raw-token`); };
+    const failed = await api('/api/providers/probe', {
+      method: 'POST',
+      body: { endpoint: `${provider.origin}/v1`, apiKey: secretKey },
+    });
+    assert.equal(failed.status, 200);
+    assert.deepEqual(failed.json, {
+      success: false,
+      endpoint: `${provider.origin}/v1`,
+      models: [],
+      error: 'Auth failed for [REDACTED] with Bearer [REDACTED]',
+    });
+    assert.ok(!failed.text.includes(secretKey));
+  });
+
+  it('preserves stored key on same-origin probe with providerId and blocks cross-origin key reuse', async () => {
+    providerBehavior['/v1/models'] = (req, res) => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ data: [{ id: 'm1' }] }));
+    providerBehavior['/v2/models'] = (req, res) => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ data: [{ id: 'm2' }] }));
+
+    await api('/api/providers', {
+      method: 'POST',
+      body: apiProvider({ id: 'stored', endpoint: `${provider.origin}/v1`, apiKey: 'sk-stored-secret' }),
+    });
+    const beforeProbe = readProvidersFile();
+
+    // Same-origin path edit with REDACTED reuses stored key without modifying providers.json.
+    const sameOrigin = await api('/api/providers/probe', {
+      method: 'POST',
+      body: { providerId: 'stored', endpoint: `${provider.origin}/v2`, apiKey: REDACTED },
+    });
+    assert.equal(sameOrigin.status, 200);
+    assert.deepEqual(sameOrigin.json, { success: true, endpoint: `${provider.origin}/v2`, models: ['m2'], error: null });
+    assert.equal(providerRequests.at(-1)?.auth, 'Bearer sk-stored-secret');
+    assert.deepEqual(readProvidersFile(), beforeProbe);
+
+    // Cross-origin probe without an explicit key fails with 400 and makes no upstream request.
+    const requestsBefore = providerRequests.length;
+    const crossOriginBlocked = await api('/api/providers/probe', {
+      method: 'POST',
+      body: { providerId: 'stored', endpoint: 'https://other.example.invalid/v1', apiKey: REDACTED },
+    });
+    assert.equal(crossOriginBlocked.status, 400);
+    assert.match(crossOriginBlocked.json.error, /requires providing a new API key or clearing it/);
+    assert.equal(providerRequests.length, requestsBefore);
+
+    // Cross-origin probe with explicit blank key succeeds without sending stored key.
+    const otherServer = await listen((req, res) => {
+      providerRequests.push({ url: req.url, method: req.method, auth: req.headers.authorization });
+      res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ data: [{ id: 'local-1' }] }));
+    });
+    try {
+      const explicitBlank = await api('/api/providers/probe', {
+        method: 'POST',
+        body: { providerId: 'stored', endpoint: `${otherServer.origin}/v1`, apiKey: '' },
+      });
+      assert.equal(explicitBlank.status, 200);
+      assert.deepEqual(explicitBlank.json.models, ['local-1']);
+      assert.equal(providerRequests.at(-1)?.auth, undefined);
+    } finally {
+      await otherServer.close();
+    }
+
+    // Unknown providerId returns 404.
+    const missing = await api('/api/providers/probe', {
+      method: 'POST',
+      body: { providerId: 'does-not-exist', endpoint: `${provider.origin}/v1`, apiKey: '' },
+    });
+    assert.equal(missing.status, 404);
+  });
 });
 
 describe('providerStore.chat() timeout and abort composition', () => {

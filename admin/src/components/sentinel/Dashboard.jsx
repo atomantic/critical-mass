@@ -24,6 +24,7 @@ import { useRealtimeConnection } from '../../hooks/useRealtimeConnection'
 import { apiPost, apiPut, apiDelete, describeMutationFailure } from '../../utils/apiClient'
 import { formatOperatorErrorText } from '../../utils/formatOperatorError.mjs'
 import { useNotify } from '../useToast'
+import { Link } from '../../lib/router'
 import { useSentinelContext } from './SentinelContext'
 import SentinelProvider from './SentinelProvider'
 import {
@@ -75,6 +76,7 @@ function SentinelSettings({
   aiLastError,
   aiLastErrorAt,
   aiLastSuccessAt,
+  aiReadiness,
 }) {
   const handleSubmit = event => {
     event.preventDefault()
@@ -133,6 +135,23 @@ function SentinelSettings({
                 value={draft.maxPerHour}
                 onChange={value => onEdit('maxPerHour', value)}
               />
+            )}
+            {draft.aiEnabled && aiReadiness && (
+              aiReadiness.ready ? (
+                <StatusAlert tone="success" variant="inline" className="text-xs sm:col-span-full">
+                  AI provider ready: <span className="font-medium text-white">{aiReadiness.providerName}</span>{' '}
+                  (<code className="text-gray-200">{aiReadiness.defaultModel}</code>)
+                </StatusAlert>
+              ) : (
+                <StatusAlert tone="warning" variant="banner" size="compact" className="sm:col-span-full">
+                  {aiReadiness.providerName
+                    ? `${aiReadiness.providerName}: ${formatOperatorErrorText(aiReadiness.reason || 'AI provider is not ready')}.`
+                    : `${formatOperatorErrorText(aiReadiness.reason || 'No enabled API provider is configured')}.`}{' '}
+                  <Link to="/ai" className="text-blue-300 hover:text-blue-200 underline font-medium">
+                    Configure AI Providers
+                  </Link>
+                </StatusAlert>
+              )
             )}
             {!saved.aiEnabled ? null : aiLastError ? (
               <p className="text-xs text-yellow-300 sm:col-span-full">
@@ -781,6 +800,7 @@ function SentinelDashboardContent() {
                 aiLastError={status.aiLastError}
                 aiLastErrorAt={status.aiLastErrorAt}
                 aiLastSuccessAt={status.aiLastSuccessAt}
+                aiReadiness={status.aiReadiness}
               />
             </PanelErrorBoundary>
           ) : !status && !statusError ? (

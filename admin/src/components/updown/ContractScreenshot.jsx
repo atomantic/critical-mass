@@ -161,21 +161,29 @@ export default function ContractScreenshot({ rootRef: dropZoneRef, saving, onApp
     setPreview(result.data.extracted)
   }, [selectedProvider, selectedModel])
 
+  const effectiveProvider = providers && !providers.some(p => p.id === selectedProvider) ? '' : selectedProvider
+  const uploadDisabled = analyzing || !effectiveProvider
+
   // Drag & drop handlers
-  const onDragOver = useCallback((e) => { e.preventDefault(); setDragOver(true) }, [])
+  const onDragOver = useCallback((e) => {
+    e.preventDefault()
+    if (effectiveProvider) setDragOver(true)
+  }, [effectiveProvider])
   const onDragLeave = useCallback(() => setDragOver(false), [])
   const onDrop = useCallback((e) => {
     e.preventDefault()
     setDragOver(false)
+    if (!effectiveProvider) return
     const file = e.dataTransfer?.files?.[0]
     if (file) analyzeScreenshot(file)
-  }, [analyzeScreenshot])
+  }, [analyzeScreenshot, effectiveProvider])
 
   // Paste handler
   useEffect(() => {
     const el = dropZoneRef.current
     if (!el) return
     const handlePaste = (e) => {
+      if (!effectiveProvider) return
       const items = e.clipboardData?.items
       if (!items) return
       for (const item of items) {
@@ -188,7 +196,7 @@ export default function ContractScreenshot({ rootRef: dropZoneRef, saving, onApp
     }
     el.addEventListener('paste', handlePaste)
     return () => el.removeEventListener('paste', handlePaste)
-  }, [analyzeScreenshot, dropZoneRef])
+  }, [analyzeScreenshot, dropZoneRef, effectiveProvider])
 
   const applyPreview = async ({ withQuote = false } = {}) => {
     if (saving || !preview || recordingRef.current) return
@@ -282,19 +290,26 @@ export default function ContractScreenshot({ rootRef: dropZoneRef, saving, onApp
             type="button"
             aria-label={analyzing ? 'Upload screenshot' : undefined}
             onClick={() => fileInputRef.current?.click()}
-            disabled={analyzing}
-            className={`w-full border-2 border-dashed rounded-lg p-3 text-center cursor-pointer transition-colors focus-visible:ring-2 focus-visible:ring-purple-400 focus-visible:ring-offset-2 focus-visible:ring-offset-gray-800 disabled:pointer-events-none ${
+            disabled={uploadDisabled}
+            className={`w-full border-2 border-dashed rounded-lg p-3 text-center transition-colors focus-visible:ring-2 focus-visible:ring-purple-400 focus-visible:ring-offset-2 focus-visible:ring-offset-gray-800 disabled:pointer-events-none ${
               dragOver
-                ? 'border-purple-400 bg-purple-900/20'
+                ? 'border-purple-400 bg-purple-900/20 cursor-pointer'
                 : analyzing
                   ? 'border-yellow-500/50 bg-yellow-900/10'
-                  : `${DARK_BOUNDARY_TOKENS.inactiveControl} ${DARK_BOUNDARY_TOKENS.inactiveControlHover} hover:bg-gray-700/30`
+                  : !effectiveProvider
+                    ? 'border-gray-700 bg-gray-900/30 opacity-60 cursor-not-allowed'
+                    : `cursor-pointer ${DARK_BOUNDARY_TOKENS.inactiveControl} ${DARK_BOUNDARY_TOKENS.inactiveControlHover} hover:bg-gray-700/30`
             }`}
           >
             {analyzing ? (
               <span className="flex items-center justify-center gap-2 text-yellow-400" aria-hidden="true">
                 <Loader2 size={16} className="animate-spin" />
                 <span className="text-xs">Analyzing screenshot...</span>
+              </span>
+            ) : !effectiveProvider ? (
+              <span className="flex items-center justify-center gap-2 text-gray-400">
+                <Upload size={14} />
+                <span className="text-xs">Add an AI provider to upload screenshots</span>
               </span>
             ) : (
               <span className="flex items-center justify-center gap-2 text-gray-400">
