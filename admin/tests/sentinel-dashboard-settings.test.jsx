@@ -69,6 +69,21 @@ describe('Sentinel dashboard settings', () => {
     expect(screen.queryByText(/Last AI classification succeeded/)).toBeNull()
   })
 
+  it('hides the AI classification notice once AI Classification is saved as off', async () => {
+    aiStatus = { aiLastError: 'provider returned HTTP 401', aiLastErrorAt: '2026-12-13T12:00:00.000Z' }
+    await openSettings()
+    const notice = /Last AI classification failed/
+    expect(await screen.findByText(notice)).toBeTruthy()
+
+    // The saved setting decides, not the unsaved draft.
+    fireEvent.click(field('AI Classification'))
+    expect(screen.getByText(notice)).toBeTruthy()
+
+    save()
+    expect(await screen.findByText('Settings saved.')).toBeTruthy()
+    expect(screen.queryByText(notice)).toBeNull()
+  })
+
   it('loads persisted values and sends the edited settings once on explicit save', async () => {
     await openSettings()
 

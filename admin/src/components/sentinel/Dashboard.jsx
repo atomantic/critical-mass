@@ -134,7 +134,7 @@ function SentinelSettings({
                 onChange={value => onEdit('maxPerHour', value)}
               />
             )}
-            {aiLastError ? (
+            {!saved.aiEnabled ? null : aiLastError ? (
               <p className="text-xs text-yellow-300 sm:col-span-full">
                 Last AI classification failed ({formatOperatorErrorText(aiLastError)}){aiLastErrorAt ? ` at ${new Date(aiLastErrorAt).toLocaleString()}` : ''}. Alerts keep keyword severity.
               </p>

@@ -275,3 +275,59 @@ describe('Sentinel seen-item pruning (issue #1403)', () => {
     assert.deepEqual(service.getAlerts().map(alert => alert.source), ['A']);
   });
 });
+
+describe('Sentinel AI classification status', () => {
+  const makeAiService = () => {
+    const config = {
+      enabled: true,
+      keywords: { critical: ['halt'], warning: [], info: [] },
+      aiClassification: { enabled: true },
+    };
+    let status;
+    let release = Promise.resolve();
+    const service = createSentinelService({ to: () => ({ emit: () => {} }) }, {
+      readJSON: () => null,
+      writeJSON: () => {},
+      DATA_DIR: os.tmpdir(),
+      getSentinelConfig: () => config,
+      fetchAllFeeds: async () => [alertItem],
+      // No active provider: the real classifier records the failure.
+      providers: /** @type {any} */ ({ resolveActive: async () => { status?.(); await release; return null; } }),
+    });
+    const setEnabled = (enabled) => { config.aiClassification = { enabled }; service.applyConfig(); };
+    return { service, setEnabled, hold: (deferred, onCall) => { release = deferred.promise; status = onCall; } };
+  };
+
+  it('clears the error when AI classification is disabled', async () => {
+    const { service, setEnabled } = makeAiService();
+    await service.forcePoll();
+    assert.match(service.getStatus().aiLastError, /No enabled API provider/);
+
+    setEnabled(false);
+    assert.equal(service.getStatus().aiLastError, null);
+    assert.equal(service.getStatus().aiLastErrorAt, null);
+  });
+
+  it('ignores a failure from a call still in flight when AI is disabled', async () => {
+    const { service, setEnabled, hold } = makeAiService();
+    const gate = makeDeferred();
+    const called = makeDeferred();
+    hold(gate, called.resolve);
+    const poll = service.forcePoll();
+    await called.promise;
+
+    setEnabled(false);
+    gate.resolve();
+    await poll;
+    assert.equal(service.getStatus().aiLastError, null);
+  });
+
+  it('clears the error when state is reloaded', async () => {
+    const { service } = makeAiService();
+    await service.forcePoll();
+
+    service.reloadState();
+    assert.equal(service.getStatus().aiLastError, null);
+    assert.equal(service.getStatus().aiLastErrorAt, null);
+  });
+});

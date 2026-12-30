@@ -71,7 +71,12 @@ const createSentinelService = (io, deps) => {
     lastErrorAt: /** @type {string | null} */ (null),
     lastSuccessAt: /** @type {string | null} */ (null),
     /** @param {string} error */
-    recordError(error) { aiStatus.lastError = error; aiStatus.lastErrorAt = new Date().toISOString(); },
+    recordError(error) {
+      // A call still in flight when the operator disables AI must not bring the error back.
+      if (!getSentinelConfig().aiClassification?.enabled) return;
+      aiStatus.lastError = error;
+      aiStatus.lastErrorAt = new Date().toISOString();
+    },
     recordSuccess() { aiStatus.lastError = null; aiStatus.lastSuccessAt = new Date().toISOString(); },
   };
 
@@ -149,6 +154,8 @@ const createSentinelService = (io, deps) => {
     failedPollCount = saved?.failedPollCount || 0;
     feedFailureCount = saved?.feedFailureCount || 0;
     currentFeedOutcome = null;
+    // AI outcomes are in-memory only; a restored state must not keep the old ones.
+    aiStatus.lastError = aiStatus.lastErrorAt = aiStatus.lastSuccessAt = null;
   };
 
   const saveExtraState = () => {
@@ -499,6 +506,9 @@ const createSentinelService = (io, deps) => {
     },
     loadExtraState,
     saveExtraState,
+    onConfigChange: ({ config }) => {
+      if (!config.aiClassification?.enabled) aiStatus.lastError = aiStatus.lastErrorAt = null;
+    },
     migrateAlert,
   });
 };
