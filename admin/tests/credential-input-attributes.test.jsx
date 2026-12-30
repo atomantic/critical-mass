@@ -17,6 +17,10 @@ for (const exchange of ['coinbase', 'gemini']) {
     mockApi([`GET /api/${exchange}/keys`], async () => Response.json({ configured: false, fields: {} }))
     await act(async () => { render(<KeysConfig exchange={exchange} funds={[]} />) })
 
+    // The key field this case is about: Coinbase's private key textarea, Gemini's API secret input.
+    const keySelector = exchange === 'coinbase' ? 'textarea#privateKey' : 'input#apiSecret'
+    const keyField = document.querySelector(keySelector)
+    expect(keyField).not.toBeNull()
     const secretFields = [...document.querySelectorAll('input, textarea')]
     expect(secretFields.length).toBeGreaterThan(0)
     for (const el of secretFields) expectNoAutofill(el)
@@ -26,6 +30,8 @@ for (const exchange of ['coinbase', 'gemini']) {
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: /Show Secrets/ })) })
     // Show Secrets unmasks the same fields in place.
     expect(document.querySelectorAll('input[type="password"]').length).toBe(0)
+    expect(keyField.isConnected).toBe(true)
+    expect(document.querySelector(keySelector)).toBe(keyField)
     for (const el of secretFields) {
       expect(el.isConnected).toBe(true)
       expectNoAutofill(el)
