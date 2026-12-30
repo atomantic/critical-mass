@@ -9,6 +9,7 @@ import Button from '../ui/Button'
 import StatusAlert from '../ui/StatusAlert'
 import PageHeader from '../ui/PageHeader'
 import Card from '../ui/Card'
+import PanelErrorBoundary from '../ui/PanelErrorBoundary'
 import ServiceStatusBar from '../ui/ServiceStatusBar'
 import StatusBadge from '../ui/StatusBadge'
 import ToggleSwitch from '../ui/ToggleSwitch'
@@ -761,38 +762,40 @@ export default function ArbitrageDashboard() {
         <RetryBanner variant="inline" className="justify-between" message={loadError} onRetry={retryLoad} touchTarget="always" size="compact" />
       )}
 
-      <Card>
-        <ServiceStatusBar
-          serviceState={!status ? (monitorError ? 'stopped' : 'loading') : status.running ? 'running' : 'stopped'}
-          serviceLabel={!status ? (monitorError ? 'Unavailable' : 'Loading') : !enabled ? 'Disabled' : status.running ? 'Monitoring' : 'Stopped'}
-          connectionState={connected ? 'live' : 'offline'}
-          actionsClassName="ml-auto"
-          actions={<>
-            <Button onClick={handlePoll} disabled={!enabled} loading={polling} variant="primary" size="compact" touchTarget="always">
-              Poll now
-            </Button>
-            <Button onClick={toggleEnabled} disabled={!toggling && (!config || isBusy('config') || saving)} loading={toggling} variant={enabled ? 'warning' : 'success'} size="compact" touchTarget="always">
-              {enabled ? 'Disable monitor' : 'Enable monitor'}
-            </Button>
-          </>}
-        >
-          {status ? (
-            <div className="text-sm text-gray-400 flex flex-wrap gap-x-4">
-              <span>Polls: {status.pollCount}</span>
-              <span>Last poll: {status.lastPollAt ? formatDateTime(status.lastPollAt, 'local') : '-'}</span>
-              <span>Open opportunities: <span className={status.openOpportunities ? 'text-green-300 font-semibold' : ''}>{status.openOpportunities}</span></span>
-              {status.referenceFx?.enabled && <span>Reference FX: {status.referenceFx.error ? `unavailable (${formatOperatorErrorText(status.referenceFx.error)})` : status.referenceFx.fetchedAt ? formatDateTime(status.referenceFx.fetchedAt, 'local') : '-'}</span>}
-            </div>
-          ) : !monitorError ? (
-            <div aria-hidden="true" className="flex flex-wrap items-center gap-3">
-              <div className="h-4 w-16 rounded-full bg-gray-700/80 motion-safe:animate-pulse" />
-              <div className="h-4 w-20 rounded-full bg-gray-700/80 motion-safe:animate-pulse" />
-              <div className="h-4 w-28 rounded-full bg-gray-700/80 motion-safe:animate-pulse" />
-              <div className="h-4 w-24 rounded-full bg-gray-700/80 motion-safe:animate-pulse" />
-            </div>
-          ) : null}
-        </ServiceStatusBar>
-      </Card>
+      <PanelErrorBoundary title="Arbitrage status" compact onRetry={retryLoad}>
+        <Card>
+          <ServiceStatusBar
+            serviceState={!status ? (monitorError ? 'stopped' : 'loading') : status.running ? 'running' : 'stopped'}
+            serviceLabel={!status ? (monitorError ? 'Unavailable' : 'Loading') : !enabled ? 'Disabled' : status.running ? 'Monitoring' : 'Stopped'}
+            connectionState={connected ? 'live' : 'offline'}
+            actionsClassName="ml-auto"
+            actions={<>
+              <Button onClick={handlePoll} disabled={!enabled} loading={polling} variant="primary" size="compact" touchTarget="always">
+                Poll now
+              </Button>
+              <Button onClick={toggleEnabled} disabled={!toggling && (!config || isBusy('config') || saving)} loading={toggling} variant={enabled ? 'warning' : 'success'} size="compact" touchTarget="always">
+                {enabled ? 'Disable monitor' : 'Enable monitor'}
+              </Button>
+            </>}
+          >
+            {status ? (
+              <div className="text-sm text-gray-400 flex flex-wrap gap-x-4">
+                <span>Polls: {status.pollCount}</span>
+                <span>Last poll: {status.lastPollAt ? formatDateTime(status.lastPollAt, 'local') : '-'}</span>
+                <span>Open opportunities: <span className={status.openOpportunities ? 'text-green-300 font-semibold' : ''}>{status.openOpportunities}</span></span>
+                {status.referenceFx?.enabled && <span>Reference FX: {status.referenceFx.error ? `unavailable (${formatOperatorErrorText(status.referenceFx.error)})` : status.referenceFx.fetchedAt ? formatDateTime(status.referenceFx.fetchedAt, 'local') : '-'}</span>}
+              </div>
+            ) : !monitorError ? (
+              <div aria-hidden="true" className="flex flex-wrap items-center gap-3">
+                <div className="h-4 w-16 rounded-full bg-gray-700/80 motion-safe:animate-pulse" />
+                <div className="h-4 w-20 rounded-full bg-gray-700/80 motion-safe:animate-pulse" />
+                <div className="h-4 w-28 rounded-full bg-gray-700/80 motion-safe:animate-pulse" />
+                <div className="h-4 w-24 rounded-full bg-gray-700/80 motion-safe:animate-pulse" />
+              </div>
+            ) : null}
+          </ServiceStatusBar>
+        </Card>
+      </PanelErrorBoundary>
 
       <WorkspaceTabs
         label="Arbitrage sections"
@@ -809,12 +812,14 @@ export default function ArbitrageDashboard() {
           aria-labelledby="arbitrage-tab-monitor"
           className="space-y-6"
         >
-          <section className="space-y-3">
-            <h2 className="text-lg font-semibold text-white">Open opportunities</h2>
-            {!alerts && !alertsError && <LoadingState variant="card" message="Loading open opportunities..." />}
-            {alerts && openOpportunities.length === 0 && <p className="text-sm text-gray-400">No executable cross-pair opportunities right now.</p>}
-            {openOpportunities.map(a => <OpportunityCard key={a.id} alert={a} onDismiss={handleDismiss} dismissing={isBusy(`dismiss:${a.id}`)} />)}
-          </section>
+          <PanelErrorBoundary title="Open opportunities" resetKeys={[activeTab]} onRetry={reloadAlerts}>
+            <section className="space-y-3">
+              <h2 className="text-lg font-semibold text-white">Open opportunities</h2>
+              {!alerts && !alertsError && <LoadingState variant="card" message="Loading open opportunities..." />}
+              {alerts && openOpportunities.length === 0 && <p className="text-sm text-gray-400">No executable cross-pair opportunities right now.</p>}
+              {openOpportunities.map(a => <OpportunityCard key={a.id} alert={a} onDismiss={handleDismiss} dismissing={isBusy(`dismiss:${a.id}`)} />)}
+            </section>
+          </PanelErrorBoundary>
 
           <section className="space-y-3">
             <h2 className="text-lg font-semibold text-white">Venues</h2>
@@ -837,18 +842,28 @@ export default function ArbitrageDashboard() {
             ) : (
               <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
                 {(status?.venues || []).map(v => (
-                  <VenueCard key={v.id} status={v} venue={snapshot?.venues?.[v.id]} alertBps={config?.alertMinNetBps ?? 50} />
+                  <PanelErrorBoundary
+                    key={v.id}
+                    title={`${v.label || v.id} venue`}
+                    compact
+                    resetKeys={[v.id, activeTab]}
+                    onRetry={reloadMonitor}
+                  >
+                    <VenueCard status={v} venue={snapshot?.venues?.[v.id]} alertBps={config?.alertMinNetBps ?? 50} />
+                  </PanelErrorBoundary>
                 ))}
               </div>
             )}
           </section>
 
           {openDislocations.length > 0 && (
-            <section className="space-y-3">
-              <h2 className="text-sm font-semibold text-gray-300">Watch only ({openDislocations.length})</h2>
-              <p className="text-xs text-gray-400">Pairs with no round trip on their exchange whose book is still tight. Informational, not actionable.</p>
-              {openDislocations.map(a => <OpportunityCard key={a.id} alert={a} onDismiss={handleDismiss} dismissing={isBusy(`dismiss:${a.id}`)} />)}
-            </section>
+            <PanelErrorBoundary title="Watch-only dislocations" resetKeys={[activeTab]} onRetry={reloadAlerts}>
+              <section className="space-y-3">
+                <h2 className="text-sm font-semibold text-gray-300">Watch only ({openDislocations.length})</h2>
+                <p className="text-xs text-gray-400">Pairs with no round trip on their exchange whose book is still tight. Informational, not actionable.</p>
+                {openDislocations.map(a => <OpportunityCard key={a.id} alert={a} onDismiss={handleDismiss} dismissing={isBusy(`dismiss:${a.id}`)} />)}
+              </section>
+            </PanelErrorBoundary>
           )}
 
           {clearHistoryOpen && (
@@ -864,32 +879,36 @@ export default function ArbitrageDashboard() {
               onClose={() => setClearHistoryOpen(false)}
             />
           )}
-          <section className="space-y-3">
-            <div className="flex items-center justify-between">
-              <h2 className="text-lg font-semibold text-white">History</h2>
-              {history.length + dismissed.filter(a => a.status !== 'open').length > 0 && <Button onClick={() => { setClearHistoryError(''); setClearHistoryOpen(true) }} disabled={isBusy('clear-history')} variant="quiet-danger" size="xs" touchTarget="always">Clear history</Button>}
-            </div>
-            {!alerts && !alertsError && <LoadingState variant="list" rows={2} message="Loading alert history..." />}
-            {alerts && history.length === 0 && <p className="text-sm text-gray-400">No closed alerts yet.</p>}
-            {history.map(a => <OpportunityCard key={a.id} alert={a} onDismiss={handleDismiss} dismissing={isBusy(`dismiss:${a.id}`)} />)}
-            {alerts && alertTotal > alerts.length && (
-              <div className="flex flex-wrap items-center gap-3">
-                <span className="text-sm text-gray-400">Showing {alerts.length} of {alertTotal} alerts</span>
-                <Button variant="quiet" size="xs" touchTarget="always" loading={loadingMore || alertsLoading}
-                  onClick={() => alertsError ? reloadAlerts() : loadMoreAlerts()}>
-                  Load more
-                </Button>
+          <PanelErrorBoundary title="Alert history" resetKeys={[activeTab]} onRetry={reloadAlerts}>
+            <section className="space-y-3">
+              <div className="flex items-center justify-between">
+                <h2 className="text-lg font-semibold text-white">History</h2>
+                {history.length + dismissed.filter(a => a.status !== 'open').length > 0 && <Button onClick={() => { setClearHistoryError(''); setClearHistoryOpen(true) }} disabled={isBusy('clear-history')} variant="quiet-danger" size="xs" touchTarget="always">Clear history</Button>}
               </div>
-            )}
-          </section>
+              {!alerts && !alertsError && <LoadingState variant="list" rows={2} message="Loading alert history..." />}
+              {alerts && history.length === 0 && <p className="text-sm text-gray-400">No closed alerts yet.</p>}
+              {history.map(a => <OpportunityCard key={a.id} alert={a} onDismiss={handleDismiss} dismissing={isBusy(`dismiss:${a.id}`)} />)}
+              {alerts && alertTotal > alerts.length && (
+                <div className="flex flex-wrap items-center gap-3">
+                  <span className="text-sm text-gray-400">Showing {alerts.length} of {alertTotal} alerts</span>
+                  <Button variant="quiet" size="xs" touchTarget="always" loading={loadingMore || alertsLoading}
+                    onClick={() => alertsError ? reloadAlerts() : loadMoreAlerts()}>
+                    Load more
+                  </Button>
+                </div>
+              )}
+            </section>
+          </PanelErrorBoundary>
 
           {dismissed.length > 0 && (
-            <section className="space-y-3">
-              <Button onClick={() => setShowDismissed(v => !v)} aria-expanded={showDismissed} variant="quiet" size="xs" touchTarget="always">
-                {showDismissed ? 'Hide' : 'Show'} {plural(dismissed.length, 'dismissed alert')}
-              </Button>
-              {showDismissed && dismissed.map(a => <OpportunityCard key={a.id} alert={a} onDismiss={handleDismiss} />)}
-            </section>
+            <PanelErrorBoundary title="Dismissed alerts" compact resetKeys={[activeTab, showDismissed]} onRetry={reloadAlerts}>
+              <section className="space-y-3">
+                <Button onClick={() => setShowDismissed(v => !v)} aria-expanded={showDismissed} variant="quiet" size="xs" touchTarget="always">
+                  {showDismissed ? 'Hide' : 'Show'} {plural(dismissed.length, 'dismissed alert')}
+                </Button>
+                {showDismissed && dismissed.map(a => <OpportunityCard key={a.id} alert={a} onDismiss={handleDismiss} />)}
+              </section>
+            </PanelErrorBoundary>
           )}
         </div>
       )}
@@ -902,103 +921,105 @@ export default function ArbitrageDashboard() {
           className="space-y-6"
         >
           {(draft || !status) && (
-            <Card as="section" border={dirty ? 'border-amber-500/60' : 'border-gray-700'}>
-              <div className="flex flex-wrap items-center gap-2 mb-4">
-                <h2 className="text-lg font-semibold text-white">Alert settings</h2>
-                {dirty && (
-                  <StatusBadge tone="warning" appearance="soft" size="pill">
-                    Modified
-                  </StatusBadge>
-                )}
-              </div>
-              {draft ? (
-                <>
-                  <fieldset disabled={isBusy('config') || saving} className="min-w-0 space-y-4">
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                      <FormInput label="Home currency" type="text" autoCapitalize="characters" value={draft.homeCurrency}
-                        error={validationErrors.homeCurrency}
-                        onChange={value => editSetting('homeCurrency', value.toUpperCase())}
-                        onBlur={() => markTouched('homeCurrency')} />
-                      {SETTINGS_FIELDS.map(({ key, label, hint, inHomeCurrency }) => (
-                        <FormInput key={key} label={inHomeCurrency ? `${label} (${settingsUnit})` : label}
-                          hint={hint} type="text" inputMode="decimal" value={draft[key]}
-                          error={validationErrors[key]}
-                          onChange={value => editSetting(key, value)}
-                          onBlur={() => markTouched(key)} />
-                      ))}
-                      <DurationInput
-                        label="Poll every"
-                        value={draft.pollIntervalMs}
-                        error={validationErrors.pollIntervalMs}
-                        onChange={value => setField('pollIntervalMs', value)}
-                      />
-                      <FormInput label="Quote currencies" multiline rows={4} value={draft.quoteCurrencies}
-                        hint="Separate currency codes with commas or new lines."
-                        error={validationErrors.quoteCurrencies}
-                        onChange={value => editSetting('quoteCurrencies', value)}
-                        onBlur={() => markTouched('quoteCurrencies')} />
-                      <FormFieldset legend="Reference FX" className="space-y-2">
-                        <ToggleSwitch label="Enable Reference FX" checked={draft.referenceFxEnabled}
-                          onChange={value => setField('referenceFxEnabled', value)} />
-                        {draft.referenceFxEnabled && (
-                          <DurationInput label="Refresh Reference FX every" value={draft.referenceFxRefreshMs}
-                            error={validationErrors.referenceFxRefreshMs}
-                            onChange={value => setField('referenceFxRefreshMs', value)} />
-                        )}
-                      </FormFieldset>
-                    </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                      {Object.entries(draft.venues || {}).map(([id, v]) => {
-                        const venueLabel = status?.venues?.find(s => s.id === id)?.label || id
-                        return (
-                          <FormFieldset
-                            key={id}
-                            variant="card"
-                            padding="p-2"
-                            legend={venueLabel}
-                            className="bg-gray-900/50 border-gray-700/60 text-sm text-gray-300 space-y-1"
-                            legendClassName="text-white"
-                          >
-                            <FormCheckbox
-                              label="Enabled"
-                              labelClassName="text-white"
-                              checked={Boolean(v.enabled)}
-                              onChange={checked => editVenue(id, 'enabled', checked)}
-                            />
-                            <FormInput label="Taker fee (bps)" type="text" inputMode="decimal" value={v.takerFeeBps}
-                              error={validationErrors[`venues.${id}.takerFeeBps`]}
-                              onChange={value => editVenue(id, 'takerFeeBps', value)}
-                              onBlur={() => markTouched(`venues.${id}.takerFeeBps`)}
-                              className="grid grid-cols-[1fr_5rem] items-center gap-x-2 gap-y-1 [&>div]:col-span-2" />
-                          </FormFieldset>
-                        )
-                      })}
-                    </div>
-                    <p className="text-xs text-gray-400">Net edges subtract the taker fee on every leg (FX, buy, sell). Set your own fee tier so alerts match what you would pay. Kraken is read from public data only; it is not a trading venue here.</p>
-                  </fieldset>
-                </>
-              ) : monitorError ? (
-                <RetryBanner
-                  variant="inline"
-                  className="justify-between"
-                  message={`Could not load alert settings: ${monitorError}`}
-                  onRetry={reloadMonitor}
-                  retrying={monitorLoading}
-                  touchTarget="always"
-                  size="compact"
-                />
-              ) : (
-                <div role="status" className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                  <span className="sr-only">Loading alert settings...</span>
-                  {Array.from({ length: SETTINGS_FIELDS.length + 4 }, (_, index) => (
-                    <div key={index} aria-hidden="true" className="space-y-2">
-                      <div className="h-3 w-32 rounded bg-gray-700/80 motion-safe:animate-pulse" />
-                      <div className="h-9 w-full rounded bg-gray-700/60 border border-gray-700 motion-safe:animate-pulse" />
-                    </div>
-                  ))}
+            <PanelErrorBoundary title="Alert settings" resetKeys={[activeTab]} onRetry={reloadMonitor}>
+              <Card as="section" border={dirty ? 'border-amber-500/60' : 'border-gray-700'}>
+                <div className="flex flex-wrap items-center gap-2 mb-4">
+                  <h2 className="text-lg font-semibold text-white">Alert settings</h2>
+                  {dirty && (
+                    <StatusBadge tone="warning" appearance="soft" size="pill">
+                      Modified
+                    </StatusBadge>
+                  )}
                 </div>
-              )}
-            </Card>
+                {draft ? (
+                  <>
+                    <fieldset disabled={isBusy('config') || saving} className="min-w-0 space-y-4">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                        <FormInput label="Home currency" type="text" autoCapitalize="characters" value={draft.homeCurrency}
+                          error={validationErrors.homeCurrency}
+                          onChange={value => editSetting('homeCurrency', value.toUpperCase())}
+                          onBlur={() => markTouched('homeCurrency')} />
+                        {SETTINGS_FIELDS.map(({ key, label, hint, inHomeCurrency }) => (
+                          <FormInput key={key} label={inHomeCurrency ? `${label} (${settingsUnit})` : label}
+                            hint={hint} type="text" inputMode="decimal" value={draft[key]}
+                            error={validationErrors[key]}
+                            onChange={value => editSetting(key, value)}
+                            onBlur={() => markTouched(key)} />
+                        ))}
+                        <DurationInput
+                          label="Poll every"
+                          value={draft.pollIntervalMs}
+                          error={validationErrors.pollIntervalMs}
+                          onChange={value => setField('pollIntervalMs', value)}
+                        />
+                        <FormInput label="Quote currencies" multiline rows={4} value={draft.quoteCurrencies}
+                          hint="Separate currency codes with commas or new lines."
+                          error={validationErrors.quoteCurrencies}
+                          onChange={value => editSetting('quoteCurrencies', value)}
+                          onBlur={() => markTouched('quoteCurrencies')} />
+                        <FormFieldset legend="Reference FX" className="space-y-2">
+                          <ToggleSwitch label="Enable Reference FX" checked={draft.referenceFxEnabled}
+                            onChange={value => setField('referenceFxEnabled', value)} />
+                          {draft.referenceFxEnabled && (
+                            <DurationInput label="Refresh Reference FX every" value={draft.referenceFxRefreshMs}
+                              error={validationErrors.referenceFxRefreshMs}
+                              onChange={value => setField('referenceFxRefreshMs', value)} />
+                          )}
+                        </FormFieldset>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                        {Object.entries(draft.venues || {}).map(([id, v]) => {
+                          const venueLabel = status?.venues?.find(s => s.id === id)?.label || id
+                          return (
+                            <FormFieldset
+                              key={id}
+                              variant="card"
+                              padding="p-2"
+                              legend={venueLabel}
+                              className="bg-gray-900/50 border-gray-700/60 text-sm text-gray-300 space-y-1"
+                              legendClassName="text-white"
+                            >
+                              <FormCheckbox
+                                label="Enabled"
+                                labelClassName="text-white"
+                                checked={Boolean(v.enabled)}
+                                onChange={checked => editVenue(id, 'enabled', checked)}
+                              />
+                              <FormInput label="Taker fee (bps)" type="text" inputMode="decimal" value={v.takerFeeBps}
+                                error={validationErrors[`venues.${id}.takerFeeBps`]}
+                                onChange={value => editVenue(id, 'takerFeeBps', value)}
+                                onBlur={() => markTouched(`venues.${id}.takerFeeBps`)}
+                                className="grid grid-cols-[1fr_5rem] items-center gap-x-2 gap-y-1 [&>div]:col-span-2" />
+                            </FormFieldset>
+                          )
+                        })}
+                      </div>
+                      <p className="text-xs text-gray-400">Net edges subtract the taker fee on every leg (FX, buy, sell). Set your own fee tier so alerts match what you would pay. Kraken is read from public data only; it is not a trading venue here.</p>
+                    </fieldset>
+                  </>
+                ) : monitorError ? (
+                  <RetryBanner
+                    variant="inline"
+                    className="justify-between"
+                    message={`Could not load alert settings: ${monitorError}`}
+                    onRetry={reloadMonitor}
+                    retrying={monitorLoading}
+                    touchTarget="always"
+                    size="compact"
+                  />
+                ) : (
+                  <div role="status" className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                    <span className="sr-only">Loading alert settings...</span>
+                    {Array.from({ length: SETTINGS_FIELDS.length + 4 }, (_, index) => (
+                      <div key={index} aria-hidden="true" className="space-y-2">
+                        <div className="h-3 w-32 rounded bg-gray-700/80 motion-safe:animate-pulse" />
+                        <div className="h-9 w-full rounded bg-gray-700/60 border border-gray-700 motion-safe:animate-pulse" />
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </Card>
+            </PanelErrorBoundary>
           )}
           {activeTab === 'settings' && draft && (
             <StickySaveBar

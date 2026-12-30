@@ -1,5 +1,6 @@
 import PageHeader from './ui/PageHeader'
 import Button from './ui/Button'
+import PanelErrorBoundary from './ui/PanelErrorBoundary'
 import { Suspense, useEffect, useId, useRef, useState } from 'react'
 import { Canvas, useThree } from '@react-three/fiber'
 import useCanvasActive from '../hooks/useCanvasActive'
@@ -125,24 +126,32 @@ const TierPreview = ({ tier, body }) => {
     <div ref={boxRef} className="relative h-48" style={{ background: CANVAS_BG }}>
       <div role="img" aria-label={`${tier.replace('_', ' ')} body preview`} className="h-full w-full">
         {nearView && (
-          <Canvas
-            key={canvasKey}
-            dpr={TIER_CARD_DPR}
-            camera={TIER_CARD_CAMERA}
-            frameloop={paused ? 'demand' : 'always'}
-            gl={TIER_CARD_GL}
-            onCreated={({ gl, invalidate }) => {
-              gl.setClearColor(CANVAS_BG)
-              attachCanvas(gl.domElement, () => {
-                gl.setClearColor(CANVAS_BG)
-                invalidate()
-              })
-            }}
+          <PanelErrorBoundary
+            title={`${tier.replace('_', ' ')} preview`}
+            compact
+            resetKeys={[tier, canvasKey]}
+            onRetry={reloadCanvas}
+            className="h-full flex flex-col justify-between"
           >
-            <Suspense fallback={null}>
-              <SingleBodyScene body={body} paused={paused} bloomSamples={0} />
-            </Suspense>
-          </Canvas>
+            <Canvas
+              key={canvasKey}
+              dpr={TIER_CARD_DPR}
+              camera={TIER_CARD_CAMERA}
+              frameloop={paused ? 'demand' : 'always'}
+              gl={TIER_CARD_GL}
+              onCreated={({ gl, invalidate }) => {
+                gl.setClearColor(CANVAS_BG)
+                attachCanvas(gl.domElement, () => {
+                  gl.setClearColor(CANVAS_BG)
+                  invalidate()
+                })
+              }}
+            >
+              <Suspense fallback={null}>
+                <SingleBodyScene body={body} paused={paused} bloomSamples={0} />
+              </Suspense>
+            </Canvas>
+          </PanelErrorBoundary>
         )}
       </div>
       {contextLost && <WebGLContextFallback compact onReload={reloadCanvas} />}
@@ -223,38 +232,45 @@ const Systems = () => {
         style={{ aspectRatio: '16/9' }}
       >
         {nearView && (
-          <Canvas
-            key={showcaseCanvasKey}
-            dpr={[1, 1.5]}
-            camera={SHOWCASE_CAMERA}
-            frameloop={paused ? 'demand' : 'always'}
-            gl={{ antialias: false, alpha: false }}
-            onCreated={({ gl, invalidate }) => {
-              gl.setClearColor(CANVAS_BG)
-              gl.domElement?.setAttribute?.('aria-describedby', summaryId)
-              attachShowcaseCanvas(gl.domElement, () => {
-                gl.setClearColor(CANVAS_BG)
-                invalidate()
-              })
-            }}
+          <PanelErrorBoundary
+            title={selectedBody ? `${view.replace('_', ' ')} preview` : 'Celestial showcase'}
+            resetKeys={[view, revision, showcaseCanvasKey]}
+            onRetry={reloadShowcaseCanvas}
+            className="h-full flex flex-col justify-between"
           >
-            <Suspense fallback={null}>
-              {selectedBody
-                ? <SingleBodyScene key={view} body={selectedBody} controlsRef={controlsRef} paused={paused} />
-                : (
-                  <CelestialScene
-                    bodies={SHOWCASE_BODIES}
-                    buyOrders={MOCK_BUY_ORDERS}
-                    maxUsdcDeployed={MAX_USDC}
-                    controlsRef={controlsRef}
-                    reducedMotion={paused}
-                    activeBodyId={activeBodyId}
-                    onActiveBodyChange={setActiveBodyId}
-                  />
-                )}
-              <CameraController key={revision} targetView={view} controlsRef={controlsRef} />
-            </Suspense>
-          </Canvas>
+            <Canvas
+              key={showcaseCanvasKey}
+              dpr={[1, 1.5]}
+              camera={SHOWCASE_CAMERA}
+              frameloop={paused ? 'demand' : 'always'}
+              gl={{ antialias: false, alpha: false }}
+              onCreated={({ gl, invalidate }) => {
+                gl.setClearColor(CANVAS_BG)
+                gl.domElement?.setAttribute?.('aria-describedby', summaryId)
+                attachShowcaseCanvas(gl.domElement, () => {
+                  gl.setClearColor(CANVAS_BG)
+                  invalidate()
+                })
+              }}
+            >
+              <Suspense fallback={null}>
+                {selectedBody
+                  ? <SingleBodyScene key={view} body={selectedBody} controlsRef={controlsRef} paused={paused} />
+                  : (
+                    <CelestialScene
+                      bodies={SHOWCASE_BODIES}
+                      buyOrders={MOCK_BUY_ORDERS}
+                      maxUsdcDeployed={MAX_USDC}
+                      controlsRef={controlsRef}
+                      reducedMotion={paused}
+                      activeBodyId={activeBodyId}
+                      onActiveBodyChange={setActiveBodyId}
+                    />
+                  )}
+                <CameraController key={revision} targetView={view} controlsRef={controlsRef} />
+              </Suspense>
+            </Canvas>
+          </PanelErrorBoundary>
         )}
         {showcaseContextLost && <WebGLContextFallback onReload={reloadShowcaseCanvas} />}
       </div>

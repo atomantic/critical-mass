@@ -82,4 +82,81 @@ describe('PanelErrorBoundary', () => {
     expect(screen.getByRole('button', { name: 'Technical details' }).getAttribute('aria-expanded')).toBe('false')
     expect(consoleError).toHaveBeenCalled()
   })
+
+  it('supports compact layout mode while preserving alert semantics and technical details disclosure', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+
+    function BrokenCard() {
+      throw new Error('Malformed card payload')
+    }
+
+    render(
+      <PanelErrorBoundary title="Coinbase / BTC-USDC" compact className="h-full">
+        <BrokenCard />
+      </PanelErrorBoundary>,
+    )
+
+    const alert = screen.getByRole('alert')
+    expect(alert.className).toContain('h-full')
+    const heading = screen.getByRole('heading', { name: 'Coinbase / BTC-USDC unavailable' })
+    expect(heading.className).toContain('text-xs')
+    expect(screen.queryByText('Malformed card payload')).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Technical details' }))
+    expect(screen.getByText('Malformed card payload')).toBeTruthy()
+  })
+
+  it('invokes onRetry when Retry panel is clicked and automatically clears error state when resetKeys change', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const onRetry = vi.fn()
+    let shouldThrow = true
+
+    function SourcePanel({ source }) {
+      if (shouldThrow) throw new Error(`Failed for ${source}`)
+      return <div>Loaded for {source}</div>
+    }
+
+    const { rerender } = render(
+      <PanelErrorBoundary title="Price chart" resetKeys={['coinbase']} onRetry={onRetry}>
+        <SourcePanel source="coinbase" />
+      </PanelErrorBoundary>,
+    )
+
+    expect(screen.getByText('Price chart unavailable')).toBeTruthy()
+
+    // Re-rendering with an equal inline resetKeys array keeps the error state intact.
+    rerender(
+      <PanelErrorBoundary title="Price chart" resetKeys={['coinbase']} onRetry={onRetry}>
+        <SourcePanel source="coinbase" />
+      </PanelErrorBoundary>,
+    )
+    expect(screen.getByText('Price chart unavailable')).toBeTruthy()
+    expect(onRetry).not.toHaveBeenCalled()
+
+    // Changing a value in resetKeys clears the fallback automatically without calling onRetry.
+    shouldThrow = false
+    rerender(
+      <PanelErrorBoundary title="Price chart" resetKeys={['cryptocom']} onRetry={onRetry}>
+        <SourcePanel source="cryptocom" />
+      </PanelErrorBoundary>,
+    )
+    expect(screen.getByText('Loaded for cryptocom')).toBeTruthy()
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(onRetry).not.toHaveBeenCalled()
+
+    // Trigger another error and verify manual Retry panel invokes onRetry and remounts.
+    shouldThrow = true
+    rerender(
+      <PanelErrorBoundary title="Price chart" resetKeys={['kraken']} onRetry={onRetry}>
+        <SourcePanel source="kraken" />
+      </PanelErrorBoundary>,
+    )
+    expect(screen.getByText('Price chart unavailable')).toBeTruthy()
+
+    shouldThrow = false
+    fireEvent.click(screen.getByRole('button', { name: 'Retry panel' }))
+    expect(onRetry).toHaveBeenCalledTimes(1)
+    expect(screen.getByText('Loaded for kraken')).toBeTruthy()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
 })
