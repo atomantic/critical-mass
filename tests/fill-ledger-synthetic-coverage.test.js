@@ -371,13 +371,13 @@ describe('fill-ledger synthetic coverage (issue #1613)', () => {
     };
 
     const serializeState = (state) => JSON.stringify({
-      fills: Array.from(state.fills.entries()).sort(([a], [b]) => a.localeCompare(b)),
+      fills: Array.from(state.fills.entries()),
       cycleIndex: Array.from(state.cycleIndex.entries())
         .sort(([a], [b]) => a.localeCompare(b))
-        .map(([k, v]) => [k, Array.from(v).sort()]),
+        .map(([k, v]) => [k, Array.from(v)]),
       orderIdIndex: Array.from(state.orderIdIndex.entries())
         .sort(([a], [b]) => a.localeCompare(b))
-        .map(([k, v]) => [k, Array.from(v).sort()]),
+        .map(([k, v]) => [k, Array.from(v)]),
       orderSizeIndex: Array.from(state.orderSizeIndex.entries()).sort(([a], [b]) => a.localeCompare(b)),
       syntheticOrders: Array.from(state.syntheticOrders).sort(),
       reconciledTradeIds: Array.from(state.reconciledTradeIds).sort(),
@@ -621,6 +621,116 @@ describe('fill-ledger synthetic coverage (issue #1613)', () => {
       assert.equal(fillsValuesCalls, 0, 'indexed reconciliation helpers must not scan fills.values()');
       assert.equal(state.fills.size, HISTORY_COUNT + 3);
       assert.equal(state.fills.get('hist-2500'), sampleUnrelated, 'unrelated rows must remain untouched');
+    });
+
+    it('preserves canonical Map insertion order and index consistency on actual EACCES rollback for equal and out-of-order timestamps', (t) => {
+      if (process.getuid && process.getuid() === 0) {
+        t.skip('root ignores the read-only directory used to fail atomic publication');
+        return;
+      }
+      const { createFillLedger, getFillLedgerPath } = require('../src/ledger/fill-ledger');
+      const originalNow = Date.now;
+      Date.now = () => NOW;
+      try {
+        // 1. Equal timestamps (and equal ingestedAt):
+        // Canonical order [first, synthetic-s, other], orderIdIndex(target) [first, synthetic-s].
+        {
+          const ledger = createFillLedger('rollback-order-equal');
+          ledger.startNewCycle();
+          ledger.ingestFill(exec('first', 'target', 'buy', 0.01, 2000));
+          ledger.ingestFill(synthetic('synthetic-s', 'target', 'buy', 0.01, 2000));
+          ledger.ingestFill(exec('other', 'other-ord', 'buy', 0.01, 2000));
+
+          const ledgerPath = getFillLedgerPath('rollback-order-equal');
+          const dir = path.dirname(ledgerPath);
+          const beforeCanonicalIds = ledger.getAllFills().map(f => f.tradeId);
+          const beforeOrderIds = ledger.getFillsForOrder('target').map(f => f.tradeId);
+          const beforeCycleIds = ledger.getCurrentCycleFills().map(f => f.tradeId);
+          const beforeFills = structuredClone(ledger.getAllFills());
+          const beforeDisk = fs.readFileSync(ledgerPath, 'utf8');
+
+          assert.deepEqual(beforeCanonicalIds, ['first', 'synthetic-s', 'other']);
+          assert.deepEqual(beforeOrderIds, ['first', 'synthetic-s']);
+
+          let errCode = null;
+          fs.chmodSync(dir, 0o500);
+          try {
+            ledger.ingestFill(exec('real-s', 'target', 'buy', 0.01, 2100));
+          } catch (err) {
+            errCode = err.code || 'thrown';
+          } finally {
+            fs.chmodSync(dir, 0o700);
+          }
+
+          assert.equal(errCode, 'EACCES', 'read-only directory must fail atomic publication with EACCES');
+          assert.deepEqual(ledger.getAllFills().map(f => f.tradeId), ['first', 'synthetic-s', 'other'],
+            'equal-timestamp deletion rollback must preserve canonical Map insertion order');
+          assert.deepEqual(ledger.getFillsForOrder('target').map(f => f.tradeId), ['first', 'synthetic-s'],
+            'orderIdIndex must stay consistent with canonical order after rollback');
+          assert.deepEqual(ledger.getCurrentCycleFills().map(f => f.tradeId), beforeCycleIds);
+          assert.deepEqual(ledger.getAllFills(), beforeFills);
+          assert.equal(ledger.hasProcessedTrade('real-s'), false);
+          assert.equal(ledger.isDirty(), false);
+          assert.equal(fs.readFileSync(ledgerPath, 'utf8'), beforeDisk);
+
+          // Retry succeeds once writable again.
+          const retried = ledger.ingestFill(exec('real-s', 'target', 'buy', 0.01, 2100));
+          assert.equal(retried.ingested, true);
+          assert.deepEqual(ledger.getAllFills().map(f => f.tradeId), ['first', 'other', 'real-s']);
+          assert.deepEqual(ledger.getFillsForOrder('target').map(f => f.tradeId), ['first', 'real-s']);
+        }
+
+        // 2. Out-of-order timestamps (historical arrival ingested after newer fills):
+        // Canonical order [recent, synthetic-mid, historical-other] is reverse-chronological;
+        // rollback must NOT re-sort by timestamp.
+        {
+          const ledger = createFillLedger('rollback-order-historical');
+          ledger.startNewCycle();
+          ledger.ingestFill(exec('recent', 'target', 'buy', 0.01, 2000, { tradeTime: '2026-10-17T02:00:00.000Z' }));
+          ledger.ingestFill(synthetic('synthetic-mid', 'target', 'buy', 0.01, 2000, { tradeTime: '2026-10-17T01:00:00.000Z' }));
+          ledger.ingestFill(exec('historical-other', 'other-ord', 'buy', 0.01, 2000, { tradeTime: '2026-10-17T00:00:00.000Z' }));
+
+          const ledgerPath = getFillLedgerPath('rollback-order-historical');
+          const dir = path.dirname(ledgerPath);
+          const beforeCanonicalIds = ledger.getAllFills().map(f => f.tradeId);
+          const beforeOrderIds = ledger.getFillsForOrder('target').map(f => f.tradeId);
+          const beforeCycleIds = ledger.getCurrentCycleFills().map(f => f.tradeId);
+          const beforeFills = structuredClone(ledger.getAllFills());
+          const beforeDisk = fs.readFileSync(ledgerPath, 'utf8');
+
+          assert.deepEqual(beforeCanonicalIds, ['recent', 'synthetic-mid', 'historical-other']);
+          assert.deepEqual(beforeOrderIds, ['synthetic-mid', 'recent']);
+
+          let errCode = null;
+          fs.chmodSync(dir, 0o500);
+          try {
+            ledger.ingestFill(exec('real-mid', 'target', 'buy', 0.01, 2100, { tradeTime: '2026-10-17T01:00:00.000Z' }));
+          } catch (err) {
+            errCode = err.code || 'thrown';
+          } finally {
+            fs.chmodSync(dir, 0o700);
+          }
+
+          assert.equal(errCode, 'EACCES', 'read-only directory must fail atomic publication with EACCES');
+          assert.deepEqual(ledger.getAllFills().map(f => f.tradeId), ['recent', 'synthetic-mid', 'historical-other'],
+            'out-of-order deletion rollback must preserve original canonical Map insertion order');
+          assert.deepEqual(ledger.getFillsForOrder('target').map(f => f.tradeId), ['synthetic-mid', 'recent'],
+            'orderIdIndex must stay consistent after out-of-order rollback');
+          assert.deepEqual(ledger.getCurrentCycleFills().map(f => f.tradeId), beforeCycleIds);
+          assert.deepEqual(ledger.getAllFills(), beforeFills);
+          assert.equal(ledger.hasProcessedTrade('real-mid'), false);
+          assert.equal(ledger.isDirty(), false);
+          assert.equal(fs.readFileSync(ledgerPath, 'utf8'), beforeDisk);
+
+          // Retry succeeds once writable again.
+          const retried = ledger.ingestFill(exec('real-mid', 'target', 'buy', 0.01, 2100, { tradeTime: '2026-10-17T01:00:00.000Z' }));
+          assert.equal(retried.ingested, true);
+          assert.deepEqual(ledger.getAllFills().map(f => f.tradeId), ['recent', 'historical-other', 'real-mid']);
+          assert.deepEqual(ledger.getFillsForOrder('target').map(f => f.tradeId), ['real-mid', 'recent']);
+        }
+      } finally {
+        Date.now = originalNow;
+      }
     });
   });
 });

@@ -475,8 +475,13 @@ const createSyntheticCoverage = (state) => {
       }
     }
 
+    const hasFullReplacement = (reconciliation.replacements || []).some(item => !item.residual);
+
     return {
       fills: capturedFills,
+      // Lightweight pre-ingest key order (no row clones) so deletion rollback
+      // restores exact canonical Map insertion order without re-sorting.
+      fillOrder: hasFullReplacement ? Array.from(fills.keys()) : null,
       cycleIndex: capturedCycles,
       pendingCorrectionIds: capturedPendingCorrections,
       orderSize: orderSizeIndex.get(fill.orderId),
@@ -487,24 +492,28 @@ const createSyntheticCoverage = (state) => {
   };
 
   const restoreIngestRollback = (snapshot, fill, tradeId) => {
-    /** @type {Array<[string, Fill]>} */
-    const deletedEntries = [];
+    let restoredDeleted = false;
     for (const [id, row] of snapshot.fills) {
       if (row === undefined) {
         fills.delete(id);
-      } else if (fills.has(id)) {
-        fills.set(id, row);
       } else {
-        deletedEntries.push([id, row]);
+        if (!fills.has(id)) restoredDeleted = true;
+        fills.set(id, row);
       }
     }
-    if (deletedEntries.length > 0) {
-      // A full replacement deleted the covered row(s) from `fills`. Re-insert
-      // them in chronological order so `getAllFills()` matches pre-ingest order.
-      const entries = [...deletedEntries, ...fills.entries()];
-      entries.sort(([, a], [, b]) => (a.timestamp - b.timestamp) || (a.ingestedAt - b.ingestedAt));
+    if (restoredDeleted && snapshot.fillOrder) {
+      // A full replacement deleted covered row(s) from `fills`. Rebuild in the
+      // captured pre-ingest key order so canonical Map insertion order stays
+      // identical (including equal or out-of-order timestamps) while unrelated
+      // rows keep their existing object references.
+      /** @type {Array<[string, Fill]>} */
+      const ordered = [];
+      for (const id of snapshot.fillOrder) {
+        const row = fills.get(id);
+        if (row !== undefined) ordered.push([id, row]);
+      }
       fills.clear();
-      for (const [id, row] of entries) fills.set(id, row);
+      for (const [id, row] of ordered) fills.set(id, row);
     }
     for (const [id, ids] of snapshot.cycleIndex) {
       if (ids === undefined) cycleIndex.delete(id);
