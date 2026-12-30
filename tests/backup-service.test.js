@@ -1052,7 +1052,7 @@ describe('backup-service — pruneBackups retention', () => {
       const traceFile = path.join(fakeBin, 'concurrency.log');
       fs.writeFileSync(
         path.join(fakeBin, 'unzip'),
-        `#!/bin/sh\necho "$1" >> "${logFile}"\nif [ "$1" = "-tq" ]; then\n  echo "+ $$" >> "${traceFile}"\n  sleep 0.06\n  echo "- $$" >> "${traceFile}"\nfi\nexec ${realUnzip} "$@"\n`,
+        `#!/bin/sh\necho "$1" >> "${logFile}"\nif [ "$1" = "-tq" ]; then\n  echo "+ $$" >> "${traceFile}"\n  sleep 0.2\n  echo "- $$" >> "${traceFile}"\nfi\nexec ${realUnzip} "$@"\n`,
         { mode: 0o755 },
       );
 
@@ -1074,8 +1074,9 @@ describe('backup-service — pruneBackups retention', () => {
         }
       }
       assert.ok(maxActive >= 2 && maxActive <= 4, `expected bounded concurrency in [2, 4], got maxActive=${maxActive}`);
-      // 8 * 60ms = 480ms serial; at concurrency 4 (2 waves) elapsed is ~120-200ms.
-      assert.ok(elapsedMs < 400, `expected concurrent cold listing to beat serial 480ms baseline (elapsed=${elapsedMs}ms)`);
+      // 8 * 200ms = 1600ms serial; at concurrency 4 (2 waves) elapsed is 400ms plus
+      // process start-up, which alone can take 300ms on macOS.
+      assert.ok(elapsedMs < 1200, `expected concurrent cold listing to beat serial 1600ms baseline (elapsed=${elapsedMs}ms)`);
     });
 
     it('prunes in bounded waves without testing archives older than keep even when keep exceeds concurrency (#3005)', async () => {

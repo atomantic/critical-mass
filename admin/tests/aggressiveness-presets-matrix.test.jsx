@@ -87,6 +87,18 @@ const mergePresetPatch = (base, patch) => {
 
 const originalMatchMedia = window.matchMedia
 
+const useNarrowViewport = () => {
+  window.matchMedia = vi.fn().mockImplementation((query) => ({
+    matches: query.includes('max-width'),
+    media: query,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  }))
+}
+
+const firstTierInput = (container, tier) =>
+  container.querySelector(`[data-preset-cell="${tier}.${PRESET_FIELDS[0].key}"] input`)
+
 afterEach(() => {
   window.matchMedia = originalMatchMedia
 })
@@ -102,6 +114,11 @@ describe('AggressivenessPresets fleet impact and side-by-side matrix', () => {
     )
 
     await screen.findByLabelText('Aggressive Entry Offset (bps)')
+
+    const region = screen.getByRole('region', { name: 'Global aggressiveness presets' })
+    expect(region.getAttribute('data-preset-layout')).toBe('desktop')
+    expect(region.getAttribute('tabindex')).toBe('0')
+    expect(within(region).getByRole('table', { name: 'Global aggressiveness presets' }).querySelector('caption')).toBeTruthy()
 
     // All 10 preset fields are visible immediately without expanding accordions.
     for (const field of PRESET_FIELDS) {
@@ -183,8 +200,11 @@ describe('AggressivenessPresets fleet impact and side-by-side matrix', () => {
     expect(diffPanel.textContent).toContain('Configured auto-follow (applies if running & eligible): AVAX-USDC')
 
     // Per-tier Reset restores Aggressive and hides StickySaveBar
-    fireEvent.click(screen.getByRole('button', { name: 'Reset Aggressive tier' }))
+    const reset = screen.getByRole('button', { name: 'Reset Aggressive tier' })
+    reset.focus()
+    fireEvent.click(reset)
     expect(container.querySelector('[data-settings-save-bar]')).toBeNull()
+    expect(document.activeElement).toBe(firstTierInput(container, 'aggressive'))
     expect(container.querySelector('[data-preset-cell="aggressive.entryOffsetBps"]').getAttribute('data-modified')).toBeNull()
     expect(screen.getByLabelText('Aggressive Entry Offset (bps)').value).toBe('12')
 
@@ -369,12 +389,7 @@ describe('AggressivenessPresets fleet impact and side-by-side matrix', () => {
   })
 
   it('renders a responsive single-tier segmented fallback on narrow viewports', async () => {
-    window.matchMedia = vi.fn().mockImplementation((query) => ({
-      matches: true,
-      media: query,
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-    }))
+    useNarrowViewport()
     mockApi(['GET /api/presets/aggressiveness'], async () => jsonReply({ presets: FULL_PRESETS }))
 
     const { container } = render(
@@ -400,5 +415,49 @@ describe('AggressivenessPresets fleet impact and side-by-side matrix', () => {
     fireEvent.change(screen.getByLabelText('Entry Offset (bps)'), { target: { value: '10' } })
     expect(screen.getByText('was 12')).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Save Presets' })).toBeTruthy()
+
+    // The dirty badge is plain text: no tier name repeated, no labelled span
+    const dirtyTab = screen.getByRole('tab', { name: /^Aggressive\s*Unsaved$/ })
+    expect(dirtyTab.querySelector('[aria-label]')).toBeNull()
+
+    // Reset moves focus to the remounted first input of the tier
+    const reset = screen.getByRole('button', { name: 'Reset Aggressive tier' })
+    reset.focus()
+    fireEvent.click(reset)
+    expect(document.activeElement).toBe(firstTierInput(container, 'aggressive'))
+    expect(screen.getByRole('tab', { name: 'Aggressive' })).toBeTruthy()
+  })
+
+  it('links narrow tier tabs to panels and switches them from the keyboard', async () => {
+    useNarrowViewport()
+    mockApi(['GET /api/presets/aggressiveness'], async () => jsonReply({ presets: FULL_PRESETS }))
+
+    render(<AggressivenessPresets funds={SAMPLE_FUNDS} fundsLoaded={true} />)
+    await screen.findByRole('tablist', { name: 'Aggressiveness tiers' })
+
+    const expectSelected = (selected) => {
+      for (const tab of screen.getAllByRole('tab')) {
+        const isSelected = tab.textContent === selected
+        expect(tab.getAttribute('aria-selected')).toBe(String(isSelected))
+        expect(tab.tabIndex).toBe(isSelected ? 0 : -1)
+        const panel = document.getElementById(tab.getAttribute('aria-controls'))
+        expect(panel.getAttribute('role')).toBe('tabpanel')
+        expect(panel.getAttribute('aria-labelledby')).toBe(tab.id)
+        expect(panel.hidden).toBe(!isSelected)
+      }
+    }
+
+    expectSelected('Conservative')
+    for (const [key, next] of [
+      ['ArrowRight', 'Moderate'],
+      ['End', 'Maximum'],
+      ['ArrowRight', 'Conservative'],
+      ['ArrowLeft', 'Maximum'],
+      ['Home', 'Conservative'],
+    ]) {
+      fireEvent.keyDown(screen.getByRole('tab', { selected: true }), { key })
+      expect(document.activeElement).toBe(screen.getByRole('tab', { name: next }))
+      expectSelected(next)
+    }
   })
 })

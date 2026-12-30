@@ -9,7 +9,7 @@ const config = require('../config/config-utils');
 const exchanges = require('../config/exchanges');
 const { IPC_ERROR_CODE } = require('../ipc/ipc-protocol');
 const { createContextLogger } = require('../logger');
-const { scrubSecretText } = require('../gateway/ai-security');
+const { scrubSecretText, stripStackFrames } = require('../gateway/ai-security');
 
 const routeUtilsLogger = createContextLogger({ module: 'route-utils' });
 
@@ -96,16 +96,16 @@ const IPC_FAILURE_KIND = Symbol('ipcFailureKind');
  */
 const engineError = (err) => {
   const handlerFailure = err?.code === IPC_ERROR_CODE.HANDLER;
-  const safeMessage = scrubSecretText(err?.message).replace(/\r?\n\s*at\s[\s\S]*$/, '');
+  const safeMessage = scrubSecretText(stripStackFrames(err?.message));
   if (handlerFailure) {
-    routeUtilsLogger.error(`❌ Engine handler failed: ${err.message}`, { action: 'engine-handler-error', error: err.message });
+    routeUtilsLogger.error(`❌ Engine handler failed: ${safeMessage}`, { action: 'engine-handler-error', error: safeMessage });
   }
   /** @type {{success: false, error: string}} */
   const result = {
     success: false,
     error: handlerFailure
       ? `Engine error: ${safeMessage || 'Internal server error'}`
-      : `Engine unavailable: ${err?.message}`,
+      : `Engine unavailable: ${safeMessage}`,
   };
   Object.defineProperty(result, IPC_FAILURE_STATUS, { value: handlerFailure ? 500 : 503 });
   Object.defineProperty(result, IPC_FAILURE_KIND, {

@@ -51,6 +51,11 @@ function fundLabelOf(exchange, pair) {
   return `${exchange} · ${pair}`
 }
 
+// Accessible name of a row's "Restore Fund State" button, which repeats per row.
+function fundRestoreLabel(exchange, pair, snapshotId) {
+  return `Restore fund state for ${fundKeyOf(exchange, pair)} from ${snapshotId}`
+}
+
 const LOCK_ICON = (
   <svg
     aria-hidden="true"
@@ -178,7 +183,7 @@ function RestoreDialog({ blockedWriters, busy, blocked = false, onRestore, child
       touchTarget="always"
       actionsClassName="flex flex-wrap justify-end gap-2"
       extraActions={blockedWriters && (
-        <Button variant="destructive" touchTarget="always" disabled={busy || blocked} onClick={() => onRestore(true)}>
+        <Button variant="destructive" touchTarget="always" loading={busy} disabled={blocked && !busy} onClick={() => onRestore(true)}>
           Force Restore Anyway
         </Button>
       )}
@@ -382,6 +387,21 @@ function BackupRestore() {
         ? 'Deletion in progress — backup actions are temporarily locked'
         : null
 
+  // A deleted row takes the dialog's focus-return target with it. Once the
+  // dialog has closed and the row actions are enabled again, focus the archive
+  // that took its place, or the heading when none are left.
+  const deletedArchiveIndexRef = useRef(null)
+  const archiveListRef = useRef(null)
+  const archivesHeadingRef = useRef(null)
+  useEffect(() => {
+    const index = deletedArchiveIndexRef.current
+    if (index === null || deleteConfirm || backupActionBusy) return
+    deletedArchiveIndexRef.current = null
+    const restoreButtons = archiveListRef.current?.querySelectorAll('[data-archive-restore]') ?? []
+    const target = restoreButtons[Math.min(index, restoreButtons.length - 1)] ?? archivesHeadingRef.current
+    target?.focus()
+  }, [deleteConfirm, backupActionBusy])
+
   const compatibilityUrl = `/api/backups/${restoreTarget}/compatibility`
   const {
     data: compatibility,
@@ -493,6 +513,7 @@ function BackupRestore() {
   const handleExecuteDelete = () => {
     if (!deleteConfirm) return
     const { filename } = deleteConfirm
+    const index = backups.findIndex(backup => backup.filename === filename)
     return runLocked(BACKUP_MUTATION_LOCK, async () => {
       setDeleting(filename)
       try {
@@ -501,6 +522,9 @@ function BackupRestore() {
           throw new Error(`Could not delete ${filename}: ${describeMutationFailure(result, result.data?.error || formatHttpStatusError(result.status, { mutation: true }))}`)
         }
         notify('success', `Deleted ${filename}`)
+        // Drop the row now, so the focus target does not depend on the re-read.
+        setData(previous => ({ ...previous, backups: previous.backups.filter(backup => backup.filename !== filename) }))
+        deletedArchiveIndexRef.current = index
         reload()
       } finally {
         setDeleting(null)
@@ -725,33 +749,37 @@ function BackupRestore() {
               Could not check archive compatibility: {compatibilityError}.
             </StatusAlert>
           )}
-          {compatibility?.legacy && <p>This legacy archive restores data files only and keeps the current fund configuration.</p>}
-          {compatibility?.compatible && <p>The archive replaces the fund configuration. This machine keeps its credentials.</p>}
-          {compatibility?.compatible && !compatibility.legacy && Array.isArray(compatibility.funds) && (
-            compatibility.funds.length > 0 ? (
-              <div>
-                <p>This archive restores {plural(compatibility.funds.length, 'fund')}:</p>
-                <ul className="list-disc pl-5">
-                  {compatibility.funds.map(f => <li key={`${f.exchange}/${f.pair}`}>{f.exchange}/{f.pair} · {f.dryRun ? 'dry-run' : 'live'}</li>)}
-                </ul>
-              </div>
-            ) : (
-              <p>This archive carries no configured funds.</p>
-            )
-          )}
+          {/* Mounted with the dialog so the async result is announced. Alerts
+              announce themselves, so they stay outside to avoid reading twice. */}
+          <div aria-live="polite" className="space-y-2">
+            {compatibility?.legacy && <p>This legacy archive restores data files only and keeps the current fund configuration.</p>}
+            {compatibility?.compatible && <p>The archive replaces the fund configuration. This machine keeps its credentials.</p>}
+            {compatibility?.compatible && !compatibility.legacy && Array.isArray(compatibility.funds) && (
+              compatibility.funds.length > 0 ? (
+                <div>
+                  <p>This archive restores {plural(compatibility.funds.length, 'fund')}:</p>
+                  <ul className="list-disc pl-5">
+                    {compatibility.funds.map(f => <li key={`${f.exchange}/${f.pair}`}>{f.exchange}/{f.pair} · {f.dryRun ? 'dry-run' : 'live'}</li>)}
+                  </ul>
+                </div>
+              ) : (
+                <p>This archive carries no configured funds.</p>
+              )
+            )}
+            {compatibility?.droppedFields?.length > 0 && <p>Settings from a newer build will be skipped: {compatibility.droppedFields.join(', ')}.</p>}
+            {compatibility?.legacyLayout && <p>Legacy data files will move into the per-fund layout.</p>}
+          </div>
           {compatibility && !compatibility.legacy && !compatibility.compatible && (
             <StatusAlert tone="error" variant="inline">Archive configuration cannot be applied. {compatibility.error}</StatusAlert>
           )}
           {removedFunds.length > 0 && (
-            <div className="text-red-200">
+            <div role="alert" className="text-red-200">
               <p>These funds will be removed from the configuration. Check any live exchange orders before restoring.</p>
               <ul className="list-disc pl-5">
                 {removedFunds.map(f => <li key={`${f.exchange}/${f.pair}`}>{f.exchange}/{f.pair}{f.hasStateOnDisk && ' · has state on disk'}</li>)}
               </ul>
             </div>
           )}
-          {compatibility?.droppedFields?.length > 0 && <p>Settings from a newer build will be skipped: {compatibility.droppedFields.join(', ')}.</p>}
-          {compatibility?.legacyLayout && <p>Legacy data files will move into the per-fund layout.</p>}
           {compatibility?.layoutConflicts?.length > 0 && (
             <StatusAlert tone="error" variant="inline">Resolve conflicting archive copies before restoring: {compatibility.layoutConflicts.map(c => `${c.artifact} (vs ${c.existing})`).join(', ')}.</StatusAlert>
           )}
@@ -819,7 +847,15 @@ function BackupRestore() {
                 <p className="text-gray-400 text-sm">
                   No fund-state snapshots found for <span className="font-mono text-gray-200">{selectedFund}</span>.
                 </p>
-                <Button variant="secondary" size="xs" onClick={() => handleFundChange('')}>
+                <Button
+                  variant="secondary"
+                  size="xs"
+                  onClick={() => {
+                    // This button unmounts with the empty state.
+                    document.getElementById('fund-state-filter')?.focus()
+                    handleFundChange('')
+                  }}
+                >
                   Show all funds
                 </Button>
               </div>
@@ -861,6 +897,7 @@ function BackupRestore() {
                               className="font-medium"
                               onClick={() => handleRestoreFundState(snapshot.snapshotId, fund.exchange, fund.pair, snapshot.placementIntentsCaptured)}
                               disabled={backupActionBusy}
+                              aria-label={fundRestoreLabel(fund.exchange, fund.pair, snapshot.snapshotId)}
                             >
                               Restore Fund State
                             </Button>
@@ -905,6 +942,7 @@ function BackupRestore() {
                               className="font-medium"
                               onClick={() => handleRestoreFundState(entry.snapshotId, group.exchange, group.pair, entry.placementIntentsCaptured)}
                               disabled={backupActionBusy}
+                              aria-label={fundRestoreLabel(group.exchange, group.pair, entry.snapshotId)}
                             >
                               Restore Fund State
                             </Button>
@@ -939,13 +977,13 @@ function BackupRestore() {
         >
           <Card padding="p-6">
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-4">
-              <h2 className="text-lg font-semibold">Full Archives ({backups.length})</h2>
+              <h2 ref={archivesHeadingRef} tabIndex={-1} className="text-lg font-semibold">Full Archives ({backups.length})</h2>
               {renderLockNotice()}
             </div>
             {backups.length === 0 ? (
               <p className="text-gray-400 text-sm">No backups yet. Create one manually or wait for the scheduled backup.</p>
             ) : (
-              <div className="space-y-2">
+              <div ref={archiveListRef} className="space-y-2">
                 {backups.map(backup => (
                   <div key={backup.filename} className="flex items-center justify-between p-3 bg-gray-700/50 rounded-lg">
                     <div className="flex-1 min-w-0">
@@ -961,6 +999,8 @@ function BackupRestore() {
                         className="font-medium"
                         onClick={() => { if (!isLocked(BACKUP_MUTATION_LOCK)) setRestoreTarget(backup.filename) }}
                         disabled={backupActionBusy}
+                        aria-label={`Restore ${backup.filename}`}
+                        data-archive-restore
                       >
                         Restore
                       </Button>
@@ -971,6 +1011,7 @@ function BackupRestore() {
                         onClick={() => handleDelete(backup.filename)}
                         loading={deleting === backup.filename}
                         disabled={backupActionBusy || Boolean(deleteConfirm && deleteConfirm.filename === backup.filename)}
+                        aria-label={`Delete ${backup.filename}`}
                       >
                         Delete
                       </Button>

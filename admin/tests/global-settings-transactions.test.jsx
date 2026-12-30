@@ -289,13 +289,15 @@ describe('backup list refreshes', () => {
     const { routes } = await mount(BackupRestore, { [readBackups]: backupList([backup]) })
     change('Max Backups', '9')
     fireEvent.click(screen.getByRole('tab', { name: /Full Archives/ }))
-    click('Delete')
+    click('Delete fixture.zip')
     routes['DELETE /api/backups/fixture.zip'] = { success: true }
-    routes[readBackups] = backupList()
+    // The row is dropped locally; a file only the re-read lists proves the refresh.
+    routes[readBackups] = backupList([{ ...backup, filename: 'newer.zip' }])
     await act(async () => { click('Delete Backup') })
+    expect(await screen.findByText('newer.zip')).toBeTruthy()
     await waitFor(() => expect(screen.queryByText(backup.filename)).toBeNull())
     expect(toast('Deleted fixture.zip')).toBeTruthy()
-    expect(screen.queryByRole('button', { name: 'Delete', exact: true })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Delete fixture.zip' })).toBeNull()
     fireEvent.click(screen.getByRole('tab', { name: /Settings/ }))
     expect(input('Max Backups').value).toBe('9')
   })

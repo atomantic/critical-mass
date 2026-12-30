@@ -287,7 +287,7 @@ describe('BackupRestore shared cross-action locks and lock notice', () => {
     renderWithToasts(<BackupRestore />)
     fireEvent.click(await screen.findByRole('button', { name: /snap-1/ }))
     fireEvent.click(screen.getByRole('button', { name: /snap-2/ }))
-    const fundRestoreButtons = await screen.findAllByRole('button', { name: 'Restore Fund State' })
+    const fundRestoreButtons = await screen.findAllByRole('button', { name: /^Restore fund state for/ })
     expect(fundRestoreButtons).toHaveLength(2)
 
     fireEvent.click(fundRestoreButtons[0])
@@ -299,14 +299,14 @@ describe('BackupRestore shared cross-action locks and lock notice', () => {
     })
 
     expect(screen.getByRole('button', { name: 'Create Backup Now' }).disabled).toBe(true)
-    for (const btn of screen.getAllByRole('button', { name: 'Restore Fund State' })) {
+    for (const btn of screen.getAllByRole('button', { name: /^Restore fund state for/ })) {
       expect(btn.disabled).toBe(true)
     }
 
     fireEvent.click(screen.getByRole('tab', { name: /Full Archives/ }))
     expect(screen.getByText('Restore in progress — backup actions are temporarily locked')).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Restore' }).disabled).toBe(true)
-    expect(screen.getByRole('button', { name: 'Delete' }).disabled).toBe(true)
+    expect(screen.getByRole('button', { name: /^Restore backup-/ }).disabled).toBe(true)
+    expect(screen.getByRole('button', { name: /^Delete backup-/ }).disabled).toBe(true)
 
     await act(async () => {
       restoreDeferred.resolve(jsonReply({ success: true, filesRestored: 1 }))
@@ -316,8 +316,8 @@ describe('BackupRestore shared cross-action locks and lock notice', () => {
       expect(screen.queryByText('Restore in progress — backup actions are temporarily locked')).toBeNull()
     })
     expect(screen.getByRole('button', { name: 'Create Backup Now' }).disabled).toBe(false)
-    expect(screen.getByRole('button', { name: 'Restore' }).disabled).toBe(false)
-    expect(screen.getByRole('button', { name: 'Delete' }).disabled).toBe(false)
+    expect(screen.getByRole('button', { name: /^Restore backup-/ }).disabled).toBe(false)
+    expect(screen.getByRole('button', { name: /^Delete backup-/ }).disabled).toBe(false)
     expect(writes).toHaveLength(1)
   })
 
@@ -344,14 +344,14 @@ describe('BackupRestore shared cross-action locks and lock notice', () => {
 
     expect(writes).toHaveLength(1)
     expect(screen.getByText('Backup in progress — backup actions are temporarily locked')).toBeTruthy()
-    for (const btn of screen.getAllByRole('button', { name: 'Restore Fund State' })) {
+    for (const btn of screen.getAllByRole('button', { name: /^Restore fund state for/ })) {
       expect(btn.disabled).toBe(true)
     }
 
     fireEvent.click(screen.getByRole('tab', { name: /Full Archives/ }))
     expect(screen.getByText('Backup in progress — backup actions are temporarily locked')).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Restore' }).disabled).toBe(true)
-    expect(screen.getByRole('button', { name: 'Delete' }).disabled).toBe(true)
+    expect(screen.getByRole('button', { name: /^Restore backup-/ }).disabled).toBe(true)
+    expect(screen.getByRole('button', { name: /^Delete backup-/ }).disabled).toBe(true)
 
     await act(async () => {
       createDeferred.resolve(jsonReply({ filename: 'b-new.tar.gz', sizeBytes: 100 }))
@@ -359,7 +359,7 @@ describe('BackupRestore shared cross-action locks and lock notice', () => {
     await waitFor(() => {
       expect(screen.queryByText('Backup in progress — backup actions are temporarily locked')).toBeNull()
     })
-    expect(screen.getByRole('button', { name: 'Restore' }).disabled).toBe(false)
+    expect(screen.getByRole('button', { name: /^Restore backup-/ }).disabled).toBe(false)
   })
 })
 
@@ -379,10 +379,10 @@ describe('AIProviders per-provider request ownership for connectivity tests', ()
 
     renderWithToasts(<AIProviders />)
     const primaryCard = (await screen.findByRole('heading', { name: 'Primary API' })).closest('.rounded-lg')
-    fireEvent.click(within(primaryCard).getByRole('button', { name: 'Test' }))
+    fireEvent.click(within(primaryCard).getByRole('button', { name: 'Test Primary API' }))
 
     // Edit and save while test is still in flight
-    fireEvent.click(within(primaryCard).getByRole('button', { name: 'Edit' }))
+    fireEvent.click(within(primaryCard).getByRole('button', { name: 'Edit Primary API' }))
     const dialog = within(screen.getByRole('dialog', { name: 'Edit Provider' }))
     fireEvent.change(dialog.getByLabelText('Name *'), { target: { value: 'Primary API v2' } })
     fireEvent.click(dialog.getByRole('button', { name: 'Save' }))
@@ -410,11 +410,11 @@ describe('AIProviders per-provider request ownership for connectivity tests', ()
     const primaryCard = (await screen.findByRole('heading', { name: 'Primary API' })).closest('.rounded-lg')
     const secondaryCard = screen.getByRole('heading', { name: 'Secondary API' }).closest('.rounded-lg')
 
-    fireEvent.click(within(primaryCard).getByRole('button', { name: 'Test' }))
-    fireEvent.click(within(secondaryCard).getByRole('button', { name: 'Test' }))
+    fireEvent.click(within(primaryCard).getByRole('button', { name: 'Test Primary API' }))
+    fireEvent.click(within(secondaryCard).getByRole('button', { name: 'Test Secondary API' }))
 
     // Toggle p1 while both tests are in flight
-    fireEvent.click(within(primaryCard).getByRole('button', { name: 'Disable' }))
+    fireEvent.click(within(primaryCard).getByRole('button', { name: 'Disable Primary API' }))
 
     await act(async () => {
       p1Deferred.resolve(jsonReply({ success: true, version: 'stale-p1' }))
@@ -443,9 +443,9 @@ describe('AIProviders per-provider request ownership for connectivity tests', ()
 
     renderWithToasts(<AIProviders />)
     const primaryCard = (await screen.findByRole('heading', { name: 'Primary API' })).closest('.rounded-lg')
-    fireEvent.click(within(primaryCard).getByRole('button', { name: 'Test' }))
+    fireEvent.click(within(primaryCard).getByRole('button', { name: 'Test Primary API' }))
 
-    fireEvent.click(within(primaryCard).getByRole('button', { name: 'Delete' }))
+    fireEvent.click(within(primaryCard).getByRole('button', { name: 'Delete Primary API' }))
     const dialog = screen.getByRole('dialog')
     fireEvent.click(within(dialog).getByRole('button', { name: 'Delete provider' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())

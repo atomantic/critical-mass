@@ -108,6 +108,18 @@ describe('gateway shutdown owns admitted work', () => {
     assert.equal(calls.at(-1), 'exit:0');
   });
 
+  it('drains an admitted read-only POST probe, which is not a backup writer, before exiting', async () => {
+    const { gateway, calls } = makeGateway();
+    const res = new EventEmitter();
+    gateway.middleware({ method: 'POST', path: '/api/providers/probe' }, res, () => {});
+    const shutdown = gateway.shutdown('SIGTERM');
+    await settle();
+    assert.deepEqual(calls, ['cancel', 'producers']);
+    res.emit('finish');
+    await shutdown;
+    assert.equal(calls.at(-1), 'exit:0');
+  });
+
   it('exits once with failure on a hung task, without changing its recovery data', async () => {
     const work = deferred();
     const recovery = { placementIntent: 'persisted' };

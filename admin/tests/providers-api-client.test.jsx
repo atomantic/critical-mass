@@ -24,21 +24,21 @@ const stubProviders = (write) => mockApi([
 it('joins validation errors when a provider write is rejected', async () => {
   stubProviders(() => reply(400, { errors: ['endpoint is required', 'timeout must be positive'] }))
   render(<AIProviders />)
-  fireEvent.click(await screen.findByRole('button', { name: 'Disable' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Disable Example API' }))
   expect((await screen.findByRole('alert')).textContent).toBe('endpoint is required; timeout must be positive')
 })
 
 it('says a provider write may have been applied when the reply never arrived', async () => {
   stubProviders(() => { throw new TypeError('Failed to fetch') })
   render(<AIProviders />)
-  fireEvent.click(await screen.findByRole('button', { name: 'Disable' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Disable Example API' }))
   expect((await screen.findByRole('alert')).textContent).toMatch(/Failed to fetch.*may have reached the server/)
 })
 
 it('accepts a provider write that answers without a body', async () => {
   stubProviders(() => new Response(null, { status: 204 }))
   render(<AIProviders />)
-  fireEvent.click(await screen.findByRole('button', { name: 'Disable' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Disable Example API' }))
   await vi.waitFor(() => expect(fetch).toHaveBeenCalledWith('/api/providers/p1', expect.objectContaining({ method: 'PUT' })))
   expect(screen.queryByRole('alert')).toBeNull()
 })

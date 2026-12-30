@@ -211,6 +211,7 @@ describe('manual backups use the server writer-quiescence gate', () => {
     for (const [route, requestPath] of [
       ['/api/updown/screenshot', '/api/updown/screenshot'],
       ['/api/providers/:id/test', '/api/providers/ollama/test'],
+      ['/api/providers/probe', '/api/providers/probe'],
       ['/api/:exchange/test-connection', '/API/coinbase/test-connection/'],
       ['/api/notifications/test', '/api/notifications/test'],
       ['/api/auth/session', '/api/auth/session'],

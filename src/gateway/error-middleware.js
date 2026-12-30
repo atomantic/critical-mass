@@ -19,7 +19,7 @@
  */
 
 const { createContextLogger } = require('../logger');
-const { scrubSecretText } = require('./ai-security');
+const { scrubSecretText, stripStackFrames } = require('./ai-security');
 
 /**
  * The value when it is a usable HTTP error status (400-599) for our own
@@ -54,9 +54,11 @@ const errorMiddleware = (err, req, res, next) => {
   // be a password or token. Replace the parser text and drop the stack.
   const malformedBody = err?.type === 'entity.parse.failed';
   const errMessage = malformedBody ? 'Request body is not valid JSON' : err?.message;
-  const safeMessage = scrubSecretText(errMessage).replace(/\r?\n\s*at\s[\s\S]*$/, '');
+  // Scrubbed text is what leaves the process: the HTTP body and both log fields.
+  const safeMessage = scrubSecretText(stripStackFrames(errMessage));
+  const url = scrubSecretText(req.originalUrl);
   const message = status < 500
-    ? (errMessage || 'Request failed')
+    ? (safeMessage || 'Request failed')
     : authenticatedOperator
       ? (safeMessage || 'Internal server error')
       : 'Internal server error';
@@ -67,12 +69,12 @@ const errorMiddleware = (err, req, res, next) => {
     for (const [key, value] of Object.entries(err.headers)) res.set(key, value);
   }
 
-  routeErrorLogger.error(`❌ [${status}] ${req.method} ${req.originalUrl} → ${errMessage}`, {
+  routeErrorLogger.error(`❌ [${status}] ${req.method} ${url} → ${safeMessage}`, {
     action: 'route-error',
     method: req.method,
-    url: req.originalUrl,
+    url,
     status,
-    stack: malformedBody ? undefined : err?.stack,
+    stack: malformedBody || typeof err?.stack !== 'string' ? undefined : scrubSecretText(err.stack),
   });
 
   res.status(status).json({ success: false, error: message });
