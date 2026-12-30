@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useState } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { areaPath, extent, linePath, linearScale, pointScale } from '../../../lib/chart-math'
 import ChartDataAlternative from '../ChartDataAlternative'
 import { AXIS_STROKE } from '../chartUtils'
@@ -8,7 +8,7 @@ import { ClipRect, Grid } from './Grid'
 import { Legend } from './Legend'
 import { ReferenceLine } from './ReferenceLine'
 import { Responsive } from './Responsive'
-import { localPoint, svgId, useElementSize } from './chartMeasurement'
+import { pointInRect, svgId, useElementSize } from './chartMeasurement'
 import { TooltipContent } from './Tooltip'
 import { tooltipText } from './tooltipModel'
 
@@ -203,25 +203,80 @@ function resolveSeries(series, data) {
   })
 }
 
+function tooltipTransform(x, y, width, svgHeight) {
+  const tx = x > width / 2 ? `calc(${x - 10}px - 100%)` : `${x + 10}px`
+  const ty = y > svgHeight / 2 ? `calc(${y - 10}px - 100%)` : `${y + 10}px`
+  return `translate(${tx}, ${ty})`
+}
+
 // Hover and keyboard state live here. The static SVG elements are created by
 // Plot and retain their identity through cursor updates.
 function InteractiveSvg({ width, svgHeight, ariaLabel, decorative, summaryId, tooltip, geometry, sampleCount, data, axesLayer, children }) {
-  const [active, setActive] = useState(null)
+  const [activeIndex, setActiveIndex] = useState(null)
   const { plot, x, layers, categoryOf } = geometry
   // sampleCount can shrink while a keyboard-focused tooltip holds an old index.
-  const index = active?.index == null || sampleCount === 0
+  const index = activeIndex == null || sampleCount === 0
     ? undefined
-    : Math.min(active.index, sampleCount - 1)
+    : Math.min(activeIndex, sampleCount - 1)
   const hasActiveTooltip = Boolean(tooltip && index != null)
+
+  const overlayNodeRef = useRef(null)
+  const overlayRectRef = useRef(null)
+  const tooltipRef = useRef(null)
+  const tooltipYRef = useRef(null)
+  const activeIndexRef = useRef(null)
+  const rafIdRef = useRef(null)
+  const pendingPointRef = useRef(null)
+  const latestRef = useRef({ sampleCount, plot, x, width, svgHeight })
+
   // Screen-reader text is a snapshot taken on an arrow key press, so live data moving under a
   // selected index updates the visible tooltip without announcing. `revision` remounts the
   // text node so a press is announced even when its text matches the previous one.
   const [announcement, setAnnouncement] = useState({ text: '', revision: 0 })
   const announce = (text) => setAnnouncement((prev) => ({ text, revision: prev.revision + 1 }))
-  const dismiss = () => {
-    setActive(null)
+
+  const cancelPendingFrame = useCallback(() => {
+    if (rafIdRef.current != null) {
+      cancelAnimationFrame(rafIdRef.current)
+      rafIdRef.current = null
+    }
+    pendingPointRef.current = null
+  }, [])
+
+  const dismiss = useCallback(() => {
+    cancelPendingFrame()
+    activeIndexRef.current = null
+    tooltipYRef.current = null
+    setActiveIndex(null)
     setAnnouncement((prev) => (prev.text ? { ...prev, text: '' } : prev))
-  }
+  }, [cancelPendingFrame])
+
+  useLayoutEffect(() => {
+    latestRef.current = { sampleCount, plot, x, width, svgHeight }
+    activeIndexRef.current = index ?? null
+  }, [sampleCount, plot, x, width, svgHeight, index])
+
+  // Cancel any queued animation frame on unmount so stale callbacks cannot fire after teardown.
+  useEffect(() => cancelPendingFrame, [cancelPendingFrame])
+
+  // Invalidate cached overlay bounds whenever chart dimensions or plot bounds change.
+  useEffect(() => {
+    overlayRectRef.current = null
+  }, [width, svgHeight, plot.x, plot.y, plot.width, plot.height])
+
+  // Invalidate cached overlay bounds on page/ancestor scroll or window resize while hovering.
+  useEffect(() => {
+    if (!hasActiveTooltip) return undefined
+    const invalidateRect = () => {
+      overlayRectRef.current = null
+    }
+    window.addEventListener('scroll', invalidateRect, { capture: true, passive: true })
+    window.addEventListener('resize', invalidateRect, { passive: true })
+    return () => {
+      window.removeEventListener('scroll', invalidateRect, { capture: true })
+      window.removeEventListener('resize', invalidateRect)
+    }
+  }, [hasActiveTooltip])
 
   // WCAG 2.2 SC 1.4.13 (SCR39): allow Escape to dismiss hover-triggered tooltips
   // without moving the pointer or changing keyboard focus.
@@ -232,14 +287,67 @@ function InteractiveSvg({ width, svgHeight, ariaLabel, decorative, summaryId, to
     }
     window.addEventListener('keydown', onWindowKeyDown)
     return () => window.removeEventListener('keydown', onWindowKeyDown)
-  }, [hasActiveTooltip])
+  }, [hasActiveTooltip, dismiss])
+
+  const applyHover = useCallback((clientX, clientY) => {
+    const { sampleCount: count, plot: curPlot, x: curX, width: curWidth, svgHeight: curSvgHeight } = latestRef.current
+    if (!count) return
+    let rect = overlayRectRef.current
+    if (!rect) {
+      const node = overlayNodeRef.current
+      if (!node) return
+      rect = node.getBoundingClientRect()
+      overlayRectRef.current = rect
+    }
+    const [px, py] = pointInRect(clientX, clientY, rect)
+    const step = curX.step()
+    const i = step ? Math.round(px / step) : 0
+    const nextIndex = Math.max(0, Math.min(count - 1, i))
+    const nextY = curPlot.y + py
+
+    tooltipYRef.current = nextY
+    const prevIndex = activeIndexRef.current
+    activeIndexRef.current = nextIndex
+
+    const tooltipNode = tooltipRef.current
+    if (tooltipNode) {
+      tooltipNode.style.transform = tooltipTransform(curX(nextIndex), nextY, curWidth, curSvgHeight)
+    }
+
+    if (prevIndex !== nextIndex) {
+      setActiveIndex((prev) => (prev === nextIndex ? prev : nextIndex))
+    }
+  }, [])
+
+  const onMouseEnter = (event) => {
+    overlayRectRef.current = event.currentTarget.getBoundingClientRect()
+  }
 
   const onMouseMove = (event) => {
     if (!sampleCount) return
-    const [px, py] = localPoint(event)
-    const step = x.step()
-    const i = step ? Math.round(px / step) : 0
-    setActive({ index: Math.max(0, Math.min(sampleCount - 1, i)), y: plot.y + py })
+    const { clientX, clientY } = event
+    // Apply the initial hover activation immediately so tooltips appear without a frame delay.
+    if (activeIndexRef.current == null && rafIdRef.current == null) {
+      applyHover(clientX, clientY)
+      return
+    }
+    pendingPointRef.current = { clientX, clientY }
+    if (rafIdRef.current == null) {
+      rafIdRef.current = requestAnimationFrame(() => {
+        rafIdRef.current = null
+        const pending = pendingPointRef.current
+        pendingPointRef.current = null
+        if (pending) applyHover(pending.clientX, pending.clientY)
+      })
+    }
+  }
+
+  const onMouseLeave = () => {
+    cancelPendingFrame()
+    overlayRectRef.current = null
+    activeIndexRef.current = null
+    tooltipYRef.current = null
+    setActiveIndex(null)
   }
 
   const payloadAt = (i) => sortBy(layers
@@ -257,9 +365,16 @@ function InteractiveSvg({ width, svgHeight, ariaLabel, decorative, summaryId, to
     const delta = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0
     if (!delta || !sampleCount) return
     event.preventDefault()
+    cancelPendingFrame()
     const from = index ?? (delta > 0 ? -1 : sampleCount)
     const next = Math.max(0, Math.min(sampleCount - 1, from + delta))
-    setActive({ index: next, y: plot.y + plot.height / 2 })
+    const keyboardY = plot.y + plot.height / 2
+    tooltipYRef.current = keyboardY
+    activeIndexRef.current = next
+    if (tooltipRef.current) {
+      tooltipRef.current.style.transform = tooltipTransform(x(next), keyboardY, width, svgHeight)
+    }
+    setActiveIndex((prev) => (prev === next ? prev : next))
     announce(tooltipText({ ...tooltip, label: categoryOf(next), payload: payloadAt(next) }))
   }
   const svgAccessibility = decorative ? {
@@ -280,6 +395,19 @@ function InteractiveSvg({ width, svgHeight, ariaLabel, decorative, summaryId, to
   const payload = index == null ? [] : payloadAt(index)
   const activeX = index == null ? 0 : x(index)
 
+  // Synchronize the ref-managed tooltip transform when active index or chart geometry changes
+  // so live data ticks never overwrite the pointer's vertical coordinate.
+  useLayoutEffect(() => {
+    const node = tooltipRef.current
+    if (!node) return
+    if (index == null) {
+      node.style.transform = ''
+      return
+    }
+    const y = tooltipYRef.current ?? (plot.y + plot.height / 2)
+    node.style.transform = tooltipTransform(activeX, y, width, svgHeight)
+  }, [index, activeX, width, svgHeight, plot.y, plot.height])
+
   return (
     <>
       <svg width={width} height={svgHeight} className="cartesian-chart" {...svgAccessibility}>
@@ -291,6 +419,7 @@ function InteractiveSvg({ width, svgHeight, ariaLabel, decorative, summaryId, to
         ))}
         {tooltip && (
           <rect
+            ref={overlayNodeRef}
             className="overlay"
             x={plot.x}
             y={plot.y}
@@ -298,18 +427,17 @@ function InteractiveSvg({ width, svgHeight, ariaLabel, decorative, summaryId, to
             height={plot.height}
             fill="none"
             pointerEvents="all"
+            onMouseEnter={onMouseEnter}
             onMouseMove={onMouseMove}
-            onMouseLeave={() => setActive(null)}
+            onMouseLeave={onMouseLeave}
           />
         )}
       </svg>
       {tooltip && (
         <>
           <div
+            ref={tooltipRef}
             className="pointer-events-none absolute left-0 top-0 z-10"
-            style={index == null ? undefined : {
-              transform: `translate(${activeX > width / 2 ? `calc(${activeX - 10}px - 100%)` : `${activeX + 10}px`}, ${active.y > svgHeight / 2 ? `calc(${active.y - 10}px - 100%)` : `${active.y + 10}px`})`,
-            }}
           >
             {index != null && <TooltipContent active label={categoryOf(index)} payload={payload} {...tooltip} />}
           </div>
