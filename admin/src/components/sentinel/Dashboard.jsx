@@ -183,8 +183,12 @@ function SentinelDashboardContent() {
     setStatus,
     invalidateStatus,
     allAlerts,
+    alertTotal,
     alertsError,
+    alertsLoading,
+    loadingMore,
     reloadAlerts: fetchAlerts,
+    loadMoreAlerts,
     setAlerts,
     registerDashboard,
     subscribeStatusData,
@@ -408,21 +412,46 @@ function SentinelDashboardContent() {
     if (!(await updateFeeds(feeds.filter((_, i) => i !== index), { throwOnError: true }))) throw new Error('Feeds are being saved. Please try again.')
   }
 
+  const handleLoadMore = async () => {
+    if (alertsError) {
+      await fetchAlerts()
+      return
+    }
+    const result = await loadMoreAlerts()
+    if (result && !result.ok) {
+      notify('error', `Could not load more alerts: ${result.error}`)
+    }
+  }
+
   const requestClearAll = async () => {
     if (loadingClearCounts) return
     setConfirmationError('')
-    // Clear deletes every severity, so count the unfiltered collection.
-    // Reuse loaded `allAlerts` when available and current; fall back to a fresh
-    // fetch if alerts are missing or the latest refresh failed.
-    if (Array.isArray(allAlerts) && !alertsError) {
+    // Clear deletes every severity, so prefer server-provided status totals
+    // rather than draining every alert page.
+    if (
+      !statusError
+      && typeof status?.totalAlerts === 'number'
+      && typeof status?.undismissedAlerts === 'number'
+    ) {
+      setConfirmation({ kind: 'alerts', count: status.totalAlerts, active: status.undismissedAlerts })
+      return
+    }
+    if (Array.isArray(allAlerts) && !alertsError && alertTotal <= allAlerts.length) {
       setConfirmation({ kind: 'alerts', count: allAlerts.length, active: allAlerts.filter(alert => !alert.dismissed).length })
       return
     }
     setLoadingClearCounts(true)
     try {
+      const refreshedStatus = await fetchStatus()
+      const nextStatus = refreshedStatus?.status ?? refreshedStatus
+      if (typeof nextStatus?.totalAlerts === 'number' && typeof nextStatus?.undismissedAlerts === 'number') {
+        setConfirmation({ kind: 'alerts', count: nextStatus.totalAlerts, active: nextStatus.undismissedAlerts })
+        return
+      }
       const refreshed = await fetchAlerts()
-      if (!Array.isArray(refreshed)) throw new Error('Unable to load alerts. Please try again.')
-      setConfirmation({ kind: 'alerts', count: refreshed.length, active: refreshed.filter(alert => !alert.dismissed).length })
+      const refreshedItems = Array.isArray(refreshed) ? refreshed : refreshed?.items
+      if (!Array.isArray(refreshedItems)) throw new Error('Unable to load alerts. Please try again.')
+      setConfirmation({ kind: 'alerts', count: refreshedItems.length, active: refreshedItems.filter(alert => !alert.dismissed).length })
     } catch {
       setConfirmationError('Unable to load alerts. Please try again before clearing them.')
     } finally {
@@ -611,7 +640,7 @@ function SentinelDashboardContent() {
                     Dismiss all active
                   </Button>
                 )}
-                {allAlerts?.length > 0 && (
+                {(status?.totalAlerts > 0 || allAlerts?.length > 0) && (
                   <Button onClick={requestClearAll} disabled={loadingClearCounts} variant="quiet-danger" size="xs" touchTarget="always" className="shrink-0">
                     {loadingClearCounts ? 'Counting alerts…' : 'Clear all alerts'}
                   </Button>
@@ -695,6 +724,23 @@ function SentinelDashboardContent() {
                   </PanelErrorBoundary>
                 )}
               </section>
+            )}
+
+            {allAlerts && alertTotal > allAlerts.length && (
+              <div className="mt-4 flex flex-wrap items-center gap-3">
+                <span className="text-sm text-gray-400">
+                  Showing {allAlerts.length} of {alertTotal} alerts
+                </span>
+                <Button
+                  variant="quiet"
+                  size="xs"
+                  touchTarget="always"
+                  loading={loadingMore || alertsLoading}
+                  onClick={handleLoadMore}
+                >
+                  Load more
+                </Button>
+              </div>
             )}
           </Card>
         </div>

@@ -58,6 +58,7 @@ const createPollMonitor = ({
   let alerts = [];
   let pollCount = 0;
   let errorCount = 0;
+  let alertRevision = 0;
   /** @type {string|null} */
   let lastPollAt = null;
 
@@ -76,16 +77,23 @@ const createPollMonitor = ({
   let queuedPoll = null;
 
   const getStatus = () => ({
-    running, lastPollAt, pollCount, errorCount, totalAlerts: alerts.length,
+    running, lastPollAt, pollCount, errorCount, totalAlerts: alerts.length, alertRevision,
     ...getStatusDetails(getConfig(), alerts),
   });
   /** @type {EmitAlert} */
-  const emitAlert = (alert) => { io.to(room).emit(`${room}:alert`, alert); };
+  const emitAlert = (alert) => {
+    alertRevision++;
+    io.to(room).emit(`${room}:alert`, alert);
+  };
   const emitStatus = () => { io.to(room).emit(`${room}:status`, getStatus()); };
   const getAlertContext = () => ({ config: getConfig(), alerts, emitAlert });
 
   const persistState = () => {
-    alerts = trimAlerts(alerts, getConfig());
+    const trimmed = trimAlerts(alerts, getConfig());
+    if (trimmed !== alerts && (trimmed.length !== alerts.length || trimmed.some((entry, index) => entry !== alerts[index]))) {
+      alertRevision++;
+    }
+    alerts = trimmed;
     const payload = { alerts, pollCount, lastPollAt, ...saveExtraState?.() };
     if (asyncJsonWriter) {
       asyncJsonWriter.enqueue(stateFile, payload);
@@ -106,6 +114,7 @@ const createPollMonitor = ({
     quarantineIfUnreadable(stateFile, logger);
     const saved = readJSON(stateFile, null);
     alerts = Array.isArray(saved?.alerts) ? saved.alerts : [];
+    alertRevision++;
     pollCount = Number(saved?.pollCount) || 0;
     lastPollAt = saved?.lastPollAt || null;
     loadExtraState?.(saved);
@@ -182,6 +191,7 @@ const createPollMonitor = ({
     if (running) return;
     const context = getAlertContext();
     if (onStart?.(context)) {
+      alertRevision++;
       try {
         persistState();
       } catch (err) {
@@ -216,6 +226,7 @@ const createPollMonitor = ({
     const wasRunning = running;
     pausePolling();
     const changed = !preserveAlerts && onStop?.(getAlertContext());
+    if (changed) alertRevision++;
     persistState();
     if (changed) emitStatus();
     if (wasRunning) logger.info(`ℹ️ ${name} stopped`, { action: 'stop' });
@@ -242,26 +253,37 @@ const createPollMonitor = ({
   const dismissAlert = (alertId) => {
     const alert = alerts.find((entry) => entry.id === alertId);
     if (!alert) return false;
-    alert.dismissed = true;
+    if (!alert.dismissed) {
+      alert.dismissed = true;
+      alertRevision++;
+    }
     persistState();
     emitStatus();
     return true;
   };
 
   // One state write and one broadcast for the whole batch. With `ids`, only those alerts
-  // are dismissed, so the caller dismisses exactly the set it displayed.
-  const dismissAllAlerts = (ids) => {
-    const wanted = Array.isArray(ids) ? new Set(ids) : null;
-    const pending = alerts.filter((entry) => !entry.dismissed && (!wanted || wanted.has(entry.id)));
+  // are dismissed, so the caller dismisses exactly the set it displayed. With a predicate,
+  // only matching undismissed alerts are dismissed.
+  /** @param {string[] | ((alert: Alert) => boolean)} [selector] */
+  const dismissAllAlerts = (selector) => {
+    const wanted = Array.isArray(selector) ? new Set(selector) : null;
+    const predicate = typeof selector === 'function' ? selector : null;
+    const pending = alerts.filter((entry) => !entry.dismissed
+      && (!wanted || wanted.has(entry.id))
+      && (!predicate || predicate(entry)));
     if (!pending.length) return 0;
     for (const entry of pending) entry.dismissed = true;
+    alertRevision++;
     persistState();
     emitStatus();
     return pending.length;
   };
 
   const clearAlerts = () => {
-    alerts = alerts.filter(retainOnClear);
+    const next = alerts.filter(retainOnClear);
+    if (next.length !== alerts.length) alertRevision++;
+    alerts = next;
     persistState();
     emitStatus();
   };

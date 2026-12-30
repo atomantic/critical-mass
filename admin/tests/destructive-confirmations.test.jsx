@@ -18,7 +18,7 @@ beforeEach(() => {
     'DELETE /api/sentinel/alerts',
     'DELETE /api/updown/trades/7',
     'GET /api/providers',
-    'GET /api/sentinel/alerts',
+    'GET /api/sentinel/alerts?limit=50',
     'GET /api/sentinel/status',
     'GET /api/updown/trades',
     'PUT /api/sentinel/config',

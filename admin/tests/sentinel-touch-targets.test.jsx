@@ -15,7 +15,7 @@ const ok = (body = {}) => Response.json(body)
 
 beforeEach(() => {
   mockApi([
-    'GET /api/sentinel/alerts',
+    'GET /api/sentinel/alerts?limit=50',
     'GET /api/sentinel/status',
     'PUT /api/sentinel/config',
   ], async (url, options) => {

@@ -41,7 +41,7 @@ describe('SentinelProvider route transitions and announcement ordering', () => {
 
     mockApi([
       'GET /api/sentinel/status',
-      'GET /api/sentinel/alerts',
+      'GET /api/sentinel/alerts?limit=50',
       'POST /api/sentinel/poll',
     ], async (url, options) => {
       if (url === '/api/sentinel/status') {
@@ -110,7 +110,7 @@ describe('SentinelProvider route transitions and announcement ordering', () => {
 
     const api = mockApi([
       'GET /api/sentinel/status',
-      'GET /api/sentinel/alerts',
+      'GET /api/sentinel/alerts?limit=50',
     ], async (url) => {
       if (url === '/api/sentinel/status') {
         statusAttempts += 1
@@ -135,7 +135,7 @@ describe('SentinelProvider route transitions and announcement ordering', () => {
 
     mockApi([
       'GET /api/sentinel/status',
-      'GET /api/sentinel/alerts',
+      'GET /api/sentinel/alerts?limit=50',
     ], async (url) => {
       if (url === '/api/sentinel/status') {
         statusAttempts += 1
@@ -161,7 +161,7 @@ describe('SentinelProvider route transitions and announcement ordering', () => {
 
     mockApi([
       'GET /api/sentinel/status',
-      'GET /api/sentinel/alerts',
+      'GET /api/sentinel/alerts?limit=50',
     ], async (url) => {
       if (url === '/api/sentinel/status') {
         await statusGate.promise
@@ -204,7 +204,7 @@ describe('SentinelProvider route transitions and announcement ordering', () => {
 
     mockApi([
       'GET /api/sentinel/status',
-      'GET /api/sentinel/alerts',
+      'GET /api/sentinel/alerts?limit=50',
     ], async (url) => {
       if (url === '/api/sentinel/status') {
         await statusGate.promise
@@ -233,5 +233,185 @@ describe('SentinelProvider route transitions and announcement ordering', () => {
     const link = await screen.findByRole('link', { name: /View details/ })
     expect(link.textContent).toContain('Live outage')
     expect(slot.getByRole('alert').textContent).toContain('1 critical alert: Live outage')
+  })
+
+  it('skips GET /api/sentinel/alerts when sentinel:status arrives with an unchanged alertRevision on / and /sentinel', async () => {
+    const socket = fakeRealtime({ shared: true, startConnected: true })
+    const now = new Date().toISOString()
+    let pollCount = 1
+
+    const api = mockApi([
+      'GET /api/sentinel/status',
+      'GET /api/sentinel/alerts?activeOnly=true&severities=critical&limit=10',
+      'GET /api/sentinel/alerts?limit=50',
+    ], async (url) => {
+      if (url === '/api/sentinel/status') {
+        return jsonReply({
+          running: true,
+          pollCount,
+          totalAlerts: 1,
+          activeAlerts: 1,
+          criticalAlerts: 1,
+          warningAlerts: 0,
+          undismissedAlerts: 1,
+          alertRevision: 7,
+          config: baseConfig,
+        })
+      }
+      return jsonReply({
+        items: [{ id: 'c1', severity: 'critical', title: 'Pinned outage', detectedAt: now, dismissed: false }],
+        total: 1,
+        limit: 10,
+        offset: 0,
+      })
+    })
+
+    const countAlertCalls = () => api.calls.filter(c => new URL(c.url).pathname === '/api/sentinel/alerts').length
+    const countStatusCalls = () => api.calls.filter(c => new URL(c.url).pathname === '/api/sentinel/status').length
+
+    // Non-/sentinel route: initial status + 1 capped banner fetch.
+    const { rerender } = render(<Shell isSentinelRoute={false} />)
+    await screen.findByRole('link', { name: /View details/ })
+    expect(countAlertCalls()).toBe(1)
+
+    // Unchanged alertRevision on sentinel:status updates status without refetching alerts.
+    pollCount = 2
+    socket.emit('sentinel:status', { pollCount: 2, alertRevision: 7 })
+    await waitFor(() => expect(countStatusCalls()).toBe(2), { timeout: 4000 })
+    expect(countAlertCalls()).toBe(1)
+
+    // Navigate to /sentinel: loads page 1 (limit=50).
+    rerender(<Shell isSentinelRoute />)
+    await screen.findByText('Polls: 2')
+    await waitFor(() => expect(countAlertCalls()).toBe(2))
+
+    // Unchanged alertRevision on /sentinel updates poll metadata with zero alert refetches.
+    pollCount = 3
+    socket.emit('sentinel:status', { pollCount: 3, alertRevision: 7 })
+    await screen.findByText('Polls: 3', {}, { timeout: 4000 })
+    expect(countAlertCalls()).toBe(2)
+  })
+
+  it('fetches at most 10 critical-first alerts with 200 active alerts (1 older critical + 199 newer warnings), displays exact counts, and dismisses via active-banner scope', async () => {
+    fakeRealtime({ shared: true, startConnected: true })
+    const now = new Date().toISOString()
+    let dismissed = false
+    const dismissBodies = []
+
+    const api = mockApi([
+      'GET /api/sentinel/status',
+      'GET /api/sentinel/alerts?activeOnly=true&severities=critical&limit=10',
+      'POST /api/sentinel/dismiss-all',
+    ], async (url, options) => {
+      if (url === '/api/sentinel/status') {
+        return jsonReply({
+          running: true,
+          pollCount: 5,
+          totalAlerts: 200,
+          activeAlerts: dismissed ? 0 : 200,
+          criticalAlerts: dismissed ? 0 : 1,
+          warningAlerts: dismissed ? 0 : 199,
+          undismissedAlerts: dismissed ? 0 : 200,
+          alertRevision: dismissed ? 2 : 1,
+          config: baseConfig,
+        })
+      }
+      if (url === '/api/sentinel/dismiss-all' && options?.method === 'POST') {
+        dismissBodies.push(JSON.parse(options.body))
+        dismissed = true
+        return jsonReply({ success: true, dismissed: 200 })
+      }
+      return jsonReply({
+        items: dismissed
+          ? []
+          : [{ id: 'crit-old', severity: 'critical', title: 'Older critical alert', detectedAt: now, dismissed: false }],
+        total: dismissed ? 0 : 1,
+        limit: 10,
+        offset: 0,
+      })
+    })
+
+    render(<Shell isSentinelRoute={false} />)
+    const link = await screen.findByRole('link', { name: /View details/ })
+    expect(link.textContent).toContain('ALERT')
+    expect(link.textContent).toContain('Older critical alert')
+    expect(link.textContent).toContain('(+199 more)')
+
+    const dismissButton = screen.getByRole('button', { name: 'Dismiss all (200)' })
+    const alertCalls = api.calls.filter(c => new URL(c.url).pathname === '/api/sentinel/alerts')
+    expect(alertCalls).toHaveLength(1)
+    expect(new URL(alertCalls[0].url).search).toBe('?activeOnly=true&severities=critical&limit=10')
+
+    fireEvent.click(dismissButton)
+    await waitFor(() => expect(screen.queryByRole('link', { name: /View details/ })).toBeNull())
+    expect(dismissBodies).toEqual([{ scope: 'active-banner' }])
+  })
+
+  it('loads limit=50 initially on /sentinel with 2,000 alerts, loads more on demand, refreshes only loaded pages on alertRevision change, and uses status counts for Clear all', async () => {
+    const socket = fakeRealtime({ shared: true, startConnected: true })
+    const now = new Date().toISOString()
+    let alertRevision = 1
+    const all2000 = Array.from({ length: 2000 }, (_, i) => ({
+      id: `a-${i}`,
+      severity: i === 0 ? 'critical' : 'warning',
+      title: `Alert ${i}`,
+      detectedAt: now,
+      dismissed: i >= 1200,
+    }))
+
+    const api = mockApi([
+      'GET /api/sentinel/status',
+      'GET /api/sentinel/alerts?limit=50',
+      'GET /api/sentinel/alerts?limit=50&offset=50',
+    ], async (url) => {
+      if (url === '/api/sentinel/status') {
+        return jsonReply({
+          running: true,
+          pollCount: alertRevision,
+          totalAlerts: 2000,
+          activeAlerts: 1200,
+          criticalAlerts: 1,
+          warningAlerts: 1199,
+          undismissedAlerts: 1200,
+          alertRevision,
+          config: baseConfig,
+        })
+      }
+      const parsed = new URL(url, 'http://localhost')
+      const limit = Number(parsed.searchParams.get('limit'))
+      const offset = Number(parsed.searchParams.get('offset') || 0)
+      return jsonReply({
+        items: all2000.slice(offset, offset + limit),
+        total: all2000.length,
+        limit,
+        offset,
+      })
+    })
+
+    render(<Shell isSentinelRoute />)
+    await screen.findByText('Alert 0')
+    expect(screen.getByText('Showing 50 of 2000 alerts')).toBeTruthy()
+    expect(api.calls.filter(c => new URL(c.url).pathname === '/api/sentinel/alerts')).toHaveLength(1)
+
+    // Clear all uses status.totalAlerts & status.undismissedAlerts with zero extra alert fetches.
+    fireEvent.click(screen.getByRole('button', { name: 'Clear all alerts' }))
+    expect(await screen.findByRole('heading', { name: 'Clear all 2000 alerts?' })).toBeTruthy()
+    expect(screen.getByText(/including 1200 undismissed/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(api.calls.filter(c => new URL(c.url).pathname === '/api/sentinel/alerts')).toHaveLength(1)
+
+    // Load page 2 on demand.
+    fireEvent.click(screen.getByRole('button', { name: 'Load more' }))
+    await screen.findByText('Alert 50')
+    expect(screen.getByText('Showing 100 of 2000 alerts')).toBeTruthy()
+    expect(api.calls.filter(c => new URL(c.url).pathname === '/api/sentinel/alerts')).toHaveLength(2)
+
+    // A changed alertRevision refreshes ONLY the 2 loaded pages (offset=0 and offset=50), not all 40 pages.
+    alertRevision = 2
+    socket.emit('sentinel:status', { pollCount: 2, alertRevision: 2 })
+    await screen.findByText('Polls: 2', {}, { timeout: 4000 })
+    await waitFor(() => {
+      expect(api.calls.filter(c => new URL(c.url).pathname === '/api/sentinel/alerts')).toHaveLength(4)
+    })
   })
 })

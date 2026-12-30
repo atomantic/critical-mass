@@ -1,7 +1,10 @@
 // @ts-check
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
+const path = require('node:path');
+const os = require('node:os');
 const registerSentinelRoutes = require('../src/routes/sentinel-routes');
+const { createSentinelService } = require('../src/sentinel/sentinel-service');
 
 /** Registers the sentinel routes against a fake service and returns the dismiss-all handler. */
 const setup = () => {
@@ -50,5 +53,60 @@ describe('POST /api/sentinel/dismiss-all', () => {
     handler({ body: { ids: 'a' } }, res);
     assert.deepEqual(calls, []);
     assert.equal(res.statusCode, 400);
+  });
+
+  it('refuses an unknown scope or combined ids and scope with HTTP 400', () => {
+    const { handler, calls } = setup();
+
+    const badScope = response();
+    handler({ body: { scope: 'unknown-scope' } }, badScope);
+    assert.equal(badScope.statusCode, 400);
+
+    const combined = response();
+    handler({ body: { ids: ['a'], scope: 'active-banner' } }, combined);
+    assert.equal(combined.statusCode, 400);
+    assert.deepEqual(calls, []);
+  });
+
+  it('dismisses only active critical and warning alerts within the 48h window for scope active-banner', () => {
+    const now = Date.now();
+    const recent = new Date(now - 60_000).toISOString();
+    const expired = new Date(now - 72 * 60 * 60 * 1000).toISOString();
+    const sentinelService = createSentinelService(
+      { to: () => ({ emit: () => {} }) },
+      {
+        readJSON: (file) => (path.basename(file) === 'sentinel-state.json'
+          ? {
+            alerts: [
+              { id: 'c1', severity: 'critical', detectedAt: recent, dismissed: false },
+              { id: 'w1', severity: 'warning', detectedAt: recent, dismissed: false },
+              { id: 'i1', severity: 'info', detectedAt: recent, dismissed: false },
+              { id: 'old-c', severity: 'critical', detectedAt: expired, dismissed: false },
+            ],
+          }
+          : null),
+        writeJSON: () => {},
+        DATA_DIR: path.join(os.tmpdir(), `cm-sentinel-dismiss-scope-${process.pid}`),
+        getSentinelConfig: () => ({ enabled: false, feeds: [], keywords: { critical: [], warning: [], info: [] } }),
+        fetchAllFeeds: async () => [],
+      },
+    );
+
+    /** @type {Record<string, Function>} */
+    const posts = {};
+    registerSentinelRoutes(
+      { get() {}, post: (p, fn) => { posts[p] = fn; }, put() {}, patch() {}, delete() {} },
+      { sentinelService, getSentinelConfig: () => ({}), updateSentinelConfig: () => ({}) },
+    );
+
+    const res = response();
+    posts['/api/sentinel/dismiss-all']({ body: { scope: 'active-banner' } }, res);
+    assert.equal(res.statusCode, 200);
+    assert.deepEqual(res.body, { success: true, dismissed: 2 });
+
+    const remainingUndismissed = sentinelService.getAlerts({ dismissed: false }).map((a) => a.id).sort();
+    assert.deepEqual(remainingUndismissed, ['i1', 'old-c']);
+    assert.equal(sentinelService.getStatus().criticalAlerts, 0);
+    assert.equal(sentinelService.getStatus().warningAlerts, 0);
   });
 });

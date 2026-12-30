@@ -234,12 +234,13 @@ const pagedEnvelope = (all, paging) => {
  * @param {(value: object) => unknown} options.updateConfig
  * @param {(body: unknown, logger: ReturnType<typeof createContextLogger>) => MonitorConfigValidation | Promise<MonitorConfigValidation>} options.validateConfig
  * @param {(query: import('express').Request['query']) => Record<string, unknown>} options.getAlertFilter
+ * @param {Record<string, () => (alert: import('../gateway/poll-monitor').Alert) => boolean>} [options.dismissScopes]
  * @param {(status: any) => object} [options.getPollResponse]
  * @param {string} [options.disabledPollError]
  * @param {string} options.stateSaveError
  */
 const registerMonitorRoutes = (app, prefix, monitor, {
-  name, getConfig, updateConfig, validateConfig, getAlertFilter,
+  name, getConfig, updateConfig, validateConfig, getAlertFilter, dismissScopes,
   getPollResponse = (status) => status, disabledPollError, stateSaveError,
 }) => {
   const routeLogger = (path) => createContextLogger({ module: `${name.toLowerCase()}-routes`, route: prefix + path });
@@ -266,14 +267,27 @@ const registerMonitorRoutes = (app, prefix, monitor, {
     res.json({ success: true });
   });
 
-  // Optional body `{ ids: string[] }` limits the batch to the alerts the caller shows.
-  // A malformed `ids` is refused rather than read as "dismiss everything".
+  // Optional body `{ ids: string[] }` limits the batch to the alerts the caller shows,
+  // or `{ scope: string }` dismisses a server-defined scope (e.g. `active-banner`).
+  // Malformed `ids` or `scope` is refused rather than read as "dismiss everything".
   app.post(`${prefix}/dismiss-all`, (req, res) => {
     const hasIds = req.body?.ids !== undefined;
     if (hasIds && !(Array.isArray(req.body.ids) && req.body.ids.every((id) => typeof id === 'string'))) {
       return res.status(400).json({ success: false, error: 'ids must be an array of alert IDs' });
     }
-    res.json({ success: true, dismissed: monitor.dismissAllAlerts(hasIds ? req.body.ids : undefined) });
+    const hasScope = req.body?.scope !== undefined;
+    if (hasScope && (!dismissScopes || typeof req.body.scope !== 'string' || !Object.hasOwn(dismissScopes, req.body.scope))) {
+      return res.status(400).json({ success: false, error: 'Invalid dismiss scope' });
+    }
+    if (hasIds && hasScope) {
+      return res.status(400).json({ success: false, error: 'Specify either ids or scope, not both' });
+    }
+    const selector = hasIds
+      ? req.body.ids
+      : hasScope
+        ? dismissScopes[req.body.scope]()
+        : undefined;
+    res.json({ success: true, dismissed: monitor.dismissAllAlerts(selector) });
   });
 
   app.delete(`${prefix}/alerts`, (req, res) => {

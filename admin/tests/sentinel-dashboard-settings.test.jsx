@@ -34,7 +34,7 @@ beforeEach(() => {
     return reply({ config })
   })
   mockApi([
-    'GET /api/sentinel/alerts',
+    'GET /api/sentinel/alerts?limit=50',
     'GET /api/sentinel/status',
     'POST /api/sentinel/poll',
     'PUT /api/sentinel/config',

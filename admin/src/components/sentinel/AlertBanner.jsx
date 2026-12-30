@@ -16,7 +16,7 @@ function AlertBannerContent() {
   const [dismissError, setDismissError] = useState(null)
   const [politeAnnouncement, setPoliteAnnouncement] = useState({ text: '', revision: 0 })
   const [assertiveAnnouncement, setAssertiveAnnouncement] = useState({ text: '', revision: 0 })
-  const alertSnapshot = useRef({ initialized: false, alerts: [] })
+  const alertSnapshot = useRef({ initialized: false, alerts: [], totalCount: 0, criticalCount: 0, warningCount: 0 })
   const bannerRef = useRef(null)
   const [dismissing, setDismissing] = useState(false)
   const dismissingRef = useRef(false)
@@ -36,19 +36,26 @@ function AlertBannerContent() {
   }, [])
   const setDismissNode = useCallback(node => keepFocusOnRemoval(node), [])
 
-  const announce = useCallback(({ alerts: nextAlerts, failed }) => {
+  const announce = useCallback(({
+    alerts: nextAlerts,
+    totalCount: nextTotalCount = nextAlerts.length,
+    criticalCount: nextCriticalCount,
+    warningCount: nextWarningCount,
+    failed,
+  }) => {
     // A new owned read reconciled the list, so an earlier dismissal failure is stale.
     setDismissError(null)
     if (failed) return
     const previous = alertSnapshot.current
-    if (nextAlerts.length === 0) {
-      if (previous.initialized && previous.alerts.length) {
-        const message = `All ${plural(previous.alerts.length, 'active Sentinel alert')} cleared.`
-        const urgent = previous.alerts.some(alert => alert.severity === 'critical')
+    const effectiveTotal = Math.max(nextTotalCount, nextAlerts.length)
+    if (effectiveTotal === 0) {
+      if (previous.initialized && previous.totalCount > 0) {
+        const message = `All ${plural(previous.totalCount, 'active Sentinel alert')} cleared.`
+        const urgent = previous.criticalCount > 0 || previous.alerts.some(alert => alert.severity === 'critical')
         setAssertiveAnnouncement(current => ({ text: urgent ? message : '', revision: current.revision + 1 }))
         setPoliteAnnouncement(current => ({ text: urgent ? '' : message, revision: current.revision + 1 }))
       }
-      alertSnapshot.current = { initialized: true, alerts: [] }
+      alertSnapshot.current = { initialized: true, alerts: [], totalCount: 0, criticalCount: 0, warningCount: 0 }
       return
     }
     let changed
@@ -64,9 +71,14 @@ function AlertBannerContent() {
     } else {
       changed = nextAlerts
     }
-    if (changed.length || removed.length) {
-      const criticalCount = nextAlerts.filter(alert => alert.severity === 'critical').length
-      const warningCount = nextAlerts.filter(alert => alert.severity === 'warning').length
+    const criticalCount = nextCriticalCount ?? nextAlerts.filter(alert => alert.severity === 'critical').length
+    const warningCount = nextWarningCount ?? nextAlerts.filter(alert => alert.severity === 'warning').length
+    const countsChanged = previous.initialized && (
+      previous.totalCount !== effectiveTotal
+      || previous.criticalCount !== criticalCount
+      || previous.warningCount !== warningCount
+    )
+    if (changed.length || removed.length || countsChanged) {
       const summary = [
         criticalCount && `${plural(criticalCount, 'critical alert')}`,
         warningCount && `${plural(warningCount, 'warning')}`,
@@ -78,17 +90,20 @@ function AlertBannerContent() {
         `${summary}${titles ? `: ${titles}${additionalTitles ? `, and ${additionalTitles} more` : ''}` : ''}`,
       ].filter(Boolean).join('. ')
       const message = `${changes}. View details in Sentinel.`
-      const urgent = changed.some(alert => alert.severity === 'critical') || removed.some(alert => alert.severity === 'critical')
+      const urgent = changed.some(alert => alert.severity === 'critical')
+        || removed.some(alert => alert.severity === 'critical')
+        || (previous.initialized && previous.criticalCount !== criticalCount)
       setAssertiveAnnouncement(current => ({ text: urgent ? message : '', revision: current.revision + 1 }))
       setPoliteAnnouncement(current => ({ text: urgent ? '' : message, revision: current.revision + 1 }))
     }
-    alertSnapshot.current = { initialized: true, alerts: nextAlerts }
+    alertSnapshot.current = { initialized: true, alerts: nextAlerts, totalCount: effectiveTotal, criticalCount, warningCount }
   }, [])
 
   useLayoutEffect(() => registerBanner(), [registerBanner])
   useEffect(() => subscribeBannerData(announce), [subscribeBannerData, announce])
 
   const activeAlerts = banner.alerts
+  const bannerCount = Math.max(banner.totalCount ?? activeAlerts.length, activeAlerts.length)
   const detailsUnavailable = banner.detailsUnavailable
   const loading = banner.loading
   const reload = banner.reload
@@ -129,8 +144,8 @@ function AlertBannerContent() {
     dismissingRef.current = true
     setDismissing(true)
     try {
-      // Only the alerts the banner counts: older alerts outside the window were never shown here.
-      const result = await apiPost('/api/sentinel/dismiss-all', { ids: activeAlerts.map(alert => alert.id) })
+      // Dismiss all active critical and warning alerts within the active window, not just the capped preview slice.
+      const result = await apiPost('/api/sentinel/dismiss-all', { scope: 'active-banner' })
       await reload()
       setDismissError(result.ok ? null : 'Could not dismiss alerts.')
     } finally {
@@ -169,7 +184,7 @@ function AlertBannerContent() {
       <span className="truncate">
         {headline?.title || 'Active alert details unavailable.'}
         {loadError && <span role="alert"> {loadError}</span>}
-        {activeAlerts.length > 1 && ` (+${activeAlerts.length - 1} more)`}
+        {bannerCount > 1 && ` (+${bannerCount - 1} more)`}
       </span>
       <span className="ml-auto text-xs opacity-75 shrink-0">View details</span>
     </Link>
@@ -183,7 +198,7 @@ function AlertBannerContent() {
       loadingLabel="Dismissing..."
       className="shrink-0 px-3 text-xs font-medium underline hover:no-underline"
     >
-      {`Dismiss all (${activeAlerts.length})`}
+      {`Dismiss all (${bannerCount})`}
     </Button>}
     {loadError && (
       <RetryBanner

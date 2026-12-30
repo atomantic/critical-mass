@@ -14,14 +14,16 @@ vi.mock('../src/utils/apiClient', () => ({ apiGet: vi.fn(), apiPost: vi.fn() }))
 let alerts = []
 let criticalCount = 0
 let warningCount = 0
+let alertRevision = 0
 
 function setAlerts(next) {
   alerts = next
+  alertRevision += 1
   criticalCount = next.filter(alert => alert.severity === 'critical').length
   warningCount = next.filter(alert => alert.severity === 'warning').length
   apiGet.mockImplementation(async url => url.endsWith('/status')
-    ? { ok: true, data: { criticalAlerts: criticalCount, warningAlerts: warningCount } }
-    : { ok: true, data: { items: alerts.map(alert => ({ detectedAt: new Date().toISOString(), ...alert })), total: alerts.length, limit: 500, offset: 0 } })
+    ? { ok: true, data: { criticalAlerts: criticalCount, warningAlerts: warningCount, alertRevision } }
+    : { ok: true, data: { items: alerts.map(alert => ({ detectedAt: new Date().toISOString(), ...alert })), total: alerts.length, limit: 10, offset: 0 } })
 }
 
 async function refreshAgain() {

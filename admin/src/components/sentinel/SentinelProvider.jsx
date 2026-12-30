@@ -1,17 +1,21 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { isActiveSentinelAlert } from '../../../../shared/sentinel-alert-window.mjs'
 import { useOwnedResource } from '../../hooks/useOwnedResource'
+import { getRealtimeClient } from '../../lib/realtime'
 import { apiGet } from '../../utils/apiClient'
-import { completePagedItems } from '../../utils/pagedList.mjs'
 import {
   ACTIVE_BANNER_ALERTS_URL,
+  ACTIVE_CRITICAL_BANNER_ALERTS_URL,
   ALERTS_URL,
+  SENTINEL_ALERT_EVENTS,
   SENTINEL_EVENTS,
   STATUS_URL,
   SentinelContext,
+  alertPageUrl,
 } from './SentinelContext'
 
 const EMPTY_ALERTS = []
+const ALERT_RELOAD_CONCURRENCY = 4
 
 const filterBannerAlerts = (items, statusData) => {
   if (statusData?.config?.enabled === false) return EMPTY_ALERTS
@@ -19,11 +23,127 @@ const filterBannerAlerts = (items, statusData) => {
   return items.filter(a => isActiveSentinelAlert(a) && (a.severity === 'critical' || a.severity === 'warning'))
 }
 
+const alertStateSignature = (statusData) => {
+  if (!statusData || typeof statusData !== 'object') return null
+  if (typeof statusData.alertRevision === 'number') {
+    return `rev:${statusData.alertRevision}`
+  }
+  const hasCounts = ['totalAlerts', 'activeAlerts', 'criticalAlerts', 'warningAlerts']
+    .some((field) => typeof statusData[field] === 'number')
+  if (!hasCounts) return null
+  return `counts:${statusData.totalAlerts ?? ''}:${statusData.activeAlerts ?? ''}:${statusData.criticalAlerts ?? ''}:${statusData.warningAlerts ?? ''}`
+}
+
+const computeBannerCounts = (items, filtered, statusData, pageTotal) => {
+  const filteredCritical = filtered.filter(a => a.severity === 'critical').length
+  const filteredWarning = filtered.filter(a => a.severity === 'warning').length
+  const statusCritical = Number(statusData?.criticalAlerts) || 0
+  const statusWarning = Number(statusData?.warningAlerts) || 0
+  const statusTotal = statusCritical + statusWarning
+  const staleFilteredOut = Array.isArray(items) && items.length > filtered.length
+  const isCompletePage = Array.isArray(items) && (pageTotal ?? items.length) <= items.length
+  if (staleFilteredOut && isCompletePage) {
+    return {
+      totalCount: filtered.length,
+      criticalCount: filteredCritical,
+      warningCount: filteredWarning,
+    }
+  }
+  const criticalCount = Math.max(statusCritical, filteredCritical)
+  const warningCount = Math.max(statusWarning, filteredWarning)
+  return {
+    totalCount: Math.max(statusTotal, criticalCount + warningCount, filtered.length),
+    criticalCount,
+    warningCount,
+  }
+}
+
+const computeDerivedBannerCounts = (derived, statusData) => {
+  const derivedCritical = derived.filter(a => a.severity === 'critical').length
+  const derivedWarning = derived.filter(a => a.severity === 'warning').length
+  const statusCritical = Number(statusData?.criticalAlerts) || 0
+  const statusWarning = Number(statusData?.warningAlerts) || 0
+  const criticalCount = Math.max(statusCritical, derivedCritical)
+  const warningCount = Math.max(statusWarning, derivedWarning)
+  return {
+    totalCount: Math.max(statusCritical + statusWarning, criticalCount + warningCount, derived.length),
+    criticalCount,
+    warningCount,
+  }
+}
+
+async function fetchAlertPages(options, pageCount) {
+  const first = await apiGet(alertPageUrl(0), options)
+  if (!first.ok || !Array.isArray(first.data?.items)) return { ...first, ok: false }
+  const firstItems = first.data.items
+  const total = typeof first.data.total === 'number' ? first.data.total : firstItems.length
+  const pageSize = firstItems.length
+  const targetPages = pageSize > 0
+    ? Math.min(pageCount, Math.ceil(total / pageSize))
+    : 1
+
+  const pages = [firstItems]
+  if (targetPages > 1) {
+    const offsets = []
+    for (let page = 1; page < targetPages; page++) {
+      const offset = page * pageSize
+      if (offset >= total) break
+      offsets.push(offset)
+    }
+    if (offsets.length > 0) {
+      const results = new Array(offsets.length)
+      let nextIndex = 0
+      let failure = null
+      const worker = async () => {
+        while (!failure && !options?.signal?.aborted) {
+          const index = nextIndex
+          if (index >= offsets.length) break
+          nextIndex += 1
+          const result = await apiGet(alertPageUrl(offsets[index]), options)
+          if (!result.ok || !Array.isArray(result.data?.items)) {
+            if (!failure) failure = { ...result, ok: false }
+            return
+          }
+          results[index] = result.data.items
+        }
+      }
+      const workers = Array.from(
+        { length: Math.min(ALERT_RELOAD_CONCURRENCY, offsets.length) },
+        worker,
+      )
+      await Promise.all(workers)
+      if (options?.signal?.aborted) {
+        const error = new Error('Aborted')
+        error.name = 'AbortError'
+        throw error
+      }
+      if (failure) return failure
+      for (const items of results) {
+        if (items) pages.push(items)
+      }
+    }
+  }
+
+  const alertsById = new Map()
+  for (const items of pages) {
+    for (const alert of items) alertsById.set(alert.id, alert)
+  }
+  return {
+    ok: true,
+    data: {
+      items: [...alertsById.values()],
+      total,
+      loadedPages: Math.max(1, targetPages),
+    },
+  }
+}
+
 /**
  * Shared client store for Sentinel status and alerts.
  * Coordinates one `/api/sentinel/status` subscription across `AlertBanner` and
- * `SentinelDashboard`, fetches only active critical/warning alerts on non-`/sentinel`
- * routes, and derives banner alerts from the full alert collection on `/sentinel`.
+ * `SentinelDashboard`, gates alert refetches on `alertRevision` changes, fetches
+ * a capped critical-first banner slice on non-`/sentinel` routes, and loads
+ * bounded incremental pages on `/sentinel`.
  */
 export default function SentinelProvider({ isSentinelRoute = false, children }) {
   const [bannerCount, setBannerCount] = useState(0)
@@ -42,8 +162,42 @@ export default function SentinelProvider({ isSentinelRoute = false, children }) 
   const [bannerSnapshot, setBannerSnapshot] = useState(null)
   const bannerSnapshotRef = useRef(null)
   const lastBannerAlertsRef = useRef(EMPTY_ALERTS)
+  const lastBannerSigRef = useRef(null)
+  const lastAlertsStatusSigRef = useRef(null)
+  const reloadAlertsRef = useRef(null)
   const statusDataListenersRef = useRef(new Set())
   const bannerDataListenersRef = useRef(new Set())
+
+  const alertPagesRef = useRef(1)
+  const alertsReloadEpochRef = useRef(0)
+  const loadMoreControllerRef = useRef(null)
+  const [loadingMore, setLoadingMore] = useState(false)
+
+  const cancelLoadMore = useCallback(() => {
+    alertsReloadEpochRef.current += 1
+    if (loadMoreControllerRef.current) {
+      loadMoreControllerRef.current.abort()
+      loadMoreControllerRef.current = null
+      setLoadingMore(false)
+    }
+  }, [])
+
+  useEffect(() => () => {
+    loadMoreControllerRef.current?.abort()
+    loadMoreControllerRef.current = null
+  }, [])
+
+  useEffect(() => {
+    if (!hasConsumer) return undefined
+    const socket = getRealtimeClient()
+    const onAlertEvent = () => {
+      lastBannerSigRef.current = null
+    }
+    socket.on('sentinel:alert', onAlertEvent)
+    return () => {
+      socket.off('sentinel:alert', onAlertEvent)
+    }
+  }, [hasConsumer])
 
   const registerBanner = useCallback(() => {
     setBannerCount(count => count + 1)
@@ -83,24 +237,52 @@ export default function SentinelProvider({ isSentinelRoute = false, children }) 
     if (fullAlertsActiveRef.current) {
       return { ok: true, data: { status: statusData, banner: null } }
     }
+    const nextSig = alertStateSignature(statusData)
     if (statusData.config?.enabled === false || !(statusData.criticalAlerts > 0 || statusData.warningAlerts > 0)) {
+      lastBannerSigRef.current = nextSig
       return {
         ok: true,
-        data: { status: statusData, banner: { alerts: EMPTY_ALERTS, detailsUnavailable: false, failed: false } },
+        data: {
+          status: statusData,
+          banner: {
+            alerts: EMPTY_ALERTS,
+            totalCount: 0,
+            criticalCount: 0,
+            warningCount: 0,
+            detailsUnavailable: false,
+            failed: false,
+          },
+        },
       }
     }
+    if (
+      nextSig !== null
+      && lastBannerSigRef.current === nextSig
+      && bannerSnapshotRef.current
+      && !bannerSnapshotRef.current.failed
+    ) {
+      return { ok: true, data: { status: statusData, banner: bannerSnapshotRef.current } }
+    }
     try {
-      const page = await apiGet(ACTIVE_BANNER_ALERTS_URL, options)
-      if (!page.ok) throw new Error('Alerts unavailable')
-      const items = await completePagedItems(ACTIVE_BANNER_ALERTS_URL, page.data, options)
+      const bannerUrl = statusData.criticalAlerts > 0
+        ? ACTIVE_CRITICAL_BANNER_ALERTS_URL
+        : ACTIVE_BANNER_ALERTS_URL
+      const page = await apiGet(bannerUrl, options)
+      if (!page.ok || !Array.isArray(page.data?.items)) throw new Error('Alerts unavailable')
       if (fullAlertsActiveRef.current) {
         if (!Array.isArray(statusData?.config?.feeds)) return { ok: false }
         return { ok: true, data: { status: statusData, banner: null } }
       }
+      const items = page.data.items
       const alerts = filterBannerAlerts(items, statusData)
+      const counts = computeBannerCounts(items, alerts, statusData, page.data.total)
+      lastBannerSigRef.current = nextSig
       return {
         ok: true,
-        data: { status: statusData, banner: { alerts, detailsUnavailable: false, failed: false } },
+        data: {
+          status: statusData,
+          banner: { alerts, ...counts, detailsUnavailable: false, failed: false },
+        },
       }
     } catch (error) {
       if (options.signal?.aborted) throw error
@@ -108,6 +290,8 @@ export default function SentinelProvider({ isSentinelRoute = false, children }) 
         if (!Array.isArray(statusData?.config?.feeds)) return { ok: false }
         return { ok: true, data: { status: statusData, banner: null } }
       }
+      lastBannerSigRef.current = null
+      const counts = computeDerivedBannerCounts(lastBannerAlertsRef.current, statusData)
       // Status reported live alerts but their details are unreadable: keep the
       // last known alerts and announce nothing, since only a successful read may
       // confirm that alerts cleared.
@@ -115,7 +299,12 @@ export default function SentinelProvider({ isSentinelRoute = false, children }) 
         ok: true,
         data: {
           status: statusData,
-          banner: { alerts: lastBannerAlertsRef.current, detailsUnavailable: true, failed: true },
+          banner: {
+            alerts: lastBannerAlertsRef.current,
+            ...counts,
+            detailsUnavailable: true,
+            failed: true,
+          },
         },
       }
     }
@@ -137,18 +326,34 @@ export default function SentinelProvider({ isSentinelRoute = false, children }) 
         listener(payload.banner)
       }
     } else if (fullAlertsActiveRef.current) {
+      const nextSig = alertStateSignature(payload.status)
+      if (lastAlertsStatusSigRef.current === null) {
+        lastAlertsStatusSigRef.current = nextSig
+      } else if (nextSig === null || nextSig !== lastAlertsStatusSigRef.current) {
+        lastAlertsStatusSigRef.current = nextSig
+        reloadAlertsRef.current?.()
+      }
+
       if (payload.status?.config?.enabled === false) {
         bannerSnapshotRef.current = null
         setBannerSnapshot(null)
         lastBannerAlertsRef.current = EMPTY_ALERTS
         for (const listener of bannerDataListenersRef.current) {
-          listener({ alerts: EMPTY_ALERTS, detailsUnavailable: false, failed: false })
+          listener({
+            alerts: EMPTY_ALERTS,
+            totalCount: 0,
+            criticalCount: 0,
+            warningCount: 0,
+            detailsUnavailable: false,
+            failed: false,
+          })
         }
       } else if (allAlertsRef.current !== null && bannerSnapshotRef.current === null) {
         const derived = filterBannerAlerts(allAlertsRef.current, payload.status)
+        const counts = computeDerivedBannerCounts(derived, payload.status)
         lastBannerAlertsRef.current = derived
         for (const listener of bannerDataListenersRef.current) {
-          listener({ alerts: derived, detailsUnavailable: false, failed: false })
+          listener({ alerts: derived, ...counts, detailsUnavailable: false, failed: false })
         }
       }
     }
@@ -172,17 +377,15 @@ export default function SentinelProvider({ isSentinelRoute = false, children }) 
     onData: onStatusResourceData,
   })
 
-  const readAllAlerts = useCallback(async (options = {}) => {
-    const result = await apiGet(ALERTS_URL, options)
-    if (!result.ok || !Array.isArray(result.data?.items)) return { ...result, ok: false }
-    try {
-      return { ok: true, data: await completePagedItems(ALERTS_URL, result.data, options) }
-    } catch {
-      return { ok: false }
-    }
-  }, [])
+  const readAlertPages = useCallback(async (options = {}) => {
+    cancelLoadMore()
+    return fetchAlertPages(options, alertPagesRef.current)
+  }, [cancelLoadMore])
 
-  const onAllAlertsData = useCallback((items) => {
+  const onAllAlertsData = useCallback((payload) => {
+    if (!payload) return
+    const items = payload.items
+    if (payload.loadedPages) alertPagesRef.current = payload.loadedPages
     allAlertsRef.current = items
     bannerSnapshotRef.current = null
     setBannerSnapshot(null)
@@ -190,28 +393,78 @@ export default function SentinelProvider({ isSentinelRoute = false, children }) 
     // not emit a spurious alert + clear pair if alerts resolve before status.
     if (fullAlertsActiveRef.current && statusRef.current === null) return
     const derived = filterBannerAlerts(items, statusRef.current)
+    const counts = computeDerivedBannerCounts(derived, statusRef.current)
     lastBannerAlertsRef.current = derived
     for (const listener of bannerDataListenersRef.current) {
-      listener({ alerts: derived, detailsUnavailable: false, failed: false })
+      listener({ alerts: derived, ...counts, detailsUnavailable: false, failed: false })
     }
   }, [])
 
   const {
-    data: allAlerts,
+    data: alertsPayload,
     error: alertsError,
     loading: alertsLoading,
     reload: reloadAlerts,
     setData: setAlertsData,
-  } = useOwnedResource(readAllAlerts, {
+  } = useOwnedResource(readAlertPages, {
     key: ALERTS_URL,
     enabled: fullAlertsActive,
-    events: SENTINEL_EVENTS,
+    events: SENTINEL_ALERT_EVENTS,
     rooms: ['sentinel'],
     minIntervalMs: 2000,
     refreshOnFocus: false,
     errorMessage: 'Could not load alerts.',
     onData: onAllAlertsData,
   })
+  reloadAlertsRef.current = reloadAlerts
+
+  const allAlerts = alertsPayload?.items ?? null
+  const alertTotal = alertsPayload?.total ?? (allAlerts?.length ?? 0)
+
+  const loadMoreAlerts = useCallback(async () => {
+    if (loadMoreControllerRef.current || !allAlertsRef.current) return { ok: true }
+    const controller = new AbortController()
+    loadMoreControllerRef.current = controller
+    const epoch = alertsReloadEpochRef.current
+    setLoadingMore(true)
+    try {
+      const result = await apiGet(alertPageUrl(allAlertsRef.current.length), { signal: controller.signal })
+      if (
+        controller.signal.aborted
+        || loadMoreControllerRef.current !== controller
+        || alertsReloadEpochRef.current !== epoch
+      ) {
+        return { ok: true }
+      }
+      if (!result.ok || !Array.isArray(result.data?.items)) {
+        return { ok: false, error: result.error || 'Could not load more alerts.' }
+      }
+      const items = result.data.items
+      setAlertsData(prev => {
+        const merged = new Map()
+        for (const alert of (prev?.items || [])) merged.set(alert.id, alert)
+        for (const alert of items) merged.set(alert.id, alert)
+        const nextItems = [...merged.values()]
+        allAlertsRef.current = nextItems
+        const nextTotal = typeof result.data.total === 'number' ? result.data.total : nextItems.length
+        return {
+          items: nextItems,
+          total: nextTotal,
+          loadedPages: items.length > 0 ? alertPagesRef.current + 1 : alertPagesRef.current,
+        }
+      })
+      if (items.length > 0) alertPagesRef.current += 1
+      return { ok: true }
+    } catch (error) {
+      if (error?.name === 'AbortError') return { ok: true }
+      return { ok: false, error: error?.message || 'Could not load more alerts.' }
+    } finally {
+      if (loadMoreControllerRef.current === controller) {
+        loadMoreControllerRef.current = null
+        setLoadingMore(false)
+      }
+    }
+  }, [setAlertsData])
 
   const setStatus = useCallback((update) => {
     if (fullAlertsActiveRef.current && allAlertsRef.current !== null) {
@@ -222,6 +475,9 @@ export default function SentinelProvider({ isSentinelRoute = false, children }) 
       const prevStatus = prev?.status ?? null
       const nextStatus = typeof update === 'function' ? update(prevStatus) : update
       statusRef.current = nextStatus
+      if (fullAlertsActiveRef.current) {
+        lastAlertsStatusSigRef.current = alertStateSignature(nextStatus)
+      }
       return { status: nextStatus, banner: fullAlertsActiveRef.current ? null : (prev?.banner ?? null) }
     })
   }, [setStatusPayload])
@@ -230,16 +486,27 @@ export default function SentinelProvider({ isSentinelRoute = false, children }) 
     bannerSnapshotRef.current = null
     setBannerSnapshot(null)
     setAlertsData(prev => {
-      const nextAlerts = typeof update === 'function' ? update(prev) : update
-      allAlertsRef.current = nextAlerts
-      if (Array.isArray(nextAlerts) && (!fullAlertsActiveRef.current || statusRef.current !== null)) {
-        lastBannerAlertsRef.current = filterBannerAlerts(nextAlerts, statusRef.current)
+      const prevItems = prev?.items ?? null
+      const nextItems = typeof update === 'function' ? update(prevItems) : update
+      allAlertsRef.current = nextItems
+      if (Array.isArray(nextItems) && (!fullAlertsActiveRef.current || statusRef.current !== null)) {
+        lastBannerAlertsRef.current = filterBannerAlerts(nextItems, statusRef.current)
       }
-      return nextAlerts
+      if (!Array.isArray(nextItems)) return null
+      if (nextItems.length === 0) {
+        alertPagesRef.current = 1
+        return { items: nextItems, total: 0, loadedPages: 1 }
+      }
+      return {
+        items: nextItems,
+        total: Math.max(prev?.total ?? nextItems.length, nextItems.length),
+        loadedPages: prev?.loadedPages ?? alertPagesRef.current,
+      }
     })
   }, [setAlertsData])
 
   const reloadBanner = useCallback(async () => {
+    lastBannerSigRef.current = null
     if (fullAlertsActiveRef.current) {
       await Promise.all([reloadStatus(), reloadAlerts()])
       return
@@ -256,6 +523,14 @@ export default function SentinelProvider({ isSentinelRoute = false, children }) 
     const wasFullAlertsActive = prevFullAlertsActiveRef.current
     prevHasConsumerRef.current = hasConsumer
     prevFullAlertsActiveRef.current = fullAlertsActive
+
+    if (!wasFullAlertsActive && fullAlertsActive) {
+      lastAlertsStatusSigRef.current = alertStateSignature(statusRef.current)
+    } else if (wasFullAlertsActive && !fullAlertsActive) {
+      alertPagesRef.current = 1
+      cancelLoadMore()
+      lastAlertsStatusSigRef.current = null
+    }
 
     // Navigating onto /sentinel while the shared status subscription was
     // already active on another route does not re-enable useOwnedResource;
@@ -279,9 +554,10 @@ export default function SentinelProvider({ isSentinelRoute = false, children }) 
       && alertsError
       && !statusLoading
     ) {
+      lastBannerSigRef.current = null
       reloadStatus()
     }
-  }, [hasConsumer, fullAlertsActive, statusLoading, statusError, alertsError, status, reloadStatus])
+  }, [hasConsumer, fullAlertsActive, statusLoading, statusError, alertsError, status, reloadStatus, cancelLoadMore])
 
   const derivedBannerAlerts = useMemo(
     () => (allAlerts !== null && status !== null ? filterBannerAlerts(allAlerts, status) : null),
@@ -295,6 +571,9 @@ export default function SentinelProvider({ isSentinelRoute = false, children }) 
     if (status?.config?.enabled === false) {
       return {
         alerts: EMPTY_ALERTS,
+        totalCount: 0,
+        criticalCount: 0,
+        warningCount: 0,
         detailsUnavailable: false,
         failed: false,
         error: statusError,
@@ -305,9 +584,18 @@ export default function SentinelProvider({ isSentinelRoute = false, children }) 
 
     if (fullAlertsActive) {
       if (bannerSnapshot !== null) {
+        const snapshotAlerts = bannerSnapshot.alerts ?? EMPTY_ALERTS
+        const counts = typeof bannerSnapshot.totalCount === 'number'
+          ? {
+            totalCount: bannerSnapshot.totalCount,
+            criticalCount: bannerSnapshot.criticalCount ?? 0,
+            warningCount: bannerSnapshot.warningCount ?? 0,
+          }
+          : computeDerivedBannerCounts(snapshotAlerts, status)
         if (alertsError && hasReportedActive) {
           return {
-            alerts: bannerSnapshot.alerts ?? EMPTY_ALERTS,
+            alerts: snapshotAlerts,
+            ...counts,
             detailsUnavailable: true,
             failed: true,
             error: statusError,
@@ -316,7 +604,8 @@ export default function SentinelProvider({ isSentinelRoute = false, children }) 
           }
         }
         return {
-          alerts: bannerSnapshot.alerts ?? EMPTY_ALERTS,
+          alerts: snapshotAlerts,
+          ...counts,
           detailsUnavailable: Boolean(bannerSnapshot.detailsUnavailable),
           failed: Boolean(bannerSnapshot.failed),
           error: statusError,
@@ -326,8 +615,10 @@ export default function SentinelProvider({ isSentinelRoute = false, children }) 
       }
       if (derivedBannerAlerts !== null) {
         const failed = Boolean(alertsError && hasReportedActive)
+        const counts = computeDerivedBannerCounts(derivedBannerAlerts, status)
         return {
           alerts: derivedBannerAlerts,
+          ...counts,
           detailsUnavailable: false,
           failed,
           error: statusError,
@@ -336,8 +627,10 @@ export default function SentinelProvider({ isSentinelRoute = false, children }) 
         }
       }
       if (alertsError && hasReportedActive) {
+        const counts = computeDerivedBannerCounts(EMPTY_ALERTS, status)
         return {
           alerts: EMPTY_ALERTS,
+          ...counts,
           detailsUnavailable: true,
           failed: true,
           error: statusError,
@@ -347,6 +640,9 @@ export default function SentinelProvider({ isSentinelRoute = false, children }) 
       }
       return {
         alerts: EMPTY_ALERTS,
+        totalCount: 0,
+        criticalCount: 0,
+        warningCount: 0,
         detailsUnavailable: false,
         failed: false,
         error: statusError,
@@ -355,8 +651,17 @@ export default function SentinelProvider({ isSentinelRoute = false, children }) 
       }
     }
 
+    const fallbackAlerts = bannerSnapshot?.alerts ?? (derivedBannerAlerts ?? EMPTY_ALERTS)
+    const counts = typeof bannerSnapshot?.totalCount === 'number'
+      ? {
+        totalCount: bannerSnapshot.totalCount,
+        criticalCount: bannerSnapshot.criticalCount ?? 0,
+        warningCount: bannerSnapshot.warningCount ?? 0,
+      }
+      : computeDerivedBannerCounts(fallbackAlerts, status)
     return {
-      alerts: bannerSnapshot?.alerts ?? (derivedBannerAlerts ?? EMPTY_ALERTS),
+      alerts: fallbackAlerts,
+      ...counts,
       detailsUnavailable: Boolean(bannerSnapshot?.detailsUnavailable),
       failed: Boolean(bannerSnapshot?.failed),
       error: statusError,
@@ -384,9 +689,12 @@ export default function SentinelProvider({ isSentinelRoute = false, children }) 
     setStatus,
     invalidateStatus,
     allAlerts,
+    alertTotal,
     alertsError,
     alertsLoading,
+    loadingMore,
     reloadAlerts,
+    loadMoreAlerts,
     setAlerts,
     banner,
     registerBanner,
@@ -401,9 +709,12 @@ export default function SentinelProvider({ isSentinelRoute = false, children }) 
     setStatus,
     invalidateStatus,
     allAlerts,
+    alertTotal,
     alertsError,
     alertsLoading,
+    loadingMore,
     reloadAlerts,
+    loadMoreAlerts,
     setAlerts,
     banner,
     registerBanner,

@@ -62,7 +62,7 @@ it('requests only active critical and warning alerts from AlertBanner on non-/se
   const now = new Date().toISOString()
   const api = mockApi([
     'GET /api/sentinel/status',
-    'GET /api/sentinel/alerts?activeOnly=true&severities=critical,warning',
+    'GET /api/sentinel/alerts?activeOnly=true&severities=critical&limit=10',
   ], async (url) => {
     if (url === '/api/sentinel/status') {
       return jsonReply({
@@ -101,7 +101,7 @@ it('requests only active critical and warning alerts from AlertBanner on non-/se
   })
   expect(requestedPaths).toEqual([
     '/api/sentinel/status',
-    '/api/sentinel/alerts?activeOnly=true&severities=critical,warning',
+    '/api/sentinel/alerts?activeOnly=true&severities=critical&limit=10',
   ])
 })
 
@@ -110,7 +110,7 @@ it('deduplicates status and alerts fetches when AlertBanner and SentinelDashboar
   const now = new Date().toISOString()
   const api = mockApi([
     'GET /api/sentinel/status',
-    'GET /api/sentinel/alerts',
+    'GET /api/sentinel/alerts?limit=50',
   ], async (url) => {
     if (url === '/api/sentinel/status') {
       return jsonReply({
@@ -162,6 +162,6 @@ it('deduplicates status and alerts fetches when AlertBanner and SentinelDashboar
     return `${parsed.pathname}${parsed.search}`
   })
   expect(requestedPaths.filter(path => path === '/api/sentinel/status')).toHaveLength(1)
-  expect(requestedPaths.filter(path => path === '/api/sentinel/alerts')).toHaveLength(1)
+  expect(requestedPaths.filter(path => path === '/api/sentinel/alerts?limit=50')).toHaveLength(1)
   expect(requestedPaths.filter(path => path.includes('activeOnly=true'))).toHaveLength(0)
 })

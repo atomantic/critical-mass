@@ -236,9 +236,9 @@ describe('SentinelDashboard skeletons, filter reset, and wrap-safe metrics', () 
     let resolveStatus
     mockApi([
       'GET /api/sentinel/status',
-      'GET /api/sentinel/alerts',
+      'GET /api/sentinel/alerts?limit=50',
     ], async (url) => {
-      if (url === '/api/sentinel/alerts') return jsonReply({ items: [] })
+      if (url.startsWith('/api/sentinel/alerts')) return jsonReply({ items: [] })
       return new Promise((resolve) => {
         resolveStatus = () => resolve(jsonReply({
           running: true,
@@ -271,7 +271,7 @@ describe('SentinelDashboard skeletons, filter reset, and wrap-safe metrics', () 
   it('uses wrap-safe flex gap on metrics and provides a reset action on empty alert filters', async () => {
     mockApi([
       'GET /api/sentinel/status',
-      'GET /api/sentinel/alerts',
+      'GET /api/sentinel/alerts?limit=50',
     ], async (url) => {
       if (url === '/api/sentinel/status') {
         return jsonReply({

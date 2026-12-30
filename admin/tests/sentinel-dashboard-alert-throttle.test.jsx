@@ -28,7 +28,7 @@ describe('Sentinel dashboard alert bursts', () => {
     seen.options.clear()
     socket = fakeRealtime({ shared: true, startConnected: true })
     api = mockApi([
-      `GET ${alertsPath}`,
+      `GET ${alertsPath}?limit=50`,
       `GET ${statusPath}`,
     ], async (url) => {
       if (url === statusPath) return jsonReply({ running: false, config: { feeds: [], enabled: false, keywords: { critical: [], warning: [], info: [] } } })

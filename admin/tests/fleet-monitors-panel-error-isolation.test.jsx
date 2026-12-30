@@ -260,7 +260,7 @@ describe('SentinelDashboard panel error isolation', () => {
 
     mockApi([
       'GET /api/sentinel/status',
-      'GET /api/sentinel/alerts',
+      'GET /api/sentinel/alerts?limit=50',
     ], async url => {
       if (url === '/api/sentinel/status') return jsonReply(sentinelStatus)
       return fakeJsonResponse({ items: [makeAlert()] })

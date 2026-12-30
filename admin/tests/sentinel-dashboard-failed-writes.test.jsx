@@ -28,7 +28,7 @@ beforeEach(() => {
     })
   mockApi([
     'DELETE /api/sentinel/alerts',
-    'GET /api/sentinel/alerts',
+    'GET /api/sentinel/alerts?limit=50',
     'GET /api/sentinel/status',
     'POST /api/sentinel/dismiss/alert-1',
     'POST /api/sentinel/poll',

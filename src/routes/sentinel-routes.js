@@ -9,6 +9,7 @@ const { checkHttpUrl } = require('../bounded-fetch');
 const { registerMonitorRoutes } = require('./route-utils');
 const { validateConfigUpdate } = require('../schema-validate');
 const { SENTINEL_CONFIG_SCHEMA } = require('../config/settings/sentinel');
+const { isActiveSentinelAlert } = require('../../shared/sentinel-alert-window.mjs');
 
 const validateConfig = (body, logger) => {
   const { value, errors } = validateConfigUpdate(SENTINEL_CONFIG_SCHEMA, body, { unknown: 'error' });
@@ -91,6 +92,13 @@ module.exports = (app, { sentinelService, getSentinelConfig, updateSentinelConfi
     updateConfig: updateSentinelConfig,
     validateConfig,
     getAlertFilter: parseAlertFilter,
+    dismissScopes: {
+      'active-banner': () => {
+        const now = Date.now();
+        return (alert) => isActiveSentinelAlert(alert, now)
+          && (alert.severity === 'critical' || alert.severity === 'warning');
+      },
+    },
     // Feed acquisition can fail even when the force-poll request completes.
     getPollResponse: (status) => ({ acquisition: status.feedState, ...status }),
     disabledPollError: 'Sentinel is disabled',

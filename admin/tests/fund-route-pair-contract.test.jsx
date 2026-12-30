@@ -58,7 +58,7 @@ beforeEach(() => {
     'GET /api/notifications/stats',
     'GET /api/presets/aggressiveness',
     'GET /api/providers',
-    'GET /api/sentinel/alerts',
+    'GET /api/sentinel/alerts?limit=50',
     'GET /api/sentinel/status',
     scorecardRoute(7),
     'GET /api/updown/status',

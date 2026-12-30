@@ -113,7 +113,7 @@ describe('StatusBadge standardization across admin views', () => {
   })
 
   it('renders Sentinel degraded/unavailable feed status with StatusBadge and shows inline Force Poll hint', async () => {
-    mockApi(['GET /api/sentinel/alerts', 'GET /api/sentinel/status'], async (url) => {
+    mockApi(['GET /api/sentinel/alerts?limit=50', 'GET /api/sentinel/status'], async (url) => {
       if (url === '/api/sentinel/status') {
         return jsonReply({
           running: false,
