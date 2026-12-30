@@ -162,6 +162,35 @@ describe('AI Providers focus', () => {
     await waitFor(() => expect(focused()).toBe(button('Add Provider')))
   })
 
+  it('keeps the deletion target when a sample addition finishes during the reload', async () => {
+    let list = [one, two, three]
+    let reloads = null
+    const write = Promise.withResolvers()
+    const reply = () => jsonReply({ providers: list, activeProvider: 'one' })
+    await renderProviders({ samples: [sampleOne], routes: {
+      'GET /api/providers': () => {
+        if (!reloads) return reply()
+        const reload = Promise.withResolvers()
+        reloads.push(reload)
+        return reload.promise
+      },
+      'POST /api/providers': () => write.promise,
+      'DELETE /api/providers/two': () => { list = [one, three]; return jsonReply({}) },
+    } })
+    await activate('Load Samples')
+    await screen.findByText('Sample One')
+    await activate('Add Sample One')
+
+    reloads = []
+    await confirmDelete('Second')
+    await waitFor(() => expect(reloads).toHaveLength(1))
+    await act(async () => { write.resolve(jsonReply({})) })
+    await waitFor(() => expect(reloads).toHaveLength(2))
+    await act(async () => { reloads[0].resolve(reply()) })
+    await act(async () => { reloads[1].resolve(reply()) })
+    await waitFor(() => expect(focused()).toBe(button('Edit Third')))
+  })
+
   it('keeps focus in the dialog when deletion fails, and returns it to Delete on cancel', async () => {
     await renderProviders({ providers: [one], routes: { 'DELETE /api/providers/one': () => jsonReply({ error: 'No' }, 500) } })
     await confirmDelete('First')

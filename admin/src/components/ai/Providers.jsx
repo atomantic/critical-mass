@@ -219,10 +219,12 @@ export default function AIProviders() {
       invalidateProviderTest(provider.id)
       requireAccepted(await apiDelete(`/api/providers/${provider.id}`, { allowEmpty: true }))
       invalidateProviderTest(provider.id, { remove: true })
-      focusAfterRemoval(findControl('delete', provider.id), () => (
+      const trigger = findControl('delete', provider.id)
+      await loadData()
+      // Requested after the reload, so an action finishing during it cannot take over.
+      focusAfterRemoval(trigger, () => (
         findNeighborControl(providers, provider.id, 'edit') ?? findControl('add-provider')
       ))
-      await loadData()
     }, {
       onLocked: () => {
         throw new Error('This provider is already being deleted.')
