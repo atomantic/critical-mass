@@ -729,9 +729,21 @@ const createCycleLifecycle = ({
    * Cancel a drain: DRAINING → ACTIVE. Open take-profit orders stay.
    * Refuses while the close cancel sweep is still pulling buy orders, and
    * refuses a closed fund (that path is the stopped reopen).
-   * @returns {{success: boolean, lifecycle?: string, error?: string}}
+   * @param {{ expectedLifecycle?: string }} [options]
+   * @returns {{success: boolean, lifecycle?: string, statusCode?: number, error?: string}}
    */
-  const reactivate = () => {
+  const reactivate = (options) => {
+    const expectedLifecycle = typeof options?.expectedLifecycle === 'string' && options.expectedLifecycle.trim()
+      ? options.expectedLifecycle.trim()
+      : null;
+    if (expectedLifecycle && positionState.lifecycle !== expectedLifecycle) {
+      const currentLifecycle = positionState.lifecycle || LIFECYCLE.ACTIVE;
+      return {
+        success: false,
+        statusCode: 409,
+        error: `Fund lifecycle is ${currentLifecycle}, expected ${expectedLifecycle}`,
+      };
+    }
     if (positionState.lifecycle === LIFECYCLE.CLOSED) {
       return { success: false, error: 'Fund is closed. Stop the engine, then reopen it.' };
     }
