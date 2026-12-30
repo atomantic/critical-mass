@@ -304,6 +304,7 @@ describe('ESLint contrast guardrails', () => {
       'export function C() { return <span className="text-yellow-600/70">(orphan)</span> }',
       'export function D() { return <span className="text-purple-400/70">Stats</span> }',
       'export function E() { return <span className="text-red-400/80">Denied</span> }',
+      'export function F() { return <input className="placeholder-gray-400" /> }',
     ]
     for (const code of badSamples) {
       const [result] = await eslint.lintText(code, { filePath: virtualFile })
