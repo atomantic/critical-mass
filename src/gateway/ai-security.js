@@ -37,45 +37,13 @@ const scrubSecretText = (text, secrets = []) => {
     .replace(/sk-[A-Za-z0-9_-]{8,}/g, REDACTED);
 };
 
-// A V8 frame line is `at [async|new] <name> (<location>)` or a bare `at <location>`. A location
-// ends in `:line[:col]`, or is `<anonymous>`, `native` or `index N`; a bare location must also
-// contain a path separator, so `at 12:30` or `at localhost:8080` is ordinary message text.
-// Each check is a single end-anchored scan of one line, so long lines cannot backtrack.
-const LINE_COLUMN_SUFFIX = /:\d+(?::\d+)?$/;
-
 /**
- * @param {string} location
- * @param {{ bare: boolean }} options - `bare` when the location is not inside parentheses
- */
-const isFrameLocation = (location, { bare }) => {
-  if (location === '<anonymous>' || location === 'native' || /^index \d+$/.test(location)) return !bare;
-  const suffix = location.match(LINE_COLUMN_SUFFIX);
-  if (!suffix) return false;
-  return !bare || /[/\\]/.test(location.slice(0, suffix.index));
-};
-
-/** @param {string} line */
-const isStackFrameLine = (line) => {
-  const body = line.trim();
-  if (!body.startsWith('at ')) return false;
-  const rest = body.slice(3).trim().replace(/^(?:async|new)\s+/, '');
-  if (rest === '<anonymous>' || rest === 'native') return true;
-  if (!rest.endsWith(')')) return isFrameLocation(rest, { bare: true });
-  const open = rest.lastIndexOf('(');
-  return open >= 0 && isFrameLocation(rest.slice(open + 1, -1), { bare: false });
-};
-
-/**
- * Drop V8 stack frames from an error message, from the first frame line to the end, keeping the
- * message's own lines. Non-strings yield ''.
+ * Drop the V8 stack frames from an error message, keeping the message's own
+ * lines. V8 indents every frame, so an unindented line that starts with "at"
+ * is ordinary text. Non-strings yield ''.
  * @param {unknown} text
  */
-const stripStackFrames = (text) => {
-  if (typeof text !== 'string') return '';
-  const lines = text.split('\n');
-  const frame = lines.findIndex((line, index) => index > 0 && isStackFrameLine(line));
-  return frame < 0 ? text : lines.slice(0, frame).join('\n').replace(/\r$/, '');
-};
+const stripStackFrames = (text) => (typeof text === 'string' ? text.replace(/\r?\n[ \t]+at [\s\S]*$/, '') : '');
 
 /**
  * Remove complete reasoning blocks, preserving any unmatched opening tag.

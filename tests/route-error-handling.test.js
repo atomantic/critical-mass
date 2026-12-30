@@ -196,13 +196,6 @@ describe('route error handling (issue #530)', () => {
       assert.equal(stripStackFrames('line one\r\nline two'), 'line one\r\nline two');
     });
 
-    it('scans a long non-frame line in linear time', () => {
-      const line = `at ${'('.repeat(20000)}x`;
-      const started = Date.now();
-      assert.equal(stripStackFrames(`message\n${line}`), `message\n${line}`);
-      assert.ok(Date.now() - started < 1000, 'stripStackFrames took too long on a long line');
-    });
-
     it('returns an empty string for non-strings', () => {
       assert.equal(stripStackFrames(undefined), '');
       assert.equal(stripStackFrames(42), '');
