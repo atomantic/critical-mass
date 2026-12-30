@@ -107,8 +107,13 @@ function createSupervisor({
   /** @type {Promise<number>} Resolves with the exit code once nothing is left to supervise. */
   const done = new Promise((resolve) => { resolveDone = resolve; });
 
+  /** Write to a container log unless it has stopped reading. @param {ContainerLog} containerLog @param {string} text */
+  const writeBounded = (containerLog, text) => {
+    if (containerLog.writableLength < MAX_QUEUED_BYTES) containerLog.write(text);
+  };
+
   /** @param {string} message */
-  const report = (message) => stdout.write(`supervisor: ${message}\n`);
+  const report = (message) => writeBounded(stdout, `supervisor: ${message}\n`);
 
   /**
    * A full disk must not take the supervisor, and every process with it, down.
@@ -122,7 +127,7 @@ function createSupervisor({
     } catch (error) {
       if (failedFiles.has(file)) return;
       failedFiles.add(file);
-      stderr.write(`supervisor: cannot write ${file}: ${error.code ?? error.message}\n`);
+      writeBounded(stderr, `supervisor: cannot write ${file}: ${error.code ?? error.message}\n`);
     }
   }
 
@@ -159,7 +164,7 @@ function createSupervisor({
     const write = (lines) => {
       const stamp = timestampFormat.format(Date.now());
       const text = lines.map((line) => `${stamp}: ${line}\n`).join('');
-      if (containerLog.writableLength < MAX_QUEUED_BYTES) containerLog.write(text);
+      writeBounded(containerLog, text);
       tryWrite(file, () => fs.appendFileSync(file, text));
     };
     stream.setEncoding('utf8'); // Holds back a character split across two chunks.

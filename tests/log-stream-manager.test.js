@@ -200,6 +200,33 @@ describe('log stream subscription', () => {
     assert.deepEqual(socket.lines(), ['before rotation', 'after', 'a replacement longer than the old file']);
   });
 
+  it('starts over when the log is truncated during a read, even if it is as long again by the next poll', async (t) => {
+    const { socket, outFile, until } = setup(t);
+    fs.writeFileSync(outFile, 'before\npart');
+    socket.trigger('logs:subscribe', { processName: NAME });
+    await until(() => socket.lines().length === 1);
+    const { open } = fs.promises;
+    let truncated = false;
+    t.mock.method(fs.promises, 'open', async (file, ...args) => {
+      const handle = await open(file, ...args);
+      if (file !== outFile || truncated) return handle;
+      return {
+        stat: () => handle.stat(),
+        read: async (...readArgs) => {
+          fs.truncateSync(outFile, 0);
+          truncated = true;
+          const result = await handle.read(...readArgs);
+          fs.appendFileSync(outFile, 'after\nmore\nlast\n'); // longer than the old offset
+          return result;
+        },
+        close: () => handle.close(),
+      };
+    });
+    fs.appendFileSync(outFile, 'ial\n');
+    await until(() => socket.lines().length >= 3);
+    assert.deepEqual(socket.lines(), ['before', 'after', 'more', 'last']);
+  });
+
   it('reports an unreadable log once and ends the stream', async (t) => {
     const { socket, registry, outFile, errorFile, until, morePolls } = setup(t);
     fs.mkdirSync(outFile); // reading a directory fails
@@ -249,6 +276,7 @@ describe('log stream subscription', () => {
       t.mock.method(fs.promises, 'open', async (...args) => {
         const handle = await open(...args);
         return {
+          stat: () => handle.stat(),
           read: async (...readArgs) => {
             reads += 1;
             if (reads === heldRead) await gate;
@@ -309,7 +337,13 @@ describe('log flush (#451)', () => {
     const { socket, connect, outFile, errorFile, until } = setup(t);
     const other = connect('s2');
     fs.writeFileSync(outFile, 'before\npart');
-    fs.writeFileSync(errorFile, '', { mode: 0o444 }); // The flush of this file fails; the other must still work.
+    fs.writeFileSync(errorFile, '');
+    // The flush of this file fails; the other must still work.
+    const { truncateSync } = fs;
+    t.mock.method(fs, 'truncateSync', (file, length) => {
+      if (file === errorFile) throw Object.assign(new Error('permission denied'), { code: 'EACCES' });
+      truncateSync(file, length);
+    });
     for (const viewer of [socket, other]) viewer.trigger('logs:subscribe', { processName: NAME });
     await until(() => socket.lines().length === 1 && other.lines().length === 1);
     socket.trigger('logs:flush', { processName: NAME });

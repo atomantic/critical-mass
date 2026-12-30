@@ -64,13 +64,14 @@ function createLogTail({ files, lines, onLines, onError, pollMs = POLL_MS }) {
     if (stopped) return;
     let handle;
     try {
-      const { ino, size } = await fs.stat(source.file);
+      // Ask the open file, so a replacement cannot slip in between the size and the reads.
+      handle = await fs.open(source.file, 'r');
+      const { ino, size } = await handle.stat();
       if (ino !== source.ino || size < source.offset) restartFromTop(source);
       source.ino = ino;
       if (size === source.offset) return;
       const { decoder } = source;
       const isOutdated = () => stopped || source.decoder !== decoder; // restartFromTop() replaces it.
-      handle = await fs.open(source.file, 'r');
       if (replay) {
         const start = await findTailStart(handle, size, lines, isOutdated);
         if (isOutdated()) return;
@@ -78,8 +79,11 @@ function createLogTail({ files, lines, onLines, onError, pollMs = POLL_MS }) {
       }
       while (source.offset < size) {
         const { bytesRead } = await handle.read(buffer, 0, Math.min(CHUNK_BYTES, size - source.offset), source.offset);
-        // No bytes: truncated since stat(), so the next poll starts over.
-        if (bytesRead === 0 || isOutdated()) return;
+        if (isOutdated()) return;
+        if (bytesRead === 0) {
+          restartFromTop(source); // Truncated since stat(): it may outgrow the old offset by the next poll.
+          return;
+        }
         source.offset += bytesRead;
         const parts = (source.partial + decoder.write(buffer.subarray(0, bytesRead))).split('\n');
         source.partial = parts.pop() ?? '';

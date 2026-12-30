@@ -89,7 +89,9 @@ docker exec "$CONTAINER" sh -ec '
 ' || fail "expected UID 1000 and an owner-only bootstrap credential"
 
 # Tini, as PID 1, must reap a process whose parent has exited.
-docker exec "$CONTAINER" sh -c 'sh -c "sleep 1 &"; sleep 2; ! grep -l "^State:.*zombie" /proc/[0-9]*/status' \
+# A process can vanish while grep reads it, so judge the matches, not grep's status.
+docker exec "$CONTAINER" sh -c 'sh -c "sleep 1 &"; sleep 2
+  grep -q "^State:" /proc/1/status && test -z "$(grep -l "^State:.*zombie" /proc/[0-9]*/status 2>/dev/null)"' \
   || fail "an orphaned process was not reaped"
 
 sleep 8

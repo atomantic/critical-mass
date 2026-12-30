@@ -160,10 +160,11 @@ describe('container supervisor logs', () => {
     output.queued = 1024 ** 2;
     child.stdout.write('while stalled\n');
     await settle();
+    latest('critical-mass-gemini').exit(1); // the supervisor's own messages count too
     output.queued = 0;
     child.stdout.write('after\n');
     await settle();
-    assert.doesNotMatch(output.stdout, /while stalled/);
+    assert.doesNotMatch(output.stdout, /while stalled|exited with/);
     assert.match(output.stdout, /: after\n/);
     assert.match(readLog('critical-mass-coinbase'), /: while stalled\n.*: after\n$/);
   });

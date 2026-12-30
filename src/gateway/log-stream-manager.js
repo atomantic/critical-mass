@@ -4,7 +4,7 @@
  * writes for each app (PM2 on native installs, scripts/container-supervisor.js
  * in the container image).
  */
-const { truncateSync } = require('node:fs');
+const fs = require('node:fs');
 const path = require('node:path');
 const { createLogTail } = require('./log-tail');
 
@@ -48,7 +48,7 @@ const createLogStreamRegistry = () => {
     let reason = null;
     for (const file of [outFile, errorFile]) {
       try {
-        truncateSync(file, 0);
+        fs.truncateSync(file, 0);
         for (const stream of streams.values()) if (stream.processName === processName) stream.tail.fileEmptied(file);
       } catch (error) {
         if (error.code !== 'ENOENT') reason = error.code ?? error.message;
