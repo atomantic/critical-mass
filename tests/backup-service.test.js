@@ -3,7 +3,7 @@
 // (not "Unknown zip error"), and temp-dir cleanup must use fs.rmSync
 // instead of shelling out to /bin/rm.
 // Covers issue #404: archive creation must exclude credentials, restore must
-// never clobber live credential files, and deleteBackup/restoreBackup must
+// never clobber live credential files, and deleteBackupAsync/restoreBackup must
 // reject path traversal and symlink attacks; pruneBackups must enforce retention.
 const { describe, it, before, beforeEach, afterEach, after } = require('node:test');
 const assert = require('node:assert/strict');
@@ -26,7 +26,6 @@ const {
   finalizeBackup,
   createBackup,
   listBackups,
-  deleteBackup,
   deleteBackupAsync,
   pruneBackups,
   inspectBackup,
@@ -128,11 +127,11 @@ describe('backup-service — createBackup/restoreBackup', () => {
     fs.writeFileSync(TEST_FILE, JSON.stringify({ marker: 'backup-service-test' }));
   });
 
-  afterEach(() => {
+  afterEach(async () => {
     process.env.PATH = originalPath;
     cleanupTestFile();
     for (const filename of createdBackups.splice(0)) {
-      deleteBackup(filename);
+      await deleteBackupAsync(filename);
     }
   });
 
@@ -367,10 +366,10 @@ describe('backup-service — dry-run state round-trips (#531)', () => {
     fs.writeFileSync(stateFile, JSON.stringify(payload));
   });
 
-  afterEach(() => {
+  afterEach(async () => {
     removeAll([path.join(DATA_DIR, '__backup_dryrun__')]);
     for (const filename of createdBackups.splice(0)) {
-      deleteBackup(filename);
+      await deleteBackupAsync(filename);
     }
   });
 
@@ -420,11 +419,11 @@ describe('backup-service — credential exclusion', () => {
     fs.writeFileSync(rootCredentials.config, JSON.stringify({ global: { notifications: { telegram: { botToken: 'telegram-secret' } } } }));
   });
 
-  afterEach(() => {
+  afterEach(async () => {
     cleanupTestFile();
     removeAll([topLevelKeys, subDir, ...Object.values(rootCredentials)]);
     for (const filename of createdBackups.splice(0)) {
-      deleteBackup(filename);
+      await deleteBackupAsync(filename);
     }
   });
 
@@ -673,63 +672,6 @@ describe('backup-service — restoreBackup preserves existing credentials', () =
   });
 });
 
-describe('backup-service — deleteBackup guards', () => {
-  const realBackups = [];
-
-  afterEach(() => {
-    for (const filePath of realBackups.splice(0)) {
-      fs.rmSync(filePath, { force: true });
-    }
-  });
-
-  it('rejects filenames containing ".."', async () => {
-    const result = deleteBackup('../backup-evil.zip');
-    assert.deepEqual(result, { success: false, error: 'Invalid filename' });
-  });
-
-  it('rejects filenames containing a path separator', async () => {
-    const result = deleteBackup('sub/backup-evil.zip');
-    assert.deepEqual(result, { success: false, error: 'Invalid filename' });
-  });
-
-  it('rejects absolute paths', async () => {
-    const result = deleteBackup('/etc/passwd');
-    assert.deepEqual(result, { success: false, error: 'Invalid filename' });
-  });
-
-  it('rejects filenames containing a backslash', async () => {
-    const result = deleteBackup('backup-evil\\..\\secrets.zip');
-    assert.deepEqual(result, { success: false, error: 'Invalid filename' });
-  });
-
-  it('rejects filenames that do not match the backup-*.zip format', async () => {
-    assert.deepEqual(deleteBackup('notabackup.zip'), { success: false, error: 'Invalid backup filename format' });
-    assert.deepEqual(deleteBackup('backup-2026-01-01.tar'), { success: false, error: 'Invalid backup filename format' });
-  });
-
-  it('returns not-found for a well-formed filename that does not exist', async () => {
-    const result = deleteBackup('backup-does-not-exist.zip');
-    assert.deepEqual(result, { success: false, error: 'Backup not found' });
-  });
-
-  it('rejects symlinks instead of deleting through them', async () => {
-    fs.mkdirSync(BACKUP_DIR, { recursive: true });
-    const targetOutsideBackups = path.join(DATA_DIR, '__backup_service_test_symlink_target.json');
-    fs.writeFileSync(targetOutsideBackups, JSON.stringify({ marker: 'must-not-be-deleted' }));
-    const symlinkName = 'backup-symlink-test.zip';
-    const symlinkPath = path.join(BACKUP_DIR, symlinkName);
-    fs.symlinkSync(targetOutsideBackups, symlinkPath);
-    realBackups.push(symlinkPath, targetOutsideBackups);
-
-    const result = deleteBackup(symlinkName);
-    assert.deepEqual(result, { success: false, error: 'Invalid backup file' });
-
-    // Neither the symlink nor its target should have been removed.
-    assert.equal(fs.existsSync(symlinkPath), true);
-    assert.equal(fs.existsSync(targetOutsideBackups), true);
-  });
-});
-
 describe('backup-service — deleteBackupAsync guards', () => {
   const realBackups = [];
 
@@ -739,7 +681,7 @@ describe('backup-service — deleteBackupAsync guards', () => {
     }
   });
 
-  it('enforces the same filename, format, missing-file, and symlink guards as deleteBackup', async () => {
+  it('enforces the filename, format, missing-file, and symlink guards', async () => {
     assert.deepEqual(await deleteBackupAsync('../backup-evil.zip'), { success: false, error: 'Invalid filename' });
     assert.deepEqual(await deleteBackupAsync('sub/backup-evil.zip'), { success: false, error: 'Invalid filename' });
     assert.deepEqual(await deleteBackupAsync('/etc/passwd'), { success: false, error: 'Invalid filename' });

@@ -30,9 +30,9 @@ const MANIFEST_VERSION = 1;
 /** Directory and manifest used by the lightweight hourly fund-state snapshots. */
 const FUND_STATE_BACKUP_DIRNAME = 'fund-state';
 const FUND_STATE_MANIFEST_FILENAME = 'fund-state-manifest.json';
-// Bounds each zip/unzip child. The archive-creation path uses async spawn, so a
-// slow archive no longer blocks the gateway event loop or its shutdown drain;
-// the sync callers (restore, listing) still block for up to this long.
+// Bounds each zip/unzip child spawned by spawnAsync. Every backup, restore and
+// listing path is async, so a slow archive never blocks the gateway event loop
+// or its shutdown drain.
 const SPAWN_TIMEOUT_MS = 60000;
 // Largest archive entry the root-collision comparison will buffer from `unzip -p`.
 const ROOT_COMPARE_MAX_BYTES = 512 * 1024 * 1024;
@@ -203,19 +203,6 @@ const resolvePaths = ({ dataDir = DATA_DIR, baseConfigFile } = {}) => ({
 });
 
 /**
- * Ensure backups directory exists
- * @param {string} [dir]
- */
-const ensureBackupsDir = (dir = BACKUPS_DIR) => {
-  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-  try {
-    if ((fs.statSync(dir).mode & 0o777) !== 0o700) fs.chmodSync(dir, 0o700);
-  } catch (error) {
-    if (!['ENOSYS', 'ENOTSUP', 'EOPNOTSUPP'].includes(error.code)) throw error;
-  }
-};
-
-/**
  * Ensure backups directory exists asynchronously
  * @param {string} [dir]
  * @returns {Promise<void>}
@@ -334,7 +321,6 @@ module.exports = {
   spawnAsync,
   SILENT_LOGGER,
   resolvePaths,
-  ensureBackupsDir,
   ensureBackupsDirAsync,
   resolveArchivePath,
   resolveArchivePathAsync,

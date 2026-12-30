@@ -28,6 +28,7 @@ const { loadFundRegimeState, saveFundRegimeState } = require('../regime/regime-s
 const { STATUS, INTENT_PHASE, SIZE_EPSILON, getUncoveredSize } = require('./manual-trade-store');
 const { FillValidationError, validateFillInput, LEGACY_CONSUMPTION_KEY } = require('./fill-ledger');
 const { isDcaConversionFill } = require('../dca-legacy/dca-converter');
+const { mapWithConcurrency } = require('../concurrency');
 const { getBaseCurrency } = require('../config/config-utils');
 const { tradeEvents } = require('../trade-events');
 const { quoteFeeOf } = require('../../shared/cycle-pairing.mjs');
@@ -40,35 +41,6 @@ const { getQuoteCurrency, getRegimeConfig } = require('../config/config-utils');
 const NOOP_LOGGER = { info: () => {}, warn: () => {}, error: () => {} };
 
 const RECOVERY_SWEEP_CONCURRENCY = 4;
-
-/**
- * Run an async worker over `items` with a bounded worker pool while preserving
- * input index order in the returned array.
- * @template T, R
- * @param {readonly T[]} items
- * @param {number} concurrency
- * @param {(item: T, index: number) => Promise<R>} worker
- * @returns {Promise<R[]>}
- */
-const mapWithConcurrency = async (items, concurrency, worker) => {
-  if (!items.length) return [];
-  const limit = Number.isFinite(concurrency) && concurrency >= 1
-    ? Math.floor(concurrency)
-    : RECOVERY_SWEEP_CONCURRENCY;
-  /** @type {R[]} */
-  const results = new Array(items.length);
-  let nextIndex = 0;
-  const workerCount = Math.min(limit, items.length);
-
-  await Promise.all(Array.from({ length: workerCount }, async () => {
-    while (nextIndex < items.length) {
-      const idx = nextIndex++;
-      results[idx] = await worker(items[idx], idx);
-    }
-  }));
-
-  return results;
-};
 
 /**
  * Canonical product key for comparing a fund's configured productId against
