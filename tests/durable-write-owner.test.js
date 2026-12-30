@@ -3,15 +3,23 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 
-// Discover write-then-rename publishers, including descriptor writes opened on
-// the rename source. Moves/quarantines without a write to that source are fine.
+// Discover write-then-publish publishers: a sync or async write (or descriptor
+// open for write/append) to the same name that is then renamed or hard-linked
+// into place. Moves/quarantines without a write to that source are fine.
+const PUBLISH = String.raw`fs\.(?:promises\.)?(?:renameSync|rename|linkSync|link)\(\s*([A-Za-z_$][\w$]*)\s*,`;
 const ownsPublication = (source) => {
-  const names = [...source.matchAll(/fs\.renameSync\(\s*([A-Za-z_$][\w$]*)\s*,/g)].map((match) => match[1]);
+  const names = [...source.matchAll(new RegExp(PUBLISH, 'g'))].map((match) => match[1]);
   return names.some((name) => {
     const escaped = name.replace(/[$]/g, '\\$');
     return new RegExp(`fs\\.(?:writeFileSync|appendFileSync)\\(\\s*${escaped}\\s*,`).test(source)
       || new RegExp(`fs\\.copyFileSync\\([^,]+,\\s*${escaped}\\s*[,)]`).test(source)
-      || new RegExp(`fs\\.openSync\\(\\s*${escaped}\\s*,\\s*['"](?:w|a)`).test(source);
+      || new RegExp(`fs\\.openSync\\(\\s*${escaped}\\s*,\\s*['"](?:w|a)`).test(source)
+      || new RegExp(`fs\\.promises\\.(?:writeFile|appendFile)\\(\\s*${escaped}\\s*,`).test(source)
+      || new RegExp(`fs\\.promises\\.copyFile\\([^,]+,\\s*${escaped}\\s*[,)]`).test(source)
+      || new RegExp(`fs\\.promises\\.open\\(\\s*${escaped}\\s*,\\s*['"](?:w|a)`).test(source)
+      || new RegExp(`fs\\.(?:writeFile|appendFile)\\(\\s*${escaped}\\s*,`).test(source)
+      || new RegExp(`fs\\.copyFile\\([^,]+,\\s*${escaped}\\s*[,)]`).test(source)
+      || new RegExp(`fs\\.open\\(\\s*${escaped}\\s*,\\s*['"](?:w|a)`).test(source);
   });
 };
 
@@ -22,9 +30,29 @@ test('publication discovery detects direct, copied and descriptor writes but exc
   assert.equal(ownsPublication('fs.writeFileSync(other, bytes); fs.renameSync(source, quarantine)'), false);
 });
 
-test('durable publication has one owner, with explicit migration and backup staging exceptions', () => {
+test('publication discovery detects hard-link publishers and async rename/link publishers', () => {
+  assert.equal(ownsPublication('fs.writeFileSync(tmp, data); fs.linkSync(tmp, target)'), true);
+  assert.equal(ownsPublication("fs.openSync(tmp, 'w'); fs.linkSync(tmp, target)"), true);
+  assert.equal(ownsPublication('await fs.promises.writeFile(tmp, data); await fs.promises.rename(tmp, target)'), true);
+  assert.equal(ownsPublication("await fs.promises.open(tmp, 'wx'); await fs.promises.link(tmp, target)"), true);
+  assert.equal(ownsPublication('await fs.promises.copyFile(src, tmp); await fs.promises.link(tmp, target)'), true);
+});
+
+test('publication discovery detects callback-style writes followed by a rename or link', () => {
+  assert.equal(ownsPublication('fs.writeFile(tmp, data, () => fs.rename(tmp, target, done))'), true);
+  assert.equal(ownsPublication("fs.open(tmp, 'w', (err, fd) => fs.link(tmp, target, done))"), true);
+  assert.equal(ownsPublication('fs.copyFile(src, tmp, () => fs.rename(tmp, target, done))'), true);
+  assert.equal(ownsPublication('fs.writeFile(other, bytes, done); fs.rename(source, quarantine, done)'), false);
+});
+
+test('publication discovery excludes async move-only renames and links without a write to the source', () => {
+  assert.equal(ownsPublication('await fs.promises.writeFile(other, bytes); await fs.promises.rename(source, quarantine)'), false);
+  assert.equal(ownsPublication('await fs.promises.link(source, alias); await fs.promises.unlink(source)'), false);
+});
+
+test('durable publication has one owner: storage/durable-write.js', () => {
   const root = path.join(__dirname, '..', 'src');
-  const allowlist = new Set(['storage/durable-write.js', 'backup/backup-legacy-layout.js', 'config/legacy-namespace-migration.js', 'backup/backup-service.js']);
+  const allowlist = new Set(['storage/durable-write.js']);
   const offenders = [];
   const walk = (dir) => {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {

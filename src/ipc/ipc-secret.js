@@ -24,6 +24,7 @@
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
+const { atomicWriteSync } = require('../storage/durable-write');
 
 const IPC_SECRET_HEADER = 'x-critical-mass-ipc-secret';
 const IPC_SECRET_ENV = 'CRITICAL_MASS_IPC_SECRET';
@@ -55,14 +56,10 @@ const ensureSecretFile = (file) => {
   if (existing) return existing;
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const candidate = crypto.randomBytes(32).toString('hex');
-  const tmp = `${file}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
-  fs.writeFileSync(tmp, `${candidate}\n`, { mode: 0o600 });
   try {
-    fs.linkSync(tmp, file);
+    atomicWriteSync(file, `${candidate}\n`, { exclusive: true });
   } catch (err) {
     if (/** @type {NodeJS.ErrnoException} */ (err).code !== 'EEXIST') throw err;
-  } finally {
-    fs.rmSync(tmp, { force: true });
   }
   const winner = readSecretFile(file);
   if (!winner) throw new Error(`IPC secret file ${file} is empty`);
