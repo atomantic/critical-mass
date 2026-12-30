@@ -252,8 +252,8 @@ describe('Fleet bulk selection, action bar, confirmation dialog, and filtered cl
     expect(bulkRequests[0]).toEqual({
       action: 'stop',
       targets: [
-        { exchange: 'coinbase', pair: 'BTC-USDC' },
-        { exchange: 'coinbase', pair: 'ETH-USDC' },
+        { exchange: 'coinbase', pair: 'BTC-USDC', expectedDryRun: false },
+        { exchange: 'coinbase', pair: 'ETH-USDC', expectedDryRun: true },
       ],
     })
 
@@ -413,7 +413,7 @@ describe('Fleet bulk selection, action bar, confirmation dialog, and filtered cl
     expect(bulkRequests[0]).toEqual({
       action: 'reopen',
       expectedLifecycle: 'draining',
-      targets: [{ exchange: 'coinbase', pair: 'BTC-USDC' }],
+      targets: [{ exchange: 'coinbase', pair: 'BTC-USDC', expectedDryRun: false }],
     })
   })
 })

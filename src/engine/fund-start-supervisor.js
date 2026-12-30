@@ -48,6 +48,10 @@ const createFundStartSupervisor = ({
         entry.state = result.autoClosed ? 'stopped' : 'running';
         entry.desired = !result.autoClosed;
         entry.attempts = 0;
+      } else if (result.statusCode === 400 || result.statusCode === 409) {
+        entry.desired = false;
+        entry.state = 'stopped';
+        entry.error = null;
       } else {
         entry.error = result.error;
         if (entry.automatic && !result.needsOperator && (result.retryable || isTransientStartError(result.error))) schedule(entry);
@@ -85,6 +89,10 @@ const createFundStartSupervisor = ({
   };
   const wrapStop = (stopFund) => async (payload, exchange, pair) => {
     pair = resolvePair(exchange, pair);
+    const rawExpectedDryRun = payload?.expectedDryRun;
+    if (rawExpectedDryRun !== undefined && rawExpectedDryRun !== null && typeof rawExpectedDryRun !== 'boolean') {
+      return { success: false, statusCode: 400, exchange, pair, error: 'expectedDryRun must be a boolean' };
+    }
     const key = fundKey(exchange, pair);
     if (stopping.has(key)) return stopping.get(key);
     // Cancel retained backup recovery synchronously, then join it before handover.

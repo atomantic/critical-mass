@@ -867,7 +867,11 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
       const result = await apiPost('/api/regime/bulk', {
         action: spec.apiAction,
         ...(spec.expectedLifecycle ? { expectedLifecycle: spec.expectedLifecycle } : {}),
-        targets: targets.map((target) => ({ exchange: target.exchange, pair: target.pair })),
+        targets: targets.map((target) => ({
+          exchange: target.exchange,
+          pair: target.pair,
+          expectedDryRun: Boolean(target.isDryRun),
+        })),
       })
 
       const outcomes = Array.isArray(result.data?.results) ? result.data.results : null

@@ -313,6 +313,35 @@ describe('regime reopen IPC', () => {
     assert.equal(ok.success, true);
     assert.deepEqual(argsOf(reactivate), [[{ expectedLifecycle: 'draining' }]]);
 
+    const modeMismatchRunning = await call(channel, { expectedLifecycle: 'draining', expectedDryRun: true });
+    assert.equal(modeMismatchRunning.success, false);
+    assert.equal(modeMismatchRunning.statusCode, 409);
+    assert.match(modeMismatchRunning.error, /Fund mode is Live, expected Dry-Run/);
+    assert.equal(argsOf(reactivate).length, 1);
+
+    const saved = makeSaved('draining');
+    const persisted = mock.fn();
+    const stoppedCall = register({
+      LIFECYCLE,
+      isDryRunFund: () => false,
+      loadFundRegimeState: () => saved,
+      saveFundRegimeState: persisted,
+      getFundConfig: () => ({ dryRun: false }),
+      ioProxy: { emit: () => {} },
+      logger: () => ({ info: () => {} }),
+      fundLabel: () => 'test',
+    });
+    const modeMismatchStopped = await stoppedCall(channel, { expectedLifecycle: 'draining', expectedDryRun: true });
+    assert.equal(modeMismatchStopped.success, false);
+    assert.equal(modeMismatchStopped.statusCode, 409);
+    assert.match(modeMismatchStopped.error, /Fund mode is Live, expected Dry-Run/);
+    assert.equal(saved.position.lifecycle, 'draining');
+    assert.equal(argsOf(persisted).length, 0);
+
+    const invalidDryRun = await stoppedCall(channel, { expectedDryRun: 'true' });
+    assert.equal(invalidDryRun.success, false);
+    assert.equal(invalidDryRun.statusCode, 400);
+
     const mismatch = await call(channel, { expectedLifecycle: 'closed' });
     assert.equal(mismatch.success, false);
     assert.equal(mismatch.statusCode, 409);

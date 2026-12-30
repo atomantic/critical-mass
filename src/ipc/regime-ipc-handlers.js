@@ -243,11 +243,33 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
         };
       }
     }
+    const rawExpectedDryRun = payload?.expectedDryRun;
+    if (rawExpectedDryRun !== undefined && rawExpectedDryRun !== null && typeof rawExpectedDryRun !== 'boolean') {
+      return {
+        success: false,
+        statusCode: 400,
+        exchange,
+        pair: resolvedPair,
+        error: 'expectedDryRun must be a boolean',
+      };
+    }
+    const expectedDryRun = typeof rawExpectedDryRun === 'boolean' ? rawExpectedDryRun : null;
     const engine = regimeEngines.get(fundKey(exchange, resolvedPair));
     if (isStartInFlight?.(exchange, resolvedPair) || engine?.isStateRestored?.() === false) {
       return { success: false, retryable: true, error: 'Regime engine is starting — retry reopen once startup completes' };
     }
     if (engine) {
+      if (expectedDryRun !== null && Boolean(engine.isDryRun) !== expectedDryRun) {
+        const status = typeof engine.getStatus === 'function' ? engine.getStatus() : undefined;
+        return {
+          success: false,
+          statusCode: 409,
+          exchange,
+          pair: resolvedPair,
+          error: `Fund mode is ${engine.isDryRun ? 'Dry-Run' : 'Live'}, expected ${expectedDryRun ? 'Dry-Run' : 'Live'}`,
+          ...(status !== undefined ? { status } : {}),
+        };
+      }
       if (expectedLifecycle && expectedLifecycle !== regimeStateStore.LIFECYCLE.DRAINING) {
         const status = typeof engine.getStatus === 'function' ? engine.getStatus() : undefined;
         const currentLifecycle = status?.lifecycle?.lifecycle || LIFECYCLE.ACTIVE;
@@ -279,6 +301,15 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
       };
     }
     const dryRun = isDryRunFund(exchange, resolvedPair);
+    if (expectedDryRun !== null && Boolean(dryRun) !== expectedDryRun) {
+      return {
+        success: false,
+        statusCode: 409,
+        exchange,
+        pair: resolvedPair,
+        error: `Fund mode is ${dryRun ? 'Dry-Run' : 'Live'}, expected ${expectedDryRun ? 'Dry-Run' : 'Live'}`,
+      };
+    }
     const writeBlock = stoppedWriteBlock(exchange, resolvedPair, dryRun);
     if (writeBlock) return { success: false, retryable: true, error: writeBlock };
     // peekState returns a shared cached object, so a dry-run fund changes a copy (#2664).

@@ -780,3 +780,51 @@ it('admits the internal backup-resume start while paused but defers its retries 
   await h.cancelStarts({ shutdown: true });
   assert.equal(h.timers.size, 0);
 });
+
+describe('expectedDryRun admission guard', () => {
+  it('rejects regime:start with 409 when mode drifted without side effects or blocking startup status', async () => {
+    const h = createHarness({
+      getFundConfig: (exchange, pair) => ({ exchange, pair, dryRun: false }),
+      isDryRunFund: () => false,
+    });
+    h.engineFactories.set(fundKey(EXCHANGE, PAIR_A), () => createFakeEngine(h.calls, EXCHANGE, PAIR_A));
+
+    const rejected = await h.start({ expectedDryRun: true }, EXCHANGE, PAIR_A);
+    assert.equal(rejected.success, false);
+    assert.equal(rejected.statusCode, 409);
+    assert.match(rejected.error, /Fund mode is Live, expected Dry-Run/);
+    assert.equal(h.calls.length, 0);
+    assert.equal(h.regimeEngines.has(fundKey(EXCHANGE, PAIR_A)), false);
+    assert.equal(h.getStartStatus(EXCHANGE, PAIR_A)?.state, 'stopped');
+
+    const badPayload = await h.start({ expectedDryRun: 'true' }, EXCHANGE, PAIR_A);
+    assert.equal(badPayload.success, false);
+    assert.equal(badPayload.statusCode, 400);
+
+    // Matching expectedDryRun succeeds and passes the verified config snapshot
+    const ok = await h.start({ expectedDryRun: false }, EXCHANGE, PAIR_A);
+    assert.equal(ok.success, true);
+    assert.equal(countOf(h.calls, 'createRegimeEngine', PAIR_A), 1);
+    assert.equal(countOf(h.calls, 'engine.start', PAIR_A), 1);
+  });
+
+  it('rejects regime:stop with 409 when running engine mode mismatches expectedDryRun', async () => {
+    const h = createHarness();
+    const engine = {
+      ...createFakeEngine(h.calls, EXCHANGE, PAIR_A, { status: { mode: 'RUNNING', isRunning: true } }),
+      isDryRun: false,
+    };
+    h.regimeEngines.set(fundKey(EXCHANGE, PAIR_A), engine);
+
+    const rejected = await h.stop({ expectedDryRun: true }, EXCHANGE, PAIR_A);
+    assert.equal(rejected.success, false);
+    assert.equal(rejected.statusCode, 409);
+    assert.match(rejected.error, /Fund mode is Live, expected Dry-Run/);
+    assert.equal(countOf(h.calls, 'engine.stop', PAIR_A), 0);
+    assert.equal(h.regimeEngines.has(fundKey(EXCHANGE, PAIR_A)), true);
+
+    const ok = await h.stop({ expectedDryRun: false }, EXCHANGE, PAIR_A);
+    assert.equal(ok.success, true);
+    assert.equal(countOf(h.calls, 'engine.stop', PAIR_A), 1);
+  });
+});

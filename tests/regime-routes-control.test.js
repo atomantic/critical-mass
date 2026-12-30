@@ -1723,5 +1723,140 @@ describe('POST /api/regime/bulk', () => {
     assert.equal(singleRejected.statusCode, 409);
     assert.equal(savedByPair['ETH-USDC'].position.lifecycle, 'closed');
   });
+
+  it('rejects queued mode drift (Dry Run -> Live behind FIFO limiter) with 409 without dispatching engine start', async () => {
+    const { registerEngineLifecycleHandlers } = require('../src/engine/engine-lifecycle-handlers');
+    const { deferred } = require('./helpers/deferred');
+    const handlers = new Map();
+    const regimeEngines = new Map();
+    const dryRunByPair = {
+      'BTC-USDC': true,
+      'ETH-USDC': true,
+      'SOL-USDC': true,
+    };
+    const startGates = {
+      'BTC-USDC': deferred(),
+      'ETH-USDC': deferred(),
+    };
+    const createdEngines = [];
+    const startedEngines = [];
+
+    registerEngineLifecycleHandlers({ onRequest: (channel, handler) => handlers.set(channel, handler) }, /** @type {any} */ ({
+      regimeEngines,
+      resolvePair: (_exchange, pair) => pair,
+      fundKey: (exchange, pair) => `${exchange}::${pair}`,
+      fundLabel: (exchange, pair) => `${exchange}/${pair}`,
+      logger: () => ({ info: () => {}, warn: () => {}, error: () => {} }),
+      getFundConfig: (exchange, pair) => ({ exchange, pair, dryRun: dryRunByPair[pair] === true }),
+      isDryRunFund: (_exchange, pair) => dryRunByPair[pair] === true,
+      getAdapter: () => ({ hasValidKeys: () => true }),
+      loadFundRegimeState: () => ({ position: { lifecycle: 'active' } }),
+      LIFECYCLE: { ACTIVE: 'active', DRAINING: 'draining', CLOSED: 'closed' },
+      createRegimeEngine: (exchange, pair, fundConfig) => {
+        createdEngines.push({ pair, dryRun: fundConfig.dryRun });
+        return {
+          isDryRun: fundConfig.dryRun === true,
+          start: async () => {
+            startedEngines.push({ pair, dryRun: fundConfig.dryRun });
+            if (startGates[pair]) await startGates[pair].promise;
+            return { success: true };
+          },
+          stop: async () => ({}),
+          getStatus: () => ({ isRunning: true, isDryRun: fundConfig.dryRun === true }),
+        };
+      },
+      createEngineCallbacks: () => ({}),
+      startMarketDataService: async () => ({ success: true }),
+      stopMarketDataService: () => {},
+      invalidateStandaloneLedger: () => {},
+      saveRegimeRunningFlag: () => {},
+    }));
+
+    const ipcDispatched = [];
+    const coinbaseReq = mock.fn((channel, payload, exchange, pair) => {
+      ipcDispatched.push({ channel, payload, pair });
+      return handlers.get(channel)(payload, exchange, pair);
+    });
+    const app = setupMultiApp({
+      coinbase: { request: coinbaseReq },
+    });
+
+    // Submit 3 Coinbase starts with confirmed expectedDryRun: true.
+    // BTC-USDC and ETH-USDC fill the shared FIFO cap-2 limiter; SOL-USDC is queued.
+    const bulkPromise = invoke(app, 'POST /api/regime/bulk', {
+      body: {
+        action: 'start',
+        targets: [
+          { exchange: 'coinbase', pair: 'BTC-USDC', expectedDryRun: true },
+          { exchange: 'coinbase', pair: 'ETH-USDC', expectedDryRun: true },
+          { exchange: 'coinbase', pair: 'SOL-USDC', expectedDryRun: true },
+        ],
+      },
+    });
+
+    // Wait until the first two targets are actively running inside engine.start()
+    // while SOL-USDC is still queued behind the FIFO cap-2 limiter.
+    for (let i = 0; i < 20 && startedEngines.length < 2; i += 1) {
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    assert.deepEqual(startedEngines.map((e) => e.pair), ['BTC-USDC', 'ETH-USDC']);
+    assert.equal(ipcDispatched.some((entry) => entry.pair === 'SOL-USDC'), false);
+
+    // Another authorized tab flips stopped SOL-USDC from Dry-Run -> Live while queued!
+    dryRunByPair['SOL-USDC'] = false;
+
+    // Release the two in-flight starts so queued SOL-USDC reaches engine admission.
+    startGates['BTC-USDC'].resolve();
+    startGates['ETH-USDC'].resolve();
+
+    const res = await bulkPromise;
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.body.success, false);
+    assert.deepEqual(res.body.summary, { total: 3, succeeded: 2, failed: 1 });
+    assert.equal(res.body.results[0].success, true);
+    assert.equal(res.body.results[1].success, true);
+    assert.equal(res.body.results[2].success, false);
+    assert.equal(res.body.results[2].statusCode, 409);
+    assert.match(res.body.results[2].error, /Fund mode is Live, expected Dry-Run/);
+
+    // SOL-USDC must never have created or started an engine.
+    assert.deepEqual(createdEngines, [
+      { pair: 'BTC-USDC', dryRun: true },
+      { pair: 'ETH-USDC', dryRun: true },
+    ]);
+    assert.deepEqual(startedEngines, [
+      { pair: 'BTC-USDC', dryRun: true },
+      { pair: 'ETH-USDC', dryRun: true },
+    ]);
+    assert.equal(regimeEngines.has('coinbase::SOL-USDC'), false);
+
+    // Non-boolean expectedDryRun is rejected per-target with 400 before IPC
+    const badBulk = await invoke(app, 'POST /api/regime/bulk', {
+      body: {
+        action: 'start',
+        targets: [{ exchange: 'coinbase', pair: 'SOL-USDC', expectedDryRun: 'true' }],
+      },
+    });
+    assert.equal(badBulk.statusCode, 200);
+    assert.equal(badBulk.body.results[0].success, false);
+    assert.equal(badBulk.body.results[0].statusCode, 400);
+    assert.match(badBulk.body.results[0].error, /expectedDryRun must be a boolean/);
+    assert.equal(coinbaseReq.mock.callCount(), 3);
+
+    // Single-fund start/stop also validate and forward expectedDryRun
+    const singleBad = await invoke(app, 'POST /api/:exchange/regime/start', {
+      params: { exchange: 'coinbase' },
+      query: { pair: 'SOL-USDC' },
+      body: { expectedDryRun: 'yes' },
+    });
+    assert.equal(singleBad.statusCode, 400);
+    const singleConflict = await invoke(app, 'POST /api/:exchange/regime/start', {
+      params: { exchange: 'coinbase' },
+      query: { pair: 'SOL-USDC' },
+      body: { expectedDryRun: true },
+    });
+    assert.equal(singleConflict.statusCode, 409);
+    assert.equal(regimeEngines.has('coinbase::SOL-USDC'), false);
+  });
 });
 

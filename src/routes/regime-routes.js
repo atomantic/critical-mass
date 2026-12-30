@@ -75,6 +75,19 @@ const parseExpectedLifecycle = (raw) => {
 };
 
 /**
+ * Parse and validate an optional `expectedDryRun` boolean precondition.
+ * @param {unknown} raw
+ * @returns {{ value: boolean|null, error: string|null }}
+ */
+const parseExpectedDryRun = (raw) => {
+  if (raw === undefined || raw === null) return { value: null, error: null };
+  if (typeof raw !== 'boolean') {
+    return { value: null, error: 'expectedDryRun must be a boolean' };
+  }
+  return { value: raw, error: null };
+};
+
+/**
  * Create a per-exchange FIFO concurrency limiter shared across concurrent bulk
  * requests and single-fund lifecycle operations on the same gateway instance.
  * Transfers slots directly to the next queued waiter so active count never
@@ -273,11 +286,21 @@ module.exports = (app, deps) => {
   app.post('/api/:exchange/regime/start', proxyRegime(IPC_CHANNELS.REGIME_START, {
     timeoutMs: LIFECYCLE_TIMEOUT_MS,
     limitByExchange: true,
+    payload: (req) => {
+      const parsed = parseExpectedDryRun(req.body?.expectedDryRun);
+      if (parsed.error) return rejectRequest(parsed.error);
+      return parsed.value !== null ? { expectedDryRun: parsed.value } : {};
+    },
   }));
 
   app.post('/api/:exchange/regime/stop', proxyRegime(IPC_CHANNELS.REGIME_STOP, {
     timeoutMs: LIFECYCLE_TIMEOUT_MS,
     limitByExchange: true,
+    payload: (req) => {
+      const parsed = parseExpectedDryRun(req.body?.expectedDryRun);
+      if (parsed.error) return rejectRequest(parsed.error);
+      return parsed.value !== null ? { expectedDryRun: parsed.value } : {};
+    },
   }));
 
   // Batch lifecycle control across mixed exchanges with shared per-exchange concurrency.
@@ -376,6 +399,17 @@ module.exports = (app, deps) => {
         };
         continue;
       }
+      const parsedTargetDryRun = parseExpectedDryRun(rawTarget.expectedDryRun);
+      if (parsedTargetDryRun.error) {
+        results[index] = {
+          exchange,
+          pair,
+          success: false,
+          statusCode: 400,
+          error: parsedTargetDryRun.error,
+        };
+        continue;
+      }
       const key = `${exchange}::${pair}`;
       if (seenKeys.has(key)) {
         results[index] = {
@@ -395,7 +429,10 @@ module.exports = (app, deps) => {
         index,
         exchange,
         pair,
-        ipcPayload: targetExpectedLifecycle ? { expectedLifecycle: targetExpectedLifecycle } : {},
+        ipcPayload: {
+          ...(targetExpectedLifecycle ? { expectedLifecycle: targetExpectedLifecycle } : {}),
+          ...(parsedTargetDryRun.value !== null ? { expectedDryRun: parsedTargetDryRun.value } : {}),
+        },
       });
     }
 
@@ -474,9 +511,14 @@ module.exports = (app, deps) => {
   app.post('/api/:exchange/regime/reopen', proxyRegime(IPC_CHANNELS.REGIME_REOPEN, {
     limitByExchange: true,
     payload: (req) => {
-      const parsed = parseExpectedLifecycle(req.body?.expectedLifecycle);
-      if (parsed.error) return rejectRequest(parsed.error);
-      return parsed.value ? { expectedLifecycle: parsed.value } : {};
+      const parsedLifecycle = parseExpectedLifecycle(req.body?.expectedLifecycle);
+      if (parsedLifecycle.error) return rejectRequest(parsedLifecycle.error);
+      const parsedDryRun = parseExpectedDryRun(req.body?.expectedDryRun);
+      if (parsedDryRun.error) return rejectRequest(parsedDryRun.error);
+      return {
+        ...(parsedLifecycle.value ? { expectedLifecycle: parsedLifecycle.value } : {}),
+        ...(parsedDryRun.value !== null ? { expectedDryRun: parsedDryRun.value } : {}),
+      };
     },
     onSuccess: ({ exchange, pair }) => {
       regimeLogger(exchange, pair, '/api/:exchange/regime/reopen').info(`ℹ️ 🔓 [${exchange}/${pair}] Fund reopened`, { action: 'reopen-fund' });
