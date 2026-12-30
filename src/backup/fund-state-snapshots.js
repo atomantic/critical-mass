@@ -13,6 +13,7 @@ const { fsyncDirAsync } = require('../storage/fsync-dir');
 const { fsyncFileAsync } = require('../storage/durable-write');
 const { validatePersistedPayload, classifyPayloadPath } = require('../storage/persisted-payload-validation');
 const { applyStagedFilesAsync, STAGE_PREFIX } = require('./restore-apply');
+const { RUNNING_FLAG } = require('../engine/engine-liveness');
 const { normalizeExchangeBlock, GLOBAL_DEFAULTS } = require('../config/config-utils');
 const { JOURNAL_FILENAME: DCA_IMPORT_JOURNAL_FILENAME } = require('../dca-legacy/dca-conversion-transaction');
 const { PLACEMENT_INTENTS_FILENAME, parsePlacementIntentsDocument, assertPlacementIntentRows } = require('../storage/placement-intent-document');
@@ -968,6 +969,11 @@ const stageFundStateRestoreAsync = async (snapshotId, exchange, pair, options) =
     const compatible = await checkPersistedPayloadsAsync(stageDir, resolved.files.map((name) => `${exchange}/${pair}/${name}`));
     if (!compatible.ok) throw new Error(compatible.error);
     const absent = await planAbsentFundStateAsync(stageDir, [{ exchange, pair }]);
+    // The snapshot never carries the running flag. A flag left on disk would
+    // auto-resume the restored fund at the next engine start, so remove it in
+    // the same transaction (a no-op when the fund has no flag). Full archives
+    // do the same in planStoppedFunds (backup-restore.js).
+    absent.push({ dest: path.join(exchange, pair, RUNNING_FLAG), operation: 'remove' });
     return { ok: /** @type {const} */ (true), paths, resolved, stageDir, absent };
   } catch (error) {
     await fs.promises.rm(stageDir, { recursive: true, force: true });
