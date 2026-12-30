@@ -67,8 +67,8 @@ const createGatewayShutdown = ({
     stopping = true;
     log('INFO', `Received ${signal}, draining gateway work...`);
     let finished = false;
-    let finish;
-    shutdownPromise = new Promise((resolve) => { finish = resolve; });
+    const { promise, resolve: finish } = Promise.withResolvers();
+    shutdownPromise = promise;
     const complete = (code) => {
       if (finished) return;
       finished = true;

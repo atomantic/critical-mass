@@ -306,4 +306,65 @@ describe('regime fills paged query', () => {
       computeFillsWithPnL(missingTs),
     );
   });
+
+  it('validates search length and ISO from/to bounds and rejects from > to', () => {
+    for (const input of [
+      { search: 123 },
+      { search: 'x'.repeat(201) },
+      { from: 'not-a-date' },
+      { from: '2026-02-30' },
+      { from: '2026-13-01T00:00:00Z' },
+      { from: '2026-12-01T12:00:00' },
+      { to: '2026-04-31' },
+      { to: 1700000000000 },
+      { from: '2026-12-10', to: '2026-12-01' },
+      { from: '2026-12-01T12:00:00Z', to: '2026-12-01T11:59:59Z' },
+    ]) {
+      const parsed = parseFillsQuery({ paged: true, ...input });
+      assert.equal(parsed.success, false, JSON.stringify(input));
+      assert.equal(parsed.statusCode, 400, JSON.stringify(input));
+    }
+
+    const valid = parseFillsQuery({ paged: true, search: '  ord-94f2  ', from: '2026-12-01', to: '2026-12-01' });
+    assert.equal(valid.search, 'ord-94f2');
+    assert.equal(valid.fromMs, Date.UTC(2026, 11, 1, 0, 0, 0, 0));
+    assert.equal(valid.toMs, Date.UTC(2026, 11, 1, 23, 59, 59, 999));
+    // Re-parsing IPC payload must remain idempotent.
+    assert.deepEqual(parseFillsQuery(valid), valid);
+  });
+
+  it('filters by orderId/tradeId substring and inclusive ISO date bounds and updates summary', () => {
+    const history = [
+      { tradeId: 'trd-alpha-01', orderId: 'ord-94f2-a18c', timestamp: Date.parse('2026-12-01T00:00:00.000Z'), side: 'buy', cycleId: 'cyc-1', size: 0.1, price: 90000, quoteAmount: 9000, fee: 9, netFee: 9 },
+      { tradeId: 'trd-beta-02', orderId: 'ord-94f2-7d04', timestamp: Date.parse('2026-12-15T12:30:00.000Z'), side: 'sell', cycleId: 'cyc-1', size: 0.1, price: 95000, quoteAmount: 9500, fee: 9.5, netFee: 9.5, bodyPnl: 481.5, isBodyOwned: true },
+      { tradeId: 'trd-gamma-03', orderId: 'ord-other-9999', timestamp: Date.parse('2026-12-29T23:59:59.999Z'), side: 'buy', cycleId: 'cyc-2', size: 0.2, price: 92000, quoteAmount: 18400, fee: 18.4, netFee: 18.4 },
+    ];
+    const view = createTransactionsReadView(() => history, () => 'rev-filter');
+
+    const byOrder = view.query({ paged: true, search: 'ORD-94F2' });
+    assert.equal(byOrder.pageInfo.total, 2);
+    assert.deepEqual(byOrder.fills.map(f => f.orderId), ['ord-94f2-7d04', 'ord-94f2-a18c']);
+    assert.equal(byOrder.summary.totalBuys, 1);
+    assert.equal(byOrder.summary.totalSells, 1);
+
+    const byTrade = view.query({ paged: true, search: 'gamma-03' });
+    assert.equal(byTrade.pageInfo.total, 1);
+    assert.equal(byTrade.fills[0].tradeId, 'trd-gamma-03');
+    assert.equal(byTrade.summary.totalAssetBought, 0.2);
+
+    const dateRange = view.query({ paged: true, from: '2026-12-01', to: '2026-12-15' });
+    assert.equal(dateRange.pageInfo.total, 2);
+    assert.equal(dateRange.summary.totalBuys, 1);
+    assert.equal(dateRange.summary.totalSells, 1);
+
+    const exactBounds = view.query({ paged: true, from: '2026-12-15T12:30:00.000Z', to: '2026-12-29T23:59:59.999Z' });
+    assert.equal(exactBounds.pageInfo.total, 2);
+    assert.deepEqual(exactBounds.fills.map(f => f.tradeId), ['trd-gamma-03', 'trd-beta-02']);
+
+    const combined = view.query({ paged: true, side: 'sell', cycle: 'cyc-1', search: '94f2', from: '2026-12-10', to: '2026-12-20' });
+    assert.equal(combined.pageInfo.total, 1);
+    assert.equal(combined.fills[0].orderId, 'ord-94f2-7d04');
+    assert.equal(combined.summary.totalSells, 1);
+    assert.equal(combined.summary.totalBuys, 0);
+  });
 });

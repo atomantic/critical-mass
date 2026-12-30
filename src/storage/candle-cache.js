@@ -10,6 +10,7 @@ const timersPromises = require('node:timers/promises');
 const { createCandleAggregator, floorTimestamp } = require('./candle-aggregator');
 const { createContextLogger } = require('../logger');
 const { CANDLE_FETCH_TIMEOUT_MS } = require('../timing-constants');
+const { mapWithConcurrency } = require('../concurrency');
 
 /**
  * Context logger for the shared candle cache. Seed logs identify the exchange,
@@ -44,28 +45,6 @@ const SEED_TIMEFRAMES = [
 
 const COINBASE_EXCHANGE_URL = 'https://api.exchange.coinbase.com';
 const SEED_FETCH_CONCURRENCY = 3;
-
-/**
- * Run an async worker over `items` with at most `concurrency` in-flight calls,
- * preserving result order.
- * @template T, R
- * @param {T[]} items
- * @param {number} concurrency
- * @param {(item: T, index: number) => Promise<R>} fn
- * @returns {Promise<R[]>}
- */
-const mapWithConcurrency = async (items, concurrency, fn) => {
-  const results = new Array(items.length);
-  let nextIndex = 0;
-  const workerCount = Math.min(Math.max(1, concurrency), items.length);
-  await Promise.all(Array.from({ length: workerCount }, async () => {
-    while (nextIndex < items.length) {
-      const idx = nextIndex++;
-      results[idx] = await fn(items[idx], idx);
-    }
-  }));
-  return results;
-};
 
 /**
  * Build the 300-candle page windows for a timeframe.

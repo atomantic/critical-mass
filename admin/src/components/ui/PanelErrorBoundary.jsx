@@ -28,13 +28,16 @@ export default class PanelErrorBoundary extends Component {
 
   componentDidMount() {
     this.unmounted = false
+    if (this.state.errorMessage !== null) {
+      this.props.onErrorChange?.(true)
+    }
   }
 
   componentDidCatch(error, errorInfo) {
     console.error(`[PanelErrorBoundary] ${this.props.title || 'Panel'} failed:`, error, errorInfo)
   }
 
-  componentDidUpdate(prevProps) {
+  componentDidUpdate(prevProps, prevState) {
     if (!areResetKeysEqual(prevProps.resetKeys, this.props.resetKeys)) {
       this.retryEpoch += 1
       if (this.state.errorMessage !== null) {
@@ -45,11 +48,19 @@ export default class PanelErrorBoundary extends Component {
         }))
       }
     }
+    const hadError = prevState.errorMessage !== null
+    const hasError = this.state.errorMessage !== null
+    if (hadError !== hasError) {
+      this.props.onErrorChange?.(hasError)
+    }
   }
 
   componentWillUnmount() {
     this.unmounted = true
     this.retryEpoch += 1
+    if (this.state.errorMessage !== null) {
+      this.props.onErrorChange?.(false)
+    }
   }
 
   handleRetry = () => {

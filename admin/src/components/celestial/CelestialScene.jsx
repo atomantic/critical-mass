@@ -8,6 +8,8 @@ import IncomingOrder from './IncomingOrder'
 import { sortCelestialBodies, getSystemBounds, getIncomingOrderExtent } from './orbitLayout'
 import { fitCameraToBounds } from './cameraFit'
 
+const NOOP = () => {}
+
 /**
  * Places the camera/controls so the whole orbital envelope is in frame. Runs on
  * mount and whenever the fitted distance or viewport aspect changes (a body or
@@ -103,9 +105,12 @@ const CelestialScene = ({ bodies = [], buyOrders = [], maxUsdcDeployed, baseCurr
       {/* Camera controls — pan enabled for better navigation */}
       <OrbitControlsLite
         ref={activeControlsRef}
+        enabled={!compact}
         autoRotate={!reducedMotion && active}
         autoRotateSpeed={0.3}
-        enablePan
+        enablePan={!compact}
+        enableZoom={!compact}
+        enableRotate={!compact}
         panSpeed={0.8}
         minDistance={fit?.minDistance ?? 4}
         maxDistance={fit?.maxDistance ?? 40}
@@ -146,10 +151,10 @@ const CelestialScene = ({ bodies = [], buyOrders = [], maxUsdcDeployed, baseCurr
       {/* Hierarchical celestial bodies - largest at center, each smaller orbits the next-larger */}
       <HierarchicalOrbit
         bodies={sortedBodies}
-        activeBodyId={activeBodyId}
-        onBodyHover={onBodyHover}
-        onCloseTooltip={onCloseTooltip}
-        onBodySelect={onBodySelect}
+        activeBodyId={compact ? null : activeBodyId}
+        onBodyHover={compact ? NOOP : onBodyHover}
+        onCloseTooltip={compact ? NOOP : onCloseTooltip}
+        onBodySelect={compact ? undefined : onBodySelect}
         maxUsdcDeployed={maxUsdcDeployed}
         baseCurrency={baseCurrency}
         quoteCurrency={quoteCurrency}

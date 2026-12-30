@@ -11,6 +11,7 @@ const {
   TICK_LONG_WINDOW_MS,
 } = require('../src/updown/updown-service')
 const { createPriceSources } = require('../src/updown/price-source')
+const { summarizeUpDown } = require('../src/updown/health')
 
 const io = { to: () => ({ emit: () => {} }) }
 const candleCache = { getCandles: () => [], isSeeded: () => true }
@@ -450,8 +451,10 @@ describe('UpDown cycle history and side-effect characterization', () => {
     ])
     const ts = CYCLE_START + 5_000
     const book = calls.find(c => c.name === 'fill-book').payload
+    const expectedLots = [{ entryPrice: 100, executionPrice: 100.02, entryFee: 0.5, entryTs: ts, action: 'OPEN', openedBy: 'composite' }]
     assert.equal(book.contracts, 1)
-    assert.deepEqual(book.lots, [{ entryPrice: 100, executionPrice: 100.02, entryFee: 0.5, entryTs: ts, action: 'OPEN', openedBy: 'composite' }])
+    assert.equal('lots' in book, false)
+    assert.equal('closedTrades' in book, false)
     assert.deepEqual(calls.find(c => c.name === 'recordPerpFill').payload, {
       openedBy: 'composite', action: 'OPEN', signalType: 'BUY', price: 100, ts, contracts: 1, side: 'buy', pnl: undefined,
       trade: null, book: { contracts: 1, realizedPnl: 0 },
@@ -463,7 +466,7 @@ describe('UpDown cycle history and side-effect characterization', () => {
       priceSource: 'coinbase',
       contract: { expiry: null, target: null, stop: null, range: null, direction: null },
       position: null, signalHistory: [row], stability: { publishedType: 'NEUTRAL' },
-      perpBook: { contractSizeBtc: 0.01, lots: book.lots, realizedPnl: 0, hasLegacyRealizedPnl: false, closedTrades: [], totals: { rounds: 0, wins: 0, losses: 0, winPnlSum: 0, lossPnlSum: 0, bySource: {} }, maxContracts: 1, lastSide: 'BUY', open: true },
+      perpBook: { contractSizeBtc: 0.01, lots: expectedLots, realizedPnl: 0, hasLegacyRealizedPnl: false, closedTrades: [], totals: { rounds: 0, wins: 0, losses: 0, winPnlSum: 0, lossPnlSum: 0, bySource: {} }, maxContracts: 1, lastSide: 'BUY', open: true },
     }
     assert.deepEqual(writes, [state])
     assert.deepEqual(service.getStatus().signalHistory, [row])
@@ -922,5 +925,141 @@ describe('UpDown WebSocket payload projection', () => {
       '5m': { score: 0, candleCount: 0, indicators: { volumeSurge: null, divergence: null, momentum: null } },
       '15m': { score: 10, candleCount: 40, indicators: { volumeSurge: null, divergence: null, momentum: null } },
     })
+  })
+
+  it('projects perp on updown:tick and updown:indicators while preserving openedBy on OPEN and CLOSE fills', async t => {
+    const { service, calls, cycle } = await cycleHarness(t)
+
+    // First round: OPEN via flush-setup, then CLOSE via composite.
+    const openCalls = cycle({ type: 'BUY', score: 30, source: 'flush-setup' }, [100_000])
+    const openFill = openCalls.find(c => c.name === 'recordPerpFill').payload
+    assert.equal(openFill.action, 'OPEN')
+    assert.equal(openFill.openedBy, 'flush-setup')
+    const openIndPerp = openCalls.find(c => c.name === 'updown:indicators').payload.perp
+    assert.equal(openIndPerp.contracts, 1)
+    assert.equal('lots' in openIndPerp, false)
+    assert.equal('closedTrades' in openIndPerp, false)
+
+    const closeCalls = cycle({ type: 'SELL', score: -30, source: 'composite' }, [101_000])
+    const closeFill = closeCalls.find(c => c.name === 'recordPerpFill').payload
+    assert.equal(closeFill.action, 'CLOSE')
+    assert.equal(closeFill.openedBy, 'flush-setup')
+    const closeIndPerp = closeCalls.find(c => c.name === 'updown:indicators').payload.perp
+    assert.equal(closeIndPerp.contracts, 0)
+    assert.equal(closeIndPerp.rounds, 1)
+    assert.equal('lots' in closeIndPerp, false)
+    assert.equal('closedTrades' in closeIndPerp, false)
+
+    // Open a second lot and emit a throttled updown:tick with both open lots and closed trade history present.
+    cycle({ type: 'BUY', score: 30, source: 'composite' }, [101_500])
+    calls.length = 0
+    t.mock.timers.tick(1_500)
+    service.handlePriceTick(102_000, Date.now(), 'coinbase')
+    const tick = calls.find(c => c.name === 'updown:tick')?.payload
+    assert.ok(tick, 'emitted updown:tick')
+    assert.equal(tick.perp.contracts, 1)
+    assert.equal(tick.perp.rounds, 1)
+    assert.equal(tick.perp.markAvailable, true)
+    assert.equal('lots' in tick.perp, false)
+    assert.equal('closedTrades' in tick.perp, false)
+  })
+
+  it('passes a single projected perp snapshot from getStatus() and fills to scorecard.getMetrics()', async t => {
+    t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: CYCLE_START })
+    const metricsArgs = []
+    let perpBookRef = null
+    let snapshotCalls = 0
+    const service = createUpDownService(io, {
+      readJSON: () => null,
+      writeJSON: () => {},
+      DATA_DIR: '/tmp/updown-single-snapshot',
+      ...coinbase(),
+      createSignalEngine: engineFactory(() => signalResult('BUY')),
+      createScorecard: (opts) => {
+        perpBookRef = opts.perpBook
+        const origSnapshot = perpBookRef.snapshot
+        perpBookRef.snapshot = (...args) => {
+          snapshotCalls++
+          return origSnapshot(...args)
+        }
+        return scorecardStub({
+          getMetrics: (callOpts) => {
+            metricsArgs.push(callOpts)
+            return { byWindow: {}, perp: callOpts?.perp ?? null }
+          },
+        })
+      },
+    })
+    t.after(() => service.stop())
+    await service.start()
+
+    service.handlePriceTick(100_000, Date.now(), 'coinbase')
+    t.mock.timers.tick(5_000)
+    assert.equal(metricsArgs.length, 1, 'fill passed perp snapshot to scorecard.getMetrics')
+    assert.equal(metricsArgs[0]?.perp?.contracts, 1)
+    assert.equal('lots' in metricsArgs[0].perp, false)
+    assert.equal('closedTrades' in metricsArgs[0].perp, false)
+
+    snapshotCalls = 0
+    metricsArgs.length = 0
+    const status = service.getStatus()
+    assert.equal(snapshotCalls, 1, 'getStatus() computes perpBook.snapshot() only once')
+    assert.equal(metricsArgs.length, 1)
+    assert.equal(metricsArgs[0]?.perp, status.perp)
+    assert.equal(status.scorecard.perp, status.perp)
+    assert.equal('lots' in status.perp, false)
+    assert.equal('closedTrades' in status.perp, false)
+  })
+
+  it('provides lightweight getSourceInfo() and getHealthStatus() matching getStatus() without calling scorecard.getMetrics()', async t => {
+    t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: CYCLE_START })
+    let metricsCalls = 0
+    let activeSource = 'coinbase'
+    const service = createUpDownService(io, {
+      readJSON: () => ({ priceSource: 'coinbase', signalHistory: [historyRow('BUY', CYCLE_START, 30)] }),
+      writeJSON: () => {},
+      DATA_DIR: '/tmp/updown-lightweight-getters',
+      priceSources: createPriceSources({ candleCache, cryptocomCandles: { getCandles: () => [], isSeeded: () => true, isSubstituteLatest: () => false, getStatus: () => ({ substitutesLastHour: 0 }) } }),
+      getPriceSource: () => activeSource,
+      createSignalEngine: engineFactory(() => signalResult('HOLD')),
+      createScorecard: () => scorecardStub({
+        getMetrics: () => {
+          metricsCalls++
+          return { byWindow: {} }
+        },
+      }),
+    })
+    t.after(() => service.stop())
+
+    const assertParity = (label) => {
+      const before = metricsCalls
+      const sourceInfo = service.getSourceInfo()
+      const healthStatus = service.getHealthStatus()
+      assert.equal(metricsCalls, before, `${label}: lightweight getters must not read scorecard metrics`)
+      const fullStatus = service.getStatus()
+      assert.deepEqual(sourceInfo, {
+        priceSource: fullStatus.priceSource,
+        stateSource: fullStatus.stateSource,
+      }, `${label}: getSourceInfo matches getStatus`)
+      assert.deepEqual(
+        summarizeUpDown(healthStatus),
+        summarizeUpDown(fullStatus),
+        `${label}: summarizeUpDown(getHealthStatus()) matches summarizeUpDown(getStatus())`,
+      )
+    }
+
+    assertParity('stopped')
+
+    await service.start()
+    service.handlePriceTick(100_000, Date.now(), 'coinbase')
+    assertParity('running-fresh')
+
+    t.mock.timers.tick(PRICE_STALE_MS + 1_000)
+    assertParity('running-stale')
+
+    service.stop()
+    activeSource = 'cryptocom'
+    await service.start()
+    assertParity('source-mismatch-hold')
   })
 })

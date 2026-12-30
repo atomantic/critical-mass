@@ -61,7 +61,7 @@ export default function CelestialCanvas({ label, describedBy, frameloop, canvasA
           onActiveBodyChange={onActiveBodyChange}
         />
       </Canvas>
-      {contextLost && <WebGLContextFallback onReload={reloadCanvas} />}
+      {contextLost && <WebGLContextFallback compact={compact} onReload={reloadCanvas} />}
     </>
   )
 }

@@ -23,7 +23,7 @@ export function isSafeInternalPath(raw) {
  * @param {string} pair
  * @returns {string}
  */
-export function buildSetupReturnQuery(exchange, pair) {
+function buildSetupReturnQuery(exchange, pair) {
   if (!exchange || !pair) return ''
   return `?returnTo=${encodeURIComponent(`/${exchange}/${pair}`)}`
 }
