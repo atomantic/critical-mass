@@ -12,7 +12,7 @@ import { useState, useEffect, useRef, useId } from 'react'
 import ModalDialog from '../ui/ModalDialog'
 import DestructiveConfirmation from '../ui/DestructiveConfirmation'
 import { apiGet, apiPost, apiPut, apiDelete, formatMutationFailure } from '../../utils/apiClient'
-import { formatOperatorErrorText } from '../../utils/formatOperatorError.mjs'
+import { formatHttpStatusError, formatOperatorErrorText } from '../../utils/formatOperatorError.mjs'
 import { createRequestOwner } from '../../utils/requestOwner.mjs'
 import { useNotify } from '../useToast'
 
@@ -42,13 +42,20 @@ async function readJson(url, label, signal) {
   if (result.ok) return { data: result.data }
   if (result.status === 0) return { error: `Could not load ${label}: the server is unreachable.` }
   if (result.data === null) {
-    return { error: result.status < 400 ? `Could not load ${label}: the response was unreadable.` : `Could not load ${label} (HTTP ${result.status}).` }
+    return {
+      error: result.status < 400
+        ? `Could not load ${label}: the response was unreadable.`
+        : formatHttpStatusError(result.status, { prefix: `Could not load ${label}` }),
+    }
   }
   const rawReason = typeof result.data.error === 'string' && result.data.error.trim()
     ? formatOperatorErrorText(result.data.error)
     : ''
-  const reason = rawReason ? `: ${rawReason}` : ` (HTTP ${result.status}).`
-  return { error: `Could not load ${label}${reason}` }
+  return {
+    error: rawReason
+      ? `Could not load ${label}: ${rawReason}`
+      : formatHttpStatusError(result.status, { prefix: `Could not load ${label}` }),
+  }
 }
 
 // Owned-resource sources: a failed read keeps the last good list and reports the

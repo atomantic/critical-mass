@@ -25,7 +25,7 @@ import { useFundHeaderStatus } from '../hooks/useFundStatus'
 import StoppedBanner from './regime/StoppedBanner'
 import { useFundConnectivity, useRegisterFundRetry } from './shell/FundConnectivityContext'
 import { useRegisterFillsRefresh } from './shell/FundLedgerHealthContext'
-import { formatOperatorErrorText } from '../utils/formatOperatorError.mjs'
+import { formatHttpStatusError, formatOperatorErrorText } from '../utils/formatOperatorError.mjs'
 import { BANNER_PRIORITY } from '../utils/bannerPriority.mjs'
 import { RouterContext } from '../lib/routerContext'
 
@@ -233,9 +233,7 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
       setPage(fillsData.pageInfo.page)
       setFillsError(null)
     } else {
-      setFillsError(fillsData?.error || (fillsStatus
-        ? `Transactions unavailable (HTTP ${fillsStatus})`
-        : 'Transactions unavailable: request failed'))
+      setFillsError(formatOperatorErrorText(fillsData?.error, { exchange }) || formatHttpStatusError(fillsStatus, { prefix: 'Transactions unavailable' }))
     }
     setLoading(false)
     setReloading(false)
@@ -314,7 +312,10 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
       const res = await apiFetch(`/api/${exchange}/regime/fills/export?${params}`)
       if (!res.ok) {
         const errBody = await res.json().catch(() => null)
-        setExportError(errBody?.error || `Export failed (HTTP ${res.status})`)
+        setExportError(
+          formatOperatorErrorText(errBody?.error, { exchange }) ||
+          formatHttpStatusError(res.status, { prefix: 'Export failed' }),
+        )
         return
       }
       const blob = await res.blob()

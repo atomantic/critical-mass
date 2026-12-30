@@ -143,7 +143,7 @@ describe('notification save adoption and token ownership', () => {
     routes[readNotifications] = new Response(null, { status: 503 })
     await act(async () => { showTab() })
     expect(input('Batch Window').value).toBe('5')
-    expect(screen.getByText(/Settings may be out of date: Failed to load notifications config \(HTTP 503\)/)).toBeTruthy()
+    expect(screen.getByText(/Settings may be out of date: Failed to load notifications config: the server is temporarily unavailable/)).toBeTruthy()
     const read = Promise.withResolvers()
     routes[readNotifications] = () => read.promise
     click('Refresh')
@@ -308,6 +308,6 @@ describe('backup list refreshes', () => {
     await act(async () => { click('Create Backup Now') })
     expect(input('Max Backups').value).toBe('9')
     expect(toast(/Backup created:/)).toBeTruthy()
-    expect(screen.getByText(/Backup list may be out of date: Failed to load backups \(HTTP 503\)/)).toBeTruthy()
+    expect(screen.getByText(/Backup list may be out of date: Failed to load backups: the server is temporarily unavailable/)).toBeTruthy()
   })
 })

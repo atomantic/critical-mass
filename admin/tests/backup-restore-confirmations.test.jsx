@@ -88,7 +88,7 @@ it('a failed delete reports the server error and sends no second request', async
   await openArchivesTab()
   fireEvent.click(await screen.findByRole('button', { name: 'Delete' }))
   fireEvent.click(screen.getByRole('button', { name: 'Delete Backup' }))
-  expect(await screen.findByText(`Could not delete ${FILENAME}: disk busy`)).toBeTruthy()
+  expect(await screen.findByText(`Could not delete ${FILENAME}: disk busy. The request may have been applied; refresh status before retrying.`)).toBeTruthy()
   expect(writes).toHaveLength(1)
 })
 

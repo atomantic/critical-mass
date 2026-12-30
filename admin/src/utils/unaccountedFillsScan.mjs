@@ -1,5 +1,6 @@
 import { plural } from './plural.mjs'
 import { apiFetch } from './apiClient.js'
+import { formatHttpStatusError, formatOperatorErrorText } from './formatOperatorError.mjs'
 // Manual Trades unaccounted-fills read (issue #966).
 //
 // A long exchange history is scanned by an engine-owned job: the start request
@@ -81,7 +82,7 @@ export const runUnaccountedFillsScan = async ({
       // timeout) says nothing about the job itself — treat it as transient.
       // A failed job answers with its jobId and is surfaced as terminal.
       if (Number(res.status) >= 500 && !next?.jobId) {
-        throw new Error(next?.error || `Scan status unavailable (HTTP ${res.status})`)
+        throw new Error(formatOperatorErrorText(next?.error, { exchange }) || formatHttpStatusError(res.status, { prefix: 'Scan status unavailable' }))
       }
       pollErrors = 0
       data = next

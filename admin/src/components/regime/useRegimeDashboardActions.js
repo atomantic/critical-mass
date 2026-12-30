@@ -6,7 +6,7 @@ import { formatOperatorErrorText } from '../../utils/formatOperatorError.mjs'
 
 const failureMessage = (result, data, exchange) => formatMutationFailure(
   result,
-  describeActionFailure(result.status, data),
+  describeActionFailure(result.status, data, { mutation: true }),
   { exchange },
 )
 

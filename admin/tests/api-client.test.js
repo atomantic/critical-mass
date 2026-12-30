@@ -42,11 +42,37 @@ describe('apiClient', () => {
     expect(await apiGet('/api/x')).toMatchObject({ ok: false, status: 200, error: 'engine busy' })
   })
 
-  it('does not throw on a non-JSON 5xx body', async () => {
+  it('does not throw on a non-JSON 5xx body and warns to refresh before retrying on mutations', async () => {
     mockApi(['DELETE /api/x'], vi.fn().mockResolvedValue(reply(502, '<html>Bad gateway</html>')))
     const result = await apiDelete('/api/x')
     expect(result).toMatchObject({ ok: false, status: 502, data: null })
-    expect(result.error).toContain('HTTP 502')
+    expect(result.error).toContain('temporarily unavailable')
+    expect(result.error).toContain('refresh status before retrying')
+    expect(result.error).not.toContain('HTTP 502')
+  })
+
+  it('separates read vs mutation advice for mocked 504 and 500 responses', async () => {
+    mockApi(['GET /api/x', 'POST /api/x'], (_url, init) => {
+      if (init?.method === 'GET') return reply(504, '<html>Gateway Timeout</html>')
+      return reply(504, '<html>Gateway Timeout</html>')
+    })
+    const read504 = await apiGet('/api/x')
+    expect(read504.error).toContain('Wait a moment and try again')
+    expect(read504.error).not.toContain('may have been applied')
+
+    const mut504 = await apiPost('/api/x', { order: 1 })
+    expect(mut504.error).toContain('may have been applied; refresh status before retrying')
+    expect(mut504.error).not.toContain('Wait a moment and try again')
+    expect(describeMutationFailure(mut504, 'Order failed')).toBe(mut504.error)
+
+    mockApi(['GET /api/x', 'POST /api/x'], () => reply(500, '<html>Internal Server Error</html>'))
+    const read500 = await apiGet('/api/x')
+    expect(read500.error).toContain('Try again or check the engine logs')
+    expect(read500.error).not.toContain('may have been applied')
+
+    const mut500 = await apiPost('/api/x', { order: 1 })
+    expect(mut500.error).toContain('may have been applied; refresh status and check the engine logs before retrying')
+    expect(describeMutationFailure(mut500, 'Order failed')).toBe(mut500.error)
   })
 
   it('treats a 200 non-JSON body as a failure unless an empty reply is allowed', async () => {
@@ -74,12 +100,22 @@ describe('describeMutationFailure', () => {
     expect(text).toContain('may have reached the server')
   })
 
-  it('passes a server rejection reason through unchanged', () => {
-    expect(describeMutationFailure({ status: 400, error: 'Bad price' }, 'Import failed')).toBe('Bad price')
+  it('flags ambiguous 408/5xx mutation responses so operators refresh status before retrying', () => {
+    for (const status of [408, 500, 502, 503, 504]) {
+      const text = describeMutationFailure({ status, error: 'Upstream timeout' }, 'Import failed')
+      expect(text).toBe('Upstream timeout. The request may have been applied; refresh status before retrying.')
+    }
   })
 
-  it('falls back when no reason is present', () => {
-    expect(describeMutationFailure({ status: 500, error: null }, 'Import failed')).toBe('Import failed')
+  it('passes a definite 4xx rejection reason through unchanged', () => {
+    expect(describeMutationFailure({ status: 400, error: 'Bad price' }, 'Import failed')).toBe('Bad price')
+    expect(describeMutationFailure({ status: 400, error: null }, 'Import failed')).toBe('Import failed')
+  })
+
+  it('falls back when no reason is present and still warns on ambiguous 500', () => {
+    expect(describeMutationFailure({ status: 500, error: null }, 'Import failed')).toBe(
+      'Import failed. The request may have been applied; refresh status before retrying.',
+    )
   })
 })
 
@@ -99,10 +135,14 @@ describe('formatMutationFailure', () => {
     expect(text).not.toContain('..')
   })
 
-  it('translates HTTP errors with raw IPC messages and uses fallback when error is absent', () => {
-    expect(formatMutationFailure({ status: 503, error: 'IPC not connected' }, 'Save failed', { exchange: 'coinbase' }))
-      .toContain('Coinbase engine is offline')
-    expect(formatMutationFailure({ status: 500, error: null }, 'Save failed')).toBe('Save failed')
+  it('translates HTTP errors with raw IPC messages and warns on ambiguous 5xx fallbacks', () => {
+    const ipc503 = formatMutationFailure({ status: 503, error: 'IPC not connected' }, 'Save failed', { exchange: 'coinbase' })
+    expect(ipc503).toContain('Coinbase engine is offline')
+    expect(ipc503).toContain('refresh status before retrying')
+    expect(formatMutationFailure({ status: 500, error: null }, 'Save failed')).toBe(
+      'Save failed. The request may have been applied; refresh status before retrying.',
+    )
+    expect(formatMutationFailure({ status: 400, error: null }, 'Save failed')).toBe('Save failed')
   })
 })
 
