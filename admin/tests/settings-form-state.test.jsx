@@ -199,6 +199,87 @@ describe('NotificationsConfig', () => {
     expect(body.telegram).toEqual({ chatId: 'not-a-chat' })
   })
 
+  // A server that applies token writes, so the reply shows what a save left stored.
+  const mountTokenServer = async () => {
+    let stored = savedConfig()
+    const fetchMock = vi.fn(async (url, options) => {
+      if (options?.method === 'PUT') {
+        const { telegram } = JSON.parse(options.body)
+        stored = { ...stored, telegram: { ...stored.telegram, ...telegram } }
+        return ok({ success: true, config: stored })
+      }
+      return ok(url === '/api/notifications/config' ? stored : { isRunning: true })
+    })
+    mockApi([
+      'GET /api/notifications/config',
+      'GET /api/notifications/stats',
+      'PUT /api/notifications/config',
+    ], fetchMock)
+    render(<NotificationsConfig />)
+    await screen.findByRole('button', { name: 'Clear token' })
+    return () => fetchMock.mock.calls
+      .filter(([, options]) => options?.method === 'PUT')
+      .map(([, options]) => JSON.parse(options.body))
+  }
+  const clearToken = () => fireEvent.click(screen.getByRole('button', { name: 'Clear token' }))
+
+  it('stages a token removal, erases it on save and then shows it as unconfigured', async () => {
+    const puts = await mountTokenServer()
+    const field = screen.getByLabelText('Bot Token')
+    const sendTest = screen.getByRole('button', { name: 'Send Test' })
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
+
+    clearToken()
+    expect(document.activeElement).toBe(field)
+    expect(screen.queryByRole('button', { name: 'Clear token' })).toBeNull()
+    expect(screen.getByText('The saved token will be erased when you save. Discard to keep it.')).toBeTruthy()
+    expect(field.placeholder).toBe('Enter bot token from @BotFather')
+    expect(sendTest.disabled).toBe(true)
+    expect(puts()).toEqual([])
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(await screen.findByText('Settings saved.')).toBeTruthy()
+    const [body] = puts()
+    expect(body.telegram).toEqual({ botToken: '', chatId: '12345' })
+    expect(body).not.toHaveProperty('clearToken')
+    expect(body).not.toHaveProperty('rawToken')
+    expect(screen.queryByRole('button', { name: 'Clear token' })).toBeNull()
+    expect(screen.queryByText(/will be erased|Token configured/)).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
+    expect(sendTest.disabled).toBe(true)
+  })
+
+  it('cancels a staged token removal on Discard without writing to the server', async () => {
+    const puts = await mountTokenServer()
+    clearToken()
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }))
+
+    expect(screen.getByRole('button', { name: 'Clear token' })).toBeTruthy()
+    expect(screen.getByText('Token configured (masked). Enter a new value to change.')).toBeTruthy()
+    expect(screen.getByLabelText('Bot Token').placeholder).toBe('••••••••')
+    expect(screen.getByRole('button', { name: 'Send Test' }).disabled).toBe(false)
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
+    expect(puts()).toEqual([])
+  })
+
+  it('lets a newly typed token supersede a staged removal', async () => {
+    const puts = await mountTokenServer()
+    clearToken()
+    const field = screen.getByLabelText('Bot Token')
+    fireEvent.change(field, { target: { value: 'synthetic-new-token' } })
+    expect(screen.getByRole('button', { name: 'Send Test' }).disabled).toBe(false)
+    // Deleting the typed text returns to the saved token, not to the removal.
+    fireEvent.change(field, { target: { value: '' } })
+    expect(screen.getByRole('button', { name: 'Clear token' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
+
+    clearToken()
+    fireEvent.change(field, { target: { value: 'synthetic-new-token' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    expect(await screen.findByText('Settings saved.')).toBeTruthy()
+    expect(puts()[0].telegram.botToken).toBe('synthetic-new-token')
+  })
+
   it('saves Buy Filled without echoing retired event settings', async () => {
     const config = { ...savedConfig(), events: { buy_filled: true, entry_filled: true, depth_pause: false } }
     const fetchMock = vi.fn(async (url, options) => {
