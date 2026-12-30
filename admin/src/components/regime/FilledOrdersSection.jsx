@@ -274,23 +274,27 @@ function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, e
               className="w-full sm:w-36"
             />
           )}
-          {hasTruncation && transactionsPath && (
-            hasRouter ? (
+          {hasTruncation && transactionsPath && (() => {
+            const trimmedSearch = fillSearchId.trim()
+            const transactionsHref = trimmedSearch
+              ? `${transactionsPath}${transactionsPath.includes('?') ? '&' : '?'}search=${encodeURIComponent(trimmedSearch)}`
+              : transactionsPath
+            return hasRouter ? (
               <Link
-                to={transactionsPath}
+                to={transactionsHref}
                 className="text-xs font-medium text-blue-400 hover:text-blue-300 hover:underline whitespace-nowrap"
               >
                 View all in Transactions
               </Link>
             ) : (
               <a
-                href={transactionsPath}
+                href={transactionsHref}
                 className="text-xs font-medium text-blue-400 hover:text-blue-300 hover:underline whitespace-nowrap"
               >
                 View all in Transactions
               </a>
             )
-          )}
+          })()}
         </div>
       </div>
       {fillsLoading && !isDryRun ? (

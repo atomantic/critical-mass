@@ -12,6 +12,53 @@ const PAGE_FIELDS = ['tradeId', 'orderId', 'timestamp', 'cycleId', 'side', 'size
 const projectPageRow = row => Object.fromEntries(PAGE_FIELDS.filter(key => key in row).map(key => [key, row[key]]));
 
 const SORT_FIELDS = new Set(['timestamp', 'cycleId', 'side', 'size', 'price', 'quoteAmount', 'fee', 'holdbackAsset', 'pnl']);
+const ISO_DATE_ONLY_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+const ISO_DATETIME_RE = /^(\d{4})-(\d{2})-(\d{2})[Tt](\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,9})?)?(?:[Zz]|([+-])(\d{2}):(\d{2}))$/;
+
+/**
+ * Validate and parse an ISO 8601 date (`YYYY-MM-DD`) or timestamp string.
+ * Returns epoch milliseconds, or `null` when malformed or out of calendar range.
+ * @param {unknown} value
+ * @param {boolean} endOfDay
+ * @returns {number | null}
+ */
+function parseIsoBound(value, endOfDay) {
+  if (typeof value !== 'string' || value.length > 64) return null;
+  const dateOnly = ISO_DATE_ONLY_RE.exec(value);
+  if (dateOnly) {
+    const year = Number(dateOnly[1]);
+    const month = Number(dateOnly[2]);
+    const day = Number(dateOnly[3]);
+    const probe = new Date(Date.UTC(year, month - 1, day));
+    if (probe.getUTCFullYear() !== year || probe.getUTCMonth() + 1 !== month || probe.getUTCDate() !== day) {
+      return null;
+    }
+    return endOfDay
+      ? Date.UTC(year, month - 1, day, 23, 59, 59, 999)
+      : Date.UTC(year, month - 1, day, 0, 0, 0, 0);
+  }
+  const dateTime = ISO_DATETIME_RE.exec(value);
+  if (!dateTime) return null;
+  const year = Number(dateTime[1]);
+  const month = Number(dateTime[2]);
+  const day = Number(dateTime[3]);
+  const hour = Number(dateTime[4]);
+  const minute = Number(dateTime[5]);
+  const second = dateTime[6] === undefined ? 0 : Number(dateTime[6]);
+  const probe = new Date(Date.UTC(year, month - 1, day));
+  if (probe.getUTCFullYear() !== year || probe.getUTCMonth() + 1 !== month || probe.getUTCDate() !== day) {
+    return null;
+  }
+  if (hour > 23 || minute > 59 || second > 59) return null;
+  if (dateTime[7]) {
+    const offHour = Number(dateTime[8]);
+    const offMin = Number(dateTime[9]);
+    if (offHour > 23 || offMin > 59) return null;
+  }
+  const ms = Date.parse(value);
+  return Number.isFinite(ms) ? ms : null;
+}
+
 /**
  * A rejected query. Accepted queries leave `success` unset; it is typed as an
  * optional `true` because non-strict checking cannot narrow on an absent
@@ -25,6 +72,7 @@ const SORT_FIELDS = new Set(['timestamp', 'cycleId', 'side', 'size', 'price', 'q
 /**
  * @typedef {{success?: true,
  *   paged: true, page: number, pageSize: number, sortField: string, sortDir: string, side: string, cycle: string,
+ *   search: string, from?: string, to?: string, fromMs?: number, toMs?: number,
  *   revision?: string} & CycleOptions} FillsQuery
  */
 /**
@@ -54,6 +102,33 @@ function parseFillsQuery(input = {}) {
     || (input.revision !== undefined && (typeof input.revision !== 'string' || input.revision.length > 100))) {
     return badQuery('Invalid fills sort, filter or revision');
   }
+  if (input.search !== undefined && (typeof input.search !== 'string' || input.search.length > 200)) {
+    return badQuery('search must be a string of at most 200 characters');
+  }
+  const search = input.search === undefined ? '' : input.search.trim();
+
+  let from;
+  let fromMs;
+  if (input.from !== undefined && input.from !== '') {
+    const parsedFrom = parseIsoBound(input.from, false);
+    if (parsedFrom === null) return badQuery('from must be a valid ISO date or timestamp');
+    from = input.from;
+    fromMs = parsedFrom;
+  }
+
+  let to;
+  let toMs;
+  if (input.to !== undefined && input.to !== '') {
+    const parsedTo = parseIsoBound(input.to, true);
+    if (parsedTo === null) return badQuery('to must be a valid ISO date or timestamp');
+    to = input.to;
+    toMs = parsedTo;
+  }
+
+  if (fromMs !== undefined && toMs !== undefined && fromMs > toMs) {
+    return badQuery('from must not be after to');
+  }
+
   /** @type {CycleOptions} */
   let cycleOptions = {};
   if (input.cycleOptionsPaged !== undefined && ![true, false, 'true', 'false'].includes(input.cycleOptionsPaged)) {
@@ -69,7 +144,20 @@ function parseFillsQuery(input = {}) {
     }
     cycleOptions = { cycleOptionsPaged: true, cycleOffset, cycleLimit: Math.min(cycleLimit, 100), cycleSearch };
   }
-  return { ...cycleOptions, paged: true, page, pageSize: Math.min(pageSize, 100), sortField, sortDir, side, cycle, revision: input.revision };
+  return {
+    ...cycleOptions,
+    paged: true,
+    page,
+    pageSize: Math.min(pageSize, 100),
+    sortField,
+    sortDir,
+    side,
+    cycle,
+    search,
+    ...(from !== undefined ? { from, fromMs } : {}),
+    ...(to !== undefined ? { to, toMs } : {}),
+    revision: input.revision,
+  };
 }
 
 // Conditional aggregate reads accept only an opaque, bounded ledger revision.
@@ -116,11 +204,27 @@ function createTransactionsReadView(readFills, readRevision, baseCurrency = '', 
         snapshot.cycleIds = [...new Set(rows.map(row => row.cycleId || 'current'))].sort(compareCycleIds);
         snapshot.rows = rows;
       }
-      const key = JSON.stringify([query.side, query.cycle, query.sortField, query.sortDir]);
+      const key = JSON.stringify([query.side, query.cycle, query.search, query.from ?? '', query.to ?? '', query.sortField, query.sortDir]);
       let result = queries.get(key);
       if (!result) {
-        const filtered = snapshot.rows.filter(row => (query.side === 'all' || row.side === query.side)
-          && (query.cycle === 'all' || (row.cycleId || 'current') === query.cycle));
+        const needle = query.search ? query.search.toLowerCase() : '';
+        const { fromMs, toMs } = query;
+        const filtered = snapshot.rows.filter(row => {
+          if (query.side !== 'all' && row.side !== query.side) return false;
+          if (query.cycle !== 'all' && (row.cycleId || 'current') !== query.cycle) return false;
+          if (needle) {
+            const orderMatch = String(row.orderId ?? '').toLowerCase().includes(needle);
+            const tradeMatch = String(row.tradeId ?? '').toLowerCase().includes(needle);
+            if (!orderMatch && !tradeMatch) return false;
+          }
+          if (fromMs !== undefined || toMs !== undefined) {
+            const ts = typeof row.timestamp === 'number' ? row.timestamp : Date.parse(String(row.timestamp ?? ''));
+            if (!Number.isFinite(ts)) return false;
+            if (fromMs !== undefined && ts < fromMs) return false;
+            if (toMs !== undefined && ts > toMs) return false;
+          }
+          return true;
+        });
         result = { rows: sortFills(filtered, query.sortField, query.sortDir), summary: summarizeFills(filtered, baseCurrency) };
         // Bound retained sort/filter variants as well as the response rows.
         if (queries.size >= 8) queries.delete(queries.keys().next().value);
