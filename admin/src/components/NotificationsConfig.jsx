@@ -325,6 +325,8 @@ function NotificationsConfig() {
                   density="standard"
                   id="bot-token"
                   type="password"
+                  autoComplete="off"
+                  spellCheck={false}
                   value={rawToken}
                   onChange={setRawToken}
                   placeholder={savedToken || 'Enter bot token from @BotFather'}
@@ -343,6 +345,8 @@ function NotificationsConfig() {
                   id="chat-id"
                   label="Chat ID"
                   density="standard"
+                  autoComplete="off"
+                  spellCheck={false}
                   value={config.telegram.chatId}
                   onChange={chatId => setField('telegram', prev => ({ ...prev, chatId }))}
                   placeholder="Your Telegram chat ID"
