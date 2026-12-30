@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { apiDelete, apiPost, formatMutationFailure as mutationError } from '../../utils/apiClient'
+import { apiDelete, apiPost, describeMutationFailure as mutationError } from '../../utils/apiClient'
 import { formatOperatorErrorText } from '../../utils/formatOperatorError.mjs'
 
 /**

@@ -23,7 +23,7 @@ import { useOwnedResource } from '../../hooks/useOwnedResource'
 import { useRealtimeConnection } from '../../hooks/useRealtimeConnection'
 import { useDraftConfig } from '../../hooks/useDraftConfig'
 import { useMutationLocks } from '../../hooks/useMutationLocks'
-import { apiFetch, apiGet, apiPost, apiPut, apiDelete, formatMutationFailure } from '../../utils/apiClient'
+import { apiFetch, apiGet, apiPost, apiPut, apiDelete, describeMutationFailure } from '../../utils/apiClient'
 import { describeActionFailure } from '../../utils/actionFailure.mjs'
 import { formatOperatorErrorText, formatOperatorReason } from '../../utils/formatOperatorError.mjs'
 import { useNotify } from '../useToast'
@@ -546,7 +546,7 @@ export default function ArbitrageDashboard() {
       const result = await fetchAlertPage(alerts.length, { signal: controller.signal })
       if (controller.signal.aborted || loadMoreControllerRef.current !== controller || alertsReloadEpochRef.current !== epoch) return
       if (!result.ok) {
-        notify('error', formatMutationFailure(result, 'Could not load more alerts'))
+        notify('error', describeMutationFailure(result, 'Could not load more alerts'))
         return
       }
       const items = Array.isArray(result.data?.items) ? result.data.items : []
@@ -577,7 +577,7 @@ export default function ArbitrageDashboard() {
     setConfigWarning(null)
     const result = await apiPut('/api/arbitrage/config', updates)
     const confirmed = result.ok && result.data?.config
-    if (!confirmed) throw new Error(formatMutationFailure(result, 'Could not save settings'))
+    if (!confirmed) throw new Error(describeMutationFailure(result, 'Could not save settings'))
     setConfigWarning(result.data.warning || null)
     confirmedConfig.current = confirmed
     setMonitorData(prev => ({ ...prev, status: { ...prev?.status, config: confirmed } }))
@@ -600,7 +600,7 @@ export default function ArbitrageDashboard() {
     setPolling(true)
     try {
       const result = await apiPost('/api/arbitrage/poll')
-      if (!result.ok) notify('error', formatMutationFailure(result, 'Poll failed'))
+      if (!result.ok) notify('error', describeMutationFailure(result, 'Poll failed'))
       await refreshAll()
     } finally {
       setPolling(false)
@@ -609,7 +609,7 @@ export default function ArbitrageDashboard() {
 
   const handleDismiss = (id) => runLocked(`dismiss:${id}`, async () => {
     const result = await apiPost(`/api/arbitrage/dismiss/${encodeURIComponent(id)}`)
-    if (!result.ok) notify('error', formatMutationFailure(result, 'Could not dismiss'))
+    if (!result.ok) notify('error', describeMutationFailure(result, 'Could not dismiss'))
     await refreshAll()
   })
 
@@ -617,7 +617,7 @@ export default function ArbitrageDashboard() {
     setClearHistoryError('')
     const result = await apiDelete('/api/arbitrage/alerts')
     if (!result.ok) {
-      const message = formatMutationFailure(result, 'Could not clear history')
+      const message = describeMutationFailure(result, 'Could not clear history')
       setClearHistoryError(message)
       return
     }

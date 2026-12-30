@@ -79,9 +79,3 @@ export const describeMutationFailure = (result, fallback = 'Request failed', opt
   }
   return reason
 }
-
-// Operator-facing mutation failure: translates raw IPC/transport strings into
-// plain language and adds the refresh-before-retrying warning when status === 0.
-export function formatMutationFailure(result, fallback = 'Request failed', options) {
-  return describeMutationFailure(result, fallback, options)
-}

@@ -402,7 +402,7 @@ describe('OpenOrdersTable and FilledOrdersSection InfoTooltips', () => {
 })
 
 describe('Unified mutation and stream error formatting', () => {
-  it('routes status === 0 and IPC errors in useRegimeDashboardActions through formatMutationFailure and preserves modal error slots', async () => {
+  it('routes status === 0 and IPC errors in useRegimeDashboardActions through describeMutationFailure and preserves modal error slots', async () => {
     const addToast = vi.fn()
     const fetchStatus = vi.fn().mockResolvedValue(undefined)
     const { result } = renderHook(() => useRegimeDashboardActions({
