@@ -14,11 +14,13 @@ const UNACCOUNTED_POLL_MS = 1500
 const UNACCOUNTED_MAX_POLL_ERRORS = 3
 
 // A non-JSON body (a proxy 502/504 HTML page, an empty reply) reads as null, never as a SyntaxError.
+// Only the parse failure is absorbed: a connection cut while reading the body still throws.
 const readBody = async (res) => {
   try {
     return await res.json()
-  } catch {
-    return null
+  } catch (err) {
+    if (err instanceof SyntaxError) return null
+    throw err
   }
 }
 
@@ -100,6 +102,7 @@ export const runUnaccountedFillsScan = async ({
       }
       // A non-5xx reply with no JSON body carries no job status to keep polling on.
       if (next === null) {
+        if (isCancelled()) return { status: 'cancelled' }
         return { status: 'failed', error: replyFailure(res.status, next, 'Scan status unavailable', exchange) }
       }
       pollErrors = 0

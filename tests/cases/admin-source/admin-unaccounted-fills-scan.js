@@ -162,6 +162,30 @@ describe('runUnaccountedFillsScan (issue #966)', () => {
     assert.equal(gw.calls.length, 2, 'one start and one status read');
   });
 
+  it('counts a connection cut while reading a 200 status body as transient', async () => {
+    const gw = fakeGateway(
+      { success: true, pending: true, jobId: 'job-12' },
+      [
+        { status: 200, json: async () => { throw new TypeError('network connection lost'); } },
+        { success: true, pending: false, jobId: 'job-12', status: 'complete', unaccountedOrders: [] },
+      ],
+    );
+    const out = await mod.runUnaccountedFillsScan({ exchange: 'cryptocom', pairQuery: '', startDate: '2026-01-01', fetchImpl: gw.fetchImpl, sleep });
+    assert.equal(out.status, 'complete');
+  });
+
+  it('reports cancellation when the caller cancels while a non-JSON status body is read', async () => {
+    let cancelled = false;
+    const out = await mod.runUnaccountedFillsScan({
+      exchange: 'cryptocom', pairQuery: '', startDate: '2026-01-01', sleep, isCancelled: () => cancelled,
+      fetchImpl: async (url) => {
+        if (!url.includes('/jobs/')) return { status: 200, json: async () => ({ success: true, pending: true, jobId: 'job-11' }) };
+        return { status: 404, json: async () => { cancelled = true; throw new SyntaxError('Unexpected token <'); } };
+      },
+    });
+    assert.equal(out.status, 'cancelled');
+  });
+
   it('treats a 5xx job status that carries a jobId as a terminal job failure', async () => {
     const gw = fakeGateway(
       { success: true, pending: true, jobId: 'job-10' },
