@@ -888,8 +888,10 @@ describe('single-fund restore clears the running flag (#3614)', () => {
     const flagBefore = fs.readFileSync(flag('BTC-USDC'), 'utf8');
     const rm = fs.rmSync;
     t.mock.method(fs, 'rmSync', (target, ...args) => {
-      if (String(target) === flag('BTC-USDC')) throw new Error('injected removal failure');
-      return rm(target, ...args);
+      const out = rm(target, ...args);
+      // The flag is really removed, then apply fails: rollback must put it back.
+      if (String(target) === flag('BTC-USDC')) throw new Error('injected failure after flag removal');
+      return out;
     });
     // The fs mock only reaches the calling isolate; apply runs in a worker unless disabled.
     setRestoreWorkerEnabled(false);
