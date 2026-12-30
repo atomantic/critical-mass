@@ -28,6 +28,7 @@ export const BULK_ACTIONS = {
   reactivate: {
     id: 'reactivate',
     apiAction: 'reopen',
+    expectedLifecycle: 'draining',
     label: 'Reactivate',
     pastTense: 'Reactivated',
     busyLabel: 'Reactivating…',
@@ -45,9 +46,72 @@ export function isFundSelectable(card) {
     card
     && !card.statusPending
     && !card.statusUnavailable
+    && !card.stale
+    && !card.probeFailed
     && !card.engineDown
     && card.lifecycle !== 'closed'
   )
+}
+
+export function getFundUnselectableReason(card) {
+  if (!card) return 'no longer in fleet'
+  if (card.lifecycle === 'closed') return 'closed'
+  if (card.probeFailed) return 'status probe failed'
+  if (card.stale) return 'status stale'
+  if (card.engineDown) return 'engine unreachable'
+  if (card.statusUnavailable) return 'status unavailable'
+  if (card.statusPending) return 'status loading'
+  return null
+}
+
+export function freezeBulkTarget(card) {
+  return {
+    key: card.key,
+    exchange: card.exchange,
+    pair: card.pair,
+    isDryRun: Boolean(card.isDryRun),
+    isRunning: Boolean(card.isRunning),
+    lifecycle: card.lifecycle || 'active',
+  }
+}
+
+export function revalidateBulkTargets(confirmedTargets, cardByKey, visibleKeySet, actionId, pendingKeys) {
+  const spec = BULK_ACTIONS[actionId]
+  if (!spec || !Array.isArray(confirmedTargets)) {
+    return { ready: [], invalidated: [] }
+  }
+  const ready = []
+  const invalidated = []
+  for (const target of confirmedTargets) {
+    const current = cardByKey?.get(target.key)
+    if (!current) {
+      invalidated.push({ target, reason: 'no longer in fleet' })
+      continue
+    }
+    const unselectableReason = getFundUnselectableReason(current)
+    if (unselectableReason) {
+      invalidated.push({ target, reason: unselectableReason })
+      continue
+    }
+    if (visibleKeySet && !visibleKeySet.has(target.key)) {
+      invalidated.push({ target, reason: 'filtered out of view' })
+      continue
+    }
+    if (pendingKeys && (pendingKeys instanceof Set ? pendingKeys.has(target.key) : Boolean(pendingKeys[target.key]))) {
+      invalidated.push({ target, reason: 'action already in progress' })
+      continue
+    }
+    if (Boolean(current.isDryRun) !== Boolean(target.isDryRun)) {
+      invalidated.push({ target, reason: 'mode changed (Live / Dry-Run)' })
+      continue
+    }
+    if (!spec.isEligible(current)) {
+      invalidated.push({ target, reason: spec.skipReason(current) || 'no longer eligible' })
+      continue
+    }
+    ready.push(target)
+  }
+  return { ready, invalidated }
 }
 
 export function countEligibleBulkActions(selectedCards) {
@@ -73,7 +137,7 @@ export function partitionBulkTargets(selectedCards, actionId) {
     } else {
       skipped.push({
         card,
-        reason: spec.skipReason(card) || 'ineligible',
+        reason: getFundUnselectableReason(card) || spec.skipReason(card) || 'ineligible',
       })
     }
   }

@@ -1417,6 +1417,7 @@ describe('POST /api/regime/bulk', () => {
           'BTC-USDC': { productId: 'BTC-USDC', enabled: true, dryRun: true, regime: { enabled: true, baseSizeUsdc: 10 } },
           'ETH-USDC': { productId: 'ETH-USDC', enabled: true, dryRun: true, regime: { enabled: true, baseSizeUsdc: 10 } },
           'SOL-USDC': { productId: 'SOL-USDC', enabled: true, dryRun: true, regime: { enabled: true, baseSizeUsdc: 10 } },
+          'LINK-USDC': { productId: 'LINK-USDC', enabled: true, dryRun: true, regime: { enabled: true, baseSizeUsdc: 10 } },
         },
       },
       gemini: {
@@ -1599,6 +1600,128 @@ describe('POST /api/regime/bulk', () => {
     assert.equal(res.body.results[5].success, false);
     assert.equal(res.body.results[5].statusCode, 503);
     assert.match(res.body.results[5].error, /ECONNREFUSED/);
+  });
+
+  it('shares the per-exchange concurrency cap across concurrent bulk batches and single lifecycle calls', async () => {
+    let coinbaseInFlight = 0;
+    let coinbaseMaxInFlight = 0;
+    const coinbaseReq = mock.fn(async (_channel, _payload, _exchange, pair) => {
+      coinbaseInFlight += 1;
+      coinbaseMaxInFlight = Math.max(coinbaseMaxInFlight, coinbaseInFlight);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      coinbaseInFlight -= 1;
+      return { success: true, status: { isRunning: true, pair } };
+    });
+
+    const app = setupMultiApp({
+      coinbase: { request: coinbaseReq },
+    });
+
+    // Two concurrent bulk batches of 2 disjoint same-exchange funds + 1 concurrent single start = 5 coinbase IPC calls
+    const [batchA, batchB, singleStart] = await Promise.all([
+      invoke(app, 'POST /api/regime/bulk', {
+        body: {
+          action: 'stop',
+          targets: [
+            { exchange: 'coinbase', pair: 'BTC-USDC' },
+            { exchange: 'coinbase', pair: 'ETH-USDC' },
+          ],
+        },
+      }),
+      invoke(app, 'POST /api/regime/bulk', {
+        body: {
+          action: 'stop',
+          targets: [
+            { exchange: 'coinbase', pair: 'SOL-USDC' },
+            { exchange: 'coinbase', pair: 'LINK-USDC' },
+          ],
+        },
+      }),
+      invoke(app, 'POST /api/:exchange/regime/start', {
+        params: { exchange: 'coinbase' },
+        query: { pair: 'BTC-USDC' },
+        body: {},
+      }),
+    ]);
+
+    assert.equal(batchA.statusCode, 200);
+    assert.equal(batchB.statusCode, 200);
+    assert.equal(singleStart.statusCode, 200);
+    assert.equal(batchA.body.success, true);
+    assert.equal(batchB.body.success, true);
+    assert.equal(coinbaseReq.mock.callCount(), 5);
+    assert.equal(coinbaseMaxInFlight, 2);
+  });
+
+  it('defaults bulk reopen to expectedLifecycle=draining and rejects closed rows atomically with 409', async () => {
+    const savedByPair = {
+      'BTC-USDC': { position: { lifecycle: 'draining', lifecycleReason: 'closing' } },
+      'ETH-USDC': { position: { lifecycle: 'closed', lifecycleReason: 'auto-closed while queued' } },
+    };
+    const handlers = new Map();
+    const persisted = [];
+    registerRegimeIpcHandlers({ onRequest: (name, handler) => handlers.set(name, handler) }, {
+      LIFECYCLE: { ACTIVE: 'active', DRAINING: 'draining', CLOSED: 'closed' },
+      resolvePair: (_exchange, pair) => pair,
+      fundKey: (exchange, pair) => `${exchange}/${pair}`,
+      regimeEngines: new Map(),
+      isDryRunFund: () => false,
+      loadFundRegimeState: (_exchange, pair) => savedByPair[pair],
+      saveFundRegimeState: (_exchange, pair, state) => persisted.push({ pair, lifecycle: state.position.lifecycle }),
+      getFundConfig: () => ({ dryRun: false }),
+      ioProxy: { emit: () => {} },
+      logger: () => ({ info: () => {} }),
+      fundLabel: (ex, pair) => `${ex}/${pair}`,
+    });
+
+    const coinbaseReq = mock.fn((channel, payload, exchange, pair) => handlers.get(channel)(payload, exchange, pair));
+    const app = setupMultiApp({
+      coinbase: { request: coinbaseReq },
+    });
+
+    const res = await invoke(app, 'POST /api/regime/bulk', {
+      body: {
+        action: 'reopen',
+        targets: [
+          { exchange: 'coinbase', pair: 'BTC-USDC' },
+          { exchange: 'coinbase', pair: 'ETH-USDC' },
+        ],
+      },
+    });
+
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.body.success, false);
+    assert.deepEqual(res.body.summary, { total: 2, succeeded: 1, failed: 1 });
+    assert.equal(res.body.results[0].success, true);
+    assert.equal(res.body.results[1].success, false);
+    assert.equal(res.body.results[1].statusCode, 409);
+    assert.match(res.body.results[1].error, /lifecycle is closed, expected draining/);
+    // BTC-USDC was reactivated; ETH-USDC remained closed and was never persisted
+    assert.equal(savedByPair['BTC-USDC'].position.lifecycle, 'active');
+    assert.equal(savedByPair['ETH-USDC'].position.lifecycle, 'closed');
+    assert.deepEqual(persisted, [{ pair: 'BTC-USDC', lifecycle: 'active' }]);
+    assert.deepEqual(coinbaseReq.mock.calls[0].arguments[1], { expectedLifecycle: 'draining' });
+    assert.deepEqual(coinbaseReq.mock.calls[1].arguments[1], { expectedLifecycle: 'draining' });
+
+    // Invalid expectedLifecycle is rejected with 400 before IPC
+    const badExpected = await invoke(app, 'POST /api/regime/bulk', {
+      body: {
+        action: 'reopen',
+        expectedLifecycle: 'active',
+        targets: [{ exchange: 'coinbase', pair: 'BTC-USDC' }],
+      },
+    });
+    assert.equal(badExpected.statusCode, 400);
+    assert.equal(coinbaseReq.mock.callCount(), 2);
+
+    // Single-fund reopen also forwards expectedLifecycle when provided
+    const singleRejected = await invoke(app, 'POST /api/:exchange/regime/reopen', {
+      params: { exchange: 'coinbase' },
+      query: { pair: 'ETH-USDC' },
+      body: { expectedLifecycle: 'draining' },
+    });
+    assert.equal(singleRejected.statusCode, 409);
+    assert.equal(savedByPair['ETH-USDC'].position.lifecycle, 'closed');
   });
 });
 

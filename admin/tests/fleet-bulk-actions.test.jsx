@@ -46,6 +46,7 @@ const MIXED_FLEET = [
 
 function makeStatus({
   isRunning = true,
+  isDryRun = false,
   lifecycle = 'active',
   engineDown = false,
   healthMode = 'ACTIVE',
@@ -55,6 +56,7 @@ function makeStatus({
 } = {}) {
   return {
     isRunning,
+    isDryRun,
     engineDown,
     lifecycle: { lifecycle },
     health: { mode: engineDown ? 'ENGINE_DOWN' : healthMode },
@@ -84,10 +86,10 @@ function makeStatus({
 function setupFleetStatuses({ onBulk, croEngineDown = false } = {}) {
   const bulkRequests = []
   const statusMap = {
-    'coinbase::BTC-USDC': makeStatus({ isRunning: true, cyclesCompleted: 42 }),
-    'coinbase::ETH-USDC': makeStatus({ isRunning: true, lifecycle: 'draining', cyclesCompleted: 29 }),
-    'coinbase::SOL-USDC': makeStatus({ isRunning: false, healthMode: 'STOPPED', cyclesCompleted: 18 }),
-    'gemini::BTCUSD': makeStatus({ isRunning: false, healthMode: 'STOPPED', cyclesCompleted: 15 }),
+    'coinbase::BTC-USDC': makeStatus({ isRunning: true, isDryRun: false, cyclesCompleted: 42 }),
+    'coinbase::ETH-USDC': makeStatus({ isRunning: true, isDryRun: true, lifecycle: 'draining', cyclesCompleted: 29 }),
+    'coinbase::SOL-USDC': makeStatus({ isRunning: false, isDryRun: false, healthMode: 'STOPPED', cyclesCompleted: 18 }),
+    'gemini::BTCUSD': makeStatus({ isRunning: false, isDryRun: true, healthMode: 'STOPPED', cyclesCompleted: 15 }),
     'coinbase::LINK-USDC': makeStatus({ isRunning: false, lifecycle: 'closed', cyclesCompleted: 14, realized: 184.2 }),
     'gemini::ETHUSD': makeStatus({ isRunning: false, lifecycle: 'closed', cyclesCompleted: 9, realized: 75.0 }),
   }
@@ -232,12 +234,15 @@ describe('Fleet bulk selection, action bar, confirmation dialog, and filtered cl
     const bulkBar = screen.getByRole('region', { name: 'Bulk fund actions' })
     fireEvent.click(within(bulkBar).getByRole('button', { name: 'Stop (2)' }))
 
-    // Confirmation dialog lists both running funds and notes skipped stopped fund
+    // Confirmation dialog lists both running funds with Live / Dry-Run distinction and notes skipped stopped fund
     const dialog = screen.getByRole('dialog')
     expect(within(dialog).getByText('Stop 2 funds?')).toBeTruthy()
     expect(within(dialog).getByText(/Affected funds \(2\)/)).toBeTruthy()
+    expect(within(dialog).getByText('1 Live · 1 Dry-Run')).toBeTruthy()
     expect(within(dialog).getByText('Coinbase / BTC-USDC')).toBeTruthy()
     expect(within(dialog).getByText('Coinbase / ETH-USDC')).toBeTruthy()
+    expect(within(dialog).getByText('Live')).toBeTruthy()
+    expect(within(dialog).getByText('Dry-Run')).toBeTruthy()
     expect(within(dialog).getByText(/Skipped \(1 ineligible fund\)/)).toBeTruthy()
     expect(within(dialog).getByText(/Coinbase \/ SOL-USDC \(already stopped\)/)).toBeTruthy()
 
@@ -310,5 +315,105 @@ describe('Fleet bulk selection, action bar, confirmation dialog, and filtered cl
     expect(screen.getByRole('heading', { name: 'Closed Funds (1 matching "ETH")' })).toBeTruthy()
     expect(screen.getByText('ETHUSD')).toBeTruthy()
     expect(screen.queryByText('LINK-USDC')).toBeNull()
+  })
+
+  it('prevents selecting stale or probeFailed funds and prunes them if a probe fails after selection', async () => {
+    const rt = fakeRealtime({ shared: true, startConnected: true })
+    let failBtcProbe = false
+    const statusMap = {
+      'coinbase::BTC-USDC': makeStatus({ isRunning: true, isDryRun: false, cyclesCompleted: 42 }),
+      'coinbase::SOL-USDC': makeStatus({ isRunning: false, isDryRun: true, healthMode: 'STOPPED', cyclesCompleted: 18 }),
+    }
+    mockApi([
+      'GET /api/coinbase/regime/status?pair=BTC-USDC',
+      'GET /api/coinbase/regime/status?pair=SOL-USDC',
+    ], async (url) => {
+      if (url.includes('pair=BTC-USDC')) {
+        if (failBtcProbe) return Response.json({ error: 'Engine timeout' }, { status: 503 })
+        return Response.json({ status: statusMap['coinbase::BTC-USDC'] })
+      }
+      return Response.json({ status: statusMap['coinbase::SOL-USDC'] })
+    })
+
+    const twoFunds = [
+      { name: 'coinbase', pair: 'BTC-USDC' },
+      { name: 'coinbase', pair: 'SOL-USDC' },
+    ]
+    render(<OverviewHost initial={twoFunds} />)
+    await screen.findByText('Cycles: 42')
+
+    const btcCheckbox = screen.getByLabelText('Select Coinbase BTC-USDC')
+    expect(btcCheckbox.disabled).toBe(false)
+    fireEvent.click(btcCheckbox)
+    expect(btcCheckbox.checked).toBe(true)
+
+    // Trigger a failed reconnect probe on BTC-USDC -> retains last snapshot with probeFailed + stale
+    failBtcProbe = true
+    await act(async () => {
+      rt.reconnect()
+    })
+
+    await waitFor(() => {
+      expect(screen.getByLabelText('Select Coinbase BTC-USDC').disabled).toBe(true)
+    })
+    expect(screen.getByLabelText('Select Coinbase BTC-USDC').checked).toBe(false)
+    expect(screen.queryByRole('region', { name: 'Bulk fund actions' })).toBeNull()
+  })
+
+  it('freezes confirmed keys while dialog is open, revalidates changed targets, and sends expectedLifecycle=draining on reactivate', async () => {
+    const rt = fakeRealtime({ shared: true, startConnected: true })
+    const { bulkRequests, statusMap } = setupFleetStatuses()
+    statusMap['coinbase::BTC-USDC'] = makeStatus({ isRunning: true, isDryRun: false, lifecycle: 'draining', cyclesCompleted: 42 })
+    statusMap['coinbase::ETH-USDC'] = makeStatus({ isRunning: true, isDryRun: true, lifecycle: 'draining', cyclesCompleted: 29 })
+    statusMap['coinbase::SOL-USDC'] = makeStatus({ isRunning: false, isDryRun: false, lifecycle: 'active', healthMode: 'STOPPED', cyclesCompleted: 18 })
+
+    render(<OverviewHost />)
+    await screen.findByText('Cycles: 42')
+
+    // Select both draining funds (BTC-USDC Live, ETH-USDC Dry-Run) and active SOL-USDC (skipped)
+    fireEvent.click(screen.getByLabelText('Select Coinbase BTC-USDC'))
+    fireEvent.click(screen.getByLabelText('Select Coinbase ETH-USDC'))
+    fireEvent.click(screen.getByLabelText('Select Coinbase SOL-USDC'))
+
+    const bulkBar = screen.getByRole('region', { name: 'Bulk fund actions' })
+    fireEvent.click(within(bulkBar).getByRole('button', { name: 'Reactivate (2)' }))
+
+    const dialog = screen.getByRole('dialog')
+    expect(within(dialog).getByText('Reactivate 2 funds?')).toBeTruthy()
+    expect(within(dialog).getByText('1 Live · 1 Dry-Run')).toBeTruthy()
+
+    // While confirmation is open:
+    // 1) Confirmed ETH-USDC auto-closes -> must be invalidated and NOT sent
+    // 2) Skipped SOL-USDC becomes draining -> must NOT sneak into frozen confirmed targets
+    await act(async () => {
+      rt.emit('regime:status', {
+        exchange: 'coinbase',
+        pair: 'ETH-USDC',
+        status: makeStatus({ isRunning: false, isDryRun: true, lifecycle: 'closed', healthMode: 'STOPPED', cyclesCompleted: 29 }),
+      })
+      rt.emit('regime:status', {
+        exchange: 'coinbase',
+        pair: 'SOL-USDC',
+        status: makeStatus({ isRunning: true, isDryRun: false, lifecycle: 'draining', healthMode: 'ACTIVE', cyclesCompleted: 18 }),
+      })
+    })
+
+    // Dialog updates to show only 1 ready fund (BTC-USDC) and flags ETH-USDC as changed
+    await waitFor(() => {
+      expect(within(dialog).getByText('Reactivate 1 fund?')).toBeTruthy()
+    })
+    expect(within(dialog).getByText(/Changed since opening \(1 fund\)/)).toBeTruthy()
+    expect(within(dialog).getByText(/Coinbase \/ ETH-USDC \(closed\)/)).toBeTruthy()
+
+    // Confirming sends ONLY frozen still-eligible BTC-USDC with expectedLifecycle: 'draining'
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Reactivate 1 fund' }))
+    await waitFor(() => {
+      expect(bulkRequests).toHaveLength(1)
+    })
+    expect(bulkRequests[0]).toEqual({
+      action: 'reopen',
+      expectedLifecycle: 'draining',
+      targets: [{ exchange: 'coinbase', pair: 'BTC-USDC' }],
+    })
   })
 })

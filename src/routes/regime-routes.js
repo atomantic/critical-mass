@@ -55,23 +55,67 @@ const BULK_ACTION_CHANNELS = {
   reopen: IPC_CHANNELS.REGIME_REOPEN,
 };
 
+const VALID_REOPEN_LIFECYCLES = new Set(['draining', 'closed']);
+
 /**
- * Run async tasks with a fixed concurrency cap, preserving all settlements.
- * @template T
- * @param {Array<() => Promise<T>>} tasks
- * @param {number} concurrency
- * @returns {Promise<void>}
+ * Parse and validate an optional `expectedLifecycle` precondition for reopen.
+ * @param {unknown} raw
+ * @returns {{ value: string|null, error: string|null }}
  */
-const runWithConcurrency = async (tasks, concurrency) => {
-  let cursor = 0;
-  const workerCount = Math.min(Math.max(1, concurrency), tasks.length);
-  const workers = Array.from({ length: workerCount }, async () => {
-    while (cursor < tasks.length) {
-      const idx = cursor++;
-      await tasks[idx]();
+const parseExpectedLifecycle = (raw) => {
+  if (raw === undefined || raw === null) return { value: null, error: null };
+  const trimmed = typeof raw === 'string' ? raw.trim() : '';
+  if (!VALID_REOPEN_LIFECYCLES.has(trimmed)) {
+    return { value: null, error: "expectedLifecycle must be 'draining' or 'closed'" };
+  }
+  return { value: trimmed, error: null };
+};
+
+/**
+ * Create a per-exchange FIFO concurrency limiter shared across concurrent bulk
+ * requests and single-fund lifecycle operations on the same gateway instance.
+ * Transfers slots directly to the next queued waiter so active count never
+ * exceeds `maxConcurrent` across microtask boundaries.
+ * @param {number} maxConcurrent
+ */
+const createExchangeLimiter = (maxConcurrent) => {
+  const limit = Math.max(1, maxConcurrent);
+  /** @type {Map<string, { active: number, queue: Array<() => void> }>} */
+  const buckets = new Map();
+
+  /**
+   * @template T
+   * @param {string} exchange
+   * @param {() => Promise<T>} task
+   * @returns {Promise<T>}
+   */
+  const run = async (exchange, task) => {
+    let bucket = buckets.get(exchange);
+    if (!bucket) {
+      bucket = { active: 0, queue: [] };
+      buckets.set(exchange, bucket);
     }
-  });
-  await Promise.all(workers);
+    if (bucket.active >= limit) {
+      await new Promise((resolve) => {
+        bucket.queue.push(() => resolve(undefined));
+      });
+    } else {
+      bucket.active += 1;
+    }
+    try {
+      return await task();
+    } finally {
+      const next = bucket.queue.shift();
+      if (next) {
+        next();
+      } else {
+        bucket.active -= 1;
+        if (bucket.active === 0) buckets.delete(exchange);
+      }
+    }
+  };
+
+  return { run };
 };
 
 /**
@@ -164,6 +208,7 @@ const ladderPayload = (input, floorRaw) => {
 module.exports = (app, deps) => {
   const { exchangeIPCMap } = deps;
   const getIPC = createIPCResolver(exchangeIPCMap);
+  const lifecycleLimiter = createExchangeLimiter(BULK_EXCHANGE_CONCURRENCY);
 
   /**
    * Build the handler for a route that forwards one request to the engine over
@@ -177,13 +222,15 @@ module.exports = (app, deps) => {
    * @param {(req: import('express').Request) => any} [options.payload] - Builds the IPC payload;
    *   return `rejectRequest(message)` to answer 400 without calling the engine
    * @param {(ctx: {exchange: string, pair: string}, payload: any) => void} [options.onSuccess] - Runs before the reply is sent
+   * @param {boolean} [options.limitByExchange] - Share the per-exchange lifecycle concurrency cap
    */
-  const proxyRegime = (channel, { timeoutMs, payload = () => ({}), onSuccess } = {}) => fundRoute(async (req, res) => {
+  const proxyRegime = (channel, { timeoutMs, payload = () => ({}), onSuccess, limitByExchange = false } = {}) => fundRoute(async (req, res) => {
     const { exchange, pair } = req.fund;
     const body = payload(req);
     if (body?.[REJECT]) return res.status(400).json({ success: false, error: body[REJECT] });
     const timeoutArgs = timeoutMs === undefined ? [] : [timeoutMs];
-    const result = await getIPC(exchange).request(channel, body, exchange, pair, ...timeoutArgs).catch(engineError);
+    const send = () => getIPC(exchange).request(channel, body, exchange, pair, ...timeoutArgs).catch(engineError);
+    const result = limitByExchange ? await lifecycleLimiter.run(exchange, send) : await send();
     if (!result.success) return sendIpcFailure(res, result);
     if (onSuccess) onSuccess({ exchange, pair }, body);
     res.json(result);
@@ -220,13 +267,19 @@ module.exports = (app, deps) => {
 
   app.get('/api/:exchange/regime/body-buys', proxyRegime(IPC_CHANNELS.REGIME_BODY_BUYS));
 
-  app.post('/api/:exchange/regime/start', proxyRegime(IPC_CHANNELS.REGIME_START, { timeoutMs: LIFECYCLE_TIMEOUT_MS }));
+  app.post('/api/:exchange/regime/start', proxyRegime(IPC_CHANNELS.REGIME_START, {
+    timeoutMs: LIFECYCLE_TIMEOUT_MS,
+    limitByExchange: true,
+  }));
 
-  app.post('/api/:exchange/regime/stop', proxyRegime(IPC_CHANNELS.REGIME_STOP, { timeoutMs: LIFECYCLE_TIMEOUT_MS }));
+  app.post('/api/:exchange/regime/stop', proxyRegime(IPC_CHANNELS.REGIME_STOP, {
+    timeoutMs: LIFECYCLE_TIMEOUT_MS,
+    limitByExchange: true,
+  }));
 
-  // Batch lifecycle control across mixed exchanges with bounded per-exchange concurrency.
+  // Batch lifecycle control across mixed exchanges with shared per-exchange concurrency.
   app.post('/api/regime/bulk', asyncRoute(async (req, res) => {
-    const { action, targets } = req.body || {};
+    const { action, targets, expectedLifecycle: rawTopExpectedLifecycle } = req.body || {};
     const channel = typeof action === 'string' && Object.hasOwn(BULK_ACTION_CHANNELS, action)
       ? BULK_ACTION_CHANNELS[action]
       : null;
@@ -242,11 +295,26 @@ module.exports = (app, deps) => {
         error: 'targets must be a non-empty array of { exchange, pair } entries',
       });
     }
+    const parsedTopExpected = parseExpectedLifecycle(rawTopExpectedLifecycle);
+    if (parsedTopExpected.error) {
+      return res.status(400).json({ success: false, error: parsedTopExpected.error });
+    }
+    if (parsedTopExpected.value && action !== 'reopen') {
+      return res.status(400).json({
+        success: false,
+        error: "expectedLifecycle is only supported for action 'reopen'",
+      });
+    }
+    // Bulk reactivate targets draining funds by default so a fund that auto-closed
+    // while queued or awaiting confirmation is rejected instead of reopened.
+    const defaultExpectedLifecycle = action === 'reopen'
+      ? (parsedTopExpected.value ?? 'draining')
+      : null;
 
     /** @type {Array<{exchange: string, pair: string, success: boolean, status?: unknown, autoClosed?: boolean, message?: string, statusCode?: number, error?: string}>} */
     const results = new Array(targets.length);
-    /** @type {Map<string, Array<{index: number, exchange: string, pair: string}>>} */
-    const byExchange = new Map();
+    /** @type {Array<{index: number, exchange: string, pair: string, ipcPayload: Object}>} */
+    const validTargets = [];
     const seenKeys = new Set();
 
     for (let index = 0; index < targets.length; index += 1) {
@@ -284,6 +352,27 @@ module.exports = (app, deps) => {
         };
         continue;
       }
+      const parsedTargetExpected = parseExpectedLifecycle(rawTarget.expectedLifecycle);
+      if (parsedTargetExpected.error) {
+        results[index] = {
+          exchange,
+          pair,
+          success: false,
+          statusCode: 400,
+          error: parsedTargetExpected.error,
+        };
+        continue;
+      }
+      if (parsedTargetExpected.value && action !== 'reopen') {
+        results[index] = {
+          exchange,
+          pair,
+          success: false,
+          statusCode: 400,
+          error: "expectedLifecycle is only supported for action 'reopen'",
+        };
+        continue;
+      }
       const key = `${exchange}::${pair}`;
       if (seenKeys.has(key)) {
         results[index] = {
@@ -296,40 +385,40 @@ module.exports = (app, deps) => {
         continue;
       }
       seenKeys.add(key);
-      let group = byExchange.get(exchange);
-      if (!group) {
-        group = [];
-        byExchange.set(exchange, group);
-      }
-      group.push({ index, exchange, pair });
+      const targetExpectedLifecycle = action === 'reopen'
+        ? (parsedTargetExpected.value ?? defaultExpectedLifecycle)
+        : null;
+      validTargets.push({
+        index,
+        exchange,
+        pair,
+        ipcPayload: targetExpectedLifecycle ? { expectedLifecycle: targetExpectedLifecycle } : {},
+      });
     }
 
     await Promise.all(
-      [...byExchange.entries()].map(([exchange, group]) =>
-        runWithConcurrency(
-          group.map(({ index, pair }) => async () => {
-            const reply = await getIPC(exchange)
-              .request(channel, {}, exchange, pair, LIFECYCLE_TIMEOUT_MS)
-              .catch(engineError);
-            if (!reply?.success) {
-              const { status: statusCode, body } = ipcFailureResponse(reply);
-              const error = typeof body?.error === 'string' ? body.error
-                : typeof body?.message === 'string' ? body.message
-                  : 'Engine rejected the request';
-              results[index] = { exchange, pair, success: false, statusCode, error };
-              return;
-            }
-            results[index] = {
-              exchange,
-              pair,
-              success: true,
-              status: reply.status ?? null,
-              ...(reply.autoClosed !== undefined ? { autoClosed: Boolean(reply.autoClosed) } : {}),
-              ...(typeof reply.message === 'string' ? { message: reply.message } : {}),
-            };
-          }),
-          BULK_EXCHANGE_CONCURRENCY,
-        )),
+      validTargets.map(({ index, exchange, pair, ipcPayload }) =>
+        lifecycleLimiter.run(exchange, async () => {
+          const reply = await getIPC(exchange)
+            .request(channel, ipcPayload, exchange, pair, LIFECYCLE_TIMEOUT_MS)
+            .catch(engineError);
+          if (!reply?.success) {
+            const { status: statusCode, body } = ipcFailureResponse(reply);
+            const error = typeof body?.error === 'string' ? body.error
+              : typeof body?.message === 'string' ? body.message
+                : 'Engine rejected the request';
+            results[index] = { exchange, pair, success: false, statusCode, error };
+            return;
+          }
+          results[index] = {
+            exchange,
+            pair,
+            success: true,
+            status: reply.status ?? null,
+            ...(reply.autoClosed !== undefined ? { autoClosed: Boolean(reply.autoClosed) } : {}),
+            ...(typeof reply.message === 'string' ? { message: reply.message } : {}),
+          };
+        })),
     );
 
     const succeeded = results.filter((item) => item.success).length;
@@ -368,6 +457,7 @@ module.exports = (app, deps) => {
   // Mark fund as draining: blocks new entries, lets the current TP cycle complete,
   // then auto-stops the engine and marks lifecycle 'closed'.
   app.post('/api/:exchange/regime/close', proxyRegime(IPC_CHANNELS.REGIME_CLOSE, {
+    limitByExchange: true,
     payload: (req) => ({ reason: typeof req.body?.reason === 'string' ? req.body.reason : undefined }),
     onSuccess: ({ exchange, pair }, payload) => {
       regimeLogger(exchange, pair, '/api/:exchange/regime/close').info(`ℹ️ 🚦 [${exchange}/${pair}] Fund close requested${payload.reason ? `: ${payload.reason}` : ''}`, {
@@ -377,8 +467,14 @@ module.exports = (app, deps) => {
     },
   }));
 
-  // Reopen a closed fund: lifecycle 'closed' → 'active'. Does not restart the engine.
+  // Reopen a closed or draining fund: lifecycle → 'active'. Does not restart the engine.
   app.post('/api/:exchange/regime/reopen', proxyRegime(IPC_CHANNELS.REGIME_REOPEN, {
+    limitByExchange: true,
+    payload: (req) => {
+      const parsed = parseExpectedLifecycle(req.body?.expectedLifecycle);
+      if (parsed.error) return rejectRequest(parsed.error);
+      return parsed.value ? { expectedLifecycle: parsed.value } : {};
+    },
     onSuccess: ({ exchange, pair }) => {
       regimeLogger(exchange, pair, '/api/:exchange/regime/reopen').info(`ℹ️ 🔓 [${exchange}/${pair}] Fund reopened`, { action: 'reopen-fund' });
     },

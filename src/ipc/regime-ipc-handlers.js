@@ -224,14 +224,45 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
   // Return a fund to active. A running engine can only leave DRAINING (the
   // in-memory position, so the next save cannot overwrite it). A stopped
   // engine can leave DRAINING or CLOSED on disk. Neither path starts the engine.
+  // When `expectedLifecycle` is supplied (e.g. 'draining' for Reactivate),
+  // enforce it atomically at mutation time so a fund that auto-closed while
+  // queued or awaiting confirmation is rejected with 409 instead of reopened.
   ipcServer.onRequest(IPC_CHANNELS.REGIME_REOPEN, async (payload, exchange, pair) => {
     const resolvedPair = resolvePair(exchange, pair);
+    const rawExpected = payload?.expectedLifecycle;
+    let expectedLifecycle = null;
+    if (rawExpected !== undefined && rawExpected !== null) {
+      expectedLifecycle = typeof rawExpected === 'string' ? rawExpected.trim() : '';
+      if (expectedLifecycle !== regimeStateStore.LIFECYCLE.DRAINING && expectedLifecycle !== regimeStateStore.LIFECYCLE.CLOSED) {
+        return {
+          success: false,
+          statusCode: 400,
+          exchange,
+          pair: resolvedPair,
+          error: "expectedLifecycle must be 'draining' or 'closed'",
+        };
+      }
+    }
     const engine = regimeEngines.get(fundKey(exchange, resolvedPair));
     if (isStartInFlight?.(exchange, resolvedPair) || engine?.isStateRestored?.() === false) {
       return { success: false, retryable: true, error: 'Regime engine is starting — retry reopen once startup completes' };
     }
     if (engine) {
-      const result = await engine.reactivate();
+      if (expectedLifecycle && expectedLifecycle !== regimeStateStore.LIFECYCLE.DRAINING) {
+        const status = typeof engine.getStatus === 'function' ? engine.getStatus() : undefined;
+        const currentLifecycle = status?.lifecycle?.lifecycle || LIFECYCLE.ACTIVE;
+        return {
+          success: false,
+          statusCode: 409,
+          exchange,
+          pair: resolvedPair,
+          error: `Fund lifecycle is ${currentLifecycle}, expected ${expectedLifecycle}`,
+          ...(status !== undefined ? { status } : {}),
+        };
+      }
+      const result = expectedLifecycle
+        ? await engine.reactivate({ expectedLifecycle })
+        : await engine.reactivate();
       if (result?.success) {
         ioProxy.emit('regime:reopened', {
           exchange,
@@ -258,8 +289,18 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
     if (!saved?.position) {
       return { success: false, error: 'No saved regime state found' };
     }
+    const currentLifecycle = saved.position.lifecycle || LIFECYCLE.ACTIVE;
+    if (expectedLifecycle && currentLifecycle !== expectedLifecycle) {
+      return {
+        success: false,
+        statusCode: 409,
+        exchange,
+        pair: resolvedPair,
+        error: `Fund lifecycle is ${currentLifecycle}, expected ${expectedLifecycle}`,
+      };
+    }
     if (!regimeStateStore.returnPositionToActive(saved.position)) {
-      return { success: false, error: `Fund is not closed or draining (lifecycle=${saved.position.lifecycle || LIFECYCLE.ACTIVE})` };
+      return { success: false, error: `Fund is not closed or draining (lifecycle=${currentLifecycle})` };
     }
     if (dryRun) dryRunState.forceSave(exchange, saved, resolvedPair);
     else saveFundRegimeState(exchange, resolvedPair, saved);

@@ -36,8 +36,10 @@ import { deriveEntryBlock } from '../utils/deriveEntryBlock.mjs'
 import {
   BULK_ACTIONS,
   countEligibleBulkActions,
+  freezeBulkTarget,
   isFundSelectable,
   partitionBulkTargets,
+  revalidateBulkTargets,
 } from '../utils/fleetBulk.mjs'
 import {
   DEFAULT_FLEET_PREFS,
@@ -329,7 +331,7 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
   const [pendingActions, setPendingActions] = useState({})
   const pendingActionsRef = useRef(new Set())
   const [selectedKeys, setSelectedKeys] = useState(() => new Set())
-  const [bulkConfirmAction, setBulkConfirmAction] = useState(null)
+  const [bulkConfirmSnapshot, setBulkConfirmSnapshot] = useState(null)
   const [bulkPending, setBulkPending] = useState(false)
   const [bulkBanner, setBulkBanner] = useState(null)
   const { viewMode, triageFilter, exchangeFilter, sortField, sortDir } = fleetPrefs
@@ -434,7 +436,7 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
     const endpointMap = {
       start: { path: 'start', failureTitle: 'Failed to start regime engine' },
       stop: { path: 'stop', failureTitle: 'Failed to stop regime engine' },
-      reactivate: { path: 'reopen', failureTitle: 'Failed to reactivate fund' },
+      reactivate: { path: 'reopen', body: { expectedLifecycle: 'draining' }, failureTitle: 'Failed to reactivate fund' },
     }
     const spec = endpointMap[action]
     if (!spec) {
@@ -448,7 +450,7 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
     }
 
     try {
-      const result = await apiPost(`/api/${exchange}/regime/${spec.path}${buildPairQuery(pair)}`, undefined, { allowEmpty: true })
+      const result = await apiPost(`/api/${exchange}/regime/${spec.path}${buildPairQuery(pair)}`, spec.body, { allowEmpty: true })
       if (!result.ok) {
         addToast({
           type: 'error',
@@ -765,29 +767,93 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
     setSelectedKeys(new Set())
   }, [bulkPending])
 
+  const cardByKey = useMemo(
+    () => new Map(cards.map((card) => [card.key, card])),
+    [cards],
+  )
+  const visibleActiveKeySet = useMemo(
+    () => new Set(visibleActiveCards.map((card) => card.key)),
+    [visibleActiveCards],
+  )
+  const latestFleetStateRef = useRef({ cardByKey, visibleActiveKeySet })
+  useLayoutEffect(() => {
+    latestFleetStateRef.current = { cardByKey, visibleActiveKeySet }
+  }, [cardByKey, visibleActiveKeySet])
+
   const handleBulkActionRequest = useCallback((actionId) => {
     if (bulkPending || !BULK_ACTIONS[actionId]) return
-    setBulkConfirmAction(actionId)
-  }, [bulkPending])
+    const { eligible, skipped } = partitionBulkTargets(selectedCards, actionId)
+    if (eligible.length === 0) return
+    setBulkConfirmSnapshot({
+      actionId,
+      confirmedTargets: eligible.map(freezeBulkTarget),
+      skipped: skipped.map(({ card, reason }) => ({
+        ...freezeBulkTarget(card),
+        reason,
+      })),
+    })
+  }, [bulkPending, selectedCards])
 
   const bulkConfirmPlan = useMemo(() => {
-    if (!bulkConfirmAction) return null
-    const spec = BULK_ACTIONS[bulkConfirmAction]
+    if (!bulkConfirmSnapshot) return null
+    const spec = BULK_ACTIONS[bulkConfirmSnapshot.actionId]
     if (!spec) return null
-    const { eligible, skipped } = partitionBulkTargets(selectedCards, bulkConfirmAction)
-    return { spec, eligible, skipped }
-  }, [bulkConfirmAction, selectedCards])
+    const { ready, invalidated } = revalidateBulkTargets(
+      bulkConfirmSnapshot.confirmedTargets,
+      cardByKey,
+      visibleActiveKeySet,
+      bulkConfirmSnapshot.actionId,
+      pendingActions,
+    )
+    let liveCount = 0
+    let dryRunCount = 0
+    for (const target of ready) {
+      if (target.isDryRun) dryRunCount += 1
+      else liveCount += 1
+    }
+    return {
+      spec,
+      ready,
+      invalidated,
+      skipped: bulkConfirmSnapshot.skipped,
+      liveCount,
+      dryRunCount,
+    }
+  }, [bulkConfirmSnapshot, cardByKey, visibleActiveKeySet, pendingActions])
 
   const handleBulkConfirm = useCallback(async () => {
-    if (!bulkConfirmPlan || bulkPending) return
-    const { spec, eligible } = bulkConfirmPlan
-    const targets = eligible.filter((card) => !pendingActionsRef.current.has(card.key))
-    setBulkConfirmAction(null)
-    if (targets.length === 0) return
+    if (!bulkConfirmSnapshot || bulkPending) return
+    const spec = BULK_ACTIONS[bulkConfirmSnapshot.actionId]
+    if (!spec) {
+      setBulkConfirmSnapshot(null)
+      return
+    }
+    // Revalidate the frozen confirmed keys against the latest fleet state right
+    // before submitting so no newly-eligible fund can sneak in and no stale,
+    // closed, or mode-changed fund is mutated.
+    const { cardByKey: latestCardByKey, visibleActiveKeySet: latestVisibleKeySet } = latestFleetStateRef.current
+    const { ready: targets, invalidated } = revalidateBulkTargets(
+      bulkConfirmSnapshot.confirmedTargets,
+      latestCardByKey,
+      latestVisibleKeySet,
+      bulkConfirmSnapshot.actionId,
+      pendingActionsRef.current,
+    )
+    setBulkConfirmSnapshot(null)
+    if (targets.length === 0) {
+      if (invalidated.length > 0) {
+        addToast({
+          type: 'info',
+          title: `No confirmed funds remained eligible to ${spec.label.toLowerCase()}`,
+          message: invalidated.map(({ target, reason }) => `${formatExchangeName(target.exchange)}/${target.pair} (${reason})`).join('; '),
+        })
+      }
+      return
+    }
 
     setBulkBanner(null)
     setBulkPending(true)
-    const targetKeys = targets.map((card) => card.key)
+    const targetKeys = targets.map((target) => target.key)
     for (const key of targetKeys) pendingActionsRef.current.add(key)
     setPendingActions((prev) => {
       const next = { ...prev }
@@ -798,7 +864,8 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
     try {
       const result = await apiPost('/api/regime/bulk', {
         action: spec.apiAction,
-        targets: targets.map((card) => ({ exchange: card.exchange, pair: card.pair })),
+        ...(spec.expectedLifecycle ? { expectedLifecycle: spec.expectedLifecycle } : {}),
+        targets: targets.map((target) => ({ exchange: target.exchange, pair: target.pair })),
       })
 
       const outcomes = Array.isArray(result.data?.results) ? result.data.results : null
@@ -818,14 +885,14 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
         return
       }
 
-      const cardByKey = new Map(targets.map((card) => [card.key, card]))
+      const targetByKey = new Map(targets.map((target) => [target.key, target]))
       const succeededKeys = new Set()
       const failures = []
       let reopenedAny = false
 
       for (const outcome of outcomes) {
         const key = `${outcome.exchange}::${outcome.pair}`
-        const card = cardByKey.get(key)
+        const target = targetByKey.get(key)
         if (!outcome.success) {
           failures.push({
             key,
@@ -855,7 +922,7 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
         } else if (spec.id === 'reactivate') {
           reopenedAny = true
           updateFundStatus(outcome.exchange, outcome.pair, { lifecycle: 'active' })
-          if (card) snapshotMapRef.current[card.key]?.reload()
+          if (target) snapshotMapRef.current[target.key]?.reload()
         }
       }
 
@@ -906,7 +973,7 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
         return changed ? next : prev
       })
     }
-  }, [addToast, bulkConfirmPlan, bulkPending, refreshFunds])
+  }, [addToast, bulkConfirmSnapshot, bulkPending, refreshFunds])
 
   const quoteGroups = useMemo(() => {
     const cardsByQuote = new Map()
@@ -1326,33 +1393,71 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
       {/* Bulk action confirmation dialog */}
       {bulkConfirmPlan && (
         <ConfirmDialog
-          title={`${bulkConfirmPlan.spec.label} ${plural(bulkConfirmPlan.eligible.length, 'fund')}?`}
-          description={bulkConfirmPlan.spec.describeConfirm(bulkConfirmPlan.eligible.length)}
-          confirmLabel={`${bulkConfirmPlan.spec.label} ${plural(bulkConfirmPlan.eligible.length, 'fund')}`}
+          title={`${bulkConfirmPlan.spec.label} ${plural(bulkConfirmPlan.ready.length, 'fund')}?`}
+          description={bulkConfirmPlan.spec.describeConfirm(bulkConfirmPlan.ready.length)}
+          confirmLabel={`${bulkConfirmPlan.spec.label} ${plural(bulkConfirmPlan.ready.length, 'fund')}`}
           busyLabel={bulkConfirmPlan.spec.busyLabel}
           variant={bulkConfirmPlan.spec.variant}
           confirmVariant={bulkConfirmPlan.spec.confirmVariant}
-          confirmDisabled={bulkConfirmPlan.eligible.length === 0}
+          confirmDisabled={bulkConfirmPlan.ready.length === 0}
           busy={bulkPending}
           onConfirm={handleBulkConfirm}
-          onClose={() => setBulkConfirmAction(null)}
+          onClose={() => setBulkConfirmSnapshot(null)}
         >
           <div className="mb-4 space-y-3 text-xs">
             <div>
-              <div className="font-medium text-gray-200 mb-1">
-                Affected funds ({bulkConfirmPlan.eligible.length})
+              <div className="flex flex-wrap items-center justify-between gap-2 font-medium text-gray-200 mb-1">
+                <span>Affected funds ({bulkConfirmPlan.ready.length})</span>
+                {bulkConfirmPlan.ready.length > 0 && (
+                  <span className="text-gray-400 font-normal">
+                    {[
+                      bulkConfirmPlan.liveCount > 0 ? `${bulkConfirmPlan.liveCount} Live` : null,
+                      bulkConfirmPlan.dryRunCount > 0 ? `${bulkConfirmPlan.dryRunCount} Dry-Run` : null,
+                    ].filter(Boolean).join(' · ')}
+                  </span>
+                )}
               </div>
-              <ul className="max-h-40 overflow-y-auto rounded-sm border border-gray-700 bg-gray-900/70 divide-y divide-gray-700/70">
-                {bulkConfirmPlan.eligible.map((card) => (
-                  <li key={card.key} className="px-2.5 py-1.5 flex items-center justify-between gap-2 text-gray-200">
-                    <span className="font-medium">{formatExchangeName(card.exchange)} / {card.pair}</span>
-                    <span className="text-gray-400">
-                      {card.lifecycle === 'draining' ? 'Draining' : card.isRunning ? 'Running' : 'Stopped'}
-                    </span>
-                  </li>
-                ))}
-              </ul>
+              {bulkConfirmPlan.ready.length > 0 ? (
+                <ul className="max-h-40 overflow-y-auto rounded-sm border border-gray-700 bg-gray-900/70 divide-y divide-gray-700/70">
+                  {bulkConfirmPlan.ready.map((target) => (
+                    <li key={target.key} className="px-2.5 py-1.5 flex items-center justify-between gap-2 text-gray-200">
+                      <span className="font-medium">{formatExchangeName(target.exchange)} / {target.pair}</span>
+                      <span className="inline-flex items-center gap-1.5 shrink-0">
+                        <StatusBadge
+                          tone={target.isDryRun ? 'dryRun' : 'warning'}
+                          appearance="soft"
+                          size="compact"
+                        >
+                          {target.isDryRun ? 'Dry-Run' : 'Live'}
+                        </StatusBadge>
+                        <span className="text-gray-400">
+                          {target.lifecycle === 'draining' ? 'Draining' : target.isRunning ? 'Running' : 'Stopped'}
+                        </span>
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <div className="rounded-sm border border-gray-700 bg-gray-900/70 px-2.5 py-2 text-gray-400">
+                  None of the confirmed funds remain eligible.
+                </div>
+              )}
             </div>
+
+            {bulkConfirmPlan.invalidated.length > 0 && (
+              <div className="rounded-sm border border-red-700/50 bg-red-950/30 px-2.5 py-2 text-red-200">
+                <div className="font-medium mb-1">
+                  Changed since opening ({plural(bulkConfirmPlan.invalidated.length, 'fund')}) — will not be sent
+                </div>
+                <ul className="list-disc pl-4 space-y-0.5 text-red-200">
+                  {bulkConfirmPlan.invalidated.map(({ target, reason }) => (
+                    <li key={target.key}>
+                      {formatExchangeName(target.exchange)} / {target.pair} ({reason})
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
 
             {bulkConfirmPlan.skipped.length > 0 && (
               <div className="rounded-sm border border-amber-700/50 bg-amber-950/30 px-2.5 py-2 text-amber-200">
@@ -1360,9 +1465,9 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
                   Skipped ({plural(bulkConfirmPlan.skipped.length, 'ineligible fund')})
                 </div>
                 <ul className="list-disc pl-4 space-y-0.5 text-amber-200">
-                  {bulkConfirmPlan.skipped.map(({ card, reason }) => (
-                    <li key={card.key}>
-                      {formatExchangeName(card.exchange)} / {card.pair} ({reason})
+                  {bulkConfirmPlan.skipped.map((skippedTarget) => (
+                    <li key={skippedTarget.key}>
+                      {formatExchangeName(skippedTarget.exchange)} / {skippedTarget.pair} ({skippedTarget.reason})
                     </li>
                   ))}
                 </ul>
