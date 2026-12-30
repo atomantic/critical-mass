@@ -41,6 +41,7 @@ import {
   sortFleetCards,
 } from '../utils/fleetTriage.mjs'
 import { useLivePrice } from './celestial/livePrice'
+import CelestialLoadingShell from './celestial/CelestialLoadingShell'
 
 // Summary-bar figures for the funds of one quote label (USD-pegged quotes share
 // one). Money is never summed across labels: there is no FX conversion.
@@ -1145,19 +1146,17 @@ const FundCard = memo(function FundCard({ retryFund, pendingAction, onEngineActi
       {card.celestial?.bodies?.length > 0 && (
         <div className="mb-3">
           <PanelErrorBoundary title="Celestial visualization">
-            <div className="pointer-events-none">
-              <Suspense fallback={<LoadingState className="bg-gray-900 rounded-sm p-2 text-xs" />}>
-                <CelestialVisualization
-                  celestial={card.celestial}
-                  pendingOrders={card.pendingOrders}
-                  maxUsdcDeployed={card.maxUsdcDeployed}
-                  baseCurrency={card.baseCurrency}
-                  quoteCurrency={card.quoteCurrency}
-                  livePrice={celestialPrice}
-                  compact
-                />
-              </Suspense>
-            </div>
+            <Suspense fallback={<CelestialLoadingShell compact />}>
+              <CelestialVisualization
+                celestial={card.celestial}
+                pendingOrders={card.pendingOrders}
+                maxUsdcDeployed={card.maxUsdcDeployed}
+                baseCurrency={card.baseCurrency}
+                quoteCurrency={card.quoteCurrency}
+                livePrice={celestialPrice}
+                compact
+              />
+            </Suspense>
           </PanelErrorBoundary>
         </div>
       )}

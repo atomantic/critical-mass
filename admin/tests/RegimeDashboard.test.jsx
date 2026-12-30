@@ -10,7 +10,7 @@ import useRegimeDashboardData from '../src/components/regime/useRegimeDashboardD
 import { mockApi } from './fixtures/vitestApi'
 import { fakeRealtime } from './fixtures/fakeRealtime'
 
-const fixture = vi.hoisted(() => ({ status: null, setStatus: vi.fn(), initializeFromCache: vi.fn(), livePrices: [], failingPanel: null }))
+const fixture = vi.hoisted(() => ({ status: null, setStatus: vi.fn(), initializeFromCache: vi.fn(), livePrices: [], failingPanel: null, suspendCelestial: null }))
 vi.mock('../src/hooks/useChartDataBuffer', () => ({ useChartDataBuffer: () => ({ priceHistory: fixture.livePrices, atrHistory: [], regimeHistory: [], initializeFromCache: fixture.initializeFromCache }) }))
 // The dashboard renders outside a Router; keep the real router exports and stub only <Link>.
 vi.mock('../src/lib/router', async (importOriginal) => ({
@@ -26,6 +26,7 @@ vi.mock('../src/components/charts/VolatilityChart', () => ({ default: () => <div
 vi.mock('../src/components/charts/RegimeTimeline', () => ({ default: () => <div>Regime timeline</div> }))
 // Stands in for clicking a body in the 3D scene: one button per body calls onBodySelect.
 vi.mock('../src/components/celestial/CelestialVisualization', () => ({ default: ({ celestial, onBodySelect, compact }) => {
+  if (fixture.suspendCelestial) throw fixture.suspendCelestial
   if (fixture.failingPanel === 'Celestial visualization') throw new Error('Invalid orbit data')
   return (
     <div data-testid="celestial-visualization" data-compact={String(Boolean(compact))}>
@@ -91,6 +92,7 @@ afterEach(() => {
   vi.clearAllMocks()
   fixture.livePrices = []
   fixture.failingPanel = null
+  fixture.suspendCelestial = null
 })
 
 async function renderDashboard() {
@@ -129,6 +131,24 @@ describe('RegimeDashboard panel errors', () => {
   it('keeps the primary CelestialVisualization in full-quality (non-compact) mode', async () => {
     await renderDashboard()
     expect(screen.getByTestId('celestial-visualization').dataset.compact).toBe('false')
+  })
+
+  it('renders full CelestialLoadingShell while CelestialVisualization chunk is suspended', async () => {
+    let resolveCelestial
+    fixture.suspendCelestial = new Promise(resolve => { resolveCelestial = resolve })
+
+    await renderDashboard()
+    const shell = screen.getByTestId('celestial-loading-shell')
+    expect(shell.dataset.compact).toBe('false')
+    expect(within(shell).getByTestId('celestial-loading-frame').style.aspectRatio.replace(/\s+/g, '')).toBe('16/10')
+
+    await act(async () => {
+      fixture.suspendCelestial = null
+      resolveCelestial()
+      await Promise.resolve()
+    })
+
+    expect(await screen.findByTestId('celestial-visualization')).toBeTruthy()
   })
 })
 
