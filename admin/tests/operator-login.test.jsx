@@ -1,6 +1,6 @@
 import React from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import OperatorLogin from '../src/components/OperatorLogin'
 import { getRealtimeClient } from '../src/lib/realtime'
 import { mockApi } from './fixtures/vitestApi'
@@ -210,7 +210,9 @@ describe('OperatorLogin session expiry', () => {
     // (jsdom has no implicit submission; ui-button.test.jsx covers the button.)
     fireEvent.submit(password.closest('form'))
     expect(fetchMock).toHaveBeenCalledTimes(2)
-    resolveSubmit(Response.json({}, { status: 401 }))
+    await act(async () => {
+      resolveSubmit(Response.json({}, { status: 401 }))
+    })
     await screen.findByRole('alert')
     expect(screen.getByRole('button', { name: bootstrap ? 'Create operator password' : 'Sign in' }).getAttribute('aria-disabled')).toBeNull()
     expect(password.readOnly).toBe(false)
@@ -247,7 +249,9 @@ describe('OperatorLogin session expiry', () => {
     fireEvent.submit(password.closest('form'))
     const button = screen.getByRole('button', { name: /sign/i })
     button.focus()
-    resolveSubmit(Response.json({}, { status: 401 }))
+    await act(async () => {
+      resolveSubmit(Response.json({}, { status: 401 }))
+    })
     await screen.findByRole('alert')
     expect(document.activeElement).toBe(button)
   })
