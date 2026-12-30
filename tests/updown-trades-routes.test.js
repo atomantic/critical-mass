@@ -490,3 +490,56 @@ describe('app-imported trades', () => {
     assert.equal(res.body.summary.appSourcedCount, 1);
   });
 });
+
+describe('GET /api/updown/trades pagination and ordering', () => {
+  afterEach(() => mock.restoreAll());
+
+  const makeLog = (count) => ({
+    trades: Array.from({ length: count }, (_, i) => ({
+      id: i + 1,
+      date: `2026-03-${String((i % 28) + 1).padStart(2, '0')}`,
+      cost: 100,
+      returnAmount: i % 2 === 0 ? 150 : 80,
+      pnl: i % 2 === 0 ? 50 : -20,
+      direction: i % 2 === 0 ? 'up' : 'down',
+    })),
+    nextId: count + 1,
+  });
+
+  it('defaults to oldest-first ordering for backward compatibility', async () => {
+    const { app } = setup(makeLog(5));
+    const res = await invoke(app, 'GET /api/updown/trades', { query: { limit: '2', offset: '1' } });
+    assert.equal(res.statusCode, 200);
+    assert.deepEqual(res.body.items.map(t => t.id), [2, 3]);
+    assert.equal(res.body.total, 5);
+    assert.equal(res.body.limit, 2);
+    assert.equal(res.body.offset, 1);
+    assert.equal(res.body.summary.count, 5);
+  });
+
+  it('supports order=desc newest-first paging without mutating stored order and preserves full-history summary', async () => {
+    const { app } = setup(makeLog(5));
+    const page1 = await invoke(app, 'GET /api/updown/trades', { query: { order: 'desc', limit: '2', offset: '0' } });
+    assert.equal(page1.statusCode, 200);
+    assert.deepEqual(page1.body.items.map(t => t.id), [5, 4]);
+    assert.equal(page1.body.total, 5);
+    assert.equal(page1.body.summary.count, 5);
+    assert.equal(page1.body.summary.wins, 3);
+    assert.equal(page1.body.summary.losses, 2);
+
+    const page2 = await invoke(app, 'GET /api/updown/trades', { query: { order: 'desc', limit: '2', offset: '2' } });
+    assert.deepEqual(page2.body.items.map(t => t.id), [3, 2]);
+    assert.equal(page2.body.summary.count, 5);
+
+    const page3 = await invoke(app, 'GET /api/updown/trades', { query: { order: 'desc', limit: '2', offset: '4' } });
+    assert.deepEqual(page3.body.items.map(t => t.id), [1]);
+
+    const pastEnd = await invoke(app, 'GET /api/updown/trades', { query: { order: 'desc', limit: '2', offset: '5' } });
+    assert.deepEqual(pastEnd.body.items, []);
+    assert.equal(pastEnd.body.total, 5);
+
+    // Default oldest-first order must remain intact after order=desc reads.
+    const asc = await invoke(app, 'GET /api/updown/trades', { query: { limit: '5', offset: '0' } });
+    assert.deepEqual(asc.body.items.map(t => t.id), [1, 2, 3, 4, 5]);
+  });
+});

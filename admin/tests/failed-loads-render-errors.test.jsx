@@ -70,7 +70,7 @@ it('AI Providers reports a failed sample read instead of "no samples available"'
 
 it('trade history shows a failed read as an error, not "No trades recorded yet", and recovers on Retry', async () => {
   let down = true
-  mockApi(['GET /api/updown/trades'], async () => down
+  mockApi(['GET /api/updown/trades?order=desc&limit=50&offset=0'], async () => down
     ? Response.json({ error: 'Trade ledger unavailable' }, { status: 500 })
     : ok({ success: true, items: [{ id: 1, date: '2026-09-09', cost: 500, returnAmount: 600, pnl: 100 }], summary: null }))
   render(<TradeHistory />)

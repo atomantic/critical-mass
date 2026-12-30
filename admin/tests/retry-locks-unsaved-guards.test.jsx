@@ -266,7 +266,7 @@ describe('UpDown synchronous double-click mutation locks', () => {
   it('TradeHistory dispatches at most one POST on rapid double-submit', async () => {
     const deferred = Promise.withResolvers()
     let postCount = 0
-    mockApi(['GET /api/updown/trades', 'POST /api/updown/trades'], async (_url, options = {}) => {
+    mockApi(['GET /api/updown/trades?order=desc&limit=50&offset=0', 'POST /api/updown/trades'], async (_url, options = {}) => {
       if (options.method === 'POST') {
         postCount += 1
         return deferred.promise
@@ -354,7 +354,7 @@ describe('UpDown useUnsavedChanges navigation guards', () => {
 
   it('TradeHistory activates useUnsavedChanges while form is dirty and clears it on Cancel', async () => {
     window.history.replaceState({}, '', '/updown')
-    mockApi(['GET /api/updown/trades'], async () => jsonReply({ success: true, items: [], total: 0, summary: null }))
+    mockApi(['GET /api/updown/trades?order=desc&limit=50&offset=0'], async () => jsonReply({ success: true, items: [], total: 0, summary: null }))
 
     renderWithToasts(
       <BrowserRouter>

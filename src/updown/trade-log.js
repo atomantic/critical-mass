@@ -18,7 +18,7 @@ const cents = (n) => Math.round(n * 100) / 100;
  */
 const createTradeLog = ({ path: tradesPath, writeJSON, writeJSONAsync }) => {
   const persist = writeJSONAsync ?? writeJSON ?? defaultWriteJSONAsync;
-  /** @type {{ signature: string, data: { trades: any[], nextId: number } } | null} */
+  /** @type {{ signature: string, data: { trades: any[], nextId: number }, summary: ReturnType<typeof summarize> | null } | null} */
   let cache = null;
 
   // Writes are async, so each read-modify-write must finish before the next one
@@ -62,7 +62,7 @@ const createTradeLog = ({ path: tradesPath, writeJSON, writeJSONAsync }) => {
       const signature = `${stat.size}:${stat.mtimeMs}`;
       if (cache?.signature === signature) return cache.data;
       const data = parseFile();
-      cache = { signature, data };
+      cache = { signature, data, summary: null };
       return data;
     }
     cache = null;
@@ -96,6 +96,15 @@ const createTradeLog = ({ path: tradesPath, writeJSON, writeJSONAsync }) => {
       totalFees: sum('fees'),
       appSourcedCount: trades.filter(t => t.source === APP_SOURCE).length,
     };
+  };
+
+  const summary = () => {
+    const data = read();
+    if (cache && cache.data === data) {
+      if (!cache.summary) cache.summary = summarize(data.trades || []);
+      return cache.summary;
+    }
+    return summarize(data.trades || []);
   };
 
   const has = (id) => list().some(t => t.id === id);
@@ -213,7 +222,7 @@ const createTradeLog = ({ path: tradesPath, writeJSON, writeJSONAsync }) => {
     return true;
   };
 
-  return { list, summary: () => summarize(list()), summarize, has, get, add: serialized(add), update: serialized(update), remove: serialized(remove) };
+  return { list, summary, summarize, has, get, add: serialized(add), update: serialized(update), remove: serialized(remove) };
 };
 
 module.exports = { createTradeLog };

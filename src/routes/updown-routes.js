@@ -488,10 +488,19 @@ const registerUpdownRoutes = (app, deps) => {
   app.get('/api/updown/trades', (req, res, next) => {
     try {
       const trades = tradeLog.list();
+      const paging = parsePaging(req.query);
+      let page;
+      if (req.query?.order === 'desc') {
+        const end = trades.length - paging.offset;
+        const items = end > 0 ? trades.slice(Math.max(0, end - paging.limit), end).reverse() : [];
+        page = { success: true, items, total: trades.length, limit: paging.limit, offset: paging.offset };
+      } else {
+        page = pagedEnvelope(trades, paging);
+      }
 
       res.json({
-        ...pagedEnvelope(trades, parsePaging(req.query)),
-        summary: tradeLog.summarize(trades),
+        ...page,
+        summary: tradeLog.summary(),
       });
     } catch (err) {
       next(err);

@@ -160,7 +160,7 @@ describe('UpDown tables adopt ScrollableTableRegion', () => {
 
   it('wraps TradeHistory table in a named focusable region with max-h-96 and leaves row buttons untouched', async () => {
     mockApi({
-      'GET /api/updown/trades': {
+      'GET /api/updown/trades?order=desc&limit=50&offset=0': {
         success: true,
         items: [{ id: 1, date: '2026-09-09', cost: 500, returnAmount: 650, pnl: 150, direction: 'up' }],
         total: 1,
