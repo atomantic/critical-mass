@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, it, expect, vi } from 'vitest'
 import { createRequestOwner } from '../src/utils/requestOwner.mjs'
-import { apiGet, apiPost, apiDelete, apiFetch, onUnauthorized, describeMutationFailure, formatMutationFailure } from '../src/utils/apiClient'
+import { apiGet, apiPost, apiDelete, apiFetch, onUnauthorized, describeMutationFailure } from '../src/utils/apiClient'
 import { jsonReply, mockApi } from './fixtures/vitestApi'
 
 const reply = (status, body) => typeof body === 'string'
@@ -117,18 +117,16 @@ describe('describeMutationFailure', () => {
       'Import failed. The request may have been applied; refresh status before retrying.',
     )
   })
-})
 
-describe('formatMutationFailure', () => {
   it('combines status === 0 retry-safety guidance with operator error formatting and avoids double periods', () => {
-    const text = formatMutationFailure({ status: 0, error: 'Failed to fetch' }, 'Stop failed')
+    const text = describeMutationFailure({ status: 0, error: 'Failed to fetch' }, 'Stop failed')
     expect(text).toContain('Failed to fetch')
     expect(text).toContain('may have reached the server')
     expect(text).not.toContain('..')
   })
 
   it('translates raw IPC failures into plain language while keeping status === 0 retry guidance', () => {
-    const text = formatMutationFailure({ status: 0, error: 'IPC request timeout' }, 'Action failed', { exchange: 'kraken' })
+    const text = describeMutationFailure({ status: 0, error: 'IPC request timeout' }, 'Action failed', { exchange: 'kraken' })
     expect(text).toContain('Kraken engine did not respond in time')
     expect(text).toContain('may have reached the server')
     expect(text).not.toContain('IPC')
@@ -136,13 +134,13 @@ describe('formatMutationFailure', () => {
   })
 
   it('translates HTTP errors with raw IPC messages and warns on ambiguous 5xx fallbacks', () => {
-    const ipc503 = formatMutationFailure({ status: 503, error: 'IPC not connected' }, 'Save failed', { exchange: 'coinbase' })
+    const ipc503 = describeMutationFailure({ status: 503, error: 'IPC not connected' }, 'Save failed', { exchange: 'coinbase' })
     expect(ipc503).toContain('Coinbase engine is offline')
     expect(ipc503).toContain('refresh status before retrying')
-    expect(formatMutationFailure({ status: 500, error: null }, 'Save failed')).toBe(
+    expect(describeMutationFailure({ status: 500, error: null }, 'Save failed')).toBe(
       'Save failed. The request may have been applied; refresh status before retrying.',
     )
-    expect(formatMutationFailure({ status: 400, error: null }, 'Save failed')).toBe('Save failed')
+    expect(describeMutationFailure({ status: 400, error: null }, 'Save failed')).toBe('Save failed')
   })
 })
 

@@ -7,7 +7,6 @@ const api = vi.hoisted(() => ({ put: vi.fn(), del: vi.fn() }))
 vi.mock('../src/utils/apiClient', () => ({
   apiPut: api.put, apiDelete: api.del,
   describeMutationFailure: (res, fallback) => res.data?.error || fallback,
-  formatMutationFailure: (res, fallback) => res.data?.error || fallback,
 }))
 afterEach(() => { vi.clearAllMocks() })
 

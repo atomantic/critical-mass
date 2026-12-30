@@ -5,7 +5,7 @@ import ScrollableTableRegion from '../ui/ScrollableTableRegion'
 import { memo, useCallback, useEffect, useRef, useState } from 'react'
 import { plural } from '../../utils/plural.mjs'
 import { describeActionFailure } from '../../utils/actionFailure.mjs'
-import { apiPost, formatMutationFailure } from '../../utils/apiClient'
+import { apiPost, describeMutationFailure } from '../../utils/apiClient'
 import { formatOperatorErrorText } from '../../utils/formatOperatorError.mjs'
 
 function FillRecalculation({
@@ -127,7 +127,7 @@ function FillRecalculation({
           await maybePromise
         }
       } else {
-        const message = formatMutationFailure(result, describeActionFailure(result.status, data), { exchange })
+        const message = describeMutationFailure(result, describeActionFailure(result.status, data), { exchange })
         if (onFeedbackRef.current) {
           onFeedbackRef.current({ tone: 'error', title: 'Recalculate failed', message })
         } else {

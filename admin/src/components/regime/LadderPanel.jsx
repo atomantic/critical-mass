@@ -12,7 +12,7 @@ import ScrollableTableRegion from '../ui/ScrollableTableRegion'
 import { useDraftConfig } from '../../hooks/useDraftConfig'
 import { saveFundConfig } from '../../utils/fundConfigSave.mjs'
 import { describeActionFailure } from '../../utils/actionFailure.mjs'
-import { apiGet, apiPost, formatMutationFailure } from '../../utils/apiClient'
+import { apiGet, apiPost, describeMutationFailure } from '../../utils/apiClient'
 import { formatOperatorErrorText } from '../../utils/formatOperatorError.mjs'
 import { memo, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { plural } from '../../utils/plural.mjs'
@@ -267,7 +267,7 @@ function LadderPanel({
         addToast?.({
           type: 'error',
           title: 'Ladder Failed',
-          message: formatMutationFailure(result, describeActionFailure(result.status, data), { exchange }),
+          message: describeMutationFailure(result, describeActionFailure(result.status, data), { exchange }),
         })
         clearPreview()
         if (data.status) fetchStatus?.()

@@ -1,6 +1,6 @@
 import { useState, useCallback } from 'react'
 import { plural } from '../../utils/plural.mjs'
-import { apiPost, formatMutationFailure } from '../../utils/apiClient'
+import { apiPost, describeMutationFailure } from '../../utils/apiClient'
 import { formatOperatorErrorText } from '../../utils/formatOperatorError.mjs'
 import { useOwnedResource } from '../../hooks/useOwnedResource'
 import { LEGACY_DCA_CHANGED_EVENT } from '../../utils/legacyDca.mjs'
@@ -11,7 +11,7 @@ async function fetchConvertPreview({ exchange, pairQuery, addToast }) {
   try {
     const result = await apiPost(`/api/${exchange}/regime/convert-dca${pairQuery}`, { preview: true, merge: true })
     if (!result.ok) {
-      addToast({ type: 'error', title: 'Preview Failed', message: formatMutationFailure(result, 'Network error', { exchange }) })
+      addToast({ type: 'error', title: 'Preview Failed', message: describeMutationFailure(result, 'Network error', { exchange }) })
       return null
     }
     return result.data
@@ -56,7 +56,7 @@ export default function useDcaConversion({ exchange, pairQuery, status, isRunnin
       setConvertPreview(null)
 
       if (!result.ok) {
-        addToast({ type: 'error', title: failedTitle, message: formatMutationFailure(result, 'Network error', { exchange }) })
+        addToast({ type: 'error', title: failedTitle, message: describeMutationFailure(result, 'Network error', { exchange }) })
         return
       }
 
