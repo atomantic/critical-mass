@@ -13,10 +13,21 @@ const UNACCOUNTED_POLL_MS = 1500
 // Consecutive transport failures tolerated while polling before giving up.
 const UNACCOUNTED_MAX_POLL_ERRORS = 3
 
-const readJson = async (fetchImpl, url, init) => {
-  const res = await fetchImpl(url, init)
-  return res.json()
+// A non-JSON body (a proxy 502/504 HTML page, an empty reply) reads as null, never as a SyntaxError.
+// Only the parse failure is absorbed: a connection cut while reading the body still throws.
+const readBody = async (res) => {
+  try {
+    return await res.json()
+  } catch (err) {
+    if (err instanceof SyntaxError) return null
+    throw err
+  }
 }
+
+// Why a reply failed: the server's own error text, else the HTTP status in plain language.
+// A stand-in response without a numeric status keeps the historical generic message.
+const replyFailure = (status, body, prefix, exchange) => formatOperatorErrorText(body?.error, { exchange })
+  || (typeof status === 'number' ? formatHttpStatusError(status, { prefix }) : 'Failed to fetch')
 
 /**
  * Describe scan progress for display.
@@ -53,13 +64,17 @@ export const runUnaccountedFillsScan = async ({
   onProgress = () => {},
   pollMs = UNACCOUNTED_POLL_MS,
 }) => {
+  // `status` is the HTTP status of the reply that produced `data`.
   let data
+  let status
   try {
-    data = await readJson(fetchImpl, `/api/${exchange}/regime/unaccounted-fills${pairQuery}`, {
+    const res = await fetchImpl(`/api/${exchange}/regime/unaccounted-fills${pairQuery}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ startDate }),
     })
+    status = res.status
+    data = await readBody(res)
   } catch (err) {
     return isCancelled() ? { status: 'cancelled' } : { status: 'failed', error: err?.message || 'Failed to fetch' }
   }
@@ -67,7 +82,7 @@ export const runUnaccountedFillsScan = async ({
   let pollErrors = 0
   while (true) {
     if (isCancelled()) return { status: 'cancelled' }
-    if (!data?.success) return { status: 'failed', error: data?.error || 'Failed to fetch' }
+    if (!data?.success) return { status: 'failed', error: replyFailure(status, data, 'Scan failed', exchange) }
     if (!data.pending) return { status: 'complete', data }
 
     onProgress(data.progress || null)
@@ -77,15 +92,17 @@ export const runUnaccountedFillsScan = async ({
     if (isCancelled()) return { status: 'cancelled' }
     try {
       const res = await fetchImpl(`/api/${exchange}/regime/unaccounted-fills/jobs/${encodeURIComponent(jobId)}${pairQuery}`)
-      const next = await res.json()
-      // A 5xx without a job status (e.g. 503 "Engine unavailable" on an IPC
-      // timeout) says nothing about the job itself — treat it as transient.
-      // A failed job answers with its jobId and is surfaced as terminal.
-      if (Number(res.status) >= 500 && !next?.jobId) {
-        throw new Error(formatOperatorErrorText(next?.error, { exchange }) || formatHttpStatusError(res.status, { prefix: 'Scan status unavailable' }))
+      const next = await readBody(res)
+      // A reply with no JSON body, or a 5xx without a job status (e.g. 503
+      // "Engine unavailable" on an IPC timeout, or a proxy 502/504 HTML page),
+      // says nothing about the job itself — treat it as transient. A failed job
+      // answers with its jobId and is surfaced as terminal below.
+      if (next === null || (Number(res.status) >= 500 && !next?.jobId)) {
+        throw new Error(replyFailure(res.status, next, 'Scan status unavailable', exchange))
       }
       pollErrors = 0
       data = next
+      status = res.status
     } catch (err) {
       // A transient gateway hiccup must not abandon a scan that is still
       // running in the engine; keep the last status and poll again.
