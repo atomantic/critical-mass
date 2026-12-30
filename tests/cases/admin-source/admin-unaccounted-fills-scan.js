@@ -25,6 +25,7 @@ const fakeGateway = (startBody, statusBodies) => {
     if (url.includes('/unaccounted-fills/jobs/')) {
       const next = statusBodies.shift();
       if (next instanceof Error) throw next;
+      if (next && typeof next.json === 'function') return next;
       if (next && next.httpStatus) return { status: next.httpStatus, json: async () => next.body };
       return { status: 200, json: async () => next };
     }
@@ -34,6 +35,13 @@ const fakeGateway = (startBody, statusBodies) => {
 };
 
 const sleep = async () => {};
+
+/** A proxy or restarting-gateway answer: an HTML page, so reading it as JSON throws. */
+const htmlReply = (status) => ({
+  status,
+  json: async () => { throw new SyntaxError('Unexpected token \'<\', "<html>" is not valid JSON'); },
+});
+const PARSER_ERROR_RE = /SyntaxError|Unexpected token|is not valid JSON/;
 
 describe('runUnaccountedFillsScan (issue #966)', () => {
   it('returns an immediately complete result without polling', async () => {
@@ -107,5 +115,79 @@ describe('runUnaccountedFillsScan (issue #966)', () => {
     });
     assert.equal(out.status, 'cancelled');
     assert.equal(gw.calls.length, 1, 'no status read after cancellation');
+  });
+
+  for (const status of [502, 504]) {
+    it(`reports a ${status} HTML start reply as a readable failure, not a parser error`, async () => {
+      const out = await mod.runUnaccountedFillsScan({
+        exchange: 'cryptocom', pairQuery: '', startDate: '2026-01-01', sleep,
+        fetchImpl: async () => htmlReply(status),
+      });
+      assert.equal(out.status, 'failed');
+      assert.match(out.error, /temporarily unavailable/);
+      assert.match(out.error, /^Scan failed: /);
+      assert.doesNotMatch(out.error, PARSER_ERROR_RE);
+    });
+
+    it(`keeps polling through a ${status} HTML status reply and completes`, async () => {
+      const gw = fakeGateway(
+        { success: true, pending: true, jobId: 'job-7' },
+        [htmlReply(status), { success: true, pending: false, jobId: 'job-7', status: 'complete', unaccountedOrders: [] }],
+      );
+      const out = await mod.runUnaccountedFillsScan({ exchange: 'cryptocom', pairQuery: '', startDate: '2026-01-01', fetchImpl: gw.fetchImpl, sleep });
+      assert.equal(out.status, 'complete');
+      assert.equal(gw.calls.filter(u => !u.includes('/jobs/')).length, 1, 'no new scan is started');
+    });
+
+    it(`gives up after repeated ${status} HTML status replies with a readable message`, async () => {
+      const gw = fakeGateway(
+        { success: true, pending: true, jobId: 'job-8' },
+        [htmlReply(status), htmlReply(status), htmlReply(status)],
+      );
+      const out = await mod.runUnaccountedFillsScan({ exchange: 'cryptocom', pairQuery: '', startDate: '2026-01-01', fetchImpl: gw.fetchImpl, sleep });
+      assert.equal(out.status, 'failed');
+      assert.match(out.error, /^Scan status unavailable: /);
+      assert.match(out.error, /temporarily unavailable/);
+      assert.doesNotMatch(out.error, PARSER_ERROR_RE);
+      assert.equal(gw.calls.length, 4, 'one start and three status reads');
+    });
+  }
+
+  it('does not treat a non-JSON 404 status reply as transient', async () => {
+    const gw = fakeGateway({ success: true, pending: true, jobId: 'job-9' }, [htmlReply(404)]);
+    const out = await mod.runUnaccountedFillsScan({ exchange: 'cryptocom', pairQuery: '', startDate: '2026-01-01', fetchImpl: gw.fetchImpl, sleep });
+    assert.equal(out.status, 'failed');
+    assert.match(out.error, /^Scan status unavailable: /);
+    assert.match(out.error, /could not be found/);
+    assert.equal(gw.calls.length, 2, 'one start and one status read');
+  });
+
+  it('treats a 5xx job status that carries a jobId as a terminal job failure', async () => {
+    const gw = fakeGateway(
+      { success: true, pending: true, jobId: 'job-10' },
+      [{ httpStatus: 500, body: { success: false, status: 'failed', jobId: 'job-10', error: 'Failed to fetch trades: boom' } }],
+    );
+    const out = await mod.runUnaccountedFillsScan({ exchange: 'cryptocom', pairQuery: '', startDate: '2026-01-01', fetchImpl: gw.fetchImpl, sleep });
+    assert.equal(out.status, 'failed');
+    assert.match(out.error, /boom/);
+    assert.equal(gw.calls.length, 2, 'no retry of a terminal job failure');
+  });
+
+  it('falls back to the generic message for a stand-in response with only json()', async () => {
+    const out = await mod.runUnaccountedFillsScan({
+      exchange: 'cryptocom', pairQuery: '', startDate: '2026-01-01', sleep,
+      fetchImpl: async () => ({ json: async () => ({ success: false }) }),
+    });
+    assert.deepEqual(out, { status: 'failed', error: 'Failed to fetch' });
+  });
+
+  it('reports a JSON 500 start reply without an error string by its HTTP status', async () => {
+    const out = await mod.runUnaccountedFillsScan({
+      exchange: 'cryptocom', pairQuery: '', startDate: '2026-01-01', sleep,
+      fetchImpl: async () => ({ status: 500, json: async () => ({ success: false }) }),
+    });
+    assert.equal(out.status, 'failed');
+    assert.match(out.error, /^Scan failed: /);
+    assert.match(out.error, /internal error/);
   });
 });
