@@ -291,10 +291,10 @@ const restartStoppedFunds = async ({ funds, exchangeIPCMap, logger, filename, ti
           ? { error: 'no IPC client' }
           : await ipc.request(IPC_CHANNELS.REGIME_START, {}, exchange, pair, timeoutMs).then(
             (ack) => (ack?.success === true ? {} : { error: (typeof ack?.error === 'string' && ack.error) || 'engine refused the start' }),
-            (err) => ({ error: err?.message || String(err) }),
+            (err) => ({ error: err?.message || String(err) || 'restart request failed' }),
           );
       } catch (err) {
-        outcome = { error: err?.message || String(err) };
+        outcome = { error: err?.message || String(err) || 'restart request failed' };
       }
       if (outcome.error) {
         outcomes[index] = { failed: { fund, error: outcome.error } };

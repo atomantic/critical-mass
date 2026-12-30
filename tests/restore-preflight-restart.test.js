@@ -261,6 +261,19 @@ describe('a restore refused after stop-all restarts the funds it stopped', () =>
     assert.deepEqual(body.restartFailed, [{ fund: 'coinbase BTC-USDC', error: 'IPC request timeout' }]);
   });
 
+  it('never reports a start that rejected with an empty reason as restarted', async () => {
+    const calls = [];
+    const { body } = await performRestore({
+      filename: 'backup-x.zip',
+      exchangeIPCMap: { coinbase: recordingIPC('coinbase', ['BTC-USDC'], calls, { startResult: () => { throw ''; } }) },
+      configuredExchanges: ['coinbase'],
+      restore: () => ({ success: false, code: 'restore-failed', error: 'ENOSPC', rolledBack: true }),
+      logger: silentLogger,
+    });
+    assert.deepEqual(body.restartedEngines, []);
+    assert.deepEqual(body.restartFailed, [{ fund: 'coinbase BTC-USDC', error: 'restart request failed' }]);
+  });
+
   it('restarts after an applier failure that rolled back', async () => {
     const calls = [];
     const { status, body } = await performRestore({
