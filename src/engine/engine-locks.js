@@ -547,7 +547,6 @@ const createEngineLocks = (opts = {}) => {
       setMergeInProgress: (v) => { mergeInProgress = !!v; },
       setReconcileInProgress: (v) => { reconcileInProgress = !!v; },
       setFillInProgress: (v) => { fillInProgress = v; },
-      setEntryInProgress: (v) => { entryInProgress = !!v; },
       getFlags,
     },
   };
