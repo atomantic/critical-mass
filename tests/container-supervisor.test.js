@@ -168,6 +168,21 @@ describe('container supervisor logs', () => {
     assert.match(readLog('critical-mass-coinbase'), /: while stalled\n.*: after\n$/);
   });
 
+  it('keeps supervising after an output pipe fails, and does not wait for it on stop', async (t) => {
+    const { supervisor, latest, output, status, exitCode } = setup(t);
+    supervisor.start();
+    latest('critical-mass-gemini').stdout.destroy(new Error('read EIO'));
+    await settle();
+    assert.match(output.stdout, /cannot read the output for .*critical-mass-gemini-out\.log: read EIO/);
+    for (const name of [GATEWAY, ...ENGINES]) assert.equal(status(name).status, 'online');
+    supervisor.stop('SIGTERM');
+    latest(GATEWAY).exit(0);
+    await settle();
+    for (const name of ENGINES) latest(name).exit(0);
+    await settle();
+    assert.equal(exitCode(), 0);
+  });
+
   it('writes a very long unfinished line in pieces', async (t) => {
     const { supervisor, latest, readLog } = setup(t);
     supervisor.start();
@@ -241,6 +256,20 @@ describe('container supervisor restarts', () => {
     assert.equal(status('critical-mass-gemini').status, 'online');
     await crash(1);
     assert.equal(status('critical-mass-gemini').status, 'errored');
+  });
+
+  it('forgets failed starts when a requested restart ends a run of min_uptime', async (t) => {
+    const { supervisor, latest, clock, status } = setup(t);
+    supervisor.start();
+    for (let i = 0; i < 9; i++) {
+      latest(GATEWAY).exit(1);
+      await clock.advance(5_000, 1_000);
+    }
+    await clock.advance(10_000, 1_000);
+    latest(GATEWAY).emit('message', { type: 'restart' });
+    latest(GATEWAY).exit(0);
+    latest(GATEWAY).exit(1);
+    assert.equal(status(GATEWAY).status, 'waiting');
   });
 
   it('retries when the system cannot start a process', async (t) => {

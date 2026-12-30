@@ -172,6 +172,8 @@ function createSupervisor({
       }
       if (lines.length > 0) write(lines);
     });
+    // Unhandled, this would end the supervisor and every process. `close` follows.
+    stream.on('error', (error) => report(`cannot read the output for ${file}: ${error.message}`));
     /** @type {Promise<void>} */
     const closed = new Promise((resolve) => {
       stream.once('close', () => {
@@ -235,6 +237,8 @@ function createSupervisor({
     clearTimeout(proc.timer);
     proc.child = null;
     if (signal !== null || code !== null) report(`${app.name} exited with ${signal ?? `code ${code}`}`);
+    const failedStart = Date.now() - (proc.startedAt ?? 0) < parseUnit(app.min_uptime);
+    if (!failedStart) proc.crashes = 0;
 
     if (stopping) {
       setStatus(proc, 'stopped');
@@ -250,8 +254,7 @@ function createSupervisor({
       setStatus(proc, 'stopped');
       report(`${app.name} refused to start and stays stopped; fix the problem in its error log, then restart the container`);
     } else {
-      const uptime = Date.now() - (proc.startedAt ?? 0);
-      proc.crashes = uptime < parseUnit(app.min_uptime) ? proc.crashes + 1 : 0;
+      if (failedStart) proc.crashes += 1;
       if (proc.crashes >= app.max_restarts) {
         setStatus(proc, 'errored');
         report(`${app.name} stopped after ${proc.crashes} failed starts in a row; restart the container to try again`);

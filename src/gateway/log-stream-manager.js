@@ -34,14 +34,13 @@ const getLogFilesByProcess = (apps) => {
 
 /** Registry of active log tails by socket id. */
 const createLogStreamRegistry = () => {
-  /** @type {Map<string, { tail: { stop: () => void, filesEmptied: () => void }, processName: string }>} */
+  /** @type {Map<string, { tail: { stop: () => void, fileEmptied: (file: string) => void }, processName: string }>} */
   const streams = new Map();
 
   /**
    * Empty the logs of a process in place; the writer keeps appending to the
    * same files. Synchronous, so no tail can poll between the truncation and
-   * its reset. If one file fails, the tails keep their offsets and notice the
-   * other, shorter file on their next poll.
+   * its reset.
    * @param {string} processName @param {LogFiles} files
    * @returns {string | null} Why it failed, or null.
    */
@@ -50,12 +49,10 @@ const createLogStreamRegistry = () => {
     for (const file of [outFile, errorFile]) {
       try {
         truncateSync(file, 0);
+        for (const stream of streams.values()) if (stream.processName === processName) stream.tail.fileEmptied(file);
       } catch (error) {
         if (error.code !== 'ENOENT') reason = error.code ?? error.message;
       }
-    }
-    if (reason === null) {
-      for (const stream of streams.values()) if (stream.processName === processName) stream.tail.filesEmptied();
     }
     return reason;
   };

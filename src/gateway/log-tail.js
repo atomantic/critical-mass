@@ -5,7 +5,7 @@
  * bind mounts, and covers a file that does not exist yet, is truncated by
  * src/gateway/log-rotator.js, or is replaced.
  */
-const { open, stat } = require('node:fs/promises');
+const fs = require('node:fs/promises');
 const { StringDecoder } = require('node:string_decoder');
 
 const POLL_MS = 250;
@@ -17,11 +17,12 @@ const NEWLINE = 0x0a;
  * 20 MiB log is not loaded whole. A newline byte is never part of a multi-byte
  * UTF-8 character.
  * @param {import('node:fs/promises').FileHandle} handle @param {number} size @param {number} lines
+ * @param {() => boolean} isOutdated Ends the search early; the result is then meaningless.
  */
-async function findTailStart(handle, size, lines) {
+async function findTailStart(handle, size, lines, isOutdated) {
   const buffer = Buffer.alloc(CHUNK_BYTES);
   let remaining = lines;
-  for (let end = size; end > 0;) {
+  for (let end = size; end > 0 && !isOutdated();) {
     const start = Math.max(0, end - CHUNK_BYTES);
     const { bytesRead } = await handle.read(buffer, 0, end - start, start);
     for (let i = bytesRead - 1; i >= 0; i--) {
@@ -60,23 +61,25 @@ function createLogTail({ files, lines, onLines, onError, pollMs = POLL_MS }) {
 
   /** @param {typeof sources[number]} source @param {boolean} replay */
   async function readNew(source, replay) {
+    if (stopped) return;
     let handle;
     try {
-      const { ino, size } = await stat(source.file);
+      const { ino, size } = await fs.stat(source.file);
       if (ino !== source.ino || size < source.offset) restartFromTop(source);
       source.ino = ino;
       if (size === source.offset) return;
-      const { decoder } = source; // Replaced by restartFromTop(), which makes this read outdated.
-      handle = await open(source.file, 'r');
+      const { decoder } = source;
+      const isOutdated = () => stopped || source.decoder !== decoder; // restartFromTop() replaces it.
+      handle = await fs.open(source.file, 'r');
       if (replay) {
-        const start = await findTailStart(handle, size, lines);
-        if (source.decoder !== decoder) return;
+        const start = await findTailStart(handle, size, lines, isOutdated);
+        if (isOutdated()) return;
         source.offset = start;
       }
-      while (!stopped && source.offset < size) {
+      while (source.offset < size) {
         const { bytesRead } = await handle.read(buffer, 0, Math.min(CHUNK_BYTES, size - source.offset), source.offset);
-        // Truncated since stat(): the next poll starts over.
-        if (bytesRead === 0 || stopped || source.decoder !== decoder) return;
+        // No bytes: truncated since stat(), so the next poll starts over.
+        if (bytesRead === 0 || isOutdated()) return;
         source.offset += bytesRead;
         const parts = (source.partial + decoder.write(buffer.subarray(0, bytesRead))).split('\n');
         source.partial = parts.pop() ?? '';
@@ -98,7 +101,7 @@ function createLogTail({ files, lines, onLines, onError, pollMs = POLL_MS }) {
   async function follow() {
     // Replay the file written last at the end, next to the new lines.
     const modified = new Map(await Promise.all(sources.map(async (source) => /** @type {const} */ (
-      [source, await stat(source.file).then(({ mtimeMs }) => mtimeMs, () => 0)]))));
+      [source, await fs.stat(source.file).then(({ mtimeMs }) => mtimeMs, () => 0)]))));
     sources.sort((a, b) => (modified.get(a) ?? 0) - (modified.get(b) ?? 0));
     for (let replay = true; !stopped; replay = false) {
       for (const source of sources) await readNew(source, replay);
@@ -114,9 +117,9 @@ function createLogTail({ files, lines, onLines, onError, pollMs = POLL_MS }) {
   });
 
   return {
-    /** Call in the same tick as emptying the files: between two polls they can grow past the old offset. */
-    filesEmptied() {
-      sources.forEach(restartFromTop);
+    /** Call in the same tick as emptying a file: between two polls it can grow past the old offset. @param {string} file */
+    fileEmptied(file) {
+      sources.filter((source) => source.file === file).forEach(restartFromTop);
     },
     stop() {
       stopped = true;

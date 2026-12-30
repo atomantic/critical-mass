@@ -129,6 +129,7 @@ describe('log stream subscription', () => {
       await until(() => socket.lines().length >= expected);
       await morePolls();
       assert.equal(socket.lines().length, expected, String(lines));
+      socket.trigger('logs:unsubscribe');
     }
   });
 
@@ -235,6 +236,37 @@ describe('log stream subscription', () => {
     });
   }
 
+  for (const [label, content] of [['the replay search', 'x'.repeat(300_000)], ['a delivery', 'line\n'.repeat(60_000)]]) {
+    it(`ends ${label} at once when the viewer leaves during a read`, async (t) => {
+      const { socket, outFile, until } = setup(t);
+      fs.writeFileSync(outFile, content);
+      let release;
+      const gate = new Promise((resolve) => { release = resolve; });
+      const heldRead = label === 'a delivery' ? 2 : 1; // 5 lines are found in the first read
+      let reads = 0;
+      let closed = false;
+      const { open } = fs.promises;
+      t.mock.method(fs.promises, 'open', async (...args) => {
+        const handle = await open(...args);
+        return {
+          read: async (...readArgs) => {
+            reads += 1;
+            if (reads === heldRead) await gate;
+            return handle.read(...readArgs);
+          },
+          close: async () => { await handle.close(); closed = true; },
+        };
+      });
+      socket.trigger('logs:subscribe', { processName: NAME, lines: 5 });
+      await until(() => reads === heldRead);
+      socket.trigger('logs:unsubscribe');
+      release();
+      await until(() => closed);
+      assert.equal(reads, heldRead);
+      assert.deepEqual(socket.lines(), []);
+    });
+  }
+
   it('replaces the stream of a socket that subscribes again', async (t) => {
     const { socket, registry, outFile, until, morePolls } = setup(t);
     fs.writeFileSync(outFile, 'old\n');
@@ -274,9 +306,10 @@ describe('log flush (#451)', () => {
   });
 
   it('shows every viewer the lines written right after a flush, also when the file is as long as before', async (t) => {
-    const { socket, connect, outFile, until } = setup(t);
+    const { socket, connect, outFile, errorFile, until } = setup(t);
     const other = connect('s2');
     fs.writeFileSync(outFile, 'before\npart');
+    fs.writeFileSync(errorFile, '', { mode: 0o444 }); // The flush of this file fails; the other must still work.
     for (const viewer of [socket, other]) viewer.trigger('logs:subscribe', { processName: NAME });
     await until(() => socket.lines().length === 1 && other.lines().length === 1);
     socket.trigger('logs:flush', { processName: NAME });
@@ -284,6 +317,7 @@ describe('log flush (#451)', () => {
     await until(() => socket.lines().length === 3 && other.lines().length === 3);
     assert.deepEqual(socket.lines(), ['before', 'after', 'more']);
     assert.deepEqual(other.lines(), ['before', 'after', 'more']);
+    assert.deepEqual(socket.payloads('logs:flushed'), [{ processName: NAME, success: false, reason: 'EACCES' }]);
     assert.deepEqual(other.payloads('logs:flushed'), []);
   });
 });
