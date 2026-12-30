@@ -113,6 +113,11 @@ const createProviderStore = ({ dataDir, fetchImpl, samplesFile = DEFAULT_SAMPLES
   const providersPath = path.join(dataDir, PROVIDERS_FILE);
   const fetchProvider = createProviderFetch(fetchImpl);
 
+  /** @type {{signature: string, data: {activeProvider: string | null, providers: Record<string, any>}} | null} */
+  let providersCache = null;
+  /** @type {{signature: string, samples: any[]} | null} */
+  let samplesCache = null;
+
   // Mutations use synchronous reads and writes so their read-modify-write
   // steps never interleave. A corrupt file throws to protect saved providers.
   const load = () => {
@@ -123,7 +128,29 @@ const createProviderStore = ({ dataDir, fetchImpl, samplesFile = DEFAULT_SAMPLES
       throw jsonReadError(error, PROVIDERS_FILE);
     }
   };
+  const loadAsync = async () => {
+    let stat;
+    try {
+      stat = await fs.promises.stat(providersPath);
+    } catch (error) {
+      providersCache = null;
+      if (error.code === 'ENOENT') return emptyProviders();
+      throw jsonReadError(error, PROVIDERS_FILE);
+    }
+    const signature = `${stat.size}:${stat.mtimeMs}`;
+    if (providersCache?.signature === signature) return providersCache.data;
+    try {
+      const data = parseProviders(await fs.promises.readFile(providersPath, 'utf8'));
+      providersCache = { signature, data };
+      return data;
+    } catch (error) {
+      providersCache = null;
+      if (error.code === 'ENOENT') return emptyProviders();
+      throw jsonReadError(error, PROVIDERS_FILE);
+    }
+  };
   const save = (data) => {
+    providersCache = null;
     fs.mkdirSync(dataDir, { recursive: true });
     atomicWriteSync(providersPath, JSON.stringify(data, null, 2));
   };
@@ -133,6 +160,28 @@ const createProviderStore = ({ dataDir, fetchImpl, samplesFile = DEFAULT_SAMPLES
   const readSamples = () => {
     const parsed = JSON.parse(fs.readFileSync(samplesFile, 'utf8'));
     return Object.values(parsed.providers || {});
+  };
+  const readSamplesAsync = async () => {
+    try {
+      const stat = await fs.promises.stat(samplesFile);
+      const signature = `${stat.size}:${stat.mtimeMs}`;
+      if (samplesCache?.signature === signature) return samplesCache.samples;
+      const parsed = JSON.parse(await fs.promises.readFile(samplesFile, 'utf8'));
+      const samples = Object.values(parsed.providers || {});
+      samplesCache = { signature, samples };
+      return samples;
+    } catch (error) {
+      samplesCache = null;
+      throw error;
+    }
+  };
+
+  const formatList = (data, { withStoredIds = false } = {}) => {
+    const providers = withStoredIds
+      // Older records may omit their ID or disagree with their lookup key.
+      ? Object.entries(data.providers).map(([id, provider]) => ({ ...provider, id }))
+      : Object.values(data.providers);
+    return { activeProvider: data.activeProvider, providers };
   };
 
   /** A provider that may be contacted, or a 4xx naming why not. */
@@ -178,13 +227,12 @@ const createProviderStore = ({ dataDir, fetchImpl, samplesFile = DEFAULT_SAMPLES
   };
 
   return {
-    list({ withStoredIds = false } = {}) {
-      const data = load();
-      const providers = withStoredIds
-        // Older records may omit their ID or disagree with their lookup key.
-        ? Object.entries(data.providers).map(([id, provider]) => ({ ...provider, id }))
-        : Object.values(data.providers);
-      return { activeProvider: data.activeProvider, providers };
+    list(options = {}) {
+      return formatList(load(), options);
+    },
+
+    async listAsync(options = {}) {
+      return formatList(await loadAsync(), options);
     },
 
     get(id) {
@@ -258,6 +306,11 @@ const createProviderStore = ({ dataDir, fetchImpl, samplesFile = DEFAULT_SAMPLES
     samples() {
       const existing = load().providers;
       return readSamples().filter((sample) => !Object.hasOwn(existing, sample.id) && !validateProvider(sample));
+    },
+
+    async samplesAsync() {
+      const [data, samples] = await Promise.all([loadAsync(), readSamplesAsync()]);
+      return samples.filter((sample) => !Object.hasOwn(data.providers, sample.id) && !validateProvider(sample));
     },
 
     create(body) {

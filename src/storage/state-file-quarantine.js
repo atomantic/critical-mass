@@ -61,4 +61,43 @@ const quarantineIfUnreadable = (filePath, logger) => {
   return quarantinePath;
 };
 
-module.exports = { quarantineFile, quarantineIfUnreadable };
+/**
+ * Async variant of `quarantineFile` using `fs.promises.rename`. Never throws.
+ * @param {string} filePath - File to quarantine
+ * @param {{warn: Function}} logger - Context logger
+ * @returns {Promise<string|null>} Quarantine path, or null when the rename failed
+ */
+const quarantineFileAsync = async (filePath, logger) => {
+  const quarantinePath = `${filePath}.corrupt-${Date.now()}`;
+  try {
+    await fs.promises.rename(filePath, quarantinePath);
+    return quarantinePath;
+  } catch (err) {
+    logger.warn(`⚠️ Could not quarantine ${path.basename(filePath)}: ${err.message}`, {
+      filePath,
+      quarantinePath,
+      error: err.message,
+    });
+    return null;
+  }
+};
+
+/**
+ * Quarantine a file whose content was already read and failed validation,
+ * logging the same error shape as `quarantineIfUnreadable`.
+ * @param {string} filePath - State file
+ * @param {string} reason - Parse or validation failure reason
+ * @param {{warn: Function, error: Function}} logger - Context logger
+ * @returns {Promise<string|null>} Quarantine path, or null when the rename failed
+ */
+const quarantineUnreadableAsync = async (filePath, reason, logger) => {
+  const quarantinePath = await quarantineFileAsync(filePath, logger);
+  logger.error(`❌ ${path.basename(filePath)} is unreadable (${reason}); ${quarantinePath ? `moved aside to ${quarantinePath}` : 'could not be moved aside'} and starting empty`, {
+    filePath,
+    quarantinePath,
+    error: reason,
+  });
+  return quarantinePath;
+};
+
+module.exports = { quarantineFile, quarantineFileAsync, quarantineIfUnreadable, quarantineUnreadableAsync };

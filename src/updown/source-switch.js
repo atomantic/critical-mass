@@ -150,6 +150,7 @@ const archiveAndReset = async ({ from, to, DATA_DIR, state, scorecardDir, now, w
     writeFile(path.join(archiveDir, 'state-sections.json'), JSON.stringify({ signalHistory, stability, flushSetup, perpBook }, null, 2))
     // Written last: an archive with a summary is a complete archive.
     writeFile(path.join(archiveDir, SUMMARY_FILE), JSON.stringify(summary, null, 2))
+    lastArchiveCache.delete(archiveRoot(DATA_DIR))
   } catch (err) {
     const stranded = moved.filter((name) => {
       try {
@@ -189,4 +190,55 @@ const readLastArchive = (DATA_DIR) => {
   return newest
 }
 
-module.exports = { archiveAndReset, readLastArchive }
+/** @type {Map<string, {signature: string, summary: Object | null}>} */
+const lastArchiveCache = new Map()
+const ARCHIVE_READ_CONCURRENCY = 32
+
+/**
+ * Async mtime-cached variant of `readLastArchive` for HTTP request handlers.
+ * Checks the archive root directory's mtime/size before scanning `summary.json`
+ * files asynchronously, skipping incomplete or unreadable archives.
+ * @param {string} DATA_DIR
+ * @returns {Promise<Object | null>}
+ */
+const readLastArchiveAsync = async (DATA_DIR) => {
+  const root = archiveRoot(DATA_DIR)
+  let stat
+  try {
+    stat = await fs.promises.stat(root)
+  } catch {
+    lastArchiveCache.delete(root)
+    return null
+  }
+  const signature = `${stat.size}:${stat.mtimeMs}`
+  const cached = lastArchiveCache.get(root)
+  if (cached?.signature === signature) return cached.summary
+
+  let names = []
+  try {
+    names = (await fs.promises.readdir(root)).filter(name => name.startsWith(ARCHIVE_PREFIX))
+  } catch {
+    lastArchiveCache.delete(root)
+    return null
+  }
+  let newest = null
+  for (let i = 0; i < names.length; i += ARCHIVE_READ_CONCURRENCY) {
+    const batch = names.slice(i, i + ARCHIVE_READ_CONCURRENCY)
+    const summaries = await Promise.all(batch.map(async (name) => {
+      try {
+        const raw = await fs.promises.readFile(path.join(root, name, SUMMARY_FILE), 'utf8')
+        const summary = JSON.parse(raw)
+        return Number.isFinite(summary?.archivedAt) ? summary : null
+      } catch {
+        return null
+      }
+    }))
+    for (const summary of summaries) {
+      if (summary && (!newest || summary.archivedAt > newest.archivedAt)) newest = summary
+    }
+  }
+  lastArchiveCache.set(root, { signature, summary: newest })
+  return newest
+}
+
+module.exports = { archiveAndReset, readLastArchive, readLastArchiveAsync }

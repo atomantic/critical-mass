@@ -1,0 +1,470 @@
+// @ts-check
+'use strict';
+
+const { describe, it, beforeEach, afterEach } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+
+const { createUpDipPaper } = require('../src/updown/up-dip-paper');
+const { createAppQuotes } = require('../src/updown/app-quotes');
+const { createUpDipHeld } = require('../src/updown/up-dip-held');
+const { readLastArchive, readLastArchiveAsync, archiveAndReset } = require('../src/updown/source-switch');
+const { createProviderStore } = require('../src/ai/provider-store');
+const registerUpdownRoutes = require('../src/routes/updown-routes');
+const registerAiRoutes = require('../src/routes/ai-routes');
+const registerKeysRoutes = require('../src/routes/keys-routes');
+const fundPaths = require('../src/config/fund-paths');
+const { createFakeApp, invoke } = require('./helpers/route-harness');
+
+const NOW = Date.parse('2026-11-23T22:59:30Z');
+const MANUAL_QUOTE = { source: 'manual', range: 2000, shown: 61118.69, up: 61172, down: 61074, floor: 60200 };
+const BUY_HELD = { floor: 60200, ceiling: 62200, contracts: 1, cost: 751.99 };
+const readJSON = (p, d) => (fs.existsSync(p) ? JSON.parse(fs.readFileSync(p, 'utf8')) : d);
+const writeJSON = (p, d) => fs.writeFileSync(p, JSON.stringify(d));
+
+/** Bump file mtime by +2s so size:mtimeMs always changes even within the same millisecond. */
+const bumpMtime = (targetPath, offsetMs = 2_000) => {
+  const st = fs.statSync(targetPath);
+  const next = new Date(st.mtimeMs + offsetMs);
+  fs.utimesSync(targetPath, next, next);
+};
+
+/**
+ * Guard against synchronous filesystem calls during an async operation.
+ * @template T
+ * @param {any} t
+ * @param {() => Promise<T>} fn
+ * @returns {Promise<T>}
+ */
+const assertNoSyncFs = async (t, fn) => {
+  const syncCalls = [];
+  const mocks = ['statSync', 'readFileSync', 'existsSync', 'readdirSync'].map((name) =>
+    t.mock.method(fs, name, (...args) => {
+      syncCalls.push(`${name}(${args[0]})`);
+      throw new Error(`unexpected sync fs call: ${name}`);
+    }),
+  );
+  try {
+    const result = await fn();
+    assert.deepEqual(syncCalls, [], `expected zero sync fs calls, saw: ${syncCalls.join(', ')}`);
+    return result;
+  } finally {
+    for (const m of mocks) m.mock.restore();
+  }
+};
+
+describe('gateway async cached reads', () => {
+  let tmpDir;
+
+  beforeEach(() => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gw-async-cache-'));
+  });
+
+  afterEach(() => {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  describe('up-dip-paper getStatusAsync', () => {
+    it('caches backtest report by size:mtimeMs, invalidates on restore/update and ENOENT, and avoids sync fs', async (t) => {
+      const statePath = path.join(tmpDir, 'paper.json');
+      const backtestPath = path.join(tmpDir, 'up-dip-report.json');
+      const report1 = {
+        method: 'v1', spread: 35, from: '2026-01-01', split: '2026-06-01', to: '2026-10-01',
+        defaults: { train: { cycles: 10, winRate: 0.6, pnl: 100, worst: -10, maxDrawdown: -20 }, test: { cycles: 5, winRate: 0.8, pnl: 60, worst: -5, maxDrawdown: -5 } },
+      };
+      fs.writeFileSync(backtestPath, JSON.stringify(report1));
+
+      const paper = createUpDipPaper({
+        statePath,
+        backtestPath,
+        backtestMethod: 'v1',
+        getHalfSpread: () => 35,
+        getHalfSpreadAsync: async () => 35,
+        getCandles: () => [],
+        writeJSON,
+      });
+
+      const readSpy = t.mock.method(fs.promises, 'readFile');
+      const first = await assertNoSyncFs(t, () => paper.getStatusAsync());
+      assert.equal(first.backtest?.to, '2026-10-01');
+      assert.equal(readSpy.mock.callCount(), 1);
+
+      // Warm cache hit: no additional readFile call.
+      const second = await paper.getStatusAsync();
+      assert.deepEqual(second.backtest, first.backtest);
+      assert.equal(readSpy.mock.callCount(), 1);
+
+      // External update / backup restore invalidates cache.
+      fs.writeFileSync(backtestPath, JSON.stringify({ ...report1, to: '2026-11-15' }));
+      bumpMtime(backtestPath);
+      const updated = await paper.getStatusAsync();
+      assert.equal(updated.backtest?.to, '2026-11-15');
+      assert.equal(readSpy.mock.callCount(), 2);
+
+      // Stale methodology report is preserved.
+      fs.writeFileSync(backtestPath, JSON.stringify({ ...report1, method: 'old' }));
+      bumpMtime(backtestPath, 4_000);
+      const stale = await paper.getStatusAsync();
+      assert.deepEqual(stale.backtest, { stale: 'method' });
+
+      // ENOENT clears cache and returns null.
+      fs.rmSync(backtestPath);
+      const missing = await paper.getStatusAsync();
+      assert.equal(missing.backtest, null);
+    });
+  });
+
+  describe('app-quotes getStatusAsync', () => {
+    it('reads once on cache miss, hits cache on warm calls, honors pending asyncJsonWriter, and quarantines corrupt files', async (t) => {
+      const statePath = path.join(tmpDir, 'app-quotes.json');
+      const logs = [];
+      let pending = false;
+      const fakeWriter = {
+        enqueue: () => { pending = true; },
+        isPending: () => pending,
+        flush: async () => { pending = false; },
+      };
+      const quotes = createAppQuotes({
+        statePath,
+        readJSON,
+        writeJSON,
+        asyncJsonWriter: /** @type {any} */ (fakeWriter),
+        getLatest: () => ({ coinbase: { value: 61140, at: NOW - 400 }, index: { value: 61136, at: NOW - 900 } }),
+        clock: () => NOW,
+        logger: { warn: (m) => logs.push(m), error: (m) => logs.push(m) },
+      });
+
+      // Record enqueues pending state; getStatusAsync returns pending state without touching disk.
+      const rec = quotes.record(MANUAL_QUOTE);
+      assert.ok('quote' in rec);
+      const readSpy = t.mock.method(fs.promises, 'readFile');
+      const fromPending = await assertNoSyncFs(t, () => quotes.getStatusAsync());
+      assert.equal(fromPending.spread[2000].value, 49);
+      assert.equal(readSpy.mock.callCount(), 0);
+
+      // Flush writes to disk externally for test, then readAsync reads once and caches.
+      pending = false;
+      fs.writeFileSync(statePath, JSON.stringify({ quotes: [rec.quote] }));
+      const cold = await quotes.getStatusAsync();
+      assert.equal(cold.spread[2000].value, 49);
+      assert.equal(readSpy.mock.callCount(), 1);
+
+      // Warm cache hit does not re-read.
+      const warm = await quotes.getStatusAsync();
+      assert.equal(warm.spread[2000].value, 49);
+      assert.equal(readSpy.mock.callCount(), 1);
+
+      // External restore with updated quote invalidates cache.
+      fs.writeFileSync(statePath, JSON.stringify({ quotes: [{ ...rec.quote, halfSpread: 55 }] }));
+      bumpMtime(statePath);
+      const restored = await quotes.getStatusAsync();
+      assert.equal(restored.spread[2000].value, 55);
+      assert.equal(readSpy.mock.callCount(), 2);
+
+      // Corrupt JSON is quarantined asynchronously and returns default spread.
+      fs.writeFileSync(statePath, '{corrupt json');
+      bumpMtime(statePath, 4_000);
+      const afterCorrupt = await quotes.getStatusAsync();
+      assert.equal(afterCorrupt.spread[2000].source, 'default');
+      assert.equal(fs.existsSync(statePath), false);
+      const quarantined = fs.readdirSync(tmpDir).filter((f) => f.startsWith('app-quotes.json.corrupt-'));
+      assert.equal(quarantined.length, 1);
+      assert.ok(logs.some((m) => /unreadable/i.test(m)));
+
+      // ENOENT after quarantine returns default without throwing.
+      const missing = await quotes.getStatusAsync();
+      assert.equal(missing.spread[2000].source, 'default');
+    });
+  });
+
+  describe('up-dip-held getStatusAsync', () => {
+    it('caches reads by size:mtimeMs, calls getHalfSpread once, honors pending writes, and invalidates on restore/ENOENT', async (t) => {
+      const statePath = path.join(tmpDir, 'up-dip-held.json');
+      let spreadCalls = 0;
+      let pending = false;
+      const fakeWriter = {
+        enqueue: () => { pending = true; },
+        isPending: () => pending,
+        flush: async () => { pending = false; },
+      };
+      const held = createUpDipHeld({
+        statePath,
+        readJSON,
+        writeJSON,
+        asyncJsonWriter: /** @type {any} */ (fakeWriter),
+        getCandles: () => [],
+        getHalfSpread: () => { spreadCalls++; return 35; },
+        getHalfSpreadAsync: async () => { spreadCalls++; return 35; },
+        clock: () => NOW,
+      });
+      const latest = { at: NOW, features: { price: 61375, ret1m: 0, ret5m: 0, ret15m: 0, ret1h: 0, vol15m: 0.001, distFromHigh15m: 0 } };
+
+      // Pending write is returned without touching disk.
+      assert.deepEqual(held.set(BUY_HELD), {});
+      const readSpy = t.mock.method(fs.promises, 'readFile');
+      const fromPending = await assertNoSyncFs(t, () => held.getStatusAsync(latest));
+      assert.equal(fromPending?.cost, 751.99);
+      assert.equal(spreadCalls, 1, 'getHalfSpreadAsync must be called once per status call');
+      assert.equal(readSpy.mock.callCount(), 0);
+
+      // Persist to disk and clear pending flag.
+      pending = false;
+      fs.writeFileSync(statePath, JSON.stringify({ held: { ...fromPending, cost: 751.99 } }));
+      spreadCalls = 0;
+      const cold = await held.getStatusAsync(latest);
+      assert.equal(cold?.cost, 751.99);
+      assert.equal(readSpy.mock.callCount(), 1);
+      assert.equal(spreadCalls, 1);
+
+      // Warm cache hit does not re-read disk and still calls getHalfSpread once.
+      spreadCalls = 0;
+      const warm = await held.getStatusAsync(latest);
+      assert.equal(warm?.cost, 751.99);
+      assert.equal(readSpy.mock.callCount(), 1);
+      assert.equal(spreadCalls, 1);
+
+      // External restore invalidates cache.
+      fs.writeFileSync(statePath, JSON.stringify({ held: { ...fromPending, cost: 810.5 } }));
+      bumpMtime(statePath);
+      const restored = await held.getStatusAsync(latest);
+      assert.equal(restored?.cost, 810.5);
+      assert.equal(readSpy.mock.callCount(), 2);
+
+      // ENOENT clears cache and returns null.
+      fs.rmSync(statePath);
+      assert.equal(await held.getStatusAsync(latest), null);
+    });
+  });
+
+  describe('source-switch readLastArchiveAsync', () => {
+    it('caches by archive dir signature, skips incomplete archives, and invalidates on new archive or removal', async (t) => {
+      const archiveRoot = path.join(tmpDir, 'updown', 'archive');
+      assert.equal(await assertNoSyncFs(t, () => readLastArchiveAsync(tmpDir)), null);
+
+      const dir1 = path.join(archiveRoot, 'source-coinbase-1');
+      const dirIncomplete = path.join(archiveRoot, 'source-coinbase-incomplete');
+      const dirCorrupt = path.join(archiveRoot, 'source-coinbase-corrupt');
+      fs.mkdirSync(dir1, { recursive: true });
+      fs.mkdirSync(dirIncomplete, { recursive: true });
+      fs.mkdirSync(dirCorrupt, { recursive: true });
+      fs.writeFileSync(path.join(dir1, 'summary.json'), JSON.stringify({ from: 'coinbase', to: 'cryptocom', archivedAt: 1000 }));
+      fs.writeFileSync(path.join(dirCorrupt, 'summary.json'), '{bad json');
+
+      const readdirSpy = t.mock.method(fs.promises, 'readdir');
+      const first = await assertNoSyncFs(t, () => readLastArchiveAsync(tmpDir));
+      assert.deepEqual(first, { from: 'coinbase', to: 'cryptocom', archivedAt: 1000 });
+      assert.equal(readdirSpy.mock.callCount(), 1);
+
+      // Warm cache hit skips readdir and readFile.
+      const second = await readLastArchiveAsync(tmpDir);
+      assert.deepEqual(second, first);
+      assert.equal(readdirSpy.mock.callCount(), 1);
+
+      // Adding a new archive invalidates cache via archiveRoot mtime change.
+      const dir2 = path.join(archiveRoot, 'source-cryptocom-2');
+      fs.mkdirSync(dir2, { recursive: true });
+      fs.writeFileSync(path.join(dir2, 'summary.json'), JSON.stringify({ from: 'cryptocom', to: 'coinbase', archivedAt: 2000 }));
+      bumpMtime(archiveRoot);
+      const third = await readLastArchiveAsync(tmpDir);
+      assert.deepEqual(third, { from: 'cryptocom', to: 'coinbase', archivedAt: 2000 });
+      assert.equal(readdirSpy.mock.callCount(), 2);
+
+      // archiveAndReset invalidates cache even within same mtime tick.
+      const scorecardDir = path.join(tmpDir, 'updown', 'scorecard');
+      await archiveAndReset({
+        from: 'coinbase',
+        to: 'cryptocom',
+        DATA_DIR: tmpDir,
+        state: { signalHistory: [], stability: {}, flushSetup: {}, perpBook: { realizedPnl: 0 } },
+        scorecardDir,
+        now: 3000,
+      });
+      const afterReset = await readLastArchiveAsync(tmpDir);
+      assert.equal(afterReset?.archivedAt, 3000);
+      assert.deepEqual(afterReset, readLastArchive(tmpDir));
+
+      // Removing archive directory clears cache and returns null.
+      fs.rmSync(archiveRoot, { recursive: true, force: true });
+      assert.equal(await readLastArchiveAsync(tmpDir), null);
+    });
+  });
+
+  describe('provider-store listAsync/samplesAsync and route error parity', () => {
+    it('caches reads, invalidates on mutation/restore, redacts secrets, and keeps ERR_INVALID_JSON parity', async (t) => {
+      const providersPath = path.join(tmpDir, 'providers.json');
+      const samplesFile = path.join(tmpDir, 'providers.sample.json');
+      fs.writeFileSync(samplesFile, JSON.stringify({
+        providers: {
+          ollama: { id: 'ollama', type: 'api', name: 'Ollama', endpoint: 'http://127.0.0.1:11434/v1', apiKey: '', models: ['llama3'], defaultModel: 'llama3', enabled: true },
+        },
+      }));
+      const store = createProviderStore({ dataDir: tmpDir, samplesFile });
+
+      // Missing providers.json returns empty list without error.
+      assert.deepEqual(await assertNoSyncFs(t, () => store.listAsync()), { activeProvider: null, providers: [] });
+
+      // Write providers.json and verify caching.
+      fs.writeFileSync(providersPath, JSON.stringify({
+        activeProvider: 'p1',
+        providers: {
+          p1: { id: 'p1', type: 'api', name: 'Provider 1', endpoint: 'http://127.0.0.1:8080/v1', apiKey: 'sk-secret-value', models: ['m1'], defaultModel: 'm1', enabled: true },
+        },
+      }));
+
+      const readSpy = t.mock.method(fs.promises, 'readFile');
+      const first = await assertNoSyncFs(t, () => store.listAsync());
+      assert.equal(first.activeProvider, 'p1');
+      assert.equal(readSpy.mock.callCount(), 1);
+
+      // Warm cache hit does not re-read.
+      await store.listAsync();
+      assert.equal(readSpy.mock.callCount(), 1);
+
+      // samplesAsync reads samples once then caches.
+      const samples1 = await store.samplesAsync();
+      assert.equal(samples1.length, 1);
+      assert.equal(readSpy.mock.callCount(), 2);
+      const samples2 = await store.samplesAsync();
+      assert.equal(samples2.length, 1);
+      assert.equal(readSpy.mock.callCount(), 2);
+
+      // Mount routes and verify redaction + zero sync fs.
+      const app = createFakeApp();
+      registerAiRoutes(app, { providers: store });
+      registerUpdownRoutes(app, {
+        updownService: { getStatus: () => ({ priceSource: 'coinbase', stateSource: 'coinbase' }) },
+        tradeLog: /** @type {any} */ ({}),
+        visionClient: /** @type {any} */ ({}),
+        readScorecardAnalysis: /** @type {any} */ (async () => ({})),
+        DATA_DIR: tmpDir,
+        providers: store,
+      });
+
+      const listRes = await assertNoSyncFs(t, () => invoke(app, 'GET /api/providers'));
+      assert.equal(listRes.statusCode, 200);
+      assert.ok(!JSON.stringify(listRes.body).includes('sk-secret-value'));
+
+      const updownProvRes = await assertNoSyncFs(t, () => invoke(app, 'GET /api/updown/providers'));
+      assert.equal(updownProvRes.statusCode, 200);
+      assert.equal(updownProvRes.body.providers.length, 1);
+
+      // Corrupt providers.json: GET /api/providers propagates ERR_INVALID_JSON while GET /api/updown/providers returns [].
+      fs.writeFileSync(providersPath, '{"broken":');
+      bumpMtime(providersPath);
+      await assert.rejects(() => store.listAsync(), { code: 'ERR_INVALID_JSON' });
+      await assert.rejects(() => invoke(app, 'GET /api/providers'), { code: 'ERR_INVALID_JSON' });
+
+      const updownErrRes = await invoke(app, 'GET /api/updown/providers');
+      assert.equal(updownErrRes.statusCode, 200);
+      assert.deepEqual(updownErrRes.body, { success: true, providers: [] });
+    });
+  });
+
+  describe('keys-routes GET /api/:exchange/keys', () => {
+    it('caches key flags by size:mtimeMs, invalidates on external edit/delete, and avoids sync fs', async (t) => {
+      const originalGetExchangeKeysPath = fundPaths.getExchangeKeysPath;
+      const keysRoutesPath = require.resolve('../src/routes/keys-routes');
+      try {
+        fundPaths.getExchangeKeysPath = (exchange) => path.join(tmpDir, `${exchange}-keys.json`);
+        delete require.cache[keysRoutesPath];
+        const registerFreshKeysRoutes = require(keysRoutesPath);
+
+        const app = createFakeApp();
+        registerFreshKeysRoutes(app, { writeJSON });
+
+        const keysPath = path.join(tmpDir, 'gemini-keys.json');
+        // ENOENT returns configured: false without sync fs.
+        const missing = await assertNoSyncFs(t, () => invoke(app, 'GET /api/:exchange/keys', { params: { exchange: 'gemini' } }));
+        assert.deepEqual(missing.body, { configured: false, keys: null });
+
+        fs.writeFileSync(keysPath, JSON.stringify({ apiKey: 'secret-key-123456', apiSecret: 'secret-val-123456', createdAt: '2026-01-01T00:00:00Z' }));
+        const readSpy = t.mock.method(fs.promises, 'readFile');
+        const first = await assertNoSyncFs(t, () => invoke(app, 'GET /api/:exchange/keys', { params: { exchange: 'gemini' } }));
+        assert.deepEqual(first.body, { configured: true, fields: { apiKey: true, apiSecret: true }, createdAt: '2026-01-01T00:00:00Z' });
+        assert.equal(readSpy.mock.callCount(), 1);
+
+        // Warm cache hit skips readFile.
+        const second = await invoke(app, 'GET /api/:exchange/keys', { params: { exchange: 'gemini' } });
+        assert.deepEqual(second.body, first.body);
+        assert.equal(readSpy.mock.callCount(), 1);
+
+        // External restore invalidates cache.
+        fs.writeFileSync(keysPath, JSON.stringify({ apiKey: 'new-key-123456', apiSecret: 'new-val-123456', createdAt: '2026-02-01T00:00:00Z' }));
+        bumpMtime(keysPath);
+        const updated = await invoke(app, 'GET /api/:exchange/keys', { params: { exchange: 'gemini' } });
+        assert.equal(updated.body.createdAt, '2026-02-01T00:00:00Z');
+        assert.equal(readSpy.mock.callCount(), 2);
+
+        // Corrupt JSON clears cache and returns configured: false.
+        fs.writeFileSync(keysPath, '{bad');
+        bumpMtime(keysPath, 4_000);
+        const corrupt = await invoke(app, 'GET /api/:exchange/keys', { params: { exchange: 'gemini' } });
+        assert.deepEqual(corrupt.body, { configured: false, keys: null });
+
+        // ENOENT returns configured: false.
+        fs.rmSync(keysPath);
+        const gone = await invoke(app, 'GET /api/:exchange/keys', { params: { exchange: 'gemini' } });
+        assert.deepEqual(gone.body, { configured: false, keys: null });
+      } finally {
+        fundPaths.getExchangeKeysPath = originalGetExchangeKeysPath;
+        delete require.cache[keysRoutesPath];
+      }
+    });
+  });
+
+  describe('GET /api/updown/up-dip and GET /api/updown/config end-to-end', () => {
+    it('serves exact payloads with zero sync fs calls', async (t) => {
+      const updownDir = path.join(tmpDir, 'updown');
+      fs.mkdirSync(path.join(updownDir, 'archive', 'source-coinbase-1'), { recursive: true });
+      fs.writeFileSync(path.join(updownDir, 'archive', 'source-coinbase-1', 'summary.json'), JSON.stringify({ from: 'coinbase', to: 'cryptocom', archivedAt: 4200 }));
+      const reportPath = path.join(updownDir, 'up-dip-report.json');
+      fs.writeFileSync(reportPath, JSON.stringify({ method: 'm', spread: 35, from: '2026-01-01', split: '2026-06-01', to: '2026-10-01', defaults: { train: { cycles: 1, winRate: 1, pnl: 10, worst: 0, maxDrawdown: 0 }, test: { cycles: 1, winRate: 1, pnl: 10, worst: 0, maxDrawdown: 0 } } }));
+
+      const quotesPath = path.join(updownDir, 'app-quotes.json');
+      const heldPath = path.join(updownDir, 'up-dip-held.json');
+      const appQuotes = createAppQuotes({
+        statePath: quotesPath, readJSON, writeJSON,
+        getLatest: () => ({ coinbase: { value: 61140, at: NOW - 400 }, index: null }),
+        clock: () => NOW, logger: { warn: () => {}, error: () => {} },
+      });
+      appQuotes.record(MANUAL_QUOTE);
+      const getHalfSpread = (range) => appQuotes.halfSpread(range).value;
+      const getHalfSpreadAsync = async (range) => (await appQuotes.halfSpreadAsync(range)).value;
+      const upDipPaper = createUpDipPaper({ statePath: path.join(updownDir, 'paper.json'), backtestPath: reportPath, getHalfSpread, getHalfSpreadAsync, getCandles: () => [], writeJSON });
+      const upDipShadow = createUpDipPaper({ statePath: path.join(updownDir, 'shadow.json'), getHalfSpread, getHalfSpreadAsync, getCandles: () => [], writeJSON });
+      const upDipSwing = createUpDipPaper({ statePath: path.join(updownDir, 'swing.json'), backtestPath: reportPath, getHalfSpread, getHalfSpreadAsync, getCandles: () => [], writeJSON });
+      const upDipHeld = createUpDipHeld({ statePath: heldPath, readJSON, writeJSON, getCandles: () => [], getHalfSpread, getHalfSpreadAsync, clock: () => NOW });
+      upDipHeld.set(BUY_HELD);
+
+      const app = createFakeApp();
+      registerUpdownRoutes(app, {
+        updownService: { getStatus: () => ({ priceSource: 'coinbase', stateSource: 'coinbase' }) },
+        upDipPaper, upDipShadow, upDipSwing, upDipHeld, appQuotes,
+        tradeLog: /** @type {any} */ ({}),
+        visionClient: /** @type {any} */ ({}),
+        readScorecardAnalysis: /** @type {any} */ (async () => ({})),
+        DATA_DIR: tmpDir,
+        providers: createProviderStore({ dataDir: tmpDir }),
+      });
+
+      const upDipRes = await assertNoSyncFs(t, () => invoke(app, 'GET /api/updown/up-dip'));
+      assert.equal(upDipRes.statusCode, 200);
+      assert.equal(upDipRes.body.success, true);
+      assert.equal(upDipRes.body.backtest.to, '2026-10-01');
+      assert.equal(upDipRes.body.swing.backtest.to, '2026-10-01');
+      assert.equal(upDipRes.body.quotes.spread[2000].value, 49);
+      assert.equal(upDipRes.body.held.cost, 751.99);
+
+      const configRes = await assertNoSyncFs(t, () => invoke(app, 'GET /api/updown/config'));
+      assert.equal(configRes.statusCode, 200);
+      assert.deepEqual(configRes.body, {
+        success: true,
+        priceSource: 'coinbase',
+        stateSource: 'coinbase',
+        lastArchive: { from: 'coinbase', to: 'cryptocom', archivedAt: 4200 },
+      });
+    });
+  });
+});

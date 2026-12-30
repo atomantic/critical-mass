@@ -13,7 +13,7 @@ const fs = require('fs');
 const { expiryMs, maxPayoutForRange } = require('./app-order-history');
 const { nextExpiryMs } = require('./up-dip-setup');
 const { parseFiniteNumber } = require('./vision-client');
-const { quarantineIfUnreadable } = require('../storage/state-file-quarantine');
+const { quarantineIfUnreadable, quarantineUnreadableAsync } = require('../storage/state-file-quarantine');
 const { round2 } = require('../value-guards');
 
 const HOUR_MS = 3_600_000;
@@ -109,6 +109,62 @@ const createAppQuotes = ({ statePath, readJSON, writeJSON, asyncJsonWriter, getL
     }
     const stored = readJSON(statePath, null)?.quotes;
     const quotes = Array.isArray(stored) ? stored : [];
+    cache = { signature, quotes };
+    return quotes;
+  };
+
+  /** @returns {Promise<AppQuote[]>} */
+  const readAsync = async () => {
+    if (asyncJsonWriter && pendingQuotes !== null) {
+      if (asyncJsonWriter.isPending(statePath)) return pendingQuotes;
+      pendingQuotes = null;
+    }
+    let stat;
+    try {
+      stat = await fs.promises.stat(statePath);
+    } catch (err) {
+      if (err?.code === 'ENOENT') {
+        cache = null;
+        return [];
+      }
+      throw err;
+    }
+    const signature = `${stat.size}:${stat.mtimeMs}`;
+    if (cache?.signature === signature) return cache.quotes;
+
+    let content;
+    try {
+      content = await fs.promises.readFile(statePath, 'utf8');
+    } catch (err) {
+      if (err?.code === 'ENOENT') {
+        cache = null;
+        return [];
+      }
+      throw err;
+    }
+    if (asyncJsonWriter && pendingQuotes !== null && asyncJsonWriter.isPending(statePath)) {
+      return pendingQuotes;
+    }
+    if (!content.trim()) {
+      cache = { signature, quotes: [] };
+      return [];
+    }
+    let parsed;
+    let reason = null;
+    try {
+      parsed = JSON.parse(content);
+      if (!(parsed && typeof parsed === 'object' && !Array.isArray(parsed))) {
+        reason = 'not a JSON object';
+      }
+    } catch (err) {
+      reason = err.message;
+    }
+    if (reason !== null) {
+      await quarantineUnreadableAsync(statePath, reason, logger);
+      cache = null;
+      return [];
+    }
+    const quotes = Array.isArray(parsed.quotes) ? parsed.quotes : [];
     cache = { signature, quotes };
     return quotes;
   };
@@ -218,6 +274,8 @@ const createAppQuotes = ({ statePath, readJSON, writeJSON, asyncJsonWriter, getL
   /** BTC dollars a side for a range: the newest quote under 24 hours old, else the default. */
   const halfSpread = (range) => spreadFrom(read(), range, clock());
 
+  const halfSpreadAsync = async (range) => spreadFrom(await readAsync(), range, clock());
+
   const listing = (quotes, expiry) => newest(quotes.filter((q) => q.range === 2000 && q.expiry === expiry));
 
   /**
@@ -230,8 +288,7 @@ const createAppQuotes = ({ statePath, readJSON, writeJSON, asyncJsonWriter, getL
     return seen ? pickOnGrid(price, seen.floor, expiry, params) : null;
   };
 
-  const getStatus = () => {
-    const quotes = read();
+  const buildStatus = (quotes) => {
     const now = clock();
     return {
       spread: { 2000: spreadFrom(quotes, 2000, now), 500: spreadFrom(quotes, 500, now) },
@@ -242,7 +299,11 @@ const createAppQuotes = ({ statePath, readJSON, writeJSON, asyncJsonWriter, getL
     };
   };
 
-  return { check, record, remove, halfSpread, pick, getStatus, flush };
+  const getStatus = () => buildStatus(read());
+
+  const getStatusAsync = async () => buildStatus(await readAsync());
+
+  return { check, record, remove, halfSpread, halfSpreadAsync, pick, getStatus, getStatusAsync, flush };
 };
 
 module.exports = { createAppQuotes, pickOnGrid, DEFAULT_HALF_SPREAD };
