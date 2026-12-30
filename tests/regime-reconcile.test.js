@@ -357,7 +357,10 @@ describe('take-profit absence checks', () => {
         if (label === 'orders absent') {
           assert.deepEqual(body, { ...before, tpOrderId: null, tpPrice: 0, assetOnOrder: 0 });
           assert.deepEqual(calls, [
-            ['getOpenOrders', 'BTC-USD'], ['removeBodyTracking', bodyId], 'saveLiveState',
+            ['getOpenOrders', 'BTC-USD'],
+            ...(status === 'not found' ? [['getOpenOrders', 'BTC-USD']] : []),
+            ['removeBodyTracking', bodyId],
+            'saveLiveState',
           ]);
           assert.deepEqual(placed, [body.id]);
         } else {

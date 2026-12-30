@@ -50,6 +50,7 @@ const celestialHierarchyLogger = createContextLogger({ module: 'celestial-hierar
  * @property {boolean} [needsTpReprice]
  * @property {number} [consumedCostFraction]
  * @property {import('./regime-engine-context').TpCancelExecution & {orderId: string}} [pendingTpCancelExecution]
+ * @property {{orderId: string, filledSize: number}} [knownTpFilled] - Durable positive fill high-water mark for the current TP order
  * @property {import('./recovery-targets').RecoveryState} [recovery] - Recovery target of a stranded body; absent on working bodies
  */
 

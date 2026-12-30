@@ -469,6 +469,11 @@ const pruneStaleTpCancelMarkers = (bodies) => {
       delete body.pendingTpCancelExecution;
       pruned += 1;
     }
+    const knownFill = body && body.knownTpFilled;
+    if (knownFill && knownFill.orderId !== body.tpOrderId) {
+      delete body.knownTpFilled;
+      pruned += 1;
+    }
   }
   return pruned;
 };
