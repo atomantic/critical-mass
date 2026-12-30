@@ -475,7 +475,7 @@ const createRealtimeBus = ({
       closing = true;
       lastRegimeState.clear();
       lastRegimeData.clear();
-      closePromise = new Promise((resolve) => { resolveClose = resolve; });
+      ({ promise: closePromise, resolve: resolveClose } = /** @type {PromiseWithResolvers<void>} */ (Promise.withResolvers()));
       for (const socket of [...sockets.values()]) socket.disconnect(1001, 'Gateway is shutting down');
       settleClose();
       return closePromise;

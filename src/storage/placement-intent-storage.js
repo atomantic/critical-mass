@@ -280,9 +280,8 @@ const inProcessLockQueues = new Map();
  */
 const withPlacementIntentsLockAsync = async (file, fn) => {
   const prev = inProcessLockQueues.get(file) ?? Promise.resolve();
-  /** @type {() => void} */
-  let releaseQueue = () => {};
-  const current = new Promise((resolve) => { releaseQueue = () => resolve(undefined); });
+  /** @type {PromiseWithResolvers<void>} */
+  const { promise: current, resolve: releaseQueue } = Promise.withResolvers();
   const tail = prev.then(() => current, () => current);
   inProcessLockQueues.set(file, tail);
   await prev;

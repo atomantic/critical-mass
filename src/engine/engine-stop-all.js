@@ -98,8 +98,8 @@ const createEngineStopAllHandler = ({
       return Promise.resolve({ success: false, stopped: [], failed: [], error: 'Restore maintenance window is required' });
     }
     setQuiescing(true);
-    let acknowledge, reject;
-    pending = new Promise((resolve, rejectResponse) => { acknowledge = resolve; reject = rejectResponse; });
+    const { promise, resolve: acknowledge, reject } = Promise.withResolvers();
+    pending = promise;
     // A timeout answers the gateway without releasing writer ownership. Keep
     // draining in the background before reopening intake or retiring caches.
     const joinWrites = async (matches, error) => {
