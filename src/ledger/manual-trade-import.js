@@ -39,6 +39,37 @@ const { getQuoteCurrency, getRegimeConfig } = require('../config/config-utils');
 /** Logger used when a caller supplies none (tests, CLI paths). */
 const NOOP_LOGGER = { info: () => {}, warn: () => {}, error: () => {} };
 
+const RECOVERY_SWEEP_CONCURRENCY = 4;
+
+/**
+ * Run an async worker over `items` with a bounded worker pool while preserving
+ * input index order in the returned array.
+ * @template T, R
+ * @param {readonly T[]} items
+ * @param {number} concurrency
+ * @param {(item: T, index: number) => Promise<R>} worker
+ * @returns {Promise<R[]>}
+ */
+const mapWithConcurrency = async (items, concurrency, worker) => {
+  if (!items.length) return [];
+  const limit = Number.isFinite(concurrency) && concurrency >= 1
+    ? Math.floor(concurrency)
+    : RECOVERY_SWEEP_CONCURRENCY;
+  /** @type {R[]} */
+  const results = new Array(items.length);
+  let nextIndex = 0;
+  const workerCount = Math.min(limit, items.length);
+
+  await Promise.all(Array.from({ length: workerCount }, async () => {
+    while (nextIndex < items.length) {
+      const idx = nextIndex++;
+      results[idx] = await worker(items[idx], idx);
+    }
+  }));
+
+  return results;
+};
+
 /**
  * Canonical product key for comparing a fund's configured productId against
  * the identity an exchange reports on a fill/order (issue #1023). Exchanges
@@ -505,18 +536,15 @@ const createManualTradeImporter = ({
    * resolves under its own lock; a failed lookup keeps that intent blocking.
    * @returns {Promise<Array<{tradeId: string, adopted?: boolean, released?: boolean, blocked?: boolean, error?: string}>>}
    */
-  const recoverPendingRecoveryIntents = async () => {
-    const results = [];
-    for (const pending of store.getPendingRecoveryIntents()) {
+  const recoverPendingRecoveryIntents = async () =>
+    mapWithConcurrency(store.getPendingRecoveryIntents(), RECOVERY_SWEEP_CONCURRENCY, async (pending) => {
       const result = await store.withSellLock(recoveryLockKey(pending), async () => {
         const trade = store.getById(pending.id);
         if (!trade?.recoveryIntent) return { released: true };
         return reconcileRecoveryIntent(trade);
       }).catch((err) => ({ blocked: true, error: err.message }));
-      results.push({ tradeId: pending.id, ...result });
-    }
-    return results;
-  };
+      return { tradeId: pending.id, ...result };
+    });
 
   /**
    * Check a managed take-profit or poll a pending recovery buy. A recovery
@@ -1335,9 +1363,8 @@ const createManualTradeImporter = ({
    * its own lock; one failure never blocks the others.
    * @returns {Promise<Array<{buyOrderId: string, success: boolean, bodyId?: string, error?: string}>>}
    */
-  const recoverPendingBodyIntents = async () => {
-    const results = [];
-    for (const pending of store.getPendingBodyIntents()) {
+  const recoverPendingBodyIntents = async () =>
+    mapWithConcurrency(store.getPendingBodyIntents(), RECOVERY_SWEEP_CONCURRENCY, async (pending) => {
       const { buyOrderId } = pending;
       const result = await store.withBuyLock(buyOrderId, async () => {
         const trade = store.getById(pending.id);
@@ -1350,10 +1377,8 @@ const createManualTradeImporter = ({
           error: result.error,
         });
       }
-      results.push({ buyOrderId, ...result });
-    }
-    return results;
-  };
+      return { buyOrderId, ...result };
+    });
 
   /**
    * Paired import: a buy and its closing sell, both already filled.
