@@ -232,6 +232,17 @@ const createCoinbaseAdapter = (keysPath = null, { sleep = defaultSleep, random =
   let cachedAccountsApiKey = null;
   const logger = createContextLogger({ exchange: 'coinbase' });
 
+  // Forget everything derived from the saved credential: the parsed signing key
+  // (module-level, shared by every Coinbase adapter in this process) and this
+  // instance's account-UUID lookup. Runs when the keys file is deleted or found
+  // missing, so a deleted PEM is not held in memory. Cheap and idempotent.
+  const clearCredentialCaches = () => {
+    clearSigningKeyCache();
+    accountUuidByCurrency.clear();
+    cachedAccountsApiKey = null;
+  };
+  adapter.clearCredentialCaches = clearCredentialCaches;
+
   // Shared keys-file loader. Only ever reads `resolvedKeysPath` — no legacy
   // root-`keys.json` fallback (issue #688: a fallback here meant deleting the
   // configured key via the API left the engine signing with the old credential).
@@ -242,18 +253,10 @@ const createCoinbaseAdapter = (keysPath = null, { sleep = defaultSleep, random =
     // Handle both old format (name/privateKey) and direct format
     pick: (keys) => ({ apiKey: keys.name || keys.apiKey, apiSecret: keys.privateKey || keys.apiSecret }),
     requiredMessage: 'Invalid API keys. Both API key name and private key are required.',
+    onMissing: clearCredentialCaches,
   });
   adapter.hasValidKeys = keyLoader.hasValidKeys;
   adapter.loadCredentials = keyLoader.loadCredentials;
-
-  // Forget everything derived from the saved credential (called when the keys
-  // file is deleted). Clears the parsed signing key and this instance's
-  // account-UUID lookup, so the deleted PEM is not held in memory.
-  adapter.clearCredentialCaches = () => {
-    clearSigningKeyCache();
-    accountUuidByCurrency.clear();
-    cachedAccountsApiKey = null;
-  };
 
   /**
    * Whether this endpoint places a new order. A network error on one of these

@@ -51,8 +51,9 @@ const statKeyFile = (keysPath) => {
  * @param {(keys: any) => boolean} opts.validate - Shape check for hasValidKeys
  * @param {(keys: any) => {apiKey: string, apiSecret: string}} opts.pick - Maps the file's fields to credentials (may return falsy fields)
  * @param {string} opts.requiredMessage - Error message when pick yields a missing credential
+ * @param {() => void} [opts.onMissing] - Runs each time the file is found absent, so an adapter can drop credential-derived memory. Must be cheap and idempotent
  */
-const createKeyFileLoader = ({ keysPath, label, validate, pick, requiredMessage }) => {
+const createKeyFileLoader = ({ keysPath, label, validate, pick, requiredMessage, onMissing }) => {
   /** @type {{ signature: string, valid: boolean, apiKey: string | undefined, apiSecret: string | undefined } | null} */
   let cached = null;
 
@@ -68,6 +69,7 @@ const createKeyFileLoader = ({ keysPath, label, validate, pick, requiredMessage 
     }
     if (signature === null) {
       cached = null;
+      onMissing?.();
       return null;
     }
     if (cached && cached.signature === signature) return cached;
