@@ -601,7 +601,7 @@ function ProviderForm({ provider, onClose, onBeforeSave, onSave }) {
     const rawError = result.data?.error
     const message = typeof rawError === 'string' && rawError.trim()
       ? formatOperatorErrorText(rawError)
-      : formatMutationFailure(result, 'Connection test failed')
+      : describeMutationFailure(result, 'Connection test failed')
     setProbeResult({ success: false, error: message })
   }
 
