@@ -54,7 +54,7 @@ const setup = (t, { env = {}, rss = () => 0 } = {}) => {
   };
   const latest = (name) => children.get(name).at(-1);
 
-  const output = { stdout: '', stderr: '' };
+  const output = { stdout: '', stderr: '', queued: 0 };
   const statusFile = path.join(root, 'status.json');
   const supervisor = createSupervisor({
     apps, spawnFn, statusFile, readRssBytes: rss,
@@ -62,8 +62,8 @@ const setup = (t, { env = {}, rss = () => 0 } = {}) => {
       const child = [...children.values()].flat().find((candidate) => candidate.pid === pid);
       events.push(`SIGKILL ${child.name}`);
     },
-    stdout: { write: (text) => { output.stdout += text; } },
-    stderr: { write: (text) => { output.stderr += text; } },
+    stdout: { write: (text) => { output.stdout += text; }, get writableLength() { return output.queued; } },
+    stderr: { write: (text) => { output.stderr += text; }, writableLength: 0 },
   });
   let exitCode;
   supervisor.done.then((code) => { exitCode = code; });
@@ -151,6 +151,29 @@ describe('container supervisor logs', () => {
     const archive = fs.readdirSync(path.join(root, 'logs')).find((name) => name.endsWith('.gz'));
     assert.match(gunzipSync(fs.readFileSync(path.join(root, 'logs', archive))).toString(), /: before\n$/);
     assert.deepEqual(warnings, []);
+  });
+
+  it('holds a bounded amount of output for a container log that stops reading', async (t) => {
+    const { supervisor, latest, output, readLog } = setup(t);
+    supervisor.start();
+    const child = latest('critical-mass-coinbase');
+    output.queued = 1024 ** 2;
+    child.stdout.write('while stalled\n');
+    await settle();
+    output.queued = 0;
+    child.stdout.write('after\n');
+    await settle();
+    assert.doesNotMatch(output.stdout, /while stalled/);
+    assert.match(output.stdout, /: after\n/);
+    assert.match(readLog('critical-mass-coinbase'), /: while stalled\n.*: after\n$/);
+  });
+
+  it('writes a very long unfinished line in pieces', async (t) => {
+    const { supervisor, latest, readLog } = setup(t);
+    supervisor.start();
+    latest('critical-mass-coinbase').stdout.write('x'.repeat(64 * 1024 + 1));
+    await settle();
+    assert.match(readLog('critical-mass-coinbase'), /: x{65537}\n$/);
   });
 
   it('keeps supervising while a log file cannot be written, and reports it once', async (t) => {
@@ -421,6 +444,12 @@ it('runs real processes: IPC restart, ordered stop and exit code', { timeout: 30
   const child = spawn(process.execPath, ['main.js'], { cwd: root, stdio: ['ignore', 'pipe', 'inherit'] });
   t.after(() => {
     child.kill('SIGKILL');
+    // After a failure the detached apps can still run. A stopped app has no pid here.
+    const statusFile = path.join(root, 'status.json');
+    const { apps } = fs.existsSync(statusFile) ? JSON.parse(fs.readFileSync(statusFile, 'utf8')) : { apps: [] };
+    for (const { pid } of apps) {
+      if (pid) try { process.kill(-pid, 'SIGKILL'); } catch { /* already gone */ }
+    }
     fs.rmSync(root, { recursive: true, force: true });
   });
   let output = '';
@@ -434,7 +463,6 @@ it('runs real processes: IPC restart, ordered stop and exit code', { timeout: 30
   assert.equal(code, 0, output);
   assert.equal(output.match(/critical-mass-coinbase started/g).length, 1);
   assert.equal(output.match(/critical-mass started/g).length, 2);
-  const stop = output.slice(output.indexOf('received SIGTERM'));
-  assert.ok(stop.indexOf('critical-mass exited with code 0') < stop.indexOf('engine signalled'), output);
+  assert.match(output, /received SIGTERM[^]*critical-mass exited with code 0[^]*engine signalled/);
   assert.match(fs.readFileSync(path.join(root, 'logs', 'critical-mass-coinbase-out.log'), 'utf8'), /: engine signalled\n$/);
 });

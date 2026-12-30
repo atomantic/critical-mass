@@ -1460,6 +1460,7 @@ describe('established operator socket revocation', () => {
       assert.equal(io.sockets.size, 0);
       assert.deepEqual([...registry.entries()], []);
       await Promise.all(closed);
+      fs.writeFileSync(`${authFile}-out.log`, 'kept\n');
       const packetCounts = clients.map((client) => client.packets.length);
       io.emit('trade:event', { revoked: true });
       for (const client of clients) {
@@ -1472,6 +1473,7 @@ describe('established operator socket revocation', () => {
       assert.deepEqual(clients.map((client) => client.packets.length), packetCounts);
       assert.equal((await fetch(`${urls[0]}/api/protected`, { headers: { Cookie: cookie } })).status, 401);
       assert.deepEqual([...registry.entries()], []);
+      assert.equal(fs.readFileSync(`${authFile}-out.log`, 'utf8'), 'kept\n');
       expireAttempts(); // Separate credential rejection from the shared guess budget.
       await assert.rejects(connect(0, { cookie }), /UNAUTHORIZED/);
       await assert.rejects(connect(1, { token: PASSWORD }), /UNAUTHORIZED/);

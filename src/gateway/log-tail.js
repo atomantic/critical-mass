@@ -42,6 +42,7 @@ async function findTailStart(handle, size, lines) {
  *   onLines: (type: T, lines: string[]) => void,
  *   onError: (error: NodeJS.ErrnoException) => void, pollMs?: number
  * }} options `onError` is called at most once, when following has ended, and never after `stop()`.
+ *   An unfinished line longer than a chunk is delivered in pieces.
  */
 function createLogTail({ files, lines, onLines, onError, pollMs = POLL_MS }) {
   const buffer = Buffer.alloc(CHUNK_BYTES);
@@ -65,14 +66,24 @@ function createLogTail({ files, lines, onLines, onError, pollMs = POLL_MS }) {
       if (ino !== source.ino || size < source.offset) restartFromTop(source);
       source.ino = ino;
       if (size === source.offset) return;
+      const { decoder } = source; // Replaced by restartFromTop(), which makes this read outdated.
       handle = await open(source.file, 'r');
-      if (replay) source.offset = await findTailStart(handle, size, lines);
+      if (replay) {
+        const start = await findTailStart(handle, size, lines);
+        if (source.decoder !== decoder) return;
+        source.offset = start;
+      }
       while (!stopped && source.offset < size) {
         const { bytesRead } = await handle.read(buffer, 0, Math.min(CHUNK_BYTES, size - source.offset), source.offset);
-        if (bytesRead === 0 || stopped) return; // Truncated since stat(); the next poll starts over.
+        // Truncated since stat(): the next poll starts over.
+        if (bytesRead === 0 || stopped || source.decoder !== decoder) return;
         source.offset += bytesRead;
-        const parts = (source.partial + source.decoder.write(buffer.subarray(0, bytesRead))).split('\n');
+        const parts = (source.partial + decoder.write(buffer.subarray(0, bytesRead))).split('\n');
         source.partial = parts.pop() ?? '';
+        if (source.partial.length > CHUNK_BYTES) {
+          parts.push(source.partial);
+          source.partial = '';
+        }
         if (parts.length > 0) onLines(source.type, parts);
       }
     } catch (error) {
@@ -103,6 +114,10 @@ function createLogTail({ files, lines, onLines, onError, pollMs = POLL_MS }) {
   });
 
   return {
+    /** Call in the same tick as emptying the files: between two polls they can grow past the old offset. */
+    filesEmptied() {
+      sources.forEach(restartFromTop);
+    },
     stop() {
       stopped = true;
       clearTimeout(timer);

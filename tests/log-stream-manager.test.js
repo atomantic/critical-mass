@@ -56,10 +56,14 @@ const setup = (t) => {
       await new Promise((resolve) => setImmediate(resolve));
     }
   };
-  /** Let a few more polls run, for assertions that nothing arrives. */
+  // Each tail sets one timer at the end of every completed poll.
+  const timers = t.mock.method(globalThis, 'setTimeout').mock;
+  /** Let polls complete, for assertions that nothing arrives. A stopped tail no longer polls. */
   const morePolls = async () => {
+    const streams = [...registry.entries()].length;
+    const target = timers.callCount() + 3 * streams;
     const end = performance.now() + 30;
-    await until(() => performance.now() > end);
+    await until(() => (streams > 0 ? timers.callCount() >= target : performance.now() > end));
   };
   return { ...files, registry, connect, socket: connect('s1'), until, morePolls };
 };
@@ -159,6 +163,16 @@ describe('log stream subscription', () => {
     assert.deepEqual(socket.lines(), ['first', 'price 5 € now']);
   });
 
+  it('delivers a very long unfinished line in pieces', async (t) => {
+    const { socket, outFile, until } = setup(t);
+    fs.writeFileSync(outFile, 'x'.repeat(200_000));
+    socket.trigger('logs:subscribe', { processName: NAME });
+    await until(() => socket.lines().length === 1);
+    fs.appendFileSync(outFile, '\n');
+    await until(() => socket.lines().length === 2);
+    assert.equal(socket.lines().join('').length, 200_000);
+  });
+
   it('waits for a file that does not exist yet', async (t) => {
     const { socket, errorFile, until, morePolls } = setup(t);
     socket.trigger('logs:subscribe', { processName: NAME });
@@ -236,50 +250,41 @@ describe('log stream subscription', () => {
 });
 
 describe('log flush (#451)', () => {
-  it('empties both files and reports one success; a missing file is fine', async (t) => {
-    const { socket, outFile, errorFile, until } = setup(t);
+  it('empties both files and reports one success; a missing file is fine', (t) => {
+    const { socket, outFile, errorFile } = setup(t);
     fs.writeFileSync(outFile, 'old\n');
     socket.trigger('logs:flush', { processName: NAME });
-    await until(() => socket.payloads('logs:flushed').length > 0);
     assert.deepEqual(socket.payloads('logs:flushed'), [{ processName: NAME, success: true }]);
     assert.equal(fs.readFileSync(outFile, 'utf8'), '');
     assert.equal(fs.existsSync(errorFile), false);
 
     fs.writeFileSync(errorFile, 'bad\n');
     socket.trigger('logs:flush', { processName: NAME });
-    await until(() => socket.payloads('logs:flushed').length > 1);
+    assert.equal(socket.payloads('logs:flushed').length, 2);
     assert.equal(fs.readFileSync(errorFile, 'utf8'), '');
   });
 
-  it('reports a failure with the error code only', async (t) => {
-    const { socket, outFile, until } = setup(t);
+  it('reports a failure with the error code only, and still empties the other file', (t) => {
+    const { socket, outFile, errorFile } = setup(t);
     fs.mkdirSync(outFile);
+    fs.writeFileSync(errorFile, 'bad\n');
     socket.trigger('logs:flush', { processName: NAME });
-    await until(() => socket.payloads('logs:flushed').length > 0);
     assert.deepEqual(socket.payloads('logs:flushed'), [{ processName: NAME, success: false, reason: 'EISDIR' }]);
+    assert.equal(fs.readFileSync(errorFile, 'utf8'), '');
   });
 
-  it('shares one flush between concurrent requests, one result per socket', async (t) => {
-    const { socket, connect, outFile, until, morePolls } = setup(t);
+  it('shows every viewer the lines written right after a flush, also when the file is as long as before', async (t) => {
+    const { socket, connect, outFile, until } = setup(t);
     const other = connect('s2');
-    fs.writeFileSync(outFile, 'old\n');
+    fs.writeFileSync(outFile, 'before\npart');
+    for (const viewer of [socket, other]) viewer.trigger('logs:subscribe', { processName: NAME });
+    await until(() => socket.lines().length === 1 && other.lines().length === 1);
     socket.trigger('logs:flush', { processName: NAME });
-    socket.trigger('logs:flush', { processName: NAME });
-    other.trigger('logs:flush', { processName: NAME });
-    await until(() => other.payloads('logs:flushed').length > 0);
-    await morePolls();
-    assert.equal(socket.payloads('logs:flushed').length, 1);
-    assert.equal(other.payloads('logs:flushed').length, 1);
-    socket.trigger('logs:flush', { processName: NAME });
-    await until(() => socket.payloads('logs:flushed').length === 2);
-  });
-
-  it('drops the result of a flush that stopAll() interrupts', async (t) => {
-    const { socket, registry, morePolls } = setup(t);
-    socket.trigger('logs:flush', { processName: NAME });
-    registry.stopAll();
-    await morePolls();
-    assert.deepEqual(socket.payloads('logs:flushed'), []);
+    fs.appendFileSync(outFile, 'after\nmore\n'); // exactly the old length
+    await until(() => socket.lines().length === 3 && other.lines().length === 3);
+    assert.deepEqual(socket.lines(), ['before', 'after', 'more']);
+    assert.deepEqual(other.lines(), ['before', 'after', 'more']);
+    assert.deepEqual(other.payloads('logs:flushed'), []);
   });
 });
 

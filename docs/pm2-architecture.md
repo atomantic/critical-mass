@@ -227,7 +227,8 @@ PID 1 itself.
   toward `max_restarts`, and leaves the engines running. Without `CRITICAL_MASS_SUPERVISOR=1`
   the route uses `pm2 describe` and `pm2 restart`.
 - **Logs:** output lines go to each app's `out_file` / `error_file` with a timestamp, and to
-  the container's stdout and stderr for `docker logs`. A log file that cannot be written
+  the container's stdout and stderr for `docker logs`. If Docker stops reading, at most about
+  1 MB waits in memory and further lines go only to the files. A log file that cannot be written
   (a full disk) is reported once and never stops a process.
 - **Status:** each state change rewrites `/tmp/critical-mass-supervisor-status.json`
   (`CRITICAL_MASS_SUPERVISOR_STATUS_FILE` overrides the path): name, status, pid, restarts and

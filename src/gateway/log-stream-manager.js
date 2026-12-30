@@ -4,7 +4,7 @@
  * writes for each app (PM2 on native installs, scripts/container-supervisor.js
  * in the container image).
  */
-const { truncate } = require('node:fs/promises');
+const { truncateSync } = require('node:fs');
 const path = require('node:path');
 const { createLogTail } = require('./log-tail');
 
@@ -32,42 +32,32 @@ const getLogFilesByProcess = (apps) => {
   return files;
 };
 
-/** Empty a log in place; the writer keeps appending to the same file. @param {string} file */
-const truncateLog = async (file) => {
-  try {
-    await truncate(file, 0);
-  } catch (error) {
-    if (error.code !== 'ENOENT') throw error;
-  }
-};
-
-/** Registry of active log tails by socket id, and of running flushes by process name. */
+/** Registry of active log tails by socket id. */
 const createLogStreamRegistry = () => {
-  /** @type {Map<string, { tail: { stop: () => void }, processName: string }>} */
+  /** @type {Map<string, { tail: { stop: () => void, filesEmptied: () => void }, processName: string }>} */
   const streams = new Map();
-  /** @type {Map<string, Map<string, (success: boolean, reason: string | null) => void>>} */
-  const flushes = new Map();
 
   /**
-   * A request made while the same process is being flushed joins that flush,
-   * and each socket gets exactly one result.
-   * @param {string} processName @param {LogFiles} files @param {string} key
-   * @param {(success: boolean, reason: string | null) => void} onResult
+   * Empty the logs of a process in place; the writer keeps appending to the
+   * same files. Synchronous, so no tail can poll between the truncation and
+   * its reset. If one file fails, the tails keep their offsets and notice the
+   * other, shorter file on their next poll.
+   * @param {string} processName @param {LogFiles} files
+   * @returns {string | null} Why it failed, or null.
    */
-  const flush = (processName, { outFile, errorFile }, key, onResult) => {
-    const active = flushes.get(processName);
-    if (active) {
-      active.set(key, onResult);
-      return;
+  const flush = (processName, { outFile, errorFile }) => {
+    let reason = null;
+    for (const file of [outFile, errorFile]) {
+      try {
+        truncateSync(file, 0);
+      } catch (error) {
+        if (error.code !== 'ENOENT') reason = error.code ?? error.message;
+      }
     }
-    const waiters = new Map([[key, onResult]]);
-    flushes.set(processName, waiters);
-    const settle = (success, reason) => {
-      flushes.delete(processName);
-      for (const done of waiters.values()) done(success, reason);
-    };
-    Promise.all([truncateLog(outFile), truncateLog(errorFile)])
-      .then(() => settle(true, null), (error) => settle(false, error.code ?? error.message));
+    if (reason === null) {
+      for (const stream of streams.values()) if (stream.processName === processName) stream.tail.filesEmptied();
+    }
+    return reason;
   };
 
   /** Remove and stop the stream of a socket. A stopped tail reports nothing more. @param {string} key */
@@ -88,10 +78,9 @@ const createLogStreamRegistry = () => {
   const get = (key) => streams.get(key);
   const entries = () => streams.entries();
 
-  // Gateway shutdown: stop every tail and drop unreported flush results.
+  // Gateway shutdown: stop every tail.
   const stopAll = () => {
     for (const key of [...streams.keys()]) stop(key);
-    for (const waiters of flushes.values()) waiters.clear();
   };
 
   return { start, stop, get, entries, flush, stopAll };
@@ -169,10 +158,9 @@ const registerLogStreamHandlers = ({ socket, registry, log, logFilesByProcess })
     const files = requestedFiles(payload);
     if (!files) return;
     const { processName } = payload;
-    registry.flush(processName, files, socket.id, (success, reason) => {
-      socket.emit('logs:flushed', { processName, success, ...(reason ? { reason } : {}) });
-      log(success ? 'INFO' : 'ERROR', `📋 Log flush ${success ? 'succeeded' : 'failed'} for ${processName}${reason ? ` (${reason})` : ''}`);
-    });
+    const reason = registry.flush(processName, files);
+    socket.emit('logs:flushed', { processName, success: !reason, ...(reason ? { reason } : {}) });
+    log(reason ? 'ERROR' : 'INFO', `📋 Log flush ${reason ? 'failed' : 'succeeded'} for ${processName}${reason ? ` (${reason})` : ''}`);
   });
 };
 

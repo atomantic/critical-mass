@@ -17,6 +17,11 @@ const DEFAULT_STATUS_FILE = '/tmp/critical-mass-supervisor-status.json';
 const MEMORY_CHECK_MS = 30_000;
 // Longest wait for output still in the pipes once every process has exited.
 const OUTPUT_DRAIN_MS = 1_000;
+// Longest unfinished line held in memory; a longer one is written in pieces.
+const MAX_PARTIAL_CHARS = 64 * 1024;
+// Output held for a container log that has stopped reading. More is left out
+// there; the log files still get every line.
+const MAX_QUEUED_BYTES = 1024 ** 2;
 // Container exit code when no process is left to supervise. Non-zero, so the
 // container restart policy (`unless-stopped`, `on-failure`) starts it again.
 const EXIT_NOTHING_RUNNING = 2;
@@ -27,6 +32,8 @@ const EXIT_NOTHING_RUNNING = 2;
  *   out_file: string, error_file: string, max_restarts: number, min_uptime: string, restart_delay: number,
  *   stop_exit_codes: number[], kill_timeout: number, max_memory_restart: string
  * }} App The ecosystem.config.cjs settings the supervisor applies.
+ *
+ * @typedef {{ write: (text: string) => unknown, writableLength: number }} ContainerLog
  *
  * @typedef {'online' | 'stopping' | 'waiting' | 'stopped' | 'errored'} Status
  *   `waiting` is the delay before a restart; `errored` means it used up its restarts.
@@ -67,8 +74,8 @@ const timestampFormat = new Intl.DateTimeFormat('sv-SE', { dateStyle: 'short', t
  *   killGroup?: (pid: number) => void,
  *   readRssBytes?: (pid: number) => number,
  *   statusFile?: string,
- *   stdout?: { write: (text: string) => unknown },
- *   stderr?: { write: (text: string) => unknown },
+ *   stdout?: ContainerLog,
+ *   stderr?: ContainerLog,
  * }} options
  */
 function createSupervisor({
@@ -143,7 +150,7 @@ function createSupervisor({
    * truncates the live file, safe: the next write lands at the new end.
    * @param {import('node:stream').Readable} stream
    * @param {string} file
-   * @param {{ write: (text: string) => unknown }} containerLog
+   * @param {ContainerLog} containerLog
    */
   function captureOutput(stream, file, containerLog) {
     let partial = '';
@@ -152,13 +159,17 @@ function createSupervisor({
     const write = (lines) => {
       const stamp = timestampFormat.format(Date.now());
       const text = lines.map((line) => `${stamp}: ${line}\n`).join('');
-      containerLog.write(text);
+      if (containerLog.writableLength < MAX_QUEUED_BYTES) containerLog.write(text);
       tryWrite(file, () => fs.appendFileSync(file, text));
     };
     stream.setEncoding('utf8'); // Holds back a character split across two chunks.
     stream.on('data', (chunk) => {
       const lines = (partial + chunk).split('\n');
       partial = lines.pop() ?? '';
+      if (partial.length > MAX_PARTIAL_CHARS) {
+        lines.push(partial);
+        partial = '';
+      }
       if (lines.length > 0) write(lines);
     });
     /** @type {Promise<void>} */
