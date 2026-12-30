@@ -1464,6 +1464,20 @@ describe('Manual Trade Import', () => {
       });
     }
 
+    it('sizes a cancelled buy by what it executed, on a first and a replacement link', async () => {
+      const { importer, orders } = setup();
+      // 0.003 of a 0.005 order: it covers the sell and can fill no further.
+      orders['buy-1'] = { status: 'CANCELLED', completionPercentage: 60, filledSize: 0.003 };
+      orders['buy-2'] = orders['buy-1'];
+
+      const first = await importer.importSell({ sellOrderId: 'sell-1', existingBuyOrderId: 'buy-1' });
+      const { trade } = await importer.importSell({ sellOrderId: 'sell-2' });
+      const replacement = await importer.retryRecovery({ tradeId: trade.id, existingBuyOrderId: 'buy-2' });
+
+      assert.equal(first.success, true);
+      assert.equal(replacement.success, true);
+    });
+
     it('rechecks ownership after the order lookup before linking a replacement', async () => {
       const { importer, adapter } = setup();
       const { trade } = await importer.importSell({ sellOrderId: 'sell-1' });
@@ -1576,15 +1590,19 @@ describe('Manual Trade Import', () => {
       const { trade } = await importer.importSell({ sellOrderId: 'sell-1', existingBuyOrderId: 'buy-1' });
       orders['buy-2'] = { status: 'OPEN', completionPercentage: 0 };
       let pending;
+      let settled = false;
 
-      await store.withBuyLock('buy-1', async () => {
-        pending = importer.checkPendingBuy({ tradeId: trade.id });
-        store.getById(trade.id).buyOrderId = 'buy-2';
-        store.getById(trade.id).recoveryAttempts[0].orderId = 'buy-2';
+      await store.withBuyLock('buy-2', async () => {
+        await store.withBuyLock('buy-1', async () => {
+          pending = importer.checkPendingBuy({ tradeId: trade.id }).then((result) => { settled = true; return result; });
+          store.getById(trade.id).buyOrderId = 'buy-2';
+          store.getById(trade.id).recoveryAttempts[0].orderId = 'buy-2';
+        });
+        for (let i = 0; i < 5; i++) await sleepTick();
+        assert.equal(settled, false, 'it waits for the new buy');
       });
 
-      const result = await pending;
-      assert.equal(result.orderStatus, 'OPEN');
+      assert.equal((await pending).orderStatus, 'OPEN');
     });
   });
 

@@ -349,7 +349,8 @@ const createManualTradeImporter = ({
    * Why an order cannot be linked as the recovery for `remaining`, or null.
    * getOrder does not report an order's full size, but once it has executed
    * anything the completion percentage reveals it; an untouched open order
-   * cannot be sized this way.
+   * cannot be sized this way. A cancelled order can fill no further, so only
+   * what it executed counts.
    * @param {Object} order - Exchange order record
    * @param {string} buyOrderId
    * @param {number} remaining - Sold quantity still to recover
@@ -361,7 +362,8 @@ const createManualTradeImporter = ({
     }
     const executed = Number(order.filledSize) || 0;
     const completion = Number(order.completionPercentage) || 0;
-    const orderSize = completion > 0 ? Math.max(executed, (executed * 100) / completion) : executed;
+    const final = isCancelledStatus(order) && executed > 0;
+    const orderSize = !final && completion > 0 ? Math.max(executed, (executed * 100) / completion) : executed;
     if (orderSize > remaining + SIZE_EPSILON) {
       return `Replacement buy ${buyOrderId} is for ${orderSize}, more than the ${remaining} still to recover`;
     }
