@@ -431,6 +431,107 @@ describe('Fill Ledger', () => {
   });
 
   // =======================================================================
+  // 15b. Persist failure on an ordinary ingest (#3620)
+  // =======================================================================
+  // atomicWriteSync publishes with renameSync, so failing it makes persist()
+  // throw while fill-ledger.json on disk keeps its previous bytes.
+  const failNextPublish = (t) => {
+    t.mock.method(fs, 'renameSync', () => {
+      throw Object.assign(new Error('ENOSPC: injected publish failure'), { code: 'ENOSPC' });
+    });
+  };
+
+  const ledgerState = (ledger, orderId) => structuredClone({
+    count: ledger.getFillCount(),
+    fills: ledger.getAllFills(),
+    orderFills: ledger.getFillsForOrder(orderId),
+    cycleFills: ledger.getCurrentCycleFills(),
+    orderSize: ledger.getRecordedSizeForOrder(orderId),
+    syntheticOrders: ledger._test.syntheticOrderIds(),
+    dirty: ledger.isDirty(),
+  });
+
+  it('a failed persist of an ordinary first fill restores memory exactly, and a retry is ingested and reaches disk (#3620)', (t) => {
+    const ledger = createTestLedger();
+    ledger.startNewCycle();
+    ledger.ingestFill(makeBuyFill({ tradeId: 'base-1', orderId: 'order-base' }));
+    const before = ledgerState(ledger, 'order-new');
+    const versionBefore = ledger._test.getLedgerVersion();
+    const fill = makeBuyFill({ tradeId: 'first-1', orderId: 'order-new', size: '0.002' });
+
+    failNextPublish(t);
+    assert.throws(() => ledger.ingestFill(fill), { code: 'ENOSPC' });
+    assert.deepStrictEqual(ledgerState(ledger, 'order-new'), before);
+    assert.ok(ledger._test.getLedgerVersion() > versionBefore, 'a rollback must bump ledgerVersion');
+    assert.equal(ledger.hasProcessedTrade('first-1'), false);
+
+    t.mock.restoreAll();
+    const retry = ledger.ingestFill(fill);
+    assert.equal(retry.ingested, true, 'a retry after the write error clears must not be dropped as a duplicate');
+    assert.equal(retry.fill.tradeId, 'first-1');
+    assert.equal(ledger.isDirty(), false);
+
+    const reloaded = createTestLedger();
+    assert.equal(reloaded.hasProcessedTrade('first-1'), true);
+    assert.equal(reloaded.getRecordedSizeForOrder('order-new'), 0.002);
+  });
+
+  it('a failed persist of a second partial fill restores the existing order index and size, and a retry is ingested (#3620)', (t) => {
+    const ledger = createTestLedger();
+    ledger.startNewCycle();
+    ledger.ingestFill(makeBuyFill({ tradeId: 'partial-1', orderId: 'order-p', size: '0.001' }));
+    const before = ledgerState(ledger, 'order-p');
+    const second = makeBuyFill({ tradeId: 'partial-2', orderId: 'order-p', size: '0.002' });
+
+    failNextPublish(t);
+    assert.throws(() => ledger.ingestFill(second), { code: 'ENOSPC' });
+    assert.deepStrictEqual(ledgerState(ledger, 'order-p'), before);
+    assert.equal(ledger.getRecordedSizeForOrder('order-p'), 0.001);
+
+    t.mock.restoreAll();
+    assert.equal(ledger.ingestFill(second).ingested, true);
+    assert.equal(ledger.getRecordedSizeForOrder('order-p'), 0.003);
+
+    const reloaded = createTestLedger();
+    assert.equal(reloaded.getFillsForOrder('order-p').length, 2);
+  });
+
+  it('a failed persist keeps the dirty flag set when earlier batched rows are still pending (#3620)', (t) => {
+    const ledger = createTestLedger();
+    ledger.startNewCycle();
+    ledger.ingestFill(makeBuyFill({ tradeId: 'pending-1', orderId: 'order-d' }), null, { skipPersist: true });
+    assert.equal(ledger.isDirty(), true);
+    const second = makeBuyFill({ tradeId: 'pending-2', orderId: 'order-d' });
+
+    failNextPublish(t);
+    assert.throws(() => ledger.ingestFill(second), { code: 'ENOSPC' });
+    assert.equal(ledger.isDirty(), true, 'the batched row is still unwritten, so the flag must not clear');
+    assert.equal(ledger.hasProcessedTrade('pending-2'), false);
+
+    t.mock.restoreAll();
+    ledger.persist();
+    const reloaded = createTestLedger();
+    assert.equal(reloaded.hasProcessedTrade('pending-1'), true, 'the earlier batched row must reach disk');
+  });
+
+  it('a failed persist of an ordinary fill with unresolved synthetic coverage restores the synthetic-order marker (#3620)', (t) => {
+    const ledger = createTestLedger();
+    ledger.startNewCycle();
+    const synthetic = makeBuyFill({
+      tradeId: 'synthetic-order-s-1', orderId: 'order-s', size: '0.001',
+      syntheticCoverage: { orderId: 'order-s' },
+    });
+
+    failNextPublish(t);
+    assert.throws(() => ledger.ingestFill(synthetic), { code: 'ENOSPC' });
+    assert.deepStrictEqual(ledger._test.syntheticOrderIds(), []);
+
+    t.mock.restoreAll();
+    assert.equal(ledger.ingestFill(synthetic).ingested, true);
+    assert.deepStrictEqual(ledger._test.syntheticOrderIds(), ['order-s']);
+  });
+
+  // =======================================================================
   // 16. Persistence — restores active cycle on load
   // =======================================================================
   it('restores the active cycle ID from loaded fills', () => {

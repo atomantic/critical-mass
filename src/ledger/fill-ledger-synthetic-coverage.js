@@ -417,10 +417,12 @@ const createSyntheticCoverage = (state) => {
     delete fill.sellEconomicCorrection;
   };
 
-  /** Snapshot the state a reconciliation touches (null when there is none).
-   * The ledger adds its own dirty flag. */
+  /** Snapshot the state an ingest touches, for an ordinary single insert too.
+   * The ledger calls this only when it will persist, so a failed write can
+   * restore the pre-call state. The ledger adds its own dirty flag. */
   const captureIngestRollback = (fill, tradeId, reconciliation) => {
-    if (!reconciliation) return null;
+    const allocations = reconciliation?.allocations || [];
+    const replacements = reconciliation?.replacements || [];
     /** @type {Map<string, Fill | undefined>} */
     const capturedFills = new Map();
     const snapshotFill = (id) => {
@@ -443,17 +445,17 @@ const createSyntheticCoverage = (state) => {
     };
 
     snapshotFill(tradeId);
-    for (const allocation of reconciliation.allocations || []) {
+    for (const allocation of allocations) {
       snapshotFill(allocation.row.tradeId);
     }
-    for (const { old } of reconciliation.replacements || []) {
+    for (const { old } of replacements) {
       snapshotFill(old.tradeId);
       snapshotCycle(old.cycleId);
     }
     snapshotCycle(fill.cycleId);
 
     if (fill.buyEconomicCorrection) {
-      const journalRow = fill.size > 1e-9 ? fill : reconciliation.allocations[0]?.row;
+      const journalRow = fill.size > 1e-9 ? fill : allocations[0]?.row;
       if (journalRow) {
         snapshotFill(journalRow.tradeId);
         snapshotPendingCorrection(journalRow.tradeId);
@@ -465,7 +467,7 @@ const createSyntheticCoverage = (state) => {
       }
     }
     if (fill.sellEconomicCorrection) {
-      const journalRow = fill.size > 1e-9 ? fill : reconciliation.allocations[0]?.row;
+      const journalRow = fill.size > 1e-9 ? fill : allocations[0]?.row;
       if (journalRow) {
         snapshotFill(journalRow.tradeId);
         snapshotPendingCorrection(journalRow.tradeId);
@@ -475,7 +477,7 @@ const createSyntheticCoverage = (state) => {
       }
     }
 
-    const hasFullReplacement = (reconciliation.replacements || []).some(item => !item.residual);
+    const hasFullReplacement = replacements.some(item => !item.residual);
 
     return {
       fills: capturedFills,

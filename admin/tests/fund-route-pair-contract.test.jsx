@@ -130,7 +130,8 @@ it.each([
   const heading = await screen.findByRole('heading', { level: 1, name: title })
   expect(screen.getAllByRole('heading', { level: 1 })).toEqual([heading])
   expect(heading.classList.contains('text-2xl')).toBe(true)
-  expect(document.title).toBe(`${title} - Critical Mass Admin`)
+  // PageHeader sets the title in an effect, which can run after the heading appears.
+  await waitFor(() => expect(document.title).toBe(`${title} - Critical Mass Admin`))
 })
 
 it('links the Systems showcase from the top navigation', async () => {

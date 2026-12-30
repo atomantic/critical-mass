@@ -651,7 +651,10 @@ const createFillLedger = (exchange, productId, pair, opts = {}) => {
     const reconciliation = coverage.reconcile(reported);
     const row = reconciliation ? reconciliation.ledgerExecution : reported;
     const replacements = reconciliation?.replacements || [];
-    const rollback = coverage.captureIngestRollback(row, tradeId, reconciliation);
+    // A batched ordinary row (skipPersist, no reconciliation) has no write that
+    // can fail, so it takes no snapshot and batch imports stay as cheap as before.
+    const persistsNow = !options.skipPersist || Boolean(reconciliation);
+    const rollback = persistsNow ? coverage.captureIngestRollback(row, tradeId, reconciliation) : null;
     const dirtyBeforeIngest = dirtySinceLastPersist;
     if (reconciliation?.mode === 'preserve') {
       coverage.recordPreservedCoverage(row, reconciliation, tradeId);
@@ -675,18 +678,16 @@ const createFillLedger = (exchange, productId, pair, opts = {}) => {
     // later row in a batch can reject before the caller's final persist, so
     // this transition must publish now even when ordinary rows are batched.
     // The rollback snapshot keeps memory/indexes retryable if publication fails.
-    if (!options.skipPersist || reconciliation) {
+    if (persistsNow) {
       try {
         persist();
       } catch (err) {
-        // Atomic file publication kept the old disk state. Keep the matching
-        // memory/index state too, so retry cannot mistake a failed replacement
-        // for a durable duplicate.
-        if (rollback) {
-          coverage.restoreIngestRollback(rollback, row, tradeId);
-          dirtySinceLastPersist = dirtyBeforeIngest;
-          bumpLedgerVersion();
-        }
+        // Atomic file publication kept the old disk state. Restore the matching
+        // memory/index state too, so a retry is not dropped as a duplicate of
+        // a row that never reached disk.
+        coverage.restoreIngestRollback(rollback, row, tradeId);
+        dirtySinceLastPersist = dirtyBeforeIngest;
+        bumpLedgerVersion();
         throw err;
       }
     }
@@ -1339,6 +1340,7 @@ const createFillLedger = (exchange, productId, pair, opts = {}) => {
     _test: {
       getWriteCount: () => writeCount,
       getLedgerVersion: () => ledgerVersion,
+      syntheticOrderIds: () => Array.from(syntheticOrders),
       getTransactionsRecomputeCount: transactionsReadView.getRecomputeCount,
       getRealizedRecomputeCount: () => realizedRecomputeCount,
       getCyclePairingComputeCount: () => cyclePairingComputeCount,

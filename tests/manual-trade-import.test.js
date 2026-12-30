@@ -1344,6 +1344,269 @@ describe('Manual Trade Import', () => {
   });
 
   // -----------------------------------------------------------------------
+  // Sell-first recovery links (#3621)
+  // -----------------------------------------------------------------------
+  describe('sell-first recovery link ownership (#3621)', () => {
+    const fills = {
+      'sell-1': [makeFill({ tradeId: 'link-sell-1', side: 'sell', price: 100000, size: 0.003 })],
+      'sell-2': [makeFill({ tradeId: 'link-sell-2', side: 'sell', price: 100000, size: 0.003 })],
+      'buy-1': [makeFill({ tradeId: 'link-buy-1', price: 95000, size: 0.003 })],
+    };
+    const FILLED = { status: 'FILLED', completionPercentage: 100, filledSize: 0.003 };
+
+    const setup = () => {
+      const orders = { 'sell-1': { status: 'FILLED', side: 'sell' }, 'sell-2': { status: 'FILLED', side: 'sell' } };
+      const adapter = createFakeAdapter({ fillsByOrder: { ...fills }, orders });
+      return { adapter, orders, importer: createImporter({ adapter }) };
+    };
+    const snapshot = () => ({
+      trades: readManualTradesFile()?.trades || [],
+      ledger: JSON.parse(JSON.stringify(fillLedger.getAllFills())),
+    });
+    const ownRows = (metadata) => {
+      fillLedger.ingestFill({ ...fills['buy-1'][0], orderId: 'buy-1', fee_asset: 'USDC' }, null, { cycleId: null });
+      fillLedger.annotateFillsByOrderId('buy-1', metadata);
+    };
+    const persistBody = () => {
+      const { loadFundRegimeState, saveFundRegimeState } = require('../src/regime/regime-state-store');
+      const { createNewBody } = require('../src/regime/celestial-hierarchy');
+      const saved = loadFundRegimeState(EXCHANGE, PAIR);
+      saved.position.celestialBodies = [{ ...createNewBody({ assetQty: 0, avgPrice: 0, costBasis: 0 }, 'buy-1'), id: 'engine-body' }];
+      saveFundRegimeState(EXCHANGE, PAIR, saved);
+    };
+    const otherTrade = async (importer) => {
+      const other = await importer.importSell({ sellOrderId: 'sell-2', existingBuyOrderId: 'buy-1' });
+      assert.equal(other.success, true);
+    };
+
+    const corruptRegimeState = () => {
+      const dir = fundPaths.resolveFundDataDir(EXCHANGE, PAIR);
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, 'regime-state.json'), '{');
+    };
+
+    /**
+     * Ways another owner can already hold buy-1.
+     * @type {Array<[string, (importer: any) => void|Promise<void>, RegExp]>}
+     */
+    const owners = [
+      ['a body on its ledger rows', () => ownRows({ bodyId: 'body-9', isBodyOwned: true }), /owned by celestial body body-9/],
+      ['a body in regime-state.json', persistBody, /Celestial body engine-body already owns buy buy-1/],
+      ['unreadable regime state', corruptRegimeState, /Cannot verify body ownership/],
+      ['another manual trade', otherTrade, /already belongs to manual trade/],
+      ['a link to another sell', () => ownRows({ sellOrderId: 'engine-tp' }), /already linked to sell engine-tp/],
+      ['consumption by another sale', () => ownRows({ consumedBy: { 'engine-tp': 0.001 } }), /already consumed by sale engine-tp/],
+    ];
+
+    for (const [name, own, error] of owners) {
+      it(`importSell refuses a buy held by ${name} and changes nothing`, async () => {
+        const { importer } = setup();
+        await own(importer);
+        const before = snapshot();
+
+        const result = await importer.importSell({ sellOrderId: 'sell-1', existingBuyOrderId: 'buy-1' });
+
+        assert.equal(result.success, false);
+        assert.match(result.error, error);
+        assert.deepEqual(snapshot(), before);
+      });
+
+      it(`retryRecovery refuses a buy held by ${name}`, async () => {
+        const { importer } = setup();
+        const { trade } = await importer.importSell({ sellOrderId: 'sell-1' });
+        await own(importer);
+        const before = snapshot();
+
+        const result = await importer.retryRecovery({ tradeId: trade.id, existingBuyOrderId: 'buy-1' });
+
+        assert.equal(result.success, false);
+        assert.match(result.error, error);
+        assert.deepEqual(snapshot(), before);
+      });
+
+      it(`checkPendingBuy leaves a buy held by ${name} untouched`, async () => {
+        const { importer, orders } = setup();
+        const { trade } = await importer.importSell({ sellOrderId: 'sell-1', existingBuyOrderId: 'buy-1' });
+        // Ownership that appears after the link, as an engine or a paired import would leave it.
+        if (own === otherTrade) {
+          const { id } = store.addManualSell({ sellOrderId: 'sell-2', sellPrice: 100000, sellSize: 0.003, sellQuoteAmount: 300, sellTimestamp: 1, sellFillTradeIds: [] });
+          store.linkExistingBuy(id, 'buy-1');
+        } else {
+          await own(importer);
+        }
+        orders['buy-1'] = FILLED;
+        const ledger = snapshot().ledger;
+
+        const result = await importer.checkPendingBuy({ tradeId: trade.id });
+
+        assert.equal(result.success, false);
+        assert.match(result.error, error);
+        assert.deepEqual(snapshot().ledger, ledger);
+        assert.equal(store.getById(trade.id).status, STATUS.BUY_PENDING);
+        assert.match(store.getById(trade.id).lastCheck.error, error);
+      });
+    }
+
+    for (const [name, order, error] of /** @type {const} */ ([
+      ['cancelled with no executions', { status: 'CANCELLED', completionPercentage: 0, filledSize: 0 }, /no executions/],
+      ['larger than the sell', { status: 'FILLED', completionPercentage: 100, filledSize: 0.005 }, /more than the 0\.003/],
+    ])) {
+      it(`importSell refuses a linked buy ${name} before ingesting the sell`, async () => {
+        const { importer, orders } = setup();
+        orders['buy-1'] = order;
+
+        const result = await importer.importSell({ sellOrderId: 'sell-1', existingBuyOrderId: 'buy-1' });
+
+        assert.equal(result.success, false);
+        assert.match(result.error, error);
+        assert.equal(fillLedger.getFillCount(), 0);
+        assert.deepEqual(store.getAll(), []);
+      });
+    }
+
+    it('sizes a cancelled buy by what it executed, on a first and a replacement link', async () => {
+      const { importer, orders } = setup();
+      // 0.003 of a 0.005 order: it covers the sell and can fill no further.
+      orders['buy-1'] = { status: 'CANCELLED', completionPercentage: 60, filledSize: 0.003 };
+      orders['buy-2'] = orders['buy-1'];
+
+      const first = await importer.importSell({ sellOrderId: 'sell-1', existingBuyOrderId: 'buy-1' });
+      const { trade } = await importer.importSell({ sellOrderId: 'sell-2' });
+      const replacement = await importer.retryRecovery({ tradeId: trade.id, existingBuyOrderId: 'buy-2' });
+
+      assert.equal(first.success, true);
+      assert.equal(replacement.success, true);
+    });
+
+    it('rechecks ownership after the order lookup before linking a replacement', async () => {
+      const { importer, adapter } = setup();
+      const { trade } = await importer.importSell({ sellOrderId: 'sell-1' });
+      const getOrder = adapter.getOrder;
+      adapter.getOrder = async (orderId) => {
+        const order = await getOrder(orderId);
+        ownRows({ sellOrderId: 'engine-tp' });
+        return order;
+      };
+
+      const result = await importer.retryRecovery({ tradeId: trade.id, existingBuyOrderId: 'buy-1' });
+
+      assert.match(result.error, /already linked to sell engine-tp/);
+      assert.equal(store.getById(trade.id).buyOrderId, null);
+    });
+
+    it('accepts re-running importSell with the buy it already linked, before and after it settles', async () => {
+      const { importer, orders } = setup();
+      const payload = { sellOrderId: 'sell-1', existingBuyOrderId: 'buy-1' };
+      const first = await importer.importSell(payload);
+      assert.equal((await importer.importSell(payload)).success, true);
+      orders['buy-1'] = FILLED;
+      assert.equal((await importer.checkPendingBuy({ tradeId: first.trade.id })).completed, true);
+
+      const again = await importer.importSell(payload);
+
+      assert.equal(again.success, true);
+      assert.equal(again.trade.status, STATUS.COMPLETED);
+      assert.equal(again.trade.recoveryAttempts.length, 1);
+    });
+
+    for (const [name, metadata] of /** @type {const} */ ([
+      ['this sell\'s link and the seal derived from it', { sellOrderId: 'sell-1', consumedBy: { __legacy__: 0.003 } }],
+      ['this sell\'s consumption record', { consumedBy: { 'sell-1': 0.003 } }],
+    ])) {
+      it(`settles a buy whose rows already carry ${name}`, async () => {
+        const { importer, orders } = setup();
+        const { trade } = await importer.importSell({ sellOrderId: 'sell-1', existingBuyOrderId: 'buy-1' });
+        ownRows(metadata);
+        orders['buy-1'] = FILLED;
+
+        const result = await importer.checkPendingBuy({ tradeId: trade.id });
+
+        assert.equal(result.success, true);
+        assert.equal(result.completed, true);
+      });
+    }
+
+    it('holds the excess of an oversized linked buy open instead of booking it as reserves', async () => {
+      const { importer, orders, adapter } = setup();
+      const { trade } = await importer.importSell({ sellOrderId: 'sell-1', existingBuyOrderId: 'buy-1' });
+      orders['buy-1'] = { status: 'FILLED', completionPercentage: 100, filledSize: 0.005 };
+      adapter.getOrderFills = async () => [makeFill({ tradeId: 'link-big', orderId: 'buy-1', productId: PAIR, price: 95000, size: 0.005 })];
+
+      const result = await importer.checkPendingBuy({ tradeId: trade.id });
+
+      assert.equal(result.completed, true);
+      const [row] = fillLedger.getFillsForOrder('buy-1');
+      assert.deepEqual(row.consumedBy, { 'sell-1': 0.003 });
+      assert.equal(row.sellOrderId, 'sell-1');
+      const pnl = fillLedger.getDerivedRealizedPnL();
+      assert.ok(Math.abs(pnl.heldOpenAssetQty - 0.002) < 1e-9);
+      assert.equal(pnl.realizedAssetPnL, 0);
+    });
+
+    for (const [name, run] of /** @type {const} */ ([
+      ['importSell', (importer) => importer.importSell({ sellOrderId: 'sell-1', existingBuyOrderId: 'buy-1' })],
+      ['retryRecovery', (importer, tradeId) => importer.retryRecovery({ tradeId, existingBuyOrderId: 'buy-1' })],
+      ['checkPendingBuy', (importer, tradeId) => importer.checkPendingBuy({ tradeId })],
+    ])) {
+      it(`${name} takes the buy's lock before the sell's`, async () => {
+        const { importer } = setup();
+        const { trade } = await importer.importSell({
+          sellOrderId: 'sell-1', ...(name === 'checkPendingBuy' ? { existingBuyOrderId: 'buy-1' } : {}),
+        });
+        let pending;
+        let settled = false;
+
+        await store.withBuyLock('buy-1', async () => {
+          pending = run(importer, trade.id).then((result) => { settled = true; return result; });
+          for (let i = 0; i < 5; i++) await sleepTick();
+          assert.equal(settled, false, 'it waits for the buy');
+          // Holding the sell's lock while waiting would hang this, the deadlock.
+          let sellFree = false;
+          const probe = store.withSellLock('sell-1', async () => { sellFree = true; });
+          for (let i = 0; i < 5; i++) await sleepTick();
+          assert.equal(sellFree, true, 'the sell is still free while it waits');
+          await probe;
+        });
+
+        assert.equal((await pending).success, true);
+      });
+    }
+
+    it('reports a trade removed while a check waits for the buy', async () => {
+      const { importer } = setup();
+      const { trade } = await importer.importSell({ sellOrderId: 'sell-1', existingBuyOrderId: 'buy-1' });
+      let pending;
+
+      await store.withBuyLock('buy-1', async () => {
+        pending = importer.checkPendingBuy({ tradeId: trade.id });
+        store.removeTrade(trade.id);
+      });
+
+      assert.deepEqual(await pending, { success: false, error: `Manual trade ${trade.id} not found` });
+    });
+
+    it('takes the new buy\'s lock when the attempt changes while a check waits', async () => {
+      const { importer, orders } = setup();
+      const { trade } = await importer.importSell({ sellOrderId: 'sell-1', existingBuyOrderId: 'buy-1' });
+      orders['buy-2'] = { status: 'OPEN', completionPercentage: 0 };
+      let pending;
+      let settled = false;
+
+      await store.withBuyLock('buy-2', async () => {
+        await store.withBuyLock('buy-1', async () => {
+          pending = importer.checkPendingBuy({ tradeId: trade.id }).then((result) => { settled = true; return result; });
+          store.getById(trade.id).buyOrderId = 'buy-2';
+          store.getById(trade.id).recoveryAttempts[0].orderId = 'buy-2';
+        });
+        for (let i = 0; i < 5; i++) await sleepTick();
+        assert.equal(settled, false, 'it waits for the new buy');
+      });
+
+      assert.equal((await pending).orderStatus, 'OPEN');
+    });
+  });
+
+  // -----------------------------------------------------------------------
   // checkPendingBuy
   // -----------------------------------------------------------------------
   describe('checkPendingBuy', () => {
@@ -1973,7 +2236,7 @@ describe('Manual Trade Import', () => {
       await createImporter({ adapter: ex.adapter }).checkPendingBuy({ tradeId: second });
       assert.equal(store.getById(second).status, STATUS.BUY_CANCELLED);
 
-      // Both lookups are in flight before either links (different sell locks).
+      // Different sell locks, but the shared buy's lock orders them (#3621).
       ex.orders['shared-buy'] = { side: 'BUY', productId: 'BTC-USDC', status: 'OPEN', filledSize: 0 };
       let release;
       const gate = new Promise((r) => { release = r; });
@@ -1982,7 +2245,8 @@ describe('Manual Trade Import', () => {
       ex.adapter.getOrder = async (id) => { const o = await baseGetOrder(id); waiting++; await gate; return o; };
       const p1 = createImporter({ adapter: ex.adapter }).retryRecovery({ tradeId: first, existingBuyOrderId: 'shared-buy' });
       const p2 = createImporter({ adapter: ex.adapter }).retryRecovery({ tradeId: second, existingBuyOrderId: 'shared-buy' });
-      while (waiting < 2) await tick();
+      for (let i = 0; i < 5; i++) await tick();
+      assert.equal(waiting, 1, 'the second request waits for the buy');
       release();
       const results = await Promise.all([p1, p2]);
 

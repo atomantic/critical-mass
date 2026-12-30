@@ -625,6 +625,9 @@ describe('regime manual-trade IPC', () => {
     });
   }
 
+  /** The store's locks are covered by its own tests; here the work just runs. */
+  const withBuyThenSellLock = (_buyOrderId, _sellKey, fn) => fn();
+
   it('deletes a dismissed trade inside the stopped-fund write fence', async () => {
     const actions = [];
     const trade = { id: 'trade-1', status: 'dismissed', tradeType: 'sell' };
@@ -644,7 +647,7 @@ describe('regime manual-trade IPC', () => {
     };
     const call = register({
       stoppedFundWrites,
-      getManualTradeStore: () => ({ getById: () => trade, removeTrade }),
+      getManualTradeStore: () => ({ getById: () => trade, removeTrade, withBuyThenSellLock }),
       getActiveLedger: () => ({}),
     });
 
@@ -662,6 +665,7 @@ describe('regime manual-trade IPC', () => {
       getManualTradeStore: () => ({
         getById: () => ({ id: 'trade-1', status: 'dismissed', tradeType: 'sell' }),
         removeTrade: () => { throw new Error('disk full'); },
+        withBuyThenSellLock,
       }),
       getActiveLedger: () => ({}),
     });

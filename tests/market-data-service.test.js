@@ -877,6 +877,97 @@ describe('startMarketDataService stop-during-start cancellation (issue #415)', (
   });
 });
 
+// A start() that throws after the WS feed and metrics interval are live must
+// be torn down (issue #3612). Driven through the registry factory with a fake
+// service, so the rejection is exact and no real feed or timer is involved.
+describe('startMarketDataService rejected start (issue #3612)', () => {
+  const { createMarketDataRegistry } = require('../src/engine/market-data-registry');
+  const EXCHANGE = 'test-mds-3612';
+  const key = (/** @type {string} */ e, /** @type {string} */ p) => `${e}::${p || 'default'}`;
+
+  /**
+   * Build a registry whose services are scripted per creation: each entry is
+   * the outcome of that service's start(). Records every service's stop() calls.
+   * @param {Array<{ start: () => Promise<any>, stop?: () => void }>} plans
+   */
+  const makeRegistry = (plans) => {
+    const created = [];
+    const registry = createMarketDataRegistry({
+      createMarketDataService: () => {
+        const plan = plans[created.length];
+        const svc = { stops: 0, start: plan.start, stop: () => { svc.stops += 1; plan.stop?.(); } };
+        created.push(svc);
+        return svc;
+      },
+      isSupported: () => true,
+      serviceKey: key,
+    });
+    return { registry, created };
+  };
+
+  it('stops the service, rethrows the error, and leaves nothing registered', async () => {
+    const boom = new Error('corrupt regime config');
+    const { registry, created } = makeRegistry([{ start: async () => { throw boom; } }]);
+
+    await assert.rejects(registry.startMarketDataService(EXCHANGE), (err) => err === boom);
+
+    assert.equal(created.length, 1);
+    assert.equal(created[0].stops, 1, 'the partially started service must be stopped');
+    assert.equal(registry.getMarketDataService(EXCHANGE), undefined);
+    assert.deepEqual(registry.getActiveMarketDataFunds(), [], 'the in-flight entry must be cleared');
+  });
+
+  it('every caller sharing the in-flight promise receives the same rejection', async () => {
+    const boom = new Error('start failed');
+    /** @type {() => void} */
+    let fail;
+    const gate = new Promise((_resolve, reject) => { fail = () => reject(boom); });
+    const { registry, created } = makeRegistry([{ start: () => gate }]);
+
+    const first = registry.startMarketDataService(EXCHANGE);
+    const second = registry.startMarketDataService(EXCHANGE);
+    fail();
+
+    const [a, b] = await Promise.allSettled([first, second]);
+    assert.equal(a.status, 'rejected');
+    assert.equal(b.status, 'rejected');
+    assert.equal(a.reason, boom);
+    assert.equal(b.reason, boom);
+    assert.equal(created.length, 1, 'overlapping starts still share one service');
+    assert.equal(created[0].stops, 1);
+  });
+
+  it('a throwing stop() during cleanup does not replace the original start error', async () => {
+    const boom = new Error('original start error');
+    const { registry, created } = makeRegistry([{
+      start: async () => { throw boom; },
+      stop: () => { throw new Error('stop failed'); },
+    }]);
+
+    await assert.rejects(registry.startMarketDataService(EXCHANGE), (err) => err === boom);
+    assert.equal(created[0].stops, 1, 'stop was attempted once');
+    assert.deepEqual(registry.getActiveMarketDataFunds(), []);
+  });
+
+  it('a fresh start for the same fund succeeds after a rejected one', async () => {
+    const { registry, created } = makeRegistry([
+      { start: async () => { throw new Error('first attempt'); } },
+      { start: async () => ({ success: true }) },
+    ]);
+
+    await assert.rejects(registry.startMarketDataService(EXCHANGE), /first attempt/);
+    const result = await registry.startMarketDataService(EXCHANGE);
+
+    assert.equal(result.success, true);
+    assert.equal(created.length, 2, 'the retry builds its own service');
+    assert.equal(created[0].stops, 1, 'only the rejected service was stopped');
+    assert.equal(created[1].stops, 0, 'the healthy service stays running');
+    assert.equal(registry.getMarketDataService(EXCHANGE), created[1]);
+    registry.stopAllMarketDataServices();
+    assert.equal(created[1].stops, 1);
+  });
+});
+
 // ---------------------------------------------------------------------------
 // A started service never writes the fund's ledger (issue #3060)
 // ---------------------------------------------------------------------------

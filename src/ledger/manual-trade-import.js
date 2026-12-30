@@ -25,7 +25,7 @@
 const { markReshaped } = require('../regime/recovery-targets');
 const { createNewBody, syncPositionState, mergeIntoBody, computeBuyOrderShortfall } = require('../regime/celestial-hierarchy');
 const { loadFundRegimeState, saveFundRegimeState } = require('../regime/regime-state-store');
-const { STATUS, INTENT_PHASE, SIZE_EPSILON, getUncoveredSize } = require('./manual-trade-store');
+const { STATUS, INTENT_PHASE, SIZE_EPSILON, getUncoveredSize, tradeOwnsBuy } = require('./manual-trade-store');
 const { FillValidationError, validateFillInput, LEGACY_CONSUMPTION_KEY } = require('./fill-ledger');
 const { isDcaConversionFill } = require('../dca-legacy/dca-converter');
 const { mapWithConcurrency } = require('../concurrency');
@@ -296,6 +296,79 @@ const createManualTradeImporter = ({
   };
 
   /**
+   * Why the buy's ledger rows say another owner already has it, or null. This
+   * sell's own link and consumption record are a retry, not a conflict — so is
+   * the `__legacy__` seal the engine derives from that link on start. Any other
+   * `sellOrderId` refuses, even one recalculateCycles stamped for display: the
+   * ledger cannot tell the two apart, so it is never overwritten.
+   * @param {string} buyOrderId
+   * @param {string} sellOrderId
+   * @param {string} verb - What the buy would do to the sell, for the message
+   * @returns {string|null}
+   */
+  const findBuyRowConflict = (buyOrderId, sellOrderId, verb) => {
+    for (const row of fillLedger.getFillsForOrder(buyOrderId)) {
+      if (row.bodyId || row.isBodyOwned) {
+        return `Buy order ${buyOrderId} is owned by celestial body ${row.bodyId || '(unknown)'}; it cannot ${verb} sell ${sellOrderId}`;
+      }
+      if (row.sellOrderId && row.sellOrderId !== sellOrderId) {
+        return `Buy order ${buyOrderId} is already linked to sell ${row.sellOrderId}; it cannot ${verb} sell ${sellOrderId}`;
+      }
+      const consumer = Object.keys(row.consumedBy || {}).find((key) => key !== sellOrderId
+        && !(key === LEGACY_CONSUMPTION_KEY && row.sellOrderId === sellOrderId));
+      if (consumer) return `Buy order ${buyOrderId} was already consumed by sale ${consumer}; it cannot ${verb} sell ${sellOrderId}`;
+    }
+    return null;
+  };
+
+  /**
+   * Why recovering `sellOrderId` with this buy would take it from another
+   * manual trade, another sale or a celestial body, or null (issue #3621).
+   * Unreadable regime state cannot prove the buy free, so it fails closed.
+   * @param {string} buyOrderId
+   * @param {string} sellOrderId
+   * @param {{ignoreTradeId?: string}} [opts] - The trade that is doing the linking
+   * @returns {string|null}
+   */
+  const findBuyOwnershipConflict = (buyOrderId, sellOrderId, { ignoreTradeId } = {}) => {
+    const owner = store.getAll().find((t) => t.id !== ignoreTradeId && t.status !== STATUS.DISMISSED && tradeOwnsBuy(t, buyOrderId));
+    if (owner) return `Buy order ${buyOrderId} already belongs to manual trade ${owner.id}`;
+    const linked = findBuyRowConflict(buyOrderId, sellOrderId, 'recover');
+    if (linked) return linked;
+    let body;
+    try {
+      body = findPersistedBody(buyOrderId);
+    } catch (err) {
+      return `Cannot verify body ownership of buy ${buyOrderId}: ${err.message}`;
+    }
+    return body ? `Celestial body ${body.id} already owns buy ${buyOrderId}; it cannot recover sell ${sellOrderId}` : null;
+  };
+
+  /**
+   * Why an order cannot be linked as the recovery for `remaining`, or null.
+   * getOrder does not report an order's full size, but once it has executed
+   * anything the completion percentage reveals it; an untouched open order
+   * cannot be sized this way. A cancelled order can fill no further, so only
+   * what it executed counts.
+   * @param {Object} order - Exchange order record
+   * @param {string} buyOrderId
+   * @param {number} remaining - Sold quantity still to recover
+   * @returns {string|null}
+   */
+  const findUnlinkableBuyReason = (order, buyOrderId, remaining) => {
+    if (isNeverExecuted(order)) {
+      return `Replacement buy ${buyOrderId} is already ${String(order.status).toUpperCase()} with no executions — it cannot recover anything`;
+    }
+    const executed = Number(order.filledSize) || 0;
+    const completion = Number(order.completionPercentage) || 0;
+    const orderSize = completion > 0 && !isCancelledStatus(order) ? Math.max(executed, (executed * 100) / completion) : executed;
+    if (orderSize > remaining + SIZE_EPSILON) {
+      return `Replacement buy ${buyOrderId} is for ${orderSize}, more than the ${remaining} still to recover`;
+    }
+    return null;
+  };
+
+  /**
    * Sell-first recovery import: record a manual sell and optionally place (or
    * link) the buy that recovers the sold asset.
    *
@@ -315,7 +388,7 @@ const createManualTradeImporter = ({
     // Serialize per sell on the store (shared by every importer instance) so
     // overlapping requests cannot both pass the buyOrderId check and place a
     // duplicate recovery buy while the first placement is still awaiting.
-    return store.withSellLock(sellOrderId, () =>
+    return store.withBuyThenSellLock(existingBuyOrderId, sellOrderId, () =>
       importSellLocked({ sellOrderId, existingBuyOrderId, note, placingRecoveryBuy, buyPrice }));
   };
 
@@ -329,8 +402,24 @@ const createManualTradeImporter = ({
     // A linked existing buy must really be a buy of this fund's product before
     // anything is persisted (issue #1023).
     if (existingBuyOrderId) {
-      const invalidLink = await verifyOrderIdentity(null, existingBuyOrderId, 'buy');
+      let order;
+      try {
+        order = await adapter.getOrder(existingBuyOrderId);
+      } catch (err) {
+        return fail(`Cannot verify identity of order ${existingBuyOrderId}: ${err.message}`);
+      }
+      const invalidLink = await verifyOrderIdentity(null, existingBuyOrderId, 'buy', order);
       if (invalidLink) return fail(invalidLink);
+      // Only a new link is checked: a trade that already has a buy is either a
+      // retry of that link or refused below (issue #3621). Refusing here,
+      // before the sell is ingested, leaves nothing behind.
+      const known = store.getAll().find((t) => t.sellOrderId === sellOrderId);
+      if (!known?.buyOrderId) {
+        const soldSize = /** @type {Object[]} */ (sellFills).reduce((sum, f) => sum + f.size, 0);
+        const refusal = findUnlinkableBuyReason(order, existingBuyOrderId, soldSize)
+          || findBuyOwnershipConflict(existingBuyOrderId, sellOrderId, { ignoreTradeId: known?.id });
+        if (refusal) return fail(refusal);
+      }
     }
     const { tradeIds, totalSize, totalQuote } = ingestAdapterFills(fillLedger, /** @type {Object[]} */ (sellFills), sellOrderId, 'sell', quoteCurrency);
     fillLedger.persist();
@@ -364,6 +453,9 @@ const createManualTradeImporter = ({
       // Re-linking the order already on record is a retry, not a new attempt:
       // relinking would reopen a settled (filled or cancelled) order as pending.
       if (!trade.buyOrderId) {
+        // Again after the awaits, synchronously with the link.
+        const conflict = findBuyOwnershipConflict(existingBuyOrderId, sellOrderId, { ignoreTradeId: trade.id });
+        if (conflict) return fail(conflict);
         store.linkExistingBuy(trade.id, existingBuyOrderId);
         log.info(`ℹ️ 📝 [${exchange}] Manual trade: linked existing buy order ${existingBuyOrderId}`, { orderId: existingBuyOrderId });
       }
@@ -538,8 +630,17 @@ const createManualTradeImporter = ({
       return store.withBuyLock(trade.buyOrderId, () => checkPendingTpLocked(tradeId));
     }
     // Shares importSell/retryRecovery's lock so an attempt is never settled
-    // while a concurrent request is deciding whether to replace it.
-    return store.withSellLock(recoveryLockKey(trade), () => checkPendingBuyLocked(tradeId));
+    // while a concurrent request is deciding whether to replace it, and the
+    // buy's lock because settling writes the buy's ledger rows.
+    const { buyOrderId } = trade;
+    const result = await store.withBuyThenSellLock(buyOrderId, recoveryLockKey(trade), async () => {
+      const current = store.getById(tradeId);
+      // Removed while we waited for the locks.
+      if (!current) return fail(`Manual trade ${tradeId} not found`);
+      // The attempt was replaced: go again under the new buy's lock.
+      return current.buyOrderId === buyOrderId ? checkPendingBuyLocked(tradeId) : null;
+    });
+    return result || checkPendingBuy(payload);
   };
 
   const checkPendingBuyLocked = async (tradeId) => {
@@ -611,8 +712,20 @@ const createManualTradeImporter = ({
     }
 
     const remainingBefore = getUncoveredSize(trade);
+    // Synchronous with the writes below. A buy that executed nothing writes no
+    // rows, so its attempt still settles.
+    if (buyFills.length > 0) {
+      const conflict = findBuyOwnershipConflict(buyOrderId, /** @type {string} */ (trade.sellOrderId), { ignoreTradeId: tradeId });
+      if (conflict) return checkFailed(conflict);
+    }
     const { tradeIds, totalSize, totalQuote } = ingestAdapterFills(fillLedger, /** @type {Object[]} */ (buyFills), buyOrderId, 'buy', quoteCurrency);
     if (buyFills.length > 0) {
+      // A buy larger than what was left to recover closes only that much; the
+      // excess stays held open, not booked as reserves (issue #3088). Recorded
+      // first because the link below persists at once.
+      if (totalSize > remainingBefore + SIZE_EPSILON) {
+        fillLedger.recordBuyConsumption(buyOrderId, trade.sellOrderId, remainingBefore);
+      }
       // Pair the buy to its sell so it is not counted as an open position.
       fillLedger.annotateFillsByOrderId(buyOrderId, { sellOrderId: trade.sellOrderId });
     }
@@ -687,7 +800,7 @@ const createManualTradeImporter = ({
 
     const trade = store.getById(tradeId);
     if (!trade) return fail(`Manual trade ${tradeId} not found`);
-    return store.withSellLock(recoveryLockKey(trade), () => (existingBuyOrderId
+    return store.withBuyThenSellLock(existingBuyOrderId, recoveryLockKey(trade), () => (existingBuyOrderId
       ? linkReplacementLocked(tradeId, existingBuyOrderId)
       : placeReplacementLocked(tradeId, recoveryBuyPrice)));
   };
@@ -732,24 +845,12 @@ const createManualTradeImporter = ({
     if (canonicalProduct(exchange, order.productId) !== canonicalProduct(exchange, productId)) {
       return fail(`Order ${buyOrderId} is for ${order.productId || 'an unreported product'}, not this fund's ${productId}`);
     }
-    const executed = Number(order.filledSize) || 0;
-    if (isCancelledStatus(order) && executed <= SIZE_EPSILON) {
-      return fail(`Replacement buy ${buyOrderId} is already ${String(order.status).toUpperCase()} with no executions — it cannot recover anything`);
-    }
-    // getOrder does not report an order's full size, but once it has executed
-    // anything the completion percentage reveals it; refuse one that would
-    // over-recover. (An untouched open order cannot be sized this way.)
-    const completion = Number(order.completionPercentage) || 0;
-    const orderSize = completion > 0 ? Math.max(executed, (executed * 100) / completion) : executed;
     const remaining = getUncoveredSize(trade);
-    if (orderSize > remaining + SIZE_EPSILON) {
-      return fail(`Replacement buy ${buyOrderId} is for ${orderSize}, more than the ${remaining} still to recover`);
-    }
     // Checked after the await, synchronously with the link below, so two
     // sells racing to link the same order cannot both claim it.
-    const owner = store.getAll().find((t) => t.id !== trade.id
-      && (t.buyOrderId === buyOrderId || (t.recoveryAttempts || []).some((a) => a.orderId === buyOrderId)));
-    if (owner) return fail(`Buy order ${buyOrderId} already belongs to manual trade ${owner.id}`);
+    const refused = findUnlinkableBuyReason(order, buyOrderId, remaining)
+      || findBuyOwnershipConflict(buyOrderId, /** @type {string} */ (trade.sellOrderId), { ignoreTradeId: trade.id });
+    if (refused) return fail(refused);
 
     store.linkExistingBuy(trade.id, buyOrderId);
     log.info(`ℹ️ 📝 [${exchange}] Manual trade: linked replacement recovery buy ${buyOrderId}`, { tradeId, orderId: buyOrderId, remaining });
@@ -760,6 +861,14 @@ const createManualTradeImporter = ({
   const bodyOwnsOrder = (body, bodyId, buyOrderId) => body.id === bodyId
     || body.sourceOrderIds?.includes(buyOrderId)
     || body.buyOrders?.some((order) => order.orderId === buyOrderId);
+
+  /**
+   * The body saved on regime-state.json that owns this buy, if any.
+   * @param {string} buyOrderId
+   * @param {string|null} [bodyId]
+   */
+  const findPersistedBody = (buyOrderId, bodyId = null) => loadFundRegimeState(exchange, pair)
+    .position?.celestialBodies?.find((body) => bodyOwnsOrder(body, bodyId, buyOrderId));
 
   /**
    * Persist a freshly created body when no engine is running. The engine picks
@@ -804,8 +913,7 @@ const createManualTradeImporter = ({
    * @returns {{bodyId: string, tier?: string, live: true, tpOrderId?: string|null, tpPrice?: number} | {bodyId: string, live: false, sellOrderId: string, tier?: undefined} | null}
    */
   const findCommittedBody = (buyOrderId, bodyId, closingSaleOnly = false) => {
-    const persisted = loadFundRegimeState(exchange, pair).position?.celestialBodies
-      ?.find((body) => bodyOwnsOrder(body, bodyId, buyOrderId));
+    const persisted = findPersistedBody(buyOrderId, bodyId);
     if (persisted) {
       const { id, tier, tpOrderId, tpPrice } = persisted;
       return { bodyId: id, tier, live: true, tpOrderId, tpPrice };
@@ -1005,7 +1113,7 @@ const createManualTradeImporter = ({
     // store without its bodyId. The ledger normally retains the link; the
     // persisted body's order bookkeeping also recovers a missing annotation.
     const persistedBodyId = !trade.bodyId && !ledgerBodyId
-      ? loadFundRegimeState(exchange, pair).position?.celestialBodies?.find((body) => bodyOwnsOrder(body, null, buyOrderId))?.id
+      ? findPersistedBody(buyOrderId)?.id
       : null;
     let currentBodyId = ledgerBodyId || trade.bodyId || persistedBodyId;
     if (currentBodyId || trade.status === STATUS.TP_PENDING) {
@@ -1367,11 +1475,8 @@ const createManualTradeImporter = ({
 
     // A paired import claims both whole orders (issue #1802), so it holds both
     // legs' locks: the buy's (shared with importBuy and body recovery) and the
-    // sell's (shared with importSell and every recovery operation). Every
-    // pair takes buy before sell and no other path nests them, so two
-    // overlapping pairs can never wait on each other in a cycle.
-    return store.withBuyLock(buyOrderId, () =>
-      store.withSellLock(sellOrderId, () => importPairLocked(parsed.payload)));
+    // sell's (shared with importSell and every recovery operation).
+    return store.withBuyThenSellLock(buyOrderId, sellOrderId, () => importPairLocked(parsed.payload));
   };
 
   /**
@@ -1390,16 +1495,8 @@ const createManualTradeImporter = ({
     const stored = store.findPairConflict(buyOrderId, sellOrderId);
     if (stored) return stored;
 
-    for (const row of fillLedger.getFillsForOrder(buyOrderId)) {
-      if (row.bodyId || row.isBodyOwned) {
-        return `Buy order ${buyOrderId} is owned by celestial body ${row.bodyId || '(unknown)'}; it cannot be paired with sell ${sellOrderId}`;
-      }
-      if (row.sellOrderId && row.sellOrderId !== sellOrderId) {
-        return `Buy order ${buyOrderId} is already linked to sell ${row.sellOrderId}; it cannot be paired with sell ${sellOrderId}`;
-      }
-      const consumer = Object.keys(row.consumedBy || {}).find((key) => key !== sellOrderId);
-      if (consumer) return `Buy order ${buyOrderId} was already consumed by sale ${consumer}; it cannot be paired with sell ${sellOrderId}`;
-    }
+    const linked = findBuyRowConflict(buyOrderId, sellOrderId, 'be paired with');
+    if (linked) return linked;
     for (const row of fillLedger.getFillsForOrder(sellOrderId)) {
       if (row.bodyId || row.isBodyOwned || row.bodyBooked || row.bodyPnl != null || row.satellitePnl != null) {
         return `Sell order ${sellOrderId} was already booked by the engine${row.bodyId ? ` against body ${row.bodyId}` : ''}; it cannot be paired with buy ${buyOrderId}`;

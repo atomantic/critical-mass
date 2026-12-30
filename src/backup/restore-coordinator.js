@@ -85,7 +85,8 @@ const MAX_CONCURRENT_FUND_RESTARTS = 4;
 
 /**
  * Result of the optional pre-restore recovery archive.
- * @typedef {{success: boolean, filename?: string, error?: string}} RecoveryPointResult
+ * `warnings` are problems left behind either way, such as an engine that did not resume.
+ * @typedef {{success: boolean, filename?: string, error?: string, warnings?: string[]}} RecoveryPointResult
  */
 
 /**
@@ -345,7 +346,7 @@ const noteRestartOutcome = (message, { restarted, failed }) => {
  * @param {(() => Promise<RecoveryPointResult>) | undefined} createRecoveryPoint
  * @param {{info: Function, error: Function}} logger
  * @param {string} filename - Archive being restored, for log context
- * @returns {Promise<{filename: string} | {error: string} | null>} null when no recovery point is configured
+ * @returns {Promise<{filename: string, warnings: string[]} | {error: string, warnings: string[]} | null>} null when no recovery point is configured
  */
 const saveRecoveryPoint = async (createRecoveryPoint, logger, filename) => {
   if (!createRecoveryPoint) return null;
@@ -353,17 +354,21 @@ const saveRecoveryPoint = async (createRecoveryPoint, logger, filename) => {
   const result = await Promise.resolve()
     .then(() => createRecoveryPoint())
     .then((r) => r, (err) => ({ success: false, error: err.message }));
+  const warnings = result?.warnings ?? [];
+  if (warnings.length > 0) {
+    logger.error(`❌ 💾 Pre-restore recovery archive warnings: ${warnings.join('; ')}`, { action: 'restore-backup', filename, warnings });
+  }
   if (result?.success === true && typeof result.filename === 'string') {
     logger.info(`ℹ️ 💾 Pre-restore recovery archive saved: ${result.filename}`, {
       action: 'restore-backup', filename, recoveryPoint: result.filename,
     });
-    return { filename: result.filename };
+    return { filename: result.filename, warnings };
   }
   const error = result?.error || 'archive creation returned no file';
   logger.error(`❌ 💾 Pre-restore recovery archive failed before restoring ${filename}: ${error} — continuing without an undo point`, {
     action: 'restore-backup', filename, error,
   });
-  return { error };
+  return { error, warnings };
 };
 
 /**
@@ -504,6 +509,7 @@ const applyRestoreUnderLock = async ({
   if (recoveryPoint && 'error' in recoveryPoint) {
     warnings.push(`Could not save a pre-restore recovery archive (${recoveryPoint.error}); this restore cannot be undone from an archive.`);
   }
+  if (recoveryPoint) warnings.push(...recoveryPoint.warnings);
 
   // A throwing applier (ENOSPC mid-copy, unreadable archive) must still reach
   // the reload below.

@@ -1354,6 +1354,193 @@ describe('backup-service — unrestorable archives never displace usable recover
   });
 });
 
+describe('backup-service — transient unzip failures are retried, not remembered (#3615)', () => {
+  const { ledgerOf } = require('./helpers/ledger-fixture');
+  const { validateBackupArchiveAsync } = require('../src/backup/backup-archive');
+  const baseConfigFile = path.join(DATA_DIR, '__base_3615__.json');
+  const paths = { dataDir: DATA_DIR, baseConfigFile };
+  const fundDir = path.join(DATA_DIR, 'coinbase', 'BTC-USDC');
+  const ledgerFile = path.join(fundDir, 'fill-ledger.json');
+  const realUnzip = spawnSync('which', ['unzip']).stdout.toString().trim();
+  let fakeBin;
+  let failSwitch;
+  let archive;
+  let archivePath;
+  let fixtureRuns = 0;
+
+  // The unzip shim fails only the call whose first flag the switch names (`<flag>|disk` exits 50,
+  // `<flag>|crc` exits 2 like a CRC mismatch) and runs the real binary otherwise.
+  const failUnzip = (spec) => fs.writeFileSync(failSwitch, spec);
+  const healUnzip = () => fs.rmSync(failSwitch, { force: true });
+
+  beforeEach(async () => {
+    fs.rmSync(BACKUP_DIR, { recursive: true, force: true });
+    fs.mkdirSync(fundDir, { recursive: true });
+    fs.writeFileSync(baseConfigFile, JSON.stringify({ exchanges: { coinbase: { pairs: { 'BTC-USDC': { productId: 'BTC-USDC' } } } } }));
+    fs.writeFileSync(ledgerFile, JSON.stringify(ledgerOf('t1')));
+    const created = await createBackup({ paths });
+    assert.equal(created.success, true, created.error);
+    // createBackup caches the verdict it earned at publish time under the old path. Rename to a
+    // fresh name so the listing below is a cold first look that actually runs unzip.
+    archive = `backup-2020-01-01T00-00-00-3615-${++fixtureRuns}.zip`;
+    fs.renameSync(path.join(BACKUP_DIR, created.filename), path.join(BACKUP_DIR, archive));
+    archivePath = path.join(BACKUP_DIR, archive);
+    fakeBin = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-3615-unzip-'));
+    failSwitch = path.join(fakeBin, 'fail');
+    fs.writeFileSync(path.join(fakeBin, 'unzip'), `#!/bin/sh
+spec=$(cat "${failSwitch}" 2>/dev/null)
+case "$spec" in
+  "$1|disk") echo "disk full" >&2; exit 50 ;;
+  "$1|crc") exit 2 ;;
+  "$1|kill") kill -TERM $$ ;;
+  "$1|exit"*) exit "\${spec#"$1|exit"}" ;;
+esac
+exec ${realUnzip} "$@"
+`, { mode: 0o755 });
+    process.env.PATH = `${fakeBin}${path.delimiter}${originalPath}`;
+  });
+
+  afterEach(() => {
+    process.env.PATH = originalPath;
+    fs.rmSync(fakeBin, { recursive: true, force: true });
+    fs.rmSync(path.join(DATA_DIR, 'coinbase'), { recursive: true, force: true });
+    fs.rmSync(baseConfigFile, { force: true });
+    fs.rmSync(BACKUP_DIR, { recursive: true, force: true });
+  });
+
+  for (const flag of ['-tq', '-Z1', '-p']) {
+    it(`reports exit 50 from unzip ${flag} as transient, not as a corrupt or legacy archive`, async () => {
+      failUnzip(`${flag}|disk`);
+      const verdict = await validateBackupArchiveAsync(archivePath, { allowLegacy: true });
+      assert.equal(verdict.ok, false);
+      assert.equal(verdict.transient, true);
+      assert.equal(verdict.code, 'verify-unavailable');
+    });
+  }
+
+  it('reports a spawn error (no unzip binary) as transient', async () => {
+    process.env.PATH = '';
+    const verdict = await validateBackupArchiveAsync(archivePath, { allowLegacy: true });
+    process.env.PATH = `${fakeBin}${path.delimiter}${originalPath}`;
+    assert.equal(verdict.ok, false);
+    assert.equal(verdict.transient, true);
+    assert.match(verdict.error, /ENOENT/);
+  });
+
+  for (const flag of ['-tq', '-Z1', '-p']) {
+    it(`retries a backup after a transient unzip ${flag} failure instead of remembering it as invalid`, async () => {
+      failUnzip(`${flag}|disk`);
+      assert.deepEqual(await listBackups(), [], 'not listed while the check is unavailable');
+      assert.equal(await getNewestBackupTimeAsync(), null);
+      healUnzip();
+      const listed = await listBackups();
+      assert.deepEqual(listed.map((b) => b.filename), [archive]);
+      assert.equal(await getNewestBackupTimeAsync(), Date.parse(listed[0].createdAt));
+    });
+  }
+
+  it('retries after unzip is killed by a signal, which leaves no exit status and is not a verdict on the archive', async () => {
+    failUnzip('-tq|kill');
+    const verdict = await validateBackupArchiveAsync(archivePath, { allowLegacy: true });
+    assert.equal(verdict.ok, false);
+    assert.equal(verdict.transient, true);
+    assert.deepEqual(await listBackups(), []);
+    healUnzip();
+    assert.deepEqual((await listBackups()).map((b) => b.filename), [archive]);
+  });
+
+  for (const code of [4, 7, 80]) {
+    it(`retries a backup after unzip exits ${code} (memory or interruption), instead of remembering it as invalid`, async () => {
+      failUnzip(`-tq|exit${code}`);
+      const verdict = await validateBackupArchiveAsync(archivePath, { allowLegacy: true });
+      assert.equal(verdict.transient, true);
+      assert.deepEqual(await listBackups(), []);
+      healUnzip();
+      assert.deepEqual((await listBackups()).map((b) => b.filename), [archive]);
+    });
+  }
+
+  it('inspect reports unzip exit 80 on the manifest read as verify-unavailable, not as a legacy archive', async () => {
+    failUnzip('-p|exit80');
+    const inspected = await inspectBackup(archive, { paths });
+    healUnzip();
+    assert.equal(inspected.success, false);
+    assert.equal(inspected.code, 'verify-unavailable');
+    assert.notEqual(inspected.legacy, true);
+  });
+
+  it('keeps a CRC-style unzip failure cached as invalid, so it is not retried on every listing', async () => {
+    failUnzip('-tq|crc');
+    const verdict = await validateBackupArchiveAsync(archivePath, { allowLegacy: true });
+    assert.equal(verdict.ok, false);
+    assert.equal(verdict.transient, undefined);
+    assert.deepEqual(await listBackups(), []);
+    healUnzip();
+    assert.deepEqual(await listBackups(), [], 'a real integrity verdict is cached');
+  });
+
+  it('still rejects real corruption as non-transient: a CRC mismatch, a missing manifest and a malformed manifest', async () => {
+    healUnzip();
+    const staging = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-3615-corrupt-'));
+    try {
+      // Stored (uncompressed) member with one payload byte flipped after zipping: a real CRC mismatch.
+      fs.writeFileSync(path.join(staging, 'backup-manifest.json'), '{"manifestVersion":1,"createdAt":"2026-01-01T00:00:00Z","config":{},"CRCPROBE":1}');
+      const crcZip = path.join(staging, 'crc.zip');
+      assert.equal(spawnSync('zip', ['-q', '-0', crcZip, 'backup-manifest.json'], { cwd: staging }).status, 0);
+      const bytes = fs.readFileSync(crcZip);
+      bytes[bytes.indexOf('CRCPROBE')] = 0x58;
+      fs.writeFileSync(crcZip, bytes);
+      const crc = await validateBackupArchiveAsync(crcZip, { allowLegacy: true });
+      assert.equal(crc.ok, false);
+      assert.equal(crc.transient, undefined, 'a CRC mismatch is a verdict on the archive');
+
+      fs.writeFileSync(path.join(staging, 'notes.txt'), 'no manifest here');
+      const noManifestZip = path.join(staging, 'no-manifest.zip');
+      assert.equal(spawnSync('zip', ['-q', noManifestZip, 'notes.txt'], { cwd: staging }).status, 0);
+      const missing = await validateBackupArchiveAsync(noManifestZip, { allowLegacy: false });
+      assert.equal(missing.ok, false);
+      assert.equal(missing.transient, undefined, 'a missing manifest is a verdict on the archive');
+
+      fs.writeFileSync(path.join(staging, 'backup-manifest.json'), '{"manifestVersion":');
+      const badJsonZip = path.join(staging, 'bad-json.zip');
+      assert.equal(spawnSync('zip', ['-q', badJsonZip, 'backup-manifest.json'], { cwd: staging }).status, 0);
+      const malformed = await validateBackupArchiveAsync(badJsonZip, { allowLegacy: true });
+      assert.equal(malformed.ok, false);
+      assert.equal(malformed.transient, undefined, 'malformed JSON is a verdict on the archive');
+
+      // Exit 51 is an archive that ends early: real truncation, not this machine.
+      failUnzip('-tq|exit51');
+      const truncated = await validateBackupArchiveAsync(crcZip, { allowLegacy: true });
+      assert.equal(truncated.ok, false);
+      assert.equal(truncated.transient, undefined, 'an early end of archive is a verdict on the archive');
+      healUnzip();
+    } finally {
+      fs.rmSync(staging, { recursive: true, force: true });
+    }
+  });
+
+  it('refuses a restore whose staging unzip hits a transient failure, changing no files', async () => {
+    // Differ from the archived ledger, so a restore that wrongly wrote the archive's copy would show.
+    fs.writeFileSync(ledgerFile, JSON.stringify(ledgerOf('live-after-backup')));
+    const before = fs.readFileSync(ledgerFile, 'utf8');
+    failUnzip('-q|disk');
+    const result = await restoreBackup(archive, { paths });
+    healUnzip();
+    assert.equal(result.success, false);
+    assert.equal(result.code, 'verify-unavailable');
+    assert.equal(fs.readFileSync(ledgerFile, 'utf8'), before);
+  });
+
+  it('inspect reports a transient manifest read as verify-unavailable, not as a legacy archive', async () => {
+    failUnzip('-p|disk');
+    const inspected = await inspectBackup(archive, { paths });
+    healUnzip();
+    assert.equal(inspected.success, false);
+    assert.equal(inspected.code, 'verify-unavailable');
+    assert.notEqual(inspected.legacy, true);
+  });
+});
+
 describe('backup-service — telemetry exclusion and two-phase finalization (#2823)', () => {
   const root = path.join(DATA_DIR, 'telemetry-fixture');
   afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
