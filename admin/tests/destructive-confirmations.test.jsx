@@ -58,7 +58,7 @@ it('trade delete requires confirmation; Cancel and Escape preserve data; failed 
 })
 it('provider delete names the default provider, waits for confirmation, and stays open with the server error', async () => {
   render(<AIProviders />)
-  const trigger = await screen.findByRole('button', { name: 'Delete' })
+  const trigger = await screen.findByRole('button', { name: 'Delete OpenAI' })
   fireEvent.click(trigger)
   expect(writes).toHaveLength(0)
   expect(screen.getByRole('heading', { name: 'Delete provider "OpenAI"?' })).toBeTruthy()

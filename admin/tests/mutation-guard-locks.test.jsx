@@ -379,10 +379,10 @@ describe('AIProviders per-provider request ownership for connectivity tests', ()
 
     renderWithToasts(<AIProviders />)
     const primaryCard = (await screen.findByRole('heading', { name: 'Primary API' })).closest('.rounded-lg')
-    fireEvent.click(within(primaryCard).getByRole('button', { name: 'Test' }))
+    fireEvent.click(within(primaryCard).getByRole('button', { name: 'Test Primary API' }))
 
     // Edit and save while test is still in flight
-    fireEvent.click(within(primaryCard).getByRole('button', { name: 'Edit' }))
+    fireEvent.click(within(primaryCard).getByRole('button', { name: 'Edit Primary API' }))
     const dialog = within(screen.getByRole('dialog', { name: 'Edit Provider' }))
     fireEvent.change(dialog.getByLabelText('Name *'), { target: { value: 'Primary API v2' } })
     fireEvent.click(dialog.getByRole('button', { name: 'Save' }))
@@ -410,11 +410,11 @@ describe('AIProviders per-provider request ownership for connectivity tests', ()
     const primaryCard = (await screen.findByRole('heading', { name: 'Primary API' })).closest('.rounded-lg')
     const secondaryCard = screen.getByRole('heading', { name: 'Secondary API' }).closest('.rounded-lg')
 
-    fireEvent.click(within(primaryCard).getByRole('button', { name: 'Test' }))
-    fireEvent.click(within(secondaryCard).getByRole('button', { name: 'Test' }))
+    fireEvent.click(within(primaryCard).getByRole('button', { name: 'Test Primary API' }))
+    fireEvent.click(within(secondaryCard).getByRole('button', { name: 'Test Secondary API' }))
 
     // Toggle p1 while both tests are in flight
-    fireEvent.click(within(primaryCard).getByRole('button', { name: 'Disable' }))
+    fireEvent.click(within(primaryCard).getByRole('button', { name: 'Disable Primary API' }))
 
     await act(async () => {
       p1Deferred.resolve(jsonReply({ success: true, version: 'stale-p1' }))
@@ -443,9 +443,9 @@ describe('AIProviders per-provider request ownership for connectivity tests', ()
 
     renderWithToasts(<AIProviders />)
     const primaryCard = (await screen.findByRole('heading', { name: 'Primary API' })).closest('.rounded-lg')
-    fireEvent.click(within(primaryCard).getByRole('button', { name: 'Test' }))
+    fireEvent.click(within(primaryCard).getByRole('button', { name: 'Test Primary API' }))
 
-    fireEvent.click(within(primaryCard).getByRole('button', { name: 'Delete' }))
+    fireEvent.click(within(primaryCard).getByRole('button', { name: 'Delete Primary API' }))
     const dialog = screen.getByRole('dialog')
     fireEvent.click(within(dialog).getByRole('button', { name: 'Delete provider' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
