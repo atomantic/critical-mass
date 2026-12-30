@@ -37,13 +37,15 @@ const scrubSecretText = (text, secrets = []) => {
     .replace(/sk-[A-Za-z0-9_-]{8,}/g, REDACTED);
 };
 
+// An indented `at …` line that ends in a source location, and all that follows.
+const STACK_FRAMES = /\r?\n[ \t]+at [^\n]*(?::\d+:\d+|\.[cm]?[jt]sx?:\d+|<anonymous>|\(native|\(index \d+)\)?[ \t\r]*(?:\n[\s\S]*)?$/;
+
 /**
  * Drop the V8 stack frames from an error message, keeping the message's own
- * lines. V8 indents every frame, so an unindented line that starts with "at"
- * is ordinary text. Non-strings yield ''.
+ * lines. Non-strings yield ''.
  * @param {unknown} text
  */
-const stripStackFrames = (text) => (typeof text === 'string' ? text.replace(/\r?\n[ \t]+at [\s\S]*$/, '') : '');
+const stripStackFrames = (text) => (typeof text === 'string' ? text.replace(STACK_FRAMES, '') : '');
 
 /**
  * Remove complete reasoning blocks, preserving any unmatched opening tag.

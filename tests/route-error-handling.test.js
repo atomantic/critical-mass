@@ -186,7 +186,12 @@ describe('route error handling (issue #530)', () => {
     it('keeps ordinary multi-line messages, including time and host:port lines', () => {
       const message = 'service status:\nat 12:30 the service restarts\nat least two (see docs)\nplease retry';
       assert.equal(stripStackFrames(message), message);
-      for (const message of ['retry\nat 12:30\nplease wait', 'connection failed\nat localhost:8080\ncheck configuration']) {
+      for (const message of [
+        'retry\nat 12:30\nplease wait',
+        'connection failed\nat localhost:8080\ncheck configuration',
+        'Validation failed:\n  at least two items are required\n  please retry',
+        'retry\n  at 12:30\n  please wait',
+      ]) {
         assert.equal(stripStackFrames(message), message);
       }
     });
