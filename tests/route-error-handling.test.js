@@ -176,6 +176,7 @@ describe('route error handling (issue #530)', () => {
       '\n    at new Store (node:internal/x:1:2)',
       '\n    at /srv/My Projects/app.js:3:4',
       '\n    at <anonymous>',
+      '\nat handler (example.js:10:5)',
     ];
     for (const frame of frames) {
       it(`removes the frame ${JSON.stringify(frame.trim())} and everything after it`, () => {
@@ -191,6 +192,7 @@ describe('route error handling (issue #530)', () => {
         'connection failed\nat localhost:8080\ncheck configuration',
         'Validation failed:\n  at least two items are required\n  please retry',
         'retry\n  at 12:30\n  please wait',
+        'retry\n  at 12:30:45\n  please wait',
       ]) {
         assert.equal(stripStackFrames(message), message);
       }

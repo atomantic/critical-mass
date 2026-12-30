@@ -37,8 +37,9 @@ const scrubSecretText = (text, secrets = []) => {
     .replace(/sk-[A-Za-z0-9_-]{8,}/g, REDACTED);
 };
 
-// An indented `at …` line that ends in a source location, and all that follows.
-const STACK_FRAMES = /\r?\n[ \t]+at [^\n]*(?::\d+:\d+|\.[cm]?[jt]sx?:\d+|<anonymous>|\(native|\(index \d+)\)?[ \t\r]*(?:\n[\s\S]*)?$/;
+// An `at …` line that ends in a source location, and all that follows. The
+// non-digit before `:line:column` keeps a time such as 12:30:45.
+const STACK_FRAMES = /\r?\n[ \t]*at [^\n]*(?:\D:\d+:\d+|\.[cm]?[jt]sx?:\d+|<anonymous>|\(native|\(index \d+)\)?[ \t\r]*(?:\n[\s\S]*)?$/;
 
 /**
  * Drop the V8 stack frames from an error message, keeping the message's own
