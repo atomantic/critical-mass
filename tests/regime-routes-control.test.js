@@ -1406,3 +1406,199 @@ describe('regime operator and dry-run route forwarding', () => {
     });
   }
 });
+
+describe('POST /api/regime/bulk', () => {
+  afterEach(() => mock.restoreAll());
+
+  const MULTI_FUND_CONFIG = {
+    exchanges: {
+      coinbase: {
+        pairs: {
+          'BTC-USDC': { productId: 'BTC-USDC', enabled: true, dryRun: true, regime: { enabled: true, baseSizeUsdc: 10 } },
+          'ETH-USDC': { productId: 'ETH-USDC', enabled: true, dryRun: true, regime: { enabled: true, baseSizeUsdc: 10 } },
+          'SOL-USDC': { productId: 'SOL-USDC', enabled: true, dryRun: true, regime: { enabled: true, baseSizeUsdc: 10 } },
+        },
+      },
+      gemini: {
+        pairs: {
+          BTCUSD: { productId: 'BTCUSD', enabled: true, dryRun: true, regime: { enabled: true, baseSizeUsdc: 10 } },
+        },
+      },
+    },
+  };
+
+  const setupMultiApp = (ipcByExchange) => {
+    const registerRegimeRoutes = requireFreshRoutes();
+    setupFsMocks(MULTI_FUND_CONFIG);
+    const app = createFakeApp();
+    registerRegimeRoutes(app, { exchangeIPCMap: ipcByExchange });
+    return app;
+  };
+
+  it('rejects invalid actions and missing or empty targets with 400', async () => {
+    const app = setupMultiApp({
+      coinbase: { request: () => assert.fail('invalid bulk request reached IPC') },
+    });
+
+    for (const body of [
+      { action: 'close', targets: [{ exchange: 'coinbase', pair: 'BTC-USDC' }] },
+      { action: 'invalid', targets: [{ exchange: 'coinbase', pair: 'BTC-USDC' }] },
+      { action: 'stop', targets: [] },
+      { action: 'stop', targets: 'BTC-USDC' },
+      {},
+    ]) {
+      const res = await invoke(app, 'POST /api/regime/bulk', { body });
+      assert.equal(res.statusCode, 400);
+      assert.equal(res.body.success, false);
+    }
+  });
+
+  it('forwards start, stop, and reopen commands across mixed exchanges with LIFECYCLE_TIMEOUT_MS and logs one consolidated audit entry', async () => {
+    const loggerModule = require('../src/logger');
+    const infoLogs = [];
+    mock.method(loggerModule, 'createContextLogger', (ctx) => ({
+      info: (msg, data) => infoLogs.push({ ctx, msg, data }),
+      warn: (msg, data) => infoLogs.push({ ctx, msg, data }),
+      error: (msg, data) => infoLogs.push({ ctx, msg, data }),
+    }));
+
+    const coinbaseReq = mock.fn(async (_channel, _payload, exchange, pair) => ({
+      success: true,
+      status: { isRunning: true, exchange, pair },
+    }));
+    const geminiReq = mock.fn(async (_channel, _payload, exchange, pair) => ({
+      success: true,
+      status: { isRunning: true, exchange, pair },
+    }));
+    const app = setupMultiApp({
+      coinbase: { request: coinbaseReq },
+      gemini: { request: geminiReq },
+    });
+
+    const { FILL_DRAIN_MS } = require('../src/engine/engine-locks');
+    const expectedTimeout = FILL_DRAIN_MS + 50_000;
+
+    const res = await invoke(app, 'POST /api/regime/bulk', {
+      body: {
+        action: 'start',
+        targets: [
+          { exchange: 'coinbase', pair: 'BTC-USDC' },
+          { exchange: 'gemini', pair: 'BTCUSD' },
+        ],
+      },
+    });
+
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.body.success, true);
+    assert.equal(res.body.action, 'start');
+    assert.deepEqual(res.body.summary, { total: 2, succeeded: 2, failed: 0 });
+    assert.equal(res.body.results.length, 2);
+    assert.equal(res.body.results[0].exchange, 'coinbase');
+    assert.equal(res.body.results[0].pair, 'BTC-USDC');
+    assert.equal(res.body.results[0].success, true);
+    assert.equal(res.body.results[1].exchange, 'gemini');
+    assert.equal(res.body.results[1].pair, 'BTCUSD');
+    assert.equal(res.body.results[1].success, true);
+
+    assert.deepEqual(coinbaseReq.mock.calls[0].arguments, [
+      IPC_CHANNELS.REGIME_START, {}, 'coinbase', 'BTC-USDC', expectedTimeout,
+    ]);
+    assert.deepEqual(geminiReq.mock.calls[0].arguments, [
+      IPC_CHANNELS.REGIME_START, {}, 'gemini', 'BTCUSD', expectedTimeout,
+    ]);
+
+    const bulkAudits = infoLogs.filter((entry) => entry.data?.action === 'bulk-regime-action');
+    assert.equal(bulkAudits.length, 1);
+    assert.equal(bulkAudits[0].data.bulkAction, 'start');
+    assert.equal(bulkAudits[0].data.succeeded, 2);
+    assert.equal(bulkAudits[0].data.failed, 0);
+  });
+
+  it('bounds concurrent IPC calls per exchange while allowing different exchanges in parallel', async () => {
+    let coinbaseInFlight = 0;
+    let coinbaseMaxInFlight = 0;
+    let geminiStartedWhileCoinbaseBusy = false;
+
+    const coinbaseReq = mock.fn(async (_channel, _payload, _exchange, pair) => {
+      coinbaseInFlight += 1;
+      coinbaseMaxInFlight = Math.max(coinbaseMaxInFlight, coinbaseInFlight);
+      await new Promise((resolve) => setTimeout(resolve, 15));
+      coinbaseInFlight -= 1;
+      return { success: true, status: { isRunning: false, pair } };
+    });
+    const geminiReq = mock.fn(async () => {
+      if (coinbaseInFlight > 0) geminiStartedWhileCoinbaseBusy = true;
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      return { success: true, status: { isRunning: false } };
+    });
+
+    const app = setupMultiApp({
+      coinbase: { request: coinbaseReq },
+      gemini: { request: geminiReq },
+    });
+
+    const res = await invoke(app, 'POST /api/regime/bulk', {
+      body: {
+        action: 'stop',
+        targets: [
+          { exchange: 'coinbase', pair: 'BTC-USDC' },
+          { exchange: 'coinbase', pair: 'ETH-USDC' },
+          { exchange: 'coinbase', pair: 'SOL-USDC' },
+          { exchange: 'gemini', pair: 'BTCUSD' },
+        ],
+      },
+    });
+
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.body.success, true);
+    assert.equal(coinbaseMaxInFlight, 2);
+    assert.equal(geminiStartedWhileCoinbaseBusy, true);
+  });
+
+  it('reports per-fund validation, duplicate, and IPC failures without aborting healthy funds', async () => {
+    const coinbaseReq = mock.fn(async (_channel, _payload, _exchange, pair) => {
+      if (pair === 'ETH-USDC') return { success: false, statusCode: 409, error: 'Already active' };
+      return { success: true, status: { lifecycle: { lifecycle: 'active' } } };
+    });
+    const geminiReq = mock.fn(async () => {
+      throw new Error('connect ECONNREFUSED');
+    });
+
+    const app = setupMultiApp({
+      coinbase: { request: coinbaseReq },
+      gemini: { request: geminiReq },
+    });
+
+    const res = await invoke(app, 'POST /api/regime/bulk', {
+      body: {
+        action: 'reopen',
+        targets: [
+          { exchange: 'coinbase', pair: 'BTC-USDC' },
+          { exchange: 'coinbase', pair: 'BTC-USDC' },
+          { exchange: 'coinbase', pair: 'ETH-USDC' },
+          { exchange: 'coinbase', pair: 'DOGE-USDC' },
+          { exchange: 'unknown', pair: 'BTC-USDC' },
+          { exchange: 'gemini', pair: 'BTCUSD' },
+        ],
+      },
+    });
+
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.body.success, false);
+    assert.deepEqual(res.body.summary, { total: 6, succeeded: 1, failed: 5 });
+    assert.equal(res.body.results[0].success, true);
+    assert.equal(res.body.results[1].success, false);
+    assert.match(res.body.results[1].error, /Duplicate/);
+    assert.equal(res.body.results[2].success, false);
+    assert.equal(res.body.results[2].statusCode, 409);
+    assert.equal(res.body.results[2].error, 'Already active');
+    assert.equal(res.body.results[3].success, false);
+    assert.equal(res.body.results[3].statusCode, 400);
+    assert.equal(res.body.results[4].success, false);
+    assert.match(res.body.results[4].error, /Unknown exchange/);
+    assert.equal(res.body.results[5].success, false);
+    assert.equal(res.body.results[5].statusCode, 503);
+    assert.match(res.body.results[5].error, /ECONNREFUSED/);
+  });
+});
+

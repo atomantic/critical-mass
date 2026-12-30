@@ -1,6 +1,6 @@
 import { CHECKBOX_TARGET } from './touchTarget'
 import NumberInput, { INVALID_NUMBER_MESSAGE } from './NumberInput'
-import { useId, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import useNumericDraft from '../../hooks/useNumericDraft'
 import { DURATION_UNITS, displayToMs, msToDisplay, pickDurationUnit } from '../../utils/duration.mjs'
 
@@ -35,6 +35,7 @@ export function checkboxClassName() {
     `form-checkbox w-6 h-6 ${CHECKBOX_TARGET} appearance-none forced-colors:appearance-auto rounded-sm`,
     'bg-gray-900 border border-gray-500',
     'checked:bg-cyan-600 checked:border-cyan-600',
+    'indeterminate:bg-cyan-600 indeterminate:border-cyan-600',
     'focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-400',
     'disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer transition-colors',
   ].join(' ')
@@ -71,7 +72,7 @@ export function FormFieldset({
 }
 
 export function FormCheckbox({
-  id, name, label, hint, error, checked, onChange, disabled = false,
+  id, name, label, hint, error, checked, indeterminate = false, onChange, disabled = false,
   className = '', controlClassName = '', labelClassName = '', density = 'compact', ...inputProps
 }) {
   const generatedId = useId()
@@ -79,10 +80,16 @@ export function FormCheckbox({
   const hintId = `${checkboxId}-hint`
   const errorId = `${checkboxId}-error`
   const styles = fieldStyles[density]
+  const inputRef = useRef(null)
+  const isSrOnly = labelClassName.trim().split(/\s+/).includes('sr-only')
+  useEffect(() => {
+    if (inputRef.current) inputRef.current.indeterminate = Boolean(indeterminate)
+  }, [indeterminate])
   return (
     <div className={className}>
-      <div className="flex items-center gap-2">
+      <div className={isSrOnly ? 'flex items-center' : 'flex items-center gap-2'}>
         <input
+          ref={inputRef}
           id={checkboxId}
           name={name}
           type="checkbox"
@@ -96,7 +103,7 @@ export function FormCheckbox({
         />
         <label
           htmlFor={checkboxId}
-          className={joinClasses(
+          className={isSrOnly ? labelClassName : joinClasses(
             'inline-flex items-center min-h-11 md:pointer-fine:min-h-6 text-sm text-gray-300 select-none',
             disabled ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer hover:text-white',
             labelClassName,

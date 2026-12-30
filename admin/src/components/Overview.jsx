@@ -9,7 +9,10 @@ import { DARK_TEXT_TOKENS } from './ui/contrastTokens.mjs'
 import { plural } from '../utils/plural.mjs'
 import { formatQuote, formatAsset, quoteFormatters } from '../utils/format.mjs'
 import Button from './ui/Button'
+import ConfirmDialog from './ui/ConfirmDialog'
 import EmptyState from './ui/EmptyState'
+import { FormCheckbox } from './ui/FormControls'
+import StatusAlert from './ui/StatusAlert'
 import { TOUCH_TARGET_RESET } from './ui/touchTarget'
 import { lazy, memo, Suspense, useState, useEffect, useEffectEvent, useCallback, useLayoutEffect, useMemo, useRef } from 'react'
 import { Link } from '../lib/router'
@@ -19,6 +22,7 @@ import { updateFundStatus, useFundStatus } from '../hooks/useFundStatus'
 import { fieldValue } from '../utils/regimeFieldValue.mjs'
 import { getBaseCurrency, getQuoteCurrency } from '../utils/productId.mjs'
 import ClosedFundCard from './ClosedFundCard'
+import FleetBulkActionBar from './FleetBulkActionBar'
 import FleetEngineActions from './FleetEngineActions'
 import FleetTriageToolbar from './FleetTriageToolbar'
 import FleetComparisonTable from './FleetComparisonTable'
@@ -29,6 +33,12 @@ import { EXCHANGE_ICONS, EXCHANGE_COLORS, formatExchangeName } from './exchangeS
 import { REGIME_COLORS, HEALTH_COLORS } from './regime/regimeStyles'
 import { apyLabel, pnlColorClass, signedPrefix } from '../utils/pnlFormat.mjs'
 import { deriveEntryBlock } from '../utils/deriveEntryBlock.mjs'
+import {
+  BULK_ACTIONS,
+  countEligibleBulkActions,
+  isFundSelectable,
+  partitionBulkTargets,
+} from '../utils/fleetBulk.mjs'
 import {
   DEFAULT_FLEET_PREFS,
   countTriageBuckets,
@@ -318,6 +328,10 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
   const [searchQuery, setSearchQuery] = useState('')
   const [pendingActions, setPendingActions] = useState({})
   const pendingActionsRef = useRef(new Set())
+  const [selectedKeys, setSelectedKeys] = useState(() => new Set())
+  const [bulkConfirmAction, setBulkConfirmAction] = useState(null)
+  const [bulkPending, setBulkPending] = useState(false)
+  const [bulkBanner, setBulkBanner] = useState(null)
   const { viewMode, triageFilter, exchangeFilter, sortField, sortDir } = fleetPrefs
   const updateFleetPrefs = useCallback((updater) => {
     setFleetPrefs((prev) => {
@@ -623,14 +637,14 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
 
   const activeExchangesRef = useRef([])
   const activeExchanges = useMemo(() => {
-    const next = getActiveExchanges(activeCards)
+    const next = getActiveExchanges(cards)
     const prev = activeExchangesRef.current
     if (prev.length === next.length && prev.every((ex, i) => ex === next[i])) {
       return prev
     }
     activeExchangesRef.current = next
     return next
-  }, [activeCards])
+  }, [cards])
 
   const scopedCards = useMemo(() => {
     const trimmedSearch = searchQuery.trim()
@@ -640,6 +654,24 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
       && (!trimmedSearch || matchesSearchQuery(c, trimmedSearch))
     ))
   }, [activeCards, exchangeFilter, searchQuery])
+
+  const visibleClosedCards = useMemo(() => {
+    const trimmedSearch = searchQuery.trim()
+    if (exchangeFilter === 'all' && !trimmedSearch) return closedCards
+    return closedCards.filter((c) => (
+      (exchangeFilter === 'all' || c.exchange === exchangeFilter)
+      && (!trimmedSearch || matchesSearchQuery(c, trimmedSearch))
+    ))
+  }, [closedCards, exchangeFilter, searchQuery])
+
+  const closedFundsHeading = useMemo(() => {
+    const trimmedSearch = searchQuery.trim()
+    const filters = []
+    if (exchangeFilter !== 'all') filters.push(formatExchangeName(exchangeFilter))
+    if (trimmedSearch) filters.push(`"${trimmedSearch}"`)
+    if (filters.length === 0) return 'Closed Funds'
+    return `Closed Funds (${visibleClosedCards.length} matching ${filters.join(', ')})`
+  }, [exchangeFilter, searchQuery, visibleClosedCards.length])
 
   const triageCountsRef = useRef(null)
   const triageCounts = useMemo(() => {
@@ -666,6 +698,215 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
     sortField,
     sortDir,
   ), [scopedCards, triageFilter, sortField, sortDir])
+
+  const selectableVisibleCards = useMemo(
+    () => visibleActiveCards.filter((card) => isFundSelectable(card)),
+    [visibleActiveCards],
+  )
+  const selectableVisibleKeySet = useMemo(
+    () => new Set(selectableVisibleCards.map((card) => card.key)),
+    [selectableVisibleCards],
+  )
+
+  // Clear selections for funds that disappear from the visible filter scope
+  // or become pending, unavailable, engineDown, or closed.
+  useEffect(() => {
+    setSelectedKeys((prev) => {
+      if (prev.size === 0) return prev
+      let changed = false
+      const next = new Set()
+      for (const key of prev) {
+        if (selectableVisibleKeySet.has(key)) next.add(key)
+        else changed = true
+      }
+      return changed ? next : prev
+    })
+  }, [selectableVisibleKeySet])
+
+  const selectedCards = useMemo(
+    () => selectableVisibleCards.filter((card) => selectedKeys.has(card.key)),
+    [selectableVisibleCards, selectedKeys],
+  )
+  const eligibleBulkCounts = useMemo(
+    () => countEligibleBulkActions(selectedCards),
+    [selectedCards],
+  )
+  const allVisibleSelected = selectableVisibleCards.length > 0 && selectedCards.length === selectableVisibleCards.length
+
+  const handleToggleSelect = useCallback((key, checked) => {
+    if (bulkPending || pendingActionsRef.current.has(key)) return
+    setSelectedKeys((prev) => {
+      const next = new Set(prev)
+      if (checked) next.add(key)
+      else next.delete(key)
+      return next
+    })
+  }, [bulkPending])
+
+  const handleToggleSelectAll = useCallback((checked) => {
+    if (bulkPending) return
+    if (!checked) {
+      setSelectedKeys(new Set())
+      return
+    }
+    setSelectedKeys(new Set(
+      selectableVisibleCards
+        .filter((card) => !pendingActionsRef.current.has(card.key))
+        .map((card) => card.key),
+    ))
+  }, [bulkPending, selectableVisibleCards])
+
+  const handleSelectAllVisible = useCallback(() => {
+    handleToggleSelectAll(true)
+  }, [handleToggleSelectAll])
+
+  const handleClearSelection = useCallback(() => {
+    if (bulkPending) return
+    setSelectedKeys(new Set())
+  }, [bulkPending])
+
+  const handleBulkActionRequest = useCallback((actionId) => {
+    if (bulkPending || !BULK_ACTIONS[actionId]) return
+    setBulkConfirmAction(actionId)
+  }, [bulkPending])
+
+  const bulkConfirmPlan = useMemo(() => {
+    if (!bulkConfirmAction) return null
+    const spec = BULK_ACTIONS[bulkConfirmAction]
+    if (!spec) return null
+    const { eligible, skipped } = partitionBulkTargets(selectedCards, bulkConfirmAction)
+    return { spec, eligible, skipped }
+  }, [bulkConfirmAction, selectedCards])
+
+  const handleBulkConfirm = useCallback(async () => {
+    if (!bulkConfirmPlan || bulkPending) return
+    const { spec, eligible } = bulkConfirmPlan
+    const targets = eligible.filter((card) => !pendingActionsRef.current.has(card.key))
+    setBulkConfirmAction(null)
+    if (targets.length === 0) return
+
+    setBulkBanner(null)
+    setBulkPending(true)
+    const targetKeys = targets.map((card) => card.key)
+    for (const key of targetKeys) pendingActionsRef.current.add(key)
+    setPendingActions((prev) => {
+      const next = { ...prev }
+      for (const key of targetKeys) next[key] = spec.id
+      return next
+    })
+
+    try {
+      const result = await apiPost('/api/regime/bulk', {
+        action: spec.apiAction,
+        targets: targets.map((card) => ({ exchange: card.exchange, pair: card.pair })),
+      })
+
+      const outcomes = Array.isArray(result.data?.results) ? result.data.results : null
+      if (!outcomes) {
+        const message = describeMutationFailure(result)
+        setBulkBanner({
+          tone: 'error',
+          title: `Bulk ${spec.label.toLowerCase()} failed`,
+          message,
+          failures: [],
+        })
+        addToast({
+          type: 'error',
+          title: `Bulk ${spec.label.toLowerCase()} failed`,
+          message,
+        })
+        return
+      }
+
+      const cardByKey = new Map(targets.map((card) => [card.key, card]))
+      const succeededKeys = new Set()
+      const failures = []
+      let reopenedAny = false
+
+      for (const outcome of outcomes) {
+        const key = `${outcome.exchange}::${outcome.pair}`
+        const card = cardByKey.get(key)
+        if (!outcome.success) {
+          failures.push({
+            key,
+            exchange: outcome.exchange,
+            pair: outcome.pair,
+            error: outcome.error || 'Request failed',
+          })
+          continue
+        }
+        succeededKeys.add(key)
+        if (spec.id === 'start') {
+          if (outcome.autoClosed) {
+            updateFundStatus(outcome.exchange, outcome.pair, { regimeRunning: false, lifecycle: 'closed', engineDown: false })
+          } else {
+            const nextStatus = outcome.status
+            updateFundStatus(outcome.exchange, outcome.pair, {
+              regimeRunning: true,
+              ...(nextStatus?.isDryRun !== undefined ? { dryRun: nextStatus.isDryRun } : {}),
+              ...(nextStatus?.lifecycle?.lifecycle ? { lifecycle: nextStatus.lifecycle.lifecycle } : {}),
+              engineDown: false,
+            })
+            snapshotMapRef.current[key]?.reload()
+          }
+        } else if (spec.id === 'stop') {
+          updateFundStatus(outcome.exchange, outcome.pair, { regimeRunning: false })
+          snapshotMapRef.current[key]?.reload()
+        } else if (spec.id === 'reactivate') {
+          reopenedAny = true
+          updateFundStatus(outcome.exchange, outcome.pair, { lifecycle: 'active' })
+          if (card) snapshotMapRef.current[card.key]?.reload()
+        }
+      }
+
+      if (reopenedAny) refreshFunds?.()
+
+      if (succeededKeys.size > 0) {
+        setSelectedKeys((prev) => {
+          const next = new Set(prev)
+          for (const key of succeededKeys) next.delete(key)
+          return next
+        })
+      }
+
+      if (failures.length === 0) {
+        addToast({
+          type: 'success',
+          title: `${spec.pastTense} ${plural(succeededKeys.size, 'fund')}`,
+          message: targets.map((c) => `${formatExchangeName(c.exchange)}/${c.pair}`).join(', '),
+        })
+      } else {
+        const title = succeededKeys.size > 0
+          ? `${spec.pastTense} ${succeededKeys.size} of ${outcomes.length} funds (${failures.length} failed)`
+          : `Failed to ${spec.label.toLowerCase()} ${plural(failures.length, 'fund')}`
+        setBulkBanner({
+          tone: succeededKeys.size > 0 ? 'warning' : 'error',
+          title,
+          message: null,
+          failures,
+        })
+        addToast({
+          type: 'error',
+          title,
+          message: failures.map((f) => `${formatExchangeName(f.exchange)}/${f.pair}: ${f.error}`).join('; '),
+        })
+      }
+    } finally {
+      setBulkPending(false)
+      for (const key of targetKeys) pendingActionsRef.current.delete(key)
+      setPendingActions((prev) => {
+        const next = { ...prev }
+        let changed = false
+        for (const key of targetKeys) {
+          if (key in next) {
+            delete next[key]
+            changed = true
+          }
+        }
+        return changed ? next : prev
+      })
+    }
+  }, [addToast, bulkConfirmPlan, bulkPending, refreshFunds])
 
   const quoteGroups = useMemo(() => {
     const cardsByQuote = new Map()
@@ -875,6 +1116,53 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
         />
       )}
 
+      {/* Contextual bulk action bar */}
+      <FleetBulkActionBar
+        selectedCount={selectedCards.length}
+        selectableVisibleCount={selectableVisibleCards.length}
+        allVisibleSelected={allVisibleSelected}
+        eligibleCounts={eligibleBulkCounts}
+        busy={bulkPending}
+        onSelectAllVisible={handleSelectAllVisible}
+        onClearSelection={handleClearSelection}
+        onAction={handleBulkActionRequest}
+      />
+
+      {/* Inline summary banner when a bulk action has partial or full failures */}
+      {bulkBanner && (
+        <StatusAlert
+          tone={bulkBanner.tone}
+          aria-label="Bulk action summary"
+          className="mb-4 text-xs"
+          action={
+            <Button
+              type="button"
+              variant="quiet"
+              size="xs"
+              onClick={() => setBulkBanner(null)}
+              className="shrink-0"
+            >
+              Dismiss
+            </Button>
+          }
+        >
+          <div>
+            <div className="font-semibold">{bulkBanner.title}</div>
+            {bulkBanner.message && <p className="mt-1">{bulkBanner.message}</p>}
+            {bulkBanner.failures?.length > 0 && (
+              <ul className="mt-1.5 list-disc pl-4 space-y-0.5">
+                {bulkBanner.failures.map((failure) => (
+                  <li key={`${failure.exchange}-${failure.pair}`}>
+                    <span className="font-medium">{formatExchangeName(failure.exchange)} / {failure.pair}:</span>{' '}
+                    {failure.error}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </StatusAlert>
+      )}
+
       {/* Active funds: empty filter state, Table mode, or Cards mode */}
       {activeCards.length > 0 && visibleActiveCards.length === 0 ? (
         <Card className="mb-4">
@@ -900,6 +1188,10 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
             onRetryAll={load}
             pendingActions={pendingActions}
             onEngineAction={handleEngineAction}
+            selectedKeys={selectedKeys}
+            onToggleSelect={handleToggleSelect}
+            onToggleSelectAll={handleToggleSelectAll}
+            selectionDisabled={bulkPending}
           />
         </PanelErrorBoundary>
       ) : (
@@ -913,6 +1205,13 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
               <div>
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2 min-w-0">
+                    <FormCheckbox
+                      label={`Select ${formatExchangeName(card.exchange)} ${card.pair}`}
+                      labelClassName="sr-only"
+                      checked={false}
+                      disabled
+                      onChange={() => {}}
+                    />
                     <span
                       aria-hidden="true"
                       className={`w-7 h-7 flex items-center justify-center rounded-sm shrink-0 ${EXCHANGE_COLORS[card.exchange] || 'bg-gray-600'}`}
@@ -987,6 +1286,9 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
                 retryFund={retryFund}
                 pendingAction={pendingActions[key] || null}
                 onEngineAction={handleEngineAction}
+                selected={selectedKeys.has(key)}
+                selectionDisabled={bulkPending}
+                onToggleSelect={handleToggleSelect}
                 {...card}
               />
             </PanelErrorBoundary>
@@ -994,12 +1296,12 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
         </div>
       )}
 
-      {/* Closed funds section */}
-      {closedCards.length > 0 && (
+      {/* Closed funds section (filtered by active exchange and search filters) */}
+      {visibleClosedCards.length > 0 && (
         <div className="mt-6">
-          <h2 className="text-sm font-medium text-gray-400 mb-2">Closed Funds</h2>
+          <h2 className="text-sm font-medium text-gray-400 mb-2">{closedFundsHeading}</h2>
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
-            {closedCards.map(card => {
+            {visibleClosedCards.map(card => {
               const closedKey = `${card.exchange}-${card.pair}`
               return (
                 <PanelErrorBoundary
@@ -1019,6 +1321,55 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
             })}
           </div>
         </div>
+      )}
+
+      {/* Bulk action confirmation dialog */}
+      {bulkConfirmPlan && (
+        <ConfirmDialog
+          title={`${bulkConfirmPlan.spec.label} ${plural(bulkConfirmPlan.eligible.length, 'fund')}?`}
+          description={bulkConfirmPlan.spec.describeConfirm(bulkConfirmPlan.eligible.length)}
+          confirmLabel={`${bulkConfirmPlan.spec.label} ${plural(bulkConfirmPlan.eligible.length, 'fund')}`}
+          busyLabel={bulkConfirmPlan.spec.busyLabel}
+          variant={bulkConfirmPlan.spec.variant}
+          confirmVariant={bulkConfirmPlan.spec.confirmVariant}
+          confirmDisabled={bulkConfirmPlan.eligible.length === 0}
+          busy={bulkPending}
+          onConfirm={handleBulkConfirm}
+          onClose={() => setBulkConfirmAction(null)}
+        >
+          <div className="mb-4 space-y-3 text-xs">
+            <div>
+              <div className="font-medium text-gray-200 mb-1">
+                Affected funds ({bulkConfirmPlan.eligible.length})
+              </div>
+              <ul className="max-h-40 overflow-y-auto rounded-sm border border-gray-700 bg-gray-900/70 divide-y divide-gray-700/70">
+                {bulkConfirmPlan.eligible.map((card) => (
+                  <li key={card.key} className="px-2.5 py-1.5 flex items-center justify-between gap-2 text-gray-200">
+                    <span className="font-medium">{formatExchangeName(card.exchange)} / {card.pair}</span>
+                    <span className="text-gray-400">
+                      {card.lifecycle === 'draining' ? 'Draining' : card.isRunning ? 'Running' : 'Stopped'}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+
+            {bulkConfirmPlan.skipped.length > 0 && (
+              <div className="rounded-sm border border-amber-700/50 bg-amber-950/30 px-2.5 py-2 text-amber-200">
+                <div className="font-medium mb-1">
+                  Skipped ({plural(bulkConfirmPlan.skipped.length, 'ineligible fund')})
+                </div>
+                <ul className="list-disc pl-4 space-y-0.5 text-amber-200">
+                  {bulkConfirmPlan.skipped.map(({ card, reason }) => (
+                    <li key={card.key}>
+                      {formatExchangeName(card.exchange)} / {card.pair} ({reason})
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </div>
+        </ConfirmDialog>
       )}
 
       {cards.length === 0 && !fundsError && (
@@ -1061,7 +1412,15 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
   )
 }
 
-const FundCard = memo(function FundCard({ retryFund, pendingAction, onEngineAction, ...card }) {
+const FundCard = memo(function FundCard({
+  retryFund,
+  pendingAction,
+  onEngineAction,
+  selected = false,
+  selectionDisabled = false,
+  onToggleSelect,
+  ...card
+}) {
   const engineStatus = getEngineStatusBadge(
     { isRunning: card.isRunning, isDryRun: card.isDryRun, lifecycle: card.lifecycle, engineDown: card.engineDown },
     { closedFirst: true, closedTone: 'muted', stoppedLabel: 'Stopped' },
@@ -1075,34 +1434,47 @@ const FundCard = memo(function FundCard({ retryFund, pendingAction, onEngineActi
   const { formatMoney, formatPrice, quoteLabel } = quoteFormatters(card.quoteCurrency)
   // Price ticks brighten bodies near their take-profit without re-rendering the scene.
   const celestialPrice = useLivePrice(card.lastPrice)
+  const selectable = isFundSelectable(card) && !pendingAction && !selectionDisabled
 
   return (
-    <Card border={card.stale ? 'border-amber-700/80' : 'border-gray-700'} className="transition-colors block">
-      {/* Header: icon + name + pair + badges */}
-      <Link to={`/${card.exchange}/${card.pair}`} className="flex items-center justify-between mb-3 hover:opacity-80 transition-opacity">
-        <div className="flex items-center gap-2">
-          <span className={`w-7 h-7 flex items-center justify-center rounded-sm shrink-0 ${EXCHANGE_COLORS[card.exchange] || 'bg-gray-600'}`}>
-            {EXCHANGE_ICONS[card.exchange] || '?'}
-          </span>
-          <div>
-            <span className="font-medium text-white">{formatExchangeName(card.exchange)}</span>
-            <span className="text-gray-400 mx-1">/</span>
-            <span className="text-sm text-gray-300">{card.pair}</span>
+    <Card
+      border={selected ? 'border-blue-500/80' : (card.stale ? 'border-amber-700/80' : 'border-gray-700')}
+      className="transition-colors block"
+    >
+      {/* Header: checkbox + icon + name + pair + badges */}
+      <div className="flex items-center gap-2 mb-3">
+        <FormCheckbox
+          label={`Select ${formatExchangeName(card.exchange)} ${card.pair}`}
+          labelClassName="sr-only"
+          checked={selected}
+          disabled={!selectable || !onToggleSelect}
+          onChange={(checked) => onToggleSelect?.(card.fundKey, checked)}
+        />
+        <Link to={`/${card.exchange}/${card.pair}`} className="flex-1 min-w-0 flex items-center justify-between gap-2 hover:opacity-80 transition-opacity">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className={`w-7 h-7 flex items-center justify-center rounded-sm shrink-0 ${EXCHANGE_COLORS[card.exchange] || 'bg-gray-600'}`}>
+              {EXCHANGE_ICONS[card.exchange] || '?'}
+            </span>
+            <div className="min-w-0 truncate">
+              <span className="font-medium text-white">{formatExchangeName(card.exchange)}</span>
+              <span className="text-gray-400 mx-1">/</span>
+              <span className="text-sm text-gray-300">{card.pair}</span>
+            </div>
+            {/* eslint-disable-next-line no-restricted-syntax -- icon-only element */}
+            <ExternalLink className="w-3.5 h-3.5 text-gray-500 shrink-0" />
           </div>
-          {/* eslint-disable-next-line no-restricted-syntax -- icon-only element */}
-          <ExternalLink className="w-3.5 h-3.5 text-gray-500" />
-        </div>
-        <div className="flex items-center gap-2">
-          {card.stale && (
-            <StatusBadge tone="stale" appearance="soft">
-              Status stale
+          <div className="flex items-center gap-2 shrink-0">
+            {card.stale && (
+              <StatusBadge tone="stale" appearance="soft">
+                Status stale
+              </StatusBadge>
+            )}
+            <StatusBadge tone={engineStatus.tone} pulse={engineStatus.pulse}>
+              {engineStatus.label}
             </StatusBadge>
-          )}
-          <StatusBadge tone={engineStatus.tone} pulse={engineStatus.pulse}>
-            {engineStatus.label}
-          </StatusBadge>
-        </div>
-      </Link>
+          </div>
+        </Link>
+      </div>
 
       {/* Stale retry banner */}
       {card.stale && (

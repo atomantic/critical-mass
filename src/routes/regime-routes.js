@@ -7,6 +7,8 @@
  * config writes go through PUT /api/:exchange/config.
  */
 
+const config = require('../config/config-utils');
+const exchanges = require('../config/exchanges');
 const { validateConfigUpdate } = require('../schema-validate');
 const { REGIME_FIELD_RULES } = require('../../shared/regime-fields.mjs');
 const { buildClientConfig } = require('./config-update');
@@ -17,7 +19,7 @@ const { parseFiniteNumber, readBooleanFlag } = require('../shared-utils');
 const { isRequestObject, parseSellImport, parseBuyImport, parsePairImport, parseDismissFills, parseTradeIdPayload, parseRetryRecovery } = require('../ledger/manual-trade-input');
 const { parseFillsQuery, parseAggregateQuery } = require('../ledger/transactions-regime-query');
 const {
-  createIPCResolver, fundRoute, engineError, ipcFailureKind, sendIpcFailure,
+  asyncRoute, createIPCResolver, fundRoute, engineError, ipcFailureKind, ipcFailureResponse, sendIpcFailure,
 } = require('./route-utils');
 const { IPC_CHANNELS, IPC_ERROR_CODE } = require('../ipc/ipc-protocol');
 const { LADDER_WAIT_MS, FILL_DRAIN_MS } = require('../engine/engine-locks');
@@ -43,6 +45,34 @@ const LADDER_SWEEP_TIMEOUT_MS = LADDER_WAIT_MS;
 const LIFECYCLE_TIMEOUT_MS = FILL_DRAIN_MS + 50_000;
 // Verified TP cancellation and replacement can exceed the default IPC deadline.
 const BODY_TP_REPLACE_TIMEOUT_MS = 60_000;
+// Cap concurrent bulk lifecycle calls per exchange so startup reconciliation
+// and fill drain do not saturate exchange REST rate limits.
+const BULK_EXCHANGE_CONCURRENCY = 2;
+/** @type {Record<string, string>} */
+const BULK_ACTION_CHANNELS = {
+  start: IPC_CHANNELS.REGIME_START,
+  stop: IPC_CHANNELS.REGIME_STOP,
+  reopen: IPC_CHANNELS.REGIME_REOPEN,
+};
+
+/**
+ * Run async tasks with a fixed concurrency cap, preserving all settlements.
+ * @template T
+ * @param {Array<() => Promise<T>>} tasks
+ * @param {number} concurrency
+ * @returns {Promise<void>}
+ */
+const runWithConcurrency = async (tasks, concurrency) => {
+  let cursor = 0;
+  const workerCount = Math.min(Math.max(1, concurrency), tasks.length);
+  const workers = Array.from({ length: workerCount }, async () => {
+    while (cursor < tasks.length) {
+      const idx = cursor++;
+      await tasks[idx]();
+    }
+  });
+  await Promise.all(workers);
+};
 
 /**
  * A DCA import (convert-dca, preview:false) rewrites state.json, the fill
@@ -193,6 +223,144 @@ module.exports = (app, deps) => {
   app.post('/api/:exchange/regime/start', proxyRegime(IPC_CHANNELS.REGIME_START, { timeoutMs: LIFECYCLE_TIMEOUT_MS }));
 
   app.post('/api/:exchange/regime/stop', proxyRegime(IPC_CHANNELS.REGIME_STOP, { timeoutMs: LIFECYCLE_TIMEOUT_MS }));
+
+  // Batch lifecycle control across mixed exchanges with bounded per-exchange concurrency.
+  app.post('/api/regime/bulk', asyncRoute(async (req, res) => {
+    const { action, targets } = req.body || {};
+    const channel = typeof action === 'string' && Object.hasOwn(BULK_ACTION_CHANNELS, action)
+      ? BULK_ACTION_CHANNELS[action]
+      : null;
+    if (!channel) {
+      return res.status(400).json({
+        success: false,
+        error: "action must be one of 'start', 'stop', or 'reopen'",
+      });
+    }
+    if (!Array.isArray(targets) || targets.length === 0) {
+      return res.status(400).json({
+        success: false,
+        error: 'targets must be a non-empty array of { exchange, pair } entries',
+      });
+    }
+
+    /** @type {Array<{exchange: string, pair: string, success: boolean, status?: unknown, autoClosed?: boolean, message?: string, statusCode?: number, error?: string}>} */
+    const results = new Array(targets.length);
+    /** @type {Map<string, Array<{index: number, exchange: string, pair: string}>>} */
+    const byExchange = new Map();
+    const seenKeys = new Set();
+
+    for (let index = 0; index < targets.length; index += 1) {
+      const rawTarget = targets[index];
+      if (!rawTarget || typeof rawTarget !== 'object') {
+        results[index] = {
+          exchange: '',
+          pair: '',
+          success: false,
+          statusCode: 400,
+          error: 'Each target must be an object with exchange and pair',
+        };
+        continue;
+      }
+      const exchange = typeof rawTarget.exchange === 'string' ? rawTarget.exchange.trim() : '';
+      const rawPair = typeof rawTarget.pair === 'string' ? rawTarget.pair.trim() : '';
+      if (!exchange || !exchanges.some(({ name }) => exchange === name)) {
+        results[index] = {
+          exchange,
+          pair: rawPair,
+          success: false,
+          statusCode: 400,
+          error: `Unknown exchange: ${exchange}`,
+        };
+        continue;
+      }
+      const { pair, error } = config.resolveConfiguredPair(exchange, rawPair || undefined);
+      if (pair === null) {
+        results[index] = {
+          exchange,
+          pair: rawPair,
+          success: false,
+          statusCode: 400,
+          error: error || 'Invalid pair',
+        };
+        continue;
+      }
+      const key = `${exchange}::${pair}`;
+      if (seenKeys.has(key)) {
+        results[index] = {
+          exchange,
+          pair,
+          success: false,
+          statusCode: 400,
+          error: 'Duplicate target fund in batch request',
+        };
+        continue;
+      }
+      seenKeys.add(key);
+      let group = byExchange.get(exchange);
+      if (!group) {
+        group = [];
+        byExchange.set(exchange, group);
+      }
+      group.push({ index, exchange, pair });
+    }
+
+    await Promise.all(
+      [...byExchange.entries()].map(([exchange, group]) =>
+        runWithConcurrency(
+          group.map(({ index, pair }) => async () => {
+            const reply = await getIPC(exchange)
+              .request(channel, {}, exchange, pair, LIFECYCLE_TIMEOUT_MS)
+              .catch(engineError);
+            if (!reply?.success) {
+              const { status: statusCode, body } = ipcFailureResponse(reply);
+              const error = typeof body?.error === 'string' ? body.error
+                : typeof body?.message === 'string' ? body.message
+                  : 'Engine rejected the request';
+              results[index] = { exchange, pair, success: false, statusCode, error };
+              return;
+            }
+            results[index] = {
+              exchange,
+              pair,
+              success: true,
+              status: reply.status ?? null,
+              ...(reply.autoClosed !== undefined ? { autoClosed: Boolean(reply.autoClosed) } : {}),
+              ...(typeof reply.message === 'string' ? { message: reply.message } : {}),
+            };
+          }),
+          BULK_EXCHANGE_CONCURRENCY,
+        )),
+    );
+
+    const succeeded = results.filter((item) => item.success).length;
+    const failed = results.length - succeeded;
+    const failures = results
+      .filter((item) => !item.success)
+      .map((item) => ({ exchange: item.exchange, pair: item.pair, statusCode: item.statusCode, error: item.error }));
+
+    const bulkLogger = createContextLogger({ module: 'regime-routes', route: '/api/regime/bulk' });
+    const auditPayload = {
+      action: 'bulk-regime-action',
+      bulkAction: action,
+      total: results.length,
+      succeeded,
+      failed,
+      targets: results.map((item) => `${item.exchange}/${item.pair}`),
+      ...(failures.length > 0 ? { failures } : {}),
+    };
+    if (failed === 0) {
+      bulkLogger.info(`ℹ️ 🚦 Bulk regime ${action} completed (${succeeded}/${results.length} succeeded)`, auditPayload);
+    } else {
+      bulkLogger.warn(`⚠️ 🚦 Bulk regime ${action} completed with failures (${succeeded}/${results.length} succeeded, ${failed} failed)`, auditPayload);
+    }
+
+    res.json({
+      success: failed === 0,
+      action,
+      results,
+      summary: { total: results.length, succeeded, failed },
+    });
+  }));
 
 
   app.post('/api/:exchange/regime/resume', proxyRegime(IPC_CHANNELS.REGIME_RESUME));
