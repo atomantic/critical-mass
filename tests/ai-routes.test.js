@@ -619,6 +619,62 @@ describe('owned AI provider routes', () => {
     });
     assert.equal(missing.status, 404);
   });
+
+  it('rejects secret-bearing model IDs echoed by a provider without returning fake redacted models', async () => {
+    const storedKey = 'canary-stored-provider-key-987654';
+    await api('/api/providers', {
+      method: 'POST',
+      body: apiProvider({ id: 'echo-provider', endpoint: `${provider.origin}/v1`, apiKey: storedKey, models: ['initial-model'] }),
+    });
+
+    // Mixed response: clean model + echoed stored key + prefixed stored key + Bearer token + literal REDACTED.
+    providerBehavior['/v1/models'] = (req, res) => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({
+      data: [
+        { id: 'gpt-4o' },
+        { id: storedKey },
+        { id: `models/${storedKey}` },
+        { id: 'Bearer opaque-echoed-token' },
+        { id: 'sk-1234567890abcdef' },
+        { id: REDACTED },
+      ],
+    }));
+
+    const probed = await api('/api/providers/probe', {
+      method: 'POST',
+      body: { providerId: 'echo-provider', endpoint: `${provider.origin}/v1`, apiKey: REDACTED },
+    });
+    assert.equal(probed.status, 200);
+    assert.equal(probed.json.success, true);
+    assert.deepEqual(probed.json.models, ['gpt-4o']);
+    assert.ok(!probed.text.includes(storedKey), 'stored key must never appear in probe response');
+    assert.ok(!probed.text.includes('opaque-echoed-token'));
+    assert.ok(!probed.text.includes(REDACTED), 'probe must not present fake redacted models');
+
+    const tested = await api('/api/providers/echo-provider/test', { method: 'POST' });
+    assert.equal(tested.status, 200);
+    assert.deepEqual(tested.json.models, ['gpt-4o']);
+    assert.ok(!tested.text.includes(storedKey));
+    assert.ok(!tested.text.includes(REDACTED));
+
+    // Response containing only an echoed stored key returns empty models on probe and does not overwrite stored models on refresh.
+    providerBehavior['/v1/models'] = (req, res) => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({
+      data: [{ id: storedKey }],
+    }));
+
+    const onlySecretProbe = await api('/api/providers/probe', {
+      method: 'POST',
+      body: { providerId: 'echo-provider', endpoint: `${provider.origin}/v1`, apiKey: REDACTED },
+    });
+    assert.equal(onlySecretProbe.status, 200);
+    assert.deepEqual(onlySecretProbe.json.models, []);
+    assert.ok(!onlySecretProbe.text.includes(storedKey));
+    assert.ok(!onlySecretProbe.text.includes(REDACTED));
+
+    const onlySecretRefresh = await api('/api/providers/echo-provider/refresh-models', { method: 'POST' });
+    assert.equal(onlySecretRefresh.status, 502);
+    assert.match(onlySecretRefresh.json.error, /listed no models/);
+    assert.deepEqual(readProvidersFile().providers['echo-provider'].models, ['initial-model']);
+  });
 });
 
 describe('providerStore.chat() timeout and abort composition', () => {

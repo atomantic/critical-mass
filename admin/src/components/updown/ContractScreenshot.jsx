@@ -56,7 +56,7 @@ async function prepareScreenshot(file) {
 
 export default function ContractScreenshot({ rootRef: dropZoneRef, saving, onApply }) {
   // Screenshot AI state
-  const { data: providers, error: providersError, reload: loadProviders } = useOwnedResource(readProviders) // null = not loaded
+  const { data: providers, error: providersError, loading: providersLoading, reload: loadProviders } = useOwnedResource(readProviders) // null = not loaded
   const [selectedProvider, setSelectedProvider] = useState(() => readStorageItem(LS_PROVIDER_KEY, '') || '')
   const [selectedModel, setSelectedModel] = useState(() => readStorageItem(LS_MODEL_KEY, '') || '')
   const [analyzing, setAnalyzing] = useState(false)
@@ -71,19 +71,29 @@ export default function ContractScreenshot({ rootRef: dropZoneRef, saving, onApp
   const screenshotRequestOwner = useRef(null)
   if (!screenshotRequestOwner.current) screenshotRequestOwner.current = createRequestOwner()
 
-  const prevContextRef = useRef({ provider: selectedProvider, model: selectedModel })
+  const providersLoaded = !providersLoading && !providersError && Array.isArray(providers)
+  const effectiveProvider = providersLoaded && providers.some(p => p.id === selectedProvider)
+    ? selectedProvider
+    : ''
+  const effectiveProviderRef = useRef(effectiveProvider)
+  effectiveProviderRef.current = effectiveProvider
+
+  const prevContextRef = useRef({ provider: effectiveProvider, model: selectedModel })
   const initialModelPopulatedRef = useRef(!selectedProvider || Boolean(selectedModel))
 
   useEffect(() => () => screenshotRequestOwner.current.invalidate(), [])
   useEffect(() => {
-    const isFirstRender =
-      prevContextRef.current.provider === selectedProvider &&
-      prevContextRef.current.model === selectedModel
+    const prevProvider = prevContextRef.current.provider
+    const prevModel = prevContextRef.current.model
+    const isFirstRender = prevProvider === effectiveProvider && prevModel === selectedModel
     if (isFirstRender) return
 
-    const providerChanged = prevContextRef.current.provider !== selectedProvider
-    const modelChanged = prevContextRef.current.model !== selectedModel
-    prevContextRef.current = { provider: selectedProvider, model: selectedModel }
+    const providerChanged = prevProvider !== effectiveProvider
+    const modelChanged = prevModel !== selectedModel
+    prevContextRef.current = { provider: effectiveProvider, model: selectedModel }
+
+    // Activating a provider from empty cannot supersede a valid in-flight request.
+    if (providerChanged && !prevProvider && !modelChanged) return
 
     if (!providerChanged && modelChanged && !initialModelPopulatedRef.current) {
       initialModelPopulatedRef.current = true
@@ -95,7 +105,16 @@ export default function ContractScreenshot({ rootRef: dropZoneRef, saving, onApp
     setAnalyzing(false)
     setPreview(null)
     setScreenshotError('')
-  }, [selectedProvider, selectedModel])
+  }, [effectiveProvider, selectedModel])
+
+  // Clear a stored/pending selection once the loaded provider list proves it no longer exists.
+  useEffect(() => {
+    if (!providersLoaded || recordingRef.current) return
+    if (selectedProvider && !providers.some(p => p.id === selectedProvider)) {
+      setSelectedProvider('')
+      setSelectedModel('')
+    }
+  }, [providersLoaded, providers, selectedProvider, recordingQuote])
 
   // Persist provider/model selection
   useEffect(() => {
@@ -107,16 +126,16 @@ export default function ContractScreenshot({ rootRef: dropZoneRef, saving, onApp
 
   // Auto-select model when provider changes
   useEffect(() => {
-    const p = providers?.find(p => p.id === selectedProvider)
+    const p = effectiveProvider ? providers.find(p => p.id === effectiveProvider) : null
     if (!p || recordingRef.current) return
     // Keep current model if it belongs to this provider
     setSelectedModel(model => p.models?.includes(model) ? model : p.defaultModel || p.models?.[0] || '')
-  }, [selectedProvider, providers, recordingQuote])
+  }, [effectiveProvider, providers, recordingQuote])
 
   const analyzeScreenshot = useCallback(async (file) => {
     // A new screenshot would replace the preview whose quote is being recorded: wait for that first.
     if (recordingRef.current) return
-    if (!selectedProvider) {
+    if (!effectiveProvider || effectiveProviderRef.current !== effectiveProvider) {
       setScreenshotError('Select an AI provider first')
       return
     }
@@ -136,12 +155,12 @@ export default function ContractScreenshot({ rootRef: dropZoneRef, saving, onApp
     setScreenshotNotice('')
     setPreview(null)
 
-    const params = new URLSearchParams({ providerId: selectedProvider })
+    const params = new URLSearchParams({ providerId: effectiveProvider })
     if (selectedModel) params.set('model', selectedModel)
 
     const canEncode = typeof createImageBitmap === 'function' && /^image\/(png|jpe?g|webp|gif)$/i.test(file.type)
     const image = canEncode ? await prepareScreenshot(file) : file
-    if (!owner.owns(token)) return
+    if (!owner.owns(token) || effectiveProviderRef.current !== effectiveProvider) return
 
     // A superseded request aborts; its AbortError is the owner's cue to stay silent.
     const result = await apiRequest('POST', `/api/updown/screenshot?${params}`, {
@@ -159,9 +178,8 @@ export default function ContractScreenshot({ rootRef: dropZoneRef, saving, onApp
     }
 
     setPreview(result.data.extracted)
-  }, [selectedProvider, selectedModel])
+  }, [effectiveProvider, selectedModel])
 
-  const effectiveProvider = providers && !providers.some(p => p.id === selectedProvider) ? '' : selectedProvider
   const uploadDisabled = analyzing || !effectiveProvider
 
   // Drag & drop handlers
@@ -227,7 +245,7 @@ export default function ContractScreenshot({ rootRef: dropZoneRef, saving, onApp
     }
   }
 
-  const currentProviderModels = providers?.find(p => p.id === selectedProvider)?.models || []
+  const currentProviderModels = effectiveProvider ? (providers.find(p => p.id === effectiveProvider)?.models || []) : []
   const nothingToApply = Boolean(preview) && !hasContractFields(preview)
   const nothingToApplyMessage = nothingToApply && (isOptionDetails(preview)
     ? 'No contract fields were found. Option position and order details are not imported into the BTC perp tracker.'
@@ -246,7 +264,7 @@ export default function ContractScreenshot({ rootRef: dropZoneRef, saving, onApp
         <div className="grid grid-cols-2 gap-2">
           <FormSelect
             label="AI Provider"
-            value={selectedProvider}
+            value={effectiveProvider}
             onChange={setSelectedProvider}
             disabled={recordingQuote}
             controlClassName="disabled:opacity-50"
@@ -328,8 +346,9 @@ export default function ContractScreenshot({ rootRef: dropZoneRef, saving, onApp
           aria-hidden="true"
           onChange={e => {
             const file = e.target.files?.[0]
-            if (file) analyzeScreenshot(file)
             e.target.value = ''
+            if (!file || !effectiveProvider) return
+            analyzeScreenshot(file)
           }}
         />
         <div className="sr-only" role="status" aria-live="polite">

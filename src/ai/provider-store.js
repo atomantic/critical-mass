@@ -157,6 +157,14 @@ const createProviderStore = ({ dataDir, fetchImpl, samplesFile = DEFAULT_SAMPLES
   /** @param {Response} response */
   const readChatError = async (response, provider) => scrubSecretText(await response.text(), [provider.apiKey]);
 
+  const isSecretBearingModelId = (model, apiKey) => {
+    if (typeof model !== 'string') return false;
+    if (model.includes(REDACTED)) return true;
+    const trimmedKey = typeof apiKey === 'string' ? apiKey.trim() : '';
+    if (trimmedKey && (model === trimmedKey || model.trim() === trimmedKey)) return true;
+    return scrubSecretText(model, [apiKey, trimmedKey]) !== model;
+  };
+
   const fetchModels = async (provider) => {
     const response = await fetchProvider(`${provider.endpoint}/models`, {
       headers: authHeaders(provider),
@@ -174,7 +182,7 @@ const createProviderStore = ({ dataDir, fetchImpl, samplesFile = DEFAULT_SAMPLES
     const entries = Array.isArray(body?.data) ? body.data : Array.isArray(body?.models) ? body.models : [];
     return entries
       .map((entry) => (typeof entry === 'string' ? entry : entry?.id || entry?.name || entry?.model))
-      .filter((model) => typeof model === 'string' && model);
+      .filter((model) => typeof model === 'string' && model && !isSecretBearingModelId(model, provider.apiKey));
   };
 
   const pickActiveProvider = (data) => {

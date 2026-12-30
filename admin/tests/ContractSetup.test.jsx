@@ -63,7 +63,7 @@ describe('ContractSetup screenshot request ownership', () => {
       return pending.promise
     })
     render(<ContractSetup />)
-    const upload = screen.getByRole('button', { name: 'Drop, paste, or click to upload screenshot' })
+    const upload = await screen.findByRole('button', { name: 'Drop, paste, or click to upload screenshot' })
     const [status] = screen.getAllByRole('status')
     expect(status.getAttribute('aria-live')).toBe('polite')
     expect(status.textContent).toBe('')
@@ -96,6 +96,7 @@ describe('ContractSetup screenshot request ownership', () => {
       return pending.promise
     })
     render(<ContractSetup />)
+    await screen.findByRole('button', { name: 'Drop, paste, or click to upload screenshot' })
     const input = document.querySelector('input[type="file"]')
     const file = name => new File([name], `${name}.png`, { type: 'image/png' })
     fireEvent.change(input, { target: { files: [file('first')] } })
@@ -117,7 +118,7 @@ describe('ContractSetup screenshot request ownership', () => {
     const bitmap = { width: 8, height: 12, close: vi.fn() }
     const drawImage = vi.fn()
     const createImageBitmap = vi.fn().mockResolvedValue(bitmap)
-    const fetch = vi.fn(async (url) => Response.json(url.endsWith('/providers') ? { success: true, providers: [] } : { success: true, extracted: { target: 222 } }))
+    const fetch = vi.fn(async (url) => Response.json(url.endsWith('/providers') ? { success: true, providers: [{ id: 'provider-a', models: ['model-a'] }] } : { success: true, extracted: { target: 222 } }))
     mockApi(['GET /api/updown/providers', 'POST /api/updown/screenshot?providerId=provider-a&model=model-a'], fetch)
     vi.stubGlobal('createImageBitmap', createImageBitmap)
     const getContext = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ drawImage })
@@ -128,6 +129,7 @@ describe('ContractSetup screenshot request ownership', () => {
     })
     try {
       render(<ContractSetup />)
+      await screen.findByRole('button', { name: 'Drop, paste, or click to upload screenshot' })
       fireEvent.change(document.querySelector('input[type="file"]'), { target: { files: [file] } })
       await screen.findByText('$222')
       expect(createImageBitmap).toHaveBeenCalledWith(file, { imageOrientation: 'from-image' })
@@ -144,9 +146,10 @@ describe('ContractSetup screenshot request ownership', () => {
   it('uploads the original file for server-side stripping if bitmap decoding fails', async () => {
     const file = new File(['fallback'], 'image.png', { type: 'image/png' })
     vi.stubGlobal('createImageBitmap', vi.fn().mockRejectedValue(new Error('unavailable')))
-    const fetch = vi.fn(async (url) => Response.json(url.endsWith('/providers') ? { success: true, providers: [] } : { success: true, extracted: { target: 222 } }))
+    const fetch = vi.fn(async (url) => Response.json(url.endsWith('/providers') ? { success: true, providers: [{ id: 'provider-a', models: ['model-a'] }] } : { success: true, extracted: { target: 222 } }))
     mockApi(['GET /api/updown/providers', 'POST /api/updown/screenshot?providerId=provider-a&model=model-a'], fetch)
     render(<ContractSetup />)
+    await screen.findByRole('button', { name: 'Drop, paste, or click to upload screenshot' })
     fireEvent.change(document.querySelector('input[type="file"]'), { target: { files: [file] } })
     await screen.findByText('$222')
     expect(fetch).toHaveBeenCalledWith(expect.stringContaining('/api/updown/screenshot?'), expect.objectContaining({ body: file }))
@@ -161,6 +164,7 @@ describe('ContractSetup screenshot request ownership', () => {
       return pending.promise
     })
     render(<ContractSetup />)
+    await screen.findByRole('button', { name: 'Drop, paste, or click to upload screenshot' })
     const input = document.querySelector('input[type="file"]')
     fireEvent.change(input, { target: { files: [new File(['x'], 'x.png', { type: 'image/png' })] } })
     await waitFor(() => expect(requestSignal).toBeTruthy())
@@ -181,6 +185,7 @@ describe('ContractSetup screenshot request ownership', () => {
       return new Promise(() => {})
     })
     const { unmount } = render(<ContractSetup />)
+    await screen.findByRole('button', { name: 'Drop, paste, or click to upload screenshot' })
     fireEvent.change(document.querySelector('input[type="file"]'), { target: { files: [new File(['x'], 'x.png', { type: 'image/png' })] } })
     await waitFor(() => expect(requestSignal).toBeTruthy())
     unmount()
@@ -384,6 +389,7 @@ describe('ContractSetup failure recovery', () => {
       throw new Error(`unexpected ${url}`)
     })
     render(<ContractSetup />)
+    await screen.findByRole('button', { name: 'Drop, paste, or click to upload screenshot' })
     fireEvent.change(document.querySelector('input[type="file"]'), { target: { files: [new File(['x'], 'x.png', { type: 'image/png' })] } })
     fireEvent.click(await screen.findByRole('button', { name: 'Apply contract only' }))
 
@@ -423,6 +429,7 @@ describe('ContractSetup screenshot expiry that cannot be read', () => {
     })
 
     render(<ContractSetup initialContract={{ target: 100000, stop: 95000, expiry: '2026-02-21T00:00:00.000Z' }} />)
+    await screen.findByRole('button', { name: 'Drop, paste, or click to upload screenshot' })
     fireEvent.change(document.querySelector('input[type="file"]'), { target: { files: [new File(['x'], 'x.png', { type: 'image/png' })] } })
     const applyButton = await screen.findByRole('button', { name: 'Apply' })
     await act(async () => {
@@ -656,6 +663,7 @@ describe('ContractSetup draft revision and server readback transitions', () => {
     render(<ContractSetup initialContract={{ target: 100000 }} />)
 
     // Upload screenshot to get preview
+    await screen.findByRole('button', { name: 'Drop, paste, or click to upload screenshot' })
     fireEvent.change(document.querySelector('input[type="file"]'), { target: { files: [new File(['x'], 'x.png', { type: 'image/png' })] } })
     const applyButton = await screen.findByRole('button', { name: 'Apply contract only' })
     expect(applyButton).toBeTruthy()
@@ -738,6 +746,7 @@ describe('ContractSetup draft revision and server readback transitions', () => {
     render(<ContractSetup initialContract={{ target: 100000, stop: 95000 }} />)
 
     // Upload screenshot and Apply preview with target: 0 and stop: 0
+    await screen.findByRole('button', { name: 'Drop, paste, or click to upload screenshot' })
     fireEvent.change(document.querySelector('input[type="file"]'), { target: { files: [new File(['x'], 'x.png', { type: 'image/png' })] } })
     const applyButton = await screen.findByRole('button', { name: 'Apply' })
     await act(async () => {
@@ -980,6 +989,7 @@ describe('ContractSetup app quote', () => {
       return Response.json({ success: true, extracted })
     })
     render(<ContractSetup />)
+    await screen.findByRole('button', { name: 'Drop, paste, or click to upload screenshot' })
     fireEvent.change(document.querySelector('input[type="file"]'), { target: { files: [new File(['x'], 'x.png', { type: 'image/png' })] } })
     await screen.findByText('Extracted Values')
     return posts
@@ -1031,6 +1041,7 @@ describe('ContractSetup app quote', () => {
       return Response.json({ success: true, extracted: select })
     })
     render(<ContractSetup />)
+    await screen.findByRole('button', { name: 'Drop, paste, or click to upload screenshot' })
     fireEvent.change(document.querySelector('input[type="file"]'), { target: { files: [new File(['x'], 'x.png', { type: 'image/png' })] } })
     await screen.findByText('Extracted Values')
     await screen.findByText(/spread \$49 a side/i)
@@ -1095,6 +1106,7 @@ describe('ContractSetup position and order screenshots', () => {
       return Response.json({ success: true, extracted })
     })
     render(<ContractSetup />)
+    await screen.findByRole('button', { name: 'Drop, paste, or click to upload screenshot' })
     fireEvent.change(document.querySelector('input[type="file"]'), { target: { files: [new File(['x'], 'x.png', { type: 'image/png' })] } })
     await screen.findByText('Extracted Values')
     return put
