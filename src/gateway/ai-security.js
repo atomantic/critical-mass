@@ -38,6 +38,14 @@ const scrubSecretText = (text, secrets = []) => {
 };
 
 /**
+ * Drop the V8 stack frames from an error message, keeping the message's own
+ * lines. V8 indents every frame, so an unindented line that starts with "at"
+ * is ordinary text. Non-strings yield ''.
+ * @param {unknown} text
+ */
+const stripStackFrames = (text) => (typeof text === 'string' ? text.replace(/\r?\n[ \t]+at [\s\S]*$/, '') : '');
+
+/**
  * Remove complete reasoning blocks, preserving any unmatched opening tag.
  * @param {unknown} text
  */
@@ -143,6 +151,7 @@ module.exports = {
   redactSecrets,
   restoreRedactedValues,
   scrubSecretText,
+  stripStackFrames,
   stripThinkBlocks,
   validateProvider,
 };
