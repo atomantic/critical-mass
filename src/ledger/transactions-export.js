@@ -8,7 +8,7 @@
 const { parseFillsQuery } = require('./transactions-regime-query');
 
 const EXPORT_FORMATS = new Set(['csv', 'json']);
-const FORMULA_PREFIX_RE = /^[=+\-@\t\r]/;
+const FORMULA_PREFIX_RE = /^(?:[\t\r\n]|[\s]*[=+\-@])/;
 
 const CSV_COLUMNS = [
   'timestamp',
@@ -27,8 +27,9 @@ const CSV_COLUMNS = [
 ];
 
 /**
- * Neutralize spreadsheet formula prefixes (`=`, `+`, `-`, `@`, tab, CR) on
- * string fields so spreadsheet applications do not evaluate IDs as formulas.
+ * Neutralize spreadsheet formula prefixes (`=`, `+`, `-`, `@`, including after
+ * leading whitespace, plus leading tab/CR/LF) on string fields so spreadsheet
+ * applications do not evaluate text cells as formulas.
  * @param {unknown} value
  * @returns {string}
  */
@@ -60,18 +61,29 @@ function escapeCsvField(value) {
  */
 function formatCsvNumber(value) {
   if (value === null || value === undefined) return '';
-  return Number.isFinite(Number(value)) ? String(value) : '';
+  const num = typeof value === 'number'
+    ? value
+    : (typeof value === 'string' && value.trim() !== '' ? Number(value) : NaN);
+  return Number.isFinite(num) ? String(num) : '';
 }
 
 /**
  * Format a fill timestamp as an ISO 8601 UTC string for CSV export.
+ * Guards actual Date validity so out-of-range legacy numbers (e.g. `1e20`)
+ * never throw mid-export.
  * @param {unknown} timestamp
  * @returns {string}
  */
 function formatCsvTimestamp(timestamp) {
   if (timestamp === null || timestamp === undefined) return '';
   const ms = typeof timestamp === 'number' ? timestamp : Date.parse(String(timestamp));
-  return Number.isFinite(ms) ? new Date(ms).toISOString() : neutralizeCsvFormula(timestamp);
+  if (Number.isFinite(ms)) {
+    const date = new Date(ms);
+    if (Number.isFinite(date.getTime())) {
+      return date.toISOString();
+    }
+  }
+  return neutralizeCsvFormula(timestamp);
 }
 
 const CSV_HEADER_LINE = `${CSV_COLUMNS.join(',')}\r\n`;
@@ -177,6 +189,72 @@ function buildExportFilename(exchange, pair, format, now = new Date()) {
   return `transactions-${safeExchange}-${safePair}-${dateStamp}.${format}`;
 }
 
+/**
+ * Resolve the single valuation price pinned to page 0 so multi-page exports
+ * never mix live holdback prices across pages or diverge from page 0's summary.
+ * Returns a positive number when a live price was active, `null` when no live
+ * price was available, or `undefined` when no valuation price could be inferred.
+ * @param {Array<Array<Record<string, unknown>>>} pages
+ * @param {Record<string, unknown> | null} summary
+ * @param {unknown} valuationPrice
+ * @returns {number | null | undefined}
+ */
+function resolveExportValuationPrice(pages, summary, valuationPrice) {
+  if (typeof valuationPrice === 'number' && Number.isFinite(valuationPrice) && valuationPrice > 0) {
+    return valuationPrice;
+  }
+  if (valuationPrice === null) return null;
+  const totalQty = typeof summary?.totalHoldbackBtc === 'number' ? summary.totalHoldbackBtc : NaN;
+  const totalVal = summary?.totalHoldbackValue;
+  if (Number.isFinite(totalQty) && totalQty !== 0) {
+    if (typeof totalVal === 'number' && Number.isFinite(totalVal)) {
+      const inferred = totalVal / totalQty;
+      if (Number.isFinite(inferred) && inferred > 0) return inferred;
+    }
+    if (totalVal === null) return null;
+  }
+  for (const row of pages[0] || []) {
+    const qty = typeof row.holdbackAsset === 'number' ? row.holdbackAsset : NaN;
+    if (!Number.isFinite(qty) || qty === 0) continue;
+    if (typeof row.holdbackValue === 'number' && Number.isFinite(row.holdbackValue)) {
+      const inferred = row.holdbackValue / qty;
+      if (Number.isFinite(inferred) && inferred > 0) return inferred;
+    }
+    if (row.holdbackValue === null) return null;
+  }
+  return undefined;
+}
+
+/**
+ * Revalue holdback values on pages 1..N-1 using page 0's pinned valuation price
+ * so every exported row matches page 0 and `summary.totalHoldbackValue`.
+ * @param {Array<Array<Record<string, unknown>>>} pages
+ * @param {Record<string, unknown> | null} summary
+ * @param {unknown} valuationPrice
+ * @returns {Array<Array<Record<string, unknown>>>}
+ */
+function pinExportHoldbackValuation(pages, summary, valuationPrice) {
+  if (pages.length <= 1) return pages;
+  const pinnedPrice = resolveExportValuationPrice(pages, summary, valuationPrice);
+  if (pinnedPrice === undefined) return pages;
+  const valueOf = (qty) => {
+    if (qty === null || qty === undefined) return null;
+    if (qty === 0) return 0;
+    return typeof pinnedPrice === 'number' && typeof qty === 'number' && Number.isFinite(qty)
+      ? qty * pinnedPrice
+      : null;
+  };
+  return pages.map((rows, pageIndex) => (
+    pageIndex === 0
+      ? rows
+      : rows.map(row => (
+        Object.hasOwn(row, 'holdbackAsset')
+          ? { ...row, holdbackValue: valueOf(row.holdbackAsset) }
+          : row
+      ))
+  ));
+}
+
 module.exports = {
   CSV_COLUMNS,
   CSV_HEADER_LINE,
@@ -185,4 +263,5 @@ module.exports = {
   formatFillCsvRow,
   parseExportQuery,
   buildExportFilename,
+  pinExportHoldbackValuation,
 };

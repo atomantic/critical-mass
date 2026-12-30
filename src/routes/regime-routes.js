@@ -17,7 +17,7 @@ const { parseFiniteNumber, readBooleanFlag } = require('../shared-utils');
 const { isRequestObject, parseSellImport, parseBuyImport, parsePairImport, parseDismissFills, parseTradeIdPayload, parseRetryRecovery } = require('../ledger/manual-trade-input');
 const { parseFillsQuery, parseAggregateQuery } = require('../ledger/transactions-regime-query');
 const {
-  CSV_HEADER_LINE, formatFillCsvRow, parseExportQuery, buildExportFilename,
+  CSV_HEADER_LINE, formatFillCsvRow, parseExportQuery, buildExportFilename, pinExportHoldbackValuation,
 } = require('../ledger/transactions-export');
 const {
   createIPCResolver, fundRoute, engineError, ipcFailureKind, sendIpcFailure,
@@ -391,6 +391,8 @@ module.exports = (app, deps) => {
     /** @type {Array<Array<Record<string, unknown>>>} */
     let pages = [];
     let lockedRevision = null;
+    /** @type {unknown} */
+    let lockedValuationPrice;
     let summary = null;
     let total = 0;
 
@@ -399,6 +401,7 @@ module.exports = (app, deps) => {
       const first = await ipc.request(IPC_CHANNELS.REGIME_FILLS, { ...baseQuery, page: 0 }, exchange, pair).catch(engineError);
       if (first?.success === false) return sendIpcFailure(res, first);
       lockedRevision = first.revision ?? null;
+      lockedValuationPrice = first.valuationPrice;
       summary = first.summary ?? null;
       total = first.pageInfo?.total ?? (Array.isArray(first.fills) ? first.fills.length : 0);
       const pageCount = first.pageInfo?.pageCount ?? 1;
@@ -429,6 +432,8 @@ module.exports = (app, deps) => {
         });
       }
     }
+
+    pages = pinExportHoldbackValuation(pages, summary, lockedValuationPrice);
 
     const filename = buildExportFilename(exchange, pair, format);
     res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);

@@ -121,6 +121,7 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
   const prevFund = useRef(fund)
   const lastSyncedSearch = useRef(initialSearchStr)
   const dateRangeInvalid = Boolean(fromDate && toDate && fromDate > toDate)
+  const searchPending = idSearch.trim() !== settledIdSearch
 
   // Coalesce typing before reading the ledger; a new fund never inherits an
   // earlier fund's settled search or a pending search timer.
@@ -263,6 +264,12 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
   const quoteCurrency = getQuoteCurrency(productId || pair)
   const { formatMoney, formatPrice } = quoteFormatters(quoteCurrency)
   const { fills: displayFills, cycleIds, pageInfo, summary } = snapshot
+  const exportDisabled = pageInfo.total === 0 || dateRangeInvalid || Boolean(fillsError) || searchPending || reloading
+  const exportMenuVisible = exportOpen && !exportDisabled
+
+  useEffect(() => {
+    if (exportDisabled) setExportOpen(false)
+  }, [exportDisabled])
   const { totalBuys, totalSells, totalAssetBought, totalBtcSold, totalFees, totalPnL, totalHoldbackBtc, totalHoldbackValue } = summary
   const handleSort = (field) => {
     setPage(0)
@@ -287,7 +294,7 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
   }, [])
 
   const handleExport = useCallback(async (format) => {
-    if (dateRangeInvalid || exportingFormat) return
+    if (exportDisabled || exportingFormat) return
     setExportOpen(false)
     setExportError(null)
     setExportingFormat(format)
@@ -300,8 +307,7 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
         sortField,
         sortDir,
       })
-      const activeSearch = idSearch.trim()
-      if (activeSearch) params.set('search', activeSearch)
+      if (settledIdSearch) params.set('search', settledIdSearch)
       if (fromDate) params.set('from', fromDate)
       if (toDate) params.set('to', toDate)
 
@@ -327,7 +333,7 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
     } finally {
       setExportingFormat(null)
     }
-  }, [dateRangeInvalid, exportingFormat, pair, filter, cycleFilter, sortField, sortDir, idSearch, fromDate, toDate, exchange])
+  }, [exportDisabled, exportingFormat, pair, filter, cycleFilter, sortField, sortDir, settledIdSearch, fromDate, toDate, exchange])
 
   const hasActiveFilters = filter !== 'all' || cycleFilter !== 'all' || Boolean(settledIdSearch) || Boolean(fromDate) || Boolean(toDate)
   const resetFilters = () => {
@@ -571,17 +577,17 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
               variant="secondary"
               size="compact-xs"
               aria-haspopup="menu"
-              aria-expanded={exportOpen}
+              aria-expanded={exportMenuVisible}
               loading={Boolean(exportingFormat)}
               loadingLabel={exportingFormat ? `Exporting ${exportingFormat.toUpperCase()}…` : undefined}
-              disabled={pageInfo.total === 0 || dateRangeInvalid || Boolean(fillsError)}
+              disabled={exportDisabled}
               onClick={() => setExportOpen(open => !open)}
               className="gap-1.5 border border-blue-500/40 text-blue-300"
             >
               <span>Export</span>
               <span aria-hidden="true" className="text-2xs">▾</span>
             </Button>
-            {exportOpen && (
+            {exportMenuVisible && (
               <div
                 role="menu"
                 aria-label="Export transactions"
@@ -594,7 +600,7 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
                   onClick={() => handleExport('csv')}
                   className="w-full justify-start rounded-none text-gray-200 hover:text-white"
                 >
-                  Export CSV ({pageInfo.total} rows)
+                  Export CSV ({pageInfo.total} {pageInfo.total === 1 ? 'row' : 'rows'})
                 </Button>
                 <Button
                   role="menuitem"
@@ -603,7 +609,7 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
                   onClick={() => handleExport('json')}
                   className="w-full justify-start rounded-none text-gray-200 hover:text-white"
                 >
-                  Export JSON ({pageInfo.total} rows)
+                  Export JSON ({pageInfo.total} {pageInfo.total === 1 ? 'row' : 'rows'})
                 </Button>
               </div>
             )}

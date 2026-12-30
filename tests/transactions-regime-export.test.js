@@ -81,7 +81,15 @@ describe('transactions export formatting and validation', () => {
     assert.equal(neutralizeCsvFormula('-1+1'), "'-1+1");
     assert.equal(neutralizeCsvFormula('@malicious'), "'@malicious");
     assert.equal(neutralizeCsvFormula('\t=1'), "'\t=1");
+    assert.equal(neutralizeCsvFormula('\r=1'), "'\r=1");
+    assert.equal(neutralizeCsvFormula('\n=1'), "'\n=1");
+    assert.equal(neutralizeCsvFormula('\nplain'), "'\nplain");
+    assert.equal(neutralizeCsvFormula(' =SUM(A1:A2)'), "' =SUM(A1:A2)");
+    assert.equal(neutralizeCsvFormula('   +cmd|calc'), "'   +cmd|calc");
+    assert.equal(neutralizeCsvFormula('  -1+1'), "'  -1+1");
+    assert.equal(neutralizeCsvFormula(' \u00a0@evil'), "' \u00a0@evil");
     assert.equal(neutralizeCsvFormula('ord-94f2-a18c'), 'ord-94f2-a18c');
+    assert.equal(neutralizeCsvFormula(' normal text'), ' normal text');
 
     assert.equal(escapeCsvField('a,b'), '"a,b"');
     assert.equal(escapeCsvField('a"b'), '"a""b"');
@@ -107,6 +115,43 @@ describe('transactions export formatting and validation', () => {
     assert.ok(row.includes('"\'@trd,1"'));
     // Numeric cells remain unprefixed so spreadsheets parse them as negative numbers.
     assert.ok(row.includes(',-0.5,USDC,-0.001,-93.14,-12.34\r\n'));
+  });
+
+  it('handles malformed legacy out-of-range timestamps like 1e20 without throwing mid-export', () => {
+    const legacyRow = formatFillCsvRow({
+      timestamp: 1e20,
+      orderId: 'ord-legacy-1',
+      tradeId: 'trd-legacy-1',
+      cycleId: 'cyc-001',
+      side: 'buy',
+      size: 0.01,
+      price: 50000,
+      quoteAmount: 500,
+      netFee: 0.25,
+      feeAsset: 'USDC',
+      holdbackAsset: null,
+      holdbackValue: null,
+      pnl: null,
+    });
+    assert.ok(legacyRow.startsWith('100000000000000000000,ord-legacy-1,'));
+    assert.ok(legacyRow.endsWith('\r\n'));
+
+    const negLegacyRow = formatFillCsvRow({
+      timestamp: -1e20,
+      orderId: 'ord-legacy-2',
+      tradeId: 'trd-legacy-2',
+      cycleId: 'cyc-001',
+      side: 'sell',
+      size: 0.01,
+      price: 50000,
+      quoteAmount: 500,
+      netFee: -0.25,
+      feeAsset: 'USDC',
+      holdbackAsset: 0,
+      holdbackValue: 0,
+      pnl: -1,
+    });
+    assert.ok(negLegacyRow.startsWith("'-100000000000000000000,ord-legacy-2,"));
   });
 
   it('rejects unsupported export formats and invalid filter/date parameters', () => {
@@ -282,5 +327,115 @@ describe('GET /api/:exchange/regime/fills/export', () => {
     assert.equal(res.statusCode, 400);
     assert.equal(res.body.success, false);
     assert.equal(ipcCalled, false);
+  });
+
+  it('pins page-0 holdback valuation price across 101 sells when live price shifts 80 -> 40 mid-export', async () => {
+    setupFsMocks();
+    const sells = Array.from({ length: 101 }, (_, i) => ({
+      tradeId: `trd-sell-${String(i).padStart(3, '0')}`,
+      orderId: `ord-sell-${String(i).padStart(3, '0')}`,
+      timestamp: Date.UTC(2026, 11, 1) + i * 60_000,
+      cycleId: 'cyc-holdback',
+      side: 'sell',
+      size: 1,
+      price: 100,
+      quoteAmount: 100,
+      fee: 0,
+      netFee: 0,
+      feeAsset: 'USDC',
+      bodyHoldbackAsset: 0.5,
+      pnl: 10,
+    }));
+    const view = createTransactionsReadView(() => sells, () => 'rev-pinned', 'BTC');
+
+    const createAppWithPriceSequence = (prices) => {
+      let idx = 0;
+      const app = createFakeApp();
+      registerRegimeRoutes(app, {
+        exchangeIPCMap: {
+          coinbase: {
+            request: async (_channel, payload) => {
+              const price = prices[Math.min(idx++, prices.length - 1)];
+              return view.query(payload, price);
+            },
+          },
+        },
+      });
+      return app;
+    };
+
+    // JSON export: page 0 at price 80, page 1 at price 40 -> all 101 rows valued at 80 (sum 4040 === summary 4040).
+    const jsonRes = createStreamRes();
+    await createAppWithPriceSequence([80, 40]).handlers['GET /api/:exchange/regime/fills/export'](
+      { params: { exchange: 'coinbase' }, query: { pair: 'BTC-USDC', format: 'json', side: 'sell' }, body: {} },
+      jsonRes,
+    );
+    assert.equal(jsonRes.statusCode, 200);
+    const parsed = JSON.parse(jsonRes.text());
+    assert.equal(parsed.fills.length, 101);
+    const rowHoldbackSum = parsed.fills.reduce((sum, row) => sum + row.holdbackValue, 0);
+    assert.equal(parsed.summary.totalHoldbackValue, 4040);
+    assert.equal(rowHoldbackSum, 4040);
+    assert.equal(parsed.fills[100].holdbackValue, 40);
+
+    // CSV export: same price shift 80 -> 40 -> every exported CSV row has holdbackValue = 40 (sum 4040).
+    const csvRes = createStreamRes();
+    await createAppWithPriceSequence([80, 40]).handlers['GET /api/:exchange/regime/fills/export'](
+      { params: { exchange: 'coinbase' }, query: { pair: 'BTC-USDC', format: 'csv', side: 'sell' }, body: {} },
+      csvRes,
+    );
+    assert.equal(csvRes.statusCode, 200);
+    const csvLines = csvRes.text().trimEnd().split('\r\n');
+    assert.equal(csvLines.length, 102);
+    const holdbackValIdx = CSV_COLUMNS.indexOf('holdbackValue');
+    const csvHoldbackSum = csvLines.slice(1).reduce((sum, line) => sum + Number(line.split(',')[holdbackValIdx]), 0);
+    assert.equal(csvHoldbackSum, 4040);
+
+    // Page 0 without a live price (null) followed by price 40 on page 1 -> all rows stay null matching summary.
+    const nullPriceRes = createStreamRes();
+    await createAppWithPriceSequence([null, 40]).handlers['GET /api/:exchange/regime/fills/export'](
+      { params: { exchange: 'coinbase' }, query: { pair: 'BTC-USDC', format: 'json', side: 'sell' }, body: {} },
+      nullPriceRes,
+    );
+    const nullParsed = JSON.parse(nullPriceRes.text());
+    assert.equal(nullParsed.summary.totalHoldbackValue, null);
+    assert.ok(nullParsed.fills.every(row => row.holdbackValue === null));
+  });
+
+  it('completes CSV export without throwing when a fill contains a malformed legacy timestamp 1e20', async () => {
+    setupFsMocks();
+    const fills = [
+      {
+        tradeId: 'trd-legacy',
+        orderId: 'ord-legacy',
+        timestamp: 1e20,
+        cycleId: 'cyc-0',
+        side: 'buy',
+        size: 0.01,
+        price: 90000,
+        quoteAmount: 900,
+        fee: 0.5,
+        netFee: 0.5,
+        feeAsset: 'USDC',
+      },
+    ];
+    const view = createTransactionsReadView(() => fills, () => 'rev-legacy', 'BTC');
+    const app = createFakeApp();
+    registerRegimeRoutes(app, {
+      exchangeIPCMap: {
+        coinbase: {
+          request: async (_channel, payload) => view.query(payload, 90000),
+        },
+      },
+    });
+    const res = createStreamRes();
+    await app.handlers['GET /api/:exchange/regime/fills/export'](
+      { params: { exchange: 'coinbase' }, query: { pair: 'BTC-USDC', format: 'csv' }, body: {} },
+      res,
+    );
+    assert.equal(res.statusCode, 200);
+    const lines = res.text().trimEnd().split('\r\n');
+    assert.equal(lines.length, 2);
+    assert.ok(lines[1].startsWith('100000000000000000000,ord-legacy,'));
   });
 });

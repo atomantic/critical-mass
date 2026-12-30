@@ -235,6 +235,68 @@ it('opens Export dropdown and downloads filtered CSV and JSON exports', async ()
   expect(revokeObjectURL).toBeDefined()
 })
 
+it('disables Export while ID search debounce is pending so displayed count and exported query never diverge', async () => {
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+  const baseQuery = 'pair=BTC-USDC&paged=true&page=0&pageSize=100&side=all&cycle=all&sortField=timestamp&sortDir=desc&cycleOptionsPaged=true&cycleSearch=&cycleLimit=100'
+  const exportUrls = []
+  mockApi([
+    `GET /api/coinbase/regime/fills?${baseQuery}`,
+    `GET /api/coinbase/regime/fills?${baseQuery}&search=gamma&revision=rev-1`,
+    'GET /api/coinbase/regime/fills/export?pair=BTC-USDC&format=csv&side=all&cycle=all&sortField=timestamp&sortDir=desc&search=gamma',
+    'GET /api/coinbase/regime/status?pair=BTC-USDC',
+  ], async url => {
+    url = String(url)
+    if (url.includes('/regime/fills/export?')) {
+      exportUrls.push(url)
+      return new Response('timestamp,orderId\r\n2026-12-02T09:04:37.000Z,ord-other-1111-9999\r\n', {
+        status: 200,
+        headers: {
+          'Content-Type': 'text/csv; charset=utf-8',
+          'Content-Disposition': 'attachment; filename="transactions-coinbase-BTC-USDC.csv"',
+        },
+      })
+    }
+    if (url.includes('/regime/fills?')) {
+      const q = Object.fromEntries(new URL(url, 'http://localhost').searchParams)
+      return jsonReply(querySampleFills(q))
+    }
+    if (url.includes('/regime/status')) return jsonReply({ status: { isDryRun: false } })
+  })
+
+  vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:mock-export')
+  vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+
+  await act(async () => {
+    render(<TransactionsRegime exchange="coinbase" pair="BTC-USDC" />)
+  })
+
+  const exportBtn = screen.getByRole('button', { name: /Export/ })
+  expect(exportBtn.disabled).toBe(false)
+
+  // Typing "gamma" immediately disables Export before the 300ms debounce settles.
+  await act(async () => {
+    fireEvent.change(screen.getByLabelText('Order or Trade ID'), { target: { value: 'gamma' } })
+  })
+  expect(exportBtn.disabled).toBe(true)
+  expect(screen.queryByRole('menu', { name: 'Export transactions' })).toBeNull()
+  expect(exportUrls).toHaveLength(0)
+
+  // After the 300ms debounce fires and the filtered query settles, Export re-enables with the matching count (1 row).
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(350)
+  })
+  expect(exportBtn.disabled).toBe(false)
+  await act(async () => { fireEvent.click(exportBtn) })
+  const csvItem = screen.getByRole('menuitem', { name: 'Export CSV (1 row)' })
+  expect(csvItem).toBeTruthy()
+  expect(screen.getByRole('menuitem', { name: 'Export JSON (1 row)' })).toBeTruthy()
+
+  await act(async () => { fireEvent.click(csvItem) })
+  expect(exportUrls).toHaveLength(1)
+  expect(exportUrls[0]).toContain('search=gamma')
+})
+
 it('appends ?search=<fillSearchId> to View all in Transactions link in FilledOrdersSection', () => {
   render(
     <BrowserRouter>

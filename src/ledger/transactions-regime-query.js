@@ -219,7 +219,7 @@ function createTransactionsReadView(readFills, readRevision, baseCurrency = '', 
           }
           if (fromMs !== undefined || toMs !== undefined) {
             const ts = typeof row.timestamp === 'number' ? row.timestamp : Date.parse(String(row.timestamp ?? ''));
-            if (!Number.isFinite(ts)) return false;
+            if (!Number.isFinite(ts) || !Number.isFinite(new Date(ts).getTime())) return false;
             if (fromMs !== undefined && ts < fromMs) return false;
             if (toMs !== undefined && ts > toMs) return false;
           }
@@ -245,11 +245,12 @@ function createTransactionsReadView(readFills, readRevision, baseCurrency = '', 
       }
       // Price can change without a ledger revision. Revalue only the bounded
       // page and the filtered total; keep the cached history price-independent.
+      const valuationPrice = Number.isFinite(currentPrice) && currentPrice > 0 ? currentPrice : null;
       const valueOf = qty => qty == null ? null : qty === 0 ? 0
-        : Number.isFinite(currentPrice) && currentPrice > 0 ? qty * currentPrice : null;
+        : valuationPrice !== null ? qty * valuationPrice : null;
       const fills = rows.map(row => ({ ...projectPageRow(row), holdbackValue: valueOf(row.holdbackAsset) }));
       const summary = { ...result.summary, totalHoldbackValue: valueOf(result.summary.totalHoldbackBtc) };
-      return { fills, pageInfo, summary, cycleIds: [...cycleIds], ...cycleOptions, revision };
+      return { fills, pageInfo, summary, cycleIds: [...cycleIds], ...cycleOptions, revision, valuationPrice };
     },
     aggregates(input = {}) {
       const query = parseAggregateQuery(input);
