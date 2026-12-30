@@ -662,6 +662,24 @@ describe('long-running manual trade IPC deadlines (#2294)', () => {
     assert.equal(calls.length, 4);
     assert.deepEqual(calls.map((args) => args[4]), [60_000, 60_000, 60_000, 60_000]);
   });
+
+  it('uses the 60-second deadline for manual-trade check, resume, and pair', async () => {
+    const calls = [];
+    const app = setupApp((...args) => {
+      calls.push(args);
+      return Promise.resolve({ success: true });
+    });
+    const tradeParams = { exchange: 'cryptocom', tradeId: 'trade-1' };
+
+    await invoke(app, 'POST /api/:exchange/regime/manual-trade/:tradeId/check', { ...reqFor({}), params: tradeParams });
+    await invoke(app, 'POST /api/:exchange/regime/manual-trade/:tradeId/resume', { ...reqFor({}), params: tradeParams });
+    await invoke(app, 'POST /api/:exchange/regime/manual-trade-pair', reqFor({ buyOrderId: 'buy-1', sellOrderId: 'sell-1' }));
+
+    assert.deepEqual(calls.map((args) => args[0]), [
+      'regime:manual-trade-check', 'regime:manual-trade-resume', 'regime:manual-trade-pair',
+    ]);
+    assert.deepEqual(calls.map((args) => args[4]), [60_000, 60_000, 60_000]);
+  });
 });
 
 describe('manual-trade write payloads', () => {
@@ -760,6 +778,19 @@ describe('POST /api/:exchange/regime/manual-trade/:tradeId/resume', () => {
     assert.deepEqual(seen, { op: 'regime:manual-trade-resume', payload: { tradeId: 't-1' }, exchange: 'cryptocom', pair: 'CRO_USD' });
   });
 
+  it('trims the route trade id before IPC', async () => {
+    let seen;
+    const app = setupApp((op, payload) => {
+      seen = { op, payload };
+      return Promise.resolve({ success: true });
+    });
+    const req = reqFor({});
+    const res = await invoke(app, 'POST /api/:exchange/regime/manual-trade/:tradeId/resume', { ...req, params: { ...req.params, tradeId: ' t-1 ' } });
+
+    assert.equal(res.statusCode, 200);
+    assert.deepEqual(seen, { op: 'regime:manual-trade-resume', payload: { tradeId: 't-1' } });
+  });
+
   it('rejects an invalid id before IPC and preserves recovery refusal messages', async () => {
     let calls = 0;
     const app = setupApp(() => { calls++; return Promise.resolve({ success: false, error: 'No position state; retry after repair' }); });
@@ -767,7 +798,7 @@ describe('POST /api/:exchange/regime/manual-trade/:tradeId/resume', () => {
     for (const tradeId of [undefined, '', ' ', 42]) {
       const res = await invoke(app, 'POST /api/:exchange/regime/manual-trade/:tradeId/resume', { ...req, params: { ...req.params, tradeId } });
       assert.equal(res.statusCode, 400);
-      assert.match(res.body.error, /non-blank string/);
+      assert.match(res.body.error, /tradeId/);
     }
     assert.equal(calls, 0);
     const res = await invoke(app, 'POST /api/:exchange/regime/manual-trade/:tradeId/resume', { ...req, params: { ...req.params, tradeId: 't-1' } });
@@ -1348,8 +1379,10 @@ describe('regime operator and dry-run route forwarding', () => {
 
       assert.equal(res.statusCode, 200);
       assert.deepEqual(res.body, reply);
+      // The check route runs a recovery sweep plus an exchange lookup, so it carries the 60 s deadline.
+      const timeoutArgs = endpoint === 'manual-trade/:tradeId/check' ? [60_000] : [];
       assert.deepEqual(request.mock.calls.map((call) => call.arguments), [
-        [channel, payload, 'cryptocom', 'CRO_USD'],
+        [channel, payload, 'cryptocom', 'CRO_USD', ...timeoutArgs],
       ]);
     });
   }

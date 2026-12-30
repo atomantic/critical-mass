@@ -838,17 +838,16 @@ module.exports = (app, deps) => {
   app.post('/api/:exchange/regime/manual-trade', proxyRegime(IPC_CHANNELS.REGIME_MANUAL_TRADE, { payload: validatedPayload(parseSellImport), timeoutMs: BODY_TP_REPLACE_TIMEOUT_MS }));
 
   app.post('/api/:exchange/regime/manual-trade/:tradeId/check', proxyRegime(IPC_CHANNELS.REGIME_MANUAL_TRADE_CHECK, {
+    timeoutMs: BODY_TP_REPLACE_TIMEOUT_MS,
     payload: validatedPayload(parseTradeIdPayload, (req) => ({ tradeId: req.params.tradeId })),
   }));
 
   // Resume the selected durable body intent, without re-importing fills or
-  // starting recovery work for any other manual trade.
+  // starting recovery work for any other manual trade. It places a live TP,
+  // so it gets the same deadline as manual-trade-buy.
   app.post('/api/:exchange/regime/manual-trade/:tradeId/resume', proxyRegime(IPC_CHANNELS.REGIME_MANUAL_TRADE_RESUME, {
-    payload: (req) => {
-      const { tradeId } = req.params;
-      if (typeof tradeId !== 'string' || !tradeId.trim()) return rejectRequest('tradeId must be a non-blank string');
-      return { tradeId };
-    },
+    timeoutMs: BODY_TP_REPLACE_TIMEOUT_MS,
+    payload: validatedPayload(parseTradeIdPayload, (req) => ({ tradeId: req.params.tradeId })),
   }));
 
   // Continue a sell-first recovery whose buy is confirmed terminal (issue
@@ -865,7 +864,10 @@ module.exports = (app, deps) => {
     payload: validatedPayload(parseBuyImport),
   }));
 
-  app.post('/api/:exchange/regime/manual-trade-pair', proxyRegime(IPC_CHANNELS.REGIME_MANUAL_TRADE_PAIR, { payload: validatedPayload(parsePairImport) }));
+  app.post('/api/:exchange/regime/manual-trade-pair', proxyRegime(IPC_CHANNELS.REGIME_MANUAL_TRADE_PAIR, {
+    timeoutMs: BODY_TP_REPLACE_TIMEOUT_MS,
+    payload: validatedPayload(parsePairImport),
+  }));
 
   app.post('/api/:exchange/regime/dismiss-fills', proxyRegime(IPC_CHANNELS.REGIME_DISMISS_FILLS, {
     payload: validatedPayload(parseDismissFills),
