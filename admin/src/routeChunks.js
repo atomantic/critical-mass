@@ -38,7 +38,7 @@ export const AggressivenessPresets = lazyRoute(routePaths.presets, () => import(
 const loadExchangeKeys = () => import('./components/ExchangeKeysPage')
 export const ExchangeKeysPage = lazyRoute(routePaths.globalKeys, loadExchangeKeys)
 loadChunks.set(routePaths.globalKeysExchange, loadExchangeKeys)
-export const KeysConfig = lazyRoute(routePaths.keys, () => import('./components/KeysConfig'))
+loadChunks.set(routePaths.keys, loadExchangeKeys)
 export const NotificationsConfig = lazyRoute(routePaths.notifications, () => import('./components/NotificationsConfig'))
 export const BackupRestore = lazyRoute(routePaths.backups, () => import('./components/BackupRestore'))
 export const RegimeDashboard = lazyRoute(routePaths.fund, () => import('./components/RegimeDashboard'))

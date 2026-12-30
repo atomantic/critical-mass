@@ -21,7 +21,7 @@ const path = require('path');
 const { spawnSync } = require('child_process');
 
 const { restoreBackup } = require('./helpers/restore-backup');
-const { performRestore } = require('../src/backup/restore-coordinator');
+const { performRestore, MAX_CONCURRENT_FUND_RESTARTS } = require('../src/backup/restore-coordinator');
 const maintenance = require('../src/backup/restore-maintenance');
 const { ledgerOf } = require('./helpers/ledger-fixture');
 const { buildConfigSnapshot } = require('../src/config/config-snapshot');
@@ -292,6 +292,132 @@ describe('a restore refused after stop-all restarts the funds it stopped', () =>
     assert.deepEqual(calls.filter((c) => c.startsWith('regime:start')), [], 'never trade on a mixed generation');
     assert.deepEqual(calls.filter((c) => c.startsWith('engine:maintenance')), ['engine:maintenance:true coinbase'], 'the engine window stays open');
     assert.equal(maintenance.isMaintenanceActive(), true, 'the gateway gate stays held');
+  });
+
+  it('starts stopped funds on one exchange concurrently up to MAX_CONCURRENT_FUND_RESTARTS and preserves input order', async () => {
+    const pairs = ['F1-USDC', 'F2-USDC', 'F3-USDC', 'F4-USDC', 'F5-USDC', 'F6-USDC'];
+    const calls = [];
+    /** @type {Map<string, {resolve: (value: any) => void, reject: (err: Error) => void}>} */
+    const deferreds = new Map();
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const waitForStarts = async (expectedCount) => {
+      for (let i = 0; i < 50 && deferreds.size < expectedCount; i++) {
+        await new Promise((resolve) => setImmediate(resolve));
+      }
+      assert.equal(deferreds.size, expectedCount);
+    };
+
+    const restorePromise = performRestore({
+      filename: 'backup-x.zip',
+      exchangeIPCMap: {
+        coinbase: recordingIPC('coinbase', pairs, calls, {
+          startResult: (pair) => {
+            inFlight++;
+            maxInFlight = Math.max(maxInFlight, inFlight);
+            return new Promise((resolve, reject) => {
+              deferreds.set(pair, {
+                resolve: (value) => { inFlight--; resolve(value); },
+                reject: (err) => { inFlight--; reject(err); },
+              });
+            });
+          },
+        }),
+      },
+      configuredExchanges: ['coinbase'],
+      restore: () => ({ success: false, code: 'restore-failed', error: 'rolled back', rolledBack: true }),
+      logger: silentLogger,
+    });
+
+    await waitForStarts(MAX_CONCURRENT_FUND_RESTARTS);
+    assert.equal(inFlight, MAX_CONCURRENT_FUND_RESTARTS, 'runs up to the per-exchange concurrency cap');
+    assert.deepEqual([...deferreds.keys()], pairs.slice(0, MAX_CONCURRENT_FUND_RESTARTS));
+
+    // Resolve out of order so later funds finish before earlier ones.
+    deferreds.get('F4-USDC')?.resolve({ success: true });
+    await waitForStarts(5);
+    assert.equal(inFlight, MAX_CONCURRENT_FUND_RESTARTS);
+    assert.ok(deferreds.has('F5-USDC'));
+
+    deferreds.get('F2-USDC')?.resolve({ success: true });
+    await waitForStarts(6);
+    assert.equal(inFlight, MAX_CONCURRENT_FUND_RESTARTS);
+    assert.ok(deferreds.has('F6-USDC'));
+
+    deferreds.get('F6-USDC')?.resolve({ success: true });
+    deferreds.get('F3-USDC')?.resolve({ success: true });
+    deferreds.get('F5-USDC')?.resolve({ success: true });
+    deferreds.get('F1-USDC')?.resolve({ success: true });
+
+    const { status, body } = await restorePromise;
+    assert.equal(status, 500);
+    assert.equal(maxInFlight, MAX_CONCURRENT_FUND_RESTARTS, 'never exceeds per-exchange worker cap');
+    assert.deepEqual(body.restartedEngines, pairs.map((pair) => `coinbase ${pair}`));
+    assert.equal(body.restartFailed, undefined);
+  });
+
+  it('preserves deterministic restartedEngines and restartFailed order under out-of-order partial failures without cancelling siblings', async () => {
+    const pairs = ['F1-USDC', 'F2-USDC', 'F3-USDC', 'F4-USDC', 'F5-USDC', 'F6-USDC'];
+    const calls = [];
+    /** @type {Map<string, {resolve: (value: any) => void, reject: (err: Error) => void}>} */
+    const deferreds = new Map();
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const waitForStarts = async (expectedCount) => {
+      for (let i = 0; i < 50 && deferreds.size < expectedCount; i++) {
+        await new Promise((resolve) => setImmediate(resolve));
+      }
+      assert.equal(deferreds.size, expectedCount);
+    };
+
+    const restorePromise = performRestore({
+      filename: 'backup-x.zip',
+      exchangeIPCMap: {
+        coinbase: recordingIPC('coinbase', pairs, calls, {
+          startResult: (pair) => {
+            inFlight++;
+            maxInFlight = Math.max(maxInFlight, inFlight);
+            return new Promise((resolve, reject) => {
+              deferreds.set(pair, {
+                resolve: (value) => { inFlight--; resolve(value); },
+                reject: (err) => { inFlight--; reject(err); },
+              });
+            });
+          },
+        }),
+      },
+      configuredExchanges: ['coinbase'],
+      restore: () => ({ success: false, code: 'restore-failed', error: 'rolled back', rolledBack: true }),
+      logger: silentLogger,
+    });
+
+    await waitForStarts(MAX_CONCURRENT_FUND_RESTARTS);
+
+    // Fail F4 (refused ack) first; workers must keep starting F5 and F6.
+    deferreds.get('F4-USDC')?.resolve({ success: false, error: 'rate limited' });
+    await waitForStarts(5);
+    assert.ok(deferreds.has('F5-USDC'));
+
+    // Reject F5 (IPC error) next; F6 must still start and succeed.
+    deferreds.get('F5-USDC')?.reject(new Error('socket closed'));
+    await waitForStarts(6);
+    assert.ok(deferreds.has('F6-USDC'));
+
+    // Resolve remaining funds out of order, with F2 rejecting last.
+    deferreds.get('F6-USDC')?.resolve({ success: true });
+    deferreds.get('F3-USDC')?.resolve({ success: true });
+    deferreds.get('F1-USDC')?.resolve({ success: true });
+    deferreds.get('F2-USDC')?.reject(new Error('IPC timeout'));
+
+    const { status, body } = await restorePromise;
+    assert.equal(status, 500);
+    assert.equal(maxInFlight, MAX_CONCURRENT_FUND_RESTARTS);
+    assert.deepEqual(body.restartedEngines, ['coinbase F1-USDC', 'coinbase F3-USDC', 'coinbase F6-USDC']);
+    assert.deepEqual(body.restartFailed, [
+      { fund: 'coinbase F2-USDC', error: 'IPC timeout' },
+      { fund: 'coinbase F4-USDC', error: 'rate limited' },
+      { fund: 'coinbase F5-USDC', error: 'socket closed' },
+    ]);
   });
 });
 

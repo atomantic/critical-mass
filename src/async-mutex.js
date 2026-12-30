@@ -26,20 +26,20 @@ const createMutex = (timeoutMs = 30000) => {
    * @returns {Promise<() => void>} Release function
    */
   const acquire = () => {
-    let release;
     let released = false;
     let timer = null;
 
     const prev = queue;
-    queue = new Promise((resolve) => {
-      release = () => {
-        if (released) return;
-        released = true;
-        if (timer) clearTimeout(timer);
-        waiters--;
-        resolve();
-      };
-    });
+    /** @type {PromiseWithResolvers<void>} */
+    const { promise: next, resolve } = Promise.withResolvers();
+    queue = next;
+    const release = () => {
+      if (released) return;
+      released = true;
+      if (timer) clearTimeout(timer);
+      waiters--;
+      resolve();
+    };
     waiters++;
 
     return prev.then(() => {

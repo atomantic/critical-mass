@@ -8,6 +8,7 @@ const { getExchangeKeysPath } = require('../config/fund-paths');
 const { createContextLogger } = require('../logger');
 const { getQuoteCurrency, getFundConfig } = require('../config/config-utils');
 const { validateCoinbaseKeys, validateStandardExchangeKeys } = require('../adapters/key-validation');
+const { asyncRoute } = require('./route-utils');
 
 const MAX_CREDENTIAL_LENGTH = 16 * 1024;
 
@@ -78,25 +79,47 @@ const keysLogger = (exchange, route) => createContextLogger({
  */
 module.exports = (app, deps) => {
   const { writeJSON } = deps;
+  /** @type {Map<string, {signature: string, payload: {configured: true, fields: Record<string, boolean>, createdAt: string | null}}>} */
+  const keysCache = new Map();
 
   // Get keys configuration status for an exchange (returns per-field boolean flags)
-  app.get('/api/:exchange/keys', (req, res) => {
+  app.get('/api/:exchange/keys', asyncRoute(async (req, res) => {
     const { exchange } = req.params;
     const keysPath = getExchangeKeysPath(exchange);
-    const configured = fs.existsSync(keysPath);
-    if (!configured) return res.json({ configured, keys: null });
+    let stat;
+    try {
+      stat = await fs.promises.stat(keysPath);
+    } catch {
+      keysCache.delete(keysPath);
+      return res.json({ configured: false, keys: null });
+    }
+    const signature = `${stat.size}:${stat.mtimeMs}`;
+    const cached = keysCache.get(keysPath);
+    if (cached?.signature === signature) return res.json(cached.payload);
 
     let keysData;
-    try { keysData = JSON.parse(fs.readFileSync(keysPath, 'utf8')); } catch { return res.json({ configured: false, keys: null }); }
+    try {
+      keysData = JSON.parse(await fs.promises.readFile(keysPath, 'utf8'));
+    } catch {
+      keysCache.delete(keysPath);
+      return res.json({ configured: false, keys: null });
+    }
+    if (!keysData || typeof keysData !== 'object') {
+      keysCache.delete(keysPath);
+      return res.json({ configured: false, keys: null });
+    }
 
     // Return boolean flags per field — never return values (even masked) to prevent round-trip overwrites
+    /** @type {Record<string, boolean>} */
     const fields = {};
     for (const k of Object.keys(keysData)) {
       if (k === 'createdAt') continue;
       fields[k] = true;
     }
-    res.json({ configured, fields, createdAt: keysData.createdAt || null });
-  });
+    const payload = { configured: /** @type {const} */ (true), fields, createdAt: keysData.createdAt || null };
+    keysCache.set(keysPath, { signature, payload });
+    res.json(payload);
+  }));
 
   // Save keys for an exchange (shared handler for POST and PUT)
   const saveExchangeKeys = (req, res) => {
@@ -107,6 +130,7 @@ module.exports = (app, deps) => {
     if (parsed.error) return res.status(400).json({ success: false, error: parsed.error });
     const keysData = { ...parsed.keys, createdAt: new Date().toISOString() };
     const keysPath = getExchangeKeysPath(exchange);
+    keysCache.delete(keysPath);
     writeJSON(keysPath, keysData);
     keysLogger(exchange, '/api/:exchange/keys').info(`ℹ️ 🔑 [${exchange}] API keys configured`, {
       action: 'save-keys',
@@ -162,6 +186,7 @@ module.exports = (app, deps) => {
   app.delete('/api/:exchange/keys', (req, res) => {
     const { exchange } = req.params;
     const keysPath = getExchangeKeysPath(exchange);
+    keysCache.delete(keysPath);
 
     if (fs.existsSync(keysPath)) {
       fs.unlinkSync(keysPath);

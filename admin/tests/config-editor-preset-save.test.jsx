@@ -15,8 +15,7 @@ const initialPresets = {
 }
 const response = (status, body) => jsonReply(body, status)
 const editConservativeFactor = () => {
-  fireEvent.click(screen.getByRole('button', { name: /Conservative/ }))
-  fireEvent.change(screen.getByLabelText('k Factor'), { target: { value: '1.1' } })
+  fireEvent.change(screen.getByLabelText('Conservative k Factor'), { target: { value: '1.1' } })
 }
 
 describe('Global preset save lifecycle', () => {
@@ -33,16 +32,16 @@ describe('Global preset save lifecycle', () => {
     ], fetchMock)
     render(<AggressivenessPresets />)
 
-    await screen.findByRole('button', { name: /Conservative/ })
+    await screen.findByLabelText('Conservative k Factor')
     editConservativeFactor()
     const presetControls = within(screen.getByRole('region', { name: 'Global presets' }))
-    const duration = presetControls.getByLabelText('Min Interval')
+    const duration = presetControls.getByLabelText('Conservative Min Interval')
     expect(duration.value).toBe('2')
-    expect(presetControls.getByLabelText('Min Interval unit').value).toBe('min')
+    expect(presetControls.getByLabelText('Conservative Min Interval unit').value).toBe('min')
     fireEvent.change(duration, { target: { value: '1.5' } })
     fireEvent.click(screen.getByRole('button', { name: /Save Presets/ }))
 
-    const factor = screen.getByLabelText('k Factor')
+    const factor = screen.getByLabelText('Conservative k Factor')
     expect(factor.matches(':disabled')).toBe(true)
     // The input is disabled by its fieldset, so its own disabled property is
     // already false while the save is still pending.
@@ -56,13 +55,13 @@ describe('Global preset save lifecycle', () => {
 
     const request = fetchMock.mock.calls.find(([url, options]) => String(url).includes('/presets/aggressiveness') && options.method === 'PUT')
     const confirmed = { ...initialPresets, conservative: { kFactor: 1.1, minIntervalMs: 90000 } }
-    expect(JSON.parse(request[1].body)).toEqual(confirmed)
+    expect(JSON.parse(request[1].body)).toEqual({ conservative: { kFactor: 1.1, minIntervalMs: 90000 } })
     save.resolve(response(200, { presets: confirmed }))
     await waitFor(() => {
       expect(screen.queryByRole('button', { name: 'Save Presets' })).toBeNull()
-      expect(screen.getByLabelText('k Factor').matches(':disabled')).toBe(false)
+      expect(screen.getByLabelText('Conservative k Factor').matches(':disabled')).toBe(false)
     })
-    expect(screen.getByLabelText('k Factor').value).toBe('1.1')
+    expect(screen.getByLabelText('Conservative k Factor').value).toBe('1.1')
     expect(screen.queryByRole('button', { name: 'Discard' })).toBeNull()
   })
 
@@ -79,19 +78,19 @@ describe('Global preset save lifecycle', () => {
     })
     render(<AggressivenessPresets />)
 
-    await screen.findByRole('button', { name: /Conservative/ })
+    await screen.findByLabelText('Conservative k Factor')
     editConservativeFactor()
     fireEvent.click(screen.getByRole('button', { name: /Save Presets/ }))
     save.resolve(response(400, { errors: ['moderate.minIntervalMs must not exceed maxIntervalMs', 'invalid preset'] }))
 
     await screen.findByText('Moderate — Min Interval must not exceed Max Interval; invalid preset')
-    expect(screen.getByLabelText('k Factor').value).toBe('1.1')
+    expect(screen.getByLabelText('Conservative k Factor').value).toBe('1.1')
     expect(screen.getByRole('button', { name: /Save Presets/ }).disabled).toBe(false)
     expect(screen.getByRole('button', { name: 'Discard' }).matches(':disabled')).toBe(false)
 
     fireEvent.click(screen.getByRole('button', { name: /Save Presets/ }))
     await waitFor(() => expect(requests).toBe(2))
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Save Presets' })).toBeNull())
-    expect(screen.getByLabelText('k Factor').value).toBe('1.1')
+    expect(screen.getByLabelText('Conservative k Factor').value).toBe('1.1')
   })
 })

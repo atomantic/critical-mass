@@ -29,7 +29,11 @@ function setup(response) {
 it('names the engine outage when cancelling the ladder fails with the gateway error body', async () => {
   const { result, addToast } = setup(reply(503, { success: false, error: 'Engine unavailable: IPC socket closed' }))
   await act(() => result.current.handleExecuteCancelLadder())
-  expect(addToast).toHaveBeenCalledWith({ type: 'error', title: 'Cancel ladder failed', message: 'Engine unavailable: IPC socket closed' })
+  expect(addToast).toHaveBeenCalledWith({
+    type: 'error',
+    title: 'Cancel ladder failed',
+    message: 'Engine unavailable: IPC socket closed. The request may have been applied; refresh status before retrying.',
+  })
 })
 
 it('shows the engine refusal reason from either error or message', async () => {
@@ -42,13 +46,21 @@ it('shows the engine refusal reason from either error or message', async () => {
   expect(denied.addToast).toHaveBeenCalledWith({ type: 'error', title: 'Resume failed', message: 'API access is still denied' })
 })
 
-it('reports the HTTP status and where to look when the response has no readable reason', async () => {
+it('reports mutation-safe guidance when a 502 or 504 response has no readable reason', async () => {
   const { result, addToast } = setup(reply(502, undefined))
   await act(() => result.current.handleResetCycle())
   expect(addToast).toHaveBeenCalledWith({
     type: 'error',
     title: 'Cycle reset failed',
-    message: 'The server rejected the request (HTTP 502) without giving a reason. Check the engine logs.',
+    message: 'The server is temporarily unavailable. The request may have been applied; refresh status before retrying.',
+  })
+
+  const timedOut = setup(reply(504, undefined))
+  await act(() => timedOut.result.current.handleResetCycle())
+  expect(timedOut.addToast).toHaveBeenCalledWith({
+    type: 'error',
+    title: 'Cycle reset failed',
+    message: 'The server is temporarily unavailable. The request may have been applied; refresh status before retrying.',
   })
 })
 
@@ -60,7 +72,7 @@ it('prefers a non-blank error over message and ignores blank text', () => {
   })).toBe('First issue; Second issue')
   expect(describeActionFailure(400, { error: 'Server reason', errors: ['Ignored detail'] })).toBe('Server reason')
   expect(describeActionFailure(undefined, null)).toBe('The server sent an unreadable response. Check the engine logs.')
-  expect(describeActionFailure(200, { success: false })).toBe('The server reported a failure (HTTP 200) without giving a reason. Check the engine logs.')
+  expect(describeActionFailure(200, { success: false })).toBe('The server reported a failure without giving a reason. Check the engine logs.')
 })
 
 it('keeps TP edit failures inline without spawning background error toasts', async () => {
@@ -202,7 +214,11 @@ it('handleCollapseAll toggles busy state, emits success/error toasts, and clears
   })
   expect(result.current.collapsingAll).toBe(false)
   expect(result.current.collapseAllConfirm).toBe(false)
-  expect(addToast).toHaveBeenCalledWith({ type: 'error', title: 'Collapse failed', message: 'Exchange timeout' })
+  expect(addToast).toHaveBeenCalledWith({
+    type: 'error',
+    title: 'Collapse failed',
+    message: 'Exchange timeout. The request may have been applied; refresh status before retrying.',
+  })
   expect(fetchStatus).toHaveBeenCalledTimes(1)
 })
 

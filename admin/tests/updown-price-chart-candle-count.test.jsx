@@ -115,3 +115,50 @@ describe('PriceChart source', () => {
     }
   })
 })
+
+describe('PriceChart indicator store slices', () => {
+  it('reads dailySMA reference lines on 1d and weeklyBias on 1w from getIndicators', () => {
+    const snapshot = {
+      dailySMA: { sma50: 88000, sma100: 85000, sma200: 80000 },
+      weeklyTrend: { weeklyBias: 'bullish' },
+    }
+    render(<PriceChart getIndicators={() => snapshot} />)
+
+    fireEvent.click(screen.getByRole('button', { name: '1d', exact: true }))
+    const lines1d = lastProps.instances.filter(p => p.defaultInterval === '1d').at(-1).referenceLines
+    expect(lines1d.map(l => l.y)).toEqual([88000, 85000, 80000])
+    expect(lines1d.map(l => l.label)).toEqual([
+      expect.stringContaining('SMA50'),
+      expect.stringContaining('SMA100'),
+      expect.stringContaining('SMA200'),
+    ])
+
+    fireEvent.click(screen.getByRole('button', { name: '1w', exact: true }))
+    const header1w = screen.getByTestId('header-1w')
+    expect(header1w.textContent).toContain('1W: BULLISH')
+    expect(header1w.querySelector('.text-green-400')?.textContent).toBe('BULLISH')
+  })
+
+  it('defaults dailySMA to empty and weeklyBias to NEUTRAL when getIndicators is omitted or bias is blank', () => {
+    render(<PriceChart />)
+
+    fireEvent.click(screen.getByRole('button', { name: '1d', exact: true }))
+    expect(lastProps.instances.filter(p => p.defaultInterval === '1d').at(-1).referenceLines).toEqual([])
+
+    fireEvent.click(screen.getByRole('button', { name: '1w', exact: true }))
+    let header1w = screen.getByTestId('header-1w')
+    expect(header1w.textContent).toContain('1W: NEUTRAL')
+    expect(header1w.querySelector('.text-gray-400')?.textContent).toBe('NEUTRAL')
+
+    unmountRendered()
+    lastProps.instances = []
+
+    const blankSnapshot = { weeklyTrend: { weeklyBias: '' } }
+    render(<PriceChart getIndicators={() => blankSnapshot} />)
+
+    fireEvent.click(screen.getByRole('button', { name: '1w', exact: true }))
+    header1w = screen.getByTestId('header-1w')
+    expect(header1w.textContent).toContain('1W: NEUTRAL')
+    expect(header1w.querySelector('.text-gray-400')?.textContent).toBe('NEUTRAL')
+  })
+})

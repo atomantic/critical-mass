@@ -27,6 +27,7 @@ const {
   createBackup,
   listBackups,
   deleteBackup,
+  deleteBackupAsync,
   pruneBackups,
   inspectBackup,
   getNewestBackupTimeAsync,
@@ -106,8 +107,8 @@ describe('backup-service — createBackup cleanup when the manifest cannot be st
     fs.mkdirSync(dataDir, { recursive: true });
     fs.writeFileSync(path.join(dataDir, 'state.json'), '{}');
     fs.writeFileSync(baseConfigFile, '{}');
-    const realWrite = fs.writeFileSync;
-    t.mock.method(fs, 'writeFileSync', /** @type {(...args: Parameters<typeof realWrite>) => ReturnType<typeof realWrite>} */ ((file, ...rest) => {
+    const realWrite = fs.promises.writeFile;
+    t.mock.method(fs.promises, 'writeFile', /** @type {(...args: Parameters<typeof realWrite>) => ReturnType<typeof realWrite>} */ (async (file, ...rest) => {
       if (String(file).endsWith('backup-manifest.json')) throw Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' });
       return realWrite(file, ...rest);
     }));
@@ -729,6 +730,49 @@ describe('backup-service — deleteBackup guards', () => {
   });
 });
 
+describe('backup-service — deleteBackupAsync guards', () => {
+  const realBackups = [];
+
+  afterEach(() => {
+    for (const filePath of realBackups.splice(0)) {
+      fs.rmSync(filePath, { force: true });
+    }
+  });
+
+  it('enforces the same filename, format, missing-file, and symlink guards as deleteBackup', async () => {
+    assert.deepEqual(await deleteBackupAsync('../backup-evil.zip'), { success: false, error: 'Invalid filename' });
+    assert.deepEqual(await deleteBackupAsync('sub/backup-evil.zip'), { success: false, error: 'Invalid filename' });
+    assert.deepEqual(await deleteBackupAsync('/etc/passwd'), { success: false, error: 'Invalid filename' });
+    assert.deepEqual(await deleteBackupAsync('backup-evil\\..\\secrets.zip'), { success: false, error: 'Invalid filename' });
+    assert.deepEqual(await deleteBackupAsync('notabackup.zip'), { success: false, error: 'Invalid backup filename format' });
+    assert.deepEqual(await deleteBackupAsync('backup-2026-01-01.tar'), { success: false, error: 'Invalid backup filename format' });
+    assert.deepEqual(await deleteBackupAsync('backup-does-not-exist.zip'), { success: false, error: 'Backup not found' });
+
+    fs.mkdirSync(BACKUP_DIR, { recursive: true });
+    const targetOutsideBackups = path.join(DATA_DIR, '__backup_service_test_async_symlink_target.json');
+    fs.writeFileSync(targetOutsideBackups, JSON.stringify({ marker: 'must-not-be-deleted' }));
+    const symlinkName = 'backup-async-symlink-test.zip';
+    const symlinkPath = path.join(BACKUP_DIR, symlinkName);
+    fs.symlinkSync(targetOutsideBackups, symlinkPath);
+    realBackups.push(symlinkPath, targetOutsideBackups);
+
+    assert.deepEqual(await deleteBackupAsync(symlinkName), { success: false, error: 'Invalid backup file' });
+    assert.equal(fs.existsSync(symlinkPath), true);
+    assert.equal(fs.existsSync(targetOutsideBackups), true);
+  });
+
+  it('deletes a regular backup archive asynchronously', async () => {
+    fs.mkdirSync(BACKUP_DIR, { recursive: true });
+    const filename = 'backup-async-delete-valid.zip';
+    const filePath = path.join(BACKUP_DIR, filename);
+    fs.writeFileSync(filePath, 'placeholder');
+    realBackups.push(filePath);
+
+    assert.deepEqual(await deleteBackupAsync(filename), { success: true });
+    assert.equal(fs.existsSync(filePath), false);
+  });
+});
+
 describe('backup-service — restoreBackup guards', () => {
   it('rejects filenames containing ".."', async () => {
     const result = await restoreBackup('../backup-evil.zip');
@@ -926,6 +970,129 @@ describe('backup-service — pruneBackups retention', () => {
       assert.equal(integrityTests(), 10);
     });
 
+    it('preserves full deep validation on first deep use so a same-size/same-mtime corrupt replacement cannot displace the last usable backup', async () => {
+      clearSeedBackups();
+      const base = Date.UTC(2026, 0, 1, 0, 0, 0);
+      const olderName = `backup-2026-01-01T00-00-01-${prefix}-older.zip`;
+      const newerName = `backup-2026-01-01T00-00-02-${prefix}-newer.zip`;
+      makeBackup(olderName, base);
+      makeBackup(newerName, base + 1000);
+      const olderPath = path.join(BACKUP_DIR, olderName);
+      const newerPath = path.join(BACKUP_DIR, newerName);
+
+      // Shallow listing caches both manifest-only archives (no accounting members).
+      assert.deepEqual((await listBackups()).map((b) => b.filename), [newerName, olderName]);
+      assert.equal(integrityTests(), 2);
+
+      // Replace the newer archive with corrupt bytes while retaining its exact size and mtime.
+      const before = fs.statSync(newerPath);
+      fs.writeFileSync(newerPath, Buffer.alloc(before.size, 0x58));
+      fs.utimesSync(newerPath, before.atime, before.mtime);
+      const after = fs.statSync(newerPath);
+      assert.equal(after.size, before.size);
+      assert.equal(after.mtimeMs, before.mtimeMs);
+
+      // First deep use (retention) must run full independent validation on disk,
+      // reject the corrupt replacement, and keep the last usable older backup.
+      assert.deepEqual(await pruneBackups(1), { pruned: 0, remaining: 1 });
+      assert.equal(fs.existsSync(olderPath), true, 'last usable backup must not be displaced');
+      assert.equal(integrityTests(), 4, 'deep validation independently re-tested both archives');
+    });
+
+    it('shares the concurrency cap of 4 across overlapping shallow and deep callers', async () => {
+      clearSeedBackups();
+      const base = Date.UTC(2026, 0, 1, 0, 0, 0);
+      const expectedNewestFirst = [];
+      for (let i = 0; i < 8; i++) {
+        const name = `backup-2026-01-01T00-00-0${i + 1}-shared-cap-${i}.zip`;
+        makeBackup(name, base + i * 1000);
+        expectedNewestFirst.unshift(name);
+      }
+
+      const realUnzip = spawnSync('which', ['unzip'], { env: { PATH: originalPath } }).stdout.toString().trim();
+      const traceFile = path.join(fakeBin, 'shared-concurrency.log');
+      fs.writeFileSync(
+        path.join(fakeBin, 'unzip'),
+        `#!/bin/sh\necho "$1" >> "${logFile}"\nif [ "$1" = "-tq" ]; then\n  echo "+ $$" >> "${traceFile}"\n  sleep 0.06\n  echo "- $$" >> "${traceFile}"\nfi\nexec ${realUnzip} "$@"\n`,
+        { mode: 0o755 },
+      );
+
+      const [shallowListed, deepListed] = await Promise.all([
+        listBackups({ deep: false }),
+        listBackups({ deep: true }),
+      ]);
+
+      assert.deepEqual(shallowListed.map((b) => b.filename), expectedNewestFirst);
+      assert.deepEqual(deepListed.map((b) => b.filename), expectedNewestFirst);
+
+      let active = 0;
+      let maxActive = 0;
+      for (const line of fs.readFileSync(traceFile, 'utf8').trim().split('\n')) {
+        if (line.startsWith('+')) {
+          active++;
+          if (active > maxActive) maxActive = active;
+        } else if (line.startsWith('-')) {
+          active--;
+        }
+      }
+      assert.ok(maxActive >= 2 && maxActive <= 4, `expected shared global concurrency in [2, 4] across shallow+deep callers, got maxActive=${maxActive}`);
+    });
+
+    it('bounds cold listing validation concurrency to 4 while preserving newest-first order and speeding up over serial', async () => {
+      clearSeedBackups();
+      const base = Date.UTC(2026, 0, 1, 0, 0, 0);
+      const expectedNewestFirst = [];
+      for (let i = 0; i < 8; i++) {
+        const name = `backup-2026-01-01T00-00-0${i + 1}-concurrent-${i}.zip`;
+        makeBackup(name, base + i * 1000);
+        expectedNewestFirst.unshift(name);
+      }
+
+      const realUnzip = spawnSync('which', ['unzip'], { env: { PATH: originalPath } }).stdout.toString().trim();
+      const traceFile = path.join(fakeBin, 'concurrency.log');
+      fs.writeFileSync(
+        path.join(fakeBin, 'unzip'),
+        `#!/bin/sh\necho "$1" >> "${logFile}"\nif [ "$1" = "-tq" ]; then\n  echo "+ $$" >> "${traceFile}"\n  sleep 0.06\n  echo "- $$" >> "${traceFile}"\nfi\nexec ${realUnzip} "$@"\n`,
+        { mode: 0o755 },
+      );
+
+      const startedAt = Date.now();
+      const listed = await listBackups();
+      const elapsedMs = Date.now() - startedAt;
+
+      assert.deepEqual(listed.map((b) => b.filename), expectedNewestFirst);
+      assert.equal(integrityTests(), 8);
+
+      let active = 0;
+      let maxActive = 0;
+      for (const line of fs.readFileSync(traceFile, 'utf8').trim().split('\n')) {
+        if (line.startsWith('+')) {
+          active++;
+          if (active > maxActive) maxActive = active;
+        } else if (line.startsWith('-')) {
+          active--;
+        }
+      }
+      assert.ok(maxActive >= 2 && maxActive <= 4, `expected bounded concurrency in [2, 4], got maxActive=${maxActive}`);
+      // 8 * 60ms = 480ms serial; at concurrency 4 (2 waves) elapsed is ~120-200ms.
+      assert.ok(elapsedMs < 400, `expected concurrent cold listing to beat serial 480ms baseline (elapsed=${elapsedMs}ms)`);
+    });
+
+    it('prunes in bounded waves without testing archives older than keep even when keep exceeds concurrency (#3005)', async () => {
+      clearSeedBackups();
+      const base = Date.UTC(2026, 0, 1, 0, 0, 0);
+      for (let i = 0; i < 7; i++) {
+        makeBackup(`backup-2026-01-01T00-00-0${i + 1}-wave-${i}.zip`, base + i * 1000);
+      }
+      const oldCorrupt = path.join(BACKUP_DIR, 'backup-2025-12-31T00-00-00-old-corrupt.zip');
+      fs.writeFileSync(oldCorrupt, 'partial archive');
+      created.push(oldCorrupt);
+
+      assert.deepEqual(await pruneBackups(5), { pruned: 3, remaining: 5 });
+      assert.equal(integrityTests(), 5, 'only the 5 kept archives are tested across waves of 4 + 1');
+      assert.equal(fs.existsSync(oldCorrupt), false);
+    });
+
     it('prunes by testing only up to the retained count, deleting older archives untested (#3005)', async () => {
       const oldCorrupt = path.join(BACKUP_DIR, `backup-${prefix}-old-corrupt.zip`);
       fs.writeFileSync(oldCorrupt, 'partial archive');
@@ -1027,9 +1194,9 @@ describe('backup-service — pruneBackups retention', () => {
     const newestRemaining = await getNewestBackupTimeAsync();
     const filename = `backup-${prefix}-disappearing.zip`;
     makeBackup(filename, newestRemaining + 1000);
-    const readdirSync = fs.readdirSync;
-    const readdir = t.mock.method(fs, 'readdirSync', (dir, ...args) => {
-      const entries = readdirSync(dir, ...args);
+    const readdirAsync = fs.promises.readdir;
+    const readdir = t.mock.method(fs.promises, 'readdir', async (dir, ...args) => {
+      const entries = await readdirAsync(dir, ...args);
       if (dir === BACKUP_DIR) {
         assert.ok(entries.includes(filename));
         fs.unlinkSync(path.join(dir, filename));

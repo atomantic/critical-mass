@@ -2,6 +2,15 @@
 
 `GET /api/:exchange/regime/fills` requires `paged=true`. Page size is capped at 100 rows; an omitted or false paging flag returns HTTP 400. The Transactions view uses this endpoint.
 
+Optional filter parameters on `GET /api/:exchange/regime/fills`:
+- `side`: `all` (default), `buy`, or `sell`.
+- `cycle`: `all` (default), `current`, or a historical cycle ID (up to 200 characters).
+- `search`: optional case-insensitive substring matched against each fill's `orderId` and `tradeId` (up to 200 characters).
+- `from` / `to`: optional inclusive lower and upper timestamp bounds in ISO 8601 date (`YYYY-MM-DD`) or timestamp (`YYYY-MM-DDTHH:mm:ssZ` / with offset) syntax. Date-only `from` resolves to `00:00:00.000Z` and date-only `to` resolves to `23:59:59.999Z`. Malformed values or `from > to` return HTTP 400.
+- `summary` and `pageInfo` are always computed server-side from the full filtered row set before paging.
+
+`GET /api/:exchange/regime/fills/export` downloads the complete filtered ledger as a file attachment (`Content-Disposition: attachment`). It accepts `format=csv` (default) or `format=json` alongside `pair`, `side`, `cycle`, `search`, `from`, `to`, `sortField`, and `sortDir`. Unsupported formats or invalid filter/date parameters return HTTP 400. The gateway reads bounded 100-row pages over `IPC_CHANNELS.REGIME_FILLS` locked to page zero's `revision` and pinned to page zero's holdback `valuationPrice` across all pages, retrying once from page zero if `409 STALE_FILL_REVISION` occurs mid-export (or returning HTTP 409 if the ledger changes again). CSV output follows RFC 4180 escaping with spreadsheet formula-prefix neutralization (`=`, `+`, `-`, `@`, including after leading whitespace, plus leading tab/CR/LF) on string fields while keeping numeric negatives numeric; JSON output returns `{ exchange, pair, exportedAt, revision, filters, summary, total, fills }`.
+
 Transactions opts into bounded cycle options with `cycleOptionsPaged=true&cycleLimit=100&cycleSearch=` on the same fills request; it never sends `cycleOffset`, so the server default of 0 applies. `cycleLimit` defaults to 100 and is capped at 100; offset defaults to zero. Both must be safe integers (positive limit, nonnegative offset). Search is a case-insensitive substring of the cycle ID, up to 200 characters. Options retain newest-cycle-first ordering; offsets beyond the result set clamp to its last page. Invalid options return HTTP 400.
 
 In this mode `cycleIds` contains only the requested option page, excluding `current` (All and Current are fixed selector controls). `cycleOptionsInfo` contains `offset`, `limit`, matching `total`, `hasPrev`, and `hasNext`. The selected historical cycle remains available in the UI when it lies outside the option page. Search and option paging never change the exact `cycle` fill filter, row sorting, or full filtered summary. A historical ID can be passed as `cycle` even when absent from the current option page. Option pages and fills share the same revision; a stale `revision` still returns HTTP 409, and the client reloads fill page zero against the new revision while preserving the selected cycle and search.

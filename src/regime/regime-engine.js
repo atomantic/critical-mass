@@ -15,6 +15,7 @@ const { trackPendingWrite } = require('../storage/pending-writes');
  * Replaces fixed-interval DCA with adaptive volatility-driven trading.
  */
 
+const timersPromises = require('node:timers/promises');
 const { getAdapter } = require('../adapters');
 const {
   getRegimeConfig, updateRegimeConfig, updateRegimeConfigIf, getBaseCurrency, getQuoteCurrency, getAggressivenessPresets,
@@ -728,7 +729,7 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
   const scheduleLifecycleClosed = () => {
     if (!callbacks.onLifecycleClosed) return;
     fencedWrite(`engine-lifecycle-close:${fundLabel}`, async () => {
-      await new Promise((resolve) => setImmediate(resolve));
+      await timersPromises.setImmediate();
       await callbacks.onLifecycleClosed();
     }).catch((err) => logger.warn(`⚠️ [${exchange}] onLifecycleClosed callback error: ${err.message}`, { error: err.message }));
   };

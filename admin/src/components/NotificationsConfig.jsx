@@ -11,6 +11,7 @@ import Button from './ui/Button'
 import ToggleSwitch from './ui/ToggleSwitch'
 import { useState, useMemo } from 'react'
 import { apiGet, apiPost, apiPut, describeMutationFailure } from '../utils/apiClient'
+import { formatHttpStatusError } from '../utils/formatOperatorError.mjs'
 import { useOwnedResource } from '../hooks/useOwnedResource'
 import useRealtimeRefresh from '../hooks/useRealtimeRefresh'
 import { useNotify } from './useToast'
@@ -54,7 +55,7 @@ const readConfig = async options => {
   const result = await apiGet('/api/notifications/config', options)
   return result.ok || result.status === 0
     ? result
-    : { ...result, error: `Failed to load notifications config (HTTP ${result.status})` }
+    : { ...result, error: formatHttpStatusError(result.status, { prefix: 'Failed to load notifications config' }) }
 }
 
 function NotificationsConfig() {

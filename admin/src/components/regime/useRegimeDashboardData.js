@@ -4,6 +4,7 @@ import { useChartDataBuffer } from '../../hooks/useChartDataBuffer'
 import { useOwnedResource } from '../../hooks/useOwnedResource'
 import { createRequestOwner } from '../../utils/requestOwner.mjs'
 import { apiGet } from '../../utils/apiClient'
+import { formatHttpStatusError, formatOperatorErrorText } from '../../utils/formatOperatorError.mjs'
 import { shareStructure } from '../../utils/structuralShare.mjs'
 import { deriveFillMarker } from '../../utils/regimeFillMarker.mjs'
 import { ensureSortedByTimestamp } from '../charts/chartSeries'
@@ -104,7 +105,10 @@ export default function useRegimeDashboardData(exchange, pair, pairQuery) {
     const result = await apiGet('/api/presets/aggressiveness', options)
     if (result.status === 0) return { ok: false, error: 'Presets unavailable: request failed' }
     if (result.ok && result.data?.presets && typeof result.data.presets === 'object') return { ok: true, data: result.data.presets }
-    return { ok: false, error: `Presets unavailable${result.ok ? '' : ` (HTTP ${result.status})`}` }
+    return {
+      ok: false,
+      error: result.ok ? 'Presets unavailable' : formatHttpStatusError(result.status, { prefix: 'Presets unavailable' }),
+    }
   }, [])
   const { data: presets, error: presetsError, reload: retryPresets } = useOwnedResource(readPresets, { key: 'presets' })
 
@@ -130,7 +134,7 @@ export default function useRegimeDashboardData(exchange, pair, pairQuery) {
     if (valid && !unchanged) commit(value)
     const label = isFills ? 'Fills' : 'Configuration'
     const detail = !ok && httpStatus
-      ? (readError && !/^The server /.test(readError) ? readError : `HTTP ${httpStatus}`)
+      ? (readError && !/^The server /.test(readError) ? formatOperatorErrorText(readError, { exchange }) : formatHttpStatusError(httpStatus))
       : null
     const errorText = detail ? `${label} request failed (${detail})` : `${label} request failed`
     setReads(prev => ({ ...prev, [name]: valid

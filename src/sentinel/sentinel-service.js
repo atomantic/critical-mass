@@ -245,7 +245,7 @@ const createSentinelService = (io, deps) => {
   };
 
   /** @param {import('../gateway/poll-monitor').PollContext} context */
-  const runPoll = async ({ config, isCurrent, getAlertList, emitAlert, finishPoll }) => {
+  const runPoll = async ({ config, isCurrent, getAlertList, emitAlert, markAlertsChanged, finishPoll }) => {
     const seenCountBefore = seenGuids.size;
     const fetched = normalizeFetchResult(await fetchFeeds(config.feeds || []));
     if (!isCurrent()) return;
@@ -331,6 +331,7 @@ const createSentinelService = (io, deps) => {
       const alert = buildAlert(item, keywordResult, aiResult);
 
       alerts.push(alert);
+      markAlertsChanged?.();
       newAlerts++;
 
       emitAlert(alert);

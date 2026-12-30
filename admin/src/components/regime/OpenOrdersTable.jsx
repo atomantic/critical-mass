@@ -7,7 +7,7 @@ import IconButton from '../ui/IconButton'
 import InfoTooltip from '../ui/InfoTooltip'
 import ScrollableTableRegion from '../ui/ScrollableTableRegion'
 import { Chevron } from '../ui/CollapsibleSection'
-import React, { useId, useMemo, useState } from 'react'
+import { Fragment, memo, useId, useMemo, useState } from 'react'
 import { buildOpenOrderRelationIndex, deriveOpenOrderRows, isEntryOrderType, isTpOrderType, isUncoveredBodyRow } from '../../utils/openOrderRelations.mjs'
 import { TIERS as CELESTIAL_TIERS, formatTierTooltip } from '../../../../shared/celestial-tiers.mjs'
 import { formatTimestamp } from './regimeFormat'
@@ -207,7 +207,7 @@ function OpenOrdersTable({
             const hasBuys = order.buyCount > 0
 
             return (
-              <React.Fragment key={order.orderId}>
+              <Fragment key={order.orderId}>
                 <tbody>
                 <tr className="border-b border-gray-700/50 hover:bg-gray-700/30">
                   <td className="py-2 pr-1 text-gray-400 text-xs">
@@ -418,7 +418,7 @@ function OpenOrdersTable({
                   </tr>
                 ))}
                 </tbody>
-              </React.Fragment>
+              </Fragment>
             )
           })}
         {sellOrders.length > 0 && (
@@ -508,4 +508,4 @@ function OpenOrdersTable({
   )
 }
 
-export default React.memo(OpenOrdersTable)
+export default memo(OpenOrdersTable)

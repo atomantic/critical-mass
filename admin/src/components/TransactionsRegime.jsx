@@ -11,47 +11,117 @@ import ScrollableTableRegion from './ui/ScrollableTableRegion'
 import { TablePaginationNav } from './ui/TablePagination'
 import { quoteFormatters, formatAsset, formatDateTime } from '../utils/format.mjs'
 import Button from './ui/Button'
+import IconButton from './ui/IconButton'
+import { inputClassName } from './ui/FormControls'
 import SegmentedControl from './ui/SegmentedControl'
-import { useState, useEffect, useCallback, useRef, useMemo, useId } from 'react'
+import { useState, useEffect, useCallback, useRef, useMemo, useId, useContext } from 'react'
 import { getBaseCurrency, getQuoteCurrency } from '../utils/productId.mjs'
 import { isBaseAssetFee } from '../../../shared/cycle-pairing.mjs'
 import { createTransactionsReader } from '../utils/transactionsRead.mjs'
+import { apiFetch } from '../utils/apiClient.js'
 import { pnlColorClass } from '../utils/pnlFormat.mjs'
 import useRealtimeRefresh from '../hooks/useRealtimeRefresh'
 import { useFundHeaderStatus } from '../hooks/useFundStatus'
 import StoppedBanner from './regime/StoppedBanner'
 import { useFundConnectivity, useRegisterFundRetry } from './shell/FundConnectivityContext'
 import { useRegisterFillsRefresh } from './shell/FundLedgerHealthContext'
-import { formatOperatorErrorText } from '../utils/formatOperatorError.mjs'
+import { formatHttpStatusError, formatOperatorErrorText } from '../utils/formatOperatorError.mjs'
 import { BANNER_PRIORITY } from '../utils/bannerPriority.mjs'
+import { RouterContext } from '../lib/routerContext'
 
 const EMPTY_SUMMARY = { totalBuys: 0, totalSells: 0, totalAssetBought: 0, totalBtcSold: 0, totalFees: 0, totalPnL: 0, totalHoldbackBtc: 0, totalHoldbackValue: 0 }
 const EMPTY_PAGE = { page: 0, pageCount: 1, total: 0, start: 0, end: 0, hasPrev: false, hasNext: false }
+const VALID_SIDES = new Set(['all', 'buy', 'sell'])
+const ISO_DATE_PREFIX_RE = /^\d{4}-\d{2}-\d{2}/
+
+function readFiltersFromSearch(searchStr) {
+  const params = new URLSearchParams(searchStr || '')
+  const rawSide = params.get('side') || 'all'
+  const side = VALID_SIDES.has(rawSide) ? rawSide : 'all'
+  const rawCycle = (params.get('cycle') || '').trim()
+  const cycle = rawCycle && rawCycle.length <= 200 ? rawCycle : 'all'
+  const rawSearch = (params.get('search') || '').trim()
+  const search = rawSearch.length <= 200 ? rawSearch : rawSearch.slice(0, 200)
+  const rawFrom = (params.get('from') || '').trim()
+  const from = ISO_DATE_PREFIX_RE.test(rawFrom) ? rawFrom.slice(0, 10) : ''
+  const rawTo = (params.get('to') || '').trim()
+  const to = ISO_DATE_PREFIX_RE.test(rawTo) ? rawTo.slice(0, 10) : ''
+  return { side, cycle, search, from, to }
+}
+
+function buildSearchFromFilters(currentSearch, { side, cycle, search, from, to }) {
+  const params = new URLSearchParams(currentSearch || '')
+  if (side && side !== 'all') params.set('side', side)
+  else params.delete('side')
+  if (cycle && cycle !== 'all') params.set('cycle', cycle)
+  else params.delete('cycle')
+  if (search) params.set('search', search)
+  else params.delete('search')
+  if (from) params.set('from', from)
+  else params.delete('from')
+  if (to) params.set('to', to)
+  else params.delete('to')
+  const serialized = params.toString()
+  return serialized ? `?${serialized}` : ''
+}
+
+function formatCompactId(id) {
+  if (!id) return ''
+  return id.length > 16 ? `${id.slice(0, 8)}…${id.slice(-4)}` : id
+}
+
+function parseDownloadFilename(headerValue, fallback) {
+  if (!headerValue) return fallback
+  const match = /filename="([^"]+)"|filename=([^;\s]+)/i.exec(headerValue)
+  return (match?.[1] || match?.[2] || fallback).trim()
+}
 
 function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
+  const router = useContext(RouterContext)
   const cycleFilterId = useId()
+  const idSearchInputId = useId()
+  const fromDateId = useId()
+  const toDateId = useId()
+  const exportMenuRef = useRef(null)
+  const copyTimerRef = useRef(null)
+  const fund = `${exchange}:${pair || ''}`
+  const selection = useMemo(() => ({ fund }), [fund])
+  const initialSearchStr = router ? router.location.search : ''
+  const initialFilters = useMemo(() => readFiltersFromSearch(initialSearchStr), [initialSearchStr])
+
   const [snapshot, setSnapshot] = useState({ fills: [], summary: EMPTY_SUMMARY, pageInfo: EMPTY_PAGE, cycleIds: [] })
   const [fillsError, setFillsError] = useState(null)
+  const [exportError, setExportError] = useState(null)
+  const [exportOpen, setExportOpen] = useState(false)
+  const [exportingFormat, setExportingFormat] = useState(null)
+  const [copiedKey, setCopiedKey] = useState(null)
   const { header, reload } = useFundHeaderStatus(exchange, pair)
   const unreachable = header.engineDown || header.statusSilent || (!header.hasStatus && Boolean(header.error))
   const { shellBannerActive } = useFundConnectivity()
   const shellHandlesOffline = shellBannerActive && unreachable
   const [loading, setLoading] = useState(true)
   const [reloading, setReloading] = useState(false)
-  const [filter, setFilter] = useState('all')
-  const [cycleFilter, setCycleFilter] = useState('all')
-  const [cycleSearch, setCycleSearch] = useState('')
+  const [filter, setFilter] = useState(() => initialFilters.side)
+  const [cycleFilter, setCycleFilter] = useState(() => initialFilters.cycle)
+  const [cycleSearch, setCycleSearch] = useState(() => (initialFilters.cycle !== 'all' ? initialFilters.cycle : ''))
   const [searchQuery, setSearchQuery] = useState({ selection: null, value: '' })
+  const [idSearch, setIdSearch] = useState(() => initialFilters.search)
+  const [idSearchQuery, setIdSearchQuery] = useState(() => ({ selection, value: initialFilters.search }))
+  const [fromDate, setFromDate] = useState(() => initialFilters.from)
+  const [toDate, setToDate] = useState(() => initialFilters.to)
   const [sortField, setSortField] = useState('timestamp')
   const [sortDir, setSortDir] = useState('desc')
   const [page, setPage] = useState(0)
   const reader = useMemo(createTransactionsReader, [])
   const revision = useRef(null)
-  const fund = `${exchange}:${pair || ''}`
-  const selection = useMemo(() => ({ fund }), [fund])
   const settledCycleSearch = searchQuery.selection === selection ? searchQuery.value : ''
+  const settledIdSearch = idSearchQuery.selection === selection ? idSearchQuery.value : ''
   const activeFund = useRef(fund)
   activeFund.current = fund
+  const prevFund = useRef(fund)
+  const lastSyncedSearch = useRef(initialSearchStr)
+  const dateRangeInvalid = Boolean(fromDate && toDate && fromDate > toDate)
+  const searchPending = idSearch.trim() !== settledIdSearch
 
   // Coalesce typing before reading the ledger; a new fund never inherits an
   // earlier fund's settled search or a pending search timer.
@@ -64,17 +134,96 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
   }, [cycleSearch, settledCycleSearch, selection])
 
   useEffect(() => {
+    const trimmed = idSearch.trim()
+    if (trimmed === settledIdSearch) return undefined
+    const timer = setTimeout(() => {
+      setIdSearchQuery({ selection, value: trimmed })
+      setPage(0)
+    }, 300)
+    return () => clearTimeout(timer)
+  }, [idSearch, settledIdSearch, selection])
+
+  useEffect(() => {
+    if (prevFund.current === fund) return
+    prevFund.current = fund
     setSnapshot({ fills: [], summary: EMPTY_SUMMARY, pageInfo: EMPTY_PAGE, cycleIds: [] })
     setFillsError(null)
+    setExportError(null)
+    setExportOpen(false)
     setPage(0)
     setCycleSearch('')
     setCycleFilter('all')
+    setIdSearch('')
+    setIdSearchQuery({ selection, value: '' })
+    setFromDate('')
+    setToDate('')
     revision.current = null
-  }, [fund])
+  }, [fund, selection])
+
+  // Apply external URL query changes (e.g. browser back/forward or Dashboard handoff).
+  const routerSearch = router?.location.search ?? null
+  useEffect(() => {
+    if (routerSearch === null || routerSearch === lastSyncedSearch.current) return
+    lastSyncedSearch.current = routerSearch
+    const next = readFiltersFromSearch(routerSearch)
+    setFilter(next.side)
+    setCycleFilter(next.cycle)
+    setCycleSearch(next.cycle !== 'all' ? next.cycle : '')
+    setIdSearch(next.search)
+    setIdSearchQuery({ selection, value: next.search })
+    setFromDate(next.from)
+    setToDate(next.to)
+    setPage(0)
+  }, [routerSearch, selection])
+
+  // Mirror active filters into URL query parameters when mounted inside BrowserRouter.
+  useEffect(() => {
+    if (!router) return
+    const nextSearch = buildSearchFromFilters(router.location.search, {
+      side: filter,
+      cycle: cycleFilter,
+      search: settledIdSearch,
+      from: fromDate,
+      to: toDate,
+    })
+    if (nextSearch === router.location.search) return
+    lastSyncedSearch.current = nextSearch
+    router.navigate(`${router.location.pathname}${nextSearch}${router.location.hash}`, { replace: true })
+  }, [router, filter, cycleFilter, settledIdSearch, fromDate, toDate])
+
+  useEffect(() => () => {
+    if (copyTimerRef.current) clearTimeout(copyTimerRef.current)
+  }, [])
+
+  useEffect(() => {
+    if (!exportOpen) return undefined
+    const onPointerDown = (event) => {
+      if (exportMenuRef.current && !exportMenuRef.current.contains(event.target)) {
+        setExportOpen(false)
+      }
+    }
+    const onKeyDown = (event) => {
+      if (event.key === 'Escape') setExportOpen(false)
+    }
+    document.addEventListener('mousedown', onPointerDown)
+    document.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown)
+      document.removeEventListener('keydown', onKeyDown)
+    }
+  }, [exportOpen])
 
   const fetchData = useCallback(async () => {
+    if (dateRangeInvalid) {
+      setLoading(false)
+      setReloading(false)
+      return
+    }
     setReloading(true)
     const query = new URLSearchParams({ pair, paged: 'true', page: String(page), pageSize: '100', side: filter, cycle: cycleFilter, sortField, sortDir, cycleOptionsPaged: 'true', cycleSearch: settledCycleSearch, cycleLimit: '100' })
+    if (settledIdSearch) query.set('search', settledIdSearch)
+    if (fromDate) query.set('from', fromDate)
+    if (toDate) query.set('to', toDate)
     if (revision.current) query.set('revision', revision.current)
     const { owned, ok, status: fillsStatus, data: fillsData } = await reader.read({ exchange, query })
     if (!owned || activeFund.current !== fund) return
@@ -84,13 +233,11 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
       setPage(fillsData.pageInfo.page)
       setFillsError(null)
     } else {
-      setFillsError(fillsData?.error || (fillsStatus
-        ? `Transactions unavailable (HTTP ${fillsStatus})`
-        : 'Transactions unavailable: request failed'))
+      setFillsError(formatOperatorErrorText(fillsData?.error, { exchange }) || formatHttpStatusError(fillsStatus, { prefix: 'Transactions unavailable' }))
     }
     setLoading(false)
     setReloading(false)
-  }, [exchange, pair, fund, page, filter, cycleFilter, settledCycleSearch, sortField, sortDir, reader])
+  }, [exchange, pair, fund, page, filter, cycleFilter, settledCycleSearch, settledIdSearch, fromDate, toDate, dateRangeInvalid, sortField, sortDir, reader])
 
   // Only the first read gates the page. A page/filter/sort change or a poll
   // keeps the current view mounted: the gate would unmount Manual Trades and
@@ -115,6 +262,12 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
   const quoteCurrency = getQuoteCurrency(productId || pair)
   const { formatMoney, formatPrice } = quoteFormatters(quoteCurrency)
   const { fills: displayFills, cycleIds, pageInfo, summary } = snapshot
+  const exportDisabled = pageInfo.total === 0 || dateRangeInvalid || Boolean(fillsError) || searchPending || reloading
+  const exportMenuVisible = exportOpen && !exportDisabled
+
+  useEffect(() => {
+    if (exportDisabled) setExportOpen(false)
+  }, [exportDisabled])
   const { totalBuys, totalSells, totalAssetBought, totalBtcSold, totalFees, totalPnL, totalHoldbackBtc, totalHoldbackValue } = summary
   const handleSort = (field) => {
     setPage(0)
@@ -122,11 +275,77 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
     else { setSortField(field); setSortDir('desc') }
   }
 
-  const hasActiveFilters = filter !== 'all' || cycleFilter !== 'all'
+  const handleCopyId = useCallback(async (text, rowKey) => {
+    if (!text) return
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text)
+      }
+      setCopiedKey(rowKey)
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current)
+      copyTimerRef.current = setTimeout(() => {
+        setCopiedKey(null)
+      }, 1500)
+    } catch {
+      // Clipboard write may be unavailable in non-secure contexts; fail quietly.
+    }
+  }, [])
+
+  const handleExport = useCallback(async (format) => {
+    if (exportDisabled || exportingFormat) return
+    setExportOpen(false)
+    setExportError(null)
+    setExportingFormat(format)
+    try {
+      const params = new URLSearchParams({
+        pair,
+        format,
+        side: filter,
+        cycle: cycleFilter,
+        sortField,
+        sortDir,
+      })
+      if (settledIdSearch) params.set('search', settledIdSearch)
+      if (fromDate) params.set('from', fromDate)
+      if (toDate) params.set('to', toDate)
+
+      const res = await apiFetch(`/api/${exchange}/regime/fills/export?${params}`)
+      if (!res.ok) {
+        const errBody = await res.json().catch(() => null)
+        setExportError(
+          formatOperatorErrorText(errBody?.error, { exchange }) ||
+          formatHttpStatusError(res.status, { prefix: 'Export failed' }),
+        )
+        return
+      }
+      const blob = await res.blob()
+      const fallbackName = `transactions-${exchange}-${pair || 'fund'}.${format}`
+      const filename = parseDownloadFilename(res.headers?.get?.('Content-Disposition'), fallbackName)
+      const url = URL.createObjectURL(blob)
+      const link = document.createElement('a')
+      link.href = url
+      link.download = filename
+      document.body.appendChild(link)
+      link.click()
+      link.remove()
+      setTimeout(() => URL.revokeObjectURL(url), 0)
+    } catch (err) {
+      setExportError(err?.message || 'Export failed')
+    } finally {
+      setExportingFormat(null)
+    }
+  }, [exportDisabled, exportingFormat, pair, filter, cycleFilter, sortField, sortDir, settledIdSearch, fromDate, toDate, exchange])
+
+  const hasActiveFilters = filter !== 'all' || cycleFilter !== 'all' || Boolean(settledIdSearch) || Boolean(fromDate) || Boolean(toDate)
   const resetFilters = () => {
     setFilter('all')
     setCycleFilter('all')
     setCycleSearch('')
+    setIdSearch('')
+    setIdSearchQuery({ selection, value: '' })
+    setFromDate('')
+    setToDate('')
+    setExportError(null)
     setPage(0)
   }
 
@@ -184,6 +403,16 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
           size="xs"
         />
       )}
+      {exportError && (
+        <StatusAlert tone="error" variant="inline" className="text-sm">
+          {formatOperatorErrorText(exportError, { exchange })}
+        </StatusAlert>
+      )}
+      {dateRangeInvalid && (
+        <StatusAlert tone="warning" variant="inline" className="text-sm">
+          From date must be on or before To date.
+        </StatusAlert>
+      )}
 
       {/* Summary */}
       {pageInfo.total > 0 && (
@@ -230,8 +459,8 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
         </Card>
       )}
 
-      {/* Filters */}
-      <div className="flex flex-wrap gap-4 items-center">
+      {/* Filters & Export Toolbar */}
+      <div className="flex flex-wrap gap-3 items-center bg-gray-800/80 border border-gray-700/80 rounded-lg px-3 py-2.5">
         <SegmentedControl
           label="Filter transactions by side"
           value={filter}
@@ -246,12 +475,34 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
           size="sm"
         />
 
+        <div className="flex items-center gap-1.5">
+          <label htmlFor={idSearchInputId} className="sr-only">Order or Trade ID</label>
+          <ClearableFilterInput
+            id={idSearchInputId}
+            aria-label="Order or Trade ID"
+            maxLength={200}
+            value={idSearch}
+            showClear={Boolean(idSearch)}
+            onChange={(value) => setIdSearch(value)}
+            onClear={() => {
+              setIdSearch('')
+              setIdSearchQuery({ selection, value: '' })
+              setPage(0)
+            }}
+            placeholder="Order / Trade ID"
+            clearLabel="Clear Order or Trade ID filter"
+            clearTitle="Clear Order or Trade ID filter"
+            className="w-44"
+            inputClass="font-mono min-h-11 md:pointer-fine:min-h-10"
+          />
+        </div>
+
         <form className="flex flex-wrap items-center gap-2" onSubmit={(event) => {
           event.preventDefault()
           setCycleFilter(cycleSearch.trim() || 'all')
           setPage(0)
         }}>
-          <label htmlFor={cycleFilterId} className="text-sm text-gray-400">Cycle ID</label>
+          <label htmlFor={cycleFilterId} className="text-xs text-gray-400">Cycle ID</label>
           <ClearableFilterInput
             id={cycleFilterId}
             list={`${cycleFilterId}-suggestions`}
@@ -273,7 +524,7 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
             placeholder="Search or enter ID"
             clearLabel="All cycles"
             clearTitle="Show all cycles"
-            className="w-44"
+            className="w-40"
             inputClass="min-h-11 md:pointer-fine:min-h-10"
           />
           <datalist id={`${cycleFilterId}-suggestions`}>
@@ -281,16 +532,89 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
             {cycleIds.filter(id => id !== 'current').map(id => <option key={id} value={id} />)}
           </datalist>
           <Button type="submit" variant="secondary" size="xs" touchTarget="always" disabled={!cycleSearch.trim()}>Go to cycle</Button>
-          <span role="status" className="text-sm text-gray-400">
+          <span role="status" className="sr-only">
             {cycleFilter === 'all' ? 'Showing all cycles' : `Showing cycle ${cycleFilter}`}
           </span>
         </form>
+
+        <div className="flex flex-wrap items-center gap-1.5">
+          <label htmlFor={fromDateId} className="text-xs text-gray-400">From</label>
+          <input
+            id={fromDateId}
+            type="date"
+            aria-label="From date"
+            aria-invalid={dateRangeInvalid || undefined}
+            value={fromDate}
+            max={toDate || undefined}
+            onChange={(event) => {
+              setFromDate(event.target.value)
+              setPage(0)
+            }}
+            className={`${inputClassName('compact')} font-mono text-xs min-h-11 md:pointer-fine:min-h-10`}
+          />
+          <label htmlFor={toDateId} className="text-xs text-gray-400 ml-1">To</label>
+          <input
+            id={toDateId}
+            type="date"
+            aria-label="To date"
+            aria-invalid={dateRangeInvalid || undefined}
+            value={toDate}
+            min={fromDate || undefined}
+            onChange={(event) => {
+              setToDate(event.target.value)
+              setPage(0)
+            }}
+            className={`${inputClassName('compact')} font-mono text-xs min-h-11 md:pointer-fine:min-h-10`}
+          />
+        </div>
 
         <div className="ml-auto flex items-center gap-3 text-gray-400 text-sm">
           {reloading && (
             <LoadingState as="span" message="Updating..." className="text-xs" />
           )}
-          <span>{pageInfo.total} transactions</span>
+          <span className="tabular-nums whitespace-nowrap">{pageInfo.total} transactions</span>
+          <div ref={exportMenuRef} className="relative">
+            <Button
+              variant="secondary"
+              size="compact-xs"
+              aria-haspopup="menu"
+              aria-expanded={exportMenuVisible}
+              loading={Boolean(exportingFormat)}
+              loadingLabel={exportingFormat ? `Exporting ${exportingFormat.toUpperCase()}…` : undefined}
+              disabled={exportDisabled}
+              onClick={() => setExportOpen(open => !open)}
+              className="gap-1.5 border border-blue-500/40 text-blue-300"
+            >
+              <span>Export</span>
+              <span aria-hidden="true" className="text-2xs">▾</span>
+            </Button>
+            {exportMenuVisible && (
+              <div
+                role="menu"
+                aria-label="Export transactions"
+                className="absolute right-0 mt-1.5 w-48 rounded-lg bg-gray-800 border border-gray-600 py-1 shadow-lg z-30"
+              >
+                <Button
+                  role="menuitem"
+                  variant="ghost"
+                  size="compact-xs"
+                  onClick={() => handleExport('csv')}
+                  className="w-full justify-start rounded-none text-gray-200 hover:text-white"
+                >
+                  Export CSV ({pageInfo.total} {pageInfo.total === 1 ? 'row' : 'rows'})
+                </Button>
+                <Button
+                  role="menuitem"
+                  variant="ghost"
+                  size="compact-xs"
+                  onClick={() => handleExport('json')}
+                  className="w-full justify-start rounded-none text-gray-200 hover:text-white"
+                >
+                  Export JSON ({pageInfo.total} {pageInfo.total === 1 ? 'row' : 'rows'})
+                </Button>
+              </div>
+            )}
+          </div>
         </div>
       </div>
 
@@ -302,8 +626,26 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
               <caption className="sr-only">Transactions</caption>
               <thead>
                 <tr className="bg-gray-700 text-gray-300 text-left">
+                  <th
+                    scope="col"
+                    aria-sort={sortField === 'timestamp' ? (sortDir === 'asc' ? 'ascending' : 'descending') : undefined}
+                  >
+                    {/* eslint-disable-next-line no-restricted-syntax -- sort header */}
+                    <button
+                      type="button"
+                      onClick={() => handleSort('timestamp')}
+                      className="flex min-h-10 w-full items-center gap-1 px-4 py-3 hover:bg-gray-600 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-blue-400"
+                    >
+                      Time
+                      {sortField === 'timestamp' && (
+                        <span aria-hidden="true">{sortDir === 'asc' ? '↑' : '↓'}</span>
+                      )}
+                    </button>
+                  </th>
+                  <th scope="col" className="px-4 py-3 font-semibold whitespace-nowrap">
+                    Order / Trade ID
+                  </th>
                   {[
-                    { key: 'timestamp', label: 'Time' },
                     { key: 'cycleId', label: 'Cycle' },
                     { key: 'side', label: 'Side' },
                     { key: 'size', label: `Size (${baseCurrency})` },
@@ -335,10 +677,38 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
               </thead>
               {displayFills.length > 0 && (
                 <tbody className={reloading ? 'opacity-60 transition-opacity' : 'transition-opacity'}>
-                  {displayFills.map((fill, i) => (
-                    <tr key={`${fill.tradeId || fill.orderId}-${pageInfo.start + i}`} className="border-t border-gray-700 hover:bg-gray-700/50">
-                      <td className="px-4 py-3 text-gray-400">
+                  {displayFills.map((fill, i) => {
+                    const rowKey = `${fill.tradeId || fill.orderId}-${pageInfo.start + i}`
+                    const displayId = fill.orderId || fill.tradeId || ''
+                    const idTooltip = fill.orderId && fill.tradeId && fill.orderId !== fill.tradeId
+                      ? `Order: ${fill.orderId}\nTrade: ${fill.tradeId}`
+                      : displayId
+                    const isCopied = copiedKey === rowKey
+                    return (
+                    <tr key={rowKey} className="border-t border-gray-700 hover:bg-gray-700/50">
+                      <td className="px-4 py-3 text-gray-400 whitespace-nowrap font-mono text-xs">
                         {formatDateTime(fill.timestamp, 'localStamp')}
+                      </td>
+                      <td className="px-4 py-3 whitespace-nowrap">
+                        {displayId ? (
+                          <div className="inline-flex items-center gap-1">
+                            <span className="font-mono text-xs text-gray-200" title={idTooltip}>
+                              {formatCompactId(displayId)}
+                            </span>
+                            <IconButton
+                              label={isCopied ? `Copied ${displayId}` : `Copy ID ${displayId}`}
+                              title={isCopied ? 'Copied!' : `Copy ${displayId}`}
+                              variant="quiet"
+                              size="xs"
+                              onClick={() => handleCopyId(displayId, rowKey)}
+                              className={isCopied ? 'text-green-400' : 'text-gray-400 hover:text-white'}
+                            >
+                              {isCopied ? '✓' : '⧉'}
+                            </IconButton>
+                          </div>
+                        ) : (
+                          <span className="text-gray-400">—</span>
+                        )}
                       </td>
                       <td className="px-4 py-3">
                         <StatusBadge
@@ -389,7 +759,8 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
                         )}
                       </td>
                     </tr>
-                  ))}
+                    )
+                  })}
                 </tbody>
               )}
             </table>

@@ -2,25 +2,23 @@ import RetryBanner from '../ui/RetryBanner'
 import LoadingState from '../ui/LoadingState'
 import Button from '../ui/Button'
 import Card from '../ui/Card'
-import StatusAlert from '../ui/StatusAlert'
 import ScrollableTableRegion from '../ui/ScrollableTableRegion'
-import { FormInput } from '../ui/FormControls'
 import { TOUCH_TARGET } from '../ui/touchTarget'
-import { memo, Fragment, useEffect, useRef, useState, useId } from 'react'
+import { memo, Fragment, useCallback, useEffect, useRef, useState, useId } from 'react'
 import DestructiveConfirmation from '../ui/DestructiveConfirmation'
 import { plural } from '../../utils/plural.mjs'
-import { History, Plus, Trash2, Edit3, Check, X, ArrowUp, ArrowDown, ChevronsDown } from '../icons'
+import { History, Plus, Trash2, Edit3, ArrowUp, ArrowDown, ChevronsDown } from '../icons'
 import { useToast } from '../useToast'
 import { runDashboardAction } from '../../utils/dashboardAction.mjs'
 import { apiDelete, apiGet, apiRequest } from '../../utils/apiClient'
-import { completePagedItems } from '../../utils/pagedList.mjs'
 import { useOwnedResource } from '../../hooks/useOwnedResource'
 import { useMutationLocks } from '../../hooks/useMutationLocks'
 import { useUnsavedChanges } from '../../lib/routerContext'
-import { parseTradeAmountExpression } from './tradeAmountExpression'
 import { formatUsd, formatDateTime } from '../../utils/format.mjs'
+import TradeForm from './TradeForm'
 
 const fmt = (v) => formatUsd(v, { compact: true, decimals: 0 })
+const pnlColor = (v) => v > 0 ? 'text-green-400' : v < 0 ? 'text-red-400' : 'text-gray-400'
 
 const kUsd = (v) => `${(v / 1000).toFixed(1)}k`
 const EXIT_LABEL = { closed: 'closed', take_profit: 'TP', knocked_out: 'KO' }
@@ -35,51 +33,234 @@ function contractLine(t) {
   return parts.join(' · ')
 }
 
-function isExpression(str) {
-  return typeof str === 'string' && str.includes('+')
-}
-
-const INVALID_AMOUNT_MESSAGE = 'Enter a finite number or sum, such as 200+300.'
+const PAGE_LIMIT = 50
+const EMPTY_TRADES = []
 const LOAD_ERROR = 'Could not load trade history.'
 
-// The whole list or nothing: a failed page keeps the last good list on screen.
-async function readTrades(options) {
-  const first = await apiGet('/api/updown/trades', options)
-  if (!first.data?.success || !Array.isArray(first.data.items)) return { ok: false, error: first.error || first.data?.error }
-  try {
-    const items = await completePagedItems('/api/updown/trades', first.data, options)
-    return { ok: true, data: { items, summary: first.data.summary ?? null } }
-  } catch {
-    return { ok: false, error: LOAD_ERROR }
+const tradesPageUrl = (offset = 0, revision = null) => {
+  const params = new URLSearchParams({
+    order: 'desc',
+    limit: String(PAGE_LIMIT),
+    offset: String(offset),
+  })
+  if (offset > 0 && revision) params.set('revision', revision)
+  return `/api/updown/trades?${params.toString()}`
+}
+
+async function readTradesPage(offset, options, revision = null) {
+  const res = await apiGet(tradesPageUrl(offset, revision), options)
+  if (!res.data?.success || !Array.isArray(res.data.items)) {
+    return { ok: false, error: res.error || res.data?.error || LOAD_ERROR }
+  }
+  const items = res.data.items
+  const total = Number.isFinite(res.data.total) ? res.data.total : items.length
+  const nextRevision = typeof res.data.revision === 'string' && res.data.revision.length > 0
+    ? res.data.revision
+    : null
+  const responseOffset = Number.isFinite(res.data.offset) ? res.data.offset : offset
+  const revisionMismatch = Boolean(res.data.revisionMismatch)
+  return {
+    ok: true,
+    data: {
+      items,
+      total,
+      revision: nextRevision,
+      summary: res.data.summary ?? null,
+    },
+    offset: responseOffset,
+    revisionMismatch,
   }
 }
 
+const TradeRow = memo(function TradeRow({
+  trade: t,
+  busy,
+  expanded,
+  onToggleExpand,
+  onEdit,
+  onDelete,
+  registerEditButton,
+}) {
+  const editButtonRef = useCallback(
+    (node) => registerEditButton(t.id, node),
+    [registerEditButton, t.id],
+  )
+  const line = contractLine(t)
+  const date = t.date ? formatDateTime(t.date, 'calendarDate') : '---'
+  const dateLabel = <span className="whitespace-nowrap">{date}</span>
+  const note = t.note || t.appNote
+
+  return (
+    <Fragment>
+      <tr className="border-b border-gray-700/50 hover:bg-gray-700/20">
+        <td className="py-1 pr-1 text-gray-300">
+          {t.fills?.length ? (
+            // eslint-disable-next-line no-restricted-syntax -- row expander
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => onToggleExpand(t.id)}
+              aria-expanded={expanded}
+              aria-label={`${expanded ? 'Hide' : 'Show'} fills for trade from ${date}`}
+              className={`${TOUCH_TARGET} gap-1 text-left hover:text-white`}
+            >
+              <ChevronsDown size={12} className={expanded ? 'shrink-0 rotate-180' : 'shrink-0'} />
+              <span>
+                {dateLabel}
+                {line && <span className="block text-xs text-gray-400">{line}</span>}
+              </span>
+            </button>
+          ) : dateLabel}
+          {note && <div className="max-w-48 whitespace-normal wrap-anywhere text-xs text-gray-400">Note: {note}</div>}
+        </td>
+        <td className="py-1 px-1 text-right font-mono text-gray-300">{fmt(t.cost)}</td>
+        <td className="py-1 px-1 text-right font-mono text-gray-300">{fmt(t.returnAmount)}</td>
+        <td className={`py-1 px-1 text-right font-mono font-medium whitespace-nowrap ${pnlColor(t.pnl)}`}>
+          {formatUsd(t.pnl, { compact: true, decimals: 0, signed: true })}
+        </td>
+        <td className="py-1 pl-1">
+          <div className="flex gap-2">
+            <Button
+              ref={editButtonRef}
+              disabled={busy}
+              onClick={() => onEdit(t)}
+              aria-label={`Edit trade from ${date}`}
+              variant="quiet-blue"
+              size="icon"
+              touchTarget="always"
+              className="trade-history-touch-target"
+            >
+              <Edit3 size={14} />
+            </Button>
+            <Button
+              disabled={busy}
+              onClick={() => onDelete(t)}
+              aria-label={`Delete trade from ${date}`}
+              variant="quiet-red"
+              size="icon"
+              touchTarget="always"
+              className="trade-history-touch-target"
+            >
+              <Trash2 size={14} />
+            </Button>
+          </div>
+        </td>
+      </tr>
+      {expanded && (
+        <tr className="border-b border-gray-700/50 bg-gray-900/60">
+          <td colSpan={5} className="py-1.5 px-1 text-xs text-gray-300">
+            <div className="mb-1 text-gray-400">
+              BTC {t.btcPriceAtEntry?.toLocaleString() ?? '---'} → {t.btcPriceAtExit?.toLocaleString() ?? '---'}
+              {t.holdMinutes != null && ` · ${Math.round(t.holdMinutes)} min`}
+              {t.fees != null && ` · fees ${formatUsd(t.fees)}`}
+              {t.contract?.expiryDate && ` · exp ${formatDateTime(t.contract.expiryDate, 'calendarDate')}`}
+            </div>
+            {t.fills.map((f, i) => (
+              <div key={i} className="font-mono flex justify-between gap-2">
+                <span className={f.side === 'buy' ? 'text-emerald-400' : 'text-amber-400'}>
+                  {f.side === 'buy' ? 'Buy' : `Sell${f.exitType ? ` (${EXIT_LABEL[f.exitType] || f.exitType})` : ''}`} ×{f.qty}
+                </span>
+                <span>@ {f.btcPrice.toLocaleString()}</span>
+                <span>{formatUsd(f.amount)}</span>
+                <span className="text-gray-400">{f.time ? formatDateTime(f.time) : '---'}</span>
+              </div>
+            ))}
+            {t.tpOrders?.length > 0 && (
+              <div className="mt-1 text-gray-400">
+                TP orders: {t.tpOrders.map(o => `${o.qty}@${o.btcPrice.toLocaleString()} ${o.status}`).join(', ')}
+              </div>
+            )}
+          </td>
+        </tr>
+      )}
+    </Fragment>
+  )
+})
+
+const TradeTable = memo(function TradeTable({
+  headingId,
+  trades,
+  busy,
+  expandedId,
+  onToggleExpand,
+  onEdit,
+  onDelete,
+  registerEditButton,
+}) {
+  return (
+    <ScrollableTableRegion overflow="both" aria-labelledby={headingId} className="relative max-h-96">
+      <table aria-labelledby={headingId} className="w-full text-xs">
+        <thead>
+          <tr className="text-gray-400 border-b border-gray-700">
+            <th scope="col" className="text-left py-1 pr-1">Date</th>
+            <th scope="col" className="text-right py-1 px-1">Cost</th>
+            <th scope="col" className="text-right py-1 px-1">Ret</th>
+            <th scope="col" className="text-right py-1 px-1">P&L</th>
+            <th scope="col" className="py-1 pl-1 w-10"><span className="sr-only">Actions</span></th>
+          </tr>
+        </thead>
+        <tbody>
+          {trades.map(t => (
+            <TradeRow
+              key={t.id}
+              trade={t}
+              busy={busy}
+              expanded={expandedId === t.id}
+              onToggleExpand={onToggleExpand}
+              onEdit={onEdit}
+              onDelete={onDelete}
+              registerEditButton={registerEditButton}
+            />
+          ))}
+        </tbody>
+      </table>
+    </ScrollableTableRegion>
+  )
+})
+
 function TradeHistory() {
   const headingId = useId()
-  const costId = useId()
-  const returnId = useId()
-  const directionId = useId()
-  const costErrorId = useId()
-  const returnErrorId = useId()
-  const importedAmountsId = useId()
   const { addToast } = useToast()
   const [deleteTrade, setDeleteTrade] = useState(null)
   const { isLocked, isBusy, runLocked } = useMutationLocks()
   const busy = isBusy('trade')
+  const loadMoreControllerRef = useRef(null)
+  const reloadEpochRef = useRef(0)
+  const [loadingMore, setLoadingMore] = useState(false)
+
+  const cancelLoadMore = useCallback(() => {
+    reloadEpochRef.current += 1
+    if (loadMoreControllerRef.current) {
+      loadMoreControllerRef.current.abort()
+      loadMoreControllerRef.current = null
+      setLoadingMore(false)
+    }
+  }, [])
+
   // A failed read keeps the last good list and reports the failure, so an
   // outage is never shown as "No trades recorded yet".
-  const { data, error: loadError, reload: fetchTrades } = useOwnedResource(readTrades, { errorMessage: LOAD_ERROR })
+  const { data, error: loadError, reload: fetchTrades, setData } = useOwnedResource(
+    options => {
+      cancelLoadMore()
+      return readTradesPage(0, options)
+    },
+    { key: 'updown:trades', errorMessage: LOAD_ERROR },
+  )
+
+  useEffect(() => () => {
+    loadMoreControllerRef.current?.abort()
+    loadMoreControllerRef.current = null
+  }, [])
+
   const loaded = data != null
-  const trades = data?.items ?? []
+  const trades = data?.items ?? EMPTY_TRADES
+  const total = data?.total ?? trades.length
   const summary = data?.summary ?? null
-  const [showForm, setShowForm] = useState(false)
-  const [editId, setEditId] = useState(null)
-  const [editingImported, setEditingImported] = useState(false)
-  const [form, setForm] = useState({ date: '', cost: '', returnAmount: '', note: '', direction: '', boughtTime: '' })
-  const [initialForm, setInitialForm] = useState(null)
-  const [validationErrors, setValidationErrors] = useState({})
+  const [formSession, setFormSession] = useState(null)
+  const formSessionSeqRef = useRef(0)
+  const showForm = formSession != null
+  const editId = formSession?.mode === 'edit' ? formSession.trade.id : null
   const [expandedId, setExpandedId] = useState(null)
-  const formTitleId = useId()
   const formTitleRef = useRef(null)
   const addTradeRef = useRef(null)
   const editButtonRefs = useRef(new Map())
@@ -87,13 +268,7 @@ function TradeHistory() {
   // buttons are disabled while a mutation runs, so the request waits for busy to clear.
   const [focusRequest, setFocusRequest] = useState(null)
   const [announcement, setAnnouncement] = useState('')
-  const parsedCost = parseTradeAmountExpression(form.cost)
-  const parsedReturnAmount = parseTradeAmountExpression(form.returnAmount)
-  const editingTrade = editId != null ? trades.find(t => t.id === editId) : null
-  const isFormDirty = showForm && initialForm != null && Object.keys(initialForm).some(
-    key => form[key] !== initialForm[key],
-  )
-  useUnsavedChanges(isFormDirty || busy)
+  useUnsavedChanges(busy)
 
   useEffect(() => {
     if (!focusRequest || busy || deleteTrade) return
@@ -104,99 +279,50 @@ function TradeHistory() {
     setFocusRequest(null)
   }, [focusRequest, busy, deleteTrade])
 
-  const createBlankForm = () => ({
-    // Local calendar date: "Bought at" is a local time on this date, and the
-    // UTC date is already tomorrow on a US evening.
-    date: formatDateTime(new Date(), 'dateInput'),
-    cost: '',
-    returnAmount: '',
-    note: '',
-    direction: '',
-    boughtTime: '',
-  })
+  const registerEditButton = useCallback((id, node) => {
+    if (node) editButtonRefs.current.set(id, node)
+    else editButtonRefs.current.delete(id)
+  }, [])
 
-  const resetForm = () => {
-    setForm(createBlankForm())
-    setInitialForm(null)
-    setShowForm(false)
-    setEditId(null)
-    setEditingImported(false)
-    setValidationErrors({})
-  }
+  const handleToggleExpand = useCallback((id) => {
+    setExpandedId(current => (current === id ? null : id))
+  }, [])
 
   // Cancel returns focus to the row that opened the form, or to Add Trade for a new trade.
-  const closeForm = () => {
+  const closeForm = useCallback(() => {
     setFocusRequest(editId != null ? { type: 'edit', id: editId } : { type: 'add' })
-    resetForm()
-  }
+    setFormSession(null)
+  }, [editId])
 
-  const updateAmount = (field, value) => {
-    setForm(current => ({ ...current, [field]: value }))
-    setValidationErrors(current => ({ ...current, [field]: undefined }))
-  }
-
-  const handleSubmit = (e) => {
-    e.preventDefault()
+  const handleSubmit = useCallback((payload, submitEditId) => {
     if (isLocked('trade')) return
-    const errors = {
-      cost: Number.isNaN(parsedCost) ? INVALID_AMOUNT_MESSAGE : undefined,
-      returnAmount: Number.isNaN(parsedReturnAmount) ? INVALID_AMOUNT_MESSAGE : undefined,
-    }
-    if (!editingImported && (errors.cost || errors.returnAmount)) {
-      setValidationErrors(errors)
-      return
-    }
-    // On an edit, an emptied field is sent as null so the server clears it.
-    const blank = editId != null ? null : undefined
-    const payload = {
-      date: form.date,
-      ...(!editingImported && { cost: parsedCost, returnAmount: parsedReturnAmount }),
-      note: form.note,
-      direction: form.direction || blank,
-      // Local date + time the option was bought; lets the server record the
-      // chart price at the real entry instead of at log time.
-      boughtAt: form.date && form.boughtTime ? new Date(`${form.date}T${form.boughtTime}`).toISOString() : blank,
-    }
-
     return runLocked('trade', () => {
       // Clearing first lets a repeat of the same message ("Trade saved" twice) be announced again.
       setAnnouncement('')
       return runDashboardAction({
         setBusy: () => {},
         addToast,
-        failureTitle: editId != null ? 'Update trade failed' : 'Save trade failed',
+        failureTitle: submitEditId != null ? 'Update trade failed' : 'Save trade failed',
         failureMessage: 'Unable to save trade. Please try again.',
-        request: () => (editId != null
-          ? apiRequest('PUT', `/api/updown/trades/${editId}`, { body: payload, allowEmpty: true })
+        request: () => (submitEditId != null
+          ? apiRequest('PUT', `/api/updown/trades/${submitEditId}`, { body: payload, allowEmpty: true })
           : apiRequest('POST', '/api/updown/trades', { body: payload, allowEmpty: true })),
         onSuccess: () => {
-          setFocusRequest(editId != null ? { type: 'edit', id: editId } : { type: 'add' })
-          setAnnouncement(editId != null ? 'Trade updated' : 'Trade saved')
-          resetForm()
+          setFocusRequest(submitEditId != null ? { type: 'edit', id: submitEditId } : { type: 'add' })
+          setAnnouncement(submitEditId != null ? 'Trade updated' : 'Trade saved')
+          setFormSession(null)
           return fetchTrades()
         },
       })
     })
-  }
+  }, [addToast, fetchTrades, isLocked, runLocked])
 
-  const handleEdit = (trade) => {
-    if (busy || isLocked('trade')) return
-    const nextForm = {
-      date: trade.date || '',
-      cost: trade.cost?.toString() || '',
-      returnAmount: trade.returnAmount?.toString() || '',
-      note: trade.note || '',
-      direction: trade.direction || '',
-      boughtTime: trade.entryTimeSource === 'operator' && trade.entryTime ? formatDateTime(trade.entryTime, 'timeInput') : '',
-    }
-    setForm(nextForm)
-    setInitialForm(nextForm)
-    setEditId(trade.id)
-    setEditingImported(trade.source === 'app-order-history')
-    setShowForm(true)
-    setValidationErrors({})
+  const handleEdit = useCallback((trade) => {
+    if (isLocked('trade')) return
+    formSessionSeqRef.current += 1
+    setFormSession({ mode: 'edit', trade, key: formSessionSeqRef.current })
     setFocusRequest({ type: 'form' })
-  }
+  }, [isLocked])
 
   const handleDelete = (id) => {
     if (isLocked('trade')) return Promise.resolve(false)
@@ -212,13 +338,73 @@ function TradeHistory() {
           // The deleted row's Edit button is gone, so focus goes to Add Trade.
           setFocusRequest({ type: 'add' })
           setAnnouncement('Trade deleted')
+          setFormSession(current => (current?.mode === 'edit' && current.trade.id === id ? null : current))
+          setExpandedId(current => (current === id ? null : current))
           return fetchTrades()
         },
       })
     })
   }
 
-  const pnlColor = (v) => v > 0 ? 'text-green-400' : v < 0 ? 'text-red-400' : 'text-gray-400'
+  const handleLoadMore = async () => {
+    if (loadMoreControllerRef.current || !data) return
+    const controller = new AbortController()
+    loadMoreControllerRef.current = controller
+    const epoch = reloadEpochRef.current
+    const expectedRevision = data.revision ?? null
+    const expectedTotal = data.total ?? trades.length
+    setLoadingMore(true)
+    try {
+      const result = await readTradesPage(trades.length, { signal: controller.signal }, expectedRevision)
+      if (controller.signal.aborted || loadMoreControllerRef.current !== controller || reloadEpochRef.current !== epoch) return
+      if (!result.ok) {
+        addToast({ type: 'error', title: 'Load more failed', message: result.error || LOAD_ERROR })
+        return
+      }
+      // Server restarted cleanly to page 0 because the trade log revision changed.
+      if (result.revisionMismatch || result.offset === 0) {
+        setAnnouncement('Trade history changed; reloaded latest trades')
+        setData(result.data)
+        return
+      }
+      // Defense-in-depth for servers/mocks that do not restart server-side:
+      // never merge shifted offsets into a stale snapshot; restart from page 0.
+      const revisionDrifted = expectedRevision != null && result.data.revision != null && result.data.revision !== expectedRevision
+      const totalDrifted = result.data.total !== expectedTotal
+      if (revisionDrifted || totalDrifted) {
+        const fresh = await readTradesPage(0, { signal: controller.signal })
+        if (controller.signal.aborted || loadMoreControllerRef.current !== controller || reloadEpochRef.current !== epoch) return
+        if (!fresh.ok) {
+          addToast({ type: 'error', title: 'Load more failed', message: fresh.error || LOAD_ERROR })
+          return
+        }
+        setAnnouncement('Trade history changed; reloaded latest trades')
+        setData(fresh.data)
+        return
+      }
+      setData(prev => {
+        const merged = new Map()
+        for (const item of (prev?.items ?? [])) merged.set(item.id, item)
+        for (const item of result.data.items) merged.set(item.id, item)
+        return {
+          items: [...merged.values()],
+          total: result.data.total ?? prev?.total ?? merged.size,
+          revision: result.data.revision ?? prev?.revision ?? null,
+          summary: result.data.summary ?? prev?.summary ?? null,
+        }
+      })
+    } catch (error) {
+      if (error?.name !== 'AbortError') {
+        addToast({ type: 'error', title: 'Load more failed', message: error?.message || LOAD_ERROR })
+      }
+    } finally {
+      if (loadMoreControllerRef.current === controller) {
+        loadMoreControllerRef.current = null
+        setLoadingMore(false)
+      }
+    }
+  }
+
   const winRate = summary?.count > 0 ? ((summary.wins / summary.count) * 100).toFixed(0) : 0
 
   return (
@@ -234,7 +420,7 @@ function TradeHistory() {
           <History size={16} className="text-emerald-400" />
           <h2 id={headingId} className="text-sm font-semibold">Trade History</h2>
           {summary && (
-            <span className="text-xs text-gray-400">{plural(summary.count, "trade")}</span>
+            <span className="text-xs text-gray-400">{plural(summary.count, 'trade')}</span>
           )}
         </div>
         <Button
@@ -243,14 +429,13 @@ function TradeHistory() {
           aria-expanded={showForm && editId == null}
           onClick={() => {
             const opening = !showForm || editId != null
-            const blankForm = createBlankForm()
-            setForm(blankForm)
-            setInitialForm(opening ? blankForm : null)
-            setShowForm(opening)
-            setEditId(null)
-            setEditingImported(false)
-            setValidationErrors({})
-            if (opening) setFocusRequest({ type: 'form' })
+            if (opening) {
+              formSessionSeqRef.current += 1
+              setFormSession({ mode: 'add', key: formSessionSeqRef.current })
+              setFocusRequest({ type: 'form' })
+            } else {
+              setFormSession(null)
+            }
           }}
           variant="success" size="xs" touchTarget="always" className="gap-1"
         >
@@ -311,107 +496,14 @@ function TradeHistory() {
 
       {/* Add/Edit Form */}
       {showForm && (
-        <form onSubmit={handleSubmit} aria-labelledby={formTitleId} className="bg-gray-900 border border-gray-700 rounded-lg p-3 mb-3 space-y-2">
-          <h3 id={formTitleId} ref={formTitleRef} tabIndex={-1} className="text-xs font-medium text-emerald-400 mb-1">
-            {editId != null ? `Edit trade from ${editingTrade?.date ? formatDateTime(editingTrade.date, 'calendarDate') : '---'}` : 'New trade'}
-          </h3>
-          <FormInput label="Date" type="date" disabled={busy} value={form.date} onChange={date => setForm({ ...form, date })} controlClassName="min-w-0" />
-          <div className="grid grid-cols-2 gap-2">
-            <div>
-              <FormInput
-                id={costId}
-                label="Cost (Open)"
-                disabled={busy}
-                readOnly={editingImported}
-                type="text"
-                inputMode="decimal"
-                value={form.cost}
-                onChange={value => updateAmount('cost', value)}
-                placeholder={editingImported ? undefined : '200+300'}
-                required={!editingImported}
-                aria-invalid={Boolean(validationErrors.cost)}
-                aria-describedby={editingImported ? importedAmountsId : validationErrors.cost ? costErrorId : undefined}
-              />
-              {validationErrors.cost && (
-                <StatusAlert id={costErrorId} tone="error" variant="inline" className="text-xs mt-0.5">{validationErrors.cost}</StatusAlert>
-              )}
-              {isExpression(form.cost) && !Number.isNaN(parsedCost) && (
-                <div className="text-xs text-emerald-400 mt-0.5">= {fmt(parsedCost)}</div>
-              )}
-            </div>
-            <div>
-              <FormInput
-                id={returnId}
-                label="Return (Close)"
-                disabled={busy}
-                readOnly={editingImported}
-                type="text"
-                inputMode="decimal"
-                value={form.returnAmount}
-                onChange={value => updateAmount('returnAmount', value)}
-                placeholder={editingImported ? undefined : '300+350'}
-                required={!editingImported}
-                aria-invalid={Boolean(validationErrors.returnAmount)}
-                aria-describedby={editingImported ? importedAmountsId : validationErrors.returnAmount ? returnErrorId : undefined}
-              />
-              {validationErrors.returnAmount && (
-                <StatusAlert id={returnErrorId} tone="error" variant="inline" className="text-xs mt-0.5">{validationErrors.returnAmount}</StatusAlert>
-              )}
-              {isExpression(form.returnAmount) && !Number.isNaN(parsedReturnAmount) && (
-                <div className="text-xs text-emerald-400 mt-0.5">= {fmt(parsedReturnAmount)}</div>
-              )}
-            </div>
-          </div>
-          {editingImported && (
-            <p id={importedAmountsId} className="text-xs text-gray-400">
-              Amounts come from app fills. Re-import to change them.
-            </p>
-          )}
-          <FormInput label="Bought at (optional — records entry time and BTC price)" type="time" disabled={busy} value={form.boughtTime} onChange={boughtTime => setForm({ ...form, boughtTime })} />
-          <div>
-            <span id={directionId} className="text-xs text-gray-400 block mb-0.5">Direction</span>
-            <div role="group" aria-labelledby={directionId} className="flex gap-1">
-              {['', 'up', 'down'].map(d => (
-                <Button
-                  disabled={busy}
-                  key={d}
-                  type="button"
-                  onClick={() => setForm({ ...form, direction: d })}
-                  aria-pressed={form.direction === d}
-                  variant={form.direction === d ? (d === 'up' ? 'success' : d === 'down' ? 'destructive' : 'secondary') : 'ghost'} size="xs" className="flex-1"
-                >
-                  {d === '' ? 'Auto' : d === 'up' ? 'Up' : 'Down'}
-                </Button>
-              ))}
-            </div>
-          </div>
-          <FormInput label="Note (optional)" type="text" disabled={busy} value={form.note} onChange={note => setForm({ ...form, note })} placeholder="e.g. Up $500 range, hit target" />
-          {form.cost && form.returnAmount && !Number.isNaN(parsedCost) && !Number.isNaN(parsedReturnAmount) && (
-            <div className="text-xs">
-              <span className="text-gray-400">P&L: </span>
-              <span className={pnlColor(parsedReturnAmount - parsedCost)}>
-                {fmt(parsedReturnAmount - parsedCost)}
-              </span>
-            </div>
-          )}
-          <div className="flex gap-2">
-            <Button
-              disabled={busy}
-              type="submit"
-              variant="success" size="xs" touchTarget="always" className="flex-1 font-medium gap-1"
-            >
-              <Check size={12} /> {editId != null ? 'Update' : 'Save'}
-            </Button>
-            <Button
-              disabled={busy}
-              type="button"
-              onClick={closeForm}
-              variant="secondary" size="xs" touchTarget="always" className="flex-1 font-medium gap-1"
-            >
-              <X size={12} /> Cancel
-            </Button>
-          </div>
-        </form>
+        <TradeForm
+          key={formSession.key}
+          editingTrade={formSession.mode === 'edit' ? formSession.trade : null}
+          busy={busy}
+          formTitleRef={formTitleRef}
+          onSubmit={handleSubmit}
+          onCancel={closeForm}
+        />
       )}
 
       {loadError && (
@@ -430,94 +522,33 @@ function TradeHistory() {
       {!loaded ? (
         !loadError && <LoadingState message="Loading trades..." className="text-xs text-center py-4" />
       ) : trades.length > 0 ? (
-        <ScrollableTableRegion overflow="both" aria-labelledby={headingId} className="relative max-h-96">
-          <table aria-labelledby={headingId} className="w-full text-xs">
-            <thead>
-              <tr className="text-gray-400 border-b border-gray-700">
-                <th scope="col" className="text-left py-1 pr-1">Date</th>
-                <th scope="col" className="text-right py-1 px-1">Cost</th>
-                <th scope="col" className="text-right py-1 px-1">Ret</th>
-                <th scope="col" className="text-right py-1 px-1">P&L</th>
-                <th scope="col" className="py-1 pl-1 w-10"><span className="sr-only">Actions</span></th>
-              </tr>
-            </thead>
-            <tbody>
-              {[...trades].reverse().map(t => {
-                const line = contractLine(t)
-                const date = t.date ? formatDateTime(t.date, 'calendarDate') : '---'
-                const dateLabel = <span className="whitespace-nowrap">{date}</span>
-                const note = t.note || t.appNote
-                const expanded = expandedId === t.id
-                return (<Fragment key={t.id}>
-                <tr className="border-b border-gray-700/50 hover:bg-gray-700/20">
-                  <td className="py-1 pr-1 text-gray-300">
-                    {t.fills?.length ? (
-                      // eslint-disable-next-line no-restricted-syntax -- row expander
-                      <button type="button" disabled={busy} onClick={() => setExpandedId(expanded ? null : t.id)} aria-expanded={expanded}
-                        aria-label={`${expanded ? 'Hide' : 'Show'} fills for trade from ${date}`}
-                        className={`${TOUCH_TARGET} gap-1 text-left hover:text-white`}>
-                        <ChevronsDown size={12} className={expanded ? 'shrink-0 rotate-180' : 'shrink-0'} />
-                        <span>
-                          {dateLabel}
-                          {line && <span className="block text-xs text-gray-400">{line}</span>}
-                        </span>
-                      </button>
-                    ) : dateLabel}
-                    {note && <div className="max-w-48 whitespace-normal wrap-anywhere text-xs text-gray-400">Note: {note}</div>}
-                  </td>
-                  <td className="py-1 px-1 text-right font-mono text-gray-300">{fmt(t.cost)}</td>
-                  <td className="py-1 px-1 text-right font-mono text-gray-300">{fmt(t.returnAmount)}</td>
-                  <td className={`py-1 px-1 text-right font-mono font-medium whitespace-nowrap ${pnlColor(t.pnl)}`}>
-                    {formatUsd(t.pnl, { compact: true, decimals: 0, signed: true })}
-                  </td>
-                  <td className="py-1 pl-1">
-                    <div className="flex gap-2">
-                      <Button
-                        ref={node => {
-                          if (node) editButtonRefs.current.set(t.id, node)
-                          else editButtonRefs.current.delete(t.id)
-                        }}
-                        disabled={busy} onClick={() => handleEdit(t)} aria-label={`Edit trade from ${date}`} variant="quiet-blue" size="icon" touchTarget="always" className="trade-history-touch-target">
-                        <Edit3 size={14} />
-                      </Button>
-                      <Button disabled={busy} onClick={() => setDeleteTrade(t)} aria-label={`Delete trade from ${date}`} variant="quiet-red" size="icon" touchTarget="always" className="trade-history-touch-target">
-                        <Trash2 size={14} />
-                      </Button>
-                    </div>
-                  </td>
-                </tr>
-                {expanded && (
-                  <tr className="border-b border-gray-700/50 bg-gray-900/60">
-                    <td colSpan={5} className="py-1.5 px-1 text-xs text-gray-300">
-                      <div className="mb-1 text-gray-400">
-                        BTC {t.btcPriceAtEntry?.toLocaleString() ?? '---'} → {t.btcPriceAtExit?.toLocaleString() ?? '---'}
-                        {t.holdMinutes != null && ` · ${Math.round(t.holdMinutes)} min`}
-                        {t.fees != null && ` · fees ${formatUsd(t.fees)}`}
-                        {t.contract?.expiryDate && ` · exp ${formatDateTime(t.contract.expiryDate, 'calendarDate')}`}
-                      </div>
-                      {t.fills.map((f, i) => (
-                        <div key={i} className="font-mono flex justify-between gap-2">
-                          <span className={f.side === 'buy' ? 'text-emerald-400' : 'text-amber-400'}>
-                            {f.side === 'buy' ? 'Buy' : `Sell${f.exitType ? ` (${EXIT_LABEL[f.exitType] || f.exitType})` : ''}`} ×{f.qty}
-                          </span>
-                          <span>@ {f.btcPrice.toLocaleString()}</span>
-                          <span>{formatUsd(f.amount)}</span>
-                          <span className="text-gray-400">{f.time ? formatDateTime(f.time) : '---'}</span>
-                        </div>
-                      ))}
-                      {t.tpOrders?.length > 0 && (
-                        <div className="mt-1 text-gray-400">
-                          TP orders: {t.tpOrders.map(o => `${o.qty}@${o.btcPrice.toLocaleString()} ${o.status}`).join(', ')}
-                        </div>
-                      )}
-                    </td>
-                  </tr>
-                )}
-                </Fragment>)
-              })}
-            </tbody>
-          </table>
-        </ScrollableTableRegion>
+        <>
+          <TradeTable
+            headingId={headingId}
+            trades={trades}
+            busy={busy}
+            expandedId={expandedId}
+            onToggleExpand={handleToggleExpand}
+            onEdit={handleEdit}
+            onDelete={setDeleteTrade}
+            registerEditButton={registerEditButton}
+          />
+          {total > trades.length && (
+            <div className="flex items-center justify-between gap-2 mt-2 text-xs">
+              <span className="text-gray-400">Showing {trades.length} of {total}</span>
+              <Button
+                variant="quiet"
+                size="xs"
+                touchTarget="always"
+                disabled={busy || loadingMore}
+                loading={loadingMore}
+                onClick={handleLoadMore}
+              >
+                Load more
+              </Button>
+            </div>
+          )}
+        </>
       ) : (
         <div className="text-gray-400 text-xs text-center py-4">No trades recorded yet</div>
       )}
