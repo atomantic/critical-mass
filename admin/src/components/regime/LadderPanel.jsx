@@ -14,7 +14,7 @@ import { saveFundConfig } from '../../utils/fundConfigSave.mjs'
 import { describeActionFailure } from '../../utils/actionFailure.mjs'
 import { apiGet, apiPost, formatMutationFailure } from '../../utils/apiClient'
 import { formatOperatorErrorText } from '../../utils/formatOperatorError.mjs'
-import React, { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { memo, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { plural } from '../../utils/plural.mjs'
 import EntryModeSwitch from './EntryModeSwitch'
 import { PlaceLadderConfirmation } from './RegimeActionConfirmations'
@@ -475,4 +475,4 @@ function LadderPanel({
   )
 }
 
-export default React.memo(LadderPanel)
+export default memo(LadderPanel)

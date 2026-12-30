@@ -25,6 +25,7 @@
  */
 
 const { trackPendingWrite } = require('../storage/pending-writes');
+const { mapWithConcurrency, mapWithConcurrencySettled } = require('../concurrency');
 const { getQuoteCurrency } = require('../config/config-utils');
 const { LIFECYCLE } = require('./regime-state-store');
 const { classifyBodyTpCancellation } = require('../engine/cancellation-result');
@@ -508,72 +509,6 @@ const createOperatorActions = ({
 
   /** Bounded concurrency cap for exchange getOrder / cancelBodyTpOrder calls during batch roll-ups. */
   const ROLLUP_EXCHANGE_CONCURRENCY = 12;
-
-  /**
-   * Run an async worker over `items` with at most `concurrency` in-flight calls.
-   * Stops dispatching new items if any call throws or `shouldContinue` returns
-   * false, waits for all already-active workers to settle, and returns per-item
-   * settled outcomes so callers never discard completed exchange side effects.
-   * @template T, R
-   * @param {T[]} items
-   * @param {number} concurrency
-   * @param {(item: T, index: number) => Promise<R>} fn
-   * @param {() => boolean} [shouldContinue]
-   * @returns {Promise<{
-   *   results: Array<{status: 'fulfilled', item: T, value: R} | {status: 'rejected', item: T, reason: any} | {status: 'skipped', item: T}>,
-   *   hasError: boolean,
-   *   firstError: any,
-   *   stoppedInactive: boolean,
-   * }>}
-   */
-  const mapWithConcurrencySettled = async (items, concurrency, fn, shouldContinue) => {
-    /** @type {Array<{status: 'fulfilled', item: T, value: R} | {status: 'rejected', item: T, reason: any} | {status: 'skipped', item: T}>} */
-    const results = items.map((item) => ({ status: /** @type {const} */ ('skipped'), item }));
-    if (!items.length) return { results, hasError: false, firstError: undefined, stoppedInactive: false };
-    let nextIndex = 0;
-    let hasError = false;
-    let firstError;
-    let stoppedInactive = false;
-    const workerCount = Math.min(Math.max(1, concurrency), items.length);
-    await Promise.all(Array.from({ length: workerCount }, async () => {
-      while (!hasError && !stoppedInactive && nextIndex < items.length) {
-        if (shouldContinue && !shouldContinue()) {
-          stoppedInactive = true;
-          return;
-        }
-        const idx = nextIndex++;
-        try {
-          const value = await fn(items[idx], idx);
-          results[idx] = { status: 'fulfilled', item: items[idx], value };
-        } catch (err) {
-          results[idx] = { status: 'rejected', item: items[idx], reason: err };
-          if (!hasError) {
-            hasError = true;
-            firstError = err;
-          }
-          return;
-        }
-      }
-    }));
-    return { results, hasError, firstError, stoppedInactive };
-  };
-
-  /**
-   * Run an async worker over `items` with at most `concurrency` in-flight calls.
-   * Stops starting new items if any call throws, waits for already-active
-   * workers to settle so no dangling exchange callbacks race cleanup, and
-   * rethrows the first error.
-   * @template T, R
-   * @param {T[]} items
-   * @param {number} concurrency
-   * @param {(item: T, index: number) => Promise<R>} fn
-   * @returns {Promise<R[]>}
-   */
-  const mapWithConcurrency = async (items, concurrency, fn) => {
-    const settled = await mapWithConcurrencySettled(items, concurrency, fn);
-    if (settled.hasError) throw settled.firstError;
-    return settled.results.map((r) => /** @type {{status: 'fulfilled', item: T, value: R}} */ (r).value);
-  };
 
   /**
    * Shared batch roll-up primitive for Collapse All and recovery auto-collapse.

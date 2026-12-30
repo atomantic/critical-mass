@@ -374,12 +374,13 @@ const createUpDownService = (io, deps) => {
       signalHistory.length = 0;
       signalHistory.push(...compacted.slice(-MAX_SIGNAL_HISTORY));
     }
-    updownLogger.info(`ℹ️ 📊 UpDown state loaded contract=${!!saved.contract} position=${!!saved.position} stability=${saved.stability?.publishedType || 'none'} perp=${perpBook.snapshot().contracts} open=${perpBook.isLong()}`, {
+    const openContracts = perpBook.contracts();
+    updownLogger.info(`ℹ️ 📊 UpDown state loaded contract=${!!saved.contract} position=${!!saved.position} stability=${saved.stability?.publishedType || 'none'} perp=${openContracts} open=${perpBook.isLong()}`, {
       action: 'load-state',
       hasContract: !!saved.contract,
       hasPosition: !!saved.position,
       stability: saved.stability?.publishedType || 'none',
-      contracts: perpBook.snapshot().contracts,
+      contracts: openContracts,
       open: perpBook.isLong(),
     });
   };
@@ -510,7 +511,7 @@ const createUpDownService = (io, deps) => {
         pnl,
         contract: contract.expiry ? contract : null,
         tickMomentum,
-        perp: perpBook.snapshot(numericPrice),
+        perp: perpBook.snapshot(numericPrice, { includeHistory: false }),
         priceSource: active.name,
         overlay: getOverlay(),
       });
@@ -625,10 +626,10 @@ const createUpDownService = (io, deps) => {
       ? perpBook.applySignal(result.type, lastPrice, result.timestamp, result.source ?? 'composite')
       : { action: perpBook.actionFor(result.type), fill: null, trade: null };
     const action = fillResult.action;
-    const perpSnap = perpBook.snapshot(lastPrice);
+    const perpSnap = perpBook.snapshot(lastPrice, { includeHistory: false });
     if (fillResult.fill) {
       // A CLOSE reports the setup that opened the round, not the one that closed it.
-      const openedBy = fillResult.trade ? fillResult.trade.openedBy : perpSnap.lots[0]?.openedBy;
+      const openedBy = fillResult.trade?.openedBy ?? fillResult.fill.openedBy;
       scorecard.recordPerpFill({
         ...(openedBy ? { openedBy } : {}),
         action,
@@ -662,7 +663,7 @@ const createUpDownService = (io, deps) => {
     }
 
     if (fillResult.fill) {
-      io.to('updown').emit('updown:scorecard', scorecard.getMetrics());
+      io.to('updown').emit('updown:scorecard', scorecard.getMetrics({ perp: perpSnap }));
       updownLogger.info(`ℹ️ 📊 UpDown perp ${action} contracts=${fillResult.fill.contracts} price=$${fillResult.fill.price} book=${perpSnap.contracts} realized=$${perpSnap.realizedPnl}`, {
         action,
         signalType: result.type,
@@ -837,7 +838,7 @@ const createUpDownService = (io, deps) => {
     const now = Date.now();
     const priceFresh = isFreshPrice(lastPrice, lastTickAt, now);
     const visiblePrice = priceFresh ? lastPrice : null;
-    const perpSnap = perpBook.snapshot(visiblePrice);
+    const perpSnap = perpBook.snapshot(visiblePrice, { includeHistory: false });
     return {
       running,
       contract,
@@ -850,7 +851,7 @@ const createUpDownService = (io, deps) => {
       pnl: computePnL(),
       latestSignal,
       signalHistory: signalHistory.slice(-100),
-      scorecard: scorecard.getMetrics(),
+      scorecard: scorecard.getMetrics({ perp: perpSnap }),
       action: perpBook.actionFor(lastSignalResult?.type ?? latestSignal?.type),
       perp: perpSnap,
       priceSource: active?.name ?? null,
@@ -865,6 +866,34 @@ const createUpDownService = (io, deps) => {
         cryptocom: Boolean(priceSources.get('cryptocom')?.isSeeded()),
       },
       candleCounts: Object.fromEntries(CANDLE_COUNT_TIMEFRAMES.map((tf) => [tf, candleAdapter.getCandles(tf).length])),
+    };
+  };
+
+  /**
+   * Lightweight source metadata for config and analysis routes.
+   * @returns {{priceSource: string | null, stateSource: string | null}}
+   */
+  const getSourceInfo = () => ({
+    priceSource: active?.name ?? null,
+    stateSource,
+  });
+
+  /**
+   * Lightweight health fields consumed by summarizeUpDown() without computing
+   * full status, perp snapshots, scorecard metrics, or candle counts.
+   * @returns {{running: boolean, priceFresh: boolean, priceAgeMs: number | null, lastPrice: number | null, pauseReason: null|'stale-price'|'candles-not-seeded'|'setting-unreadable'|'source-mismatch', latestSignal: Object | null}}
+   */
+  const getHealthStatus = () => {
+    const latestSignal = signalHistory.length > 0 ? signalHistory[signalHistory.length - 1] : null;
+    const now = Date.now();
+    const priceFresh = isFreshPrice(lastPrice, lastTickAt, now);
+    return {
+      running,
+      priceFresh,
+      priceAgeMs: lastTickAt > 0 ? Math.max(0, now - lastTickAt) : null,
+      lastPrice: priceFresh ? lastPrice : null,
+      pauseReason: running ? getPauseReason(now) : null,
+      latestSignal,
     };
   };
 
@@ -1108,7 +1137,7 @@ const createUpDownService = (io, deps) => {
     if (book === 'perp') {
       const performPerpReset = () => {
         const serialized = perpBook.serialize();
-        const summary = { book: 'perp', archivedAt: now, realizedPnl: Math.round((Number(serialized.realizedPnl) || 0) * 100) / 100, openContracts: perpBook.snapshot().contracts };
+        const summary = { book: 'perp', archivedAt: now, realizedPnl: Math.round((Number(serialized.realizedPnl) || 0) * 100) / 100, openContracts: perpBook.contracts() };
         const archiveDir = path.join(DATA_DIR, 'updown', 'archive');
         const archivePath = path.join(archiveDir, `perp-${new Date(now).toISOString().replace(/[:.]/g, '-')}.json`);
         fs.mkdirSync(archiveDir, { recursive: true });
@@ -1147,6 +1176,8 @@ const createUpDownService = (io, deps) => {
     reloadState: loadState,
     handlePriceTick,
     getStatus,
+    getSourceInfo,
+    getHealthStatus,
     setContract,
     setPosition,
     clearPosition,

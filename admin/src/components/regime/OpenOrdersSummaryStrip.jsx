@@ -1,4 +1,4 @@
-import React from 'react'
+import { memo } from 'react'
 import Card from '../ui/Card'
 import Button from '../ui/Button'
 import { plural } from '../../utils/plural.mjs'
@@ -67,4 +67,4 @@ function OpenOrdersSummaryStrip({
   )
 }
 
-export default React.memo(OpenOrdersSummaryStrip)
+export default memo(OpenOrdersSummaryStrip)

@@ -171,7 +171,7 @@ const createFeature = (ctx, built) => {
       ],
     }),
     consumers: [upDipLifecycle({ upDipPaper, upDipShadow, upDipSwing, cryptocomCandles }, isMaintenanceActive)],
-    health: () => summarizeUpDown(updownService.getStatus()),
+    health: () => summarizeUpDown(updownService.getHealthStatus()),
   };
 };
 

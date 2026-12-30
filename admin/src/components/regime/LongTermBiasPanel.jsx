@@ -7,7 +7,7 @@ import { describeConfigSaveError } from '../../utils/configSaveError.mjs'
 import { saveFundConfig } from '../../utils/fundConfigSave.mjs'
 import { REGIME_FIELDS } from '../../../../shared/regime-fields.mjs'
 import LongTermBiasDetails from './LongTermBiasDetails'
-import React, { useEffect, useState } from 'react'
+import { memo, useEffect, useState } from 'react'
 import { detectAggressivenessLevel, computeAggressivenessParams, AGGRESSIVENESS_LEVEL_META } from './aggressiveness'
 import { useAggressivenessAdvisoryToast } from './useAggressivenessAdvisoryToast'
 import { SUGGESTED_LEVEL_STYLES, CACHE_HEALTH_STYLES } from './regimeStyles'
@@ -285,4 +285,4 @@ function LongTermBiasPanel({ aggressiveness, isRunning, bias, config, presets, p
   )
 }
 
-export default React.memo(LongTermBiasPanel)
+export default memo(LongTermBiasPanel)

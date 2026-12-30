@@ -181,8 +181,23 @@ describe('CelestialCameraToolbar', () => {
     render(<CelestialCameraToolbar controlsRef={{ current: controls }} allowZoom={false} />)
     expect(screen.getByRole('button', { name: 'Zoom in' }).disabled).toBe(true)
     expect(screen.getByRole('button', { name: 'Zoom out' }).disabled).toBe(true)
+    expect(screen.getByRole('button', { name: 'Orbit left' }).disabled).toBe(false)
+    expect(screen.getByRole('button', { name: 'Orbit right' }).disabled).toBe(false)
+    expect(screen.getByRole('button', { name: 'Tilt up' }).disabled).toBe(false)
+    expect(screen.getByRole('button', { name: 'Tilt down' }).disabled).toBe(false)
+    expect(screen.getByRole('button', { name: 'Reset camera view' }).disabled).toBe(false)
     fireEvent.keyDown(screen.getByRole('toolbar', { name: '3D camera controls' }), { key: '+' })
     expect(controls.zoomBy).not.toHaveBeenCalled()
+  })
+
+  it('uses custom onReset instead of controlsRef.current.resetView when provided', () => {
+    const controls = { orbitBy: vi.fn(), zoomBy: vi.fn(), resetView: vi.fn() }
+    const onReset = vi.fn()
+    render(<CelestialCameraToolbar controlsRef={{ current: controls }} onReset={onReset} />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Reset camera view' }))
+    expect(onReset).toHaveBeenCalledTimes(1)
+    expect(controls.resetView).not.toHaveBeenCalled()
   })
 })
 

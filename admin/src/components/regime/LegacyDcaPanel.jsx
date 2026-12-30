@@ -1,6 +1,6 @@
 import RetryBanner from '../ui/RetryBanner'
 import Button from '../ui/Button'
-import React from 'react'
+import { memo } from 'react'
 import { countLegacyDcaRecords, hasLegacyDcaRecords } from '../../../../shared/legacy-dca.mjs'
 import { describeLegacyDcaCounts } from '../../utils/legacyDca.mjs'
 
@@ -47,4 +47,4 @@ function LegacyDcaPanel({ isRunning, dcaState, dcaStateError, retryDcaState, han
   )
 }
 
-export default React.memo(LegacyDcaPanel)
+export default memo(LegacyDcaPanel)
