@@ -704,6 +704,7 @@ const createStartupRecovery = ({
       if (!body.tpOrderId || body.avgPrice <= 0) continue;
       // Defer repricing until reconciliation books the pending execution.
       if (knownTpCancelExecution(body, null)) continue;
+      if (body.knownTpFilled?.orderId === body.tpOrderId && Number(body.knownTpFilled.filledSize) > 0) continue;
       // A body a gated orphan may be selling keeps its TP: the cancel side
       // is refused up front, since the gate forbids the re-place.
       if (orphanGate.blocks(body.id)) continue;
@@ -830,9 +831,14 @@ const createStartupRecovery = ({
           );
           restoredBodies++;
         } else {
-          // A failed booking still needs this TP identity and reprice flag
-          // so reconcile can retry the sale before replacing the order.
-          if (knownTpCancelExecution(body, null)) continue;
+          // A failed booking or durable positive fill high-water still needs
+          // this TP identity and reprice flag so reconcile can resolve the
+          // sale before replacing the order.
+          const hasKnownTpFill = body.knownTpFilled?.orderId === body.tpOrderId && Number(body.knownTpFilled.filledSize) > 0;
+          if (knownTpCancelExecution(body, null) || hasKnownTpFill) {
+            uncertainBodyIds.add(body.id);
+            continue;
+          }
 
           // Only an absent TP without reported execution can be replaced here.
           body.tpOrderId = null;

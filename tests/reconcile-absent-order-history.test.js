@@ -142,29 +142,33 @@ const makeFund = (name) => {
   };
 
   const sells = [];
-  const engine = createRegimeEngine(name, pair, { dryRun: false, productId: 'BTC-USD' }, {});
-  engines.push(engine);
-  engine._test.setRunning(true);
-  engine._test.setProductDetails({ baseMinSize: '0.0001', baseIncrement: '0.00000001' });
-  engine._test.setAdapter(adapter);
-  engine._test.setOrderExecutor({
-    capabilities: { liveReconciliation: true },
-    checkPendingOrderFills: async () => ({ polled: 0, filled: 0, cancelled: 0 }),
-    getPendingOrdersList: () => [],
-    getPendingCounts: () => ({ total: 0 }),
-    getPendingEntries: () => new Map(),
-    getOrderPlacedAt: () => null,
-    isLadderOrder: () => false,
-    restorePendingOrder: () => {},
-    markSettled: () => {},
-    removeBodyTracking: () => {},
-    handleOrderFill: () => {},
-    getPendingLadderOrders: () => [],
-    cancelBodyTpOrder: async () => ({ cancelled: true }),
-    placeBodyTpOrder: async (...args) => { sells.push(args); return { success: true, orderId: 'tp-new' }; },
-  });
+  const wireEngine = (eng) => {
+    engines.push(eng);
+    eng._test.setRunning(true);
+    eng._test.setProductDetails({ baseMinSize: '0.0001', baseIncrement: '0.00000001' });
+    eng._test.setAdapter(adapter);
+    eng._test.setOrderExecutor({
+      capabilities: { liveReconciliation: true },
+      checkPendingOrderFills: async () => ({ polled: 0, filled: 0, cancelled: 0 }),
+      getPendingOrdersList: () => [],
+      getPendingCounts: () => ({ total: 0 }),
+      getPendingEntries: () => new Map(),
+      getOrderPlacedAt: () => null,
+      isLadderOrder: () => false,
+      restorePendingOrder: () => {},
+      markSettled: () => {},
+      removeBodyTracking: () => {},
+      handleOrderFill: () => {},
+      getPendingLadderOrders: () => [],
+      cancelBodyTpOrder: async () => ({ cancelled: true }),
+      placeBodyTpOrder: async (...args) => { sells.push(args); return { success: true, orderId: 'tp-new' }; },
+    });
+    return eng;
+  };
+  let activeEngine = wireEngine(createRegimeEngine(name, pair, { dryRun: false, productId: 'BTC-USD' }, {}));
+  const engine = activeEngine;
 
-  const position = engine._getPositionState();
+  const position = activeEngine._getPositionState();
   const addBody = () => {
     const body = {
       id: 'body-absent', tier: 'ASTEROID', assetQty: 1, costBasis: 100, avgPrice: 100,
@@ -179,9 +183,15 @@ const makeFund = (name) => {
   };
   const passAt = async (ms) => {
     elapsed = ms;
-    await engine._test.reconcileTick();
+    await activeEngine._test.reconcileTick();
   };
-  return { engine, adapter, exchange, position, sells, addBody, passAt, calls, resetCalls };
+  const restart = () => {
+    activeEngine._test.clearTimers();
+    activeEngine = wireEngine(createRegimeEngine(name, pair, { dryRun: false, productId: 'BTC-USD' }, {}));
+    activeEngine._test.loadLiveState();
+    return { engine: activeEngine, position: activeEngine._getPositionState() };
+  };
+  return { engine, adapter, exchange, position, sells, addBody, passAt, restart, calls, resetCalls };
 };
 
 for (const name of /** @type {Array<keyof typeof EXCHANGES>} */ (['gemini', 'cryptocom'])) {
@@ -489,7 +499,7 @@ for (const name of /** @type {Array<keyof typeof EXCHANGES>} */ (['gemini', 'cry
 
       resetCalls();
       await passAt(11 * MINUTE);
-      assert.equal(calls.openOrders, 2, 'each retiring entry confirms fresh open-order absence before auto-booking');
+      assert.equal(calls.openOrders, 3, 'initial shared read plus fresh open-order confirmation after awaits for each retiring entry');
       assert.equal(calls.reconciliationFills, 2, 'earlier lookback window triggers a fresh scan instead of reusing the narrower one');
       assert.ok(calls.reconciliationStarts[1] < calls.reconciliationStarts[0], 'second scan starts earlier than the first');
       assert.deepEqual(position.pendingEntryOrders, [], 'both entries book their fills without missing the older trade');
@@ -786,7 +796,7 @@ for (const name of /** @type {Array<keyof typeof EXCHANGES>} */ (['gemini', 'cry
 
       resetCalls();
       await passAt(11 * MINUTE);
-      assert.equal(calls.openOrders, 2, 'refreshes open-order snapshot before replacing the second TP');
+      assert.equal(calls.openOrders, 3, 'initial shared read plus fresh post-await open-order checks before replacing TPs');
       assert.equal(sells.length, 1, 'replaces only the truly absent TP');
       assert.equal(position.celestialBodies[0].tpOrderId, 'tp-new');
       assert.equal(position.celestialBodies[1].tpOrderId, 'tp-2', 'retains second TP that became visible');
@@ -834,6 +844,213 @@ for (const name of /** @type {Array<keyof typeof EXCHANGES>} */ (['gemini', 'cry
       assert.equal(sells.length, 1, 'replaces only the first cancelled TP');
       assert.equal(position.celestialBodies[0].tpOrderId, 'tp-new');
       assert.equal(position.celestialBodies[1].tpOrderId, 'tp-c2', 'retains second TP that became visible');
+    });
+
+    it('preserves durable entry high-water across contradictory empty/reduced direct fills on next tick and after restart', async () => {
+      const { engine, adapter, exchange, position, passAt, restart } = makeFund(name);
+      const placedAt = Date.now();
+      position.pendingEntryOrders = [
+        { orderId: 'entry-contradict', price: 100, assetQty: 1, sizeUsdc: 100, placedAt },
+      ];
+
+      // t=0: direct getOrderFills 404 -> populates notFoundSince.
+      await passAt(0);
+      assert.equal(position.pendingEntryOrders.length, 1);
+
+      // t=11min: broad history reports 0.4, but direct getOrderFills returns complete [].
+      exchange.trades = [
+        { orderId: 'entry-contradict', tradeId: 'hist-04', side: 'Buy', price: 100, size: 0.4, fee: 0, time: placedAt + MINUTE },
+      ];
+      /** @type {import('../src/types').OrderFill[]} */
+      let directFills = [];
+      adapter.getOrderFills = async () => directFills;
+
+      await passAt(11 * MINUTE);
+      assert.equal(position.pendingEntryOrders.length, 1, 'holds entry on contradictory empty direct result');
+      assert.equal(position.pendingEntryOrders[0].knownFilledSize, 0.4, 'persists positive high-water mark from history');
+      assert.equal(engine.getFillLedger().getFillsForOrder('entry-contradict').length, 0);
+
+      // t=12min (next tick, same process): direct still [] + open-list absent must NOT purge.
+      await passAt(12 * MINUTE);
+      assert.equal(position.pendingEntryOrders.length, 1, 'does not purge entry on next tick with direct []');
+      assert.equal(position.pendingEntryOrders[0].knownFilledSize, 0.4);
+
+      // Contradictory reduced direct [0.2] must also hold and preserve 0.4 high-water.
+      directFills = [{
+        tradeId: 'direct-02', orderId: 'entry-contradict', productId: 'BTC-USD', side: 'BUY',
+        price: 100, size: 0.2, sizeInQuote: 20, commission: 0, totalCommission: 0,
+        rebate: 0, netFee: 0, liquidityIndicator: 'M',
+        tradeTime: new Date(placedAt + MINUTE).toISOString(),
+      }];
+      await passAt(13 * MINUTE);
+      assert.equal(position.pendingEntryOrders.length, 1, 'holds entry on reduced direct fills');
+      assert.equal(position.pendingEntryOrders[0].knownFilledSize, 0.4, 'does not downgrade knownFilledSize to reduced direct size');
+
+      // After restart (fresh engine loaded from disk, empty in-memory maps):
+      // direct [] and reduced [0.2] + absent open-list must STILL hold the entry.
+      const restarted = restart();
+      assert.equal(restarted.position.pendingEntryOrders.length, 1);
+      assert.equal(restarted.position.pendingEntryOrders[0].knownFilledSize, 0.4, 'durable knownFilledSize survives restart');
+
+      directFills = [];
+      await passAt(14 * MINUTE);
+      assert.equal(restarted.position.pendingEntryOrders.length, 1, 'does not purge entry after restart on direct []');
+      assert.equal(restarted.position.pendingEntryOrders[0].knownFilledSize, 0.4);
+
+      // Once direct reconciles with full 0.4 + 0.6 = 1.0, high-water advances and row stays for Manual Trades.
+      directFills = [
+        {
+          tradeId: 'direct-04', orderId: 'entry-contradict', productId: 'BTC-USD', side: 'BUY',
+          price: 100, size: 0.4, sizeInQuote: 40, commission: 0, totalCommission: 0,
+          rebate: 0, netFee: 0, liquidityIndicator: 'M',
+          tradeTime: new Date(placedAt + MINUTE).toISOString(),
+        },
+        {
+          tradeId: 'direct-06', orderId: 'entry-contradict', productId: 'BTC-USD', side: 'BUY',
+          price: 100, size: 0.6, sizeInQuote: 60, commission: 0, totalCommission: 0,
+          rebate: 0, netFee: 0, liquidityIndicator: 'M',
+          tradeTime: new Date(placedAt + 2 * MINUTE).toISOString(),
+        },
+      ];
+      await passAt(15 * MINUTE);
+      assert.equal(restarted.position.pendingEntryOrders.length, 1);
+      assert.equal(restarted.position.pendingEntryOrders[0].knownFilledSize, 1);
+    });
+
+    it('preserves durable TP high-water across contradictory empty/reduced direct fills on next tick and after restart', async () => {
+      const { adapter, exchange, sells, addBody, passAt, restart } = makeFund(name);
+      const body = addBody();
+      const fillTime = Date.now() - 30 * MINUTE;
+
+      // t=0: direct getOrderFills 404 -> populates notFoundSince.
+      await passAt(0);
+      assert.equal(body.tpOrderId, 'tp-old');
+      assert.equal(sells.length, 0);
+
+      // t=11min: broad history reports full TP (1.0), but direct getOrderFills returns complete [].
+      exchange.trades = [
+        { orderId: 'tp-old', tradeId: 'hist-tp-1', side: 'Sell', price: 110, size: 1, fee: 0, time: fillTime },
+      ];
+      /** @type {import('../src/types').OrderFill[]} */
+      let directFills = [];
+      adapter.getOrderFills = async () => directFills;
+
+      await passAt(11 * MINUTE);
+      assert.equal(body.tpOrderId, 'tp-old', 'retains TP on contradictory empty direct result');
+      assert.equal(sells.length, 0, 'does not replace TP');
+      assert.deepEqual(body.knownTpFilled, { orderId: 'tp-old', filledSize: 1 }, 'persists durable TP high-water');
+
+      // t=12min (next tick, same process): direct still [] + absent open-list must NOT replace TP.
+      await passAt(12 * MINUTE);
+      assert.equal(body.tpOrderId, 'tp-old', 'does not replace full TP on next tick with direct []');
+      assert.equal(sells.length, 0);
+
+      // Contradictory reduced direct [0.4] must also hold and NOT downgrade or replace TP.
+      directFills = [{
+        tradeId: 'direct-tp-04', orderId: 'tp-old', productId: 'BTC-USD', side: 'SELL',
+        price: 110, size: 0.4, sizeInQuote: 44, commission: 0, totalCommission: 0,
+        rebate: 0, netFee: 0, liquidityIndicator: 'M',
+        tradeTime: new Date(fillTime).toISOString(),
+      }];
+      await passAt(13 * MINUTE);
+      assert.equal(body.tpOrderId, 'tp-old', 'retains TP on reduced direct fills');
+      assert.equal(sells.length, 0);
+      assert.deepEqual(body.knownTpFilled, { orderId: 'tp-old', filledSize: 1 });
+
+      // After restart (fresh engine loaded from disk, empty in-memory maps):
+      // direct [] + absent open-list must STILL hold TP and never replace it.
+      const restarted = restart();
+      assert.equal(restarted.position.celestialBodies.length, 1);
+      assert.deepEqual(restarted.position.celestialBodies[0].knownTpFilled, { orderId: 'tp-old', filledSize: 1 });
+
+      directFills = [];
+      await passAt(14 * MINUTE);
+      assert.equal(restarted.position.celestialBodies.length, 1);
+      assert.equal(restarted.position.celestialBodies[0].tpOrderId, 'tp-old', 'does not replace TP after restart on direct []');
+      assert.equal(sells.length, 0);
+
+      // Once direct recovers the full 1.0 fill, TP books cleanly with 0 replacements.
+      directFills = [{
+        tradeId: 'direct-tp-full', orderId: 'tp-old', productId: 'BTC-USD', side: 'SELL',
+        price: 110, size: 1, sizeInQuote: 110, commission: 0, totalCommission: 0,
+        rebate: 0, netFee: 0, liquidityIndicator: 'M',
+        tradeTime: new Date(fillTime).toISOString(),
+      }];
+      await passAt(15 * MINUTE);
+      assert.equal(restarted.engine.getFillLedger().getFillsForOrder('tp-old').length, 1);
+      assert.deepEqual(restarted.position.celestialBodies, [], 'closes body once full TP direct fill reconciles');
+      assert.equal(sells.length, 0, 'places no replacement TP');
+    });
+
+    it('verifies actual second open-order freshness for the same owner after direct/history awaits before purging or auto-booking a single entry', async () => {
+      for (const mode of /** @type {const} */ (['purge', 'auto-book'])) {
+        const { engine, adapter, exchange, position, passAt, calls, resetCalls } = makeFund(name);
+        const placedAt = Date.now();
+        const orderId = `entry-same-owner-${mode}`;
+        position.pendingEntryOrders = [
+          { orderId, price: 100, assetQty: 1, sizeUsdc: 100, placedAt },
+        ];
+
+        await passAt(0);
+        if (mode === 'auto-book') {
+          exchange.trades = [
+            { orderId, tradeId: `t-${mode}`, side: 'Buy', price: 100, size: 0.4, fee: 0, time: placedAt + MINUTE },
+          ];
+        }
+        let openOrderReads = 0;
+        adapter.getOpenOrders = async () => {
+          calls.openOrders++;
+          openOrderReads++;
+          // First read (before history/direct awaits) says absent; second read (after awaits) shows order open.
+          if (openOrderReads === 1) return [];
+          return [{
+            orderId, productId: 'BTC-USD', side: 'BUY', status: 'OPEN',
+            price: 100, size: 1, originalSize: 1, filledSize: mode === 'auto-book' ? 0.4 : 0,
+            createdTime: new Date(placedAt).toISOString(),
+          }];
+        };
+
+        resetCalls();
+        await passAt(11 * MINUTE);
+        assert.equal(calls.openOrders, 2, `${mode}: performs a second fresh getOpenOrders after awaits for the same owner`);
+        assert.deepEqual(position.pendingEntryOrders.map(row => row.orderId), [orderId], `${mode}: keeps entry that became visible during awaits`);
+        assert.equal(engine.getFillLedger().getFillsForOrder(orderId).length, 0);
+      }
+    });
+
+    it('verifies actual second open-order freshness for the same owner after direct/history awaits before replacing or auto-booking a single body TP', async () => {
+      for (const mode of /** @type {const} */ (['replace', 'auto-book'])) {
+        const { engine, adapter, exchange, position, sells, addBody, passAt, calls, resetCalls } = makeFund(name);
+        const body = addBody();
+        const fillTime = Date.now() - 30 * MINUTE;
+
+        await passAt(0);
+        if (mode === 'auto-book') {
+          exchange.trades = [
+            { orderId: 'tp-old', tradeId: `tp-${mode}`, side: 'Sell', price: 110, size: 1, fee: 0, time: fillTime },
+          ];
+        }
+        let openOrderReads = 0;
+        adapter.getOpenOrders = async () => {
+          calls.openOrders++;
+          openOrderReads++;
+          // First read (before history/direct awaits) says absent; second read (after awaits) shows TP open.
+          if (openOrderReads === 1) return [];
+          return [{
+            orderId: 'tp-old', productId: 'BTC-USD', side: 'SELL', status: 'OPEN',
+            price: 110, size: 1, originalSize: 1, filledSize: 0,
+            createdTime: new Date(body.createdAt).toISOString(),
+          }];
+        };
+
+        resetCalls();
+        await passAt(11 * MINUTE);
+        assert.equal(calls.openOrders, 2, `${mode}: performs a second fresh getOpenOrders after awaits for the same TP owner`);
+        assert.equal(body.tpOrderId, 'tp-old', `${mode}: retains TP that became visible during awaits`);
+        assert.equal(sells.length, 0, `${mode}: places no replacement TP`);
+        assert.equal(position.celestialBodies.length, 1);
+        assert.equal(engine.getFillLedger().getFillsForOrder('tp-old').length, 0);
+      }
     });
   });
 }
