@@ -1,5 +1,8 @@
-import { useRef } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import useMinWidth from '../../hooks/useMinWidth'
 import { TOUCH_TARGET_RESET } from './touchTarget'
+
+const SCROLL_FADE_WIDTH = 40
 
 const BADGE_TONES = {
   error: 'bg-red-900/60 text-red-300 border border-red-700/50',
@@ -20,9 +23,77 @@ export default function WorkspaceTabs({
   idPrefix = 'workspace-tab',
   panelsMounted = true,
   trailing = null,
+  fadeFrom = 'from-gray-900 via-gray-900/75',
   className = '',
 }) {
+  const isDesktop = useMinWidth(640)
+  const tablistRef = useRef(null)
   const tabRefs = useRef([])
+  const [canScrollRight, setCanScrollRight] = useState(false)
+
+  const updateScrollCue = useCallback(() => {
+    const el = tablistRef.current
+    if (!el) return
+    const hasOverflow = el.scrollWidth - el.clientWidth > 2
+    const atEnd = el.scrollLeft + el.clientWidth >= el.scrollWidth - 2
+    const next = !isDesktop && hasOverflow && !atEnd
+    setCanScrollRight(prev => (prev === next ? prev : next))
+  }, [isDesktop])
+
+  const scrollTabIntoView = useCallback((tabEl) => {
+    const listEl = tablistRef.current
+    if (!tabEl || !listEl) return
+    const hasOverflow = listEl.scrollWidth - listEl.clientWidth > 2
+    if (!hasOverflow) return
+    const listRect = listEl.getBoundingClientRect()
+    const tabRect = tabEl.getBoundingClientRect()
+    if (tabRect.width > 0 && listRect.width > 0) {
+      const gutter = 8
+      const rightInset = !isDesktop ? SCROLL_FADE_WIDTH : 0
+      const visibleRight = listRect.right - rightInset
+      const maxScroll = Math.max(0, listEl.scrollWidth - listEl.clientWidth)
+      if (tabRect.left < listRect.left) {
+        listEl.scrollLeft = Math.max(0, listEl.scrollLeft - (listRect.left - tabRect.left) - gutter)
+      } else if (tabRect.right > visibleRight) {
+        const desiredDelta = (tabRect.right - visibleRight) + gutter
+        const maxDeltaBeforeClippingLeft = Math.max(0, tabRect.left - listRect.left)
+        listEl.scrollLeft = Math.min(maxScroll, listEl.scrollLeft + Math.min(desiredDelta, maxDeltaBeforeClippingLeft))
+      }
+    } else if (typeof tabEl.scrollIntoView === 'function') {
+      tabEl.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    }
+    updateScrollCue()
+  }, [isDesktop, updateScrollCue])
+
+  useEffect(() => {
+    const listEl = tablistRef.current
+    if (!listEl) return undefined
+    const rafId = typeof requestAnimationFrame === 'function'
+      ? requestAnimationFrame(updateScrollCue)
+      : null
+    if (rafId === null) updateScrollCue()
+
+    let observer = null
+    if (typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver(updateScrollCue)
+      observer.observe(listEl)
+    }
+    window.addEventListener('resize', updateScrollCue)
+    return () => {
+      if (rafId !== null && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(rafId)
+      }
+      observer?.disconnect()
+      window.removeEventListener('resize', updateScrollCue)
+    }
+  }, [tabs, updateScrollCue])
+
+  useEffect(() => {
+    const activeIndex = tabs.findIndex(tab => tab.id === activeTab)
+    if (activeIndex >= 0) {
+      scrollTabIntoView(tabRefs.current[activeIndex])
+    }
+  }, [activeTab, tabs, scrollTabIntoView])
 
   const handleKeyDown = (event, index) => {
     let nextIndex = null
@@ -33,53 +104,74 @@ export default function WorkspaceTabs({
     if (nextIndex === null) return
     event.preventDefault()
     onChange(tabs[nextIndex].id)
-    tabRefs.current[nextIndex]?.focus()
+    const nextTabEl = tabRefs.current[nextIndex]
+    nextTabEl?.focus()
+    scrollTabIntoView(nextTabEl)
   }
 
+  const trailingSlot = trailing && (
+    <div className="flex justify-end items-center sm:shrink-0 sm:pb-1">
+      {trailing}
+    </div>
+  )
+
   return (
-    <div className={`border-b border-gray-700 flex items-end justify-between gap-3 ${className}`}>
-      <div
-        role="tablist"
-        aria-label={label}
-        className="flex flex-nowrap items-center gap-1 sm:gap-5 overflow-x-auto no-scrollbar min-w-0 flex-1 -mb-px"
-      >
-        {tabs.map((tab, index) => {
-          const isActive = tab.id === activeTab
-          const badge = tab.badge
-          const badgeText = badge?.label ?? (badge?.count > 0 ? badge.count : null)
-          return (
-            <button
-              key={tab.id}
-              ref={el => { tabRefs.current[index] = el }}
-              id={`${idPrefix}-${tab.id}`}
-              type="button"
-              role="tab"
-              aria-selected={panelsMounted ? isActive : false}
-              aria-controls={panelsMounted ? `${idPrefix}-panel-${tab.id}` : undefined}
-              tabIndex={isActive ? 0 : -1}
-              onClick={() => onChange(tab.id)}
-              onKeyDown={event => handleKeyDown(event, index)}
-              className={`min-h-11 ${TOUCH_TARGET_RESET} shrink-0 whitespace-nowrap inline-flex items-center gap-2 px-2 sm:px-1 pb-2.5 pt-1 text-xs sm:text-sm font-medium border-b-2 transition-colors cursor-pointer focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-400 rounded-t-sm ${
-                isActive
-                  ? 'border-blue-500 text-white'
-                  // Forced colors paint the transparent border as a line, so drop it and keep the box height.
-                  : 'border-transparent text-gray-400 hover:text-gray-200 hover:border-gray-600 forced-colors:border-b-0 forced-colors:pb-[calc(0.625rem+2px)]'
-              }`}
-            >
-              <span>{tab.label}</span>
-              {badgeText !== null && badgeText !== '' && (
-                <span
-                  aria-label={badge.ariaLabel}
-                  className={`inline-flex items-center justify-center rounded-full px-1.5 py-0.5 text-2xs font-semibold leading-none ${BADGE_TONES[badge.tone] ?? BADGE_TONES.info}`}
-                >
-                  {badgeText}
-                </span>
-              )}
-            </button>
-          )
-        })}
+    <div className={`border-b border-gray-700 flex flex-col sm:flex-row sm:items-end sm:justify-between gap-1 sm:gap-3 ${className}`}>
+      {!isDesktop && trailingSlot}
+      <div className="relative min-w-0 flex-1">
+        <div
+          ref={tablistRef}
+          role="tablist"
+          aria-label={label}
+          onScroll={updateScrollCue}
+          className="flex flex-nowrap items-center gap-1 sm:gap-5 overflow-x-auto no-scrollbar min-w-0 -mb-px"
+        >
+          {tabs.map((tab, index) => {
+            const isActive = tab.id === activeTab
+            const badge = tab.badge
+            const badgeText = badge?.label ?? (badge?.count > 0 ? badge.count : null)
+            return (
+              <button
+                key={tab.id}
+                ref={el => { tabRefs.current[index] = el }}
+                id={`${idPrefix}-${tab.id}`}
+                type="button"
+                role="tab"
+                aria-selected={panelsMounted ? isActive : false}
+                aria-controls={panelsMounted ? `${idPrefix}-panel-${tab.id}` : undefined}
+                tabIndex={isActive ? 0 : -1}
+                onClick={() => onChange(tab.id)}
+                onFocus={() => scrollTabIntoView(tabRefs.current[index])}
+                onKeyDown={event => handleKeyDown(event, index)}
+                className={`min-h-11 ${TOUCH_TARGET_RESET} shrink-0 whitespace-nowrap inline-flex items-center gap-2 px-2 sm:px-1 pb-2.5 pt-1 text-xs sm:text-sm font-medium border-b-2 transition-colors cursor-pointer focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-400 rounded-t-sm ${
+                  isActive
+                    ? 'border-blue-500 text-white'
+                    // Forced colors paint the transparent border as a line, so drop it and keep the box height.
+                    : 'border-transparent text-gray-400 hover:text-gray-200 hover:border-gray-600 forced-colors:border-b-0 forced-colors:pb-[calc(0.625rem+2px)]'
+                }`}
+              >
+                <span>{tab.label}</span>
+                {badgeText !== null && badgeText !== '' && (
+                  <span
+                    aria-label={badge.ariaLabel}
+                    className={`inline-flex items-center justify-center rounded-full px-1.5 py-0.5 text-2xs font-semibold leading-none ${BADGE_TONES[badge.tone] ?? BADGE_TONES.info}`}
+                  >
+                    {badgeText}
+                  </span>
+                )}
+              </button>
+            )
+          })}
+        </div>
+        {canScrollRight && (
+          <div
+            aria-hidden="true"
+            data-testid="workspace-tabs-scroll-fade"
+            className={`pointer-events-none absolute top-0 right-0 bottom-px w-10 bg-gradient-to-l ${fadeFrom} to-transparent sm:hidden`}
+          />
+        )}
       </div>
-      {trailing && <div className="shrink-0 pb-1 flex items-center">{trailing}</div>}
+      {isDesktop && trailingSlot}
     </div>
   )
 }

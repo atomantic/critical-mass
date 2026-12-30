@@ -320,8 +320,7 @@ const createNotifier = ({ sleep = defaultSleep, onStatsChanged = () => {}, reque
           attempt: attempt + 1,
           delayMs,
         });
-        let wake;
-        const woken = new Promise((resolve) => { wake = resolve; });
+        const { promise: woken, resolve: wake } = Promise.withResolvers();
         retryWakers.add(wake);
         await Promise.race([sleep(delayMs), woken]);
         retryWakers.delete(wake);

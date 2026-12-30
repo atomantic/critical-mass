@@ -1,5 +1,5 @@
 import { quoteFormatters, formatDuration } from '../../utils/format.mjs'
-import React from 'react'
+import { memo } from 'react'
 import Card from '../ui/Card'
 import { useNow } from '../../hooks/useNow'
 import { resolveElapsedDisplay } from '../../utils/liveTimerElapsed.mjs'
@@ -173,4 +173,4 @@ function LiveStatusBar({ asset, market, position, config, prevPrice, health, reg
   )
 }
 
-export default React.memo(LiveStatusBar)
+export default memo(LiveStatusBar)

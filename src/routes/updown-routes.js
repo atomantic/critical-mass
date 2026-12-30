@@ -278,7 +278,7 @@ const registerUpdownRoutes = (app, deps) => {
 
     // One venue's records only: the selected source, else the stamped history's,
     // else Coinbase (an unstamped record is Coinbase's).
-    const { priceSource: selected, stateSource } = updownService.getStatus?.() ?? {};
+    const { priceSource: selected, stateSource } = updownService.getSourceInfo?.() ?? updownService.getStatus?.() ?? {};
     const priceSource = selected ?? stateSource ?? 'coinbase';
     res.json(await readScorecardAnalysis(from, to, priceSource));
   });
@@ -365,7 +365,7 @@ const registerUpdownRoutes = (app, deps) => {
 
   // --- Price source: the setting, the paper history's stamp, and the last archive ---
   app.get('/api/updown/config', (req, res) => {
-    const { priceSource, stateSource } = updownService.getStatus();
+    const { priceSource, stateSource } = updownService.getSourceInfo?.() ?? updownService.getStatus?.() ?? {};
     res.json({ success: true, priceSource, stateSource, lastArchive: readLastArchive(DATA_DIR) });
   });
 
@@ -381,7 +381,7 @@ const registerUpdownRoutes = (app, deps) => {
     } catch (err) {
       const status = SWITCH_REFUSAL_STATUS[err?.code] ?? 500;
       if (status !== 500) return res.status(status).json({ success: false, error: err.message, code: err.code });
-      const current = updownService.getStatus().priceSource ?? 'the previous source';
+      const current = (updownService.getSourceInfo?.() ?? updownService.getStatus?.() ?? {}).priceSource ?? 'the previous source';
       logger.error(`❌ 📊 UpDown price source switch failed to=${value.priceSource} err=${err.message}`, {
         action: 'switch-source',
         to: value.priceSource,
@@ -487,11 +487,27 @@ const registerUpdownRoutes = (app, deps) => {
   // --- Trade History ---
   app.get('/api/updown/trades', (req, res, next) => {
     try {
-      const trades = tradeLog.list();
+      const { trades, summary, revision } = tradeLog.snapshot();
+      const paging = parsePaging(req.query);
+      const expectedRevision = typeof req.query?.revision === 'string' && req.query.revision.length > 0
+        ? req.query.revision
+        : null;
+      const revisionMismatch = Boolean(expectedRevision && expectedRevision !== revision && paging.offset > 0);
+      const effectivePaging = revisionMismatch ? { limit: paging.limit, offset: 0 } : paging;
+      let page;
+      if (req.query?.order === 'desc') {
+        const end = trades.length - effectivePaging.offset;
+        const items = end > 0 ? trades.slice(Math.max(0, end - effectivePaging.limit), end).reverse() : [];
+        page = { success: true, items, total: trades.length, limit: effectivePaging.limit, offset: effectivePaging.offset };
+      } else {
+        page = pagedEnvelope(trades, effectivePaging);
+      }
 
       res.json({
-        ...pagedEnvelope(trades, parsePaging(req.query)),
-        summary: tradeLog.summarize(trades),
+        ...page,
+        revision,
+        ...(revisionMismatch ? { revisionMismatch: true } : {}),
+        summary,
       });
     } catch (err) {
       next(err);

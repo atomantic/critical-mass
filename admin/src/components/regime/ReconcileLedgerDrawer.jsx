@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useId, useState } from 'react'
+import { memo, useCallback, useEffect, useId, useState } from 'react'
 import Button from '../ui/Button'
 import IconButton from '../ui/IconButton'
 import ModalDialog from '../ui/ModalDialog'
@@ -264,4 +264,4 @@ function ReconcileLedgerDrawer({ open, ...props }) {
   return <ReconcileLedgerDrawerBody {...props} />
 }
 
-export default React.memo(ReconcileLedgerDrawer)
+export default memo(ReconcileLedgerDrawer)

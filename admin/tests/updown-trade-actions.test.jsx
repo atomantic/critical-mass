@@ -17,7 +17,7 @@ const field = label => screen.getByLabelText(label, { exact: false })
 async function setup(method, reply) {
   const path = method === 'POST' ? tradesPath : `${tradesPath}/${trade.id}`
   const api = mockApi({
-    [`GET ${tradesPath}`]: { success: true, items: [trade], total: 1, summary: null },
+    [`GET ${tradesPath}?order=desc&limit=50&offset=0`]: { success: true, items: [trade], total: 1, summary: null },
     ...reply && { [`${method} ${path}`]: reply },
   })
   render(<TradeHistory />)
@@ -57,15 +57,15 @@ async function expectRetained({ calls, path, submit }, method, title, message) {
 }
 
 describe('Trade History mutation integration (#336)', () => {
-  for (const [method, status, error, title] of [
-    ['POST', 500, 'Save rejected', 'Save trade failed'],
-    ['PUT', 404, 'Trade not found', 'Update trade failed'],
-    ['DELETE', 500, 'Delete rejected', 'Delete trade failed'],
+  for (const [method, status, error, title, expectedMessage] of [
+    ['POST', 500, 'Save rejected', 'Save trade failed', 'Save rejected. The request may have been applied; refresh status before retrying.'],
+    ['PUT', 404, 'Trade not found', 'Update trade failed', 'Trade not found'],
+    ['DELETE', 500, 'Delete rejected', 'Delete trade failed', 'Delete rejected. The request may have been applied; refresh status before retrying.'],
   ]) {
     it(`${method} HTTP ${status} failure preserves the editor and rows with feedback`, async () => {
       const view = await setup(method, () => Response.json({ error }, { status }))
       fireEvent.click(view.submit)
-      await expectRetained(view, method, title, error)
+      await expectRetained(view, method, title, expectedMessage)
     })
 
     it(`${method} network rejection releases busy state and retains input`, async () => {

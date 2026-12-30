@@ -4,7 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 
 // Issue #539: the scene stops auto-rotating under reduced motion, and the
 // starfield layers are static (no per-frame animation hook).
-const fiber = vi.hoisted(() => ({ controls: [], bloomSamples: [], useFrame: null, invalidate: null }))
+const fiber = vi.hoisted(() => ({ controls: [], controlProps: [], bloomSamples: [], useFrame: null, invalidate: null }))
 fiber.useFrame = vi.fn()
 fiber.invalidate = vi.fn()
 vi.mock('@react-three/fiber', () => ({
@@ -12,7 +12,11 @@ vi.mock('@react-three/fiber', () => ({
   useThree: (selector) => selector({ camera: { fov: 45 }, size: { width: 800, height: 500 }, invalidate: fiber.invalidate }),
 }))
 vi.mock('../src/components/celestial/OrbitControlsLite', () => ({
-  default: (props) => { fiber.controls.push(props.autoRotate); return null },
+  default: (props) => {
+    fiber.controls.push(props.autoRotate)
+    fiber.controlProps.push(props)
+    return null
+  },
 }))
 vi.mock('../src/components/celestial/BloomEffect', () => ({
   default: ({ samples = 4 }) => { fiber.bloomSamples.push(samples); return null },
@@ -24,7 +28,7 @@ import CelestialScene from '../src/components/celestial/CelestialScene'
 import Starfield from '../src/components/celestial/Starfield'
 import { createLivePrice } from '../src/components/celestial/livePrice'
 
-afterEach(() => { fiber.controls.length = 0; fiber.bloomSamples.length = 0; vi.restoreAllMocks() })
+afterEach(() => { fiber.controls.length = 0; fiber.controlProps.length = 0; fiber.bloomSamples.length = 0; vi.restoreAllMocks() })
 
 it('auto-rotates only when motion is not reduced', () => {
   vi.spyOn(console, 'error').mockImplementation(() => {})
@@ -116,4 +120,22 @@ it('uses 4x MSAA bloom by default and 0 samples in compact preview mode', () => 
   expect(fiber.bloomSamples.at(-1)).toBe(4)
   render(<CelestialScene bodies={[]} reducedMotion compact />)
   expect(fiber.bloomSamples.at(-1)).toBe(0)
+})
+
+it('disables OrbitControlsLite pointer interaction in compact mode and stops autoRotate when paused', () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  const { rerender } = render(<CelestialScene bodies={[]} reducedMotion={false} active compact />)
+  expect(fiber.controlProps.at(-1)).toMatchObject({
+    enabled: false,
+    enablePan: false,
+    enableZoom: false,
+    enableRotate: false,
+    autoRotate: true,
+  })
+
+  rerender(<CelestialScene bodies={[]} reducedMotion active compact />)
+  expect(fiber.controlProps.at(-1)).toMatchObject({
+    enabled: false,
+    autoRotate: false,
+  })
 })

@@ -268,6 +268,28 @@ const resolveArchivePath = (filename, backupsDir) => {
 };
 
 /**
+ * Resolve an archive path asynchronously, rejecting bad names, missing files
+ * and non-regular files (symlink protection).
+ * @param {string} filename
+ * @param {string} backupsDir
+ * @returns {Promise<{ok: true, zipPath: string, error?: undefined} | {ok: false, zipPath?: undefined, error: string}>}
+ */
+const resolveArchivePathAsync = async (filename, backupsDir) => {
+  const nameError = backupFilenameError(filename);
+  if (nameError) return { ok: false, error: nameError };
+
+  const zipPath = path.join(backupsDir, filename);
+  let stat;
+  try {
+    stat = await fs.promises.lstat(zipPath);
+  } catch (err) {
+    return { ok: false, error: err?.code === 'ENOENT' ? 'Backup not found' : 'Failed to access backup file' };
+  }
+  if (!stat.isFile()) return { ok: false, error: 'Invalid backup file' };
+  return { ok: true, zipPath };
+};
+
+/**
  * Read and parse a JSON file. A missing file is not an error (value is null).
  * @param {string} file
  * @returns {{ok: true, value: Object|null} | {ok: false, error: string}}
@@ -315,6 +337,7 @@ module.exports = {
   ensureBackupsDir,
   ensureBackupsDirAsync,
   resolveArchivePath,
+  resolveArchivePathAsync,
   readJsonFile,
   readEffectiveConfig,
   unzipMember,

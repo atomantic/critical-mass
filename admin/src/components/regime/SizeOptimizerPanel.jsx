@@ -1,4 +1,4 @@
-import React from 'react'
+import { memo } from 'react'
 import OptimizerStatusCard from './OptimizerStatusCard'
 import { isUsdQuote, quoteFormatters } from '../../utils/format.mjs'
 import { plural } from '../../utils/plural.mjs'
@@ -33,4 +33,4 @@ function SizeOptimizerPanel({ sizeOptimizer, quoteCurrency }) {
   )
 }
 
-export default React.memo(SizeOptimizerPanel)
+export default memo(SizeOptimizerPanel)

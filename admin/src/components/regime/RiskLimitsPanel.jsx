@@ -4,7 +4,7 @@ import { TOUCH_TARGET_RESET } from '../ui/touchTarget'
 import { fieldValue } from '../../utils/regimeFieldValue.mjs'
 import { formatQuote, formatAsset, isUsdQuote } from '../../utils/format.mjs'
 import Button from '../ui/Button'
-import React from 'react'
+import { memo } from 'react'
 
 function RiskLimitsPanel({ quoteCurrency, risk, position, config, committedUsdc, dailyBuy, asset, exchange, pair, setDrawdownResumeConfirm }) {
   const hasDailyBuy = Boolean(dailyBuy && dailyBuy.limitUsdc > 0)
@@ -117,4 +117,4 @@ function RiskLimitsPanel({ quoteCurrency, risk, position, config, committedUsdc,
   )
 }
 
-export default React.memo(RiskLimitsPanel)
+export default memo(RiskLimitsPanel)

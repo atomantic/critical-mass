@@ -10,13 +10,14 @@ import { getRealtimeClient } from '../src/lib/realtime'
 import { fakeRealtime } from './fixtures/fakeRealtime'
 import * as deriveEntryBlockModule from '../src/utils/deriveEntryBlock.mjs'
 
-const renderCounts = vi.hoisted(() => ({ links: {}, toolbar: 0 }))
+const renderCounts = vi.hoisted(() => ({ links: {}, toolbar: 0, suspendCelestial: null }))
 
 let socket
 beforeEach(() => {
   socket = fakeRealtime({ shared: true, startConnected: true })
   renderCounts.links = {}
   renderCounts.toolbar = 0
+  renderCounts.suspendCelestial = null
   localStorage.clear()
   window.history.replaceState({}, '', '/')
 })
@@ -41,9 +42,12 @@ vi.mock('../src/components/ui/SegmentedControl', async (importOriginal) => {
     },
   }
 })
-vi.mock('../src/components/icons', () => ({ ExternalLink: () => null }))
+vi.mock('../src/components/icons', () => ({ ExternalLink: () => null, Pause: () => null, Play: () => null }))
 vi.mock('../src/components/celestial/CelestialVisualization', () => ({
   default: ({ celestial, pendingOrders, livePrice, compact }) => {
+    if (renderCounts.suspendCelestial) {
+      throw renderCounts.suspendCelestial
+    }
     if (celestial.bodies.some(body => body.id === 'unavailable-webgl')) {
       throw new Error('Error creating WebGL context')
     }
@@ -1080,6 +1084,56 @@ describe('Overview 1 Hz tick memoization and layout read isolation', () => {
 
     // ScrollableTableRegion performed zero layout reads on the 1 Hz tick
     expect(layoutReads).toBe(0)
+  })
+
+  it('renders CelestialLoadingShell compact fallback while suspended and omits pointer-events-none wrapper when mounted', async () => {
+    let resolveCelestial
+    renderCounts.suspendCelestial = new Promise(resolve => { resolveCelestial = resolve })
+    replyToApi.mockImplementation(async () => ({
+      status: {
+        ...status(100, 5),
+        celestial: { enabled: true, bodies: [{ id: 'sun-1', tier: 'sun', costBasis: 100 }] },
+      },
+    }))
+
+    renderOverview([{ name: 'coinbase', pair: 'BTC-USDC' }])
+    const shell = await screen.findByTestId('celestial-loading-shell')
+    expect(shell.dataset.compact).toBe('true')
+    expect(within(shell).getByTestId('celestial-loading-frame').style.aspectRatio.replace(/\s+/g, '')).toBe('16/10')
+
+    await act(async () => {
+      renderCounts.suspendCelestial = null
+      resolveCelestial()
+      await Promise.resolve()
+    })
+
+    const viz = await screen.findByTestId('celestial-visualization')
+    expect(viz.dataset.compact).toBe('true')
+    expect(viz.closest('.pointer-events-none')).toBeNull()
+  })
+
+  it('renders a shared MotionPauseButton in the Overview header when compact celestial previews are visible and omits it when none are shown', async () => {
+    replyToApi.mockImplementation(async () => ({
+      status: {
+        ...status(100, 5),
+        celestial: { enabled: true, bodies: [{ id: 'sun-1', tier: 'sun', costBasis: 100 }] },
+      },
+    }))
+
+    renderOverview([{ name: 'coinbase', pair: 'BTC-USDC' }])
+    await screen.findByTestId('celestial-visualization')
+
+    const pauseBtn = screen.getByRole('button', { name: 'Pause motion' })
+    expect(pauseBtn.getAttribute('aria-pressed')).toBe('false')
+    expect(pauseBtn.closest('[data-testid="celestial-visualization"]')).toBeNull()
+
+    fireEvent.click(pauseBtn)
+    expect(screen.getByRole('button', { name: 'Paused' }).getAttribute('aria-pressed')).toBe('true')
+    expect(window.localStorage.getItem('celestial-motion-paused')).toBe('true')
+
+    // Switching to Table view hides compact previews and hides the header pause toggle
+    fireEvent.click(screen.getByRole('button', { name: 'Table' }))
+    expect(screen.queryByRole('button', { name: /Pause motion|Paused/ })).toBeNull()
   })
 })
 

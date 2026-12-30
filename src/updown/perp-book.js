@@ -124,8 +124,9 @@ const createPerpBook = (initial = {}, { feePerContract = 0, slippageBps = 0 } = 
 
   /**
    * @param {number} [markPrice]
+   * @param {{includeHistory?: boolean}} [options]
    */
-  const snapshot = (markPrice) => {
+  const snapshot = (markPrice, { includeHistory = true } = {}) => {
     const n = contracts()
     const markAvailable = Number.isFinite(markPrice) && markPrice > 0
     const unrealized = markAvailable ? netAt(executionAt(markPrice, -1)) : 0
@@ -146,8 +147,10 @@ const createPerpBook = (initial = {}, { feePerContract = 0, slippageBps = 0 } = 
       lastSide,
       ...stats,
       bySource: roundBySourceNet(totals.bySource),
-      lots: lots.map(cloneLot),
-      closedTrades: closedTrades.slice(-50),
+      ...(includeHistory ? {
+        lots: lots.map(cloneLot),
+        closedTrades: closedTrades.slice(-50),
+      } : {}),
     }
   }
 
@@ -240,7 +243,16 @@ const createPerpBook = (initial = {}, { feePerContract = 0, slippageBps = 0 } = 
       if (lots.length > maxContracts) maxContracts = lots.length
       return {
         action,
-        fill: { side: 'buy', action, contracts: 1, price, executionPrice, feeUsd: feePerContract, ts },
+        fill: {
+          side: 'buy',
+          action,
+          contracts: 1,
+          price,
+          executionPrice,
+          feeUsd: feePerContract,
+          ts,
+          ...(source ? { openedBy: source } : {}),
+        },
         trade: null,
       }
     }

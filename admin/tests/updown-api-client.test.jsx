@@ -19,11 +19,13 @@ it('announces confirmed tracker saves and clears in the same live region', async
   await waitFor(() => expect(status.textContent).toBe('Position tracker cleared.'))
 })
 
-it('shows the HTTP status when saving the tracker gets a proxy HTML page', async () => {
+it('shows plain-language outage copy when saving the tracker gets a proxy HTML page', async () => {
   mockApi(['PUT /api/updown/position'], async () => new Response('Invalid JSON', { status: 502 }))
   render(<PositionTracker {...trackerProps} />)
   fireEvent.click(screen.getByRole('button', { name: /Save/ }))
-  expect((await screen.findByRole('alert')).textContent).toContain('HTTP 502')
+  const alertText = (await screen.findByRole('alert')).textContent
+  expect(alertText).toContain('temporarily unavailable')
+  expect(alertText).not.toContain('HTTP 502')
 })
 
 it('says the save may have reached the server when the reply never arrived', async () => {

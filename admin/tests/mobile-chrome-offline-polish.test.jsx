@@ -473,4 +473,161 @@ describe('Mobile chrome, placeholder, and offline state polish', () => {
     expect(screen.getByLabelText(/Entry Price/).getAttribute('placeholder')).toBe('e.g. 97500')
     expect(screen.getByLabelText(/Contracts/).getAttribute('placeholder')).toBe('e.g. 1')
   })
+
+  it('defaults LogViewer wrapLines to true on mobile (<768px) and toggles collapsible Controls drawer with active count badge', () => {
+    const originalInnerWidth = window.innerWidth
+    Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 390 })
+    try {
+      render(
+        <ToastProvider>
+          <FundConnectivityContext value={{ shellBannerActive: false, statusError: null, registerRetry: () => () => {} }}>
+            <LogViewer processName="critical-mass-coinbase" exchange="coinbase" pair="BTC-USDC" />
+          </FundConnectivityContext>
+        </ToastProvider>,
+      )
+
+      const controlsToggle = screen.getByRole('button', { name: /Controls/ })
+      expect(controlsToggle.getAttribute('aria-expanded')).toBe('false')
+      const drawerId = controlsToggle.getAttribute('aria-controls')
+      expect(drawerId).toBeTruthy()
+      const drawer = document.getElementById(drawerId)
+      expect(drawer.hidden).toBe(true)
+      expect(screen.queryByTestId('log-controls-badge')).toBeNull()
+
+      // Expand Controls drawer
+      fireEvent.click(controlsToggle)
+      expect(controlsToggle.getAttribute('aria-expanded')).toBe('true')
+      expect(drawer.hidden).toBe(false)
+      expect(within(drawer).getByLabelText('Tail:')).toBeTruthy()
+      expect(within(drawer).getByRole('button', { name: 'BTC-USDC only' })).toBeTruthy()
+      expect(within(drawer).getByRole('button', { name: 'All Coinbase logs' })).toBeTruthy()
+
+      // Mobile defaults wrapLines to true
+      const actions = within(drawer).getByTestId('log-viewer-actions')
+      const wrapBtn = within(actions).getByRole('button', { name: 'Wrap' })
+      expect(wrapBtn.getAttribute('aria-pressed')).toBe('true')
+
+      // Changing Tail and pair scope updates the active count badge
+      fireEvent.change(within(drawer).getByLabelText('Tail:'), { target: { value: '1000' } })
+      expect(screen.getByTestId('log-controls-badge').textContent).toBe('1')
+      fireEvent.click(within(drawer).getByRole('button', { name: 'All Coinbase logs' }))
+      expect(screen.getByTestId('log-controls-badge').textContent).toBe('2')
+
+      // Manual Wrap toggle still works and increments active badge when changed from mobile default
+      fireEvent.click(wrapBtn)
+      expect(wrapBtn.getAttribute('aria-pressed')).toBe('false')
+      expect(screen.getByTestId('log-controls-badge').textContent).toBe('3')
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: originalInnerWidth })
+    }
+  })
+
+  it('aligns LogViewer toolbar focus order with visual order on desktop and mobile, keeps fullscreen Close accessible after desktop-to-mobile resize, and avoids clipping Retry', () => {
+    const originalInnerWidth = window.innerWidth
+    const setViewportWidth = (width) => {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: width })
+      act(() => {
+        window.dispatchEvent(new Event('resize'))
+      })
+    }
+
+    logStream.logs = [
+      { id: 1, timestamp: '2026-12-27T02:03:12.558Z', type: 'stdout', line: '[BTC-USDC] Orderbook subscribed on Coinbase Advanced' },
+    ]
+    logStream.subscribed = false
+    logStream.terminal = { reason: 'exited' }
+
+    const getVisibleToolbarLabels = (root) => {
+      const toolbar = root.querySelector('input[aria-label="Search logs"]').closest('div.bg-gray-800')
+      return [...toolbar.querySelectorAll('select:not([disabled]), input:not([disabled]), button:not([disabled])')]
+        .filter((el) => !el.closest('[hidden]'))
+        .map((el) => {
+          if (el.tagName === 'SELECT') return 'Tail'
+          if (el.tagName === 'INPUT') return el.getAttribute('aria-label')
+          return el.textContent.trim().replace(/\s+/g, ' ')
+        })
+    }
+
+    try {
+      // Desktop (>= 768px): DOM/focus order matches visual Tail -> Scope -> Search -> Errors -> Retry -> Actions
+      Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 1280 })
+      const { container } = render(
+        <ToastProvider>
+          <FundConnectivityContext value={{ shellBannerActive: false, statusError: null, registerRetry: () => () => {} }}>
+            <LogViewer processName="critical-mass-coinbase" exchange="coinbase" pair="BTC-USDC" />
+          </FundConnectivityContext>
+        </ToastProvider>,
+      )
+
+      expect(getVisibleToolbarLabels(container)).toEqual([
+        'Tail',
+        'BTC-USDC only',
+        'All Coinbase logs',
+        'Search logs',
+        'Errors only (0)',
+        'Retry',
+        'Copy',
+        'Download',
+        'Clear',
+        'Flush',
+        'Fullscreen',
+        'Wrap',
+      ])
+
+      // Open fullscreen on desktop (mobile Controls drawer has never been opened)
+      fireEvent.click(screen.getByRole('button', { name: 'Fullscreen' }))
+      const dialog = screen.getByRole('dialog', { name: 'Coinbase Exchange Engine Logs' })
+      expect(dialog.open).toBe(true)
+      expect(document.activeElement).toBe(within(dialog).getByRole('button', { name: 'Close' }))
+
+      // Resize viewport to mobile (< 768px) while fullscreen is open and drawer is closed
+      setViewportWidth(390)
+
+      // Close button must remain visible (not inside a [hidden] ancestor) and Retry must not be inside overflow-hidden
+      const mobileCloseBtn = within(dialog).getByRole('button', { name: 'Close' })
+      expect(mobileCloseBtn.closest('[hidden]')).toBeNull()
+
+      const retryBtn = within(dialog).getByRole('button', { name: 'Retry' })
+      let ancestor = retryBtn.parentElement
+      while (ancestor && ancestor !== dialog) {
+        expect(ancestor.className).not.toContain('overflow-hidden')
+        ancestor = ancestor.parentElement
+      }
+
+      // Mobile visible focus order with drawer closed: Retry -> Errors -> Close -> Controls -> Search
+      expect(getVisibleToolbarLabels(dialog)).toEqual([
+        'Retry',
+        'Errors only (0)',
+        'Close',
+        'Controls',
+        'Search logs',
+      ])
+
+      // Clicking Close exits fullscreen and restores focus to a visible control (Controls toggle)
+      fireEvent.click(mobileCloseBtn)
+      expect(screen.queryByRole('dialog')).toBeNull()
+      const controlsToggle = screen.getByRole('button', { name: /Controls/ })
+      expect(document.activeElement).toBe(controlsToggle)
+
+      // Mobile visible focus order with drawer open: Retry -> Errors -> Controls -> Search -> Tail -> Scope -> Actions
+      fireEvent.click(controlsToggle)
+      expect(getVisibleToolbarLabels(container)).toEqual([
+        'Retry',
+        'Errors only (0)',
+        'Controls',
+        'Search logs',
+        'Tail',
+        'BTC-USDC only',
+        'All Coinbase logs',
+        'Copy',
+        'Download',
+        'Clear',
+        'Flush',
+        'Fullscreen',
+        'Wrap',
+      ])
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: originalInnerWidth })
+    }
+  })
 })

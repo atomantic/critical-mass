@@ -5,6 +5,7 @@ import StatusAlert from './ui/StatusAlert'
 import { FormInput } from './ui/FormControls'
 import { useEffect, useRef, useState } from 'react'
 import { apiGet, apiPost, apiPut, onUnauthorized } from '../utils/apiClient'
+import { formatHttpStatusError } from '../utils/formatOperatorError.mjs'
 import { pauseRealtimeClient, reconnectRealtimeClient } from '../lib/realtime'
 
 export default function OperatorLogin({ children }) {
@@ -45,7 +46,7 @@ export default function OperatorLogin({ children }) {
     setFieldErrors({})
     const probeRequest = (async () => { try {
       const probe = await apiGet('/api/auth/session')
-      if (!probe.ok) throw new Error(`Session probe failed (HTTP ${probe.status})`)
+      if (!probe.ok) throw new Error(formatHttpStatusError(probe.status, { prefix: 'Session check failed' }))
       const session = probe.data
       if (typeof session.required !== 'boolean' || typeof session.authenticated !== 'boolean') {
         throw new Error('Session probe returned an invalid response')
@@ -129,7 +130,7 @@ export default function OperatorLogin({ children }) {
         ? 'Operator setup failed.'
         : result.status === 401
           ? 'That password was not accepted.'
-          : `Sign-in failed (HTTP ${result.status}).`
+          : formatHttpStatusError(result.status, { prefix: 'Sign-in failed' })
       const message = result.data?.error || fallback
       const rejectField = (field, id) => {
         rejectedFieldRef.current = id

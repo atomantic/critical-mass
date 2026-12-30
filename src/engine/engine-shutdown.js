@@ -115,8 +115,8 @@ const createEngineShutdown = ({
     shutdownLogger?.info?.(`ℹ️ Received ${signal}, shutting down...`, { signal });
 
     let finished = false;
-    let finish;
-    shutdownPromise = new Promise((resolve) => { finish = resolve; });
+    const { promise, resolve: finish } = Promise.withResolvers();
+    shutdownPromise = promise;
 
     const complete = (code) => {
       if (finished) return;

@@ -1,7 +1,7 @@
 import { quoteFormatters, formatAsset } from '../../utils/format.mjs'
 import Button from '../ui/Button'
 import Card from '../ui/Card'
-import React, { useState } from 'react'
+import { memo, useState } from 'react'
 import { formatTimestamp } from './regimeFormat'
 import ConfirmDialog from '../ui/ConfirmDialog'
 import { useMutationLocks } from '../../hooks/useMutationLocks'
@@ -159,4 +159,4 @@ function PlacementIntentsPanel({ placementIntents, asset, exchange, pairQuery, a
   )
 }
 
-export default React.memo(PlacementIntentsPanel)
+export default memo(PlacementIntentsPanel)

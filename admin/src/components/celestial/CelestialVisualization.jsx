@@ -99,7 +99,7 @@ const CelestialCard = ({ celestial, pendingOrders = EMPTY_ORDERS, maxUsdcDeploye
           {buyOrders.length > 0 && (
             <span className="text-gray-400 font-mono">+{buyOrders.length} incoming</span>
           )}
-          <MotionPauseButton />
+          {!compact && <MotionPauseButton />}
         </div>
       </div>
 
@@ -119,7 +119,7 @@ const CelestialCard = ({ celestial, pendingOrders = EMPTY_ORDERS, maxUsdcDeploye
           }>
             <CelestialCanvas
               label={canvasLabel}
-              describedBy={summaryId}
+              describedBy={compact ? undefined : summaryId}
               frameloop={frameloop}
               canvasActive={canvasActive}
               bodies={bodies}
@@ -139,7 +139,7 @@ const CelestialCard = ({ celestial, pendingOrders = EMPTY_ORDERS, maxUsdcDeploye
         )}
       </div>
 
-      {hasSceneContent && (
+      {!compact && hasSceneContent && (
         <div className="mt-2 flex items-center justify-between gap-2 flex-wrap">
           <CelestialCameraToolbar controlsRef={controlsRef} />
         </div>
@@ -178,7 +178,7 @@ const CelestialCard = ({ celestial, pendingOrders = EMPTY_ORDERS, maxUsdcDeploye
           </div>
         )}
       </div>
-      {onBodySelect && selectableBodies.length > 0 && (
+      {!compact && onBodySelect && selectableBodies.length > 0 && (
         <>
           <p className="mt-1 text-2xs text-gray-400">Click a body to filter Open Orders to its take-profit.</p>
           {/* The same filter without a pointer: keyboard and screen reader users pick the body here. */}
@@ -196,7 +196,7 @@ const CelestialCard = ({ celestial, pendingOrders = EMPTY_ORDERS, maxUsdcDeploye
         </>
       )}
 
-      {hasSceneContent && (
+      {!compact && hasSceneContent && (
         <CelestialDataTable
           summaryId={summaryId}
           summary={[summaryText]}

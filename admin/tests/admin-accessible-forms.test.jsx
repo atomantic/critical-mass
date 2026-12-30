@@ -134,7 +134,7 @@ it('prevents Add All from racing an individual sample addition', async () => {
 
 it('connects trade labels to unique controls and submits entered amount expressions', async () => {
   const api = mockApi({
-    'GET /api/updown/trades': { success: true, items: [], total: 0 },
+    'GET /api/updown/trades?order=desc&limit=50&offset=0': { success: true, items: [], total: 0 },
     'POST /api/updown/trades': {},
   })
   const first = render(<TradeHistory />)
