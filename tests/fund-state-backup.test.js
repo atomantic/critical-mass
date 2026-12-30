@@ -847,3 +847,71 @@ describe('async fund-state snapshot capture, finalization, listing, newest looku
     });
   }
 });
+
+describe('single-fund restore clears the running flag (#3614)', () => {
+  const { RUNNING_FLAG } = require('../src/engine/engine-liveness');
+  const { setRestoreWorkerEnabled } = require('../src/backup/restore-apply');
+
+  const makeFixture = async (t) => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-running-flag-restore-'));
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    const paths = { dataDir: path.join(root, 'data'), baseConfigFile: path.join(root, 'config.json') };
+    writeJson(paths.baseConfigFile, { exchanges: { coinbase: { pairs: { 'BTC-USDC': {}, 'ETH-USDC': {} } } } });
+    const live = (pair) => path.join(paths.dataDir, 'coinbase', pair);
+    const flag = (pair) => path.join(live(pair), RUNNING_FLAG);
+    for (const pair of ['BTC-USDC', 'ETH-USDC']) {
+      writeJson(path.join(live(pair), 'fill-ledger.json'), ledgerOf(`${pair}-saved`));
+      writeJson(path.join(live(pair), 'regime-state.json'), { position: { totalAsset: 0 } });
+    }
+    const snap = await createFundStateBackupAsync({ paths, now: new Date('2026-10-01'), maxBackups: 1 });
+    assert.equal(snap.success, true, snap.error);
+    // The fund traded after the snapshot: its ledger moved and both funds hold a running flag.
+    writeJson(path.join(live('BTC-USDC'), 'fill-ledger.json'), ledgerOf('BTC-USDC-live'));
+    writeJson(flag('BTC-USDC'), { running: true });
+    writeJson(flag('ETH-USDC'), { running: true });
+    return { paths, snap, live, flag };
+  };
+
+  it('removes the target fund flag on commit and leaves a sibling flag untouched', async (t) => {
+    const { paths, snap, live, flag } = await makeFixture(t);
+    const siblingFlag = fs.readFileSync(flag('ETH-USDC'), 'utf8');
+    const result = await restoreFundStateBackupAsync(snap.snapshotId, 'coinbase', 'BTC-USDC', { paths });
+    assert.equal(result.success, true, JSON.stringify(result));
+    assert.equal(fs.existsSync(flag('BTC-USDC')), false, 'target flag removed');
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(live('BTC-USDC'), 'fill-ledger.json'), 'utf8')), ledgerOf('BTC-USDC-saved'));
+    assert.equal(fs.readFileSync(flag('ETH-USDC'), 'utf8'), siblingFlag, 'sibling flag untouched');
+    assert.equal(result.filesRestored, 2, 'the removal is not counted as a restored file');
+  });
+
+  it('puts the target flag back byte-for-byte when apply rolls back', async (t) => {
+    const { paths, snap, live, flag } = await makeFixture(t);
+    const flagBefore = fs.readFileSync(flag('BTC-USDC'), 'utf8');
+    const rm = fs.rmSync;
+    t.mock.method(fs, 'rmSync', (target, ...args) => {
+      if (String(target) === flag('BTC-USDC')) throw new Error('injected removal failure');
+      return rm(target, ...args);
+    });
+    // The fs mock only reaches the calling isolate; apply runs in a worker unless disabled.
+    setRestoreWorkerEnabled(false);
+    let result;
+    try {
+      result = await restoreFundStateBackupAsync(snap.snapshotId, 'coinbase', 'BTC-USDC', { paths });
+    } finally {
+      setRestoreWorkerEnabled(true);
+    }
+    assert.equal(result.success, false);
+    assert.equal(result.rolledBack, true);
+    assert.equal(fs.readFileSync(flag('BTC-USDC'), 'utf8'), flagBefore, 'flag restored on rollback');
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(live('BTC-USDC'), 'fill-ledger.json'), 'utf8')), ledgerOf('BTC-USDC-live'), 'ledger rolled back too');
+  });
+
+  it('restores a fund that has no running flag without error', async (t) => {
+    const { paths, snap, flag } = await makeFixture(t);
+    fs.rmSync(flag('BTC-USDC'));
+    const siblingFlag = fs.readFileSync(flag('ETH-USDC'), 'utf8');
+    const result = await restoreFundStateBackupAsync(snap.snapshotId, 'coinbase', 'BTC-USDC', { paths });
+    assert.equal(result.success, true, JSON.stringify(result));
+    assert.equal(fs.existsSync(flag('BTC-USDC')), false);
+    assert.equal(fs.readFileSync(flag('ETH-USDC'), 'utf8'), siblingFlag);
+  });
+});
