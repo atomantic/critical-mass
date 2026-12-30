@@ -15,6 +15,7 @@ import { describeSeries, isNum, summarizeSeries } from '../charts/chartDataText'
 import { INDICATORS, INDICATOR_LABELS } from '../../../../shared/indicator-config.mjs'
 import StatCard from '../ui/StatCard'
 import ScrollableTableRegion from '../ui/ScrollableTableRegion'
+import PanelErrorBoundary from '../ui/PanelErrorBoundary'
 import { TF_ORDER } from '../../utils/timeframes.mjs'
 import { formatUsd } from '../../utils/format.mjs'
 import { PRICE_SOURCE_LABELS } from '../../constants/priceSources'
@@ -235,193 +236,205 @@ export default function ScorecardAnalysis() {
       ) : (
         <>
           {/* Summary Cards */}
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
-            <StatCard
-              label="Perp P&L"
-              value={s.perpRealizedPnl != null
-                ? s.perpRealizedPnl.toLocaleString('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 })
-                : null}
-              subtext={data.perpAnalysis?.hasLegacyRealizedPnl ? 'Includes pre-cost history'
-                : s.perpRounds ? `${s.perpRounds} closed rounds` : '0.01 BTC / Open'}
-            />
-            <StatCard
-              label="Perp Win Rate"
-              value={s.perpWinRate != null ? `${s.perpWinRate}%` : null}
-              subtext={data.perpAnalysis ? `${data.perpAnalysis.wins}W / ${data.perpAnalysis.losses}L` : null}
-            />
-            <StatCard
-              label="Perp Directional Accuracy"
-              value={s.perpDirectionalAccuracy != null ? `${s.perpDirectionalAccuracy}%` : null}
-              subtext={s.perpDirectionalOutcomes != null ? `${s.perpDirectionalOutcomes} scored windows` : null}
-            />
-            <StatCard label="Predictions" value={s.predictions} />
-            <StatCard
-              label="Best Indicator"
-              value={s.bestIndicator ? indicatorLabels[s.bestIndicator] || s.bestIndicator : null}
-              subtext={s.bestIndicatorSamples != null ? `n=${s.bestIndicatorSamples}` : 'Needs 20+ predictions'}
-            />
-          </div>
+          <PanelErrorBoundary title="Summary metrics" resetKeys={[range]} onRetry={fetchData}>
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+              <StatCard
+                label="Perp P&L"
+                value={s.perpRealizedPnl != null
+                  ? s.perpRealizedPnl.toLocaleString('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 })
+                  : null}
+                subtext={data.perpAnalysis?.hasLegacyRealizedPnl ? 'Includes pre-cost history'
+                  : s.perpRounds ? `${s.perpRounds} closed rounds` : '0.01 BTC / Open'}
+              />
+              <StatCard
+                label="Perp Win Rate"
+                value={s.perpWinRate != null ? `${s.perpWinRate}%` : null}
+                subtext={data.perpAnalysis ? `${data.perpAnalysis.wins}W / ${data.perpAnalysis.losses}L` : null}
+              />
+              <StatCard
+                label="Perp Directional Accuracy"
+                value={s.perpDirectionalAccuracy != null ? `${s.perpDirectionalAccuracy}%` : null}
+                subtext={s.perpDirectionalOutcomes != null ? `${s.perpDirectionalOutcomes} scored windows` : null}
+              />
+              <StatCard label="Predictions" value={s.predictions} />
+              <StatCard
+                label="Best Indicator"
+                value={s.bestIndicator ? indicatorLabels[s.bestIndicator] || s.bestIndicator : null}
+                subtext={s.bestIndicatorSamples != null ? `n=${s.bestIndicatorSamples}` : 'Needs 20+ predictions'}
+              />
+            </div>
+          </PanelErrorBoundary>
 
           {/* Perp results by the setup that opened each round */}
           {setupRows.length > 0 && (
-            <Card>
-              <h2 id={setupHeadingId} className="text-sm font-semibold mb-3">Perp Results by Setup</h2>
-              <ScrollableTableRegion aria-labelledby={setupHeadingId}>
-                <table aria-labelledby={setupHeadingId} className="w-full text-xs">
-                  <thead>
-                    <tr className="text-gray-400 border-b border-gray-700">
-                      <th scope="col" className="text-left py-2 pr-4">Setup</th>
-                      <th scope="col" className="text-right py-2 px-2">Rounds</th>
-                      <th scope="col" className="text-right py-2 px-2">Wins</th>
-                      <th scope="col" className="text-right py-2 pl-2">Net P&amp;L</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {setupRows.map(([source, tally]) => (
-                      <tr key={source} className="border-b border-gray-700/50">
-                        <th scope="row" className="text-left py-2 pr-4 font-normal text-gray-300">{SETUP_LABELS[source] ?? source}</th>
-                        <td className="text-right py-2 px-2 font-mono text-gray-300">{tally.rounds}</td>
-                        <td className="text-right py-2 px-2 font-mono text-gray-300">{tally.wins}</td>
-                        <td className={`text-right py-2 pl-2 font-mono ${tally.net > 0 ? 'text-green-400' : tally.net < 0 ? 'text-red-400' : 'text-gray-300'}`}>
-                          {formatUsd(tally.net)}
-                        </td>
+            <PanelErrorBoundary title="Perp results by setup" resetKeys={[range]} onRetry={fetchData}>
+              <Card>
+                <h2 id={setupHeadingId} className="text-sm font-semibold mb-3">Perp Results by Setup</h2>
+                <ScrollableTableRegion aria-labelledby={setupHeadingId}>
+                  <table aria-labelledby={setupHeadingId} className="w-full text-xs">
+                    <thead>
+                      <tr className="text-gray-400 border-b border-gray-700">
+                        <th scope="col" className="text-left py-2 pr-4">Setup</th>
+                        <th scope="col" className="text-right py-2 px-2">Rounds</th>
+                        <th scope="col" className="text-right py-2 px-2">Wins</th>
+                        <th scope="col" className="text-right py-2 pl-2">Net P&amp;L</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </ScrollableTableRegion>
-            </Card>
+                    </thead>
+                    <tbody>
+                      {setupRows.map(([source, tally]) => (
+                        <tr key={source} className="border-b border-gray-700/50">
+                          <th scope="row" className="text-left py-2 pr-4 font-normal text-gray-300">{SETUP_LABELS[source] ?? source}</th>
+                          <td className="text-right py-2 px-2 font-mono text-gray-300">{tally.rounds}</td>
+                          <td className="text-right py-2 px-2 font-mono text-gray-300">{tally.wins}</td>
+                          <td className={`text-right py-2 pl-2 font-mono ${tally.net > 0 ? 'text-green-400' : tally.net < 0 ? 'text-red-400' : 'text-gray-300'}`}>
+                            {formatUsd(tally.net)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </ScrollableTableRegion>
+              </Card>
+            </PanelErrorBoundary>
           )}
 
           {/* Accuracy Over Time */}
           {data.perpAccuracyOverTime?.length > 0 && (
-            <Card>
-              <h2 className="text-sm font-semibold mb-3">Perp Directional Accuracy Over Time</h2>
-              <CartesianChart
-                ariaLabel="Perp Directional Accuracy Over Time chart"
-                data={data.perpAccuracyOverTime}
-                height={192}
-                grid={GRID}
-                xAxis={HOUR_X_AXIS}
-                yAxes={PERCENT_AXES}
-                tooltip={{
-                  contentStyle: TOOLTIP_STYLE,
-                  labelFormatter: formatHour,
-                  formatter: (v, _name, entry) => {
-                    const point = entry?.datum
-                    return [point?.total != null ? `${v}% (${point.correct}/${point.total})` : `${v}%`, 'Accuracy']
-                  },
-                }}
-                referenceLines={COIN_FLIP_LINE}
-                series={[{ type: 'area', dataKey: 'accuracy', stroke: '#3b82f6', fill: '#3b82f680', strokeWidth: 2 }]}
-                dataAlternative={perpDataAlternative}
-              />
-            </Card>
+            <PanelErrorBoundary title="Perp directional accuracy chart" resetKeys={[range]} onRetry={fetchData}>
+              <Card>
+                <h2 className="text-sm font-semibold mb-3">Perp Directional Accuracy Over Time</h2>
+                <CartesianChart
+                  ariaLabel="Perp Directional Accuracy Over Time chart"
+                  data={data.perpAccuracyOverTime}
+                  height={192}
+                  grid={GRID}
+                  xAxis={HOUR_X_AXIS}
+                  yAxes={PERCENT_AXES}
+                  tooltip={{
+                    contentStyle: TOOLTIP_STYLE,
+                    labelFormatter: formatHour,
+                    formatter: (v, _name, entry) => {
+                      const point = entry?.datum
+                      return [point?.total != null ? `${v}% (${point.correct}/${point.total})` : `${v}%`, 'Accuracy']
+                    },
+                  }}
+                  referenceLines={COIN_FLIP_LINE}
+                  series={[{ type: 'area', dataKey: 'accuracy', stroke: '#3b82f6', fill: '#3b82f680', strokeWidth: 2 }]}
+                  dataAlternative={perpDataAlternative}
+                />
+              </Card>
+            </PanelErrorBoundary>
           )}
 
           {/* Indicator × Timeframe Heatmap */}
           {data.heatmap && (
-            <Card>
-              <h2 id={heatmapHeadingId} className="text-sm font-semibold mb-3">Indicator × Timeframe Accuracy</h2>
-              <ScrollableTableRegion aria-labelledby={heatmapHeadingId} className="relative">
-                <table aria-labelledby={heatmapHeadingId} className="w-full min-w-[600px] table-fixed border-separate border-spacing-1 text-xs">
-                  <thead>
-                    <tr>
-                      <th scope="col" className="w-20"><span className="sr-only">Indicator</span></th>
-                      {timeframes.map(tf => (
-                        <th key={tf} scope="col" className="text-center text-gray-400 font-medium py-1">{tf}</th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {indicators.map(ind => (
-                      <tr key={ind}>
-                        <th scope="row" className="text-left text-gray-400 font-normal">{indicatorLabels[ind]}</th>
-                        {timeframes.map(tf => {
-                          const cell = data.heatmap[ind]?.[tf]
-                          const hasSamples = cell?.total > 0
-                          return (
-                            <td
-                              key={tf}
-                              className={`text-center p-1.5 rounded-sm font-mono ${heatmapColor(cell?.accuracy)}`}
-                              title={hasSamples ? `${cell.correct}/${cell.total}` : 'No data'}
-                            >
-                              {cell?.accuracy != null ? `${cell.accuracy.toFixed(0)}%` : <span aria-hidden="true">---</span>}
-                              <span className="sr-only">{hasSamples ? ` (${cell.correct} of ${cell.total})` : 'No data'}</span>
-                            </td>
-                          )
-                        })}
+            <PanelErrorBoundary title="Indicator heatmap" resetKeys={[range]} onRetry={fetchData}>
+              <Card>
+                <h2 id={heatmapHeadingId} className="text-sm font-semibold mb-3">Indicator × Timeframe Accuracy</h2>
+                <ScrollableTableRegion aria-labelledby={heatmapHeadingId} className="relative">
+                  <table aria-labelledby={heatmapHeadingId} className="w-full min-w-[600px] table-fixed border-separate border-spacing-1 text-xs">
+                    <thead>
+                      <tr>
+                        <th scope="col" className="w-20"><span className="sr-only">Indicator</span></th>
+                        {timeframes.map(tf => (
+                          <th key={tf} scope="col" className="text-center text-gray-400 font-medium py-1">{tf}</th>
+                        ))}
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </ScrollableTableRegion>
-            </Card>
+                    </thead>
+                    <tbody>
+                      {indicators.map(ind => (
+                        <tr key={ind}>
+                          <th scope="row" className="text-left text-gray-400 font-normal">{indicatorLabels[ind]}</th>
+                          {timeframes.map(tf => {
+                            const cell = data.heatmap[ind]?.[tf]
+                            const hasSamples = cell?.total > 0
+                            return (
+                              <td
+                                key={tf}
+                                className={`text-center p-1.5 rounded-sm font-mono ${heatmapColor(cell?.accuracy)}`}
+                                title={hasSamples ? `${cell.correct}/${cell.total}` : 'No data'}
+                              >
+                                {cell?.accuracy != null ? `${cell.accuracy.toFixed(0)}%` : <span aria-hidden="true">---</span>}
+                                <span className="sr-only">{hasSamples ? ` (${cell.correct} of ${cell.total})` : 'No data'}</span>
+                              </td>
+                            )
+                          })}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </ScrollableTableRegion>
+              </Card>
+            </PanelErrorBoundary>
           )}
 
           {/* Indicator Accuracy Over Time */}
           {data.indicatorAccuracyOverTime?.length > 0 && (
-            <Card>
-              <h2 className="text-sm font-semibold mb-3">Indicator Accuracy Trends</h2>
-              <CartesianChart
-                ariaLabel="Indicator Accuracy Trends chart"
-                data={data.indicatorAccuracyOverTime}
-                height={224}
-                grid={GRID}
-                xAxis={HOUR_X_AXIS}
-                yAxes={PERCENT_AXES}
-                tooltip={{
-                  contentStyle: TOOLTIP_STYLE,
-                  labelFormatter: formatHour,
-                  formatter: (v, name) => [v != null ? `${v}%` : '---', indicatorLabels[name] || name],
-                }}
-                legend={{ formatter: (value) => indicatorLabels[value] || value, wrapperStyle: LEGEND_STYLE }}
-                referenceLines={COIN_FLIP_LINE}
-                series={indicatorSeries}
-                dataAlternative={indicatorTrendsDataAlternative}
-              />
-            </Card>
+            <PanelErrorBoundary title="Indicator accuracy trends chart" resetKeys={[range]} onRetry={fetchData}>
+              <Card>
+                <h2 className="text-sm font-semibold mb-3">Indicator Accuracy Trends</h2>
+                <CartesianChart
+                  ariaLabel="Indicator Accuracy Trends chart"
+                  data={data.indicatorAccuracyOverTime}
+                  height={224}
+                  grid={GRID}
+                  xAxis={HOUR_X_AXIS}
+                  yAxes={PERCENT_AXES}
+                  tooltip={{
+                    contentStyle: TOOLTIP_STYLE,
+                    labelFormatter: formatHour,
+                    formatter: (v, name) => [v != null ? `${v}%` : '---', indicatorLabels[name] || name],
+                  }}
+                  legend={{ formatter: (value) => indicatorLabels[value] || value, wrapperStyle: LEGEND_STYLE }}
+                  referenceLines={COIN_FLIP_LINE}
+                  series={indicatorSeries}
+                  dataAlternative={indicatorTrendsDataAlternative}
+                />
+              </Card>
+            </PanelErrorBoundary>
           )}
 
           {/* Failure Patterns */}
           {data.failurePatterns?.length > 0 && (
-            <Card>
-              <h2 id={failurePatternsHeadingId} className="text-sm font-semibold mb-3">Failure Patterns</h2>
-              <ScrollableTableRegion aria-labelledby={failurePatternsHeadingId}>
-                <table aria-labelledby={failurePatternsHeadingId} className="w-full text-xs">
-                  <thead>
-                    <tr className="text-gray-400 border-b border-gray-700">
-                      <th scope="col" className="text-left py-2 pr-4">Indicators</th>
-                      <th scope="col" className="text-right py-2 px-2">Failure Rate</th>
-                      <th scope="col" className="text-right py-2 px-2">Failures</th>
-                      <th scope="col" className="text-right py-2 pl-2">Total</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {data.failurePatterns.map((p, i) => (
-                      <tr key={i} className="border-b border-gray-700/50">
-                        <td className="py-2 pr-4">
-                          <div className="flex flex-wrap gap-1">
-                            {p.indicators.map(ind => (
-                              <span
-                                key={ind}
-                                className="px-1.5 py-0.5 rounded-sm text-xs font-medium text-gray-300"
-                                style={{ backgroundColor: INDICATOR_COLORS[ind] && `${INDICATOR_COLORS[ind]}1f`, color: INDICATOR_COLORS[ind] }}
-                              >
-                                {indicatorLabels[ind] || ind}
-                              </span>
-                            ))}
-                          </div>
-                        </td>
-                        <td className="text-right py-2 px-2 font-mono text-red-400">{p.failureRate}%</td>
-                        <td className="text-right py-2 px-2 font-mono text-gray-300">{p.failures}</td>
-                        <td className="text-right py-2 pl-2 font-mono text-gray-400">{p.total}</td>
+            <PanelErrorBoundary title="Failure patterns" resetKeys={[range]} onRetry={fetchData}>
+              <Card>
+                <h2 id={failurePatternsHeadingId} className="text-sm font-semibold mb-3">Failure Patterns</h2>
+                <ScrollableTableRegion aria-labelledby={failurePatternsHeadingId}>
+                  <table aria-labelledby={failurePatternsHeadingId} className="w-full text-xs">
+                    <thead>
+                      <tr className="text-gray-400 border-b border-gray-700">
+                        <th scope="col" className="text-left py-2 pr-4">Indicators</th>
+                        <th scope="col" className="text-right py-2 px-2">Failure Rate</th>
+                        <th scope="col" className="text-right py-2 px-2">Failures</th>
+                        <th scope="col" className="text-right py-2 pl-2">Total</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </ScrollableTableRegion>
-            </Card>
+                    </thead>
+                    <tbody>
+                      {data.failurePatterns.map((p, i) => (
+                        <tr key={i} className="border-b border-gray-700/50">
+                          <td className="py-2 pr-4">
+                            <div className="flex flex-wrap gap-1">
+                              {p.indicators.map(ind => (
+                                <span
+                                  key={ind}
+                                  className="px-1.5 py-0.5 rounded-sm text-xs font-medium text-gray-300"
+                                  style={{ backgroundColor: INDICATOR_COLORS[ind] && `${INDICATOR_COLORS[ind]}1f`, color: INDICATOR_COLORS[ind] }}
+                                >
+                                  {indicatorLabels[ind] || ind}
+                                </span>
+                              ))}
+                            </div>
+                          </td>
+                          <td className="text-right py-2 px-2 font-mono text-red-400">{p.failureRate}%</td>
+                          <td className="text-right py-2 px-2 font-mono text-gray-300">{p.failures}</td>
+                          <td className="text-right py-2 pl-2 font-mono text-gray-400">{p.total}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </ScrollableTableRegion>
+              </Card>
+            </PanelErrorBoundary>
           )}
         </>
       )}

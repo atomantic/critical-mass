@@ -5,25 +5,72 @@ import { TOUCH_TARGET_RESET } from './touchTarget'
 
 let nextDetailsId = 1
 
+function areResetKeysEqual(prevKeys, nextKeys) {
+  if (prevKeys === nextKeys) return true
+  if (!Array.isArray(prevKeys) || !Array.isArray(nextKeys)) return Object.is(prevKeys, nextKeys)
+  if (prevKeys.length !== nextKeys.length) return false
+  for (let i = 0; i < prevKeys.length; i += 1) {
+    if (!Object.is(prevKeys[i], nextKeys[i])) return false
+  }
+  return true
+}
+
 export default class PanelErrorBoundary extends Component {
   state = { errorMessage: null, detailsOpen: false, resetKey: 0 }
   detailsId = `panel-error-details-${nextDetailsId++}`
+  unmounted = false
+  retryEpoch = 0
 
   static getDerivedStateFromError(error) {
     const message = error instanceof Error ? (error.message || error.name) : String(error)
     return { errorMessage: message, detailsOpen: false }
   }
 
+  componentDidMount() {
+    this.unmounted = false
+  }
+
   componentDidCatch(error, errorInfo) {
     console.error(`[PanelErrorBoundary] ${this.props.title || 'Panel'} failed:`, error, errorInfo)
   }
 
+  componentDidUpdate(prevProps) {
+    if (!areResetKeysEqual(prevProps.resetKeys, this.props.resetKeys)) {
+      this.retryEpoch += 1
+      if (this.state.errorMessage !== null) {
+        this.setState((prev) => ({
+          errorMessage: null,
+          detailsOpen: false,
+          resetKey: prev.resetKey + 1,
+        }))
+      }
+    }
+  }
+
+  componentWillUnmount() {
+    this.unmounted = true
+    this.retryEpoch += 1
+  }
+
   handleRetry = () => {
+    const epoch = ++this.retryEpoch
     this.setState((prev) => ({
       errorMessage: null,
       detailsOpen: false,
       resetKey: prev.resetKey + 1,
     }))
+    const result = this.props.onRetry?.()
+    if (result && typeof result.then === 'function') {
+      result.then(() => {
+        if (!this.unmounted && this.retryEpoch === epoch && this.state.errorMessage !== null) {
+          this.setState((prev) => ({
+            errorMessage: null,
+            detailsOpen: false,
+            resetKey: prev.resetKey + 1,
+          }))
+        }
+      }, () => {})
+    }
   }
 
   toggleDetails = () => {
@@ -37,16 +84,24 @@ export default class PanelErrorBoundary extends Component {
     }
 
     const panelTitle = this.props.title || 'Panel'
+    const compact = Boolean(this.props.compact)
+    const cardClassName = ['overflow-hidden shadow-xs', this.props.className].filter(Boolean).join(' ')
 
     return (
       <Card
         role="alert"
         padding="p-0"
         border="border-red-900/60"
-        className="overflow-hidden shadow-xs"
+        className={cardClassName}
       >
-        <div className="bg-red-950/25 px-5 py-4 flex items-start justify-between gap-4">
-          <div className="space-y-1 min-w-0">
+        <div
+          className={
+            compact
+              ? 'bg-red-950/25 px-3 py-2.5 flex items-start justify-between gap-2'
+              : 'bg-red-950/25 px-5 py-4 flex items-start justify-between gap-4'
+          }
+        >
+          <div className={`${compact ? 'space-y-0.5' : 'space-y-1'} min-w-0`}>
             <div className="flex items-center gap-2">
               <svg
                 aria-hidden="true"
@@ -60,9 +115,11 @@ export default class PanelErrorBoundary extends Component {
                   d="M8.485 2.495c.673-1.167 2.357-1.167 3.03 0l6.28 10.875c.673 1.167-.17 2.625-1.516 2.625H3.72c-1.347 0-2.189-1.458-1.515-2.625L8.485 2.495zM10 5a.75.75 0 01.75.75v3.5a.75.75 0 01-1.5 0v-3.5A.75.75 0 0110 5zm0 9a1 1 0 100-2 1 1 0 000 2z"
                 />
               </svg>
-              <h3 className="text-sm font-semibold text-white">{panelTitle} unavailable</h3>
+              <h3 className={`${compact ? 'text-xs' : 'text-sm'} font-semibold text-white truncate`}>
+                {panelTitle} unavailable
+              </h3>
             </div>
-            <p className="text-sm text-gray-300 pl-6">
+            <p className={`${compact ? 'text-xs' : 'text-sm'} text-gray-300 pl-6`}>
               This panel hit an unexpected error. Try reloading the panel.
             </p>
           </div>
@@ -76,7 +133,7 @@ export default class PanelErrorBoundary extends Component {
           </Button>
         </div>
 
-        <div className="border-t border-gray-700/80 px-5 py-2.5">
+        <div className={`border-t border-gray-700/80 ${compact ? 'px-3 py-1.5' : 'px-5 py-2.5'}`}>
           <button
             type="button"
             aria-expanded={detailsOpen}
@@ -101,7 +158,7 @@ export default class PanelErrorBoundary extends Component {
           {detailsOpen && (
             <div
               id={this.detailsId}
-              className="mt-2 pt-2 border-t border-gray-700/60 text-xs font-mono text-gray-400 break-words"
+              className={`mt-2 pt-2 border-t border-gray-700/60 text-xs font-mono text-gray-400 break-words${compact ? ' max-h-24 overflow-y-auto' : ''}`}
             >
               {errorMessage}
             </div>

@@ -886,16 +886,22 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
           />
         </Card>
       ) : viewMode === 'table' && visibleActiveCards.length > 0 ? (
-        <FleetComparisonTable
-          cards={visibleActiveCards}
-          sortField={sortField}
-          sortDir={sortDir}
-          onColumnSort={handleColumnSort}
-          onRetryFund={retryFund}
-          onRetryAll={load}
-          pendingActions={pendingActions}
-          onEngineAction={handleEngineAction}
-        />
+        <PanelErrorBoundary
+          title="Fleet comparison table"
+          resetKeys={[viewMode, triageFilter, exchangeFilter, searchQuery, sortField, sortDir]}
+          onRetry={load}
+        >
+          <FleetComparisonTable
+            cards={visibleActiveCards}
+            sortField={sortField}
+            sortDir={sortDir}
+            onColumnSort={handleColumnSort}
+            onRetryFund={retryFund}
+            onRetryAll={load}
+            pendingActions={pendingActions}
+            onEngineAction={handleEngineAction}
+          />
+        </PanelErrorBoundary>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
           {visibleActiveCards.map(({ key, ...card }) => card.statusPending || card.statusUnavailable ? (
@@ -969,14 +975,21 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
               )}
             </Card>
           ) : (
-            <FundCard
+            <PanelErrorBoundary
               key={key}
-              fundKey={key}
-              retryFund={retryFund}
-              pendingAction={pendingActions[key] || null}
-              onEngineAction={handleEngineAction}
-              {...card}
-            />
+              title={`${formatExchangeName(card.exchange)} / ${card.pair}`}
+              compact
+              resetKeys={[key]}
+              onRetry={() => retryFund(key)}
+            >
+              <FundCard
+                fundKey={key}
+                retryFund={retryFund}
+                pendingAction={pendingActions[key] || null}
+                onEngineAction={handleEngineAction}
+                {...card}
+              />
+            </PanelErrorBoundary>
           ))}
         </div>
       )}
@@ -986,14 +999,24 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
         <div className="mt-6">
           <h2 className="text-sm font-medium text-gray-400 mb-2">Closed Funds</h2>
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
-            {closedCards.map(card => (
-              <ClosedFundCard
-                key={`${card.exchange}-${card.pair}`}
-                card={card}
-                icon={EXCHANGE_ICONS[card.exchange] || '?'}
-                iconClass={EXCHANGE_COLORS[card.exchange] || 'bg-gray-600'}
-              />
-            ))}
+            {closedCards.map(card => {
+              const closedKey = `${card.exchange}-${card.pair}`
+              return (
+                <PanelErrorBoundary
+                  key={closedKey}
+                  title={`${formatExchangeName(card.exchange)} / ${card.pair}`}
+                  compact
+                  resetKeys={[closedKey]}
+                  onRetry={load}
+                >
+                  <ClosedFundCard
+                    card={card}
+                    icon={EXCHANGE_ICONS[card.exchange] || '?'}
+                    iconClass={EXCHANGE_COLORS[card.exchange] || 'bg-gray-600'}
+                  />
+                </PanelErrorBoundary>
+              )
+            })}
           </div>
         </div>
       )}

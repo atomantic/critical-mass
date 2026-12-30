@@ -10,6 +10,7 @@ import { DARK_SURFACE_TOKENS } from '../ui/contrastTokens.mjs'
 import StatusAlert from '../ui/StatusAlert'
 import PageHeader from '../ui/PageHeader'
 import Card from '../ui/Card'
+import PanelErrorBoundary from '../ui/PanelErrorBoundary'
 import ServiceStatusBar from '../ui/ServiceStatusBar'
 import WorkspaceTabs from '../ui/WorkspaceTabs'
 import useServiceAction from '../../hooks/useServiceAction'
@@ -466,59 +467,13 @@ function SentinelDashboardContent() {
   ]
 
   const renderAlertCard = (alert) => (
-    <div
+    <SentinelAlertCard
       key={alert.id}
-      className={`rounded-lg p-4 border ${alert.dismissed ? DARK_SURFACE_TOKENS.mutedAlertSurface : (SEVERITY_COLORS[alert.severity] || SEVERITY_COLORS.info)}`}
-    >
-      <div className="flex items-start justify-between gap-3">
-        <div className="flex-1 min-w-0">
-          <div className="flex items-center gap-2 mb-1 flex-wrap">
-            <StatusBadge tone={SEVERITY_TONES[alert.severity] || 'info'} appearance="solid" className="font-bold">
-              {alert.severity?.toUpperCase()}
-            </StatusBadge>
-            {alert.dismissed && (
-              <StatusBadge tone="muted" size="compact">Dismissed</StatusBadge>
-            )}
-            {alert.category && alert.category !== 'unknown' && (
-              <StatusBadge tone="muted" appearance="soft" size="compact">
-                {alert.category.replace(/_/g, ' ')}
-              </StatusBadge>
-            )}
-            <span className="text-xs text-gray-400">{alert.source}</span>
-            <span className="text-xs text-gray-400">{alert.publishedAt ? formatDateTime(alert.publishedAt, 'local') : '-'}</span>
-          </div>
-          <h3 className="font-medium mb-1">
-            {/^https?:\/\//i.test(alert.sourceUrl || '') ? (
-              <a href={alert.sourceUrl} target="_blank" rel="noopener noreferrer" className="hover:underline">
-                {alert.title}
-              </a>
-            ) : alert.title}
-          </h3>
-          {alert.summary && <p className="text-sm mb-1">{alert.summary}</p>}
-          {alert.suggestedAction && (
-            <p className="text-sm font-medium mt-1">Action: {alert.suggestedAction}</p>
-          )}
-          {alert.matchedKeywords?.length > 0 && (
-            <div className="flex gap-1 mt-1 flex-wrap">
-              {alert.matchedKeywords.map((kw, i) => (
-                <span key={i} className="px-1.5 py-0.5 bg-gray-700/50 rounded-sm text-xs text-gray-400">{kw}</span>
-              ))}
-            </div>
-          )}
-        </div>
-        {!alert.dismissed && (
-          <Button
-            onClick={() => handleDismiss(alert.id)}
-            loading={isBusy(`dismiss:${alert.id}`)}
-            disabled={dismissingAll}
-            variant="quiet" size="xs" touchTarget="always" className="shrink-0"
-            title="Dismiss"
-          >
-            Dismiss
-          </Button>
-        )}
-      </div>
-    </div>
+      alert={alert}
+      onDismiss={handleDismiss}
+      dismissing={isBusy(`dismiss:${alert.id}`)}
+      dismissingAll={dismissingAll}
+    />
   )
 
   return (
@@ -536,68 +491,70 @@ function SentinelDashboardContent() {
       <PageHeader title="News Sentinel" />
 
       {/* Status + Controls */}
-      <Card>
-        <ServiceStatusBar
-          serviceState={status?.running ? 'running' : 'stopped'}
-          serviceLabel={stateLabel}
-          connectionState={connected ? 'live' : 'offline'}
-          actionsClassName="ml-auto"
-          actions={<>
-            <div className="flex flex-wrap items-center gap-2">
+      <PanelErrorBoundary title="Sentinel status" compact onRetry={fetchStatus}>
+        <Card>
+          <ServiceStatusBar
+            serviceState={status?.running ? 'running' : 'stopped'}
+            serviceLabel={stateLabel}
+            connectionState={connected ? 'live' : 'offline'}
+            actionsClassName="ml-auto"
+            actions={<>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  onClick={handleForcePoll}
+                  disabled={polling || !serviceEnabled}
+                  title={serviceEnabled ? undefined : 'Enable the service first'}
+                  aria-describedby={!serviceEnabled ? 'sentinel-force-poll-hint' : undefined}
+                  variant="primary" size="compact" touchTarget="always" className="shrink-0"
+                >
+                  {polling ? 'Polling...' : 'Force Poll'}
+                </Button>
+                {!serviceEnabled && (
+                  <span id="sentinel-force-poll-hint" className="text-xs text-gray-400">
+                    Enable the service first
+                  </span>
+                )}
+              </div>
               <Button
-                onClick={handleForcePoll}
-                disabled={polling || !serviceEnabled}
-                title={serviceEnabled ? undefined : 'Enable the service first'}
-                aria-describedby={!serviceEnabled ? 'sentinel-force-poll-hint' : undefined}
-                variant="primary" size="compact" touchTarget="always" className="shrink-0"
+                onClick={toggleEnabled}
+                disabled={!status?.config || configWriteBlocked || serviceBusy}
+                variant={status?.config?.enabled ? 'warning' : 'success'} size="compact" touchTarget="always" className="shrink-0"
               >
-                {polling ? 'Polling...' : 'Force Poll'}
+                {serviceEnabled ? 'Disable service' : 'Enable service'}
               </Button>
-              {!serviceEnabled && (
-                <span id="sentinel-force-poll-hint" className="text-xs text-gray-400">
-                  Enable the service first
-                </span>
-              )}
-            </div>
-            <Button
-              onClick={toggleEnabled}
-              disabled={!status?.config || configWriteBlocked || serviceBusy}
-              variant={status?.config?.enabled ? 'warning' : 'success'} size="compact" touchTarget="always" className="shrink-0"
-            >
-              {serviceEnabled ? 'Disable service' : 'Enable service'}
-            </Button>
-          </>}
-        >
-          {status && (
-            <div className="text-sm text-gray-400 flex flex-wrap gap-x-4 gap-y-1">
-              <span>Polls: {status.pollCount || 0}</span>
-              <span>Alerts: {status.totalAlerts || 0}</span>
-              <span>Active: {status.activeAlerts || 0}</span>
-              <span>Last poll: {status.lastPollAt ? formatDateTime(status.lastPollAt, 'local') : '-'}</span>
-              <span>Last successful fetch: {status.lastSuccessfulFetchAt ? formatDateTime(status.lastSuccessfulFetchAt, 'local') : '-'}</span>
-            </div>
-          )}
+            </>}
+          >
+            {status && (
+              <div className="text-sm text-gray-400 flex flex-wrap gap-x-4 gap-y-1">
+                <span>Polls: {status.pollCount || 0}</span>
+                <span>Alerts: {status.totalAlerts || 0}</span>
+                <span>Active: {status.activeAlerts || 0}</span>
+                <span>Last poll: {status.lastPollAt ? formatDateTime(status.lastPollAt, 'local') : '-'}</span>
+                <span>Last successful fetch: {status.lastSuccessfulFetchAt ? formatDateTime(status.lastSuccessfulFetchAt, 'local') : '-'}</span>
+              </div>
+            )}
 
-          {(status?.feedState === 'unavailable' || status?.feedState === 'degraded') && (
-            <StatusBadge tone={status.feedState === 'unavailable' ? 'closed' : 'degraded'} appearance="soft">
-              {status.feedState === 'unavailable' ? 'Feeds unavailable' : 'Feeds degraded'}: {status.failedFeeds}/{status.enabledFeeds} failed
-            </StatusBadge>
+            {(status?.feedState === 'unavailable' || status?.feedState === 'degraded') && (
+              <StatusBadge tone={status.feedState === 'unavailable' ? 'closed' : 'degraded'} appearance="soft">
+                {status.feedState === 'unavailable' ? 'Feeds unavailable' : 'Feeds degraded'}: {status.failedFeeds}/{status.enabledFeeds} failed
+              </StatusBadge>
+            )}
+          </ServiceStatusBar>
+          {statusError && (
+            <RetryBanner
+              variant="inline"
+              className="mt-3 justify-between"
+              message={status ? `${statusError} Showing the last loaded status.` : statusError}
+              onRetry={fetchStatus}
+              touchTarget="always"
+              size="compact"
+            />
           )}
-        </ServiceStatusBar>
-        {statusError && (
-          <RetryBanner
-            variant="inline"
-            className="mt-3 justify-between"
-            message={status ? `${statusError} Showing the last loaded status.` : statusError}
-            onRetry={fetchStatus}
-            touchTarget="always"
-            size="compact"
-          />
-        )}
-        <p className="mt-3 text-xs text-gray-400">
-          Enabling starts polling and saves that choice; disabling stops it.
-        </p>
-      </Card>
+          <p className="mt-3 text-xs text-gray-400">
+            Enabling starts polling and saves that choice; disabling stops it.
+          </p>
+        </Card>
+      </PanelErrorBoundary>
 
       {configWarning && <StatusAlert tone="warning" variant="inline">{configWarning}</StatusAlert>}
       {configUncertain && (
@@ -712,9 +669,11 @@ function SentinelDashboardContent() {
                 />
               )
             ) : (
-              <div className="space-y-3">
-                {activeAlerts.map(renderAlertCard)}
-              </div>
+              <PanelErrorBoundary title="Active alerts" resetKeys={[filter, activeTab]} onRetry={fetchAlerts}>
+                <div className="space-y-3">
+                  {activeAlerts.map(renderAlertCard)}
+                </div>
+              </PanelErrorBoundary>
             )}
 
             {dismissedAlerts?.length > 0 && (
@@ -729,9 +688,11 @@ function SentinelDashboardContent() {
                   {showDismissed ? 'Hide' : 'Show'} {plural(dismissedAlerts.length, 'dismissed alert')}
                 </Button>
                 {showDismissed && (
-                  <div className="space-y-3">
-                    {dismissedAlerts.map(renderAlertCard)}
-                  </div>
+                  <PanelErrorBoundary title="Dismissed alerts" compact resetKeys={[filter, activeTab, showDismissed]} onRetry={fetchAlerts}>
+                    <div className="space-y-3">
+                      {dismissedAlerts.map(renderAlertCard)}
+                    </div>
+                  </PanelErrorBoundary>
                 )}
               </section>
             )}
@@ -747,77 +708,81 @@ function SentinelDashboardContent() {
           className="space-y-6"
         >
           {/* Feed Configuration */}
-          <Card>
-            <h2 className="text-lg font-semibold text-white mb-3">RSS Feeds</h2>
-            {!status && !statusError ? (
-              <LoadingState variant="list" rows={2} message="Loading RSS feeds..." className="mb-4" />
-            ) : (
-              <div className="space-y-2 mb-4">
-                {(status?.config?.feeds || []).map((feed, i) => (
-                  <div key={i} className="flex flex-wrap items-center gap-x-3 gap-y-1 bg-gray-900/50 rounded-sm p-2">
-                    <ToggleSwitch
-                      label={`Enable ${feed.name} feed`}
-                      hideLabel
-                      checked={feed.enabled}
-                      onChange={() => handleToggleFeed(i)}
-                      disabled={togglingFeed !== i && configWriteBlocked}
-                      busy={togglingFeed === i}
-                    />
-                    <span className="text-sm text-white font-medium min-w-0 flex-1 sm:flex-none sm:min-w-[120px] wrap-break-word">{feed.name}</span>
-                    {failedFeeds.get(feed.name) && (
-                      <span className="text-xs text-yellow-300 shrink-0">Failed last poll: {failedFeeds.get(feed.name)}</span>
-                    )}
-                    <span className="order-last basis-full sm:order-0 sm:basis-0 text-xs text-gray-400 truncate min-w-0 sm:flex-1">{feed.url}</span>
-                    <Button aria-label={`Remove ${feed.name} feed`} onClick={() => setConfirmation({ kind: 'feed', feed: { ...feed } })} disabled={configWriteBlocked} variant="quiet-danger" size="xs" touchTarget="always" className="shrink-0">Remove</Button>
-                  </div>
-                ))}
-              </div>
-            )}
-            <form
-              className="flex flex-col sm:flex-row sm:items-end gap-2"
-              onSubmit={e => { e.preventDefault(); handleAddFeed() }}
-            >
-              <FormInput
-                label="Feed name"
-                type="text"
-                value={newFeedName}
-                onChange={setNewFeedName}
-                placeholder="Feed name"
-                className="w-full min-w-0 sm:w-40"
-              />
-              <FormInput
-                label="RSS feed URL"
-                type="text"
-                value={newFeedUrl}
-                onChange={setNewFeedUrl}
-                placeholder="RSS feed URL"
-                className="w-full min-w-0 sm:flex-1"
-              />
-              <Button
-                type="submit"
-                disabled={configWriteBlocked || !status?.config || !newFeedName.trim() || !newFeedUrl.trim()}
-                variant="success" size="compact" touchTarget="always"
+          <PanelErrorBoundary title="RSS feeds" resetKeys={[activeTab]} onRetry={fetchStatus}>
+            <Card>
+              <h2 className="text-lg font-semibold text-white mb-3">RSS Feeds</h2>
+              {!status && !statusError ? (
+                <LoadingState variant="list" rows={2} message="Loading RSS feeds..." className="mb-4" />
+              ) : (
+                <div className="space-y-2 mb-4">
+                  {(status?.config?.feeds || []).map((feed, i) => (
+                    <div key={i} className="flex flex-wrap items-center gap-x-3 gap-y-1 bg-gray-900/50 rounded-sm p-2">
+                      <ToggleSwitch
+                        label={`Enable ${feed.name} feed`}
+                        hideLabel
+                        checked={feed.enabled}
+                        onChange={() => handleToggleFeed(i)}
+                        disabled={togglingFeed !== i && configWriteBlocked}
+                        busy={togglingFeed === i}
+                      />
+                      <span className="text-sm text-white font-medium min-w-0 flex-1 sm:flex-none sm:min-w-[120px] wrap-break-word">{feed.name}</span>
+                      {failedFeeds.get(feed.name) && (
+                        <span className="text-xs text-yellow-300 shrink-0">Failed last poll: {failedFeeds.get(feed.name)}</span>
+                      )}
+                      <span className="order-last basis-full sm:order-0 sm:basis-0 text-xs text-gray-400 truncate min-w-0 sm:flex-1">{feed.url}</span>
+                      <Button aria-label={`Remove ${feed.name} feed`} onClick={() => setConfirmation({ kind: 'feed', feed: { ...feed } })} disabled={configWriteBlocked} variant="quiet-danger" size="xs" touchTarget="always" className="shrink-0">Remove</Button>
+                    </div>
+                  ))}
+                </div>
+              )}
+              <form
+                className="flex flex-col sm:flex-row sm:items-end gap-2"
+                onSubmit={e => { e.preventDefault(); handleAddFeed() }}
               >
-                Add Feed
-              </Button>
-            </form>
-          </Card>
+                <FormInput
+                  label="Feed name"
+                  type="text"
+                  value={newFeedName}
+                  onChange={setNewFeedName}
+                  placeholder="Feed name"
+                  className="w-full min-w-0 sm:w-40"
+                />
+                <FormInput
+                  label="RSS feed URL"
+                  type="text"
+                  value={newFeedUrl}
+                  onChange={setNewFeedUrl}
+                  placeholder="RSS feed URL"
+                  className="w-full min-w-0 sm:flex-1"
+                />
+                <Button
+                  type="submit"
+                  disabled={configWriteBlocked || !status?.config || !newFeedName.trim() || !newFeedUrl.trim()}
+                  variant="success" size="compact" touchTarget="always"
+                >
+                  Add Feed
+                </Button>
+              </form>
+            </Card>
+          </PanelErrorBoundary>
 
           {settingsDraftState ? (
-            <SentinelSettings
-              draft={settingsDraftState}
-              saved={savedSettings}
-              dirty={settingsDirty}
-              saving={settingsSaving}
-              blocked={configWriteBlocked}
-              pollIntervalError={pollIntervalError}
-              onEdit={editSettings}
-              onReset={handleResetSettings}
-              onSubmit={handleSubmitSettings}
-              aiLastError={status.aiLastError}
-              aiLastErrorAt={status.aiLastErrorAt}
-              aiLastSuccessAt={status.aiLastSuccessAt}
-            />
+            <PanelErrorBoundary title="Sentinel settings" resetKeys={[activeTab]} onRetry={fetchStatus}>
+              <SentinelSettings
+                draft={settingsDraftState}
+                saved={savedSettings}
+                dirty={settingsDirty}
+                saving={settingsSaving}
+                blocked={configWriteBlocked}
+                pollIntervalError={pollIntervalError}
+                onEdit={editSettings}
+                onReset={handleResetSettings}
+                onSubmit={handleSubmitSettings}
+                aiLastError={status.aiLastError}
+                aiLastErrorAt={status.aiLastErrorAt}
+                aiLastSuccessAt={status.aiLastSuccessAt}
+              />
+            </PanelErrorBoundary>
           ) : !status && !statusError ? (
             <Card as="section" role="status" aria-label="Loading sentinel settings">
               <span className="sr-only">Loading sentinel settings...</span>
@@ -836,6 +801,63 @@ function SentinelDashboardContent() {
           ) : null}
         </div>
       )}
+    </div>
+  )
+}
+
+function SentinelAlertCard({ alert, onDismiss, dismissing, dismissingAll }) {
+  return (
+    <div
+      className={`rounded-lg p-4 border ${alert.dismissed ? DARK_SURFACE_TOKENS.mutedAlertSurface : (SEVERITY_COLORS[alert.severity] || SEVERITY_COLORS.info)}`}
+    >
+      <div className="flex items-start justify-between gap-3">
+        <div className="flex-1 min-w-0">
+          <div className="flex items-center gap-2 mb-1 flex-wrap">
+            <StatusBadge tone={SEVERITY_TONES[alert.severity] || 'info'} appearance="solid" className="font-bold">
+              {alert.severity?.toUpperCase()}
+            </StatusBadge>
+            {alert.dismissed && (
+              <StatusBadge tone="muted" size="compact">Dismissed</StatusBadge>
+            )}
+            {alert.category && alert.category !== 'unknown' && (
+              <StatusBadge tone="muted" appearance="soft" size="compact">
+                {alert.category.replace(/_/g, ' ')}
+              </StatusBadge>
+            )}
+            <span className="text-xs text-gray-400">{alert.source}</span>
+            <span className="text-xs text-gray-400">{alert.publishedAt ? formatDateTime(alert.publishedAt, 'local') : '-'}</span>
+          </div>
+          <h3 className="font-medium mb-1">
+            {/^https?:\/\//i.test(alert.sourceUrl || '') ? (
+              <a href={alert.sourceUrl} target="_blank" rel="noopener noreferrer" className="hover:underline">
+                {alert.title}
+              </a>
+            ) : alert.title}
+          </h3>
+          {alert.summary && <p className="text-sm mb-1">{alert.summary}</p>}
+          {alert.suggestedAction && (
+            <p className="text-sm font-medium mt-1">Action: {alert.suggestedAction}</p>
+          )}
+          {alert.matchedKeywords?.length > 0 && (
+            <div className="flex gap-1 mt-1 flex-wrap">
+              {alert.matchedKeywords.map((kw, i) => (
+                <span key={i} className="px-1.5 py-0.5 bg-gray-700/50 rounded-sm text-xs text-gray-400">{kw}</span>
+              ))}
+            </div>
+          )}
+        </div>
+        {!alert.dismissed && (
+          <Button
+            onClick={() => onDismiss(alert.id)}
+            loading={dismissing}
+            disabled={dismissingAll}
+            variant="quiet" size="xs" touchTarget="always" className="shrink-0"
+            title="Dismiss"
+          >
+            Dismiss
+          </Button>
+        )}
+      </div>
     </div>
   )
 }
