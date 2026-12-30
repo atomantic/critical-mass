@@ -146,7 +146,8 @@ const hasAIQuota = (maxPerHour) => {
 const classifyByAI = async (providers, item, aiConfig, deadlineSignal, status) => {
   if (!aiConfig?.enabled || deadlineSignal?.aborted) return null;
 
-  const maxPerHour = aiConfig.maxPerHour || 10;
+  // 0 is a valid cap meaning no AI calls, so only a missing or non-finite value defaults.
+  const maxPerHour = Number.isFinite(aiConfig.maxPerHour) ? aiConfig.maxPerHour : 10;
   if (!hasAIQuota(maxPerHour)) return null;
 
   let activeProvider;
