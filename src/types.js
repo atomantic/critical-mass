@@ -614,6 +614,7 @@
  * @property {(productId: string) => Promise<AccountFeeRates>} [getFeeRates] - The account's current maker and taker fee rates on a pair (Coinbase and Gemini report one spot rate for every pair); rejects when the exchange gives no usable rate
  * @property {(...args: any[]) => any} [startHeartbeat] - Gemini-only: start the order-heartbeat for an owner; callers guard this member
  * @property {(...args: any[]) => any} [stopHeartbeat] - Gemini-only: release the order-heartbeat for an owner; callers guard this member
+ * @property {() => void} [clearCredentialCaches] - Coinbase-only: drop credential-derived memory (signing key, account lookups) after the keys file is deleted; callers guard this member
  */
 
 /** @typedef {Map<string, OrderDetails | OpenOrder | {lookupError: Error} | null>} PolledOrderStatuses */

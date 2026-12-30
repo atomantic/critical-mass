@@ -62,6 +62,21 @@ const resolveSigningKey = (apiSecret) => {
 };
 
 /**
+ * Parse a PEM private key into a `KeyObject` without touching the single-slot
+ * cache. Used for keys that are not saved yet (connection tests on a draft).
+ * @param {string} rawSecret - PEM private key
+ * @returns {import('crypto').KeyObject}
+ */
+const parseSigningKey = (rawSecret) => jwt.toEs256Key(preparePrivateKey(rawSecret));
+
+/**
+ * Drop the cached signing key so a deleted credential is not kept in memory.
+ */
+const clearSigningKeyCache = () => {
+  cachedEs256Key = { rawSecret: null, keyObject: null };
+};
+
+/**
  * Generate JWT token for Coinbase Advanced Trade authentication.
  * REST requests pass a method and path, which add the `uri` claim; the
  * WebSocket user channel omits both and gets a token without `uri`.
@@ -117,6 +132,8 @@ const getAuthHeaders = (apiKey, apiSecret, requestMethod, requestPath) => ({
 
 module.exports = {
   preparePrivateKey,
+  parseSigningKey,
+  clearSigningKeyCache,
   generateJWT,
   getAuthHeaders,
 };

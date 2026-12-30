@@ -2,7 +2,7 @@
 const path = require('path');
 const { ORDER_STATUS, normalizeOrderStatus } = require('../../engine/order-status');
 const crypto = require('crypto');
-const { getAuthHeaders } = require('./auth');
+const { getAuthHeaders, clearSigningKeyCache } = require('./auth');
 const { paginateCursor } = require('./paginate');
 const { createBaseAdapter, isUsableOrderId, createPriceUnavailableError, markIncomplete } = require('../base-adapter');
 const {
@@ -245,6 +245,15 @@ const createCoinbaseAdapter = (keysPath = null, { sleep = defaultSleep, random =
   });
   adapter.hasValidKeys = keyLoader.hasValidKeys;
   adapter.loadCredentials = keyLoader.loadCredentials;
+
+  // Forget everything derived from the saved credential (called when the keys
+  // file is deleted). Clears the parsed signing key and this instance's
+  // account-UUID lookup, so the deleted PEM is not held in memory.
+  adapter.clearCredentialCaches = () => {
+    clearSigningKeyCache();
+    accountUuidByCurrency.clear();
+    cachedAccountsApiKey = null;
+  };
 
   /**
    * Whether this endpoint places a new order. A network error on one of these

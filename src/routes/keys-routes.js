@@ -8,6 +8,7 @@ const { getExchangeKeysPath } = require('../config/fund-paths');
 const { createContextLogger } = require('../logger');
 const { getQuoteCurrency, getFundConfig } = require('../config/config-utils');
 const { validateCoinbaseKeys, validateStandardExchangeKeys } = require('../adapters/key-validation');
+const { parseSigningKey } = require('../adapters/coinbase/auth');
 const { asyncRoute } = require('./route-utils');
 
 const MAX_CREDENTIAL_LENGTH = 16 * 1024;
@@ -156,7 +157,9 @@ module.exports = (app, deps) => {
       // adapters and the on-disk keys remain available to running funds.
       adapter.loadCredentials = () => ({
         apiKey: keys.name ?? keys.apiKey,
-        apiSecret: keys.privateKey ?? keys.apiSecret,
+        // A Coinbase draft PEM is parsed here, uncached, so it never replaces
+        // the saved key's signing-key cache entry.
+        apiSecret: keys.privateKey !== undefined ? parseSigningKey(keys.privateKey) : keys.apiSecret,
       });
     } else {
       adapter = getAdapter(exchange);
@@ -201,7 +204,11 @@ module.exports = (app, deps) => {
     let configured = false;
     try {
       const { getAdapter } = require('../adapters');
-      configured = getAdapter(exchange).hasValidKeys();
+      const adapter = getAdapter(exchange);
+      // Drop credential-derived memory held by the cached adapter (Coinbase
+      // signing key and account lookups) so the deleted key is not kept.
+      adapter.clearCredentialCaches?.();
+      configured = adapter.hasValidKeys();
     } catch (err) {
       keysLogger(exchange, '/api/:exchange/keys').warn(`⚠️ [${exchange}] Could not resolve adapter to verify post-delete state`, { error: err.message });
     }
