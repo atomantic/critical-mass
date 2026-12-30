@@ -254,14 +254,29 @@ const createReconcileLoop = ({
       });
   };
 
-  // When each order's fill lookup was first refused as not found, and the
-  // trades history then showed for it. In memory only: a restart waits out the
+  // When each order's fill lookup was first refused as not found, the trades
+  // history then showed for it, and the bounded backoff for re-probing direct
+  // fills on a parked partial TP. In memory only: a restart waits out the
   // settle time again. Cleared once the order is found again or dropped.
+  const MAX_PARTIAL_TP_DIRECT_PROBE_BACKOFF_MS = 60 * 60_000;
   const notFoundSince = new Map();
   const historyFills = new Map();
+  const partialTpDirectBackoff = new Map();
   const forgetNotFound = (orderId) => {
     notFoundSince.delete(orderId);
     historyFills.delete(orderId);
+    partialTpDirectBackoff.delete(orderId);
+  };
+  const canProbePartialTpDirect = (orderId, now) => {
+    const state = partialTpDirectBackoff.get(orderId);
+    return !state || now - state.lastProbeAt >= state.intervalMs;
+  };
+  const recordPartialTpDirectNotFound = (orderId, now) => {
+    const prev = partialTpDirectBackoff.get(orderId);
+    const intervalMs = prev
+      ? Math.min(prev.intervalMs * 2, MAX_PARTIAL_TP_DIRECT_PROBE_BACKOFF_MS)
+      : CLIENT_ID_SETTLE_MS;
+    partialTpDirectBackoff.set(orderId, { lastProbeAt: now, intervalMs });
   };
 
   /**
@@ -759,10 +774,14 @@ const createReconcileLoop = ({
     let fullTp = isFullTpExecution(body, filledSize);
     let bookingFromHistory = remote.fromHistory;
     // Before auto-booking a full TP execution (which retires the body) from
-    // shared trade history, confirm with a fresh authoritative direct lookup
-    // in case getOrderFills recovered since the initial 404, and preserve the
-    // durable positive high-water if direct fails or contradicts history.
-    if (fullTp && remote.fromHistory && !remote.probedDirect) {
+    // shared trade history — or periodically (with bounded backoff) when broad
+    // history only shows a partial fill — confirm with a fresh authoritative
+    // direct lookup in case getOrderFills recovered full fills since the
+    // initial 404, preserving durable positive high-water if direct fails or
+    // contradicts history.
+    const shouldProbeDirect = remote.fromHistory && !remote.probedDirect
+      && (fullTp || canProbePartialTpDirect(orderId, Date.now()));
+    if (shouldProbeDirect) {
       const highWater = Math.max(knownTpFilledSize, filledSize);
       const direct = await probeAbsentOrderDirect(orderId, { forgetOnMatch: false });
       if (direct === null) {
@@ -774,7 +793,9 @@ const createReconcileLoop = ({
         return 'unknown';
       }
       if (body.tpOrderId !== orderId) return 'unknown';
-      if (direct !== ORDER_NOT_FOUND) {
+      if (direct === ORDER_NOT_FOUND) {
+        if (!fullTp) recordPartialTpDirectNotFound(orderId, Date.now());
+      } else {
         const directMerged = mergeWithLedger(direct.fills);
         const requiredSize = Math.max(readKnownTpFilledSize(), highWater);
         if (!(directMerged.filledSize > 0) || directMerged.filledSize < requiredSize - 1e-8) {

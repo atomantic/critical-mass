@@ -435,11 +435,11 @@ for (const name of /** @type {Array<keyof typeof EXCHANGES>} */ (['gemini', 'cry
       assert.equal(calls.orderFills, 0, 'tick 2 skips repeat getOrderFills for known not-found orders');
       assert.equal(calls.reconciliationFills, 0, 'tick 2 still waits out settle window');
 
-      // Tick 3: past settle window — 1 open-orders read, 0 getOrderFills, 1 shared history scan covering the oldest TP.
+      // Tick 3: past settle window — 1 open-orders read, 5 partial-TP direct re-probes (0 for parked entries), 1 shared history scan covering the oldest TP.
       resetCalls();
       await passAt(11 * MINUTE);
       assert.equal(calls.openOrders, 1, 'tick 3 shares one getOpenOrders call');
-      assert.equal(calls.orderFills, 0, 'tick 3 skips getOrderFills for known not-found orders');
+      assert.equal(calls.orderFills, 5, 'tick 3 re-probes direct getOrderFills once per positive partial TP and skips parked entries');
       assert.equal(calls.reconciliationFills, 1, 'tick 3 runs at most one getReconciliationFills scan across all 10 orders');
       const oldestTpStart = baseNow - 7 * HOUR;
       assert.ok(calls.reconciliationStarts[0] <= oldestTpStart, 'shared scan starts at or before the oldest settled absent order');
@@ -447,19 +447,26 @@ for (const name of /** @type {Array<keyof typeof EXCHANGES>} */ (['gemini', 'cry
       assert.equal(position.pendingLadderOrders.length, 2);
       assert.equal(sells.length, 0);
 
-      // Tick 4: within historyFills TTL — 1 open-orders read, 0 getOrderFills, 0 history scans.
+      // Tick 4: within historyFills TTL & partial-TP direct backoff — 1 open-orders read, 0 getOrderFills, 0 history scans.
       resetCalls();
       await passAt(12 * MINUTE);
       assert.equal(calls.openOrders, 1, 'tick 4 shares one getOpenOrders call');
-      assert.equal(calls.orderFills, 0, 'tick 4 skips getOrderFills while historyFills is fresh');
+      assert.equal(calls.orderFills, 0, 'tick 4 skips getOrderFills while partial-TP backoff is active');
       assert.equal(calls.reconciliationFills, 0, 'tick 4 serves all 10 parked orders from fresh historyFills');
 
-      // Tick 5: after historyFills TTL expires — 1 open-orders read, 0 getOrderFills, 1 shared history scan.
+      // Tick 5: after historyFills TTL and 10min partial-TP backoff expire — 1 open-orders read, 5 partial-TP direct probes (backoff doubles to 20min), 1 shared history scan.
       resetCalls();
       await passAt(22 * MINUTE);
       assert.equal(calls.openOrders, 1, 'tick 5 shares one getOpenOrders call');
-      assert.equal(calls.orderFills, 0, 'tick 5 skips getOrderFills after historyFills expires');
+      assert.equal(calls.orderFills, 5, 'tick 5 re-probes partial TPs after 10min backoff and skips parked entries');
       assert.equal(calls.reconciliationFills, 1, 'tick 5 shares one fresh history scan across all 10 orders');
+
+      // Tick 6: after historyFills TTL expires again (11min later), still inside doubled 20min partial-TP direct backoff — 0 getOrderFills.
+      resetCalls();
+      await passAt(33 * MINUTE);
+      assert.equal(calls.openOrders, 1, 'tick 6 shares one getOpenOrders call');
+      assert.equal(calls.orderFills, 0, 'tick 6 skips getOrderFills while doubled 20min partial-TP backoff is active');
+      assert.equal(calls.reconciliationFills, 1, 'tick 6 shares one fresh history scan across all 10 orders');
     });
 
     it('issues a wider history scan when a later caller in the same pass needs an earlier lookback timestamp', async () => {
@@ -1051,6 +1058,177 @@ for (const name of /** @type {Array<keyof typeof EXCHANGES>} */ (['gemini', 'cry
         assert.equal(position.celestialBodies.length, 1);
         assert.equal(engine.getFillLedger().getFillsForOrder('tp-old').length, 0);
       }
+    });
+
+    it('re-probes direct getOrderFills when broad history shows a partial 0.4 TP fill after direct 404 and direct recovered full 0.4 + 0.6', async () => {
+      const { engine, adapter, exchange, position, sells, addBody, passAt, calls, resetCalls } = makeFund(name);
+      addBody();
+      const fillTime = Date.now() - 30 * MINUTE;
+
+      // t=0: direct getOrderFills returns 404 -> populates notFoundSince.
+      await passAt(0);
+      assert.equal(calls.orderFills, 1);
+      assert.equal(sells.length, 0);
+
+      // t=11min: broad history only shows partial 0.4, while authoritative direct getOrderFills
+      // recovered the full 0.4 + 0.6 execution.
+      exchange.trades = [
+        { orderId: 'tp-old', tradeId: 'hist-tp-04', side: 'Sell', price: 110, size: 0.4, fee: 0, time: fillTime },
+      ];
+      adapter.getOrderFills = async (orderId) => {
+        calls.orderFills++;
+        assert.equal(orderId, 'tp-old');
+        return [
+          {
+            tradeId: 'hist-tp-04', orderId, productId: 'BTC-USD', side: 'SELL',
+            price: 110, size: 0.4, sizeInQuote: 44, commission: 0, totalCommission: 0,
+            rebate: 0, netFee: 0, liquidityIndicator: 'M',
+            tradeTime: new Date(fillTime).toISOString(),
+          },
+          {
+            tradeId: 'direct-tp-06', orderId, productId: 'BTC-USD', side: 'SELL',
+            price: 110, size: 0.6, sizeInQuote: 66, commission: 0, totalCommission: 0,
+            rebate: 0, netFee: 0, liquidityIndicator: 'M',
+            tradeTime: new Date(fillTime + MINUTE).toISOString(),
+          },
+        ];
+      };
+
+      resetCalls();
+      await passAt(11 * MINUTE);
+      assert.equal(calls.orderFills, 1, 're-probes authoritative direct getOrderFills for positive partial TP');
+      const rows = engine.getFillLedger().getFillsForOrder('tp-old');
+      assert.equal(rows.length, 2, 'books full 0.4 + 0.6 TP execution to ledger');
+      assert.equal(rows.reduce((sum, row) => sum + Number(row.size), 0), 1);
+      assert.deepEqual(position.celestialBodies, [], 'closes body once full TP is booked');
+      assert.equal(sells.length, 0, 'places no replacement TP');
+    });
+
+    it('re-probes a parked partial 0.4 TP after bounded backoff and books full 0.4 + 0.6 once direct recovers', async () => {
+      const { engine, adapter, exchange, position, sells, addBody, passAt, calls, resetCalls } = makeFund(name);
+      const body = addBody();
+      const fillTime = Date.now() - 30 * MINUTE;
+
+      // t=0: direct 404.
+      await passAt(0);
+
+      // t=11min: broad history shows 0.4, direct still 404 -> parks with durable knownTpFilled = 0.4 and sets 10min backoff.
+      exchange.trades = [
+        { orderId: 'tp-old', tradeId: 'hist-tp-04', side: 'Sell', price: 110, size: 0.4, fee: 0, time: fillTime },
+      ];
+      resetCalls();
+      await passAt(11 * MINUTE);
+      assert.equal(calls.orderFills, 1, 'probes direct at t=11min');
+      assert.equal(body.tpOrderId, 'tp-old', 'keeps TP parked when direct is still 404');
+      assert.deepEqual(body.knownTpFilled, { orderId: 'tp-old', filledSize: 0.4 });
+      assert.equal(sells.length, 0, 'places no replacement TP');
+
+      // t=12min: within 10min backoff -> skips direct probe, preserves parked partial TP.
+      resetCalls();
+      await passAt(12 * MINUTE);
+      assert.equal(calls.orderFills, 0, 'respects bounded backoff on parked partial TP');
+      assert.equal(body.tpOrderId, 'tp-old');
+      assert.equal(sells.length, 0);
+
+      // t=22min: backoff elapsed and direct recovered full 0.4 + 0.6 -> re-probes and books full TP.
+      adapter.getOrderFills = async (orderId) => {
+        calls.orderFills++;
+        return [
+          {
+            tradeId: 'hist-tp-04', orderId, productId: 'BTC-USD', side: 'SELL',
+            price: 110, size: 0.4, sizeInQuote: 44, commission: 0, totalCommission: 0,
+            rebate: 0, netFee: 0, liquidityIndicator: 'M',
+            tradeTime: new Date(fillTime).toISOString(),
+          },
+          {
+            tradeId: 'direct-tp-06', orderId, productId: 'BTC-USD', side: 'SELL',
+            price: 110, size: 0.6, sizeInQuote: 66, commission: 0, totalCommission: 0,
+            rebate: 0, netFee: 0, liquidityIndicator: 'M',
+            tradeTime: new Date(fillTime + MINUTE).toISOString(),
+          },
+        ];
+      };
+      resetCalls();
+      await passAt(22 * MINUTE);
+      assert.equal(calls.orderFills, 1, 're-probes direct once bounded backoff elapses');
+      const rows = engine.getFillLedger().getFillsForOrder('tp-old');
+      assert.equal(rows.length, 2, 'books full 0.4 + 0.6 TP execution after backoff recovery');
+      assert.deepEqual(position.celestialBodies, [], 'closes body once full TP is booked');
+      assert.equal(sells.length, 0, 'places no replacement TP');
+    });
+
+    it('preserves durable partial 0.4 TP evidence across direct errors, contradictory empty/reduced results, and restart until full 0.4 + 0.6 recovers', async () => {
+      const { adapter, exchange, sells, addBody, passAt, restart } = makeFund(name);
+      const body = addBody();
+      const fillTime = Date.now() - 30 * MINUTE;
+
+      await passAt(0);
+      exchange.trades = [
+        { orderId: 'tp-old', tradeId: 'hist-tp-04', side: 'Sell', price: 110, size: 0.4, fee: 0, time: fillTime },
+      ];
+
+      // t=11min: transient direct failure -> preserves knownTpFilled = 0.4, no replacement.
+      let directMode = /** @type {'error'|'empty'|'reduced'|'full'} */ ('error');
+      adapter.getOrderFills = async (orderId) => {
+        if (directMode === 'error') throw new Error('transient 503');
+        if (directMode === 'empty') return [];
+        if (directMode === 'reduced') {
+          return [{
+            tradeId: 'direct-tp-02', orderId, productId: 'BTC-USD', side: 'SELL',
+            price: 110, size: 0.2, sizeInQuote: 22, commission: 0, totalCommission: 0,
+            rebate: 0, netFee: 0, liquidityIndicator: 'M',
+            tradeTime: new Date(fillTime).toISOString(),
+          }];
+        }
+        return [
+          {
+            tradeId: 'hist-tp-04', orderId, productId: 'BTC-USD', side: 'SELL',
+            price: 110, size: 0.4, sizeInQuote: 44, commission: 0, totalCommission: 0,
+            rebate: 0, netFee: 0, liquidityIndicator: 'M',
+            tradeTime: new Date(fillTime).toISOString(),
+          },
+          {
+            tradeId: 'direct-tp-06', orderId, productId: 'BTC-USD', side: 'SELL',
+            price: 110, size: 0.6, sizeInQuote: 66, commission: 0, totalCommission: 0,
+            rebate: 0, netFee: 0, liquidityIndicator: 'M',
+            tradeTime: new Date(fillTime + MINUTE).toISOString(),
+          },
+        ];
+      };
+
+      await passAt(11 * MINUTE);
+      assert.equal(body.tpOrderId, 'tp-old', 'retains TP on transient direct error');
+      assert.deepEqual(body.knownTpFilled, { orderId: 'tp-old', filledSize: 0.4 });
+      assert.equal(sells.length, 0);
+
+      // t=12min: contradictory empty [] direct -> retains TP and durable 0.4 high-water.
+      directMode = 'empty';
+      await passAt(12 * MINUTE);
+      assert.equal(body.tpOrderId, 'tp-old', 'retains TP on contradictory empty direct result');
+      assert.deepEqual(body.knownTpFilled, { orderId: 'tp-old', filledSize: 0.4 });
+      assert.equal(sells.length, 0);
+
+      // t=13min: contradictory reduced [0.2] direct -> retains TP and durable 0.4 high-water.
+      directMode = 'reduced';
+      await passAt(13 * MINUTE);
+      assert.equal(body.tpOrderId, 'tp-old', 'retains TP on reduced direct fills');
+      assert.deepEqual(body.knownTpFilled, { orderId: 'tp-old', filledSize: 0.4 });
+      assert.equal(sells.length, 0);
+
+      // Restart from disk: direct [] must still hold TP with 0 replacements.
+      const restarted = restart();
+      assert.deepEqual(restarted.position.celestialBodies[0].knownTpFilled, { orderId: 'tp-old', filledSize: 0.4 });
+      directMode = 'empty';
+      await passAt(14 * MINUTE);
+      assert.equal(restarted.position.celestialBodies[0].tpOrderId, 'tp-old', 'does not replace partial TP after restart on direct []');
+      assert.equal(sells.length, 0);
+
+      // Direct recovers full 0.4 + 0.6 -> books full TP cleanly, closes body, 0 replacements.
+      directMode = 'full';
+      await passAt(15 * MINUTE);
+      assert.equal(restarted.engine.getFillLedger().getFillsForOrder('tp-old').length, 2);
+      assert.deepEqual(restarted.position.celestialBodies, [], 'closes body once full TP recovers');
+      assert.equal(sells.length, 0, 'places no replacement TP');
     });
   });
 }
