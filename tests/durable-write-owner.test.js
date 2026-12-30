@@ -16,7 +16,10 @@ const ownsPublication = (source) => {
       || new RegExp(`fs\\.openSync\\(\\s*${escaped}\\s*,\\s*['"](?:w|a)`).test(source)
       || new RegExp(`fs\\.promises\\.(?:writeFile|appendFile)\\(\\s*${escaped}\\s*,`).test(source)
       || new RegExp(`fs\\.promises\\.copyFile\\([^,]+,\\s*${escaped}\\s*[,)]`).test(source)
-      || new RegExp(`fs\\.promises\\.open\\(\\s*${escaped}\\s*,\\s*['"](?:w|a)`).test(source);
+      || new RegExp(`fs\\.promises\\.open\\(\\s*${escaped}\\s*,\\s*['"](?:w|a)`).test(source)
+      || new RegExp(`fs\\.(?:writeFile|appendFile)\\(\\s*${escaped}\\s*,`).test(source)
+      || new RegExp(`fs\\.copyFile\\([^,]+,\\s*${escaped}\\s*[,)]`).test(source)
+      || new RegExp(`fs\\.open\\(\\s*${escaped}\\s*,\\s*['"](?:w|a)`).test(source);
   });
 };
 
@@ -33,6 +36,13 @@ test('publication discovery detects hard-link publishers and async rename/link p
   assert.equal(ownsPublication('await fs.promises.writeFile(tmp, data); await fs.promises.rename(tmp, target)'), true);
   assert.equal(ownsPublication("await fs.promises.open(tmp, 'wx'); await fs.promises.link(tmp, target)"), true);
   assert.equal(ownsPublication('await fs.promises.copyFile(src, tmp); await fs.promises.link(tmp, target)'), true);
+});
+
+test('publication discovery detects callback-style writes followed by a rename or link', () => {
+  assert.equal(ownsPublication('fs.writeFile(tmp, data, () => fs.rename(tmp, target, done))'), true);
+  assert.equal(ownsPublication("fs.open(tmp, 'w', (err, fd) => fs.link(tmp, target, done))"), true);
+  assert.equal(ownsPublication('fs.copyFile(src, tmp, () => fs.rename(tmp, target, done))'), true);
+  assert.equal(ownsPublication('fs.writeFile(other, bytes, done); fs.rename(source, quarantine, done)'), false);
 });
 
 test('publication discovery excludes async move-only renames and links without a write to the source', () => {
