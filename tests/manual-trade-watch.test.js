@@ -150,4 +150,168 @@ describe('pending manual trades on the reconcile tick (#3090)', () => {
 
     assert.equal(lookups, 1);
   });
+
+  it('checks due trades with bounded concurrency (default 4) and builds one importer per pass', async () => {
+    const trades = Array.from({ length: 10 }, (_, idx) => ({
+      id: `t-${idx}`,
+      status: idx % 2 === 0 ? STATUS.BUY_PENDING : STATUS.TP_PENDING,
+    }));
+    let importerBuilds = 0;
+    let inFlight = 0;
+    let maxInFlight = 0;
+    /** @type {string[]} */
+    const checked = [];
+    /** @type {Array<() => void>} */
+    const waiters = [];
+
+    const settle = createPendingManualTradeSettler({
+      getStore: () => ({ getAll: () => trades }),
+      getImporter: () => {
+        importerBuilds += 1;
+        return {
+          checkPendingBuy: async ({ tradeId }) => {
+            inFlight += 1;
+            maxInFlight = Math.max(maxInFlight, inFlight);
+            await new Promise((resolve) => { waiters.push(() => resolve(undefined)); });
+            inFlight -= 1;
+            checked.push(tradeId);
+          },
+        };
+      },
+      logger,
+    });
+
+    const pass = settle();
+    // Flush microtasks so secondary workers claim their first trades.
+    for (let i = 0; i < 6; i++) await Promise.resolve();
+    assert.equal(inFlight, 4, 'default concurrency caps active lookups at 4');
+    assert.equal(importerBuilds, 1, 'importer constructed once per pass');
+
+    while (checked.length < trades.length) {
+      const release = waiters.shift();
+      if (release) release();
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    await pass;
+
+    assert.equal(importerBuilds, 1);
+    assert.equal(maxInFlight, 4);
+    assert.deepEqual([...checked].sort(), trades.map((t) => t.id).sort());
+  });
+
+  it('honors custom concurrency and skips getImporter when stopped or nothing is due', async () => {
+    let storeCalls = 0;
+    let importerBuilds = 0;
+    const stoppedSettle = createPendingManualTradeSettler({
+      getStore: () => { storeCalls += 1; return { getAll: () => [{ id: 'a', status: STATUS.BUY_PENDING }] }; },
+      getImporter: () => { importerBuilds += 1; return { checkPendingBuy: async () => {} }; },
+      logger,
+    });
+    await stoppedSettle(() => false);
+    assert.equal(storeCalls, 0);
+    assert.equal(importerBuilds, 0);
+
+    const emptySettle = createPendingManualTradeSettler({
+      getStore: () => ({ getAll: () => [{ id: 'done', status: STATUS.COMPLETED }] }),
+      getImporter: () => { importerBuilds += 1; return { checkPendingBuy: async () => {} }; },
+      logger,
+    });
+    await emptySettle(() => true);
+    assert.equal(importerBuilds, 0);
+
+    const trades = Array.from({ length: 6 }, (_, idx) => ({ id: `c-${idx}`, status: STATUS.BUY_PENDING }));
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const customSettle = createPendingManualTradeSettler({
+      getStore: () => ({ getAll: () => trades }),
+      getImporter: () => {
+        importerBuilds += 1;
+        return {
+          checkPendingBuy: async () => {
+            inFlight += 1;
+            maxInFlight = Math.max(maxInFlight, inFlight);
+            await new Promise((resolve) => setImmediate(resolve));
+            inFlight -= 1;
+          },
+        };
+      },
+      logger,
+      concurrency: 2,
+    });
+    await customSettle();
+    assert.equal(importerBuilds, 1);
+    assert.equal(maxInFlight, 2);
+  });
+
+  it('finishes in-flight lookups on async mid-pass stop without marking unstarted trades checked', async () => {
+    let clock = 1_000_000;
+    let running = true;
+    const trades = Array.from({ length: 8 }, (_, idx) => ({ id: `m-${idx}`, status: STATUS.BUY_PENDING }));
+    /** @type {string[]} */
+    const started = [];
+    /** @type {string[]} */
+    const finished = [];
+    /** @type {Array<() => void>} */
+    const gates = [];
+
+    const settle = createPendingManualTradeSettler({
+      getStore: () => ({ getAll: () => trades }),
+      getImporter: () => ({
+        checkPendingBuy: async ({ tradeId }) => {
+          started.push(tradeId);
+          if (gates.length < 3 && started.length <= 3) {
+            await new Promise((resolve) => { gates.push(() => resolve(undefined)); });
+          }
+          finished.push(tradeId);
+        },
+      }),
+      logger,
+      now: () => clock,
+      concurrency: 3,
+    });
+
+    const firstPass = settle(() => running);
+    for (let i = 0; i < 6; i++) await Promise.resolve();
+    assert.deepEqual(started, ['m-0', 'm-1', 'm-2']);
+
+    // Flip running asynchronously mid-flight; a concurrent settle() is still guarded.
+    running = false;
+    await settle(() => true);
+    assert.deepEqual(started, ['m-0', 'm-1', 'm-2']);
+
+    for (const release of gates) release();
+    await firstPass;
+
+    assert.deepEqual(started, ['m-0', 'm-1', 'm-2']);
+    assert.deepEqual(finished, ['m-0', 'm-1', 'm-2']);
+
+    // Restarting immediately (same clock, < 60s) must check only the unstarted trades.
+    running = true;
+    await settle(() => running);
+    assert.deepEqual(started, ['m-0', 'm-1', 'm-2', 'm-3', 'm-4', 'm-5', 'm-6', 'm-7']);
+    assert.equal(finished.length, 8);
+  });
+
+  it('isolates per-trade failures across concurrent workers', async () => {
+    const trades = Array.from({ length: 6 }, (_, idx) => ({ id: `e-${idx}`, status: STATUS.BUY_PENDING }));
+    /** @type {string[]} */
+    const warnings = [];
+    /** @type {string[]} */
+    const succeeded = [];
+    const settle = createPendingManualTradeSettler({
+      getStore: () => ({ getAll: () => trades }),
+      getImporter: () => ({
+        checkPendingBuy: async ({ tradeId }) => {
+          await new Promise((resolve) => setImmediate(resolve));
+          if (tradeId === 'e-1' || tradeId === 'e-4') throw new Error(`boom ${tradeId}`);
+          succeeded.push(tradeId);
+        },
+      }),
+      logger: { warn: (msg) => warnings.push(msg) },
+    });
+
+    await settle();
+    assert.equal(warnings.length, 2);
+    assert.deepEqual([...succeeded].sort(), ['e-0', 'e-2', 'e-3', 'e-5']);
+  });
 });

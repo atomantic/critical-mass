@@ -3937,4 +3937,141 @@ describe('Manual Trade Import', () => {
       assert.equal(readManualTradesFile().trades.some((t) => t.id === paired.id), true);
     });
   });
+
+  describe('parallel recovery sweeps', () => {
+    it('recoverPendingRecoveryIntents bounds concurrency to 4, isolates errors, and preserves input order', async () => {
+      const trades = Array.from({ length: 8 }, (_, idx) => {
+        const trade = store.addManualSell({
+          sellOrderId: `sell-par-${idx}`,
+          sellPrice: 100000,
+          sellSize: 0.001,
+          sellQuoteAmount: 100,
+          sellTimestamp: 1700000000000 + idx,
+          sellFillTradeIds: [`sf-par-${idx}`],
+        });
+        store.recordRecoveryIntent(trade.id, { productId: PAIR, size: 0.001, price: 95000 });
+        return store.getById(trade.id);
+      });
+
+      const expectedOrder = store.getPendingRecoveryIntents().map((t) => t.id);
+      const byClientId = new Map(trades.map((t, idx) => [t.recoveryIntent.clientOrderId, { trade: t, idx }]));
+      let inFlight = 0;
+      let maxInFlight = 0;
+      /** @type {Array<{idx: number, resolve: () => void}>} */
+      const pendingLookups = [];
+
+      const adapter = {
+        ...createFakeAdapter(),
+        findOrderByClientOrderId: async (clientOrderId) => {
+          const entry = byClientId.get(clientOrderId);
+          assert.ok(entry, `unexpected clientOrderId ${clientOrderId}`);
+          inFlight += 1;
+          maxInFlight = Math.max(maxInFlight, inFlight);
+          await new Promise((resolve) => { pendingLookups.push({ idx: entry.idx, resolve: () => resolve(undefined) }); });
+          inFlight -= 1;
+          if (entry.idx === 2) throw new Error('exchange timeout on item 2');
+          if (entry.idx === 5) return null;
+          return { orderId: `rec-ord-${entry.idx}`, status: 'OPEN', filledSize: 0 };
+        },
+      };
+
+      const sweepPromise = createImporter({ adapter }).recoverPendingRecoveryIntents();
+      for (let i = 0; i < 6; i++) await Promise.resolve();
+      assert.equal(inFlight, 4, 'bounded concurrency limits active recovery lookups to 4');
+
+      // Release active lookups in reverse order to prove output order matches input order, not completion order.
+      while (pendingLookups.length > 0) {
+        const next = pendingLookups.pop();
+        if (next) next.resolve();
+        await sleepTick();
+      }
+
+      const results = await sweepPromise;
+      assert.equal(maxInFlight, 4);
+      assert.deepEqual(results.map((r) => r.tradeId), expectedOrder);
+      const byTradeId = new Map(results.map((r) => [r.tradeId, r]));
+      assert.equal(byTradeId.get(trades[0].id)?.adopted, true);
+      assert.equal(byTradeId.get(trades[0].id)?.orderId, 'rec-ord-0');
+      assert.equal(byTradeId.get(trades[2].id)?.blocked, true);
+      assert.match(String(byTradeId.get(trades[2].id)?.error), /exchange timeout on item 2/);
+      assert.equal(byTradeId.get(trades[5].id)?.released, true);
+      assert.equal(byTradeId.get(trades[7].id)?.adopted, true);
+      assert.equal(byTradeId.get(trades[7].id)?.orderId, 'rec-ord-7');
+    });
+
+    it('recoverPendingBodyIntents bounds concurrency to 4, isolates errors, logs warnings, and preserves input order', async () => {
+      const trades = Array.from({ length: 8 }, (_, idx) => {
+        const buyOrderId = `buy-par-${idx}`;
+        const trade = store.addManualBuy({
+          buyOrderId,
+          buyPrice: 95000,
+          buySize: 0.002,
+          buyQuoteAmount: 190,
+          buyTimestamp: 1700000001000 + idx,
+          buyFillTradeIds: [`bf-par-${idx}`],
+        });
+        store.recordBodyIntent(trade.id, {
+          id: `body-par-${idx}`,
+          tier: 'planet',
+          buyOrderId,
+          assetQty: 0.002,
+          costBasis: 190,
+          entryPrice: 95000,
+        });
+        return store.getById(trade.id);
+      });
+
+      const expectedOrder = store.getPendingBodyIntents().map((t) => t.buyOrderId);
+      let inFlight = 0;
+      let maxInFlight = 0;
+      /** @type {Array<{idx: number, resolve: () => void}>} */
+      const pendingInjects = [];
+      /** @type {string[]} */
+      const warnings = [];
+
+      const injectBody = async (body) => {
+        const idx = Number(body.id.replace('body-par-', ''));
+        inFlight += 1;
+        maxInFlight = Math.max(maxInFlight, inFlight);
+        await new Promise((resolve) => { pendingInjects.push({ idx, resolve: () => resolve(undefined) }); });
+        inFlight -= 1;
+        if (idx === 1) throw new Error('inject threw on item 1');
+        if (idx === 4) return { success: false, error: 'engine refused item 4' };
+        return { success: true, tpPlaced: true };
+      };
+
+      const sweepPromise = createImporter({
+        injectBody,
+        logger: { info: () => {}, warn: (msg) => warnings.push(msg), error: () => {} },
+      }).recoverPendingBodyIntents();
+
+      for (let i = 0; i < 6; i++) await Promise.resolve();
+      assert.equal(inFlight, 4, 'bounded concurrency limits active body recoveries to 4');
+
+      // Release in reverse order to verify input index order is preserved.
+      while (pendingInjects.length > 0) {
+        const next = pendingInjects.pop();
+        if (next) next.resolve();
+        await sleepTick();
+      }
+
+      const results = await sweepPromise;
+      assert.equal(maxInFlight, 4);
+      assert.deepEqual(results.map((r) => r.buyOrderId), expectedOrder);
+      const byBuyOrderId = new Map(results.map((r) => [r.buyOrderId, r]));
+      assert.equal(byBuyOrderId.get(trades[0].buyOrderId)?.success, true);
+      assert.equal(byBuyOrderId.get(trades[0].buyOrderId)?.bodyId, 'body-par-0');
+      assert.equal(byBuyOrderId.get(trades[1].buyOrderId)?.success, false);
+      assert.match(String(byBuyOrderId.get(trades[1].buyOrderId)?.error), /inject threw on item 1/);
+      assert.equal(byBuyOrderId.get(trades[4].buyOrderId)?.success, false);
+      assert.match(String(byBuyOrderId.get(trades[4].buyOrderId)?.error), /engine refused item 4/);
+      assert.equal(byBuyOrderId.get(trades[7].buyOrderId)?.success, true);
+      assert.equal(byBuyOrderId.get(trades[7].buyOrderId)?.bodyId, 'body-par-7');
+      assert.equal(
+        warnings.filter((w) => w.includes('recovery of buy buy-par-1') || w.includes('recovery of buy buy-par-4')).length,
+        2,
+        'failed body recoveries still emit warning logs',
+      );
+    });
+  });
 });
