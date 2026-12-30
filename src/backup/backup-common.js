@@ -83,6 +83,46 @@ const spawnAsync = (command, args, { cwd, timeout = SPAWN_TIMEOUT_MS, maxBytes }
   child.on('close', (status) => finish({ status, error: undefined }));
 });
 
+/**
+ * Run an async mapper over `items` with at most `concurrency` in-flight calls,
+ * preserving result order. Stops scheduling new work on the first error while
+ * waiting for already-started workers to settle before rethrowing, so callers
+ * can safely clean up staging directories without racing in-flight I/O.
+ * @template T, R
+ * @param {readonly T[]} items
+ * @param {number} concurrency
+ * @param {(item: T, index: number) => Promise<R>} fn
+ * @returns {Promise<R[]>}
+ */
+const mapWithConcurrency = async (items, concurrency, fn) => {
+  if (items.length === 0) return [];
+  const limit = Math.max(1, Math.min(concurrency, items.length));
+  /** @type {R[]} */
+  const results = new Array(items.length);
+  let nextIndex = 0;
+  let hasError = false;
+  /** @type {unknown} */
+  let firstError = null;
+  const worker = async () => {
+    while (!hasError) {
+      const index = nextIndex++;
+      if (index >= items.length) return;
+      try {
+        results[index] = await fn(items[index], index);
+      } catch (error) {
+        if (!hasError) {
+          hasError = true;
+          firstError = error;
+        }
+        return;
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: limit }, worker));
+  if (hasError) throw firstError;
+  return results;
+};
+
 const PLACEMENT_INTENT_LOCK = 'placement-intents.json.lock';
 const PLACEMENT_INTENT_LOCK_NAMES = [PLACEMENT_INTENT_LOCK, `${PLACEMENT_INTENT_LOCK}.reclaim`];
 const PLACEMENT_INTENT_CONTENDER_PREFIX = `${PLACEMENT_INTENT_LOCK}.new-`;
@@ -268,6 +308,28 @@ const resolveArchivePath = (filename, backupsDir) => {
 };
 
 /**
+ * Resolve an archive path asynchronously, rejecting bad names, missing files
+ * and non-regular files (symlink protection).
+ * @param {string} filename
+ * @param {string} backupsDir
+ * @returns {Promise<{ok: true, zipPath: string, error?: undefined} | {ok: false, zipPath?: undefined, error: string}>}
+ */
+const resolveArchivePathAsync = async (filename, backupsDir) => {
+  const nameError = backupFilenameError(filename);
+  if (nameError) return { ok: false, error: nameError };
+
+  const zipPath = path.join(backupsDir, filename);
+  let stat;
+  try {
+    stat = await fs.promises.lstat(zipPath);
+  } catch (err) {
+    return { ok: false, error: err?.code === 'ENOENT' ? 'Backup not found' : 'Failed to access backup file' };
+  }
+  if (!stat.isFile()) return { ok: false, error: 'Invalid backup file' };
+  return { ok: true, zipPath };
+};
+
+/**
  * Read and parse a JSON file. A missing file is not an error (value is null).
  * @param {string} file
  * @returns {{ok: true, value: Object|null} | {ok: false, error: string}}
@@ -310,11 +372,13 @@ module.exports = {
   FUND_STATE_MANIFEST_FILENAME,
   ROOT_COMPARE_MAX_BYTES,
   spawnAsync,
+  mapWithConcurrency,
   SILENT_LOGGER,
   resolvePaths,
   ensureBackupsDir,
   ensureBackupsDirAsync,
   resolveArchivePath,
+  resolveArchivePathAsync,
   readJsonFile,
   readEffectiveConfig,
   unzipMember,

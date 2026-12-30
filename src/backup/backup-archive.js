@@ -233,19 +233,22 @@ const checkArchivedDcaImports = (entries) => {
  * Archive-local checks for publication, listing, retention and the schedule anchor.
  * @param {string} zipPath
  * @param {{entries: string[], members: Map<string, string>}} archive
+ * @param {{deep?: boolean}} [options]
+ * @returns {Promise<{ok: boolean, error?: string, code?: string, transient?: boolean, entries?: string[], members?: Map<string, string>}>}
  */
 const checkArchiveRestorableAsync = async (zipPath, { entries, members }, { deep = true } = {}) => {
   const refusal = checkArchivedDcaImports(entries);
   if (refusal) return { ok: false, ...refusal };
   // Listing skips reading the accounting files; creation and restore staging
-  // still validate every payload.
-  if (!deep) return { ok: true };
+  // still validate every payload. Return parsed archive metadata so a later
+  // deep check on the same unchanged file can skip unzip -tq, -Z1, and -p.
+  if (!deep) return { ok: true, entries, members };
   return checkArchivePayloadsAsync(zipPath, members, archivePayloadMembers(entries));
 };
 
 /**
  * Validate an archive. Only listing may admit the supported pre-manifest format.
- * @returns {Promise<{ok: boolean, error?: string, code?: string, transient?: boolean}>}
+ * @returns {Promise<{ok: boolean, error?: string, code?: string, transient?: boolean, entries?: string[], members?: Map<string, string>}>}
  */
 const validateBackupArchiveAsync = async (zipPath, { allowLegacy = false, deep = true } = {}) => {
   const integrity = await spawnAsync('unzip', ['-tq', zipPath]);
@@ -309,8 +312,7 @@ module.exports = {
   inspectArchivePathsAsync,
   extractArchiveToStage,
   checkArchivedDcaImports,
-
-
+  checkArchiveRestorableAsync,
   validateBackupArchiveAsync,
   readArchiveManifestAsync,
   readManifestSnapshot,

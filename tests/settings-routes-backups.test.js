@@ -69,6 +69,12 @@ const setupFsMocks = (base) => {
   mock.method(fs, 'renameSync', () => {});
   mock.method(fs, 'mkdirSync', () => {});
   mock.method(fs, 'readdirSync', () => []);
+  mock.method(fs.promises, 'mkdir', async () => undefined);
+  mock.method(fs.promises, 'stat', async (filePath) => {
+    if (filePath === BACKUPS_DIR) return { mode: 0o700 };
+    throw Object.assign(new Error(`ENOENT: ${filePath}`), { code: 'ENOENT' });
+  });
+  mock.method(fs.promises, 'readdir', async () => []);
   supportConfigDescriptors(USER_CONFIG_FILE);
   mock.method(fs, 'rmdirSync', () => {}); // paired with the synthetic lock-directory creation
 };
@@ -283,6 +289,37 @@ describe('GET /api/backups async fund-state listing', () => {
     assert.equal(res.statusCode, 200);
     assert.deepEqual(calls, [{ cached: true }]);
     assert.deepEqual(res.body.fundStateBackups, expected);
+  });
+
+  it('awaits deleteBackupAsync for DELETE /api/backups/:filename', async () => {
+    const { loadWithFakes } = require('./helpers/module-fakes');
+    const deleted = [];
+    const registerRoutes = loadWithFakes('routes/settings-routes', {
+      'backup/backup-service': (actual) => ({
+        ...actual,
+        deleteBackupAsync: async (filename) => {
+          deleted.push(filename);
+          if (filename === 'backup-missing.zip') return { success: false, error: 'Backup not found' };
+          return { success: true };
+        },
+      }),
+    });
+    const app = createFakeApp();
+    registerRoutes(app, {
+      runBackup: () => assert.fail('unexpected backup'),
+      notifier: { updateConfig: () => {}, sendTest: async () => ({ success: true }), getStats: () => ({}) },
+      exchangeIPCMap: {},
+      rescheduleBackupTimer: () => {},
+    });
+
+    const okRes = await invoke(app, 'DELETE /api/backups/:filename', { params: { filename: 'backup-2026-01-01.zip' } });
+    assert.equal(okRes.statusCode, 200);
+    assert.deepEqual(okRes.body, { success: true });
+
+    const errRes = await invoke(app, 'DELETE /api/backups/:filename', { params: { filename: 'backup-missing.zip' } });
+    assert.equal(errRes.statusCode, 400);
+    assert.deepEqual(errRes.body, { success: false, error: 'Backup not found' });
+    assert.deepEqual(deleted, ['backup-2026-01-01.zip', 'backup-missing.zip']);
   });
 });
 
