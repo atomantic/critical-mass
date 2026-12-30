@@ -32,13 +32,12 @@ const newImportDraft = (order) => ({
  * an import still in flight keeps the submit button disabled when the
  * operator opens another order.
  */
-export function useImportPanel({ exchange, pairQuery, unaccountedOrders, onImported, disabled = false, operationLock, onMutation, onFeedback }) {
+export function useImportPanel({ exchange, pairQuery, unaccountedOrders, onImported, disabled = false, operationLock, onFeedback }) {
   const notify = useNotify()
   const [importDraft, setImportDraft] = useState(null) // the order being imported and its fields, or null
   const [importing, setImporting] = useState(false)
   const importingRef = useRef(false)
   const operationLockRef = useRef(operationLock)
-  const onMutationRef = useRef(onMutation)
   const onFeedbackRef = useRef(onFeedback)
   // Form validation stays inline in the panel; import results are toasts.
   const [importError, setImportError] = useState(null)
@@ -46,10 +45,6 @@ export function useImportPanel({ exchange, pairQuery, unaccountedOrders, onImpor
   useEffect(() => {
     operationLockRef.current = operationLock
   }, [operationLock])
-
-  useEffect(() => {
-    onMutationRef.current = onMutation
-  }, [onMutation])
 
   useEffect(() => {
     onFeedbackRef.current = onFeedback
@@ -75,7 +70,6 @@ export function useImportPanel({ exchange, pairQuery, unaccountedOrders, onImpor
     const release = operationLockRef.current ? operationLockRef.current.acquire('manual') : () => {}
     if (!release) return
     importingRef.current = true
-    onMutationRef.current?.()
     onFeedbackRef.current?.(null)
     setImporting(true)
     try {
