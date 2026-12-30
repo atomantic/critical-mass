@@ -1,4 +1,4 @@
-import { useContext, useEffect, useMemo, useState } from 'react'
+import { useContext, useEffect, useMemo, useRef, useState } from 'react'
 import RetryBanner from './ui/RetryBanner'
 import LoadingState from './ui/LoadingState'
 import PageHeader from './ui/PageHeader'
@@ -7,6 +7,8 @@ import Button from './ui/Button'
 import { SectionCard } from './ui/SectionCard'
 import { DurationInput, FormInput } from './ui/FormControls'
 import StickySaveBar from './ui/StickySaveBar'
+import ScrollableTableRegion from './ui/ScrollableTableRegion'
+import WorkspaceTabs from './ui/WorkspaceTabs'
 import { PRESET_FIELDS } from '../../../shared/regime-fields.mjs'
 import { apiPut } from '../utils/apiClient'
 import { AGGRESSIVENESS_LEVEL_META } from './regime/aggressiveness'
@@ -29,28 +31,25 @@ const TIER_ENTRIES = Object.entries(AGGRESSIVENESS_LEVEL_META)
 const TIER_IDS = TIER_ENTRIES.map(([id]) => id)
 const NARROW_VIEWPORT_QUERY = '(max-width: 1023px)'
 const DEFAULT_VISIBLE_CHIPS = 2
+const TAB_ID_PREFIX = 'preset-tier-tab'
 
 // Tailwind needs the full class names, so the shared level colours map here.
 const TIER_STYLES = {
   green: {
     text: 'text-emerald-400',
     chip: 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30 hover:bg-emerald-500/20',
-    tabActive: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40',
   },
   blue: {
     text: 'text-blue-400',
     chip: 'bg-blue-500/10 text-blue-300 border-blue-500/30 hover:bg-blue-500/20',
-    tabActive: 'bg-blue-500/15 text-blue-300 border-blue-500/40',
   },
   yellow: {
     text: 'text-amber-400',
     chip: 'bg-amber-500/10 text-amber-300 border-amber-500/30 hover:bg-amber-500/20',
-    tabActive: 'bg-amber-500/15 text-amber-300 border-amber-500/40',
   },
   red: {
     text: 'text-rose-400',
     chip: 'bg-rose-500/10 text-rose-300 border-rose-500/30 hover:bg-rose-500/20',
-    tabActive: 'bg-rose-500/15 text-rose-300 border-rose-500/40',
   },
 }
 
@@ -250,6 +249,8 @@ export default function AggressivenessPresets({
   const [activeTier, setActiveTier] = useState(TIER_IDS[0])
   const [expandedChipTiers, setExpandedChipTiers] = useState(() => new Set())
   const [resetRevisions, setResetRevisions] = useState(() => ({}))
+  const matrixRef = useRef(null)
+  const focusTierRef = useRef(null)
 
   const {
     data: presetsData,
@@ -293,8 +294,18 @@ export default function AggressivenessPresets({
   const handleResetTier = (level) => {
     if (!baselinePresets?.[level]) return
     setPreset(level, { ...baselinePresets[level] })
+    focusTierRef.current = level
     setResetRevisions(prev => ({ ...prev, [level]: (prev[level] || 0) + 1 }))
   }
+
+  // Reset unmounts its own button and remounts the tier's inputs, so focus the
+  // new first input once it exists.
+  useEffect(() => {
+    const tier = focusTierRef.current
+    if (!tier) return
+    focusTierRef.current = null
+    matrixRef.current?.querySelector(`[data-preset-cell="${tier}.${PRESET_FIELDS[0].key}"] input`)?.focus()
+  }, [resetRevisions])
 
   const handleDiscardAll = () => {
     resetPresets()
@@ -349,6 +360,17 @@ export default function AggressivenessPresets({
     [diffs, changedTiers, impactByTier, fundsState, duplicatePairs],
   )
 
+  // A string key keeps the tab list stable while the operator types.
+  const changedTierKey = changedTiers.join(',')
+  const tierTabs = useMemo(() => {
+    const changed = new Set(changedTierKey.split(','))
+    return TIER_ENTRIES.map(([id, { label }]) => ({
+      id,
+      label,
+      badge: changed.has(id) ? { label: 'Unsaved', tone: 'warning' } : undefined,
+    }))
+  }, [changedTierKey])
+
   const activeTierMeta = AGGRESSIVENESS_LEVEL_META[activeTier] || AGGRESSIVENESS_LEVEL_META[TIER_IDS[0]]
 
   return (
@@ -377,47 +399,32 @@ export default function AggressivenessPresets({
               )}
             </div>
 
-            <fieldset disabled={savingPresets} className="contents">
+            <fieldset ref={matrixRef} disabled={savingPresets} className="contents">
               {isNarrow ? (
                 <div className="space-y-4" data-preset-layout="mobile">
-                  <div
-                    role="tablist"
-                    aria-label="Aggressiveness tiers"
-                    className="grid grid-cols-2 sm:grid-cols-4 gap-1.5"
-                  >
-                    {TIER_ENTRIES.map(([id, { label, color }]) => {
-                      const selected = activeTier === id
-                      const styles = TIER_STYLES[color] || TIER_STYLES.blue
-                      const hasChanges = (diffsByTier[id]?.length || 0) > 0
-                      return (
-                        <Button
-                          key={id}
-                          role="tab"
-                          aria-selected={selected}
-                          variant="outline"
-                          size="compact-xs"
-                          onClick={() => setActiveTier(id)}
-                          className={`border font-medium justify-between gap-1.5 ${
-                            selected
-                              ? styles.tabActive
-                              : 'border-gray-700 bg-gray-800/70 text-gray-300 hover:text-white'
-                          }`}
-                        >
-                          <span className="truncate">{label}</span>
-                          {hasChanges && (
-                            <span
-                              aria-label={`${label} has unsaved changes`}
-                              className="inline-block w-2 h-2 rounded-full bg-amber-400 shrink-0"
-                            />
-                          )}
-                        </Button>
-                      )
-                    })}
-                  </div>
+                  <WorkspaceTabs
+                    label="Aggressiveness tiers"
+                    idPrefix={TAB_ID_PREFIX}
+                    tabs={tierTabs}
+                    activeTab={activeTier}
+                    onChange={setActiveTier}
+                  />
 
+                  {/* Every tab keeps a panel for aria-controls; only the active one has content. */}
+                  {TIER_IDS.filter(id => id !== activeTier).map(id => (
+                    <div
+                      key={id}
+                      id={`${TAB_ID_PREFIX}-panel-${id}`}
+                      role="tabpanel"
+                      aria-labelledby={`${TAB_ID_PREFIX}-${id}`}
+                      hidden
+                    />
+                  ))}
                   <div
+                    key={activeTier}
+                    id={`${TAB_ID_PREFIX}-panel-${activeTier}`}
                     role="tabpanel"
-                    aria-label={`${activeTierMeta.label} preset parameters`}
+                    aria-labelledby={`${TAB_ID_PREFIX}-${activeTier}`}
                     className="space-y-4 bg-gray-800/50 border border-gray-700/80 rounded-lg p-3.5"
                   >
                     <TierFleetHeader
@@ -450,8 +457,13 @@ export default function AggressivenessPresets({
                   </div>
                 </div>
               ) : (
-                <div className="overflow-x-auto" data-preset-layout="desktop">
+                <ScrollableTableRegion
+                  overflow="x"
+                  aria-label="Global aggressiveness presets"
+                  data-preset-layout="desktop"
+                >
                   <table className="w-full border-collapse text-left min-w-[880px]">
+                    <caption className="sr-only">Global aggressiveness presets</caption>
                     <thead>
                       <tr className="border-b border-gray-700 align-top">
                         <th
@@ -505,7 +517,7 @@ export default function AggressivenessPresets({
                       ))}
                     </tbody>
                   </table>
-                </div>
+                </ScrollableTableRegion>
               )}
             </fieldset>
           </SectionCard>
