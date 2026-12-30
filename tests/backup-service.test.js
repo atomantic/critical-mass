@@ -1393,6 +1393,7 @@ case "$spec" in
   "$1|disk") echo "disk full" >&2; exit 50 ;;
   "$1|crc") exit 2 ;;
   "$1|kill") kill -TERM $$ ;;
+  "$1|exit"*) exit "\${spec#"$1|exit"}" ;;
 esac
 exec ${realUnzip} "$@"
 `, { mode: 0o755 });
@@ -1448,6 +1449,26 @@ exec ${realUnzip} "$@"
     assert.deepEqual((await listBackups()).map((b) => b.filename), [archive]);
   });
 
+  for (const code of [4, 7, 80]) {
+    it(`retries a backup after unzip exits ${code} (memory or interruption), instead of remembering it as invalid`, async () => {
+      failUnzip(`-tq|exit${code}`);
+      const verdict = await validateBackupArchiveAsync(archivePath, { allowLegacy: true });
+      assert.equal(verdict.transient, true);
+      assert.deepEqual(await listBackups(), []);
+      healUnzip();
+      assert.deepEqual((await listBackups()).map((b) => b.filename), [archive]);
+    });
+  }
+
+  it('inspect reports unzip exit 80 on the manifest read as verify-unavailable, not as a legacy archive', async () => {
+    failUnzip('-p|exit80');
+    const inspected = await inspectBackup(archive, { paths });
+    healUnzip();
+    assert.equal(inspected.success, false);
+    assert.equal(inspected.code, 'verify-unavailable');
+    assert.notEqual(inspected.legacy, true);
+  });
+
   it('keeps a CRC-style unzip failure cached as invalid, so it is not retried on every listing', async () => {
     failUnzip('-tq|crc');
     const verdict = await validateBackupArchiveAsync(archivePath, { allowLegacy: true });
@@ -1486,6 +1507,13 @@ exec ${realUnzip} "$@"
       const malformed = await validateBackupArchiveAsync(badJsonZip, { allowLegacy: true });
       assert.equal(malformed.ok, false);
       assert.equal(malformed.transient, undefined, 'malformed JSON is a verdict on the archive');
+
+      // Exit 51 is an archive that ends early: real truncation, not this machine.
+      failUnzip('-tq|exit51');
+      const truncated = await validateBackupArchiveAsync(crcZip, { allowLegacy: true });
+      assert.equal(truncated.ok, false);
+      assert.equal(truncated.transient, undefined, 'an early end of archive is a verdict on the archive');
+      healUnzip();
     } finally {
       fs.rmSync(staging, { recursive: true, force: true });
     }

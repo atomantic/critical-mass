@@ -47,19 +47,34 @@ const archiveCorrupt = (detail) => ({
   error: `Archive failed its integrity check: ${detail}. No files were changed.`,
 });
 
+// Info-ZIP exits that describe this machine rather than the archive (unzip(1)):
+// 4-7 could not allocate memory, 50 the disk filled, 80 the user aborted. Exit 51
+// (the archive ended early) is real truncation and stays a verdict on the archive.
+const TRANSIENT_UNZIP_DETAIL = new Map([
+  [4, 'unzip ran out of memory'],
+  [5, 'unzip ran out of memory'],
+  [6, 'unzip ran out of memory'],
+  [7, 'unzip ran out of memory'],
+  [50, 'the disk is full'],
+  [80, 'unzip was interrupted'],
+]);
+
 /**
- * A spawn error, a timeout, Info-ZIP exit 50 (disk full) or a process killed by a
+ * A spawn error, a timeout, one of the exits above, or a process killed by a
  * signal (spawnAsync reports that as a null status) says something about this
  * machine, not about the archive, so the verdict must not be remembered. unzip
  * never exits with a null status on its own.
  * @param {{status?: number|null, error?: Error}} result
  */
-const isTransientSpawnFailure = (result) => Boolean(result.error) || result.status === 50 || result.status === null;
+const isTransientSpawnFailure = (result) => Boolean(result.error)
+  || result.status === null
+  || TRANSIENT_UNZIP_DETAIL.has(result.status);
 
 /** What went wrong on this machine, for the operator. */
 const transientDetail = (result) => {
   if (result.error) return result.error.message;
-  return result.status === null ? 'unzip was interrupted before it finished' : 'the disk is full';
+  if (result.status === null) return 'unzip was interrupted before it finished';
+  return TRANSIENT_UNZIP_DETAIL.get(result.status) ?? `unzip exited ${result.status}`;
 };
 
 /**
