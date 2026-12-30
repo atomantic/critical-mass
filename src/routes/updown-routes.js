@@ -7,8 +7,8 @@
  */
 
 const { createContextLogger } = require('../logger');
-const { parsePaging, pagedEnvelope, sendValidationErrors } = require('./route-utils');
-const { readLastArchive } = require('../updown/source-switch');
+const { parsePaging, pagedEnvelope, sendValidationErrors, asyncRoute } = require('./route-utils');
+const { readLastArchiveAsync } = require('../updown/source-switch');
 const { validateConfigUpdate } = require('../schema-validate');
 const { UPDOWN_CONFIG_SCHEMA } = require('../config/settings/updown');
 const { stripImageMetadata } = require('../updown/image-metadata');
@@ -159,7 +159,7 @@ const parseExpiryToMs = (value) => {
 
 /**
  * @param {import('./route-utils').RouteRegistrar} app
- * @param {{updownService: Object, tradeLog: ReturnType<typeof import('../updown/trade-log').createTradeLog>, visionClient: ReturnType<typeof import('../updown/vision-client').createVisionClient>, readScorecardAnalysis: ReturnType<typeof import('../updown/scorecard-journal-reader').createScorecardJournalReader>, upDipPaper?: any, upDipShadow?: any, upDipSwing?: any, upDipHeld?: any, appQuotes?: any, cryptocomCandles?: any, io?: any, DATA_DIR: string, providers: Pick<ReturnType<typeof import('../ai/provider-store').createProviderStore>, 'list' | 'get' | 'chat'>}} deps
+ * @param {{updownService: Object, tradeLog: ReturnType<typeof import('../updown/trade-log').createTradeLog>, visionClient: ReturnType<typeof import('../updown/vision-client').createVisionClient>, readScorecardAnalysis: ReturnType<typeof import('../updown/scorecard-journal-reader').createScorecardJournalReader>, upDipPaper?: any, upDipShadow?: any, upDipSwing?: any, upDipHeld?: any, appQuotes?: any, cryptocomCandles?: any, io?: any, DATA_DIR: string, providers: Pick<ReturnType<typeof import('../ai/provider-store').createProviderStore>, 'list' | 'get' | 'chat'> & Partial<Pick<ReturnType<typeof import('../ai/provider-store').createProviderStore>, 'listAsync'>>}} deps
  */
 const registerUpdownRoutes = (app, deps) => {
   const {
@@ -186,13 +186,31 @@ const registerUpdownRoutes = (app, deps) => {
     }
   };
 
+  const readVisionProvidersAsync = async (read, fallback, route) => {
+    try {
+      return await read();
+    } catch (error) {
+      // UpDown treats malformed provider JSON as an empty configuration.
+      if (error.code !== 'ERR_INVALID_JSON') throw error;
+      updownRouteLogger(route).error(error.message, { action: 'read-providers', error: error.message, code: error.code });
+      return fallback;
+    }
+  };
+
   // --- AI Vision: providers list ---
-  app.get('/api/updown/providers', (req, res) => {
-    const result = readVisionProviders(() => providers.list({ withStoredIds: true }).providers, [], '/api/updown/providers')
+  app.get('/api/updown/providers', asyncRoute(async (req, res) => {
+    const list = await readVisionProvidersAsync(
+      async () => (providers.listAsync
+        ? await providers.listAsync({ withStoredIds: true })
+        : providers.list({ withStoredIds: true })).providers,
+      [],
+      '/api/updown/providers',
+    );
+    const result = list
       .filter((p) => p.type === 'api' && p.enabled)
       .map(({ id, name, models, defaultModel }) => ({ id, name: name || id, models: models || [], defaultModel }));
     res.json({ success: true, providers: result });
-  });
+  }));
 
   // --- AI Vision: screenshot analysis ---
   app.post('/api/updown/screenshot', async (req, res) => {
@@ -364,10 +382,10 @@ const registerUpdownRoutes = (app, deps) => {
   });
 
   // --- Price source: the setting, the paper history's stamp, and the last archive ---
-  app.get('/api/updown/config', (req, res) => {
+  app.get('/api/updown/config', asyncRoute(async (req, res) => {
     const { priceSource, stateSource } = updownService.getSourceInfo?.() ?? updownService.getStatus?.() ?? {};
-    res.json({ success: true, priceSource, stateSource, lastArchive: readLastArchive(DATA_DIR) });
-  });
+    res.json({ success: true, priceSource, stateSource, lastArchive: await readLastArchiveAsync(DATA_DIR) });
+  }));
 
   // Switching archives the paper history and restarts UpDown on the new source.
   app.put('/api/updown/config', async (req, res) => {
@@ -435,19 +453,27 @@ const registerUpdownRoutes = (app, deps) => {
   });
 
   // --- Up dip setup: PAPER recommendations only (no order paths) ---
-  app.get('/api/updown/up-dip', (req, res) => {
+  app.get('/api/updown/up-dip', asyncRoute(async (req, res) => {
     if (!upDipPaper) return res.status(503).json({ success: false, error: 'Up dip paper tracker not running' });
     // shadow: the daily-trend-filtered SHADOW paper book; swing: the multi-day SWING
     // paper book (each null when not running).
-    const paper = upDipPaper.getStatus();
-    res.json({ success: true, ...paper, shadow: upDipShadow ? upDipShadow.getStatus() : null,
-      swing: upDipSwing ? upDipSwing.getStatus() : null,
+    const readStatus = (service) => (service.getStatusAsync ? service.getStatusAsync() : service.getStatus());
+    const [paper, shadow, swing, quotes] = await Promise.all([
+      readStatus(upDipPaper),
+      upDipShadow ? readStatus(upDipShadow) : null,
+      upDipSwing ? readStatus(upDipSwing) : null,
+      appQuotes ? readStatus(appQuotes) : undefined,
+    ]);
+    const held = upDipHeld
+      ? (upDipHeld.getStatusAsync ? await upDipHeld.getStatusAsync(paper.latest) : upDipHeld.getStatus(paper.latest))
+      : undefined;
+    res.json({ success: true, ...paper, shadow, swing,
       // held: the operator's own contract (null when none is tracked; absent when not running).
-      ...(upDipHeld ? { held: upDipHeld.getStatus(paper.latest) } : {}),
+      ...(upDipHeld ? { held } : {}),
       // quotes: the app's spread in force, listing and source comparison.
-      ...(appQuotes ? { quotes: appQuotes.getStatus() } : {}),
+      ...(appQuotes ? { quotes } : {}),
       ...(cryptocomCandles ? { candles: cryptocomCandles.getStatus() } : {}) });
-  });
+  }));
 
   // An app quote the operator confirmed. `preview: true` only checks it.
   app.post('/api/updown/app-quotes', (req, res) => {

@@ -10,6 +10,7 @@
  */
 
 const fs = require('fs');
+const path = require('path');
 const { expiryMs, maxPayoutForRange } = require('./app-order-history');
 const { nextExpiryMs } = require('./up-dip-setup');
 const { parseFiniteNumber } = require('./vision-client');
@@ -90,18 +91,25 @@ const createAppQuotes = ({ statePath, readJSON, writeJSON, asyncJsonWriter, getL
   let cache = null;
   /** @type {AppQuote[] | null} */
   let pendingQuotes = null;
+  let writeGen = 0;
+  /** @type {string | null} */
+  let lastLoggedCorruptSig = null;
+
+  /** @param {fs.BigIntStats} stat */
+  const fileSignature = (stat) => `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`;
+
   /** @returns {AppQuote[]} */
   const read = () => {
     if (asyncJsonWriter && pendingQuotes !== null) {
       if (asyncJsonWriter.isPending(statePath)) return pendingQuotes;
       pendingQuotes = null;
     }
-    const stat = fs.statSync(statePath, { throwIfNoEntry: false });
+    const stat = fs.statSync(statePath, { throwIfNoEntry: false, bigint: true });
     if (!stat) {
       cache = null;
       return [];
     }
-    const signature = `${stat.size}:${stat.mtimeMs}`;
+    const signature = fileSignature(stat);
     if (cache?.signature === signature) return cache.quotes;
     if (quarantineIfUnreadable(statePath, logger)) {
       cache = null;
@@ -110,11 +118,114 @@ const createAppQuotes = ({ statePath, readJSON, writeJSON, asyncJsonWriter, getL
     const stored = readJSON(statePath, null)?.quotes;
     const quotes = Array.isArray(stored) ? stored : [];
     cache = { signature, quotes };
+    lastLoggedCorruptSig = null;
+    return quotes;
+  };
+
+  /**
+   * Read-only async reader for HTTP GET paths. Never renames or quarantines
+   * `statePath` so a concurrent writer or backup restore cannot lose valid
+   * state to a blind rename; synchronous write/background paths still
+   * quarantine corrupt files via `read()` before any persist can overwrite them.
+   * @param {boolean} [retried]
+   * @returns {Promise<AppQuote[]>}
+   */
+  const readAsync = async (retried = false) => {
+    if (asyncJsonWriter && pendingQuotes !== null) {
+      if (asyncJsonWriter.isPending(statePath)) return pendingQuotes;
+      pendingQuotes = null;
+    }
+    const startGen = writeGen;
+    let stat;
+    try {
+      stat = await fs.promises.stat(statePath, { bigint: true });
+    } catch (err) {
+      if (err?.code === 'ENOENT') {
+        if (writeGen === startGen) {
+          cache = null;
+          lastLoggedCorruptSig = null;
+        }
+        return [];
+      }
+      throw err;
+    }
+    const signature = fileSignature(stat);
+    if (cache?.signature === signature && writeGen === startGen) return cache.quotes;
+
+    let content;
+    try {
+      content = await fs.promises.readFile(statePath, 'utf8');
+    } catch (err) {
+      if (err?.code === 'ENOENT') {
+        if (writeGen === startGen) {
+          cache = null;
+          lastLoggedCorruptSig = null;
+        }
+        return [];
+      }
+      throw err;
+    }
+    if (asyncJsonWriter && pendingQuotes !== null && asyncJsonWriter.isPending(statePath)) {
+      return pendingQuotes;
+    }
+    let afterStat = null;
+    try {
+      afterStat = await fs.promises.stat(statePath, { bigint: true });
+    } catch (err) {
+      if (err?.code === 'ENOENT') {
+        if (writeGen === startGen) {
+          cache = null;
+          lastLoggedCorruptSig = null;
+        }
+        return [];
+      }
+      throw err;
+    }
+    const afterSignature = fileSignature(afterStat);
+    const unchanged = afterSignature === signature && writeGen === startGen;
+
+    if (!content.trim()) {
+      if (unchanged) {
+        cache = { signature, quotes: [] };
+        lastLoggedCorruptSig = null;
+      }
+      return [];
+    }
+    let parsed;
+    let reason = null;
+    try {
+      parsed = JSON.parse(content);
+      if (!(parsed && typeof parsed === 'object' && !Array.isArray(parsed))) {
+        reason = 'not a JSON object';
+      }
+    } catch (err) {
+      reason = err.message;
+    }
+    if (reason !== null) {
+      // File or in-process writer changed while reading; re-read once to observe the replacement.
+      if (!unchanged && !retried) return readAsync(true);
+      if (writeGen === startGen) cache = null;
+      if (lastLoggedCorruptSig !== signature) {
+        lastLoggedCorruptSig = signature;
+        logger.error(`❌ ${path.basename(statePath)} is unreadable (${reason}); leaving file untouched on read-only async GET and using defaults`, {
+          filePath: statePath,
+          error: reason,
+        });
+      }
+      return [];
+    }
+    const quotes = Array.isArray(parsed.quotes) ? parsed.quotes : [];
+    if (unchanged) {
+      cache = { signature, quotes };
+      lastLoggedCorruptSig = null;
+    }
     return quotes;
   };
 
   const save = (quotes) => {
+    writeGen++;
     cache = null;
+    lastLoggedCorruptSig = null;
     if (asyncJsonWriter) {
       pendingQuotes = quotes;
       asyncJsonWriter.enqueue(statePath, { quotes });
@@ -218,6 +329,8 @@ const createAppQuotes = ({ statePath, readJSON, writeJSON, asyncJsonWriter, getL
   /** BTC dollars a side for a range: the newest quote under 24 hours old, else the default. */
   const halfSpread = (range) => spreadFrom(read(), range, clock());
 
+  const halfSpreadAsync = async (range) => spreadFrom(await readAsync(), range, clock());
+
   const listing = (quotes, expiry) => newest(quotes.filter((q) => q.range === 2000 && q.expiry === expiry));
 
   /**
@@ -230,8 +343,7 @@ const createAppQuotes = ({ statePath, readJSON, writeJSON, asyncJsonWriter, getL
     return seen ? pickOnGrid(price, seen.floor, expiry, params) : null;
   };
 
-  const getStatus = () => {
-    const quotes = read();
+  const buildStatus = (quotes) => {
     const now = clock();
     return {
       spread: { 2000: spreadFrom(quotes, 2000, now), 500: spreadFrom(quotes, 500, now) },
@@ -242,7 +354,11 @@ const createAppQuotes = ({ statePath, readJSON, writeJSON, asyncJsonWriter, getL
     };
   };
 
-  return { check, record, remove, halfSpread, pick, getStatus, flush };
+  const getStatus = () => buildStatus(read());
+
+  const getStatusAsync = async () => buildStatus(await readAsync());
+
+  return { check, record, remove, halfSpread, halfSpreadAsync, pick, getStatus, getStatusAsync, flush };
 };
 
 module.exports = { createAppQuotes, pickOnGrid, DEFAULT_HALF_SPREAD };

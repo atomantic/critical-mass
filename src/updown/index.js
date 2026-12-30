@@ -53,6 +53,7 @@ const createFeature = (ctx, built) => {
     logger: upDipLogger,
   });
   const getUpDipHalfSpread = (range) => appQuotes.halfSpread(range).value;
+  const getUpDipHalfSpreadAsync = async (range) => (await appQuotes.halfSpreadAsync(range)).value;
   const updownService = createUpDownService(io, {
     readJSON, writeJSON, asyncJsonWriter, DATA_DIR,
     priceSources: createPriceSources({ candleCache, cryptocomCandles }),
@@ -89,6 +90,7 @@ const createFeature = (ctx, built) => {
     getCandles: cryptocomCandles.getWitnessedCandles,
     getCoinbaseCandles,
     getHalfSpread: getUpDipHalfSpread,
+    getHalfSpreadAsync: getUpDipHalfSpreadAsync,
     statePath: path.join(DATA_DIR, 'updown', 'up-dip-held.json'),
     readJSON,
     writeJSON,
@@ -98,6 +100,7 @@ const createFeature = (ctx, built) => {
   const upDipPaper = createUpDipPaper({
     getCandles: cryptocomCandles.getWitnessedCandles,
     getHalfSpread: getUpDipHalfSpread,
+    getHalfSpreadAsync: getUpDipHalfSpreadAsync,
     pick: appQuotes.pick,
     archiveDir: upDipArchiveDir,
     statePath: path.join(DATA_DIR, 'updown', 'up-dip-paper.json'),
@@ -119,6 +122,7 @@ const createFeature = (ctx, built) => {
   const upDipShadow = createUpDipPaper({
     getCandles: cryptocomCandles.getWitnessedCandles,
     getHalfSpread: getUpDipHalfSpread,
+    getHalfSpreadAsync: getUpDipHalfSpreadAsync,
     pick: appQuotes.pick,
     archiveDir: upDipArchiveDir,
     statePath: path.join(DATA_DIR, 'updown', 'up-dip-paper-shadow.json'),
@@ -137,6 +141,7 @@ const createFeature = (ctx, built) => {
   const upDipSwing = createUpDipPaper({
     getCandles: cryptocomCandles.getWitnessedCandles,
     getHalfSpread: getUpDipHalfSpread,
+    getHalfSpreadAsync: getUpDipHalfSpreadAsync,
     pick: appQuotes.pick,
     archiveDir: upDipArchiveDir,
     statePath: path.join(DATA_DIR, 'updown', 'up-dip-paper-swing.json'),

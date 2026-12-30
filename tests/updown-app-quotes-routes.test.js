@@ -14,8 +14,8 @@ const setup = ({ appQuotes, io, cryptocomCandles } = {}) => {
   });
   const call = (key, body) => {
     const res = { statusCode: 200, body: null, status(c) { this.statusCode = c; return this; }, json(b) { this.body = b; return this; } };
-    handlers[key]({ query: {}, params: {}, body }, res);
-    return res;
+    const result = handlers[key]({ query: {}, params: {}, body }, res);
+    return result && typeof result.then === 'function' ? result.then(() => res) : res;
   };
   return { call, emitted };
 };
@@ -93,14 +93,14 @@ describe('DELETE /api/updown/app-quotes/:recordedAt', () => {
 });
 
 describe('GET /api/updown/up-dip', () => {
-  it('reports quotes when running and omits them otherwise', () => {
-    assert.deepEqual(setup({ appQuotes: fake() }).call('GET /api/updown/up-dip').body.quotes, { listingSeen: true });
-    assert.equal('quotes' in setup().call('GET /api/updown/up-dip').body, false);
+  it('reports quotes when running and omits them otherwise', async () => {
+    assert.deepEqual((await setup({ appQuotes: fake() }).call('GET /api/updown/up-dip')).body.quotes, { listingSeen: true });
+    assert.equal('quotes' in (await setup().call('GET /api/updown/up-dip')).body, false);
   });
 
-  it('reports candle status when running and omits it otherwise', () => {
+  it('reports candle status when running and omits it otherwise', async () => {
     const status = { seeded: true, witnessPending: false, waitingFor: null, substitutesLastHour: 0, gapsLastHour: 0 };
-    assert.deepEqual(setup({ cryptocomCandles: { getStatus: () => status } }).call('GET /api/updown/up-dip').body.candles, status);
-    assert.equal('candles' in setup().call('GET /api/updown/up-dip').body, false);
+    assert.deepEqual((await setup({ cryptocomCandles: { getStatus: () => status } }).call('GET /api/updown/up-dip')).body.candles, status);
+    assert.equal('candles' in (await setup().call('GET /api/updown/up-dip')).body, false);
   });
 });
