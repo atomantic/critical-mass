@@ -51,6 +51,9 @@ function validateNotificationsDraft(config) {
   return validateFields(values, rules)
 }
 
+// Fields that exist only in the draft; neither is sent to the server as is.
+const DRAFT_ONLY = { rawToken: '', clearToken: false }
+
 const readConfig = async options => {
   const result = await apiGet('/api/notifications/config', options)
   return result.ok || result.status === 0
@@ -81,8 +84,7 @@ function NotificationsConfig() {
   // Re-read when the gateway reconnects or the tab is shown again; a failure
   // with settings on screen shows the inline warning instead of the page error.
   useRealtimeRefresh({ onRefresh: reload })
-  // rawToken and clearToken exist only in the draft; neither is sent as is.
-  const savedConfig = useMemo(() => data && { ...data, rawToken: '', clearToken: false }, [data])
+  const savedConfig = useMemo(() => data && { ...data, ...DRAFT_ONLY }, [data])
 
   const saveConfig = async ({ rawToken, clearToken, ...config }, baseline) => {
     const events = Object.fromEntries(
@@ -108,7 +110,7 @@ function NotificationsConfig() {
     if (!result.data?.config) throw new Error('Saved settings could not be confirmed')
     setData(result.data.config)
     fetchStats()
-    return { ...result.data.config, rawToken: '', clearToken: false }
+    return { ...result.data.config, ...DRAFT_ONLY }
   }
 
   const { draft: config, setField, dirty, saving, reset, submit } = useDraftConfig({ saved: savedConfig, save: saveConfig })
