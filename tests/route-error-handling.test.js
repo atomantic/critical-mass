@@ -15,6 +15,7 @@ const path = require('path');
 const fs = require('fs');
 
 const { errorMiddleware } = require('../src/gateway/error-middleware');
+const { stripStackFrames } = require('../src/gateway/ai-security');
 const { asyncRoute, engineError } = require('../src/routes/route-utils');
 const { IPC_ERROR_CODE } = require('../src/ipc/ipc-protocol');
 const { createOperatorAuth } = require('../src/gateway/operator-auth');
@@ -165,6 +166,43 @@ describe('route error handling (issue #530)', () => {
     } finally {
       await close(server);
     }
+  });
+
+  describe('stripStackFrames', () => {
+    const frames = [
+      '\n    at handler (/srv/app/routes/x.js:10:5)',
+      '\n    at async Promise.all (index 0)',
+      '\n    at Array.map (<anonymous>)',
+      '\n    at new Store (node:internal/x:1:2)',
+      '\n    at /srv/My Projects/app.js:3:4',
+      '\n    at <anonymous>',
+    ];
+    for (const frame of frames) {
+      it(`removes the frame ${JSON.stringify(frame.trim())} and everything after it`, () => {
+        assert.equal(stripStackFrames(`boom${frame}\n    at next (/x.js:1:1)`), 'boom');
+      });
+    }
+
+    it('keeps ordinary multi-line messages, including time and host:port lines', () => {
+      const message = 'service status:\nat 12:30 the service restarts\nat least two (see docs)\nplease retry';
+      assert.equal(stripStackFrames(message), message);
+    });
+
+    it('returns an empty string for non-strings', () => {
+      assert.equal(stripStackFrames(undefined), '');
+      assert.equal(stripStackFrames(42), '');
+    });
+
+    it('strips frames from a 5xx response body', async () => {
+      const app = buildThrowingApp(() => new Error('engine failed\n    at Array.map (<anonymous>)\n    at x (/y.js:1:2)'));
+      const { server, baseUrl } = await listen(app);
+      try {
+        const res = await fetch(`${baseUrl}/api/boom`);
+        assert.deepStrictEqual(await res.json(), { success: false, error: 'engine failed' });
+      } finally {
+        await close(server);
+      }
+    });
   });
 
   describe('credentials never reach the response body or the error log', () => {

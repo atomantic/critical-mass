@@ -37,14 +37,19 @@ const scrubSecretText = (text, secrets = []) => {
     .replace(/sk-[A-Za-z0-9_-]{8,}/g, REDACTED);
 };
 
+// A V8 frame line is `at [async|new] <name> (<location>)` or a bare `at <location>`, where the
+// location ends in `:line[:col]`, `<anonymous>`, `native` or `index N`. The line must end there,
+// so an ordinary line such as `at 12:30 the service restarts` is not a frame.
+const STACK_FRAME_LINE = /\r?\n\s*at\s+(?:(?:async|new)\s+)?(?:[^\n]*\((?:[^\n]*:\d+(?::\d+)?|<anonymous>|native|index \d+)\)|[^\n]*:\d+(?::\d+)?|<anonymous>|native)\s*(?=\r?\n|$)/;
+
 /**
- * Drop V8 stack frames (`\n    at fn (file:line:col)`) from an error message,
- * keeping the message's own lines. Non-strings yield ''.
+ * Drop V8 stack frames from an error message, from the first frame line to the end, keeping the
+ * message's own lines. Non-strings yield ''.
  * @param {unknown} text
  */
 const stripStackFrames = (text) => {
   if (typeof text !== 'string') return '';
-  return text.replace(/\r?\n\s*at\s+(?:async\s+)?(?:[^\n]*\()?[^\s()]+:\d+(?::\d+)?\)?[\s\S]*$/, '');
+  return text.replace(new RegExp(`${STACK_FRAME_LINE.source}[\\s\\S]*$`), '');
 };
 
 /**
