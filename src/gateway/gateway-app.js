@@ -65,7 +65,7 @@ const tightenCredentialFileModes = (dataDir = DATA_DIR) => {
 // POST routes that never write under data/. Some wait minutes on a remote
 // service, so tracking them as writers would fail a backup after it had already
 // paused the live engines. Shutdown still waits for them.
-const READ_ONLY_POST_PATHS = /^\/api\/(updown\/screenshot|providers\/[^/]+\/test|notifications\/test|auth\/session|[^/]+\/test-connection|[^/]+\/regime\/unaccounted-fills)\/?$/i;
+const READ_ONLY_POST_PATHS = /^\/api\/(updown\/screenshot|providers\/(?:probe|[^/]+\/test)|notifications\/test|auth\/session|[^/]+\/test-connection|[^/]+\/regime\/unaccounted-fills)\/?$/i;
 
 /**
  * Ordered gateway feature factories. Shared sources register before the
