@@ -38,7 +38,7 @@ export function useElementSize() {
   return [ref, size]
 }
 
-// Pointer position relative to a pre-measured DOMRect (avoids per-event layout reads).
+// Pointer position relative to a measured DOMRect (avoids per-raw-event layout reads).
 export function pointInRect(clientX, clientY, rect) {
   return [clientX - rect.left, clientY - rect.top]
 }

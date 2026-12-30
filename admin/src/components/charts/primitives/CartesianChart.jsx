@@ -221,7 +221,6 @@ function InteractiveSvg({ width, svgHeight, ariaLabel, decorative, summaryId, to
   const hasActiveTooltip = Boolean(tooltip && index != null)
 
   const overlayNodeRef = useRef(null)
-  const overlayRectRef = useRef(null)
   const tooltipRef = useRef(null)
   const tooltipYRef = useRef(null)
   const activeIndexRef = useRef(null)
@@ -259,25 +258,6 @@ function InteractiveSvg({ width, svgHeight, ariaLabel, decorative, summaryId, to
   // Cancel any queued animation frame on unmount so stale callbacks cannot fire after teardown.
   useEffect(() => cancelPendingFrame, [cancelPendingFrame])
 
-  // Invalidate cached overlay bounds whenever chart dimensions or plot bounds change.
-  useEffect(() => {
-    overlayRectRef.current = null
-  }, [width, svgHeight, plot.x, plot.y, plot.width, plot.height])
-
-  // Invalidate cached overlay bounds on page/ancestor scroll or window resize while hovering.
-  useEffect(() => {
-    if (!hasActiveTooltip) return undefined
-    const invalidateRect = () => {
-      overlayRectRef.current = null
-    }
-    window.addEventListener('scroll', invalidateRect, { capture: true, passive: true })
-    window.addEventListener('resize', invalidateRect, { passive: true })
-    return () => {
-      window.removeEventListener('scroll', invalidateRect, { capture: true })
-      window.removeEventListener('resize', invalidateRect)
-    }
-  }, [hasActiveTooltip])
-
   // WCAG 2.2 SC 1.4.13 (SCR39): allow Escape to dismiss hover-triggered tooltips
   // without moving the pointer or changing keyboard focus.
   useEffect(() => {
@@ -292,14 +272,11 @@ function InteractiveSvg({ width, svgHeight, ariaLabel, decorative, summaryId, to
   const applyHover = useCallback((clientX, clientY) => {
     const { sampleCount: count, plot: curPlot, x: curX, width: curWidth, svgHeight: curSvgHeight } = latestRef.current
     if (!count) return
-    let rect = overlayRectRef.current
-    if (!rect) {
-      const node = overlayNodeRef.current
-      if (!node) return
-      rect = node.getBoundingClientRect()
-      overlayRectRef.current = rect
-    }
-    const [px, py] = pointInRect(clientX, clientY, rect)
+    const node = overlayNodeRef.current
+    if (!node) return
+    // Sample bounds once per processed frame rather than caching across frames so
+    // scroll-after-dismiss and sibling layout shifts never produce stale coordinates.
+    const [px, py] = pointInRect(clientX, clientY, node.getBoundingClientRect())
     const step = curX.step()
     const i = step ? Math.round(px / step) : 0
     const nextIndex = Math.max(0, Math.min(count - 1, i))
@@ -318,10 +295,6 @@ function InteractiveSvg({ width, svgHeight, ariaLabel, decorative, summaryId, to
       setActiveIndex((prev) => (prev === nextIndex ? prev : nextIndex))
     }
   }, [])
-
-  const onMouseEnter = (event) => {
-    overlayRectRef.current = event.currentTarget.getBoundingClientRect()
-  }
 
   const onMouseMove = (event) => {
     if (!sampleCount) return
@@ -344,7 +317,6 @@ function InteractiveSvg({ width, svgHeight, ariaLabel, decorative, summaryId, to
 
   const onMouseLeave = () => {
     cancelPendingFrame()
-    overlayRectRef.current = null
     activeIndexRef.current = null
     tooltipYRef.current = null
     setActiveIndex(null)
@@ -427,7 +399,6 @@ function InteractiveSvg({ width, svgHeight, ariaLabel, decorative, summaryId, to
             height={plot.height}
             fill="none"
             pointerEvents="all"
-            onMouseEnter={onMouseEnter}
             onMouseMove={onMouseMove}
             onMouseLeave={onMouseLeave}
           />

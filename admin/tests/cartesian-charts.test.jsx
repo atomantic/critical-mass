@@ -281,7 +281,7 @@ describe('CartesianChart', () => {
     expect(tickFormatter).toHaveBeenCalledTimes(initialAxisRenders)
   })
 
-  it('caches overlay rect, coalesces mousemoves per animation frame, and avoids re-renders on vertical moves within a bucket', () => {
+  it('coalesces mousemoves per animation frame, samples overlay rect once per processed frame, and avoids re-renders on vertical moves within a bucket', () => {
     stubBox(400, 200)
     const frames = new Map()
     let nextFrameId = 1
@@ -315,13 +315,12 @@ describe('CartesianChart', () => {
     )
 
     const overlay = container.querySelector('rect.overlay')
-    const rectSpy = vi.spyOn(overlay, 'getBoundingClientRect').mockReturnValue({
-      left: 65, top: 5, right: 395, bottom: 165, width: 330, height: 160, x: 65, y: 5, toJSON: () => {},
-    })
+    let overlayTop = 5
+    const rectSpy = vi.spyOn(overlay, 'getBoundingClientRect').mockImplementation(() => ({
+      left: 65, top: overlayTop, right: 395, bottom: overlayTop + 160, width: 330, height: 160, x: 65, y: overlayTop, toJSON: () => {},
+    }))
 
-    // Enter + initial hover reads getBoundingClientRect once and activates immediately.
-    fireEvent.mouseEnter(overlay)
-    expect(rectSpy).toHaveBeenCalledTimes(1)
+    // Initial hover reads getBoundingClientRect once and activates immediately.
     fireEvent.mouseMove(overlay, { clientX: 65, clientY: 25 })
     expect(rectSpy).toHaveBeenCalledTimes(1)
     expect(container.querySelector('.chart-tooltip p').textContent).toBe('at t0')
@@ -332,16 +331,17 @@ describe('CartesianChart', () => {
     const rendersAfterInitial = formatter.mock.calls.length
     const labelsAfterInitial = labelFormatter.mock.calls.length
 
-    // Vertical moves inside bucket 0 across multiple frames update tooltip transform directly
-    // with zero extra getBoundingClientRect calls and zero TooltipContent re-renders.
+    // Burst of vertical moves inside bucket 0 within one frame reads getBoundingClientRect once
+    // on frame flush (not per raw mousemove) and causes zero TooltipContent re-renders.
     fireEvent.mouseMove(overlay, { clientX: 65, clientY: 50 })
     fireEvent.mouseMove(overlay, { clientX: 65, clientY: 80 })
     fireEvent.mouseMove(overlay, { clientX: 65, clientY: 145 })
     expect(rafSpy).toHaveBeenCalledTimes(1)
+    expect(rectSpy).toHaveBeenCalledTimes(1)
     flushFrame()
     // y = plot.y(5) + (145 - 5) = 145 (> svgHeight / 2 = 100 -> flipped up).
     expect(tooltipWrapper.style.transform).toBe('translate(75px, calc(-100% + 135px))')
-    expect(rectSpy).toHaveBeenCalledTimes(1)
+    expect(rectSpy).toHaveBeenCalledTimes(2)
     expect(formatter).toHaveBeenCalledTimes(rendersAfterInitial)
     expect(labelFormatter).toHaveBeenCalledTimes(labelsAfterInitial)
 
@@ -359,34 +359,54 @@ describe('CartesianChart', () => {
     expect(tooltipRows(container)).toEqual(['Price : $11'])
     expect(tooltipWrapper.style.transform).toBe('translate(75px, calc(-100% + 135px))')
 
-    // Rapid horizontal burst across multiple buckets coalesces to 1 rAF and commits only the last point.
+    // Rapid horizontal burst across multiple buckets coalesces to 1 rAF, 1 rect read, and commits only the last point.
     const rendersBeforeBurst = formatter.mock.calls.length
     rafSpy.mockClear()
     for (let step = 1; step <= 9; step++) {
       fireEvent.mouseMove(overlay, { clientX: 65 + Math.round((330 * step) / 9), clientY: 30 })
     }
     expect(rafSpy).toHaveBeenCalledTimes(1)
+    expect(rectSpy).toHaveBeenCalledTimes(2)
     expect(formatter).toHaveBeenCalledTimes(rendersBeforeBurst)
     flushFrame()
     expect(container.querySelector('.chart-tooltip p').textContent).toBe('at t9')
     // Bucket 9: activeX = 395 (> 200 -> flipped left), y = 30 (<= 100 -> down).
     expect(tooltipWrapper.style.transform).toBe('translate(calc(-100% + 385px), 40px)')
     expect(formatter).toHaveBeenCalledTimes(rendersBeforeBurst + 1)
-    expect(rectSpy).toHaveBeenCalledTimes(1)
+    expect(rectSpy).toHaveBeenCalledTimes(3)
 
-    // Scroll invalidates the cached rect so the next hover frame re-measures once.
-    fireEvent(window, new Event('scroll'))
-    fireEvent.mouseMove(overlay, { clientX: 395, clientY: 40 })
+    // Sibling expansion / layout shift while actively hovering (without scroll or resize events)
+    // is reflected on the next processed frame.
+    overlayTop = 55
+    fireEvent.mouseMove(overlay, { clientX: 65, clientY: 80 })
     flushFrame()
-    expect(rectSpy).toHaveBeenCalledTimes(2)
+    // py = 80 - 55 = 25, y = plot.y(5) + 25 = 30 -> translate(75px, 40px).
+    expect(tooltipWrapper.style.transform).toBe('translate(75px, 40px)')
+    expect(rectSpy).toHaveBeenCalledTimes(4)
+
+    // Escape dismiss followed by scroll with the pointer still inside (no mouseLeave)
+    // reads the updated overlay rect on the next mouseMove instead of a stale cached top.
+    overlayTop = 5
+    fireEvent.mouseMove(overlay, { clientX: 65, clientY: 25 })
+    flushFrame()
+    expect(tooltipWrapper.style.transform).toBe('translate(75px, 35px)')
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(container.querySelector('.chart-tooltip')).toBeNull()
+    overlayTop = -45
+    fireEvent(window, new Event('scroll'))
+    const readsBeforePostScrollMove = rectSpy.mock.calls.length
+    fireEvent.mouseMove(overlay, { clientX: 65, clientY: 25 })
+    // py = 25 - (-45) = 70, y = plot.y(5) + 70 = 75 -> translate(75px, 85px).
+    expect(rectSpy).toHaveBeenCalledTimes(readsBeforePostScrollMove + 1)
+    expect(tooltipWrapper.style.transform).toBe('translate(75px, 85px)')
 
     // Keyboard navigation resets vertical placement to the plot midpoint (plot.y + plot.height / 2 = 85).
     const svg = screen.getByRole('application')
-    fireEvent.keyDown(svg, { key: 'ArrowLeft' })
-    expect(container.querySelector('.chart-tooltip p').textContent).toBe('at t8')
+    fireEvent.keyDown(svg, { key: 'ArrowRight' })
+    expect(container.querySelector('.chart-tooltip p').textContent).toBe('at t1')
     expect(tooltipWrapper.style.transform).toContain('95px)')
 
-    // mouseLeave invalidates the cached rect and cancels any queued rAF so stale frames cannot re-open tooltip.
+    // mouseLeave cancels any queued rAF so stale frames cannot re-open tooltip.
     fireEvent.mouseMove(overlay, { clientX: 100, clientY: 30 })
     expect(frames.size).toBe(1)
     fireEvent.mouseLeave(overlay)
@@ -397,8 +417,8 @@ describe('CartesianChart', () => {
     expect(container.querySelector('.chart-tooltip')).toBeNull()
 
     // Escape and blur also cancel queued animation frames without re-opening the tooltip.
+    overlayTop = 5
     fireEvent.mouseMove(overlay, { clientX: 65, clientY: 25 })
-    expect(rectSpy).toHaveBeenCalledTimes(3)
     fireEvent.mouseMove(overlay, { clientX: 200, clientY: 40 })
     expect(frames.size).toBe(1)
     fireEvent.keyDown(window, { key: 'Escape' })
