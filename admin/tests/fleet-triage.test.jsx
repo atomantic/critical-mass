@@ -493,6 +493,61 @@ describe('Fleet triage toolbar and card/table view switcher', () => {
     expect(solCard).toBeTruthy()
   })
 
+  it('sends the mode each card shows with engine actions and reloads the fund after a 409', async () => {
+    const posts = {}
+    let lifecycle = 'draining'
+    mockApi([
+      'GET /api/coinbase/regime/status?pair=BTC-USDC',
+      'GET /api/gemini/regime/status?pair=BTCUSD',
+      'GET /api/cryptocom/regime/status?pair=SOL_USD',
+      'POST /api/coinbase/regime/stop?pair=BTC-USDC',
+      'POST /api/gemini/regime/start?pair=BTCUSD',
+      'POST /api/cryptocom/regime/reopen?pair=SOL_USD',
+    ], async (url, options) => {
+      if (options?.method === 'POST') {
+        posts[url.split('/')[2]] = JSON.parse(options.body)
+        if (url.includes('/cryptocom/')) {
+          lifecycle = 'closed'
+          return Response.json({ success: false, error: 'Fund lifecycle is closed' }, { status: 409 })
+        }
+        return Response.json({ success: true })
+      }
+      if (url.includes('SOL_USD')) {
+        return Response.json({ status: {
+          ...makeStatus({ isRunning: false, cyclesCompleted: 27 }), isDryRun: true, lifecycle: { lifecycle },
+        } })
+      }
+      if (url.includes('BTCUSD')) {
+        // No mode reported: the request must not claim one.
+        return Response.json({ status: makeStatus({ isRunning: false, cyclesCompleted: 18 }) })
+      }
+      return Response.json({ status: { ...makeStatus({ cyclesCompleted: 42 }), isDryRun: false } })
+    })
+    const refresh = vi.fn(async () => [FLEET[0], FLEET[1], FLEET[3]])
+
+    const { ToastProvider } = await import('../src/components/ui/Toast')
+    render(
+      <ToastProvider>
+        <OverviewHost initial={[FLEET[0], FLEET[1], FLEET[3]]} refresh={refresh} />
+      </ToastProvider>,
+    )
+    const card = async (cycles) => within((await screen.findByText(`Cycles: ${cycles}`)).closest('.bg-gray-800'))
+
+    fireEvent.click((await card(42)).getByRole('button', { name: 'Stop' }))
+    fireEvent.click((await card(18)).getByRole('button', { name: 'Start' }))
+    const sol = await card(27)
+    fireEvent.click(sol.getByRole('button', { name: 'Reactivate' }))
+
+    expect(await screen.findByText(/Failed to reactivate fund \(cryptocom\/SOL_USD\)/)).toBeTruthy()
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Reactivate' })).toBeNull())
+    expect(refresh).toHaveBeenCalled()
+    expect(posts).toEqual({
+      coinbase: { expectedDryRun: false },
+      gemini: {},
+      cryptocom: { expectedLifecycle: 'draining', expectedDryRun: true },
+    })
+  })
+
   it('persists view and filter preferences across remounts and preserves them during live socket ticks', async () => {
     setupFleetApi()
     const { unmount } = render(<OverviewHost />)

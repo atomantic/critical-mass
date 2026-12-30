@@ -119,6 +119,7 @@ beforeEach(() => {
     'POST /api/coinbase/regime/stop?pair=BTC-USDC',
     'POST /api/gemini/regime/stop?pair=BTC-USDC',
     'PUT /api/gemini/config?pair=BTC-USDC',
+    'PUT /api/coinbase/config?pair=BTC-USDC',
     'DELETE /api/coinbase/funds/BTC-USDC',
   ], replyToApi)
 })
@@ -672,6 +673,60 @@ it('shows Closed in the selector and header when starting an already-drained fun
   fireEvent.click(selectorTrigger())
   expect(screen.getByRole('button', { name: /coinbase BTC-USDC Closed/ })).toBeTruthy()
   expect(fetch.mock.calls.filter(([url]) => url === '/api/exchanges')).toHaveLength(1)
+})
+
+it.each([
+  ['start', 'Start', false, true, 'active', { expectedDryRun: true }, status(true, false), 'Stop'],
+  ['stop', 'Stop', true, false, 'active', { expectedDryRun: false }, status(false), 'Start'],
+  ['reopen', 'Reactivate', true, true, 'draining', { expectedLifecycle: 'draining', expectedDryRun: true }, status(false, true, 'closed'), 'Reopen'],
+  ['reopen', 'Reopen', false, false, 'closed', { expectedLifecycle: 'closed', expectedDryRun: false }, status(false), 'Start'],
+])('sends what %s shows with %s and re-reads the fund after a 409', async (
+  endpoint, control, running, dryRun, lifecycle, body, serverStatus, nextControl,
+) => {
+  const request = replyToApi.getMockImplementation()
+  const postUrl = `/api/coinbase/regime/${endpoint}?pair=BTC-USDC`
+  replyToApi.mockImplementation((url, options) => url === postUrl && options?.method === 'POST'
+    ? Promise.resolve(Response.json({ success: false, error: 'Precondition refused' }, { status: 409 }))
+    : request(url, options))
+  let current = status(running, dryRun, lifecycle)
+  read.mockImplementation(url => url.includes('/regime/status') ? response(current) : response(config(111, dryRun)))
+  mount()
+  const button = await screen.findByRole('button', { name: control, exact: true })
+  const listReads = () => fetch.mock.calls.filter(([url]) => url === '/api/exchanges').length
+  expect(listReads()).toBe(1)
+
+  current = serverStatus
+  fireEvent.click(button)
+  expect(await screen.findByText(/Precondition refused/)).toBeTruthy()
+  await screen.findByRole('button', { name: nextControl, exact: true })
+  expect(listReads()).toBe(2)
+  const [, options] = fetch.mock.calls.find(([url, options]) => url === postUrl && options?.method === 'POST')
+  expect(JSON.parse(options.body)).toEqual(body)
+})
+
+it('starts with the mode just saved on the Config tab', async () => {
+  let dryRun = true
+  const request = replyToApi.getMockImplementation()
+  replyToApi.mockImplementation((url, options) => {
+    if (options?.method !== 'PUT') return request(url, options)
+    dryRun = false
+    return Promise.resolve(response({ success: true, config: config(111, false) }))
+  })
+  read.mockImplementation(url => url.includes('/regime/status')
+    ? response(status(false, dryRun))
+    : response(config(111, dryRun)))
+  mount()
+  await screen.findByRole('button', { name: 'Start', exact: true })
+  const reads = () => fetch.mock.calls.filter(([url]) => url.includes('/regime/status')).length
+  const before = reads()
+  fireEvent.click(await screen.findByRole('switch', { name: 'Dry Run' }))
+  await waitFor(() => expect(reads()).toBeGreaterThan(before))
+  await act(async () => {})
+  fireEvent.click(screen.getByRole('button', { name: 'Start', exact: true }))
+
+  const post = () => fetch.mock.calls.find(([url, options]) => url.includes('/regime/start') && options?.method === 'POST')
+  await waitFor(() => expect(post()).toBeTruthy())
+  expect(JSON.parse(post()[1].body)).toEqual({ expectedDryRun: false })
 })
 
 const overviewFunds = ['coinbase', 'gemini'].map(name => ({
