@@ -148,8 +148,7 @@ it('reads fund config only on its own tab without reloading the fund list', asyn
   expect(urls.some(url => url.includes('/config?'))).toBe(false)
 
   fireEvent.click(screen.getByRole('link', { name: 'Config' }))
-  // Include the first lazy Config import on a busy test worker.
-  await screen.findByDisplayValue('111', {}, { timeout: 5000 })
+  await screen.findByDisplayValue('111')
   expect(urls.filter(url => url.includes('/config?'))).toEqual(['/api/coinbase/config?pair=BTC-USDC'])
   expect(exchangeReads()).toHaveLength(1)
 })

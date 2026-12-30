@@ -518,7 +518,7 @@ it('confirms removal once, refreshes the list, and goes to Overview even with an
   await act(async () => refresh.resolve(response({ exchanges: [remaining] })))
   // Wait for the loaded card. The loading placeholder's link is replaced
   // when the remaining fund's status arrives.
-  const remainingLink = await screen.findByRole('link', { name: /gemini.*BTC-USDC.*Running/i }, { timeout: 5000 })
+  const remainingLink = await screen.findByRole('link', { name: /gemini.*BTC-USDC.*Running/i })
   expect(screen.queryByRole('link', { name: /coinbase.*BTC-USDC/i })).toBeNull()
   fireEvent.click(remainingLink)
   await waitFor(() => expect(window.location.pathname).toBe('/gemini/BTC-USDC'))

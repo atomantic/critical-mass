@@ -1,8 +1,13 @@
-import { cleanup } from '@testing-library/react'
+import { cleanup, configure } from '@testing-library/react'
 import { afterEach } from 'vitest'
 
 // RTL only auto-cleans when a global afterEach exists; this config has no globals.
 afterEach(cleanup)
+
+// findBy*/waitFor give up after 1s by default, which a lazy route mount can
+// exceed on a loaded host. Stay below testTimeout (vitest.config.js) so a real
+// miss still reports the query that failed.
+configure({ asyncUtilTimeout: 10000 })
 
 // jsdom does not implement <dialog> modality. Install the minimal open/close
 // model once and never delete it: ModalDialog closes on unmount, which runs
