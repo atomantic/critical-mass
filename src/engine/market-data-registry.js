@@ -88,7 +88,22 @@ const createMarketDataRegistry = ({ createMarketDataService, isSupported, servic
 
     const service = createMarketDataService(exchange, pair);
     const startPromise = (async () => {
-      const result = await service.start();
+      /** @type {any} */
+      let result;
+      try {
+        result = await service.start();
+      } catch (err) {
+        // start() can throw after the WS feed and metrics interval are already
+        // running (e.g. a corrupt regime config during the first metrics run).
+        // Tear them down so nothing outlives the rejected start, then rethrow.
+        // A throwing stop() must not mask the original start error.
+        try {
+          service.stop();
+        } catch {
+          // Keep the start error as the one callers see.
+        }
+        throw err;
+      }
       if (!result.success) {
         // Failed start must not leak its WS feed / interval timers.
         service.stop();
