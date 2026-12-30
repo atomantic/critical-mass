@@ -318,4 +318,68 @@ describe('WorkspaceTabs badges and keyboard navigation', () => {
     fireEvent.keyDown(alertsTab, { key: 'End' })
     expect(onChange).toHaveBeenLastCalledWith('settings')
   })
+
+  it('stacks the trailing slot above the tablist on mobile, toggles the scroll fade at the right edge, and scrolls active/focused tabs into view', () => {
+    const onChange = vi.fn()
+    const tabs = [
+      { id: 'core', label: 'Core Strategy' },
+      { id: 'automation', label: 'Automation' },
+      { id: 'risk', label: 'Risk & Safety' },
+      { id: 'engine', label: 'Engine & Health' },
+    ]
+    const { rerender } = render(
+      <WorkspaceTabs
+        label="Configuration sections"
+        idPrefix="cfg"
+        activeTab="core"
+        onChange={onChange}
+        tabs={tabs}
+        trailing={<button type="button">About this engine</button>}
+      />,
+    )
+
+    const tablist = screen.getByRole('tablist', { name: 'Configuration sections' })
+    const trailingBtn = screen.getByRole('button', { name: 'About this engine' })
+    const outer = trailingBtn.parentElement.parentElement
+    expect(outer.className).toContain('flex-col')
+    expect(outer.className).toContain('sm:flex-row')
+    expect(trailingBtn.parentElement.className).toContain('justify-end')
+    expect(trailingBtn.parentElement.className).toContain('sm:order-last')
+
+    // Simulate horizontal overflow on a narrow mobile tablist
+    Object.defineProperty(tablist, 'clientWidth', { configurable: true, value: 300 })
+    Object.defineProperty(tablist, 'scrollWidth', { configurable: true, value: 500 })
+    tablist.scrollLeft = 0
+    fireEvent.scroll(tablist)
+
+    const fade = screen.getByTestId('workspace-tabs-scroll-fade')
+    expect(fade.className).toContain('sm:hidden')
+    expect(fade.className).toContain('pointer-events-none')
+
+    // Scroll to the right edge -> fade hides automatically
+    tablist.scrollLeft = 200
+    fireEvent.scroll(tablist)
+    expect(screen.queryByTestId('workspace-tabs-scroll-fade')).toBeNull()
+
+    // Scroll back to start and select an off-screen tab -> scrollLeft adjusts horizontally
+    tablist.scrollLeft = 0
+    fireEvent.scroll(tablist)
+    expect(screen.getByTestId('workspace-tabs-scroll-fade')).toBeTruthy()
+
+    const engineTab = screen.getByRole('tab', { name: 'Engine & Health' })
+    tablist.getBoundingClientRect = () => ({ left: 0, right: 300, width: 300, top: 0, bottom: 44, height: 44 })
+    engineTab.getBoundingClientRect = () => ({ left: 340, right: 470, width: 130, top: 0, bottom: 44, height: 44 })
+
+    rerender(
+      <WorkspaceTabs
+        label="Configuration sections"
+        idPrefix="cfg"
+        activeTab="engine"
+        onChange={onChange}
+        tabs={tabs}
+        trailing={<button type="button">About this engine</button>}
+      />,
+    )
+    expect(tablist.scrollLeft).toBeGreaterThan(0)
+  })
 })
