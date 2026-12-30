@@ -1392,6 +1392,7 @@ spec=$(cat "${failSwitch}" 2>/dev/null)
 case "$spec" in
   "$1|disk") echo "disk full" >&2; exit 50 ;;
   "$1|crc") exit 2 ;;
+  "$1|kill") kill -TERM $$ ;;
 esac
 exec ${realUnzip} "$@"
 `, { mode: 0o755 });
@@ -1437,6 +1438,16 @@ exec ${realUnzip} "$@"
     });
   }
 
+  it('retries after unzip is killed by a signal, which leaves no exit status and is not a verdict on the archive', async () => {
+    failUnzip('-tq|kill');
+    const verdict = await validateBackupArchiveAsync(archivePath, { allowLegacy: true });
+    assert.equal(verdict.ok, false);
+    assert.equal(verdict.transient, true);
+    assert.deepEqual(await listBackups(), []);
+    healUnzip();
+    assert.deepEqual((await listBackups()).map((b) => b.filename), [archive]);
+  });
+
   it('keeps a CRC-style unzip failure cached as invalid, so it is not retried on every listing', async () => {
     failUnzip('-tq|crc');
     const verdict = await validateBackupArchiveAsync(archivePath, { allowLegacy: true });
@@ -1481,6 +1492,8 @@ exec ${realUnzip} "$@"
   });
 
   it('refuses a restore whose staging unzip hits a transient failure, changing no files', async () => {
+    // Differ from the archived ledger, so a restore that wrongly wrote the archive's copy would show.
+    fs.writeFileSync(ledgerFile, JSON.stringify(ledgerOf('live-after-backup')));
     const before = fs.readFileSync(ledgerFile, 'utf8');
     failUnzip('-q|disk');
     const result = await restoreBackup(archive, { paths });

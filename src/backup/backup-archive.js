@@ -48,14 +48,19 @@ const archiveCorrupt = (detail) => ({
 });
 
 /**
- * A spawn error, a timeout or Info-ZIP exit 50 (disk full) says something about
- * this machine, not about the archive, so the verdict must not be remembered.
+ * A spawn error, a timeout, Info-ZIP exit 50 (disk full) or a process killed by a
+ * signal (spawnAsync reports that as a null status) says something about this
+ * machine, not about the archive, so the verdict must not be remembered. unzip
+ * never exits with a null status on its own.
  * @param {{status?: number|null, error?: Error}} result
  */
-const isTransientSpawnFailure = (result) => Boolean(result.error) || result.status === 50;
+const isTransientSpawnFailure = (result) => Boolean(result.error) || result.status === 50 || result.status === null;
 
-/** What went wrong on this machine, for the operator: the spawn error, or the disk filling up. */
-const transientDetail = (result) => (result.error ? result.error.message : 'the disk is full');
+/** What went wrong on this machine, for the operator. */
+const transientDetail = (result) => {
+  if (result.error) return result.error.message;
+  return result.status === null ? 'unzip was interrupted before it finished' : 'the disk is full';
+};
 
 /**
  * @param {string} subject - What could not be checked, for the operator
