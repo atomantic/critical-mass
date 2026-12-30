@@ -150,7 +150,7 @@ const archiveAndReset = async ({ from, to, DATA_DIR, state, scorecardDir, now, w
     writeFile(path.join(archiveDir, 'state-sections.json'), JSON.stringify({ signalHistory, stability, flushSetup, perpBook }, null, 2))
     // Written last: an archive with a summary is a complete archive.
     writeFile(path.join(archiveDir, SUMMARY_FILE), JSON.stringify(summary, null, 2))
-    lastArchiveCache.delete(archiveRoot(DATA_DIR))
+    invalidateLastArchiveCache(DATA_DIR)
   } catch (err) {
     const stranded = moved.filter((name) => {
       try {
@@ -163,6 +163,7 @@ const archiveAndReset = async ({ from, to, DATA_DIR, state, scorecardDir, now, w
     // An archive still holding entries keeps them; otherwise it held nothing worth keeping.
     if (stranded.length) throw new Error(`${err.message}; and ${stranded.length} scorecard entries could not be moved back from ${archivedScorecard}: ${stranded.join(', ')}`, { cause: err })
     fs.rmSync(archiveDir, { recursive: true, force: true })
+    invalidateLastArchiveCache(DATA_DIR)
     throw err
   }
   return { archiveDir, summary }
@@ -190,55 +191,125 @@ const readLastArchive = (DATA_DIR) => {
   return newest
 }
 
-/** @type {Map<string, {signature: string, summary: Object | null}>} */
+/**
+ * @typedef {{signature: string, summary: Object | null}} ChildArchiveEntry
+ * @typedef {{generation: number, dirSignature: string, names: string[], children: Map<string, ChildArchiveEntry>, summary: Object | null}} ArchiveCacheEntry
+ */
+
+/** @type {Map<string, ArchiveCacheEntry>} */
 const lastArchiveCache = new Map()
+/** @type {Map<string, number>} */
+const archiveGenerations = new Map()
 const ARCHIVE_READ_CONCURRENCY = 32
 
+/** @param {fs.BigIntStats} stat */
+const fileIdentity = (stat) => `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`
+
+/** @param {string} root */
+const getRootGeneration = (root) => archiveGenerations.get(root) ?? 0
+
 /**
- * Async mtime-cached variant of `readLastArchive` for HTTP request handlers.
- * Checks the archive root directory's mtime/size before scanning `summary.json`
- * files asynchronously, skipping incomplete or unreadable archives.
+ * Explicitly invalidate the cached archive summary for `DATA_DIR` and advance
+ * its generation so any in-flight `readLastArchiveAsync` scan started earlier
+ * cannot publish stale results into the cache.
+ * @param {string} DATA_DIR
+ */
+const invalidateLastArchiveCache = (DATA_DIR) => {
+  const root = archiveRoot(DATA_DIR)
+  archiveGenerations.set(root, getRootGeneration(root) + 1)
+  lastArchiveCache.delete(root)
+}
+
+/**
+ * Async cached variant of `readLastArchive` for HTTP request handlers.
+ * Validates both the archive root directory identity (skipping `readdir` when
+ * unchanged) and each child `summary.json` file identity (detecting in-place
+ * edits, additions, and removals while skipping `readFile`/`JSON.parse` for
+ * unchanged children). In-flight cache publication is fenced by an explicit
+ * per-root generation counter.
  * @param {string} DATA_DIR
  * @returns {Promise<Object | null>}
  */
 const readLastArchiveAsync = async (DATA_DIR) => {
   const root = archiveRoot(DATA_DIR)
-  let stat
+  const startGen = getRootGeneration(root)
+  let dirStat
   try {
-    stat = await fs.promises.stat(root)
+    dirStat = await fs.promises.stat(root, { bigint: true })
   } catch {
-    lastArchiveCache.delete(root)
+    invalidateLastArchiveCache(DATA_DIR)
     return null
   }
-  const signature = `${stat.size}:${stat.mtimeMs}`
+  const dirSignature = fileIdentity(dirStat)
   const cached = lastArchiveCache.get(root)
-  if (cached?.signature === signature) return cached.summary
+  const dirUnchanged = Boolean(cached && cached.generation === startGen && cached.dirSignature === dirSignature)
 
-  let names = []
-  try {
-    names = (await fs.promises.readdir(root)).filter(name => name.startsWith(ARCHIVE_PREFIX))
-  } catch {
-    lastArchiveCache.delete(root)
-    return null
-  }
-  let newest = null
-  for (let i = 0; i < names.length; i += ARCHIVE_READ_CONCURRENCY) {
-    const batch = names.slice(i, i + ARCHIVE_READ_CONCURRENCY)
-    const summaries = await Promise.all(batch.map(async (name) => {
-      try {
-        const raw = await fs.promises.readFile(path.join(root, name, SUMMARY_FILE), 'utf8')
-        const summary = JSON.parse(raw)
-        return Number.isFinite(summary?.archivedAt) ? summary : null
-      } catch {
-        return null
-      }
-    }))
-    for (const summary of summaries) {
-      if (summary && (!newest || summary.archivedAt > newest.archivedAt)) newest = summary
+  let names
+  if (dirUnchanged && cached) {
+    names = cached.names
+  } else {
+    try {
+      names = (await fs.promises.readdir(root)).filter(name => name.startsWith(ARCHIVE_PREFIX))
+    } catch {
+      invalidateLastArchiveCache(DATA_DIR)
+      return null
     }
   }
-  lastArchiveCache.set(root, { signature, summary: newest })
+
+  /** @type {Map<string, ChildArchiveEntry>} */
+  const nextChildren = new Map()
+  let childrenChanged = !dirUnchanged
+  let newest = null
+
+  for (let i = 0; i < names.length; i += ARCHIVE_READ_CONCURRENCY) {
+    const batch = names.slice(i, i + ARCHIVE_READ_CONCURRENCY)
+    const entries = await Promise.all(batch.map(async (name) => {
+      const summaryPath = path.join(root, name, SUMMARY_FILE)
+      let childStat
+      try {
+        childStat = await fs.promises.stat(summaryPath, { bigint: true })
+      } catch {
+        const prev = cached?.children.get(name)
+        if (prev?.signature === 'ENOENT') return { name, entry: prev, changed: false }
+        return { name, entry: { signature: 'ENOENT', summary: null }, changed: true }
+      }
+      const childSig = fileIdentity(childStat)
+      const prev = cached?.children.get(name)
+      if (prev?.signature === childSig) return { name, entry: prev, changed: false }
+      try {
+        const raw = await fs.promises.readFile(summaryPath, 'utf8')
+        const afterStat = await fs.promises.stat(summaryPath, { bigint: true })
+        const afterSig = fileIdentity(afterStat)
+        let summary = null
+        try {
+          const parsed = JSON.parse(raw)
+          summary = Number.isFinite(parsed?.archivedAt) ? parsed : null
+        } catch {
+          summary = null
+        }
+        // If the file changed mid-read, leave signature empty so the next call re-reads.
+        return { name, entry: { signature: afterSig === childSig ? childSig : '', summary }, changed: true }
+      } catch {
+        return { name, entry: { signature: '', summary: null }, changed: true }
+      }
+    }))
+    for (const { name, entry, changed } of entries) {
+      if (changed) childrenChanged = true
+      nextChildren.set(name, entry)
+      if (entry.summary && (!newest || entry.summary.archivedAt > newest.archivedAt)) newest = entry.summary
+    }
+  }
+
+  if (!childrenChanged && cached) return cached.summary
+
+  // Fence publication: only publish if no invalidation or newer publication
+  // advanced the root generation while this scan was in flight.
+  if (getRootGeneration(root) === startGen) {
+    const nextGen = startGen + 1
+    archiveGenerations.set(root, nextGen)
+    lastArchiveCache.set(root, { generation: nextGen, dirSignature, names, children: nextChildren, summary: newest })
+  }
   return newest
 }
 
-module.exports = { archiveAndReset, readLastArchive, readLastArchiveAsync }
+module.exports = { archiveAndReset, readLastArchive, readLastArchiveAsync, invalidateLastArchiveCache }

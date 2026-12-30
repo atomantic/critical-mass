@@ -163,19 +163,73 @@ describe('gateway async cached reads', () => {
       assert.equal(restored.spread[2000].value, 55);
       assert.equal(readSpy.mock.callCount(), 2);
 
-      // Corrupt JSON is quarantined asynchronously and returns default spread.
+      // Corrupt JSON on read-only async GET leaves file untouched, logs once, and returns default spread.
       fs.writeFileSync(statePath, '{corrupt json');
       bumpMtime(statePath, 4_000);
+      const logsBeforeCorrupt = logs.length;
       const afterCorrupt = await quotes.getStatusAsync();
       assert.equal(afterCorrupt.spread[2000].source, 'default');
-      assert.equal(fs.existsSync(statePath), false);
+      assert.equal(fs.existsSync(statePath), true);
+      assert.equal(fs.readFileSync(statePath, 'utf8'), '{corrupt json');
       const quarantined = fs.readdirSync(tmpDir).filter((f) => f.startsWith('app-quotes.json.corrupt-'));
-      assert.equal(quarantined.length, 1);
+      assert.equal(quarantined.length, 0);
+      assert.equal(logs.length, logsBeforeCorrupt + 1);
       assert.ok(logs.some((m) => /unreadable/i.test(m)));
+
+      // Repeated async GET on the same unchanged corrupt file does not spam error logs.
+      const afterCorruptAgain = await quotes.getStatusAsync();
+      assert.equal(afterCorruptAgain.spread[2000].source, 'default');
+      assert.equal(logs.length, logsBeforeCorrupt + 1);
+
+      // Synchronous read path still quarantines the corrupt file before any write can overwrite it.
+      assert.equal(quotes.halfSpread(2000).source, 'default');
+      assert.equal(fs.existsSync(statePath), false);
+      const quarantinedAfterSync = fs.readdirSync(tmpDir).filter((f) => f.startsWith('app-quotes.json.corrupt-'));
+      assert.equal(quarantinedAfterSync.length, 1);
 
       // ENOENT after quarantine returns default without throwing.
       const missing = await quotes.getStatusAsync();
       assert.equal(missing.spread[2000].source, 'default');
+    });
+
+    it('never quarantines a valid replacement written while an async read captured corrupt bytes', async (t) => {
+      const statePath = path.join(tmpDir, 'app-quotes.json');
+      const logs = [];
+      const quotes = createAppQuotes({
+        statePath,
+        readJSON,
+        writeJSON,
+        getLatest: () => ({ coinbase: { value: 61140, at: NOW - 400 }, index: { value: 61136, at: NOW - 900 } }),
+        clock: () => NOW,
+        logger: { warn: (m) => logs.push(m), error: (m) => logs.push(m) },
+      });
+      const rec = quotes.record(MANUAL_QUOTE);
+      assert.ok('quote' in rec);
+      const validReplacement = JSON.stringify({ quotes: [{ ...rec.quote, halfSpread: 61 }] });
+
+      // Write corrupt bytes, then replace statePath with valid JSON mid-readFile.
+      fs.writeFileSync(statePath, '{corrupt json');
+      bumpMtime(statePath, 2_000);
+      const origReadFile = fs.promises.readFile;
+      let replaced = false;
+      t.mock.method(fs.promises, 'readFile', async (p, ...args) => {
+        const content = await origReadFile(p, ...args);
+        if (!replaced && p === statePath) {
+          replaced = true;
+          fs.writeFileSync(statePath, validReplacement);
+          bumpMtime(statePath, 4_000);
+        }
+        return content;
+      });
+
+      const status = await quotes.getStatusAsync();
+      assert.equal(replaced, true);
+      assert.equal(fs.existsSync(statePath), true, 'valid replacement file must not disappear');
+      assert.equal(fs.readFileSync(statePath, 'utf8'), validReplacement, 'valid replacement bytes must stay intact');
+      const corruptFiles = fs.readdirSync(tmpDir).filter((f) => f.startsWith('app-quotes.json.corrupt-'));
+      assert.deepEqual(corruptFiles, [], 'no .corrupt file may be created from a valid replacement');
+      assert.equal(status.spread[2000].value, 61, 'retry after concurrent replacement observes the new valid quote');
+      assert.equal((await quotes.getStatusAsync()).spread[2000].value, 61);
     });
   });
 
@@ -253,14 +307,18 @@ describe('gateway async cached reads', () => {
       fs.writeFileSync(path.join(dirCorrupt, 'summary.json'), '{bad json');
 
       const readdirSpy = t.mock.method(fs.promises, 'readdir');
+      const readFileSpy = t.mock.method(fs.promises, 'readFile');
       const first = await assertNoSyncFs(t, () => readLastArchiveAsync(tmpDir));
       assert.deepEqual(first, { from: 'coinbase', to: 'cryptocom', archivedAt: 1000 });
       assert.equal(readdirSpy.mock.callCount(), 1);
+      const coldReads = readFileSpy.mock.callCount();
+      assert.ok(coldReads >= 1);
 
-      // Warm cache hit skips readdir and readFile.
+      // Warm cache hit skips both readdir and readFile.
       const second = await readLastArchiveAsync(tmpDir);
       assert.deepEqual(second, first);
       assert.equal(readdirSpy.mock.callCount(), 1);
+      assert.equal(readFileSpy.mock.callCount(), coldReads);
 
       // Adding a new archive invalidates cache via archiveRoot mtime change.
       const dir2 = path.join(archiveRoot, 'source-cryptocom-2');
@@ -288,6 +346,85 @@ describe('gateway async cached reads', () => {
       // Removing archive directory clears cache and returns null.
       fs.rmSync(archiveRoot, { recursive: true, force: true });
       assert.equal(await readLastArchiveAsync(tmpDir), null);
+    });
+
+    it('detects in-place child summary edits (123 -> 456) and newly completed child summaries even when archive root mtime/size is unchanged', async (t) => {
+      const archiveRoot = path.join(tmpDir, 'updown', 'archive');
+      const dir1 = path.join(archiveRoot, 'source-coinbase-1');
+      const dirIncomplete = path.join(archiveRoot, 'source-coinbase-2');
+      fs.mkdirSync(dir1, { recursive: true });
+      fs.mkdirSync(dirIncomplete, { recursive: true });
+      const summary1Path = path.join(dir1, 'summary.json');
+      fs.writeFileSync(summary1Path, JSON.stringify({ from: 'coinbase', to: 'cryptocom', archivedAt: 123 }));
+
+      const warm = await readLastArchiveAsync(tmpDir);
+      assert.equal(warm?.archivedAt, 123);
+      assert.deepEqual(warm, readLastArchive(tmpDir));
+
+      // Overwrite existing child summary.json with same byte length (123 -> 456); archiveRoot dir mtime/size does not change.
+      const rootStatBefore = fs.statSync(archiveRoot, { bigint: true });
+      const readdirSpy = t.mock.method(fs.promises, 'readdir');
+      fs.writeFileSync(summary1Path, JSON.stringify({ from: 'coinbase', to: 'cryptocom', archivedAt: 456 }));
+      const rootStatAfter = fs.statSync(archiveRoot, { bigint: true });
+      assert.equal(rootStatAfter.size, rootStatBefore.size);
+      assert.equal(rootStatAfter.mtimeNs, rootStatBefore.mtimeNs);
+
+      const afterEdit = await readLastArchiveAsync(tmpDir);
+      assert.equal(afterEdit?.archivedAt, 456);
+      assert.deepEqual(afterEdit, readLastArchive(tmpDir));
+      assert.equal(readdirSpy.mock.callCount(), 0, 'child edit does not require re-listing archive root');
+
+      // Completing an existing incomplete child directory also updates cache without archiveRoot mtime changing.
+      fs.writeFileSync(path.join(dirIncomplete, 'summary.json'), JSON.stringify({ from: 'cryptocom', to: 'coinbase', archivedAt: 789 }));
+      const afterComplete = await readLastArchiveAsync(tmpDir);
+      assert.equal(afterComplete?.archivedAt, 789);
+      assert.deepEqual(afterComplete, readLastArchive(tmpDir));
+    });
+
+    it('fences in-flight readLastArchiveAsync publication against concurrent archiveAndReset', async (t) => {
+      const archiveRoot = path.join(tmpDir, 'updown', 'archive');
+      const dir1 = path.join(archiveRoot, 'source-coinbase-1');
+      fs.mkdirSync(dir1, { recursive: true });
+      const summary1Path = path.join(dir1, 'summary.json');
+      fs.writeFileSync(summary1Path, JSON.stringify({ from: 'coinbase', to: 'cryptocom', archivedAt: 123 }));
+
+      /** @type {PromiseWithResolvers<void>} */
+      const { promise: started, resolve: markStarted } = Promise.withResolvers();
+      /** @type {PromiseWithResolvers<void>} */
+      const { promise: release, resolve: allowFinish } = Promise.withResolvers();
+      const origReadFile = fs.promises.readFile;
+      let intercepted = false;
+      t.mock.method(fs.promises, 'readFile', async (p, ...args) => {
+        const result = await origReadFile(p, ...args);
+        if (!intercepted && p === summary1Path) {
+          intercepted = true;
+          markStarted();
+          await release;
+        }
+        return result;
+      });
+
+      // Start an async scan that reads 123 and pauses before publishing.
+      const staleScan = readLastArchiveAsync(tmpDir);
+      await started;
+
+      // While staleScan is in flight, archiveAndReset publishes a newer archive (9999).
+      await archiveAndReset({
+        from: 'coinbase',
+        to: 'cryptocom',
+        DATA_DIR: tmpDir,
+        state: { signalHistory: [], stability: {}, flushSetup: {}, perpBook: { realizedPnl: 0 } },
+        scorecardDir: path.join(tmpDir, 'updown', 'scorecard'),
+        now: 9999,
+      });
+
+      // Let the stale scan finish; its publication must be fenced so the cache is not poisoned with 123.
+      allowFinish();
+      await staleScan;
+
+      const latest = await readLastArchiveAsync(tmpDir);
+      assert.equal(latest?.archivedAt, 9999);
+      assert.deepEqual(latest, readLastArchive(tmpDir));
     });
   });
 
