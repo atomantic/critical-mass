@@ -235,7 +235,7 @@ const createPollMonitor = ({
       const enabled = Boolean(getConfig().enabled);
       configEnabled = enabled;
       if (wasRunning || (!wasEnabled && enabled)) start();
-      if (onConfigChange) emitStatus();
+      emitStatus();
     }
   };
 

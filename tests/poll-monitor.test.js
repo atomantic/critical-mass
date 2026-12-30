@@ -110,3 +110,33 @@ it('starts on applyConfig only when enabled flips false to true, and stops when 
   monitor.applyConfig();
   assert.equal(monitor.getStatus().running, true);
 });
+
+for (const [label, onConfigChange] of [['without', undefined], ['with', () => {}]]) {
+  it(`broadcasts status on every config save ${label} an onConfigChange hook`, (t) => {
+    let config = { enabled: false, pollIntervalMs: 60_000, keywords: ['old'] };
+    const emitted = [];
+    const monitor = makeMonitor({
+      runPoll: async () => {},
+      getConfig: () => config,
+      getStatusDetails: ({ enabled, keywords }) => ({ enabled, keywords }),
+      io: { to: (room) => ({ emit: (event, status) => { emitted.push({ room, event, status }); } }) },
+      onConfigChange,
+    });
+    t.after(() => monitor.stop());
+
+    for (const { change, running } of [
+      { change: { enabled: true }, running: true },
+      { change: { keywords: ['new'] }, running: true },
+      { change: { enabled: false }, running: false },
+    ]) {
+      config = { ...config, ...change };
+      emitted.length = 0;
+      monitor.applyConfig();
+
+      assert.equal(emitted.length, 1);
+      const [{ room, event, status }] = emitted;
+      assert.deepEqual([room, event], ['test', 'test:status']);
+      assert.deepEqual([status.enabled, status.keywords, status.running], [config.enabled, config.keywords, running]);
+    }
+  });
+}
