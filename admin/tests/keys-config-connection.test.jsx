@@ -118,3 +118,48 @@ it('reserves scroll room for the sticky Save bar and releases it on discard (#34
   fireEvent.click(screen.getByRole('button', { name: /discard/i }))
   await waitFor(() => expect(published()).toBe('0px'))
 })
+
+function mockDeletableKeys({ deleteStatus = 200 } = {}) {
+  const state = { configured: true }
+  mockApi(['GET /api/gemini/keys', 'DELETE /api/gemini/keys'], async (url, options) => {
+    if (options?.method === 'DELETE') {
+      if (deleteStatus !== 200) return Response.json({ error: 'Key store offline' }, { status: deleteStatus })
+      state.configured = false
+      return Response.json({ success: true })
+    }
+    return Response.json({ configured: state.configured, fields: {} })
+  })
+}
+
+it('moves focus to the first credential field after a confirmed delete (#3602)', async () => {
+  mockDeletableKeys()
+  render(<KeysConfig exchange="gemini" funds={[]} />)
+  const firstField = await screen.findByLabelText(/API Key/)
+  fireEvent.click(screen.getByRole('button', { name: 'Delete Keys' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Delete Gemini keys' }))
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'Delete Keys' })).toBeNull())
+  await waitFor(() => expect(document.activeElement).toBe(firstField))
+})
+
+it('keeps focus where it was after Cancel on the delete confirmation (#3602)', async () => {
+  mockDeletableKeys()
+  render(<KeysConfig exchange="gemini" funds={[]} />)
+  const firstField = await screen.findByLabelText(/API Key/)
+  const trigger = screen.getByRole('button', { name: 'Delete Keys' })
+  trigger.focus()
+  fireEvent.click(trigger)
+  fireEvent.click(screen.getByRole('button', { name: 'Keep keys' }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(document.activeElement).not.toBe(firstField)
+  expect(screen.getByRole('button', { name: 'Delete Keys' })).toBeTruthy()
+})
+
+it('does not move focus to the first field when the delete fails (#3602)', async () => {
+  mockDeletableKeys({ deleteStatus: 500 })
+  render(<KeysConfig exchange="gemini" funds={[]} />)
+  const firstField = await screen.findByLabelText(/API Key/)
+  fireEvent.click(screen.getByRole('button', { name: 'Delete Keys' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Delete Gemini keys' }))
+  await screen.findByText(/Key store offline/)
+  expect(document.activeElement).not.toBe(firstField)
+})
