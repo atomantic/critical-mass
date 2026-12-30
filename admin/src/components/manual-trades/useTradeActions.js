@@ -11,7 +11,7 @@ import { formatOperatorErrorText } from '../../utils/formatOperatorError.mjs'
  * revokes any older read, and `onHoldReads(run)` holds reads while a resume
  * import runs.
  */
-export function useTradeActions({ exchange, pairQuery, onRefresh, onTradesChange, onHoldReads, disabled = false, operationLock, onMutation }) {
+export function useTradeActions({ exchange, pairQuery, onRefresh, onTradesChange, onHoldReads, disabled = false, operationLock }) {
   // Trade ids with a status check / recovery request in flight. Per trade, so
   // finishing one row's request never re-enables another row mid-request.
   const [checking, setChecking] = useState({})
@@ -25,24 +25,17 @@ export function useTradeActions({ exchange, pairQuery, onRefresh, onTradesChange
   const [confirmingDelete, setConfirmingDelete] = useState(null)
   const [deleting, setDeleting] = useState(null)
   const operationLockRef = useRef(operationLock)
-  const onMutationRef = useRef(onMutation)
 
   useEffect(() => {
     operationLockRef.current = operationLock
   }, [operationLock])
 
-  useEffect(() => {
-    onMutationRef.current = onMutation
-  }, [onMutation])
-
   const acquireManualLock = () => {
     if (operationLockRef.current) {
       const release = operationLockRef.current.acquire('manual')
       if (!release) return null
-      onMutationRef.current?.()
       return release
     }
-    onMutationRef.current?.()
     return () => {}
   }
 

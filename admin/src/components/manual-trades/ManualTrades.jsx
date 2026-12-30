@@ -31,7 +31,6 @@ function ManualTrades({
   disabled = false,
   operationLock,
   onBusyChange,
-  onMutation,
   onDataChange,
   onReconciled,
   onFeedback,
@@ -181,11 +180,6 @@ function ManualTrades({
     operationLockRef.current = operationLock
   }, [operationLock])
 
-  const onMutationRef = useRef(onMutation)
-  useEffect(() => {
-    onMutationRef.current = onMutation
-  }, [onMutation])
-
   const onReconciledRef = useRef(onReconciled)
   useEffect(() => {
     onReconciledRef.current = onReconciled
@@ -195,10 +189,8 @@ function ManualTrades({
     if (operationLockRef.current) {
       const release = operationLockRef.current.acquire('manual')
       if (!release) return null
-      onMutationRef.current?.()
       return release
     }
-    onMutationRef.current?.()
     return () => {}
   }
 
@@ -210,7 +202,6 @@ function ManualTrades({
     unaccountedOrders,
     disabled,
     operationLock,
-    onMutation,
     onFeedback,
     onImported: (orderIds) => {
       fetchManualTrades()
@@ -230,7 +221,6 @@ function ManualTrades({
     onHoldReads: holdTradesReads,
     disabled,
     operationLock,
-    onMutation,
   })
 
   const isBusy = Boolean(
