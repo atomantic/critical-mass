@@ -375,12 +375,15 @@ describe('ContractSetup failure recovery', () => {
   })
 
   it('re-enables Save and explains the unsaved form when Apply cannot reach the server', async () => {
-    const values = new Map([['updown-screenshot-provider', 'provider-a']])
+    const values = new Map([
+      ['updown-screenshot-provider', 'provider-a'],
+      ['updown-screenshot-model', 'model-a'],
+    ])
     vi.stubGlobal('localStorage', { getItem: key => values.get(key) || null, setItem: (key, value) => values.set(key, value) })
     mockApi([
       'GET /api/updown/providers',
       'POST /api/updown/app-quotes',
-      'POST /api/updown/screenshot?providerId=provider-a',
+      'POST /api/updown/screenshot?providerId=provider-a&model=model-a',
       'PUT /api/updown/contract',
     ], async (url) => {
       if (url === '/api/updown/providers') return Response.json({ success: true, providers: [{ id: 'provider-a', models: ['model-a'] }] })
