@@ -124,7 +124,7 @@ it('archive line renders from lastArchive', async () => {
 it('substitute note renders', async () => {
   stubApi()
   render(<PriceSourceControl status={{ ...coinbase, priceSource: 'cryptocom', substitutesLastHour: 7 }} />)
-  expect(await screen.findByText('7 of the last 60 minutes used BTC_USD in place of the index')).toBeTruthy()
+  expect(await screen.findByText('7 of the last 60 minutes used BTC/USD in place of the index')).toBeTruthy()
 })
 
 it('the switch confirmation is a named dialog whose description carries the archive warning', async () => {

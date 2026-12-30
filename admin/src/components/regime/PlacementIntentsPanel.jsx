@@ -1,5 +1,6 @@
 import { quoteFormatters, formatAsset } from '../../utils/format.mjs'
 import Button from '../ui/Button'
+import Card from '../ui/Card'
 import React, { useState } from 'react'
 import { formatTimestamp } from './regimeFormat'
 import ConfirmDialog from '../ui/ConfirmDialog'
@@ -77,7 +78,7 @@ function PlacementIntentsPanel({ placementIntents, asset, exchange, pairQuery, a
   return (
     <>
       {placementIntents.length > 0 && (
-        <div className="bg-gray-800 rounded-lg p-4 border border-amber-600/60">
+        <Card border="border-amber-600/60">
           <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
             <h2 className="text-sm font-medium text-amber-400">
               Unresolved Placements ({placementIntents.length})
@@ -131,7 +132,7 @@ function PlacementIntentsPanel({ placementIntents, asset, exchange, pairQuery, a
               </div>
             ))}
           </div>
-        </div>
+        </Card>
       )}
       {canConfirm && (
         <ConfirmDialog

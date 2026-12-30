@@ -1,6 +1,7 @@
 import ContractScreenshot from './ContractScreenshot'
 import UpDipHeld from './UpDipHeld'
 import Button from '../ui/Button'
+import Card from '../ui/Card'
 import StatusAlert from '../ui/StatusAlert'
 import { FormInput, FormSelect } from '../ui/FormControls'
 import SaveBar from '../ui/SaveBar'
@@ -272,7 +273,7 @@ function ContractSetup({ initialContract, held, reloadHeld }) {
   }
 
   return (
-    <div className="bg-gray-800 rounded-lg p-4 border border-gray-700" ref={dropZoneRef} tabIndex={-1}>
+    <Card ref={dropZoneRef} tabIndex={-1}>
       <div className="flex items-center gap-2 mb-3">
         <FileText size={16} className="text-blue-400" />
         <h2 className="text-sm font-semibold">Contract Setup</h2>
@@ -339,7 +340,7 @@ function ContractSetup({ initialContract, held, reloadHeld }) {
       {held !== undefined && (
         <UpDipHeld held={held} contract={savedContract} onChange={reloadHeld} disabled={dirty || saving} />
       )}
-    </div>
+    </Card>
   )
 }
 

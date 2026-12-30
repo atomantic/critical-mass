@@ -122,7 +122,8 @@ it('preserves unsaved ContractSetup and PositionTracker drafts across tab switch
   expect(screen.getByLabelText('Target Price ($)').value).toBe('123456')
   expect(screen.getByLabelText('Entry Price ($)').value).toBe('98765')
   expect(screen.getByLabelText('Contracts (0.01 BTC each)').value).toBe('2')
-  expect(screen.getByRole('button', { name: 'Discard' })).toBeTruthy()
+  expect(within(screen.getByLabelText('Target Price ($)').closest('.bg-gray-800')).getByRole('button', { name: 'Discard' })).toBeTruthy()
+  expect(within(screen.getByLabelText('Entry Price ($)').closest('.bg-gray-800')).getByRole('button', { name: 'Discard' })).toBeTruthy()
 })
 
 it('preserves ContractSetup in-flight save guard and confirmed revision state across tab switches', async () => {
@@ -152,6 +153,7 @@ it('preserves ContractSetup in-flight save guard and confirmed revision state ac
 
   renderDashboard()
   const targetInput = await screen.findByLabelText('Target Price ($)')
+  const contractCard = targetInput.closest('.bg-gray-800')
   fireEvent.change(targetInput, { target: { value: '123456' } })
   fireEvent.click(screen.getByRole('button', { name: 'Save Contract' }))
 
@@ -160,7 +162,7 @@ it('preserves ContractSetup in-flight save guard and confirmed revision state ac
   const saveButton = screen.getByRole('button', { name: 'Save Contract' })
   expect(saveButton.getAttribute('aria-disabled')).toBe('true')
   expect(saveButton.getAttribute('aria-busy')).toBe('true')
-  expect(screen.getByRole('button', { name: 'Discard' }).disabled).toBe(true)
+  expect(within(contractCard).getByRole('button', { name: 'Discard' }).disabled).toBe(true)
 
   // Switch away and back while PUT /api/updown/contract is still in flight.
   fireEvent.click(screen.getByRole('tab', { name: /Experimental Signals/ }))
@@ -169,7 +171,7 @@ it('preserves ContractSetup in-flight save guard and confirmed revision state ac
   const savingButton = screen.getByRole('button', { name: 'Save Contract' })
   expect(savingButton.getAttribute('aria-disabled')).toBe('true')
   expect(savingButton.getAttribute('aria-busy')).toBe('true')
-  expect(screen.getByRole('button', { name: 'Discard' }).disabled).toBe(true)
+  expect(within(contractCard).getByRole('button', { name: 'Discard' }).disabled).toBe(true)
   fireEvent.click(savingButton)
   expect(putCalls).toHaveLength(1)
 
@@ -222,15 +224,20 @@ it('preserves PositionTracker in-flight save guard across tab switches', async (
 
   expect(putCalls).toHaveLength(1)
   expect(putCalls[0].entryPrice).toBe(99100)
-  expect(within(positionCard).getByRole('button', { name: 'Saving...' }).disabled).toBe(true)
+  const saveBtn = within(positionCard).getByRole('button', { name: 'Save' })
+  expect(saveBtn.getAttribute('aria-disabled')).toBe('true')
+  expect(saveBtn.getAttribute('aria-busy')).toBe('true')
+  expect(within(positionCard).getByRole('button', { name: 'Discard' }).disabled).toBe(true)
   expect(within(positionCard).getByRole('button', { name: 'Clear tracker' }).disabled).toBe(true)
 
   // Switch away and back while PUT /api/updown/position is still in flight.
   fireEvent.click(screen.getByRole('tab', { name: /Experimental Signals/ }))
   fireEvent.click(screen.getByRole('tab', { name: 'Manual Trading' }))
 
-  const savingButton = within(positionCard).getByRole('button', { name: 'Saving...' })
-  expect(savingButton.disabled).toBe(true)
+  const savingButton = within(positionCard).getByRole('button', { name: 'Save' })
+  expect(savingButton.getAttribute('aria-disabled')).toBe('true')
+  expect(savingButton.getAttribute('aria-busy')).toBe('true')
+  expect(within(positionCard).getByRole('button', { name: 'Discard' }).disabled).toBe(true)
   expect(within(positionCard).getByRole('button', { name: 'Clear tracker' }).disabled).toBe(true)
   fireEvent.click(savingButton)
   expect(putCalls).toHaveLength(1)

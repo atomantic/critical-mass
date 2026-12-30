@@ -4,6 +4,7 @@ import RetryBanner from '../ui/RetryBanner'
 import LoadingState from '../ui/LoadingState'
 import PageHeader from '../ui/PageHeader'
 import Button from '../ui/Button'
+import Card from '../ui/Card'
 import { useState, useId, useMemo } from 'react'
 import { Link } from '../../lib/router'
 import { ArrowLeft, RefreshCw } from '../icons'
@@ -166,7 +167,7 @@ export default function ScorecardAnalysis() {
   return (
     <div className="space-y-4">
       {/* Header */}
-      <div className="bg-gray-800 rounded-lg p-4 border border-gray-700">
+      <Card>
         <div className="flex items-start gap-3">
           <Link
             to="/updown?tab=signals"
@@ -204,7 +205,7 @@ export default function ScorecardAnalysis() {
             </>}
           />
         </div>
-      </div>
+      </Card>
 
       {error && data && (
         <RetryBanner
@@ -218,19 +219,20 @@ export default function ScorecardAnalysis() {
       )}
 
       {error && !data && !loading ? (
-        <RetryBanner
-          variant="page"
-          className="bg-gray-800 rounded-lg p-8 border border-gray-700"
-          message={error}
-          onRetry={fetchData}
-          size="md"
-        />
+        <Card padding="p-8">
+          <RetryBanner
+            variant="page"
+            message={error}
+            onRetry={fetchData}
+            size="md"
+          />
+        </Card>
       ) : !data ? (
         <LoadingState message="Loading analysis..." className="flex items-center justify-center h-48" />
       ) : !data.summary ? (
-        <div className="bg-gray-800 rounded-lg p-8 border border-gray-700 text-center text-gray-400">
+        <Card padding="p-8" className="text-center text-gray-400">
           No scorecard data found for this date range.
-        </div>
+        </Card>
       ) : (
         <>
           {/* Summary Cards */}
@@ -266,7 +268,7 @@ export default function ScorecardAnalysis() {
           {/* Perp results by the setup that opened each round */}
           {setupRows.length > 0 && (
             <PanelErrorBoundary title="Perp results by setup" resetKeys={[range]} onRetry={fetchData}>
-              <div className="bg-gray-800 rounded-lg p-4 border border-gray-700">
+              <Card>
                 <h2 id={setupHeadingId} className="text-sm font-semibold mb-3">Perp Results by Setup</h2>
                 <ScrollableTableRegion aria-labelledby={setupHeadingId}>
                   <table aria-labelledby={setupHeadingId} className="w-full text-xs">
@@ -292,14 +294,14 @@ export default function ScorecardAnalysis() {
                     </tbody>
                   </table>
                 </ScrollableTableRegion>
-              </div>
+              </Card>
             </PanelErrorBoundary>
           )}
 
           {/* Accuracy Over Time */}
           {data.perpAccuracyOverTime?.length > 0 && (
             <PanelErrorBoundary title="Perp directional accuracy chart" resetKeys={[range]} onRetry={fetchData}>
-              <div className="bg-gray-800 rounded-lg p-4 border border-gray-700">
+              <Card>
                 <h2 className="text-sm font-semibold mb-3">Perp Directional Accuracy Over Time</h2>
                 <CartesianChart
                   ariaLabel="Perp Directional Accuracy Over Time chart"
@@ -320,14 +322,14 @@ export default function ScorecardAnalysis() {
                   series={[{ type: 'area', dataKey: 'accuracy', stroke: '#3b82f6', fill: '#3b82f680', strokeWidth: 2 }]}
                   dataAlternative={perpDataAlternative}
                 />
-              </div>
+              </Card>
             </PanelErrorBoundary>
           )}
 
           {/* Indicator × Timeframe Heatmap */}
           {data.heatmap && (
             <PanelErrorBoundary title="Indicator heatmap" resetKeys={[range]} onRetry={fetchData}>
-              <div className="bg-gray-800 rounded-lg p-4 border border-gray-700">
+              <Card>
                 <h2 id={heatmapHeadingId} className="text-sm font-semibold mb-3">Indicator × Timeframe Accuracy</h2>
                 <ScrollableTableRegion aria-labelledby={heatmapHeadingId} className="relative">
                   <table aria-labelledby={heatmapHeadingId} className="w-full min-w-[600px] table-fixed border-separate border-spacing-1 text-xs">
@@ -362,14 +364,14 @@ export default function ScorecardAnalysis() {
                     </tbody>
                   </table>
                 </ScrollableTableRegion>
-              </div>
+              </Card>
             </PanelErrorBoundary>
           )}
 
           {/* Indicator Accuracy Over Time */}
           {data.indicatorAccuracyOverTime?.length > 0 && (
             <PanelErrorBoundary title="Indicator accuracy trends chart" resetKeys={[range]} onRetry={fetchData}>
-              <div className="bg-gray-800 rounded-lg p-4 border border-gray-700">
+              <Card>
                 <h2 className="text-sm font-semibold mb-3">Indicator Accuracy Trends</h2>
                 <CartesianChart
                   ariaLabel="Indicator Accuracy Trends chart"
@@ -388,14 +390,14 @@ export default function ScorecardAnalysis() {
                   series={indicatorSeries}
                   dataAlternative={indicatorTrendsDataAlternative}
                 />
-              </div>
+              </Card>
             </PanelErrorBoundary>
           )}
 
           {/* Failure Patterns */}
           {data.failurePatterns?.length > 0 && (
             <PanelErrorBoundary title="Failure patterns" resetKeys={[range]} onRetry={fetchData}>
-              <div className="bg-gray-800 rounded-lg p-4 border border-gray-700">
+              <Card>
                 <h2 id={failurePatternsHeadingId} className="text-sm font-semibold mb-3">Failure Patterns</h2>
                 <ScrollableTableRegion aria-labelledby={failurePatternsHeadingId}>
                   <table aria-labelledby={failurePatternsHeadingId} className="w-full text-xs">
@@ -431,7 +433,7 @@ export default function ScorecardAnalysis() {
                     </tbody>
                   </table>
                 </ScrollableTableRegion>
-              </div>
+              </Card>
             </PanelErrorBoundary>
           )}
         </>

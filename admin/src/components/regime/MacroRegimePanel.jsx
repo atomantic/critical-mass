@@ -1,6 +1,7 @@
 import { fieldValue } from '../../utils/regimeFieldValue.mjs'
 import { quoteFormatters, formatDateTime } from '../../utils/format.mjs'
 import React from 'react'
+import Card from '../ui/Card'
 import StatusBadge from '../ui/StatusBadge'
 import { MACRO_BADGE_TONES } from '../ui/statusBadgeTones.mjs'
 import { ConfigTooltip } from './RegimeHelp'
@@ -27,7 +28,7 @@ function MacroRegimePanel({ config, macro, quoteCurrency }) {
           }
         })()
         return (
-          <div className={`bg-gray-800 rounded-lg p-3 border ${macroStyle.border}`}>
+          <Card padding="p-3" border={macroStyle.border}>
             <div className="flex items-center justify-between mb-2">
               <h2 className="text-xs font-medium text-gray-400">
                 Macro Regime<ConfigTooltip topic="Macro Regime" tip={REGIME_TOOLTIPS.macro} align="left" width="w-80" />
@@ -89,7 +90,7 @@ function MacroRegimePanel({ config, macro, quoteCurrency }) {
             <div className="text-2xs text-gray-400 mt-1">
               Updated {m.lastUpdate ? formatDateTime(m.lastUpdate, 'localStamp') : 'never'} | {m.candles?.hourly || 0}h/{m.candles?.daily || 0}d candles
             </div>
-          </div>
+          </Card>
         )
       })()}
     </>

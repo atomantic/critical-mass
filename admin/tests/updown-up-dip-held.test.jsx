@@ -144,3 +144,32 @@ it('keeps confirmation active across live P&L updates for the same contract and 
   await waitFor(() => expect(onChange).toHaveBeenCalled())
   expect(api.del).toHaveBeenCalledWith('/api/updown/up-dip/held?openedAt=1700000000000')
 })
+
+it('validates contracts and total cost inline on blur and submit instead of silently disabling Track', () => {
+  render(<UpDipHeld held={null} contract={contract} onChange={() => {}} />)
+
+  const statusRegion = screen.getByRole('status')
+  expect(statusRegion.className).toContain('sr-only')
+  expect(statusRegion.textContent).toBe('')
+
+  const trackBtn = screen.getByRole('button', { name: /track for up dip exit advice/i })
+  expect(trackBtn.disabled).toBe(false)
+
+  // Submit with empty total cost shows inline error and skips API call
+  fireEvent.click(trackBtn)
+  expect(api.put).not.toHaveBeenCalled()
+  expect(screen.getByText(/enter a positive cost/i)).toBeTruthy()
+  expect(screen.getByLabelText(/total cost/i).getAttribute('aria-invalid')).toBe('true')
+
+  // Invalid contracts on blur shows inline error
+  const contractsInput = screen.getByLabelText(/contracts/i)
+  fireEvent.change(contractsInput, { target: { value: '0' } })
+  fireEvent.blur(contractsInput)
+  expect(screen.getByText(/enter a whole number of at least 1/i)).toBeTruthy()
+  expect(contractsInput.getAttribute('aria-invalid')).toBe('true')
+
+  // Fixing values clears errors
+  fireEvent.change(contractsInput, { target: { value: '2' } })
+  fireEvent.blur(contractsInput)
+  expect(screen.queryByText(/enter a whole number of at least 1/i)).toBeNull()
+})

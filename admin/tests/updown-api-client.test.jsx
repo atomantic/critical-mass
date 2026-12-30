@@ -10,7 +10,7 @@ const trackerProps = { initialPosition: { entryPrice: 100, contracts: 2, directi
 it('announces confirmed tracker saves and clears in the same live region', async () => {
   mockApi(['DELETE /api/updown/position', 'PUT /api/updown/position'], async () => Response.json({ success: true }))
   render(<PositionTracker {...trackerProps} />)
-  const status = screen.getByRole('status')
+  const status = screen.getAllByRole('status').find(el => el.getAttribute('aria-live') === 'polite')
   expect(status.textContent).toBe('')
   fireEvent.click(screen.getByRole('button', { name: 'Save' }))
   await waitFor(() => expect(status.textContent).toBe('Position tracker saved.'))
