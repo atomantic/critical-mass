@@ -25,7 +25,7 @@ export const BANNER_PRIORITY = Object.freeze({
  * @param {T[]} items
  * @returns {T[]}
  */
-export function sortBanners(items) {
+function sortBanners(items) {
   return items
     .map((item, index) => ({ item, index }))
     .sort((a, b) => (a.item.priority - b.item.priority) || (a.index - b.index))
