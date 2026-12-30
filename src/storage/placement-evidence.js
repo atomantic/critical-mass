@@ -146,7 +146,7 @@ const fillsFitIntent = (fills, intent, side, candidates) => {
  * @typedef {Object} PlacementEvidenceCache
  * @property {number|undefined} fillsStartAt
  * @property {Promise<{baseIncrement?: string|number, quoteIncrement?: string|number}|null>|null} increments
- * @property {Promise<{openOrders: Array<import('../types').OpenOrder>|null|undefined, readAt: number}>|null} firstOpen
+ * @property {Promise<{openOrders: Array<import('../types').OpenOrder>|null|undefined, acquiredAt: number, readAt: number}>|null} firstOpen
  * @property {Promise<{startAt: number, fills: ReconciliationFillsList|null|undefined}>|null} fills
  * @property {Promise<Array<import('../types').OpenOrder>|null|undefined>|null} secondOpen
  * @property {Map<string, Promise<import('../types').OrderDetails>>} orders
@@ -222,11 +222,12 @@ const mapWithConcurrency = async (items, limit, fn) => {
  * @param {number} [params.now] - Clock override for tests
  * @param {() => number} [params.clock] - Read-time clock override for tests
  * @param {PlacementEvidenceCache} [params.evidenceCache] - Optional pass-scoped cache shared across intents
+ * @param {number} [params.minSnapshotAt] - Earliest acceptable snapshot acquisition timestamp (ms)
  * @returns {Promise<PlacementEvidence>}
  */
 const findPlacementOnExchange = async ({
   adapter, productId, intent, isKnownOrder, isKnownTrade, clientIdLookupEmpty = false,
-  now = Date.now(), clock = Date.now, evidenceCache = undefined,
+  now = Date.now(), clock = Date.now, evidenceCache = undefined, minSnapshotAt = undefined,
 }) => {
   const inconclusive = (reason) => ({ verdict: /** @type {const} */ ('inconclusive'), reason });
   const side = String(intent?.side ?? '').toLowerCase();
@@ -266,30 +267,56 @@ const findPlacementOnExchange = async ({
     return ids;
   };
 
-  const readFirstOpenOrders = async () => {
-    if (!evidenceCache) {
-      const openOrders = await adapter.getOpenOrders(productId);
-      return { openOrders, readAt: clock() };
-    }
-    if (!evidenceCache.firstOpen) {
-      evidenceCache.firstOpen = (async () => {
-        const openOrders = await adapter.getOpenOrders(productId);
-        return { openOrders, readAt: clock() };
-      })();
-    }
-    return evidenceCache.firstOpen;
+  const requiredSnapshotAt = Math.max(
+    intent.createdAt + MIN_INTENT_AGE_MS,
+    clientIdLookupEmpty && now - intent.createdAt >= CLIENT_ID_SETTLE_MS ? intent.createdAt + CLIENT_ID_SETTLE_MS : -Infinity,
+    Number.isFinite(minSnapshotAt) ? /** @type {number} */ (minSnapshotAt) : -Infinity,
+  );
+
+  const fetchFirstOpenOrders = async () => {
+    const acquiredAt = Math.min(now, clock());
+    const openOrders = await adapter.getOpenOrders(productId);
+    return { openOrders, acquiredAt, readAt: clock() };
   };
 
-  const { openOrders: firstOpenOrders, readAt: firstOpenReadAt } = await readFirstOpenOrders();
+  let useSharedSnapshot = Boolean(evidenceCache);
+  /** @type {{openOrders: Array<import('../types').OpenOrder>|null|undefined, acquiredAt: number, readAt: number}} */
+  let firstOpen;
+  if (evidenceCache) {
+    if (!evidenceCache.firstOpen) {
+      evidenceCache.firstOpen = fetchFirstOpenOrders();
+    }
+    const cachedFirstOpen = await evidenceCache.firstOpen;
+    if (cachedFirstOpen.acquiredAt < requiredSnapshotAt) {
+      // A shared snapshot acquired before this intent reached its age, recheck,
+      // or settlement boundary cannot prove absence; re-read fresh instead.
+      useSharedSnapshot = false;
+      firstOpen = await fetchFirstOpenOrders();
+    } else {
+      firstOpen = cachedFirstOpen;
+    }
+  } else {
+    firstOpen = await fetchFirstOpenOrders();
+  }
+
+  const { openOrders: firstOpenOrders, acquiredAt: firstOpenAcquiredAt, readAt: firstOpenReadAt } = firstOpen;
+  const snapshotNow = Math.min(now, firstOpenAcquiredAt);
+  if (snapshotNow - intent.createdAt < MIN_INTENT_AGE_MS) {
+    return inconclusive('the intent is too recent at snapshot acquisition to rule out an order still landing');
+  }
+  if (Number.isFinite(minSnapshotAt) && firstOpenAcquiredAt < /** @type {number} */ (minSnapshotAt)) {
+    return inconclusive('the exchange snapshot predates the required recheck window');
+  }
   const restingIds = matchRestingOrders(firstOpenOrders);
   if (!restingIds) return inconclusive('the exchange returned an incomplete open-order list');
   const candidates = new Set(restingIds);
 
   const intentFillsStartAt = intent.createdAt - CREATED_BEFORE_INTENT_MS;
   let usedSharedFills = false;
+  let sharedFillsStartAt = intentFillsStartAt;
   /** @type {ReconciliationFillsList|null|undefined} */
   let fills;
-  if (evidenceCache) {
+  if (useSharedSnapshot && evidenceCache) {
     if (!evidenceCache.fills) {
       const sharedStartAt = evidenceCache.fillsStartAt ?? intentFillsStartAt;
       evidenceCache.fills = (async () => ({
@@ -306,6 +333,7 @@ const findPlacementOnExchange = async ({
       fills = await adapter.getReconciliationFills(productId, intentFillsStartAt);
     } else {
       fills = shared.fills;
+      sharedFillsStartAt = shared.startAt;
       usedSharedFills = true;
     }
   } else {
@@ -317,7 +345,11 @@ const findPlacementOnExchange = async ({
   /** @type {Map<string, Array<import('../types').ReconciliationFill>>} */
   const untrackedFills = new Map();
   for (const fill of fills ?? []) {
-    if (usedSharedFills && !(Number.isFinite(fill?.timestamp) && fill.timestamp >= intentFillsStartAt)) continue;
+    // Only filter fills whose finite timestamp is strictly before this intent's
+    // narrower window; preserve fills with missing/nonfinite timestamps so
+    // order.createdTime can still match them (matching the uncached path).
+    if (usedSharedFills && intentFillsStartAt > sharedFillsStartAt
+      && Number.isFinite(fill?.timestamp) && fill.timestamp < intentFillsStartAt) continue;
     if (!fill?.orderId || fill.side !== side || isKnownTrade(fill.tradeId) || isKnownOrder(fill.orderId)) continue;
     if (candidates.has(fill.orderId)) continue;
     untrackedFills.set(fill.orderId, [...(untrackedFills.get(fill.orderId) ?? []), fill]);
@@ -327,7 +359,7 @@ const findPlacementOnExchange = async ({
     return inconclusive(`${fillOrderIds.length} untracked orders filled since the dispatch; too many to inspect`);
   }
 
-  const orderCache = evidenceCache?.orders ?? new Map();
+  const orderCache = useSharedSnapshot && evidenceCache ? evidenceCache.orders : new Map();
   /**
    * @param {string} orderId
    * @returns {Promise<import('../types').OrderDetails>}
@@ -366,7 +398,7 @@ const findPlacementOnExchange = async ({
     // two agreeing open-order reads are enough (#3051). Inside the window the
     // trade is still required, so a fill lagging the reads is not missed (#2041).
     const hasRecentTrade = fills?.some(fill => Number.isFinite(fill?.timestamp) && fill.timestamp >= firstOpenReadAt);
-    const settledByClientIdLookup = !hasRecentTrade && clientIdLookupEmpty && now - intent.createdAt >= CLIENT_ID_SETTLE_MS;
+    const settledByClientIdLookup = !hasRecentTrade && clientIdLookupEmpty && snapshotNow - intent.createdAt >= CLIENT_ID_SETTLE_MS;
     if ((!hasRecentTrade && !settledByClientIdLookup)
       || (Number.isFinite(fills?.coveredThrough) && /** @type {number} */ (fills?.coveredThrough) < firstOpenReadAt)) {
       return inconclusive('the fill history does not yet reach past the open-order read');
@@ -374,7 +406,7 @@ const findPlacementOnExchange = async ({
     // An order that filled between the reads can be missing from the first
     // listing and from a lagging history; only a second listing taken after
     // the fills that agrees (still no match) lets the intent be cleared.
-    const secondOpenOrders = evidenceCache && usedSharedFills
+    const secondOpenOrders = useSharedSnapshot && evidenceCache && usedSharedFills
       ? await (evidenceCache.secondOpen ??= adapter.getOpenOrders(productId))
       : await adapter.getOpenOrders(productId);
     const restingAfterFills = matchRestingOrders(secondOpenOrders);

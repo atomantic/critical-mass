@@ -352,12 +352,23 @@ const createPlacementReconciler = ({
     const searchStartedAt = Date.now();
     placementEvidenceCheckedAt.set(intentId, searchStartedAt);
 
+    // Fence shared snapshot reuse to this intent's recheck and settlement
+    // confirmation boundaries so an earlier pass snapshot cannot confirm it.
+    const armedAt = settleArmedAt.get(intentId);
+    const minSnapshotAt = Math.max(
+      lastChecked > 0 ? lastChecked + PLACEMENT_EVIDENCE_INTERVAL_MS : -Infinity,
+      armedAt !== undefined && searchStartedAt - armedAt >= PLACEMENT_EVIDENCE_INTERVAL_MS
+        ? armedAt + PLACEMENT_EVIDENCE_INTERVAL_MS
+        : -Infinity,
+    );
+
     const evidence = await findPlacementOnExchange({
       adapter: getAdapter(),
       productId,
       intent,
       clientIdLookupEmpty,
       evidenceCache,
+      ...(Number.isFinite(minSnapshotAt) ? { minSnapshotAt } : {}),
       ...ownedExchangeActivity(),
     })
       .catch(err => ({ verdict: /** @type {const} */ ('inconclusive'), reason: `exchange search failed (${err.message})` }));

@@ -567,6 +567,88 @@ describe('automatic placement recovery from exchange evidence', () => {
     assert.equal(placementIntents.loadPlacementIntents('coinbase', PAIR).length, 0);
     assert.equal(evidenceCalls, 0);
   });
+
+  it('re-reads fresh and adopts an OPEN order when a later intent crosses MIN_INTENT_AGE_MS after the shared snapshot', async () => {
+    const realNow = Date.now;
+    let offsetMs = 0;
+    mock.method(Date, 'now', () => realNow() + offsetMs);
+
+    const t0 = Date.now();
+    const first = await seedPlacementIntent({ exchange: 'coinbase', pair: PAIR, action: 'entry_bid', side: 'buy', price: 120, size: 0.9, sizeUsdc: 108 });
+    const second = await seedPlacementIntent({ exchange: 'coinbase', pair: PAIR, action: 'entry_bid', side: 'buy', price: 121, size: 0.9, sizeUsdc: 108.9 });
+    ageIntent(first.id, { createdAt: t0, instanceId: 'a-process-that-died' });
+    ageIntent(second.id, { createdAt: t0 + 10_000, instanceId: 'a-process-that-died' });
+
+    // Start pass when first is age 120s and second is age 110s.
+    offsetMs = 120_000;
+    let openOrderAppeared = false;
+    let fillCalls = 0;
+    adapter.getOpenOrders = async () => (openOrderAppeared
+      ? [{ orderId: 'late-open', side: 'BUY', price: 121, size: 0.9, originalSize: 0.9, createdTime: new Date(t0 + 10_500).toISOString() }]
+      : []);
+    adapter.getReconciliationFills = async () => {
+      fillCalls += 1;
+      const fillTs = Date.now();
+      // After the first intent's shared snapshot is taken, 20s elapse and second's order appears.
+      if (fillCalls === 1) {
+        offsetMs += 20_000;
+        openOrderAppeared = true;
+      }
+      return [{ tradeId: `recent-${fillCalls}`, orderId: 'other', side: 'sell', price: 120, size: 10, timestamp: fillTs }];
+    };
+    adapter.getOrder = async (orderId) => ({ orderId, side: 'BUY', status: 'OPEN', filledSize: 0 });
+
+    await engine._test.reconcilePendingPlacements();
+    assert.equal(placementIntents.loadPlacementIntents('coinbase', PAIR).length, 0);
+    assert.deepEqual(diskPosition().pendingEntryOrders.map(o => o.orderId), ['late-open']);
+  });
+
+  it('does not confirm settlement from a shared snapshot acquired before the settle confirmation interval elapsed', async () => {
+    const realNow = Date.now;
+    let offsetMs = 0;
+    mock.method(Date, 'now', () => realNow() + offsetMs);
+
+    const armedIntent = await strandBid();
+    adapter.findOrderByClientOrderId = async () => null;
+    withExchange({ fills: [] });
+
+    // Arm the quiet-fund settlement confirmation on pass 1.
+    offsetMs = CLIENT_ID_SETTLE_MS + 60_000;
+    await engine._test.reconcilePendingPlacements();
+    assert.equal(placementIntents.loadPlacementIntents('coinbase', PAIR).length, 1);
+
+    // Add an earlier intent that triggers a shared snapshot 10s before the
+    // 5-minute confirmation interval elapses for armedIntent.
+    const earlierIntent = await seedPlacementIntent({ exchange: 'coinbase', pair: PAIR, action: 'entry_bid', side: 'buy', price: 119, size: 0.9, sizeUsdc: 107.1, clientOrderId: 'earlier-bid' });
+    const allIntents = placementIntents.loadPlacementIntents('coinbase', PAIR).map(i => (
+      i.id === earlierIntent.id ? { ...i, createdAt: armedIntent.createdAt - 60_000, instanceId: 'a-process-that-died' } : i
+    ));
+    // Place earlierIntent first so it acquires the shared snapshot before armedIntent runs.
+    placementIntents.savePlacementIntents([
+      allIntents.find(i => i.id === earlierIntent.id),
+      allIntents.find(i => i.id === armedIntent.id),
+    ], 'coinbase', PAIR);
+
+    offsetMs += 5 * 60_000 - 10_000;
+    let openOrderAppeared = false;
+    let fillCalls = 0;
+    adapter.getOpenOrders = async () => (openOrderAppeared
+      ? [{ orderId: 'confirmed-late-open', side: 'BUY', price: 120, size: 0.9, originalSize: 0.9, createdTime: new Date(armedIntent.createdAt + 500).toISOString() }]
+      : []);
+    adapter.getReconciliationFills = async () => {
+      fillCalls += 1;
+      if (fillCalls === 1) {
+        // Advance 20s so armedIntent is now 10s past its confirmation interval and its order has appeared.
+        offsetMs += 20_000;
+        openOrderAppeared = true;
+      }
+      return [];
+    };
+    adapter.getOrder = async (orderId) => ({ orderId, side: 'BUY', status: 'OPEN', filledSize: 0 });
+
+    await engine._test.reconcilePendingPlacements();
+    assert.ok(diskPosition().pendingEntryOrders.some(o => o.orderId === 'confirmed-late-open'), 're-reads fresh and adopts the appearing OPEN order instead of clearing');
+  });
 });
 
 // Exercise the production scheduler entry point, including its overlap guard.

@@ -487,5 +487,126 @@ describe('findPlacementOnExchange', () => {
       assert.equal(result.verdict, 'inconclusive');
       assert.equal(anyCall, 0);
     });
+
+    it('re-reads fresh instead of reporting absent when a shared empty snapshot was acquired before a later intent reached MIN_INTENT_AGE_MS', async () => {
+      const intent1Time = DISPATCHED_AT;
+      const intent2Time = DISPATCHED_AT + 10_000;
+      let currentTime = intent1Time + MIN_INTENT_AGE_MS; // intent1 age 120s, intent2 age 110s
+      const clock = () => currentTime;
+      let openOrderAppeared = false;
+
+      const lateOpen = openOrder({
+        orderId: 'late-open',
+        price: 2410,
+        createdTime: new Date(intent2Time + 400).toISOString(),
+      });
+      const makeFixtureAdapter = () => ({
+        getProductIncrements: async () => ({ baseIncrement: '0.00000001', quoteIncrement: '0.00000001', baseMinSize: '0' }),
+        getOpenOrders: async () => (openOrderAppeared ? [lateOpen] : []),
+        getReconciliationFills: async () => [fill({ tradeId: 'recent', orderId: 'other', side: 'sell', timestamp: currentTime })],
+        getOrder: async (orderId) => ({ orderId, side: 'BUY', status: 'OPEN', filledSize: 0, createdTime: lateOpen.createdTime }),
+      });
+
+      const sharedAdapter = makeFixtureAdapter();
+      const evidenceCache = createPlacementEvidenceCache({ fillsStartAt: intent1Time - CREATED_BEFORE_INTENT_MS });
+
+      // Intent 1 populates the shared empty snapshot while Intent 2 is age 110s.
+      const firstResult = await search(sharedAdapter, {
+        intent: intent({ id: 'i-1', createdAt: intent1Time }),
+        now: currentTime,
+        clock,
+        evidenceCache,
+      });
+      assert.deepEqual(firstResult, { verdict: 'absent' });
+
+      // 20s later: Intent 2 is now age 130s and its OPEN order has landed.
+      currentTime += 20_000;
+      openOrderAppeared = true;
+
+      const intent2 = intent({ id: 'i-2', price: 2410, createdAt: intent2Time });
+      const sharedResult = await search(sharedAdapter, { intent: intent2, now: currentTime, clock, evidenceCache });
+      const uncachedResult = await search(makeFixtureAdapter(), { intent: intent2, now: currentTime, clock });
+
+      assert.equal(uncachedResult.verdict, 'match');
+      assert.equal(sharedResult.verdict, 'match');
+      assert.equal(sharedResult.verdict === 'match' && sharedResult.order.orderId, 'late-open');
+      assert.equal(sharedResult.verdict === 'match' && sharedResult.order.status, 'OPEN');
+      assert.equal(sharedResult.verdict === 'match' && sharedResult.resting, true);
+    });
+
+    it('re-reads fresh when a shared empty snapshot predates a later intent crossing CLIENT_ID_SETTLE_MS', async () => {
+      const intent1Time = DISPATCHED_AT;
+      const intent2Time = DISPATCHED_AT + 20_000;
+      let currentTime = intent1Time + CLIENT_ID_SETTLE_MS + 10_000; // intent2 is 10s inside settle window
+      const clock = () => currentTime;
+      let openOrderAppeared = false;
+
+      const lateOpen = openOrder({
+        orderId: 'late-settled-open',
+        price: 2410,
+        createdTime: new Date(intent2Time + 400).toISOString(),
+      });
+      const adapter = {
+        getProductIncrements: async () => ({ baseIncrement: '0.00000001', quoteIncrement: '0.00000001', baseMinSize: '0' }),
+        getOpenOrders: async () => (openOrderAppeared ? [lateOpen] : []),
+        getReconciliationFills: async () => [],
+        getOrder: async (orderId) => ({ orderId, side: 'BUY', status: 'OPEN', filledSize: 0, createdTime: lateOpen.createdTime }),
+      };
+      const evidenceCache = createPlacementEvidenceCache({ fillsStartAt: intent1Time - CREATED_BEFORE_INTENT_MS });
+
+      const firstResult = await search(adapter, {
+        intent: intent({ id: 'i-1', createdAt: intent1Time }),
+        clientIdLookupEmpty: true,
+        now: currentTime,
+        clock,
+        evidenceCache,
+      });
+      assert.deepEqual(firstResult, { verdict: 'absent', settledByClientIdLookup: true });
+
+      // Advance past intent2's settle window and land its OPEN order.
+      currentTime += 20_000;
+      openOrderAppeared = true;
+
+      const secondResult = await search(adapter, {
+        intent: intent({ id: 'i-2', price: 2410, createdAt: intent2Time }),
+        clientIdLookupEmpty: true,
+        now: currentTime,
+        clock,
+        evidenceCache,
+      });
+      assert.equal(secondResult.verdict, 'match');
+      assert.equal(secondResult.verdict === 'match' && secondResult.order.orderId, 'late-settled-open');
+    });
+
+    it('preserves fills with missing or nonfinite timestamps in shared history so order.createdTime still matches', async () => {
+      const olderTime = DISPATCHED_AT;
+      const newerTime = DISPATCHED_AT + 10 * 60_000;
+      for (const badTimestamp of [undefined, NaN]) {
+        const undatedFill = fill({ tradeId: 't-undated', orderId: 'undated-filled', timestamp: badTimestamp });
+        const adapter = makeAdapter({
+          fills: [undatedFill, recentUnrelatedFill()],
+          orders: {
+            'undated-filled': {
+              orderId: 'undated-filled',
+              side: 'BUY',
+              status: 'FILLED',
+              filledSize: 0.013293,
+              completionPercentage: 100,
+              createdTime: new Date(newerTime + 400).toISOString(),
+            },
+          },
+        });
+        const evidenceCache = createPlacementEvidenceCache({ fillsStartAt: olderTime - CREATED_BEFORE_INTENT_MS });
+        const newerIntent = intent({ id: 'newer', createdAt: newerTime });
+
+        const sharedResult = await search(adapter, { intent: newerIntent, evidenceCache });
+        const uncachedResult = await search(adapter, { intent: newerIntent });
+
+        assert.equal(uncachedResult.verdict, 'match');
+        assert.equal(sharedResult.verdict, 'match');
+        assert.equal(sharedResult.verdict === 'match' && sharedResult.order.orderId, 'undated-filled');
+        assert.equal(sharedResult.verdict === 'match' && sharedResult.order.status, 'FILLED');
+      }
+    });
   });
 });
