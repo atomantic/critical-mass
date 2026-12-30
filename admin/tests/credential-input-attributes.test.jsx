@@ -11,17 +11,27 @@ const expectNoAutofill = (el) => {
   expect(el.getAttribute('spellcheck')).toBe('false')
 }
 
-it('turns off autofill and spellcheck on every exchange credential input, including after Show Secrets', async () => {
-  mockApi(['GET /api/coinbase/keys'], async () => Response.json({ configured: false, fields: {} }))
-  await act(async () => { render(<KeysConfig exchange="coinbase" funds={[]} />) })
+// Coinbase has a textarea private key; Gemini has a masked password API secret.
+for (const exchange of ['coinbase', 'gemini']) {
+  it(`turns off autofill and spellcheck on every ${exchange} credential input, including after Show Secrets`, async () => {
+    mockApi([`GET /api/${exchange}/keys`], async () => Response.json({ configured: false, fields: {} }))
+    await act(async () => { render(<KeysConfig exchange={exchange} funds={[]} />) })
 
-  const secretFields = document.querySelectorAll('input, textarea')
-  expect(secretFields.length).toBeGreaterThan(0)
-  for (const el of secretFields) expectNoAutofill(el)
+    const secretFields = [...document.querySelectorAll('input, textarea')]
+    expect(secretFields.length).toBeGreaterThan(0)
+    for (const el of secretFields) expectNoAutofill(el)
+    const masked = document.querySelectorAll('input[type="password"]').length
+    if (exchange === 'gemini') expect(masked).toBeGreaterThan(0)
 
-  await act(async () => { fireEvent.click(screen.getByRole('button', { name: /Show Secrets/ })) })
-  for (const el of document.querySelectorAll('input, textarea')) expectNoAutofill(el)
-})
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /Show Secrets/ })) })
+    // Show Secrets unmasks the same fields in place.
+    expect(document.querySelectorAll('input[type="password"]').length).toBe(0)
+    for (const el of secretFields) {
+      expect(el.isConnected).toBe(true)
+      expectNoAutofill(el)
+    }
+  })
+}
 
 it('turns off autofill and spellcheck on the Telegram bot token and chat ID inputs', async () => {
   mockApi({
