@@ -22,6 +22,7 @@
 
 const { isIncomplete } = require('../adapters/base-adapter');
 const { floorToIncrement } = require('../shared-utils');
+const { mapWithConcurrency } = require('../concurrency');
 
 // Exchange order timestamps may skew slightly ahead of ours, and a dispatch can
 // sit in retries or a slow response for a while after the intent was written.
@@ -166,41 +167,6 @@ const createPlacementEvidenceCache = ({ fillsStartAt } = {}) => ({
   secondOpen: null,
   orders: new Map(),
 });
-
-/**
- * Run an async mapper over `items` with at most `limit` in-flight calls.
- * Stops launching new work on the first rejection while awaiting in-flight
- * workers so no rejection goes unhandled.
- * @template T, R
- * @param {T[]} items
- * @param {number} limit
- * @param {(item: T) => Promise<R>} fn
- * @returns {Promise<R[]>}
- */
-const mapWithConcurrency = async (items, limit, fn) => {
-  /** @type {R[]} */
-  const results = new Array(items.length);
-  let nextIndex = 0;
-  /** @type {{caught: boolean, value: unknown}} */
-  const failure = { caught: false, value: null };
-  const workerCount = Math.min(limit, items.length);
-  await Promise.all(Array.from({ length: workerCount }, async () => {
-    while (nextIndex < items.length && !failure.caught) {
-      const idx = nextIndex;
-      nextIndex += 1;
-      try {
-        results[idx] = await fn(items[idx]);
-      } catch (err) {
-        if (!failure.caught) {
-          failure.caught = true;
-          failure.value = err;
-        }
-      }
-    }
-  }));
-  if (failure.caught) throw failure.value;
-  return results;
-};
 
 /**
  * `settledByClientIdLookup` marks an absent verdict that needed the

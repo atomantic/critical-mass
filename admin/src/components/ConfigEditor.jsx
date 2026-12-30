@@ -99,6 +99,7 @@ function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = nul
   const [fieldErrors, setFieldErrors] = useState({})
   const [activeTab, setActiveTab] = useQueryTab(CONFIG_TAB_IDS, 'core')
   const [searchQuery, setSearchQuery] = useState('')
+  const settingsFilterRef = useRef(null)
   const [showEngineHelp, setShowEngineHelp] = useState(false)
   const actionBarRef = useStickyHeight('--sticky-top-height')
   // Both write paths share a synchronous lock.
@@ -349,6 +350,7 @@ function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = nul
             )}
           </div>
           <ClearableFilterInput
+            ref={settingsFilterRef}
             type="search"
             aria-label="Filter settings"
             value={searchQuery}
@@ -470,7 +472,14 @@ function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = nul
                     ? `Showing ${totalSearchMatches} matching ${totalSearchMatches === 1 ? 'setting' : 'settings'} across all tabs.`
                     : `No settings match "${trimmedSearch}".`}
                 </span>
-                <Button variant="link" size="xs" onClick={() => setSearchQuery('')}>
+                <Button
+                  variant="link"
+                  size="xs"
+                  onClick={() => {
+                    setSearchQuery('')
+                    settingsFilterRef.current?.focus()
+                  }}
+                >
                   Clear filter
                 </Button>
               </div>

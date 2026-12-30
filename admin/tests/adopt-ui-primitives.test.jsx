@@ -53,6 +53,65 @@ describe('ClearableFilterInput', () => {
     expect(input.value).toBe('')
     expect(screen.queryByRole('button', { name: 'Clear fill ID filter' })).toBeNull()
   })
+
+  it('returns keyboard focus to the input after the inline clear button empties it (onChange path)', () => {
+    function Harness() {
+      const [val, setVal] = useState('')
+      return <ClearableFilterInput aria-label="Filter fills" value={val} onChange={setVal} clearLabel="Clear fill filter" />
+    }
+
+    render(<Harness />)
+    const input = screen.getByRole('textbox', { name: 'Filter fills' })
+    fireEvent.change(input, { target: { value: 'abc' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Clear fill filter' }))
+    expect(document.activeElement).toBe(input)
+  })
+
+  it('returns keyboard focus to the input after the inline clear button runs onClear', () => {
+    const onClear = vi.fn()
+    function Harness() {
+      const [val, setVal] = useState('abc')
+      return (
+        <ClearableFilterInput
+          aria-label="Filter orders"
+          value={val}
+          onChange={setVal}
+          onClear={() => { setVal(''); onClear() }}
+          clearLabel="Clear order filter"
+        />
+      )
+    }
+
+    render(<Harness />)
+    const input = screen.getByRole('textbox', { name: 'Filter orders' })
+    fireEvent.click(screen.getByRole('button', { name: 'Clear order filter' }))
+    expect(onClear).toHaveBeenCalledTimes(1)
+    expect(document.activeElement).toBe(input)
+  })
+
+  it('resolves a forwarded object ref and a callback ref to the input, and runs callback cleanup on unmount', () => {
+    const objectRef = { current: null }
+    const cleanup = vi.fn()
+    const callbackRef = vi.fn(() => cleanup)
+    const { unmount } = render(
+      <ClearableFilterInput aria-label="Filter refs" value="" onChange={() => {}} ref={objectRef} />,
+    )
+    const input = screen.getByRole('textbox', { name: 'Filter refs' })
+    expect(objectRef.current).toBe(input)
+    unmount()
+    expect(objectRef.current).toBeNull()
+
+    const second = render(
+      <ClearableFilterInput aria-label="Filter callback" value="" onChange={() => {}} ref={callbackRef} />,
+    )
+    expect(callbackRef).toHaveBeenCalledWith(screen.getByRole('textbox', { name: 'Filter callback' }))
+    second.rerender(<ClearableFilterInput aria-label="Filter callback" value="x" onChange={() => {}} ref={callbackRef} />)
+    expect(callbackRef).toHaveBeenCalledTimes(1)
+    expect(cleanup).not.toHaveBeenCalled()
+    second.unmount()
+    expect(cleanup).toHaveBeenCalledTimes(1)
+    expect(callbackRef).toHaveBeenCalledTimes(1)
+  })
 })
 
 describe('TrackedTradesTable primitives adoption', () => {

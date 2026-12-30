@@ -319,3 +319,13 @@ it('separates Daily Buy Limit into Risk Caps, hides disabled Minimum Buy fields,
   expect(screen.getByRole('heading', { name: 'Risk & Safety · Risk Caps' })).toBeTruthy()
   expect(screen.getByLabelText('Daily Buy Limit (USD)')).toBeTruthy()
 })
+
+it('returns keyboard focus to the Filter settings input when the search results Clear filter button runs', async () => {
+  await setup({ entryMode: 'ladder' })
+  const searchbox = screen.getByRole('searchbox', { name: 'Filter settings' })
+  fireEvent.change(searchbox, { target: { value: 'Daily Buy Limit' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Clear filter' }))
+  expect(searchbox.value).toBe('')
+  expect(screen.queryByRole('button', { name: 'Clear filter' })).toBeNull()
+  expect(document.activeElement).toBe(searchbox)
+})

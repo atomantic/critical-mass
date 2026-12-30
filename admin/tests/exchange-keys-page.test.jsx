@@ -349,3 +349,29 @@ it('records Unavailable status when an exchange key status request fails with a 
     expect(within(switcher).getByRole('link', { name: /Crypto\.com/ }).textContent).toContain('Configured')
   })
 })
+
+it('marks only the selected exchange link as current and drops the forced-colors bottom border from the others (#3602)', async () => {
+  mockApi([
+    'GET /api/coinbase/keys',
+    'GET /api/gemini/keys',
+    'GET /api/cryptocom/keys',
+  ], async () => jsonReply({ configured: false, fields: {} }))
+
+  window.history.replaceState({}, '', '/keys/gemini')
+  renderWithToasts(
+    <BrowserRouter>
+      <ExchangeKeysPage funds={[]} />
+    </BrowserRouter>,
+  )
+
+  const switcher = screen.getByRole('navigation', { name: 'Exchanges' })
+  const selected = within(switcher).getByRole('link', { name: /Gemini/ })
+  const unselected = [within(switcher).getByRole('link', { name: /Coinbase/ }), within(switcher).getByRole('link', { name: /Crypto\.com/ })]
+  expect(selected.getAttribute('aria-current')).toBe('page')
+  expect(selected.className).not.toContain('forced-colors:border-b-0')
+  for (const link of unselected) {
+    expect(link.getAttribute('aria-current')).toBeNull()
+    expect(link.className).toContain('forced-colors:border-b-0')
+    expect(link.className).toContain('forced-colors:pb-[calc(0.75rem+2px)]')
+  }
+})
