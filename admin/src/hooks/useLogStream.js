@@ -22,9 +22,9 @@ export function useLogStream(processName, { lines = 500 } = {}) {
   // Latest completed flush outcome — { success, reason? } — one new object
   // per completion, consumed by LogViewer to fire exactly one toast (#451).
   const [flushResult, setFlushResult] = useState(null)
-  // Set once the current process's PM2 log child stops streaming on its own
-  // (spawn error, clean exit, or crash) while the socket stays connected —
-  // { reason: 'error' | 'exited' | 'crashed', message?, code?, signal? }.
+  // Set once the current process's log stream ends on its own (the gateway
+  // cannot read the log files) while the socket stays connected —
+  // { reason: 'error', message }.
   const [terminal, setTerminal] = useState(null)
   const logsRef = useRef([])
   const errorCountRef = useRef(0)
@@ -157,7 +157,7 @@ export function useLogStream(processName, { lines = 500 } = {}) {
         setFlushResult({ success: false, reason: message })
       }
     }
-    // The PM2 log child for the currently-selected process stopped on its
+    // The log stream for the currently-selected process ended on its
     // own — the socket is still connected, so stop claiming "Streaming" and
     // surface why instead of leaving the UI looking healthy indefinitely.
     const handleTerminal = (data) => {
@@ -173,7 +173,7 @@ export function useLogStream(processName, { lines = 500 } = {}) {
       setFlushResult({ success: data.success, reason: data.reason })
     }
     // On the shared connection, a reconnect (gateway restart, network blip)
-    // drops the server-side PM2 tail without telling this hook — re-subscribe
+    // drops the server-side log tail without telling this hook — re-subscribe
     // whenever the client (re)connects, and stop claiming "Streaming" the
     // instant it disconnects.
     const handleConnect = () => {

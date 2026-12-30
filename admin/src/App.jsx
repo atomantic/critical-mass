@@ -536,7 +536,7 @@ function AppContent() {
                     {/* Legacy per-fund API Keys route redirects to global Exchange Keys with return context */}
                     <Route path={routePaths.keys} element={<Navigate to={buildExchangeKeysPath(currentExchange, { exchange: currentExchange, pair: currentPair })} replace />} />
 
-                    {/* PM2 Logs - per exchange engine */}
+                    {/* Logs - per exchange engine */}
                     <Route path={routePaths.logs} element={<LogViewer key={currentExchange} processName={`critical-mass-${currentExchange}`} exchange={currentExchange} pair={currentPair} />} />
 
                   </>)}

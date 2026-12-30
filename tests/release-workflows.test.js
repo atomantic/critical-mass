@@ -101,7 +101,7 @@ test('the runtime image is rebuilt without cache under the stage name the Docker
   const finalStage = dockerfile.slice(lastFrom + 1).split('\n')[0].match(/ AS (\S+)$/)?.[1];
   assert.equal(finalStage, 'runtime');
   // The upgrade must sit in the final stage, the one that is published.
-  assert.match(dockerfile.slice(lastFrom), /^RUN apk upgrade --no-cache && apk add --no-cache zip unzip$/m);
+  assert.match(dockerfile.slice(lastFrom), /^RUN apk upgrade --no-cache && apk add --no-cache tini zip unzip$/m);
   assert.match(job(docker, 'build'), new RegExp(`^          no-cache-filters: ${finalStage}$`, 'm'));
   // The PR check must rebuild the same stage fresh, or Trivy scans restored cache layers.
   assert.match(job(dockerCheck, 'docker-check'), new RegExp(`^          no-cache-filters: ${finalStage}$`, 'm'));

@@ -1,6 +1,5 @@
 // @ts-check
 const express = require('express');
-const { spawn } = require('child_process');
 
 const path = require('path');
 const fs = require('fs');
@@ -335,13 +334,13 @@ const createGateway = () => {
   // last-resort handler for every rejection.
   app.use((err, req, res, next) => errorMiddleware(err, req, res, next));
 
-  // ============ PM2 Log Streaming ============
+  // ============ Log Streaming ============
 
-  const { createLogStreamRegistry, registerLogStreamHandlers, disconnectLogStream } = require('./log-stream-manager');
+  const { createLogStreamRegistry, getLogFilesByProcess, registerLogStreamHandlers, disconnectLogStream } = require('./log-stream-manager');
 
-  const activeLogStreams = createLogStreamRegistry(); // socketId -> { process, processName }
+  const activeLogStreams = createLogStreamRegistry();
 
-  const ALLOWED_LOG_PROCESSES = new Set(['critical-mass', ...exchanges.map(({ pm2Name }) => pm2Name)]);
+  const logFilesByProcess = getLogFilesByProcess(pm2Apps);
 
   // ============ WebSocket ============
 
@@ -357,14 +356,7 @@ const createGateway = () => {
       log('INFO', `WebSocket client disconnected: ${socket.id}`);
     });
 
-    // PM2 log streaming
-    registerLogStreamHandlers({
-      socket,
-      registry: activeLogStreams,
-      spawnFn: spawn,
-      log,
-      allowedProcesses: ALLOWED_LOG_PROCESSES,
-    });
+    registerLogStreamHandlers({ socket, registry: activeLogStreams, log, logFilesByProcess });
   });
 
   // ============ Start Server ============

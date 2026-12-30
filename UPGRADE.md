@@ -43,7 +43,7 @@ npm run upgrade
 Run from the repository on a branch that tracks an upstream and can fast-forward.
 The command checks tracked changes and fetches first, and exits without
 stopping anything when the checkout is already current. When only the admin UI,
-docs, tests or container and repository files (such as `Dockerfile`, `docker/`,
+docs, tests or container and repository files (such as `Dockerfile`,
 `umbrel/` or `.gitignore`) changed, it updates (and rebuilds the UI if needed) with the stack
 running. Otherwise it stops the stack, backs up `data/` (the archive name is
 printed), pulls, installs each dependency set whose lockfile changed, builds the
@@ -91,6 +91,10 @@ If you intentionally track `main`, run this from your local `main` branch:
 ```bash
 git pull --ff-only && docker compose up -d --build
 ```
+
+The container image no longer contains PM2, so `docker exec ... pm2` commands stop
+working. Use `docker compose logs`, the dashboard's log viewer and its gateway
+restart instead. Compose settings, data and logs need no change.
 
 The native command drains and confirms the gateway is stopped before stopping
 the exchange engines. That keeps the engines available for commands the gateway

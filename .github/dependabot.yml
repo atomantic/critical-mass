@@ -36,18 +36,6 @@ updates:
           - patch
         patterns:
           - "*"
-  - package-ecosystem: npm
-    directory: /docker/pm2
-    schedule:
-      interval: weekly
-    open-pull-requests-limit: 3
-    groups:
-      minor-and-patch:
-        update-types:
-          - minor
-          - patch
-        patterns:
-          - "*"
   - package-ecosystem: docker
     directory: /
     schedule:

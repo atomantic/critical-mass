@@ -3,7 +3,7 @@ set -euo pipefail
 
 # Run this with a Linux container engine and the test image already available
 # locally. Every container has networking disabled. Helper containers use the
-# image shell, and the real entrypoint runs with a harmless PM2 stub.
+# image shell, and the real entrypoint runs with an empty process supervisor.
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 PREPARE_SCRIPT="$SCRIPT_DIR/prepare-docker-storage.sh"
@@ -48,9 +48,7 @@ run_alpine() {
     --entrypoint /bin/sh "$ALPINE_IMAGE" -eu -c "$*"
 }
 
-mkdir -p "$TMP_ROOT/bin"
-printf '#!/bin/sh\nexit 0\n' > "$TMP_ROOT/bin/pm2-runtime"
-chmod 755 "$TMP_ROOT/bin/pm2-runtime"
+: > "$TMP_ROOT/container-supervisor.js"
 
 # A fresh preparation creates both directories with the numeric runtime owner
 # and private permissions, without requiring host user-name lookups.
@@ -64,16 +62,15 @@ run_entrypoint() {
   shift 2
   docker run --rm --network none --user 1000:1000 \
     --mount "type=bind,source=$ENTRYPOINT,target=/docker-entrypoint.sh,readonly" \
-    --mount "type=bind,source=$TMP_ROOT/bin,target=/tmp/critical-mass-bin,readonly" \
+    --mount "type=bind,source=$TMP_ROOT/container-supervisor.js,target=/app/scripts/container-supervisor.js,readonly" \
     --mount "type=bind,source=$REPO_ROOT/src,target=/app/src,readonly" \
     --mount "type=volume,source=$volume,target=/app,volume-nocopy" \
-    -e PATH=/tmp/critical-mass-bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
     "$@" \
     --entrypoint /bin/sh "$NODE_IMAGE" /docker-entrypoint.sh >"$output" 2>&1
 }
 
 # Prepared paths reach the normal bootstrap path and keep its generated secret
-# owner-only. The PM2 stub lets this test stop immediately after the entrypoint.
+# owner-only. The empty supervisor ends the container right after the entrypoint.
 run_entrypoint "$TMP_ROOT/prepared.log" "$STORAGE_VOLUME"
 run_alpine 0:0 "$STORAGE_VOLUME" 'test -f /workspace/data/operator-bootstrap-secret; test "$(stat -c "%a" /workspace/data/operator-bootstrap-secret)" = 600'
 [[ ! -s "$TMP_ROOT/prepared.log" ]]

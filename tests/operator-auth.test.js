@@ -1323,7 +1323,6 @@ const socketEvent = (socket, name) => new Promise((resolve) => {
 
 const withSocketGateway = async (run, { failPersistence = false } = {}) => {
   const { createRealtimeBus } = require('../src/gateway/realtime-bus');
-  const { EventEmitter } = require('node:events');
   const { createLogStreamRegistry, registerLogStreamHandlers, disconnectLogStream } = require('../src/gateway/log-stream-manager');
   const authFile = tmpAuthFile();
   seedPassword(authFile);
@@ -1333,7 +1332,6 @@ const withSocketGateway = async (run, { failPersistence = false } = {}) => {
   const io = createRealtimeBus({ httpServer: servers[0], authorize: (req) => auth.authorizeUpgrade(req) });
   io.attach(servers[1]);
   const registry = createLogStreamRegistry();
-  const children = [];
   let changes = 0;
   let now = Date.now();
   auth = createOperatorAuth({
@@ -1357,17 +1355,8 @@ const withSocketGateway = async (run, { failPersistence = false } = {}) => {
   io.on('connection', (socket) => {
     socket.on('disconnect', () => disconnectLogStream({ socket, registry, log: () => {} }));
     registerLogStreamHandlers({
-      socket, registry, log: () => {}, allowedProcesses: new Set(['critical-mass']),
-      spawnFn: (command, args) => {
-        const child = new EventEmitter();
-        child.stdout = new EventEmitter();
-        child.stderr = new EventEmitter();
-        child.killed = false;
-        child.kill = () => { child.killed = true; };
-        child.args = args;
-        children.push(child);
-        return child;
-      },
+      socket, registry, log: () => {},
+      logFilesByProcess: new Map([['critical-mass', { outFile: `${authFile}-out.log`, errorFile: `${authFile}-error.log` }]]),
     });
   });
   const clients = [];
@@ -1379,7 +1368,7 @@ const withSocketGateway = async (run, { failPersistence = false } = {}) => {
       clients.push(client);
       return client;
     };
-    await run({ urls, connect, io, registry, children, authFile, changes: () => changes, expireAttempts: () => { now += 60_001; } });
+    await run({ urls, connect, io, registry, authFile, changes: () => changes, expireAttempts: () => { now += 60_001; } });
   } finally {
     for (const client of clients) client.close();
     await Promise.all([io.close(), ...servers.map((server) => new Promise((resolve) => server.close(resolve)))]);
@@ -1428,7 +1417,7 @@ describe('operator realtime upgrade origin boundary', () => {
 
 describe('established operator socket revocation', () => {
   it('revokes every listener, cleans log streams and permits only replacement credentials', { timeout: 10000 }, async () => {
-    await withSocketGateway(async ({ urls, connect, io, registry, children, authFile, changes, expireAttempts }) => {
+    await withSocketGateway(async ({ urls, connect, io, registry, authFile, changes, expireAttempts }) => {
       const login = await fetch(`${urls[0]}/api/auth/session`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ password: PASSWORD }),
@@ -1454,7 +1443,7 @@ describe('established operator socket revocation', () => {
         assert.equal(changes(), 0);
         assert.deepEqual(readJSON(authFile), originalRecord);
         assert.equal(io.sockets.size, 2);
-        assert.ok(children.every((child) => !child.killed));
+        assert.equal([...registry.entries()].length, 2);
         const delivered = socketEvent(clients[0], 'trade:event');
         io.emit('trade:event', { valid: true });
         assert.deepEqual(await delivered, { valid: true });
@@ -1470,21 +1459,19 @@ describe('established operator socket revocation', () => {
       // Cleanup is synchronous and complete before the HTTP success response.
       assert.equal(io.sockets.size, 0);
       assert.deepEqual([...registry.entries()], []);
-      assert.ok(children.every((child) => child.killed));
       await Promise.all(closed);
       const packetCounts = clients.map((client) => client.packets.length);
       io.emit('trade:event', { revoked: true });
-      for (const child of children) child.stdout.emit('data', Buffer.from('private log\n'));
       for (const client of clients) {
-        // A closed transport cannot dispatch another PM2 subscribe or flush
+        // A closed transport cannot dispatch another log subscribe or flush
         // (a closed global WebSocket drops sends silently).
         assert.equal(client.readyState, WebSocket.CLOSED);
         sendEvent(client, 'logs:flush', { processName: 'critical-mass' });
         sendEvent(client, 'logs:subscribe', { processName: 'critical-mass' });
       }
-      assert.equal(children.length, 2);
       assert.deepEqual(clients.map((client) => client.packets.length), packetCounts);
       assert.equal((await fetch(`${urls[0]}/api/protected`, { headers: { Cookie: cookie } })).status, 401);
+      assert.deepEqual([...registry.entries()], []);
       expireAttempts(); // Separate credential rejection from the shared guess budget.
       await assert.rejects(connect(0, { cookie }), /UNAUTHORIZED/);
       await assert.rejects(connect(1, { token: PASSWORD }), /UNAUTHORIZED/);
