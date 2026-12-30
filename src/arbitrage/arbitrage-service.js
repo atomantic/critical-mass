@@ -397,11 +397,11 @@ const createArbitrageService = (io, deps) => {
   const notifyClosed = (alert) => {
     const minutes = Math.max(1, Math.round((Date.parse(alert.lastSeenAt) - Date.parse(alert.openedAt)) / 60_000));
     tradeEvents.emitTradeEvent('arbitrage_closed', 'arbitrage',
-      `Arbitrage ${alert.type} closed: ${alert.venueLabel} ${alert.pair} after ${minutes} min (peak ${alert.type === 'opportunity' ? `${fmtBps(alert.peak.netBps)}, ${fmtHome(alert.peak.profitUsd, alert.peak.home)}` : fmtBps(alert.peak.edgeBps ?? alert.peak.deviationBps)})`);
+      `Arbitrage ${alert.type} closed: ${alert.venueLabel} ${alert.pair} after ${minutes} min (peak ${alert.type === 'opportunity' ? `${fmtBps(alert.peak?.netBps)}, ${fmtHome(alert.peak?.profitUsd, alert.peak?.home)}` : fmtBps(alert.peak?.edgeBps ?? alert.peak?.deviationBps)})`);
   };
 
   /** @param {import('../gateway/poll-monitor').AlertContext} context */
-  const closeInactiveAlerts = ({ config, alerts, emitAlert }, stopped = !config.enabled) => {
+  const closeInactiveAlerts = ({ config, alerts, emitAlert, markAlertsChanged }, stopped = !config.enabled) => {
     const isInactive = (venue) => stopped || !config.venues[venue]?.enabled;
     for (const key of conditions.keys()) {
       if (isInactive(key.split(':')[1])) conditions.delete(key);
@@ -417,6 +417,7 @@ const createArbitrageService = (io, deps) => {
       alert.closedAt = at;
       alert.closeReason = stopped ? 'monitor stopped' : 'venue disabled';
       changed = true;
+      markAlertsChanged?.();
       emitAlert(alert);
     }
     return changed;
@@ -430,7 +431,7 @@ const createArbitrageService = (io, deps) => {
    * @param {import('../gateway/poll-monitor').AlertContext} context
    * @returns {boolean} whether alerts changed
    */
-  const applyConditions = (found, observedVenues, unknownKeys, { config, alerts, emitAlert }) => {
+  const applyConditions = (found, observedVenues, unknownKeys, { config, alerts, emitAlert, markAlertsChanged }) => {
     const at = new Date(now()).toISOString();
     let changed = false;
     const present = new Set();
@@ -446,11 +447,12 @@ const createArbitrageService = (io, deps) => {
         open.severity = condition.severity;
         open.lastSeenAt = at;
         open.polls++;
-        const currencyChanged = open.type === 'opportunity' && (open.peak.home ?? 'USD') !== condition.measure.home;
-        if (currencyChanged || magnitude(open.type, condition.measure) > magnitude(open.type, open.peak)) {
+        changed = true;
+        markAlertsChanged?.();
+        const currencyChanged = open.type === 'opportunity' && (open.peak?.home ?? 'USD') !== condition.measure.home;
+        if (currencyChanged || !open.peak || magnitude(open.type, condition.measure) > magnitude(open.type, open.peak)) {
           open.peak = condition.measure;
         }
-        changed = true;
       } else if (streak.hits >= config.confirmPolls) {
         const alert = {
           id: crypto.randomUUID(),
@@ -471,6 +473,7 @@ const createArbitrageService = (io, deps) => {
         };
         alerts.push(alert);
         changed = true;
+        markAlertsChanged?.();
         emitAlert(alert);
         notifyOpened(alert);
         arbitrageLogger.info(`ℹ️ Arbitrage ${alert.type} opened: ${alert.venueLabel} ${alert.pair}`, {
@@ -496,6 +499,7 @@ const createArbitrageService = (io, deps) => {
         open.status = 'closed';
         open.closedAt = at;
         changed = true;
+        markAlertsChanged?.();
         notifyClosed(open);
         emitAlert(open);
       }
@@ -505,7 +509,7 @@ const createArbitrageService = (io, deps) => {
   };
 
   /** @param {import('../gateway/poll-monitor').PollContext} context */
-  const runPoll = async ({ config, isCurrent, getAlertList, emitAlert, pollCount, finishPoll }) => {
+  const runPoll = async ({ config, isCurrent, getAlertList, emitAlert, markAlertsChanged, pollCount, finishPoll }) => {
     const startedAt = now();
     await refreshReferenceFx(config, isCurrent);
     if (!isCurrent()) return;
@@ -527,7 +531,7 @@ const createArbitrageService = (io, deps) => {
     }
     snapshot = { at: new Date(now()).toISOString(), venues };
     const alerts = getAlertList();
-    const changed = applyConditions(found, observed, unknownKeys, { config, alerts, emitAlert });
+    const changed = applyConditions(found, observed, unknownKeys, { config, alerts, emitAlert, markAlertsChanged });
     lastPollDurationMs = now() - startedAt;
     const failed = results.filter((r) => !r.ok);
     if (failed.length) {

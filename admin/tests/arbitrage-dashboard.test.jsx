@@ -1084,26 +1084,35 @@ it('skips alert refetches on idle arbitrage:status with matching alertRevision a
   }
 })
 
-it('stores the earliest alertRevision seen across pages during readAlertPages so the next status event reconciles cleanly', async () => {
+it('requires identical valid alertRevision tokens across pages and reconciles on mixed restarts or missing tokens', async () => {
   const realtime = fakeRealtime({ shared: true, startConnected: true })
   const start = Date.now()
   const clock = vi.spyOn(Date, 'now')
   clock.mockReturnValue(start)
   const page0Old = { ...opportunity, id: 'a-0', pair: 'PAIR-OLD' }
   const page1Old = { ...opportunity, id: 'a-1', pair: 'PAIR-1', status: 'closed' }
-  const page0New = { ...opportunity, id: 'a-0', pair: 'PAIR-FRESH' }
+  const page0Fresh = { ...opportunity, id: 'a-0', pair: 'PAIR-FRESH' }
+  const page0AfterMissing = { ...opportunity, id: 'a-0', pair: 'PAIR-AFTER-MISSING' }
+  const page1Restarted = { ...opportunity, id: 'a-1', pair: 'PAIR-RESTARTED', status: 'closed' }
   let phase = 'mount'
   const answer = replyToApi.getMockImplementation()
   replyToApi.mockImplementation(async (url, options) => {
-    if (url === '/api/arbitrage/status') return ok({ ...status, alertRevision: phase === 'mount' ? 10 : 11 })
+    if (url === '/api/arbitrage/status') {
+      const rev = phase === 'mount' ? 10 : 1
+      return ok({ ...status, alertRevision: rev })
+    }
     if (url === '/api/arbitrage/alerts?limit=500') {
       if (phase === 'mount') return ok({ items: [page0Old], total: 2, alertRevision: 10 })
-      if (phase === 'skewed') return ok({ items: [page0Old], total: 2, alertRevision: 10 })
-      return ok({ items: [page0New], total: 2, alertRevision: 11 })
+      if (phase === 'restart-mixed') return ok({ items: [page0Old], total: 2, alertRevision: 10 })
+      if (phase === 'missing-token') return ok({ items: [page0Fresh], total: 2, alertRevision: 1 })
+      if (phase === 'clean-after-missing') return ok({ items: [page0AfterMissing], total: 2, alertRevision: 1 })
+      return ok({ items: [page0Fresh], total: 2, alertRevision: 1 })
     }
     if (url === '/api/arbitrage/alerts?limit=500&offset=1') {
       if (phase === 'mount') return ok({ items: [page1Old], total: 2, alertRevision: 10 })
-      return ok({ items: [page1Old], total: 2, alertRevision: 11 })
+      if (phase === 'restart-mixed') return ok({ items: [page1Restarted], total: 2, alertRevision: 1 })
+      if (phase === 'missing-token') return ok({ items: [page1Restarted], total: 2 })
+      return ok({ items: [page1Restarted], total: 2, alertRevision: 1 })
     }
     return answer(url, options)
   })
@@ -1114,25 +1123,86 @@ it('stores the earliest alertRevision seen across pages during readAlertPages so
     expect(await screen.findByText('Showing 1 of 2 alerts')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Load more' }))
     expect(await screen.findByText('PAIR-1')).toBeTruthy()
+    expect(alertFetches()).toBe(2)
 
-    // Trigger a multi-page reload where page 0 is rev 10 and page 1 is rev 11.
-    phase = 'skewed'
+    // 1. Server restarts mid-pagination: page 0 is old rev 10, page 1 is new rev 1.
+    // Must record unknown (null) rather than min(10, 1) = 1.
+    phase = 'restart-mixed'
     clock.mockReturnValue(start + 2100)
     act(() => realtime.emit('arbitrage:alert', {}))
     await waitFor(() => expect(alertFetches()).toBe(4))
 
-    // Because earliest revision (10) was stored, an arbitrage:status at rev 11 triggers a clean reconciliation.
+    // Next arbitrage:status at rev 1 MUST reconcile instead of being suppressed.
     phase = 'clean'
     clock.mockReturnValue(start + 4500)
-    act(() => realtime.emit('arbitrage:status', { alertRevision: 11 }))
+    act(() => realtime.emit('arbitrage:status', { alertRevision: 1 }))
     expect(await screen.findByText('PAIR-FRESH')).toBeTruthy()
     expect(alertFetches()).toBe(6)
 
-    // Once cleanly loaded at rev 11, another status at rev 11 skips alert fetches.
+    // Once cleanly loaded with identical valid rev 1 across every page, another status at rev 1 skips alert fetches.
     clock.mockReturnValue(start + 7000)
-    act(() => realtime.emit('arbitrage:status', { alertRevision: 11 }))
+    act(() => realtime.emit('arbitrage:status', { alertRevision: 1 }))
     await waitFor(() => expect(replyToApi).toHaveBeenCalled())
     expect(alertFetches()).toBe(6)
+
+    // 2. Missing token on page 1 (page 0 has rev 1, page 1 omits alertRevision) must record unknown (null).
+    phase = 'missing-token'
+    clock.mockReturnValue(start + 9500)
+    act(() => realtime.emit('arbitrage:alert', {}))
+    await waitFor(() => expect(alertFetches()).toBe(8))
+
+    // Next status at rev 1 MUST reconcile because page 1 lacked a valid revision token.
+    phase = 'clean-after-missing'
+    clock.mockReturnValue(start + 12000)
+    act(() => realtime.emit('arbitrage:status', { alertRevision: 1 }))
+    expect(await screen.findByText('PAIR-AFTER-MISSING')).toBeTruthy()
+    expect(alertFetches()).toBe(10)
+  } finally {
+    clock.mockRestore()
+  }
+})
+
+it('marks alertRevision unknown when Load more returns a restarted or missing revision token', async () => {
+  const realtime = fakeRealtime({ shared: true, startConnected: true })
+  const start = Date.now()
+  const clock = vi.spyOn(Date, 'now')
+  clock.mockReturnValue(start)
+  const page0Old = { ...opportunity, id: 'a-0', pair: 'PAIR-OLD' }
+  const page1Restarted = { ...opportunity, id: 'a-1', pair: 'PAIR-PAGE1', status: 'closed' }
+  const page0Fresh = { ...opportunity, id: 'a-0', pair: 'PAIR-RECONCILED' }
+  let reconciled = false
+  const answer = replyToApi.getMockImplementation()
+  replyToApi.mockImplementation(async (url, options) => {
+    if (url === '/api/arbitrage/status') return ok({ ...status, alertRevision: reconciled ? 1 : 10 })
+    if (url === '/api/arbitrage/alerts?limit=500') {
+      return reconciled
+        ? ok({ items: [page0Fresh], total: 2, alertRevision: 1 })
+        : ok({ items: [page0Old], total: 2, alertRevision: 10 })
+    }
+    if (url === '/api/arbitrage/alerts?limit=500&offset=1') {
+      // Simulate server restart between initial page 0 (rev 10) and Load more page 1 (rev 1).
+      return ok({ items: [page1Restarted], total: 2, alertRevision: 1 })
+    }
+    return answer(url, options)
+  })
+  const alertFetches = () => replyToApi.mock.calls.filter(([url]) => url.startsWith('/api/arbitrage/alerts')).length
+
+  try {
+    render(<ArbitrageDashboard />)
+    expect(await screen.findByText('Showing 1 of 2 alerts')).toBeTruthy()
+    expect(alertFetches()).toBe(1)
+
+    // Load more returns rev 1 while page 0 was rev 10 -> recorded revision becomes unknown (null).
+    fireEvent.click(screen.getByRole('button', { name: 'Load more' }))
+    expect(await screen.findByText('PAIR-PAGE1')).toBeTruthy()
+    expect(alertFetches()).toBe(2)
+
+    // Next arbitrage:status at rev 1 MUST trigger a clean reload instead of suppressing refresh.
+    reconciled = true
+    clock.mockReturnValue(start + 2100)
+    act(() => realtime.emit('arbitrage:status', { alertRevision: 1 }))
+    expect(await screen.findByText('PAIR-RECONCILED')).toBeTruthy()
+    expect(alertFetches()).toBe(4)
   } finally {
     clock.mockRestore()
   }

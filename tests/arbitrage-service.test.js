@@ -1266,4 +1266,74 @@ describe('arbitrage alertRevision and sorted alert cache', () => {
     assert.equal(envelope.alertRevision, service.getStatus().alertRevision);
     assert.equal(envelope.alertRevision, 2);
   });
+
+  it('bumps alertRevision, invalidates sorted cache, and publishes status if a side effect throws after mutating alerts', async (t) => {
+    const restoredOpen = {
+      id: 'restored-1',
+      key: 'opportunity:kraken:XXBTZCAD',
+      type: 'opportunity',
+      severity: 'critical',
+      venue: 'kraken',
+      venueLabel: 'Kraken',
+      pair: 'BTC/CAD',
+      status: 'open',
+      openedAt: '2026-01-01T00:01:00.000Z',
+      lastSeenAt: '2026-01-01T00:02:00.000Z',
+      closedAt: null,
+      polls: 2,
+      current: { netBps: 50, profitUsd: 100, home: 'USD' },
+      // Simulate a restored alert missing `peak` as well as a throwing side effect on close.
+      dismissed: false,
+    };
+    const newerClosed = {
+      id: 'closed-newer',
+      key: 'opportunity:kraken:XXBTZEUR',
+      type: 'opportunity',
+      severity: 'critical',
+      venue: 'kraken',
+      venueLabel: 'Kraken',
+      pair: 'BTC/EUR',
+      status: 'closed',
+      openedAt: '2026-01-01T00:05:00.000Z',
+      lastSeenAt: '2026-01-01T00:06:00.000Z',
+      closedAt: '2026-01-01T00:06:00.000Z',
+      polls: 2,
+      current: { netBps: 40, profitUsd: 80, home: 'USD' },
+      peak: { netBps: 40, profitUsd: 80, home: 'USD' },
+      dismissed: false,
+    };
+    const { service, emitted, setBooks } = makeService({
+      configOverrides: { confirmPolls: 1, closeAfterPolls: 1 },
+      savedState: { alerts: [restoredOpen, newerClosed], pollCount: 2, lastPollAt: null },
+    });
+    t.after(() => service.stop());
+
+    // Warm the sorted cache: open alert sorts before newer closed alert.
+    const before = service.getAlerts();
+    assert.deepEqual(before.map((a) => a.id), ['restored-1', 'closed-newer']);
+    const initialRev = service.getStatus().alertRevision;
+
+    // Make the arbitrage_closed notification throw after applyConditions marks the alert closed.
+    t.mock.method(tradeEvents, 'emitTradeEvent', (type) => {
+      if (type === 'arbitrage_closed') throw new Error('notification transport down');
+    });
+
+    setBooks(HEALTHY);
+    await service.forcePoll();
+
+    // Even though notifyClosed threw before finishPoll, alertRevision bumped, status was published,
+    // and the sorted cache invalidated so restored-1 now sorts after newerClosed.
+    assert.equal(service.getStatus().errorCount, 1);
+    assert.equal(service.getStatus().alertRevision, initialRev + 1);
+    assert.equal(service.getStatus().openAlerts, 0);
+    const publishedStatus = emitted.filter((e) => e.event === 'arbitrage:status').at(-1);
+    assert.ok(publishedStatus);
+    assert.equal(publishedStatus.payload.alertRevision, initialRev + 1);
+    assert.equal(publishedStatus.payload.openAlerts, 0);
+
+    const after = service.getAlerts();
+    assert.notEqual(after, before);
+    assert.deepEqual(after.map((a) => a.id), ['closed-newer', 'restored-1']);
+    assert.equal(after.find((a) => a.id === 'restored-1').status, 'closed');
+  });
 });

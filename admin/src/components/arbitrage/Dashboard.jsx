@@ -105,10 +105,15 @@ async function fetchAlertPage(offset, options) {
   return { ok, status, data, error: describeActionFailure(res.ok && data === null ? 0 : status, data) }
 }
 
-const earliestRevision = (current, candidate) => {
-  if (!Number.isInteger(candidate)) return current
-  return current === null ? candidate : Math.min(current, candidate)
-}
+// Only treat a multi-page read as belonging to a known revision when every page
+// carries the exact same valid integer token; mixed revisions (including server
+// restarts like 10 -> 1) or missing tokens record null so the next status event
+// forces a clean reconciliation.
+const consistentRevision = (current, candidate) => (
+  Number.isInteger(current) && Number.isInteger(candidate) && current === candidate
+    ? current
+    : null
+)
 
 async function readAlertPages(options, pageCount) {
   const first = await fetchAlertPage(0, options)
@@ -119,7 +124,7 @@ async function readAlertPages(options, pageCount) {
   const targetPages = pageSize > 0
     ? Math.min(pageCount, Math.ceil(total / pageSize))
     : 1
-  let alertRevision = earliestRevision(null, first.data?.alertRevision)
+  let alertRevision = Number.isInteger(first.data?.alertRevision) ? first.data.alertRevision : null
 
   const pages = [firstItems]
   if (targetPages > 1) {
@@ -158,9 +163,12 @@ async function readAlertPages(options, pageCount) {
       }
       if (failure) return failure
       for (const data of results) {
-        if (!data) continue
+        if (!data) {
+          alertRevision = null
+          continue
+        }
         pages.push(Array.isArray(data.items) ? data.items : [])
-        alertRevision = earliestRevision(alertRevision, data.alertRevision)
+        alertRevision = consistentRevision(alertRevision, data.alertRevision)
       }
     }
   }
@@ -524,6 +532,7 @@ export default function ArbitrageDashboard() {
       rooms: [ROOM],
       filter: payload => (
         !Number.isInteger(payload?.alertRevision) ||
+        loadedAlertRevisionRef.current === null ||
         payload.alertRevision !== loadedAlertRevisionRef.current
       ),
       minIntervalMs: 2000,
@@ -575,9 +584,7 @@ export default function ArbitrageDashboard() {
         }
       })
       if (items.length > 0) alertPagesRef.current += 1
-      if (loadedAlertRevisionRef.current !== null) {
-        loadedAlertRevisionRef.current = earliestRevision(loadedAlertRevisionRef.current, result.data?.alertRevision)
-      }
+      loadedAlertRevisionRef.current = consistentRevision(loadedAlertRevisionRef.current, result.data?.alertRevision)
     } catch (error) {
       if (error?.name !== 'AbortError') {
         notify('error', formatOperatorErrorText(error?.message || 'Could not load more alerts'))

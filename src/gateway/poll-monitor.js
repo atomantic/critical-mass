@@ -8,13 +8,14 @@ const INITIAL_POLL_DELAY_MS = 5000;
 /** @typedef {{enabled: boolean, pollIntervalMs?: number, maxAlerts?: number, [key: string]: any}} MonitorConfig */
 /** @typedef {{id: string, dismissed: boolean, [key: string]: any}} Alert */
 /** @typedef {(alert: Alert) => void} EmitAlert */
-/** @typedef {{config: MonitorConfig, alerts: Alert[], emitAlert: EmitAlert}} AlertContext */
+/** @typedef {{config: MonitorConfig, alerts: Alert[], emitAlert: EmitAlert, markAlertsChanged?: () => void}} AlertContext */
 /**
  * @typedef {object} PollContext
  * @property {MonitorConfig} config
  * @property {() => boolean} isCurrent
  * @property {() => Alert[]} getAlertList - Read the current list after asynchronous acquisition.
  * @property {EmitAlert} emitAlert
+ * @property {() => void} markAlertsChanged - Mark that `alerts` was mutated before side effects that may throw.
  * @property {number} pollCount
  * @property {(at: string, save: boolean, alertsChanged?: boolean) => void} finishPoll
  */
@@ -86,7 +87,19 @@ const createPollMonitor = ({
   /** @type {EmitAlert} */
   const emitAlert = (alert) => { io.to(room).emit(`${room}:alert`, alert); };
   const emitStatus = () => { io.to(room).emit(`${room}:status`, getStatus()); };
-  const getAlertContext = () => ({ config: getConfig(), alerts, emitAlert });
+  const createAlertContext = () => {
+    let mutated = false;
+    const markAlertsChanged = () => {
+      if (!mutated) {
+        mutated = true;
+        bumpAlertRevision();
+      }
+    };
+    return {
+      context: { config: getConfig(), alerts, emitAlert, markAlertsChanged },
+      didMutate: () => mutated,
+    };
+  };
 
   const persistState = () => {
     const before = alerts;
@@ -157,17 +170,29 @@ const createPollMonitor = ({
     activePoll = { generation, promise: flight.promise };
     const isCurrent = () => generation === lifecycleGeneration && (running || allowStopped);
     const run = async () => {
+      let alertsMutated = false;
+      let revisionBumped = false;
+      let statusEmitted = false;
+      const markAlertsChanged = () => {
+        if (!isCurrent()) return;
+        alertsMutated = true;
+        if (!revisionBumped) {
+          revisionBumped = true;
+          bumpAlertRevision();
+        }
+      };
       try {
         const config = getConfig();
         if (!config.enabled || !isCurrent()) return;
         await runPoll({
-          config, isCurrent, getAlertList: () => alerts, emitAlert, pollCount,
+          config, isCurrent, getAlertList: () => alerts, emitAlert, markAlertsChanged, pollCount,
           finishPoll: (at, save, alertsChanged = save) => {
             if (!isCurrent()) return;
             lastPollAt = at;
             pollCount++;
-            if (alertsChanged) bumpAlertRevision();
+            if (alertsChanged) markAlertsChanged();
             if (save) persistState();
+            statusEmitted = true;
             emitStatus();
           },
         });
@@ -176,6 +201,15 @@ const createPollMonitor = ({
         errorCount++;
         const error = err?.message ?? String(err);
         logger.error(`❌ ${name} poll error: ${error}`, { action: 'poll', errorCount, error });
+      } finally {
+        if (alertsMutated && !statusEmitted && isCurrent()) {
+          try {
+            emitStatus();
+          } catch (emitErr) {
+            const error = emitErr?.message ?? String(emitErr);
+            logger.warn(`⚠️ Could not publish ${name} status after poll error: ${error}`, { action: 'poll', error });
+          }
+        }
       }
     };
 
@@ -192,9 +226,9 @@ const createPollMonitor = ({
 
   const start = () => {
     if (running) return;
-    const context = getAlertContext();
-    if (onStart?.(context)) {
-      bumpAlertRevision();
+    const { context, didMutate } = createAlertContext();
+    if (onStart?.(context) || didMutate()) {
+      if (!didMutate()) bumpAlertRevision();
       try {
         persistState();
       } catch (err) {
@@ -228,11 +262,12 @@ const createPollMonitor = ({
   const stop = ({ preserveAlerts = false } = {}) => {
     const wasRunning = running;
     pausePolling();
-    const changed = !preserveAlerts && Boolean(onStop?.(getAlertContext()));
-    if (changed) bumpAlertRevision();
+    const { context, didMutate } = createAlertContext();
+    const changed = !preserveAlerts && Boolean(onStop?.(context));
+    if (changed && !didMutate()) bumpAlertRevision();
     const revisionBeforePersist = alertRevision;
     persistState();
-    if (changed || alertRevision !== revisionBeforePersist) emitStatus();
+    if (changed || didMutate() || alertRevision !== revisionBeforePersist) emitStatus();
     if (wasRunning) logger.info(`ℹ️ ${name} stopped`, { action: 'stop' });
     if (asyncJsonWriter) return asyncJsonWriter.flush(stateFile);
   };
@@ -244,7 +279,8 @@ const createPollMonitor = ({
     const wasEnabled = configEnabled;
     pausePolling();
     try {
-      if (onConfigChange?.(getAlertContext())) bumpAlertRevision();
+      const { context, didMutate } = createAlertContext();
+      if (onConfigChange?.(context) && !didMutate()) bumpAlertRevision();
       persistState();
     } finally {
       const enabled = Boolean(getConfig().enabled);
