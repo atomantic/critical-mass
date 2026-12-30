@@ -1,4 +1,4 @@
-import React from 'react'
+import { memo } from 'react'
 import Button from '../ui/Button'
 import SafeLink from '../ui/SafeLink'
 import StatusAlert from '../ui/StatusAlert'
@@ -65,4 +65,4 @@ function DrawdownPausedBanner({
   )
 }
 
-export default React.memo(DrawdownPausedBanner)
+export default memo(DrawdownPausedBanner)

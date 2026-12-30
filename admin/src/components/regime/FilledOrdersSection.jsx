@@ -11,7 +11,7 @@ import { quoteFormatters, formatDateTime, formatAsset, formatDuration } from '..
 import { Link } from '../../lib/router'
 import { RouterContext } from '../../lib/routerContext'
 import Button from '../ui/Button'
-import React, { useContext, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { Fragment, memo, useContext, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { plural } from '../../utils/plural.mjs'
 import {
   compareCycleGroupsByRecency, deriveRegimeFillGroups, searchRegimeFillGroups, visibleOrphanBuys,
@@ -369,7 +369,7 @@ function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, e
               const costOfSold = netProceeds === null ? null : netProceeds - sellPnl
 
               return (
-                <React.Fragment key={group.key}>
+                <Fragment key={group.key}>
                   <tbody>
                   <tr className="border-b border-gray-700 hover:bg-gray-700/40 transition-colors">
                     <td className="py-1.5 pr-1 text-gray-400 text-xs">
@@ -496,7 +496,7 @@ function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, e
                     )
                   })}
                   </tbody>
-                </React.Fragment>
+                </Fragment>
               )
             }
 
@@ -713,4 +713,4 @@ function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, e
   )
 }
 
-export default React.memo(FilledOrdersSection)
+export default memo(FilledOrdersSection)
