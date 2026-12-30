@@ -215,6 +215,22 @@ describe('Sentinel process-local hourly AI attempt budget', () => {
     });
   }
 
+  it('treats a zero cap as no AI calls while keyword severity still applies', async () => {
+    const fixture = loadClassifier();
+    assert.equal(await fixture.classifier.classifyByAI(item, { ...aiConfig, maxPerHour: 0 }), null);
+    assert.equal(fixture.dispatchCount(), 0);
+    assert.equal(fixture.classifier.classifyByKeywords(item, keywords)?.severity, 'critical');
+  });
+
+  for (const maxPerHour of [undefined, null, NaN, Infinity]) {
+    it('defaults a ' + maxPerHour + ' cap to 10', async () => {
+      const fixture = loadClassifier();
+      const config = /** @type {any} */ ({ enabled: true, maxPerHour });
+      for (let i = 0; i < 25; i++) await fixture.classifier.classifyByAI(item, config);
+      assert.equal(fixture.dispatchCount(), 10);
+    });
+  }
+
   it('does not charge absent or disabled providers or disabled classification', async () => {
     const fixture = loadClassifier();
     assert.equal(await fixture.classifier.classifyByAI(item, { ...aiConfig, enabled: false }), null);
