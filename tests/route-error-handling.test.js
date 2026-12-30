@@ -186,6 +186,21 @@ describe('route error handling (issue #530)', () => {
     it('keeps ordinary multi-line messages, including time and host:port lines', () => {
       const message = 'service status:\nat 12:30 the service restarts\nat least two (see docs)\nplease retry';
       assert.equal(stripStackFrames(message), message);
+      for (const message of ['retry\nat 12:30\nplease wait', 'connection failed\nat localhost:8080\ncheck configuration']) {
+        assert.equal(stripStackFrames(message), message);
+      }
+    });
+
+    it('keeps CRLF message lines and drops only the frames after them', () => {
+      assert.equal(stripStackFrames('boom\r\n    at fn (/x.js:1:2)\r\n    at next (/y.js:3:4)'), 'boom');
+      assert.equal(stripStackFrames('line one\r\nline two'), 'line one\r\nline two');
+    });
+
+    it('scans a long non-frame line in linear time', () => {
+      const line = `at ${'('.repeat(20000)}x`;
+      const started = Date.now();
+      assert.equal(stripStackFrames(`message\n${line}`), `message\n${line}`);
+      assert.ok(Date.now() - started < 1000, 'stripStackFrames took too long on a long line');
     });
 
     it('returns an empty string for non-strings', () => {
