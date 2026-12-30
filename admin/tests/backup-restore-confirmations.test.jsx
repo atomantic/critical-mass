@@ -5,6 +5,7 @@ import { renderWithToasts as render } from './renderWithToasts'
 import BackupRestore from '../src/components/BackupRestore'
 import { jsonReply, mockApi } from './fixtures/vitestApi'
 import { formatDateTime } from '../src/utils/format.mjs'
+import { deferred } from './fixtures/deferred'
 
 
 const FILENAME = 'backup-2026-10-20.zip'
@@ -253,9 +254,9 @@ it('full archive Restore needs Confirm Restore; Cancel sends nothing; a 409 offe
 })
 
 it('Force Restore Anyway keeps focus and ignores repeat activation while the request is in flight', async () => {
-  let release
+  const forced = deferred()
   writeResponse = (url, options) => JSON.parse(options.body).force
-    ? new Promise(resolve => { release = () => resolve(json(200, { success: true, message: 'Forced restore done' })) })
+    ? forced.promise
     : json(409, { code: 'writers-not-quiesced', unconfirmed: [{ exchange: 'coinbase', reason: 'ipc-timeout' }] })
   render(<BackupRestore />)
   await expandSnapshot()
@@ -272,17 +273,16 @@ it('Force Restore Anyway keeps focus and ignores repeat activation while the req
   fireEvent.click(force)
   expect(writes).toHaveLength(2)
 
-  await act(async () => { release() })
+  await act(async () => { forced.resolve(json(200, { success: true, message: 'Forced restore done' })) })
   expect(screen.queryByRole('dialog')).toBeNull()
 })
 
 it('announces the compatibility result politely and the fund removals as an alert', async () => {
-  let release
   compatibility.funds = []
   compatibility.removedFunds = [{ exchange: 'gemini', pair: 'BTC-USD' }]
-  const held = new Promise(resolve => { release = () => resolve(json(200, compatibility)) })
+  const held = deferred()
   mockApi(['GET /api/backups', `GET /api/backups/${FILENAME}/compatibility`], async url =>
-    String(url).endsWith('/compatibility') ? held : json(200, listing))
+    String(url).endsWith('/compatibility') ? held.promise : json(200, listing))
   render(<BackupRestore />)
   await openArchivesTab()
   fireEvent.click(await screen.findByRole('button', { name: ROW_RESTORE }))
@@ -291,7 +291,7 @@ it('announces the compatibility result politely and the fund removals as an aler
   const region = dialog.querySelector('[aria-live="polite"]')
   expect(region.textContent).toBe('')
 
-  await act(async () => { release() })
+  await act(async () => { held.resolve(json(200, compatibility)) })
   expect(region.isConnected).toBe(true)
   expect(region.textContent).toContain('This archive carries no configured funds.')
   const alert = within(dialog).getByRole('alert')

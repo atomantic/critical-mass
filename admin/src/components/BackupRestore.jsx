@@ -51,6 +51,11 @@ function fundLabelOf(exchange, pair) {
   return `${exchange} · ${pair}`
 }
 
+// Accessible name of a row's "Restore Fund State" button, which repeats per row.
+function fundRestoreLabel(exchange, pair, snapshotId) {
+  return `Restore fund state for ${fundKeyOf(exchange, pair)} from ${snapshotId}`
+}
+
 const LOCK_ICON = (
   <svg
     aria-hidden="true"
@@ -397,7 +402,7 @@ function BackupRestore() {
     target?.focus()
   }, [deleteConfirm, backupActionBusy])
 
-  const compatibilityUrl =`/api/backups/${restoreTarget}/compatibility`
+  const compatibilityUrl = `/api/backups/${restoreTarget}/compatibility`
   const {
     data: compatibility,
     loading: compatibilityLoading,
@@ -892,7 +897,7 @@ function BackupRestore() {
                               className="font-medium"
                               onClick={() => handleRestoreFundState(snapshot.snapshotId, fund.exchange, fund.pair, snapshot.placementIntentsCaptured)}
                               disabled={backupActionBusy}
-                              aria-label={`Restore fund state for ${fund.exchange}/${fund.pair} from ${snapshot.snapshotId}`}
+                              aria-label={fundRestoreLabel(fund.exchange, fund.pair, snapshot.snapshotId)}
                             >
                               Restore Fund State
                             </Button>
@@ -937,7 +942,7 @@ function BackupRestore() {
                               className="font-medium"
                               onClick={() => handleRestoreFundState(entry.snapshotId, group.exchange, group.pair, entry.placementIntentsCaptured)}
                               disabled={backupActionBusy}
-                              aria-label={`Restore fund state for ${group.exchange}/${group.pair} from ${entry.snapshotId}`}
+                              aria-label={fundRestoreLabel(group.exchange, group.pair, entry.snapshotId)}
                             >
                               Restore Fund State
                             </Button>
