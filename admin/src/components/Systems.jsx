@@ -124,15 +124,15 @@ const TierPreview = ({ tier, body }) => {
 
   return (
     <div ref={boxRef} className="relative h-48" style={{ background: CANVAS_BG }}>
-      <div role="img" aria-label={`${tier.replace('_', ' ')} body preview`} className="h-full w-full">
-        {nearView && (
-          <PanelErrorBoundary
-            title={`${tier.replace('_', ' ')} preview`}
-            compact
-            resetKeys={[tier, canvasKey]}
-            onRetry={reloadCanvas}
-            className="h-full flex flex-col justify-between"
-          >
+      <PanelErrorBoundary
+        title={`${tier.replace('_', ' ')} preview`}
+        compact
+        resetKeys={[tier, canvasKey]}
+        onRetry={reloadCanvas}
+        className="h-full flex flex-col justify-between"
+      >
+        <div role="img" aria-label={`${tier.replace('_', ' ')} body preview`} className="h-full w-full">
+          {nearView && (
             <Canvas
               key={canvasKey}
               dpr={TIER_CARD_DPR}
@@ -151,9 +151,9 @@ const TierPreview = ({ tier, body }) => {
                 <SingleBodyScene body={body} paused={paused} bloomSamples={0} />
               </Suspense>
             </Canvas>
-          </PanelErrorBoundary>
-        )}
-      </div>
+          )}
+        </div>
+      </PanelErrorBoundary>
       {contextLost && <WebGLContextFallback compact onReload={reloadCanvas} />}
     </div>
   )

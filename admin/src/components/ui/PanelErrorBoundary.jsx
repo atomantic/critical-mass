@@ -19,10 +19,15 @@ export default class PanelErrorBoundary extends Component {
   state = { errorMessage: null, detailsOpen: false, resetKey: 0 }
   detailsId = `panel-error-details-${nextDetailsId++}`
   unmounted = false
+  retryEpoch = 0
 
   static getDerivedStateFromError(error) {
     const message = error instanceof Error ? (error.message || error.name) : String(error)
     return { errorMessage: message, detailsOpen: false }
+  }
+
+  componentDidMount() {
+    this.unmounted = false
   }
 
   componentDidCatch(error, errorInfo) {
@@ -30,20 +35,25 @@ export default class PanelErrorBoundary extends Component {
   }
 
   componentDidUpdate(prevProps) {
-    if (this.state.errorMessage !== null && !areResetKeysEqual(prevProps.resetKeys, this.props.resetKeys)) {
-      this.setState((prev) => ({
-        errorMessage: null,
-        detailsOpen: false,
-        resetKey: prev.resetKey + 1,
-      }))
+    if (!areResetKeysEqual(prevProps.resetKeys, this.props.resetKeys)) {
+      this.retryEpoch += 1
+      if (this.state.errorMessage !== null) {
+        this.setState((prev) => ({
+          errorMessage: null,
+          detailsOpen: false,
+          resetKey: prev.resetKey + 1,
+        }))
+      }
     }
   }
 
   componentWillUnmount() {
     this.unmounted = true
+    this.retryEpoch += 1
   }
 
   handleRetry = () => {
+    const epoch = ++this.retryEpoch
     this.setState((prev) => ({
       errorMessage: null,
       detailsOpen: false,
@@ -52,7 +62,7 @@ export default class PanelErrorBoundary extends Component {
     const result = this.props.onRetry?.()
     if (result && typeof result.then === 'function') {
       result.then(() => {
-        if (!this.unmounted && this.state.errorMessage !== null) {
+        if (!this.unmounted && this.retryEpoch === epoch && this.state.errorMessage !== null) {
           this.setState((prev) => ({
             errorMessage: null,
             detailsOpen: false,

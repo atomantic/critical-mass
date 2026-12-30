@@ -762,7 +762,7 @@ export default function ArbitrageDashboard() {
         <RetryBanner variant="inline" className="justify-between" message={loadError} onRetry={retryLoad} touchTarget="always" size="compact" />
       )}
 
-      <PanelErrorBoundary title="Arbitrage status" compact onRetry={retryLoad}>
+      <PanelErrorBoundary title="Arbitrage status" compact onRetry={reloadMonitor}>
         <Card>
           <ServiceStatusBar
             serviceState={!status ? (monitorError ? 'stopped' : 'loading') : status.running ? 'running' : 'stopped'}

@@ -1,6 +1,6 @@
 import React, { useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { BrowserRouter } from '../src/lib/router'
 import { jsonReply, mockApi, scorecardRoute } from './fixtures/vitestApi'
 import { fakeRealtime } from './fixtures/fakeRealtime'
@@ -28,8 +28,8 @@ vi.mock('../src/components/updown/TradeHistory', () => ({
 }))
 
 vi.mock('../src/components/updown/SecondChart', () => ({
-  default: () => {
-    if (faultState.throwSecondChart) {
+  default: ({ contract }) => {
+    if (faultState.throwSecondChart || contract?.malformed) {
       throw new Error("Cannot read properties of undefined (reading 'close')")
     }
     return <div data-testid="second-chart">Second Chart Live</div>
@@ -41,7 +41,10 @@ vi.mock('../src/components/updown/PriceChart', () => ({
 }))
 
 vi.mock('../src/components/updown/ContractSetup', () => ({
-  default: function MockContractSetup() {
+  default: function MockContractSetup({ initialContract }) {
+    if (initialContract?.malformed) {
+      throw new Error('Malformed contract payload')
+    }
     const [target, setTarget] = useState('48698.34')
     return (
       <div data-testid="contract-setup">
@@ -174,6 +177,68 @@ describe('UpDownDashboard panel error isolation', () => {
     expect(screen.getByTestId('timeframe-grid')).toBeTruthy()
     expect(screen.getByTestId('signal-panel')).toBeTruthy()
     expect(screen.getByTestId('up-dip-panel')).toBeTruthy()
+  })
+
+  it('refreshes UpDown status as well as UpDip held data on Contract setup and BTC 1s chart Retry after a successful malformed status response', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    let statusCalls = 0
+    let upDipCalls = 0
+
+    mockApi([
+      'GET /api/updown/config',
+      'GET /api/updown/status',
+      'GET /api/updown/up-dip',
+    ], async url => {
+      if (url === '/api/updown/up-dip') {
+        upDipCalls += 1
+        return jsonReply({ success: true, held: null })
+      }
+      if (url === '/api/updown/status') {
+        statusCalls += 1
+        return jsonReply({
+          running: true,
+          priceSource: 'coinbase',
+          contract: statusCalls === 1
+            ? { expiry: '2026-12-30T00:00:00Z', malformed: true }
+            : { expiry: '2026-12-30T00:00:00Z', malformed: false },
+        })
+      }
+      return jsonReply({})
+    })
+
+    render(<BrowserRouter><UpDownDashboard /></BrowserRouter>)
+
+    // Both panels throw on the first HTTP 200 status payload (no statusError) while expiry stays identical across retry
+    await waitFor(() => {
+      const alerts = screen.getAllByRole('alert')
+      expect(alerts.some(a => a.textContent.includes('BTC 1s chart unavailable'))).toBe(true)
+      expect(alerts.some(a => a.textContent.includes('Contract setup unavailable'))).toBe(true)
+    })
+    expect(statusCalls).toBe(1)
+    const upDipBeforeFirstRetry = upDipCalls
+
+    // Retry Contract setup: must refresh /api/updown/status and /api/updown/up-dip and visibly recover
+    const contractAlert = screen.getAllByRole('alert').find(a => a.textContent.includes('Contract setup unavailable'))
+    await act(async () => {
+      fireEvent.click(within(contractAlert).getByRole('button', { name: 'Retry panel' }))
+    })
+    await waitFor(() => {
+      expect(statusCalls).toBeGreaterThanOrEqual(2)
+      expect(upDipCalls).toBeGreaterThan(upDipBeforeFirstRetry)
+      expect(screen.getByTestId('contract-setup')).toBeTruthy()
+    })
+
+    // Retry BTC 1s chart: refreshes status/up-dip and visibly recovers
+    const statusBeforeSecondRetry = statusCalls
+    const chartAlert = screen.getAllByRole('alert').find(a => a.textContent.includes('BTC 1s chart unavailable'))
+    await act(async () => {
+      fireEvent.click(within(chartAlert).getByRole('button', { name: 'Retry panel' }))
+    })
+    await waitFor(() => {
+      expect(statusCalls).toBeGreaterThan(statusBeforeSecondRetry)
+      expect(screen.getByTestId('second-chart')).toBeTruthy()
+      expect(screen.queryByRole('alert')).toBeNull()
+    })
   })
 })
 

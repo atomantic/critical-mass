@@ -1,6 +1,6 @@
-import React, { useEffect } from 'react'
+import React, { StrictMode, useEffect, useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import PanelErrorBoundary from '../src/components/ui/PanelErrorBoundary'
 
 afterEach(() => {
@@ -158,5 +158,94 @@ describe('PanelErrorBoundary', () => {
     expect(onRetry).toHaveBeenCalledTimes(1)
     expect(screen.getByText('Loaded for kraken')).toBeTruthy()
     expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('recovers from async onRetry in React StrictMode after simulated mount/unmount/remount', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    let resolveRetry
+
+    function AsyncPanel({ payload }) {
+      if (payload.malformed) throw new Error('Malformed payload')
+      return <div>Recovered: {payload.label}</div>
+    }
+
+    function Harness() {
+      const [payload, setPayload] = useState({ malformed: true, label: 'stale' })
+      const handleRetry = () => new Promise((resolve) => {
+        resolveRetry = () => {
+          setPayload({ malformed: false, label: 'fresh' })
+          resolve()
+        }
+      })
+      return (
+        <StrictMode>
+          <PanelErrorBoundary title="Async panel" onRetry={handleRetry}>
+            <AsyncPanel payload={payload} />
+          </PanelErrorBoundary>
+        </StrictMode>
+      )
+    }
+
+    render(<Harness />)
+    expect(screen.getByText('Async panel unavailable')).toBeTruthy()
+
+    // Initial synchronous remount still sees stale malformed payload until async refresh resolves.
+    fireEvent.click(screen.getByRole('button', { name: 'Retry panel' }))
+    expect(screen.getByText('Async panel unavailable')).toBeTruthy()
+
+    await act(async () => {
+      resolveRetry()
+    })
+
+    expect(screen.getByText('Recovered: fresh')).toBeTruthy()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('ignores stale async retry settlement after resetKeys change', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    let resolveFirstRetry
+    let renderCountForNewKey = 0
+
+    function KeyedPanel({ keyId }) {
+      if (keyId === 'range-1d') {
+        renderCountForNewKey += 1
+      }
+      throw new Error(`Broken for ${keyId}`)
+    }
+
+    const onRetry = vi.fn(() => new Promise((resolve) => {
+      resolveFirstRetry = resolve
+    }))
+
+    const { rerender } = render(
+      <PanelErrorBoundary title="Scorecard" resetKeys={['range-7d']} onRetry={onRetry}>
+        <KeyedPanel keyId="range-7d" />
+      </PanelErrorBoundary>,
+    )
+
+    expect(screen.getByText('Scorecard unavailable')).toBeTruthy()
+
+    // Trigger async retry for range-7d, leaving its promise pending.
+    fireEvent.click(screen.getByRole('button', { name: 'Retry panel' }))
+    expect(onRetry).toHaveBeenCalledTimes(1)
+
+    // Switch resetKeys to range-1d before the stale range-7d retry settles.
+    rerender(
+      <PanelErrorBoundary title="Scorecard" resetKeys={['range-1d']} onRetry={onRetry}>
+        <KeyedPanel keyId="range-1d" />
+      </PanelErrorBoundary>,
+    )
+
+    expect(screen.getByText('Scorecard unavailable')).toBeTruthy()
+    const rendersBeforeStaleResolve = renderCountForNewKey
+
+    // Settling the stale range-7d retry must NOT reset or remount range-1d.
+    await act(async () => {
+      resolveFirstRetry()
+    })
+
+    expect(renderCountForNewKey).toBe(rendersBeforeStaleResolve)
+    fireEvent.click(screen.getByRole('button', { name: 'Technical details' }))
+    expect(screen.getByText('Broken for range-1d')).toBeTruthy()
   })
 })

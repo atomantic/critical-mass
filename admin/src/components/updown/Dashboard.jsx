@@ -189,6 +189,11 @@ export default function UpDownDashboard() {
     },
   })
   const upDip = useUpDip(Boolean(status))
+  const reloadUpDip = upDip.load
+  const reloadContractData = useCallback(
+    () => Promise.allSettled([fetchStatus(), reloadUpDip()]),
+    [fetchStatus, reloadUpDip],
+  )
 
   // Track signal changes for chart annotations and fill alerts
   useEffect(() => {
@@ -394,7 +399,7 @@ export default function UpDownDashboard() {
           <div className="lg:col-span-2 flex flex-col gap-4">
             {isManualTab && (
               <>
-                <PanelErrorBoundary title="BTC 1s chart" resetKeys={[chartSource, status?.contract?.expiry]} onRetry={upDip.load}>
+                <PanelErrorBoundary title="BTC 1s chart" resetKeys={[chartSource, status?.contract?.expiry]} onRetry={reloadContractData}>
                   <SecondChart contract={status?.contract} held={upDip.data ? upDip.data.held ?? null : undefined} />
                 </PanelErrorBoundary>
                 {chartSource ? (
@@ -416,7 +421,7 @@ export default function UpDownDashboard() {
             )}
           </div>
           <div className="flex flex-col gap-4">
-            <PanelErrorBoundary title="Contract setup" resetKeys={[status?.contract?.expiry]} onRetry={upDip.load}>
+            <PanelErrorBoundary title="Contract setup" resetKeys={[status?.contract?.expiry]} onRetry={reloadContractData}>
               <ContractSetup initialContract={status?.contract} held={upDip.data?.held} reloadHeld={upDip.load} />
             </PanelErrorBoundary>
             <PanelErrorBoundary title="Position tracker" resetKeys={[chartSource]} onRetry={fetchStatus}>

@@ -161,6 +161,67 @@ describe('ArbitrageDashboard panel error isolation', () => {
     await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
     expect(screen.getByText('Kraken', { selector: 'h3' })).toBeTruthy()
   })
+
+  it('refreshes monitor status unconditionally on Arbitrage status Retry after a successful malformed response and visibly recovers', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    let statusCalls = 0
+
+    const config = {
+      enabled: true, pollIntervalMs: 60000, notionalUsd: 1000, alertMinNetBps: 50, minAlertNotionalUsd: 500,
+      dislocationAlertBps: 300, confirmPolls: 2, closeAfterPolls: 3,
+      bookDepth: 50, maxAlerts: 500, quoteCurrencies: ['USD'],
+      referenceFx: { enabled: false, refreshMs: 300000 },
+      venues: {
+        coinbase: { enabled: true, takerFeeBps: 40 },
+      },
+    }
+    const makeStatus = (malformed) => ({
+      success: true,
+      running: true,
+      enabled: true,
+      pollCount: malformed ? { malformed: true } : 7,
+      lastPollAt: new Date().toISOString(),
+      openOpportunities: 0,
+      referenceFx: { enabled: false },
+      venues: [
+        { id: 'coinbase', label: 'Coinbase', enabled: true, takerFeeBps: 40, ok: true, at: new Date().toISOString() },
+      ],
+      config,
+    })
+
+    mockApi([
+      'GET /api/arbitrage/status',
+      'GET /api/arbitrage/snapshot',
+      'GET /api/arbitrage/alerts?limit=500',
+    ], async url => {
+      if (url === '/api/arbitrage/status') {
+        statusCalls += 1
+        return jsonReply(makeStatus(statusCalls === 1))
+      }
+      if (url === '/api/arbitrage/snapshot') {
+        return jsonReply({ success: true, venues: {} })
+      }
+      return jsonReply({ success: true, items: [] })
+    })
+
+    renderWithToasts(<ArbitrageDashboard />)
+
+    // First response was HTTP 200 (no monitorError), yet malformed pollCount threw inside ServiceStatusBar
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toContain('Arbitrage status unavailable')
+    expect(statusCalls).toBe(1)
+
+    // Clicking Retry panel must unconditionally re-fetch /api/arbitrage/status and visibly recover
+    await act(async () => {
+      fireEvent.click(within(alert).getByRole('button', { name: 'Retry panel' }))
+    })
+    await waitFor(() => {
+      expect(statusCalls).toBeGreaterThanOrEqual(2)
+      expect(screen.queryByRole('alert')).toBeNull()
+    })
+    expect(screen.getByText('Polls: 7')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Poll now' })).toBeTruthy()
+  })
 })
 
 describe('SentinelDashboard panel error isolation', () => {
@@ -241,10 +302,14 @@ describe('Systems panel error isolation', () => {
     expect(within(planetPreview).getByTestId('tier-canvas')).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Preview planet' })).toBeTruthy()
 
-    // Retry panel on the broken sun TierPreview recovers it
+    // Retry panel on the broken sun TierPreview must not sit inside role="img" so assistive technology can reach it
     threeState.throwTier = null
     const sunAlert = alerts.find(a => a.textContent.includes('sun preview unavailable'))
-    fireEvent.click(within(sunAlert).getByRole('button', { name: 'Retry panel' }))
+    expect(sunAlert.closest('[role="img"]')).toBeNull()
+    expect(screen.queryByRole('img', { name: 'sun body preview' })).toBeNull()
+    const retryButton = within(sunAlert).getByRole('button', { name: 'Retry panel' })
+    expect(retryButton.closest('[role="img"]')).toBeNull()
+    fireEvent.click(retryButton)
     const sunPreview = screen.getByRole('img', { name: 'sun body preview' })
     expect(within(sunPreview).getByTestId('tier-canvas')).toBeTruthy()
 
