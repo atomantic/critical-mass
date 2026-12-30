@@ -89,6 +89,18 @@ it('marks legacy CLI providers unavailable and permits explicit API conversion o
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
 })
 
+it('shows DEFAULT only on an enabled provider', async () => {
+  const provider = { type: 'api', endpoint: 'https://api.example.test/v1' }
+  stubProviders({}, {
+    providers: [{ ...provider, id: 'off', name: 'Disabled default', enabled: false }],
+    activeProvider: 'off',
+  })
+  render(<Providers />)
+  await screen.findByRole('heading', { name: 'Disabled default' })
+  expect(screen.queryByText('DEFAULT')).toBeNull()
+  expect(screen.getByText('DISABLED')).toBeTruthy()
+})
+
 it('filters unsupported CLI samples and only submits API sample providers', async () => {
   const api = stubProviders({
     'GET /api/providers/samples': { providers: [
