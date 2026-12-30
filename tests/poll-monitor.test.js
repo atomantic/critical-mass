@@ -140,3 +140,124 @@ for (const [label, onConfigChange] of [['without', undefined], ['with', () => {}
     }
   });
 }
+
+it('maintains a monotonic alertRevision across all alert mutations while keeping idle polls unchanged', async (t) => {
+  let state = { alerts: [{ id: 'a1', dismissed: false }, { id: 'a2', dismissed: false }], pollCount: 0, lastPollAt: null };
+  let maxAlerts = 10;
+  let pollMode = 'idle';
+  let startMutates = false;
+  let stopMutates = false;
+  let configMutates = false;
+  const seenSelectRevisions = [];
+
+  const monitor = makeMonitor({
+    getConfig: () => ({ enabled: true, pollIntervalMs: 60_000, maxAlerts }),
+    readJSON: () => structuredClone(state),
+    writeJSON: (file, saved) => { state = structuredClone(saved); },
+    selectAlerts: (alerts, _filter, alertRevision) => {
+      seenSelectRevisions.push(alertRevision);
+      return [...alerts];
+    },
+    trimAlerts: (alerts, config) => (alerts.length > config.maxAlerts ? alerts.slice(-config.maxAlerts) : alerts),
+    onStart: () => startMutates,
+    onStop: () => stopMutates,
+    onConfigChange: () => configMutates,
+    runPoll: async ({ finishPoll, getAlertList }) => {
+      const at = '2026-12-03T00:00:00.000Z';
+      if (pollMode === 'idle') {
+        finishPoll(at, false);
+      } else if (pollMode === 'checkpoint') {
+        // Explicit save=true, alertsChanged=false (e.g. periodic checkpoint)
+        finishPoll(at, true, false);
+      } else if (pollMode === 'compat-save') {
+        // Two-arg backward-compatible call (alertsChanged defaults to save=true)
+        getAlertList().push({ id: 'a3', dismissed: false });
+        finishPoll(at, true);
+      } else if (pollMode === 'explicit-change') {
+        getAlertList().push({ id: 'a4', dismissed: false });
+        finishPoll(at, true, true);
+      }
+    },
+  });
+  t.after(() => monitor.stop());
+
+  assert.equal(monitor.getStatus().alertRevision, 1);
+  assert.equal(monitor.getAlertRevision(), 1);
+  monitor.getAlerts();
+  assert.equal(seenSelectRevisions.at(-1), 1);
+
+  // Idle poll (save=false) leaves alertRevision unchanged.
+  pollMode = 'idle';
+  await monitor.forcePoll();
+  assert.equal(monitor.getStatus().alertRevision, 1);
+
+  // Checkpoint poll (save=true, alertsChanged=false) with no trim leaves alertRevision unchanged.
+  pollMode = 'checkpoint';
+  await monitor.forcePoll();
+  assert.equal(monitor.getStatus().alertRevision, 1);
+
+  // Two-arg finishPoll(at, true) increments alertRevision for backward compatibility.
+  pollMode = 'compat-save';
+  await monitor.forcePoll();
+  assert.equal(monitor.getStatus().alertRevision, 2);
+
+  // Three-arg finishPoll(at, true, true) increments alertRevision.
+  pollMode = 'explicit-change';
+  await monitor.forcePoll();
+  assert.equal(monitor.getStatus().alertRevision, 3);
+
+  // dismissAlert increments alertRevision (missing id does not).
+  assert.equal(monitor.dismissAlert('missing'), false);
+  assert.equal(monitor.getStatus().alertRevision, 3);
+  assert.equal(monitor.dismissAlert('a1'), true);
+  assert.equal(monitor.getStatus().alertRevision, 4);
+
+  // dismissAllAlerts increments alertRevision when alerts are dismissed.
+  assert.equal(monitor.dismissAllAlerts(['a2']), 1);
+  assert.equal(monitor.getStatus().alertRevision, 5);
+  assert.equal(monitor.dismissAllAlerts(['a2']), 0);
+  assert.equal(monitor.getStatus().alertRevision, 5);
+
+  // trimAlerts dropping alerts during applyConfig increments alertRevision.
+  maxAlerts = 2;
+  monitor.applyConfig();
+  const afterTrim = monitor.getStatus().alertRevision;
+  assert.ok(afterTrim > 5, `expected trimAlerts to bump alertRevision above 5, got ${afterTrim}`);
+
+  // onConfigChange without mutation and without trim leaves alertRevision unchanged.
+  configMutates = false;
+  monitor.applyConfig();
+  assert.equal(monitor.getStatus().alertRevision, afterTrim);
+
+  // onConfigChange with mutation increments alertRevision.
+  configMutates = true;
+  monitor.applyConfig();
+  const afterConfigMutate = monitor.getStatus().alertRevision;
+  assert.equal(afterConfigMutate, afterTrim + 1);
+  configMutates = false;
+
+  // onStop with mutation increments alertRevision.
+  stopMutates = true;
+  monitor.stop();
+  const afterStopMutate = monitor.getStatus().alertRevision;
+  assert.equal(afterStopMutate, afterConfigMutate + 1);
+  stopMutates = false;
+
+  // onStart with mutation increments alertRevision.
+  startMutates = true;
+  monitor.start();
+  const afterStartMutate = monitor.getStatus().alertRevision;
+  assert.equal(afterStartMutate, afterStopMutate + 1);
+  startMutates = false;
+
+  // clearAlerts increments alertRevision.
+  monitor.clearAlerts();
+  const afterClear = monitor.getStatus().alertRevision;
+  assert.equal(afterClear, afterStartMutate + 1);
+
+  // reloadState increments alertRevision.
+  monitor.reloadState();
+  assert.equal(monitor.getStatus().alertRevision, afterClear + 1);
+  monitor.getAlerts();
+  assert.equal(seenSelectRevisions.at(-1), afterClear + 1);
+});

@@ -1026,3 +1026,114 @@ it('dispatches only one dismiss POST on rapid pre-render double clicks and re-en
     expect(dismissBtn.getAttribute('aria-busy')).toBeNull()
   })
 })
+
+it('skips alert refetches on idle arbitrage:status with matching alertRevision and reloads when alertRevision changes or arbitrage:alert fires', async () => {
+  const realtime = fakeRealtime({ shared: true, startConnected: true })
+  const start = Date.now()
+  const clock = vi.spyOn(Date, 'now')
+  clock.mockReturnValue(start)
+  let pollCount = 3
+  let alertRevision = 7
+  let currentAlert = opportunity
+  const answer = replyToApi.getMockImplementation()
+  replyToApi.mockImplementation(async (url, options) => {
+    if (url === '/api/arbitrage/status') return ok({ ...status, pollCount, alertRevision })
+    if (url.startsWith('/api/arbitrage/alerts')) {
+      return ok({ success: true, items: [currentAlert], total: 1, alertRevision })
+    }
+    return answer(url, options)
+  })
+  const alertFetches = () => replyToApi.mock.calls.filter(([url]) => url.startsWith('/api/arbitrage/alerts')).length
+
+  try {
+    render(<ArbitrageDashboard />)
+    expect(await screen.findByText('Polls: 3')).toBeTruthy()
+    expect(alertFetches()).toBe(1)
+
+    // Idle poll: pollCount advances, alertRevision is unchanged -> status updates, 0 alert fetches.
+    pollCount = 4
+    clock.mockReturnValue(start + 2100)
+    act(() => realtime.emit('arbitrage:status', { pollCount, alertRevision }))
+    expect(await screen.findByText('Polls: 4')).toBeTruthy()
+    expect(alertFetches()).toBe(1)
+
+    // Alert mutation: alertRevision increments -> alerts reload automatically.
+    pollCount = 5
+    alertRevision = 8
+    currentAlert = { ...opportunity, polls: 185 }
+    clock.mockReturnValue(start + 4500)
+    act(() => realtime.emit('arbitrage:status', { pollCount, alertRevision }))
+    expect(await screen.findByText(/185 polls/)).toBeTruthy()
+    expect(alertFetches()).toBe(2)
+
+    // Subsequent idle poll at revision 8 triggers 0 alert fetches.
+    pollCount = 6
+    clock.mockReturnValue(start + 7000)
+    act(() => realtime.emit('arbitrage:status', { pollCount, alertRevision }))
+    expect(await screen.findByText('Polls: 6')).toBeTruthy()
+    expect(alertFetches()).toBe(2)
+
+    // arbitrage:alert still reconciles even if alertRevision did not arrive on the event payload.
+    currentAlert = { ...opportunity, polls: 186 }
+    clock.mockReturnValue(start + 9500)
+    act(() => realtime.emit('arbitrage:alert', { id: opportunity.id }))
+    expect(await screen.findByText(/186 polls/)).toBeTruthy()
+    expect(alertFetches()).toBe(3)
+  } finally {
+    clock.mockRestore()
+  }
+})
+
+it('stores the earliest alertRevision seen across pages during readAlertPages so the next status event reconciles cleanly', async () => {
+  const realtime = fakeRealtime({ shared: true, startConnected: true })
+  const start = Date.now()
+  const clock = vi.spyOn(Date, 'now')
+  clock.mockReturnValue(start)
+  const page0Old = { ...opportunity, id: 'a-0', pair: 'PAIR-OLD' }
+  const page1Old = { ...opportunity, id: 'a-1', pair: 'PAIR-1', status: 'closed' }
+  const page0New = { ...opportunity, id: 'a-0', pair: 'PAIR-FRESH' }
+  let phase = 'mount'
+  const answer = replyToApi.getMockImplementation()
+  replyToApi.mockImplementation(async (url, options) => {
+    if (url === '/api/arbitrage/status') return ok({ ...status, alertRevision: phase === 'mount' ? 10 : 11 })
+    if (url === '/api/arbitrage/alerts?limit=500') {
+      if (phase === 'mount') return ok({ items: [page0Old], total: 2, alertRevision: 10 })
+      if (phase === 'skewed') return ok({ items: [page0Old], total: 2, alertRevision: 10 })
+      return ok({ items: [page0New], total: 2, alertRevision: 11 })
+    }
+    if (url === '/api/arbitrage/alerts?limit=500&offset=1') {
+      if (phase === 'mount') return ok({ items: [page1Old], total: 2, alertRevision: 10 })
+      return ok({ items: [page1Old], total: 2, alertRevision: 11 })
+    }
+    return answer(url, options)
+  })
+  const alertFetches = () => replyToApi.mock.calls.filter(([url]) => url.startsWith('/api/arbitrage/alerts')).length
+
+  try {
+    render(<ArbitrageDashboard />)
+    expect(await screen.findByText('Showing 1 of 2 alerts')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Load more' }))
+    expect(await screen.findByText('PAIR-1')).toBeTruthy()
+
+    // Trigger a multi-page reload where page 0 is rev 10 and page 1 is rev 11.
+    phase = 'skewed'
+    clock.mockReturnValue(start + 2100)
+    act(() => realtime.emit('arbitrage:alert', {}))
+    await waitFor(() => expect(alertFetches()).toBe(4))
+
+    // Because earliest revision (10) was stored, an arbitrage:status at rev 11 triggers a clean reconciliation.
+    phase = 'clean'
+    clock.mockReturnValue(start + 4500)
+    act(() => realtime.emit('arbitrage:status', { alertRevision: 11 }))
+    expect(await screen.findByText('PAIR-FRESH')).toBeTruthy()
+    expect(alertFetches()).toBe(6)
+
+    // Once cleanly loaded at rev 11, another status at rev 11 skips alert fetches.
+    clock.mockReturnValue(start + 7000)
+    act(() => realtime.emit('arbitrage:status', { alertRevision: 11 }))
+    await waitFor(() => expect(replyToApi).toHaveBeenCalled())
+    expect(alertFetches()).toBe(6)
+  } finally {
+    clock.mockRestore()
+  }
+})

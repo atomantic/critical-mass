@@ -1154,3 +1154,116 @@ describe('arbitrage config', () => {
     assert.equal(config.venues.coinbase.enabled, true);
   });
 });
+
+describe('arbitrage alertRevision and sorted alert cache', () => {
+  it('keeps alertRevision steady on idle polls (including pollCount % 30 checkpoints) and bumps it on alert mutations', async (t) => {
+    const { service, config, setBooks, emitted } = makeService({
+      configOverrides: { confirmPolls: 1, closeAfterPolls: 1, maxAlerts: 50 },
+      savedState: { alerts: [], pollCount: 30, lastPollAt: null },
+    });
+    t.after(() => service.stop());
+
+    const initialRev = service.getStatus().alertRevision;
+    assert.equal(initialRev, 1);
+
+    // pollCount=30 triggers the periodic checkpoint save, but changed=false so alertRevision stays 1.
+    await service.forcePoll();
+    assert.equal(service.getStatus().pollCount, 31);
+    assert.equal(service.getStatus().alertRevision, initialRev);
+    const idleStatus = emitted.filter((e) => e.event === 'arbitrage:status').at(-1);
+    assert.equal(idleStatus.payload.alertRevision, initialRev);
+
+    // Opening an alert bumps alertRevision.
+    setBooks(SLIPPED);
+    await service.forcePoll();
+    const openRev = service.getStatus().alertRevision;
+    assert.ok(openRev > initialRev);
+    const [openAlert] = service.getAlerts({ status: 'open' });
+    assert.ok(openAlert);
+
+    // Updating the open alert on the next poll bumps alertRevision.
+    await service.forcePoll();
+    const updatedRev = service.getStatus().alertRevision;
+    assert.ok(updatedRev > openRev);
+
+    // Closing the alert bumps alertRevision.
+    setBooks(HEALTHY);
+    await service.forcePoll();
+    const closedRev = service.getStatus().alertRevision;
+    assert.ok(closedRev > updatedRev);
+
+    // Another idle poll leaves alertRevision unchanged.
+    await service.forcePoll();
+    assert.equal(service.getStatus().alertRevision, closedRev);
+
+    // Dismissing bumps alertRevision.
+    assert.equal(service.dismissAlert(openAlert.id), true);
+    const dismissedRev = service.getStatus().alertRevision;
+    assert.ok(dismissedRev > closedRev);
+
+    // Clearing closed alerts bumps alertRevision.
+    service.clearAlerts();
+    const clearedRev = service.getStatus().alertRevision;
+    assert.ok(clearedRev > dismissedRev);
+
+    // Disabling a venue with an open alert via config update bumps alertRevision.
+    setBooks(SLIPPED);
+    await service.forcePoll();
+    const reopenedRev = service.getStatus().alertRevision;
+    assert.ok(reopenedRev > clearedRev);
+    config.venues.kraken.enabled = false;
+    service.applyConfig();
+    const disabledVenueRev = service.getStatus().alertRevision;
+    assert.ok(disabledVenueRev > reopenedRev);
+
+    // Restoring state bumps alertRevision.
+    service.reloadState();
+    assert.ok(service.getStatus().alertRevision > disabledVenueRev);
+  });
+
+  it('includes alertRevision in GET /api/arbitrage/alerts and caches sorted results per revision', () => {
+    const savedAlerts = [
+      { id: 'c1', type: 'opportunity', status: 'closed', openedAt: '2026-01-01T00:01:00.000Z', dismissed: false },
+      { id: 'o1', type: 'dislocation', status: 'open', openedAt: '2026-01-01T00:02:00.000Z', dismissed: false },
+      { id: 'c2', type: 'opportunity', status: 'closed', openedAt: '2026-01-01T00:05:00.000Z', dismissed: false },
+      { id: 'o2', type: 'opportunity', status: 'open', openedAt: '2026-01-01T00:04:00.000Z', dismissed: false },
+    ];
+    const { service, config } = makeService({ savedState: { alerts: savedAlerts, pollCount: 5, lastPollAt: null } });
+
+    // Exact ordering: open first (newest openedAt first), then closed (newest openedAt first).
+    const first = service.getAlerts();
+    const second = service.getAlerts();
+    assert.equal(first, second, 'repeated unfiltered getAlerts at the same revision reuses cached sorted array');
+    assert.deepEqual(first.map((a) => a.id), ['o2', 'o1', 'c2', 'c1']);
+    assert.deepEqual(service.getAlerts({ status: 'open' }).map((a) => a.id), ['o2', 'o1']);
+    assert.deepEqual(service.getAlerts({ type: 'opportunity' }).map((a) => a.id), ['o2', 'c2', 'c1']);
+    assert.deepEqual(service.getAlerts({ status: 'closed', type: 'opportunity' }).map((a) => a.id), ['c2', 'c1']);
+
+    // GET /api/arbitrage/alerts includes alertRevision matching status.
+    /** @type {Record<string, Function>} */
+    const getHandlers = {};
+    registerArbitrageRoutes({
+      get: (route, fn) => { getHandlers[route] = fn; },
+      post: () => {},
+      put: () => {},
+      delete: () => {},
+    }, {
+      arbitrageService: service,
+      getArbitrageConfig: () => config,
+      updateArbitrageConfig: () => {},
+    });
+    let envelope;
+    getHandlers['/api/arbitrage/alerts']({ query: { limit: '2', offset: '0' } }, { json: (body) => { envelope = body; } });
+    assert.equal(envelope.alertRevision, service.getStatus().alertRevision);
+    assert.equal(envelope.total, 4);
+    assert.deepEqual(envelope.items.map((a) => a.id), ['o2', 'o1']);
+
+    // Mutating an alert invalidates the sorted cache and bumps alertRevision in the route envelope.
+    service.dismissAlert('o2');
+    const afterMutation = service.getAlerts();
+    assert.notEqual(afterMutation, first, 'sorted cache invalidates when alertRevision increments');
+    getHandlers['/api/arbitrage/alerts']({ query: { limit: '2', offset: '0' } }, { json: (body) => { envelope = body; } });
+    assert.equal(envelope.alertRevision, service.getStatus().alertRevision);
+    assert.equal(envelope.alertRevision, 2);
+  });
+});

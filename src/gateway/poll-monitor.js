@@ -16,7 +16,7 @@ const INITIAL_POLL_DELAY_MS = 5000;
  * @property {() => Alert[]} getAlertList - Read the current list after asynchronous acquisition.
  * @property {EmitAlert} emitAlert
  * @property {number} pollCount
- * @property {(at: string, save: boolean) => void} finishPoll
+ * @property {(at: string, save: boolean, alertsChanged?: boolean) => void} finishPoll
  */
 /**
  * @template {object} [StatusDetails=object]
@@ -32,7 +32,7 @@ const INITIAL_POLL_DELAY_MS = 5000;
  * @property {ReturnType<typeof import('../storage/async-json-writer').createAsyncJsonWriter>} [asyncJsonWriter]
  * @property {boolean} [queueWhileActive] - Queue overlap within the same lifecycle.
  * @property {(config: MonitorConfig, alerts: Alert[]) => StatusDetails} getStatusDetails
- * @property {(alerts: Alert[], filter: Record<string, unknown>) => Alert[]} selectAlerts
+ * @property {(alerts: Alert[], filter: Record<string, unknown>, alertRevision?: number) => Alert[]} selectAlerts
  * @property {(alert: Alert) => boolean} [retainOnClear]
  * @property {(alerts: Alert[], config: MonitorConfig) => Alert[]} trimAlerts
  * @property {(saved: any) => void} [loadExtraState]
@@ -40,7 +40,7 @@ const INITIAL_POLL_DELAY_MS = 5000;
  * @property {(alert: Alert) => Alert} [migrateAlert]
  * @property {(context: AlertContext) => boolean} [onStart]
  * @property {(context: AlertContext) => boolean} [onStop]
- * @property {(context: AlertContext) => void} [onConfigChange]
+ * @property {(context: AlertContext) => boolean | void} [onConfigChange]
  */
 
 /**
@@ -56,6 +56,8 @@ const createPollMonitor = ({
   const logger = createContextLogger({ module: `${room}-service` });
   /** @type {Alert[]} */
   let alerts = [];
+  // Monotonic token incremented on every alert state mutation (starts at 1 via initial reloadState).
+  let alertRevision = 0;
   let pollCount = 0;
   let errorCount = 0;
   /** @type {string|null} */
@@ -75,8 +77,10 @@ const createPollMonitor = ({
   /** @type {{allowStopped: boolean, promise: Promise<void>, resolve: (value?: void | PromiseLike<void>) => void}|null} */
   let queuedPoll = null;
 
+  const bumpAlertRevision = () => { alertRevision += 1; };
+  const getAlertRevision = () => alertRevision;
   const getStatus = () => ({
-    running, lastPollAt, pollCount, errorCount, totalAlerts: alerts.length,
+    running, lastPollAt, pollCount, errorCount, totalAlerts: alerts.length, alertRevision,
     ...getStatusDetails(getConfig(), alerts),
   });
   /** @type {EmitAlert} */
@@ -85,7 +89,13 @@ const createPollMonitor = ({
   const getAlertContext = () => ({ config: getConfig(), alerts, emitAlert });
 
   const persistState = () => {
-    alerts = trimAlerts(alerts, getConfig());
+    const before = alerts;
+    const beforeLength = alerts.length;
+    const trimmed = trimAlerts(alerts, getConfig());
+    alerts = trimmed;
+    if (trimmed !== before || trimmed.length !== beforeLength) {
+      bumpAlertRevision();
+    }
     const payload = { alerts, pollCount, lastPollAt, ...saveExtraState?.() };
     if (asyncJsonWriter) {
       asyncJsonWriter.enqueue(stateFile, payload);
@@ -109,6 +119,7 @@ const createPollMonitor = ({
     pollCount = Number(saved?.pollCount) || 0;
     lastPollAt = saved?.lastPollAt || null;
     loadExtraState?.(saved);
+    bumpAlertRevision();
 
     if (migrateAlert) {
       let migrated = false;
@@ -151,10 +162,11 @@ const createPollMonitor = ({
         if (!config.enabled || !isCurrent()) return;
         await runPoll({
           config, isCurrent, getAlertList: () => alerts, emitAlert, pollCount,
-          finishPoll: (at, save) => {
+          finishPoll: (at, save, alertsChanged = save) => {
             if (!isCurrent()) return;
             lastPollAt = at;
             pollCount++;
+            if (alertsChanged) bumpAlertRevision();
             if (save) persistState();
             emitStatus();
           },
@@ -182,6 +194,7 @@ const createPollMonitor = ({
     if (running) return;
     const context = getAlertContext();
     if (onStart?.(context)) {
+      bumpAlertRevision();
       try {
         persistState();
       } catch (err) {
@@ -215,9 +228,11 @@ const createPollMonitor = ({
   const stop = ({ preserveAlerts = false } = {}) => {
     const wasRunning = running;
     pausePolling();
-    const changed = !preserveAlerts && onStop?.(getAlertContext());
+    const changed = !preserveAlerts && Boolean(onStop?.(getAlertContext()));
+    if (changed) bumpAlertRevision();
+    const revisionBeforePersist = alertRevision;
     persistState();
-    if (changed) emitStatus();
+    if (changed || alertRevision !== revisionBeforePersist) emitStatus();
     if (wasRunning) logger.info(`ℹ️ ${name} stopped`, { action: 'stop' });
     if (asyncJsonWriter) return asyncJsonWriter.flush(stateFile);
   };
@@ -229,7 +244,7 @@ const createPollMonitor = ({
     const wasEnabled = configEnabled;
     pausePolling();
     try {
-      onConfigChange?.(getAlertContext());
+      if (onConfigChange?.(getAlertContext())) bumpAlertRevision();
       persistState();
     } finally {
       const enabled = Boolean(getConfig().enabled);
@@ -243,6 +258,7 @@ const createPollMonitor = ({
     const alert = alerts.find((entry) => entry.id === alertId);
     if (!alert) return false;
     alert.dismissed = true;
+    bumpAlertRevision();
     persistState();
     emitStatus();
     return true;
@@ -255,6 +271,7 @@ const createPollMonitor = ({
     const pending = alerts.filter((entry) => !entry.dismissed && (!wanted || wanted.has(entry.id)));
     if (!pending.length) return 0;
     for (const entry of pending) entry.dismissed = true;
+    bumpAlertRevision();
     persistState();
     emitStatus();
     return pending.length;
@@ -262,6 +279,7 @@ const createPollMonitor = ({
 
   const clearAlerts = () => {
     alerts = alerts.filter(retainOnClear);
+    bumpAlertRevision();
     persistState();
     emitStatus();
   };
@@ -269,8 +287,8 @@ const createPollMonitor = ({
   reloadState();
 
   return {
-    start, stop, applyConfig, reloadState, getStatus, dismissAlert, dismissAllAlerts, clearAlerts,
-    getAlerts: (filter = {}) => selectAlerts(alerts, filter),
+    start, stop, applyConfig, reloadState, getStatus, getAlertRevision, dismissAlert, dismissAllAlerts, clearAlerts,
+    getAlerts: (filter = {}) => selectAlerts(alerts, filter, alertRevision),
     forcePoll: () => poll(true),
   };
 };

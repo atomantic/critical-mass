@@ -535,7 +535,7 @@ const createArbitrageService = (io, deps) => {
         action: 'poll', failed: failed.map((r) => `${r.id}: ${r.error}`),
       });
     }
-    finishPoll(snapshot.at, changed || alerts.some((a) => a.status === 'open') || pollCount % 30 === 0);
+    finishPoll(snapshot.at, changed || alerts.some((a) => a.status === 'open') || pollCount % 30 === 0, changed);
   };
 
   const getStatusDetails = (config, alerts) => {
@@ -587,6 +587,32 @@ const createArbitrageService = (io, deps) => {
     }])),
   });
 
+  /** @type {{ revision: number, alerts: any[], sorted: any[] } | null} */
+  let sortedAlertsCache = null;
+  const getSortedAlerts = (alerts, alertRevision) => {
+    if (
+      sortedAlertsCache &&
+      Number.isInteger(alertRevision) &&
+      sortedAlertsCache.revision === alertRevision &&
+      sortedAlertsCache.alerts === alerts
+    ) {
+      return sortedAlertsCache.sorted;
+    }
+    // Pre-parse openedAt once per alert before sorting (open episodes first, then newest-opened first).
+    const sorted = alerts
+      .map((alert) => ({
+        alert,
+        isClosed: alert.status === 'open' ? 0 : 1,
+        openedMs: Date.parse(alert.openedAt),
+      }))
+      .sort((a, b) => (a.isClosed - b.isClosed) || (b.openedMs - a.openedMs))
+      .map((entry) => entry.alert);
+    if (Number.isInteger(alertRevision)) {
+      sortedAlertsCache = { revision: alertRevision, alerts, sorted };
+    }
+    return sorted;
+  };
+
   const monitor = createPollMonitor({
     name: 'Arbitrage',
     room: ROOM,
@@ -600,9 +626,11 @@ const createArbitrageService = (io, deps) => {
     queueWhileActive: true,
     getStatusDetails,
     // Open episodes first, then newest-opened first.
-    selectAlerts: (alerts, { status, type }) => alerts
-      .filter((a) => (!status || a.status === status) && (!type || a.type === type))
-      .sort((a, b) => (a.status === 'open' ? 0 : 1) - (b.status === 'open' ? 0 : 1) || Date.parse(b.openedAt) - Date.parse(a.openedAt)),
+    selectAlerts: (alerts, { status, type } = {}, alertRevision) => {
+      const sorted = getSortedAlerts(alerts, alertRevision);
+      if (!status && !type) return sorted;
+      return sorted.filter((a) => (!status || a.status === status) && (!type || a.type === type));
+    },
     retainOnClear: (alert) => alert.status === 'open',
     trimAlerts,
     // A restored open episode is tracked again from the next poll.
@@ -611,7 +639,7 @@ const createArbitrageService = (io, deps) => {
     onStop: (context) => closeInactiveAlerts(context, true),
     onConfigChange: (context) => {
       getSources(context.config);
-      closeInactiveAlerts(context);
+      return closeInactiveAlerts(context);
     },
   });
   return { ...monitor, getSnapshot };
