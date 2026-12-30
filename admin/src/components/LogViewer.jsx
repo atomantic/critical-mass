@@ -7,6 +7,7 @@ import ModalDialog from './ui/ModalDialog'
 import SegmentedControl from './ui/SegmentedControl'
 import { memo, useState, useEffect, useLayoutEffect, useRef, useId, useMemo, useCallback, useDeferredValue } from 'react'
 import { useLogStream } from '../hooks/useLogStream'
+import useMinWidth from '../hooks/useMinWidth'
 import { useToast } from './useToast'
 import { flushResultToast } from '../utils/flushResult.mjs'
 import {
@@ -210,8 +211,11 @@ const LogRow = memo(function LogRow({ entry, wrap = false, rowRef }) {
 export default function LogViewer({ processName, exchange, pair, engineOffline }) {
   const { shellBannerActive } = useFundConnectivity()
   const isEngineOffline = Boolean(engineOffline ?? (exchange && shellBannerActive))
+  const isDesktop = useMinWidth(768)
   const tailSelectId = useId()
   const searchInputId = useId()
+  const mobileControlsId = useId()
+  const [defaultWrapLines] = useState(() => !isDesktop)
   const normalizedPair = typeof pair === 'string' ? pair.trim().toLowerCase() : ''
   const [tailLines, setTailLines] = useState(500)
   const [scopeMode, setScopeMode] = useState(normalizedPair ? 'pair' : 'all')
@@ -223,7 +227,8 @@ export default function LogViewer({ processName, exchange, pair, engineOffline }
   const pairScopeActive = Boolean(normalizedPair) && scopeMode === 'pair'
   const [searchQuery, setSearchQuery] = useState('')
   const [errorsOnly, setErrorsOnly] = useState(false)
-  const [wrapLines, setWrapLines] = useState(false)
+  const [wrapLines, setWrapLines] = useState(defaultWrapLines)
+  const [mobileControlsOpen, setMobileControlsOpen] = useState(false)
   const [scrollPaused, setScrollPaused] = useState(false)
   const [anchorEvicted, setAnchorEvicted] = useState(false)
   const [fullscreen, setFullscreen] = useState(false)
@@ -293,6 +298,7 @@ export default function LogViewer({ processName, exchange, pair, engineOffline }
   const fullscreenRef = useRef(fullscreen)
   const feedbackIdRef = useRef(0)
   const fullscreenButtonRef = useRef(null)
+  const controlsToggleRef = useRef(null)
   const wasFullscreenRef = useRef(false)
 
   const deferredSearchQuery = useDeferredValue(searchQuery)
@@ -917,10 +923,14 @@ export default function LogViewer({ processName, exchange, pair, engineOffline }
   // focus explicitly to the newly mounted inline trigger after closing.
   useEffect(() => {
     if (wasFullscreenRef.current && !fullscreen) {
-      fullscreenButtonRef.current?.focus()
+      if (fullscreenButtonRef.current && (isDesktop || mobileControlsOpen)) {
+        fullscreenButtonRef.current.focus()
+      } else {
+        controlsToggleRef.current?.focus()
+      }
     }
     wasFullscreenRef.current = fullscreen
-  }, [fullscreen])
+  }, [fullscreen, isDesktop, mobileControlsOpen])
 
   const applyScrollSnapshot = useCallback((snapshot) => {
     // Discard stale snapshots captured against an older layout, container
@@ -1219,10 +1229,188 @@ export default function LogViewer({ processName, exchange, pair, engineOffline }
     setTimeout(() => URL.revokeObjectURL(url), 0)
   }, [visibleLogs, processName, exchange])
 
+  const activeMobileControlsCount = (tailLines !== 500 ? 1 : 0)
+    + (pair && scopeMode !== 'pair' ? 1 : 0)
+    + (wrapLines !== defaultWrapLines ? 1 : 0)
+
+  const tailControl = (
+    <FormSelect
+      id={tailSelectId}
+      label="Tail:"
+      layout="inline"
+      density="compact"
+      className="shrink-0"
+      controlClassName="min-h-11 md:pointer-fine:min-h-6"
+      value={String(tailLines)}
+      onChange={(value) => setTailLines(Number(value))}
+      options={TAIL_SELECT_OPTIONS}
+    />
+  )
+
+  const scopeControl = pair && (
+    <SegmentedControl
+      label="Log scope"
+      value={scopeMode}
+      onChange={setScopeMode}
+      size="xs"
+      activeVariant="primary"
+      inactiveVariant="ghost"
+      className="inline-flex items-center rounded-sm border border-gray-600 bg-gray-900 p-0.5 gap-0.5 shrink-0"
+      options={[
+        { value: 'pair', label: `${pair} only` },
+        { value: 'all', label: exchangeLabel ? `All ${exchangeLabel} logs` : 'All exchange logs' },
+      ]}
+    />
+  )
+
+  const searchControl = (
+    <div className="relative flex items-center w-full md:w-auto md:flex-none">
+      <svg
+        aria-hidden="true"
+        className="w-4 h-4 md:w-3.5 md:h-3.5 text-gray-400 absolute left-3 md:left-2.5 pointer-events-none"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2"
+        viewBox="0 0 24 24"
+      >
+        <path d="M21 21l-4.35-4.35m1.85-5.15a7 7 0 11-14 0 7 7 0 0114 0z" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+      <input
+        id={searchInputId}
+        type="text"
+        aria-label="Search logs"
+        value={searchQuery}
+        onChange={(e) => setSearchQuery(e.target.value)}
+        placeholder="Search logs..."
+        className="w-full min-h-11 md:pointer-fine:min-h-6 md:w-44 bg-gray-900 border border-gray-600 text-gray-100 text-sm md:text-xs rounded-sm pl-9 md:pl-7 pr-8 md:pr-7 py-2 md:py-1 focus:outline-hidden focus:border-blue-500 focus-visible:ring-2 focus-visible:ring-blue-400"
+      />
+      {searchQuery && (
+        <Button
+          variant="quiet-muted"
+          size="inline"
+          onClick={() => setSearchQuery('')}
+          aria-label="Clear search"
+          className="absolute right-2.5 md:right-2"
+        >
+          <svg aria-hidden="true" className="w-3.5 h-3.5 md:w-3 md:h-3" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24">
+            <path d="M6 18L18 6M6 6l12 12" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        </Button>
+      )}
+    </div>
+  )
+
+  const errorsButton = (
+    <Button
+      onClick={() => setErrorsOnly((prev) => !prev)}
+      aria-pressed={errorsOnly}
+      variant={errorsOnly ? 'soft-danger' : 'secondary'}
+      size="xs"
+      className={`shrink-0 ${errorsOnly ? 'border border-red-700/70' : ''}`.trim()}
+    >
+      Errors only ({errorCount})
+    </Button>
+  )
+
+  const statusSection = (
+    <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 md:gap-3 min-w-0 md:shrink-0 md:ml-auto">
+      {/* Streaming status */}
+      <RetryBanner
+        variant="inline"
+        role={hasStreamError ? 'alert' : 'status'}
+        className="text-xs min-w-0"
+        message={<span className="inline-flex items-center gap-1.5 min-w-0 max-w-full">
+          <span aria-hidden="true" className={`w-2 h-2 rounded-full shrink-0 ${status.dotClass}`} />
+          <span className={`${status.textClass} truncate max-w-28 sm:max-w-none`}>{status.text}</span>
+        </span>}
+        onRetry={!subscribed && (error || terminal) ? retry : undefined}
+        size="xs"
+      />
+
+      <span className="text-xs text-gray-400 shrink-0 whitespace-nowrap">
+        {hasActiveFilter ? `${visibleLogs.length} of ${plural(logs.length, 'line')}` : plural(logs.length, 'line')}
+      </span>
+    </div>
+  )
+
+  const fullscreenButton = (
+    <Button
+      ref={fullscreen ? undefined : fullscreenButtonRef}
+      data-dialog-initial-focus={fullscreen ? '' : undefined}
+      onClick={() => setFullscreen(!fullscreen)}
+      variant="secondary"
+      size="xs"
+      className="shrink-0"
+    >
+      {fullscreen ? 'Close' : 'Fullscreen'}
+    </Button>
+  )
+
+  const showMobileCloseInHeader = !isDesktop && fullscreen
+
+  const actionsSection = (
+    <div
+      data-testid="log-viewer-actions"
+      className="flex flex-wrap items-center gap-2"
+    >
+      <Button
+        onClick={handleCopy}
+        disabled={visibleLogs.length === 0}
+        variant="secondary"
+        size="xs"
+        className="shrink-0"
+      >
+        Copy
+      </Button>
+
+      <Button
+        onClick={handleDownload}
+        disabled={visibleLogs.length === 0}
+        variant="secondary"
+        size="xs"
+        className="shrink-0"
+      >
+        Download
+      </Button>
+
+      <Button
+        onClick={handleClear}
+        variant="secondary"
+        size="xs"
+        className="shrink-0"
+      >
+        Clear
+      </Button>
+
+      <Button
+        onClick={() => setConfirmFlushProcess(processName)}
+        disabled={flushDisabled}
+        title={flushTitle}
+        variant="warning"
+        size="xs"
+        className="shrink-0"
+      >
+        {flushing ? 'Flushing...' : 'Flush'}
+      </Button>
+
+      {!showMobileCloseInHeader && fullscreenButton}
+
+      <Button
+        onClick={() => setWrapLines((prev) => !prev)}
+        aria-pressed={wrapLines}
+        variant={wrapLines ? 'soft-primary' : 'secondary'}
+        size="xs"
+        className="shrink-0"
+      >
+        Wrap
+      </Button>
+    </div>
+  )
+
   const logContent = (
     <div className={fullscreen ? 'flex-1 min-h-0 bg-gray-900 flex flex-col' : ''}>
       {exchangeLabel && (
-        <div className="px-4 pt-3 pb-2 border-b border-gray-700/70 flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
+        <div className="px-3 pt-2.5 pb-2 md:px-4 md:pt-3 border-b border-gray-700/70 flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
           <h2 className="text-sm font-semibold text-gray-100">Exchange Engine Logs</h2>
           <p className="text-xs text-gray-400">
             {pair
@@ -1238,171 +1426,76 @@ export default function LogViewer({ processName, exchange, pair, engineOffline }
         </div>
       )}
       {/* Header bar */}
-      <div className="bg-gray-800 border-b border-gray-700 p-3.5 space-y-3 md:space-y-0 md:px-4 md:py-2 md:flex md:items-center md:gap-2.5 md:flex-wrap">
-        {/* Row 1 (mobile): Tail select, scope toggle + 44px search input */}
-        <div className="flex flex-wrap items-center gap-2.5 md:contents">
-          <FormSelect
-            id={tailSelectId}
-            label="Tail:"
-            layout="inline"
-            density="compact"
-            className="shrink-0"
-            controlClassName="min-h-11 md:pointer-fine:min-h-6"
-            value={String(tailLines)}
-            onChange={(value) => setTailLines(Number(value))}
-            options={TAIL_SELECT_OPTIONS}
-          />
+      <div className="bg-gray-800 border-b border-gray-700 p-2.5 space-y-2 md:space-y-0 md:px-4 md:py-2 md:flex md:items-center md:gap-2.5 md:flex-wrap">
+        {isDesktop ? (
+          <>
+            {tailControl}
+            {scopeControl}
+            {searchControl}
+            {errorsButton}
+            {statusSection}
+            {actionsSection}
+          </>
+        ) : (
+          <>
+            {/* Row 1 (mobile): Stream status & line count + Errors only, fullscreen Close, & Controls toggle */}
+            <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
+              {statusSection}
 
-          {pair && (
-            <SegmentedControl
-              label="Log scope"
-              value={scopeMode}
-              onChange={setScopeMode}
-              size="xs"
-              activeVariant="primary"
-              inactiveVariant="ghost"
-              className="inline-flex items-center rounded-sm border border-gray-600 bg-gray-900 p-0.5 gap-0.5 shrink-0"
-              options={[
-                { value: 'pair', label: `${pair} only` },
-                { value: 'all', label: exchangeLabel ? `All ${exchangeLabel} logs` : 'All exchange logs' },
-              ]}
-            />
-          )}
+              <div className="flex flex-wrap items-center gap-1.5 ml-auto">
+                {errorsButton}
+                {showMobileCloseInHeader && fullscreenButton}
+                <Button
+                  ref={controlsToggleRef}
+                  onClick={() => setMobileControlsOpen((prev) => !prev)}
+                  aria-expanded={mobileControlsOpen}
+                  aria-controls={mobileControlsId}
+                  variant={mobileControlsOpen ? 'soft-primary' : 'secondary'}
+                  size="xs"
+                  className="shrink-0 gap-1"
+                >
+                  <span>Controls</span>
+                  {activeMobileControlsCount > 0 && (
+                    <span
+                      data-testid="log-controls-badge"
+                      aria-label={`${activeMobileControlsCount} active`}
+                      className="inline-flex items-center justify-center rounded-full bg-blue-600/30 border border-blue-500/40 text-blue-300 px-1.5 py-0.5 text-2xs font-semibold leading-none"
+                    >
+                      {activeMobileControlsCount}
+                    </span>
+                  )}
+                  <svg
+                    aria-hidden="true"
+                    className={`w-3.5 h-3.5 text-gray-400 transition-transform ${mobileControlsOpen ? 'rotate-180' : ''}`}
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    viewBox="0 0 24 24"
+                  >
+                    <path d="M19 9l-7 7-7-7" strokeLinecap="round" strokeLinejoin="round" />
+                  </svg>
+                </Button>
+              </div>
+            </div>
 
-          <div className="relative flex items-center flex-1 min-w-44 md:flex-none">
-            <svg
-              aria-hidden="true"
-              className="w-4 h-4 md:w-3.5 md:h-3.5 text-gray-400 absolute left-3 md:left-2.5 pointer-events-none"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              viewBox="0 0 24 24"
+            {/* Row 2 (mobile): Full-width 44px search input */}
+            {searchControl}
+
+            {/* Collapsible mobile Controls drawer */}
+            <div
+              id={mobileControlsId}
+              hidden={!mobileControlsOpen}
+              className={mobileControlsOpen ? 'flex flex-col gap-2 pt-2 border-t border-gray-700/70' : 'hidden'}
             >
-              <path d="M21 21l-4.35-4.35m1.85-5.15a7 7 0 11-14 0 7 7 0 0114 0z" strokeLinecap="round" strokeLinejoin="round" />
-            </svg>
-            <input
-              id={searchInputId}
-              type="text"
-              aria-label="Search logs"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search logs..."
-              className="w-full min-h-11 md:pointer-fine:min-h-6 md:w-44 bg-gray-900 border border-gray-600 text-gray-100 text-sm md:text-xs rounded-sm pl-9 md:pl-7 pr-8 md:pr-7 py-2 md:py-1 focus:outline-hidden focus:border-blue-500 focus-visible:ring-2 focus-visible:ring-blue-400"
-            />
-            {searchQuery && (
-              <Button
-                variant="quiet-muted"
-                size="inline"
-                onClick={() => setSearchQuery('')}
-                aria-label="Clear search"
-                className="absolute right-2.5 md:right-2"
-              >
-                <svg aria-hidden="true" className="w-3.5 h-3.5 md:w-3 md:h-3" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24">
-                  <path d="M6 18L18 6M6 6l12 12" strokeLinecap="round" strokeLinejoin="round" />
-                </svg>
-              </Button>
-            )}
-          </div>
-        </div>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                {tailControl}
+                {scopeControl}
+              </div>
 
-        {/* Row 2 (mobile): Errors filter toggle + live streaming status & line count */}
-        <div className="flex items-center justify-between gap-3 md:contents">
-          <Button
-            onClick={() => setErrorsOnly((prev) => !prev)}
-            aria-pressed={errorsOnly}
-            variant={errorsOnly ? 'soft-danger' : 'secondary'}
-            size="xs"
-            className={`shrink-0 ${errorsOnly ? 'border border-red-700/70' : ''}`.trim()}
-          >
-            Errors only ({errorCount})
-          </Button>
-
-          <div className="flex items-center gap-3 shrink-0 md:order-last md:ml-auto">
-            {/* Streaming status */}
-            <RetryBanner
-              variant="inline"
-              role={hasStreamError ? 'alert' : 'status'}
-              className="text-xs"
-              message={<span className="inline-flex items-center gap-1.5">
-                <span aria-hidden="true" className={`w-2 h-2 rounded-full ${status.dotClass}`} />
-                <span className={status.textClass}>{status.text}</span>
-              </span>}
-              onRetry={!subscribed && (error || terminal) ? retry : undefined}
-              size="xs"
-            />
-
-            <span className="text-xs text-gray-400 shrink-0">
-              {hasActiveFilter ? `${visibleLogs.length} of ${plural(logs.length, 'line')}` : plural(logs.length, 'line')}
-            </span>
-          </div>
-        </div>
-
-        {/* Row 3 (mobile): Wrapped action bar so Fullscreen and Wrap never clip */}
-        <div
-          data-testid="log-viewer-actions"
-          className="flex flex-wrap items-center gap-2 md:order-last"
-        >
-          <Button
-            onClick={handleCopy}
-            disabled={visibleLogs.length === 0}
-            variant="secondary"
-            size="xs"
-            className="shrink-0"
-          >
-            Copy
-          </Button>
-
-          <Button
-            onClick={handleDownload}
-            disabled={visibleLogs.length === 0}
-            variant="secondary"
-            size="xs"
-            className="shrink-0"
-          >
-            Download
-          </Button>
-
-          <Button
-            onClick={handleClear}
-            variant="secondary"
-            size="xs"
-            className="shrink-0"
-          >
-            Clear
-          </Button>
-
-          <Button
-            onClick={() => setConfirmFlushProcess(processName)}
-            disabled={flushDisabled}
-            title={flushTitle}
-            variant="warning"
-            size="xs"
-            className="shrink-0"
-          >
-            {flushing ? 'Flushing...' : 'Flush'}
-          </Button>
-
-          <Button
-            ref={fullscreen ? undefined : fullscreenButtonRef}
-            data-dialog-initial-focus={fullscreen ? '' : undefined}
-            onClick={() => setFullscreen(!fullscreen)}
-            variant="secondary"
-            size="xs"
-            className="shrink-0"
-          >
-            {fullscreen ? 'Close' : 'Fullscreen'}
-          </Button>
-
-          <Button
-            onClick={() => setWrapLines((prev) => !prev)}
-            aria-pressed={wrapLines}
-            variant={wrapLines ? 'soft-primary' : 'secondary'}
-            size="xs"
-            className="shrink-0"
-          >
-            Wrap
-          </Button>
-        </div>
+              {actionsSection}
+            </div>
+          </>
+        )}
       </div>
 
       {/* Inline fullscreen feedback banner (toasts sit behind native <dialog>) */}

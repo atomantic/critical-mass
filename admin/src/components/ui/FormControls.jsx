@@ -1,6 +1,6 @@
 import { CHECKBOX_TARGET } from './touchTarget'
 import NumberInput, { INVALID_NUMBER_MESSAGE } from './NumberInput'
-import { useId, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import useNumericDraft from '../../hooks/useNumericDraft'
 import { DURATION_UNITS, displayToMs, msToDisplay, pickDurationUnit } from '../../utils/duration.mjs'
 
@@ -8,12 +8,14 @@ const fieldStyles = {
   compact: {
     label: 'block text-xs text-gray-400 mb-1',
     input: 'px-2 py-1.5 bg-gray-700 border border-gray-400 rounded-sm text-sm text-white focus:outline-hidden focus:border-blue-500 focus-visible:ring-2 focus-visible:ring-blue-400 aria-invalid:border-red-500',
+    inputModified: 'px-2 py-1.5 bg-amber-950/40 border border-amber-400 rounded-sm text-sm text-white focus:outline-hidden focus:border-amber-300 focus-visible:ring-2 focus-visible:ring-amber-400 aria-invalid:border-red-500',
     hint: 'text-2xs text-gray-400 mt-0.5 leading-tight',
     error: 'text-2xs text-red-400 mt-0.5 leading-tight',
   },
   standard: {
     label: 'block text-sm font-medium text-gray-300 mb-1',
     input: 'px-3 py-2 bg-gray-700 border border-gray-400 rounded-lg text-white focus:outline-hidden focus:border-blue-500 focus-visible:ring-2 focus-visible:ring-blue-400 aria-invalid:border-red-500',
+    inputModified: 'px-3 py-2 bg-amber-950/40 border border-amber-400 rounded-lg text-white focus:outline-hidden focus:border-amber-300 focus-visible:ring-2 focus-visible:ring-amber-400 aria-invalid:border-red-500',
     hint: 'mt-1 text-xs text-gray-400',
     error: 'mt-1 text-xs text-red-400',
   },
@@ -23,8 +25,8 @@ const fieldStyles = {
 // (width, height, font) and never a second background, border, padding or text
 // colour, because the stylesheet order, not the class order, picks the winner.
 // eslint-disable-next-line react-refresh/only-export-components -- a pure class helper shared with raw inputs
-export function inputClassName(density = 'compact') {
-  return fieldStyles[density].input
+export function inputClassName(density = 'compact', modified = false) {
+  return modified ? fieldStyles[density].inputModified : fieldStyles[density].input
 }
 
 // Shared checkbox styling with >= 3.0:1 unchecked border, checked fill, checkmark,
@@ -35,6 +37,7 @@ export function checkboxClassName() {
     `form-checkbox w-6 h-6 ${CHECKBOX_TARGET} appearance-none forced-colors:appearance-auto rounded-sm`,
     'bg-gray-900 border border-gray-500',
     'checked:bg-cyan-600 checked:border-cyan-600',
+    'indeterminate:bg-cyan-600 indeterminate:border-cyan-600',
     'focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-400',
     'disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer transition-colors',
   ].join(' ')
@@ -71,7 +74,7 @@ export function FormFieldset({
 }
 
 export function FormCheckbox({
-  id, name, label, hint, error, checked, onChange, disabled = false,
+  id, name, label, hint, error, checked, indeterminate = false, onChange, disabled = false,
   className = '', controlClassName = '', labelClassName = '', density = 'compact', ...inputProps
 }) {
   const generatedId = useId()
@@ -79,10 +82,16 @@ export function FormCheckbox({
   const hintId = `${checkboxId}-hint`
   const errorId = `${checkboxId}-error`
   const styles = fieldStyles[density]
+  const inputRef = useRef(null)
+  const isSrOnly = labelClassName.trim().split(/\s+/).includes('sr-only')
+  useEffect(() => {
+    if (inputRef.current) inputRef.current.indeterminate = Boolean(indeterminate)
+  }, [indeterminate])
   return (
     <div className={className}>
-      <div className="flex items-center gap-2">
+      <div className={isSrOnly ? 'flex items-center' : 'flex items-center gap-2'}>
         <input
+          ref={inputRef}
           id={checkboxId}
           name={name}
           type="checkbox"
@@ -96,7 +105,7 @@ export function FormCheckbox({
         />
         <label
           htmlFor={checkboxId}
-          className={joinClasses(
+          className={isSrOnly ? labelClassName : joinClasses(
             'inline-flex items-center min-h-11 md:pointer-fine:min-h-6 text-sm text-gray-300 select-none',
             disabled ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer hover:text-white',
             labelClassName,
@@ -114,7 +123,7 @@ export function FormCheckbox({
 export function FormInput({
   id, name, label, hint, error, errorRole, value, onChange, type = 'text', className = '', controlClassName = '',
   labelClassName = '', prefix = null, suffix = null,
-  readOnly = false, density = 'compact', rawNumber = false, multiline = false,
+  readOnly = false, density = 'compact', rawNumber = false, multiline = false, modified = false,
   'aria-describedby': ariaDescribedBy, 'aria-invalid': ariaInvalid, ...inputProps
 }) {
   const generatedId = useId()
@@ -143,7 +152,7 @@ export function FormInput({
       value={value ?? ''}
       readOnly={readOnly}
       onChange={numeric ? onChange : event => { if (!readOnly) onChange(event.target.value) }}
-      className={joinClasses(hasAffix ? 'flex-1 min-w-0' : 'w-full', inputClassName(density), resizeClass, controlClassName, readOnly && 'opacity-70 cursor-not-allowed')}
+      className={joinClasses(hasAffix ? 'flex-1 min-w-0' : 'w-full', inputClassName(density, modified), resizeClass, controlClassName, readOnly && 'opacity-70 cursor-not-allowed')}
       {...(numeric ? { error, errorRole, errorClassName: styles.error } : {})}
       {...inputProps}
     />
@@ -219,7 +228,8 @@ export function FormSelect({
 // number mode it keeps the raw text while editing and commits only complete
 // numbers.
 export function DurationInput({
-  id, name, label, hint, error, errorRole, value, onChange, className = '', density = 'compact',
+  id, name, label, hint, error, errorRole, value, onChange, className = '', controlClassName = '',
+  labelClassName = '', density = 'compact', modified = false,
   'aria-describedby': ariaDescribedBy, 'aria-invalid': ariaInvalid,
 }) {
   const styles = fieldStyles[density]
@@ -249,7 +259,7 @@ export function DurationInput({
   const describedBy = joinIds(ariaDescribedBy, hint && hintId, activeError && errorId)
   return (
     <div className={className}>
-      <label htmlFor={inputId} className={styles.label}>{label}</label>
+      <label htmlFor={inputId} className={joinClasses(styles.label, labelClassName)}>{label}</label>
       <div className="flex gap-1">
         <input
           id={inputId}
@@ -261,13 +271,13 @@ export function DurationInput({
           value={display}
           onChange={e => edit(e.target)}
           onBlur={endEdit}
-          className={joinClasses(inputClassName(density), 'min-w-0 flex-1')}
+          className={joinClasses(inputClassName(density, modified), 'min-w-0 flex-1', controlClassName)}
         />
         <select
           aria-label={`${label} unit`}
           value={unit}
           onChange={(e) => { pickedRef.current = true; endEdit(); setUnit(e.target.value) }}
-          className={inputClassName(density)}
+          className={inputClassName(density, modified)}
         >
           {DURATION_UNITS.map(u => <option key={u.value} value={u.value}>{u.label}</option>)}
         </select>

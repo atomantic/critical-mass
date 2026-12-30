@@ -147,7 +147,7 @@ describe('shadow paper book', () => {
 });
 
 describe('GET /api/updown/up-dip', () => {
-  const routeWith = (deps) => {
+  const routeWith = async (deps) => {
     const handlers = {};
     const reg = (m) => (route, h) => { handlers[`${m} ${route}`] = h; };
     require('../src/routes/updown-routes')({ get: reg('GET'), put: reg('PUT'), patch: reg('PATCH'), post: reg('POST'), delete: reg('DELETE') }, {
@@ -155,20 +155,20 @@ describe('GET /api/updown/up-dip', () => {
       readJSON: () => ({ trades: [], nextId: 1 }), writeJSON: () => {}, DATA_DIR: os.tmpdir(), ...deps,
     });
     const res = { statusCode: 200, body: null, status(c) { this.statusCode = c; return this; }, json(b) { this.body = b; return this; } };
-    handlers['GET /api/updown/up-dip']({ query: {}, params: {}, body: {} }, res);
+    await handlers['GET /api/updown/up-dip']({ query: {}, params: {}, body: {} }, res);
     return res.body;
   };
-  it('returns the base book at the top level and the shadow book beside it', () => {
-    const body = routeWith({ upDipPaper: { getStatus: () => ({ summary: { cycles: 3 } }) },
+  it('returns the base book at the top level and the shadow book beside it', async () => {
+    const body = await routeWith({ upDipPaper: { getStatus: () => ({ summary: { cycles: 3 } }) },
       upDipShadow: { getStatus: () => ({ summary: { cycles: 1 }, filter: { blocking: true } }) } });
     assert.equal(body.summary.cycles, 3);
     assert.equal(body.shadow.summary.cycles, 1);
     assert.equal(body.shadow.filter.blocking, true);
-    assert.equal(routeWith({ upDipPaper: { getStatus: () => ({}) } }).shadow, null);
+    assert.equal((await routeWith({ upDipPaper: { getStatus: () => ({}) } })).shadow, null);
   });
-  it('returns the swing book beside the shadow book', () => {
-    const body = routeWith({ upDipPaper: { getStatus: () => ({}) }, upDipSwing: { getStatus: () => ({ summary: { cycles: 2 } }) } });
+  it('returns the swing book beside the shadow book', async () => {
+    const body = await routeWith({ upDipPaper: { getStatus: () => ({}) }, upDipSwing: { getStatus: () => ({ summary: { cycles: 2 } }) } });
     assert.equal(body.swing.summary.cycles, 2);
-    assert.equal(routeWith({ upDipPaper: { getStatus: () => ({}) } }).swing, null);
+    assert.equal((await routeWith({ upDipPaper: { getStatus: () => ({}) } })).swing, null);
   });
 });

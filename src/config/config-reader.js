@@ -10,7 +10,7 @@ const path = require('path');
 const pathsModule = require('./paths');
 const { jsonReadError } = require('../storage/json-diagnostics');
 const { CONFIG_FORMAT_KEY, CONFIG_FORMAT_VERSION, deepMerge, materializeLegacyConfig, normalizeToMultiExchange } = require('./config-schema');
-const { isPlainObject } = require('../value-guards');
+const { deepFreeze, isPlainObject } = require('../value-guards');
 const { createContextLogger } = require('../logger');
 
 const configReloadLogger = createContextLogger({ module: 'config-utils' });
@@ -51,22 +51,6 @@ const _statSig = (file) => {
   } catch {
     return '0:0:0:0';
   }
-};
-
-/**
- * Recursively freeze objects and arrays so the shared read-only config cache
- * cannot be mutated accidentally by internal accessors.
- * @template T
- * @param {T} value
- * @returns {T}
- */
-const deepFreeze = (value) => {
-  if (!value || typeof value !== 'object' || Object.isFrozen(value)) return value;
-  Object.freeze(value);
-  for (const child of Object.values(value)) {
-    if (child && typeof child === 'object') deepFreeze(child);
-  }
-  return value;
 };
 
 /**

@@ -52,7 +52,7 @@ describe('saveFundConfig', () => {
 
   it('maps a 500 without errors[] to failed', async () => {
     const result = await saveWith(500, { success: false })
-    expect(result).toMatchObject({ kind: 'failed', status: 500, message: 'Could not save settings (HTTP 500)' })
+    expect(result).toMatchObject({ kind: 'failed', status: 500, message: 'Could not save settings: the server encountered an internal error. The request may have been applied; refresh status and check the engine logs before retrying.' })
   })
 
   it('maps a 2xx reply that is not applied and not persisted to failed', async () => {

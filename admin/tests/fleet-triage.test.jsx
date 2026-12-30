@@ -29,7 +29,7 @@ vi.mock('../src/lib/routerContext', async (importOriginal) => ({
 }))
 vi.mock('../src/components/AddFundModal', () => ({ default: () => null }))
 vi.mock('../src/components/ClosedFundCard', () => ({ default: () => null }))
-vi.mock('../src/components/icons', () => ({ ExternalLink: () => null }))
+vi.mock('../src/components/icons', () => ({ ExternalLink: () => null, Pause: () => null, Play: () => null }))
 vi.mock('../src/components/celestial/CelestialVisualization', () => ({
   default: ({ celestial }) => (
     <div data-testid="celestial-visualization" data-bodies={celestial.bodies.length} />

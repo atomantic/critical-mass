@@ -113,6 +113,11 @@ const createProviderStore = ({ dataDir, fetchImpl, samplesFile = DEFAULT_SAMPLES
   const providersPath = path.join(dataDir, PROVIDERS_FILE);
   const fetchProvider = createProviderFetch(fetchImpl);
 
+  /** @type {{signature: string, data: {activeProvider: string | null, providers: Record<string, any>}} | null} */
+  let providersCache = null;
+  /** @type {{signature: string, samples: any[]} | null} */
+  let samplesCache = null;
+
   // Mutations use synchronous reads and writes so their read-modify-write
   // steps never interleave. A corrupt file throws to protect saved providers.
   const load = () => {
@@ -123,7 +128,29 @@ const createProviderStore = ({ dataDir, fetchImpl, samplesFile = DEFAULT_SAMPLES
       throw jsonReadError(error, PROVIDERS_FILE);
     }
   };
+  const loadAsync = async () => {
+    let stat;
+    try {
+      stat = await fs.promises.stat(providersPath);
+    } catch (error) {
+      providersCache = null;
+      if (error.code === 'ENOENT') return emptyProviders();
+      throw jsonReadError(error, PROVIDERS_FILE);
+    }
+    const signature = `${stat.size}:${stat.mtimeMs}`;
+    if (providersCache?.signature === signature) return providersCache.data;
+    try {
+      const data = parseProviders(await fs.promises.readFile(providersPath, 'utf8'));
+      providersCache = { signature, data };
+      return data;
+    } catch (error) {
+      providersCache = null;
+      if (error.code === 'ENOENT') return emptyProviders();
+      throw jsonReadError(error, PROVIDERS_FILE);
+    }
+  };
   const save = (data) => {
+    providersCache = null;
     fs.mkdirSync(dataDir, { recursive: true });
     atomicWriteSync(providersPath, JSON.stringify(data, null, 2));
   };
@@ -133,6 +160,28 @@ const createProviderStore = ({ dataDir, fetchImpl, samplesFile = DEFAULT_SAMPLES
   const readSamples = () => {
     const parsed = JSON.parse(fs.readFileSync(samplesFile, 'utf8'));
     return Object.values(parsed.providers || {});
+  };
+  const readSamplesAsync = async () => {
+    try {
+      const stat = await fs.promises.stat(samplesFile);
+      const signature = `${stat.size}:${stat.mtimeMs}`;
+      if (samplesCache?.signature === signature) return samplesCache.samples;
+      const parsed = JSON.parse(await fs.promises.readFile(samplesFile, 'utf8'));
+      const samples = Object.values(parsed.providers || {});
+      samplesCache = { signature, samples };
+      return samples;
+    } catch (error) {
+      samplesCache = null;
+      throw error;
+    }
+  };
+
+  const formatList = (data, { withStoredIds = false } = {}) => {
+    const providers = withStoredIds
+      // Older records may omit their ID or disagree with their lookup key.
+      ? Object.entries(data.providers).map(([id, provider]) => ({ ...provider, id }))
+      : Object.values(data.providers);
+    return { activeProvider: data.activeProvider, providers };
   };
 
   /** A provider that may be contacted, or a 4xx naming why not. */
@@ -157,6 +206,18 @@ const createProviderStore = ({ dataDir, fetchImpl, samplesFile = DEFAULT_SAMPLES
   /** @param {Response} response */
   const readChatError = async (response, provider) => scrubSecretText(await response.text(), [provider.apiKey]);
 
+  // Drop model IDs containing the configured key (failing closed on any non-empty
+  // actual/trimmed key substring, including short keys below scrubSecretText's
+  // 4-char literal threshold) or recognizable secret tokens.
+  const isSecretBearingModelId = (model, apiKey) => {
+    if (typeof model !== 'string') return false;
+    if (model.includes(REDACTED)) return true;
+    const rawKey = typeof apiKey === 'string' ? apiKey : '';
+    const trimmedKey = rawKey.trim();
+    if ((rawKey && model.includes(rawKey)) || (trimmedKey && model.includes(trimmedKey))) return true;
+    return scrubSecretText(model, [rawKey, trimmedKey]) !== model;
+  };
+
   const fetchModels = async (provider) => {
     const response = await fetchProvider(`${provider.endpoint}/models`, {
       headers: authHeaders(provider),
@@ -174,17 +235,25 @@ const createProviderStore = ({ dataDir, fetchImpl, samplesFile = DEFAULT_SAMPLES
     const entries = Array.isArray(body?.data) ? body.data : Array.isArray(body?.models) ? body.models : [];
     return entries
       .map((entry) => (typeof entry === 'string' ? entry : entry?.id || entry?.name || entry?.model))
-      .filter((model) => typeof model === 'string' && model);
+      .filter((model) => typeof model === 'string' && model && !isSecretBearingModelId(model, provider.apiKey));
+  };
+
+  const pickActiveProvider = (data) => {
+    const active = find(data, data.activeProvider);
+    const provider = isEnabledApi(active) ? active : find(data, pickPreferredActive(data.providers));
+    if (!isEnabledApi(provider)) return null;
+    const error = validateProvider(provider);
+    if (error) throw new Error(error);
+    return provider;
   };
 
   return {
-    list({ withStoredIds = false } = {}) {
-      const data = load();
-      const providers = withStoredIds
-        // Older records may omit their ID or disagree with their lookup key.
-        ? Object.entries(data.providers).map(([id, provider]) => ({ ...provider, id }))
-        : Object.values(data.providers);
-      return { activeProvider: data.activeProvider, providers };
+    list(options = {}) {
+      return formatList(load(), options);
+    },
+
+    async listAsync(options = {}) {
+      return formatList(await loadAsync(), options);
     },
 
     get(id) {
@@ -202,12 +271,12 @@ const createProviderStore = ({ dataDir, fetchImpl, samplesFile = DEFAULT_SAMPLES
         throw jsonReadError(error, PROVIDERS_FILE);
       }
       signal?.throwIfAborted();
-      const active = find(data, data.activeProvider);
-      const provider = isEnabledApi(active) ? active : find(data, pickPreferredActive(data.providers));
-      if (!isEnabledApi(provider)) return null;
-      const error = validateProvider(provider);
-      if (error) throw new Error(error);
-      return provider;
+      return pickActiveProvider(data);
+    },
+
+    /** Synchronously resolve the preferred enabled API provider for status checks. */
+    resolveActiveSync() {
+      return pickActiveProvider(load());
     },
 
     /**
@@ -258,6 +327,11 @@ const createProviderStore = ({ dataDir, fetchImpl, samplesFile = DEFAULT_SAMPLES
     samples() {
       const existing = load().providers;
       return readSamples().filter((sample) => !Object.hasOwn(existing, sample.id) && !validateProvider(sample));
+    },
+
+    async samplesAsync() {
+      const [data, samples] = await Promise.all([loadAsync(), readSamplesAsync()]);
+      return samples.filter((sample) => !Object.hasOwn(data.providers, sample.id) && !validateProvider(sample));
     },
 
     create(body) {
@@ -324,6 +398,52 @@ const createProviderStore = ({ dataDir, fetchImpl, samplesFile = DEFAULT_SAMPLES
       if (data.activeProvider === id) data.activeProvider = pickPreferredActive(data.providers);
       save(data);
       return true;
+    },
+
+    /**
+     * Stateless connectivity and model discovery check for unsaved or edited provider settings.
+     * Never writes to providers.json. Preserves the stored key when providerId is given and the
+     * endpoint origin is unchanged.
+     * @param {{ endpoint?: unknown, apiKey?: unknown, providerId?: unknown }} [body]
+     */
+    async probe(body = {}) {
+      if (typeof body.endpoint !== 'string') throw httpError(400, 'Provider endpoint must be a valid URL');
+      if (body.apiKey !== undefined && body.apiKey !== null && typeof body.apiKey !== 'string') {
+        throw httpError(400, 'API key must be a string');
+      }
+      const endpoint = body.endpoint.trim().replace(/\/+$/, '');
+      let existing = null;
+      if (body.providerId !== undefined && body.providerId !== null && body.providerId !== '') {
+        existing = find(load(), body.providerId);
+        if (!existing) throw httpError(404, 'Provider not found');
+      }
+
+      const hasExplicitApiKey = body.apiKey !== undefined && body.apiKey !== REDACTED;
+      let apiKey = hasExplicitApiKey ? (body.apiKey || '') : '';
+      if (existing) {
+        const existingUrl = parseHttpUrl(existing.endpoint);
+        const nextUrl = parseHttpUrl(endpoint);
+        const sameOrigin = Boolean(existingUrl && nextUrl && existingUrl.origin === nextUrl.origin);
+        if (existing.apiKey && !sameOrigin && !hasExplicitApiKey) {
+          throw httpError(400, 'Changing the provider endpoint origin requires providing a new API key or clearing it');
+        }
+        if (!hasExplicitApiKey && sameOrigin) {
+          apiKey = existing.apiKey || '';
+        }
+      }
+
+      const candidate = { type: 'api', endpoint, apiKey };
+      const error = validateProvider(candidate);
+      if (error) throw httpError(400, error);
+
+      return fetchModels(candidate)
+        .then((models) => ({ success: true, endpoint: candidate.endpoint, models, error: null }))
+        .catch((err) => ({
+          success: false,
+          endpoint: candidate.endpoint,
+          models: [],
+          error: scrubSecretText(err.message, [candidate.apiKey]),
+        }));
     },
 
     /** Contact `${endpoint}/models`; failures are reported, not thrown. */

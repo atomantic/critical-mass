@@ -142,7 +142,7 @@ it('regime dashboard presets failure leaves presets null until retry() reloads t
     expect(presetRequests).toBe(1)
   })
   expect(result.current.presets).toBeNull()
-  expect(result.current.presetsError).toBe('Presets unavailable (HTTP 500)')
+  expect(result.current.presetsError).toBe('Presets unavailable: the server encountered an internal error. Try again or check the engine logs.')
   down = false
   await act(async () => { await result.current.retryPresets() })
   await waitFor(() => expect(result.current.presets).toEqual(PRESETS))
@@ -192,7 +192,7 @@ it('regime dashboard exposes chartError/retryChart, retries failed chart and can
 
   expect(result.current.chartError).toBe('Chart cache unavailable')
   expect(result.current.error).toContain('Configuration request failed (Config store locked)')
-  expect(result.current.error).toContain('Fills request failed (HTTP 500)')
+  expect(result.current.error).toContain('Fills request failed (The server encountered an internal error. Try again or check the engine logs.)')
   expect(chartRequests).toBe(1)
   expect(candleRequests).toBe(1)
 

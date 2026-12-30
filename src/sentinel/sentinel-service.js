@@ -245,7 +245,7 @@ const createSentinelService = (io, deps) => {
   };
 
   /** @param {import('../gateway/poll-monitor').PollContext} context */
-  const runPoll = async ({ config, isCurrent, getAlertList, emitAlert, finishPoll }) => {
+  const runPoll = async ({ config, isCurrent, getAlertList, emitAlert, markAlertsChanged, finishPoll }) => {
     const seenCountBefore = seenGuids.size;
     const fetched = normalizeFetchResult(await fetchFeeds(config.feeds || []));
     if (!isCurrent()) return;
@@ -331,6 +331,7 @@ const createSentinelService = (io, deps) => {
       const alert = buildAlert(item, keywordResult, aiResult);
 
       alerts.push(alert);
+      markAlertsChanged?.();
       newAlerts++;
 
       emitAlert(alert);
@@ -444,6 +445,35 @@ const createSentinelService = (io, deps) => {
     };
   };
 
+  /**
+   * Proactive AI provider readiness matching classifyByAI in classifier.js.
+   * @returns {{ ready: boolean, providerName: string | null, defaultModel: string | null, reason: string | null }}
+   */
+  const getAiReadiness = () => {
+    if (!providers || typeof providers.resolveActiveSync !== 'function') {
+      return { ready: false, providerName: null, defaultModel: null, reason: 'No enabled API provider is configured' };
+    }
+    let activeProvider;
+    try {
+      activeProvider = providers.resolveActiveSync();
+    } catch (error) {
+      return { ready: false, providerName: null, defaultModel: null, reason: error.message };
+    }
+    if (!activeProvider) {
+      return { ready: false, providerName: null, defaultModel: null, reason: 'No enabled API provider is configured' };
+    }
+    const providerName = activeProvider.name || activeProvider.id || null;
+    if (!activeProvider.defaultModel) {
+      return {
+        ready: false,
+        providerName,
+        defaultModel: null,
+        reason: 'The active AI provider has no Default Model; choose one in AI Providers',
+      };
+    }
+    return { ready: true, providerName, defaultModel: activeProvider.defaultModel, reason: null };
+  };
+
   // Alerts older than the active window stay listed until dismissed but no longer count.
   const getStatusDetails = (config, alerts) => {
     const now = Date.now();
@@ -457,6 +487,7 @@ const createSentinelService = (io, deps) => {
       aiLastError: aiStatus.lastError,
       aiLastErrorAt: aiStatus.lastErrorAt,
       aiLastSuccessAt: aiStatus.lastSuccessAt,
+      aiReadiness: getAiReadiness(),
     };
   };
 

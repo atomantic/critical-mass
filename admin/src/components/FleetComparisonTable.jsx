@@ -2,6 +2,7 @@ import { memo } from 'react'
 import { Link } from '../lib/router'
 import FleetEngineActions from './FleetEngineActions'
 import Button from './ui/Button'
+import { FormCheckbox } from './ui/FormControls'
 import LoadingState from './ui/LoadingState'
 import ScrollableTableRegion from './ui/ScrollableTableRegion'
 import StatusBadge from './ui/StatusBadge'
@@ -11,6 +12,7 @@ import { EXCHANGE_COLORS, EXCHANGE_ICONS, formatExchangeName } from './exchangeS
 import { HEALTH_COLORS, REGIME_COLORS } from './regime/regimeStyles'
 import { quoteFormatters } from '../utils/format.mjs'
 import { pnlColorClass } from '../utils/pnlFormat.mjs'
+import { isFundSelectable } from '../utils/fleetBulk.mjs'
 
 const COLUMNS = [
   { id: 'pair', label: 'Fund', align: 'left' },
@@ -48,6 +50,9 @@ function SortHeaderButton({ column, activeField, sortDir, onSort }) {
 
 const FleetComparisonRow = memo(function FleetComparisonRow({
   card,
+  selected = false,
+  selectionDisabled = false,
+  onToggleSelect,
   onRetryFund,
   onRetryAll,
   pendingAction,
@@ -56,6 +61,7 @@ const FleetComparisonRow = memo(function FleetComparisonRow({
   const { formatMoney } = quoteFormatters(card.quoteCurrency)
   const exchangeName = formatExchangeName(card.exchange)
   const metricsUnavailable = card.statusPending || card.statusUnavailable
+  const selectable = isFundSelectable(card) && !pendingAction && !selectionDisabled
   const engineStatus = !metricsUnavailable
     ? getEngineStatusBadge(
         {
@@ -77,11 +83,22 @@ const FleetComparisonRow = memo(function FleetComparisonRow({
   return (
     <tr
       className={`hover:bg-gray-700/40 transition-colors ${
-        card.statusUnavailable || card.stale ? 'bg-gray-900/30' : ''
+        selected ? 'bg-blue-950/25' : (card.statusUnavailable || card.stale ? 'bg-gray-900/30' : '')
       }`}
     >
+      {/* Row selection */}
+      <td className="py-3 pl-3 pr-1.5 w-9">
+        <FormCheckbox
+          label={`Select ${exchangeName} ${card.pair}`}
+          labelClassName="sr-only"
+          checked={selected}
+          disabled={!selectable || !onToggleSelect}
+          onChange={(checked) => onToggleSelect?.(card.key, checked)}
+        />
+      </td>
+
       {/* Fund (Exchange + Pair -> Dashboard) */}
-      <td className="py-3 pl-4 pr-3 whitespace-nowrap">
+      <td className="py-3 px-2 whitespace-nowrap">
         <Link
           to={`/${card.exchange}/${card.pair}`}
           title="Open fund dashboard"
@@ -150,7 +167,7 @@ const FleetComparisonRow = memo(function FleetComparisonRow({
       </td>
 
       {/* Deployed Capital */}
-      <td className="py-3 px-3 text-right whitespace-nowrap font-mono tabular-nums text-gray-200">
+      <td className="py-3 px-2 text-right whitespace-nowrap font-mono tabular-nums text-gray-200">
         {metricsUnavailable ? (
           <span className="text-gray-400">-</span>
         ) : (
@@ -159,7 +176,7 @@ const FleetComparisonRow = memo(function FleetComparisonRow({
       </td>
 
       {/* Unrealized P&L */}
-      <td className="py-3 px-3 text-right whitespace-nowrap font-mono tabular-nums">
+      <td className="py-3 px-2 text-right whitespace-nowrap font-mono tabular-nums">
         {metricsUnavailable ? (
           <span className="text-gray-400">-</span>
         ) : card.unrealizedPriceUnknown ? (
@@ -174,7 +191,7 @@ const FleetComparisonRow = memo(function FleetComparisonRow({
       </td>
 
       {/* Realized P&L */}
-      <td className="py-3 px-3 text-right whitespace-nowrap font-mono tabular-nums">
+      <td className="py-3 px-2 text-right whitespace-nowrap font-mono tabular-nums">
         {metricsUnavailable ? (
           <span className="text-gray-400">-</span>
         ) : card.reservesPriceUnknown ? (
@@ -187,7 +204,7 @@ const FleetComparisonRow = memo(function FleetComparisonRow({
       </td>
 
       {/* Total Return */}
-      <td className="py-3 px-3 text-right whitespace-nowrap font-mono tabular-nums font-semibold">
+      <td className="py-3 px-2 text-right whitespace-nowrap font-mono tabular-nums font-semibold">
         {metricsUnavailable ? (
           <span className="text-gray-400 font-normal">-</span>
         ) : card.priceUnknown ? (
@@ -200,7 +217,7 @@ const FleetComparisonRow = memo(function FleetComparisonRow({
       </td>
 
       {/* Est. APY */}
-      <td className="py-3 px-3 text-right whitespace-nowrap font-mono tabular-nums">
+      <td className="py-3 px-2 text-right whitespace-nowrap font-mono tabular-nums">
         {metricsUnavailable ? (
           <span className="text-gray-400">-</span>
         ) : card.priceUnknown ? (
@@ -215,7 +232,7 @@ const FleetComparisonRow = memo(function FleetComparisonRow({
       </td>
 
       {/* Cycles */}
-      <td className="py-3 px-3 text-right whitespace-nowrap font-mono tabular-nums text-gray-300">
+      <td className="py-3 px-2 text-right whitespace-nowrap font-mono tabular-nums text-gray-300">
         {metricsUnavailable ? (
           <span className="text-gray-400">-</span>
         ) : (
@@ -224,7 +241,7 @@ const FleetComparisonRow = memo(function FleetComparisonRow({
       </td>
 
       {/* Actions */}
-      <td className="py-3 pl-3 pr-4 text-right whitespace-nowrap text-xs font-medium">
+      <td className="py-3 pl-2 pr-3 text-right whitespace-nowrap text-xs font-medium">
         <div className="inline-flex items-center justify-end gap-2">
           <FleetEngineActions
             fundKey={card.key}
@@ -283,7 +300,18 @@ const FleetComparisonTable = memo(function FleetComparisonTable({
   onRetryAll,
   pendingActions,
   onEngineAction,
+  selectedKeys,
+  onToggleSelect,
+  onToggleSelectAll,
+  selectionDisabled = false,
 }) {
+  const selectableKeys = cards
+    .filter((card) => isFundSelectable(card) && !pendingActions?.[card.key])
+    .map((card) => card.key)
+  const selectedVisibleCount = selectableKeys.reduce((count, key) => count + (selectedKeys?.has(key) ? 1 : 0), 0)
+  const allVisibleSelected = selectableKeys.length > 0 && selectedVisibleCount === selectableKeys.length
+  const someVisibleSelected = selectedVisibleCount > 0 && !allVisibleSelected
+
   return (
     <section
       aria-label="Active funds table"
@@ -293,7 +321,17 @@ const FleetComparisonTable = memo(function FleetComparisonTable({
         <table className="w-full text-left border-collapse">
           <thead>
             <tr className="border-b border-gray-700 bg-gray-900/70 text-2xs font-semibold uppercase tracking-wider text-gray-400">
-              {COLUMNS.map((column, index) => {
+              <th scope="col" className="py-2.5 pl-3 pr-1.5 w-9">
+                <FormCheckbox
+                  label="Select all visible funds"
+                  labelClassName="sr-only"
+                  checked={allVisibleSelected}
+                  indeterminate={someVisibleSelected}
+                  disabled={selectableKeys.length === 0 || selectionDisabled || !onToggleSelectAll}
+                  onChange={(checked) => onToggleSelectAll?.(checked)}
+                />
+              </th>
+              {COLUMNS.map((column) => {
                 const isActive = sortField === column.id
                 const ariaSort = isActive
                   ? (sortDir === 'asc' ? 'ascending' : 'descending')
@@ -303,9 +341,9 @@ const FleetComparisonTable = memo(function FleetComparisonTable({
                     key={column.id}
                     scope="col"
                     aria-sort={ariaSort}
-                    className={`py-2.5 whitespace-nowrap ${
-                      index === 0 ? 'pl-4 pr-2.5' : 'px-2.5'
-                    } ${column.align === 'right' ? 'text-right' : 'text-left'}`}
+                    className={`py-2.5 px-2 whitespace-nowrap ${
+                      column.align === 'right' ? 'text-right' : 'text-left'
+                    }`}
                   >
                     <SortHeaderButton
                       column={column}
@@ -316,7 +354,7 @@ const FleetComparisonTable = memo(function FleetComparisonTable({
                   </th>
                 )
               })}
-              <th scope="col" className="py-2.5 pl-3 pr-4 text-right whitespace-nowrap">
+              <th scope="col" className="py-2.5 pl-2 pr-3 text-right whitespace-nowrap">
                 Actions
               </th>
             </tr>
@@ -326,6 +364,9 @@ const FleetComparisonTable = memo(function FleetComparisonTable({
               <FleetComparisonRow
                 key={card.key}
                 card={card}
+                selected={Boolean(selectedKeys?.has(card.key))}
+                selectionDisabled={selectionDisabled}
+                onToggleSelect={onToggleSelect}
                 onRetryFund={onRetryFund}
                 onRetryAll={onRetryAll}
                 pendingAction={pendingActions?.[card.key] || null}

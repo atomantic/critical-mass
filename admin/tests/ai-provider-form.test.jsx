@@ -268,3 +268,100 @@ it('shows a default model missing from the model list and allows clearing it to 
   await expectApiWrite(api, 'PUT', '/api/providers/stale', { defaultModel: '' })
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
 })
+
+it('probes credentials inline, populates models and default dropdown, and saves in one pass', async () => {
+  const api = stubProviders({
+    'POST /api/providers/probe': {
+      success: true,
+      endpoint: 'https://api.openai.com/v1',
+      models: ['gpt-4o', 'gpt-4o-mini', 'o3-mini'],
+      error: null,
+    },
+    'POST /api/providers': {},
+  })
+  render(<Providers />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Add Provider' }))
+  const dialog = within(screen.getByRole('dialog', { name: 'Add Provider' }))
+
+  expect(dialog.queryByText(/Use Refresh after saving/)).toBeNull()
+  const testButton = dialog.getByRole('button', { name: 'Test & Load Models' })
+  expect(testButton.disabled).toBe(true)
+
+  change(dialog, 'Name *', 'OpenAI')
+  change(dialog, 'Endpoint *', 'https://api.openai.com/v1')
+  change(dialog, 'API Key', 'sk-live-test')
+  expect(testButton.disabled).toBe(false)
+
+  fireEvent.click(testButton)
+  expect(await dialog.findByText('Connected — 3 models loaded')).toBeTruthy()
+  expect(dialog.getByLabelText('Available Models').value).toBe('gpt-4o, gpt-4o-mini, o3-mini')
+
+  const defaultSelect = dialog.getByLabelText('Default Model')
+  expect(defaultSelect.tagName).toBe('SELECT')
+  expect(defaultSelect.value).toBe('gpt-4o')
+
+  change(dialog, 'Default Model', 'gpt-4o-mini')
+  fireEvent.click(dialog.getByRole('button', { name: 'Create' }))
+  await expectApiWrite(api, 'POST', '/api/providers', {
+    name: 'OpenAI',
+    endpoint: 'https://api.openai.com/v1',
+    apiKey: 'sk-live-test',
+    models: ['gpt-4o', 'gpt-4o-mini', 'o3-mini'],
+    defaultModel: 'gpt-4o-mini',
+  })
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+})
+
+it('shows inline probe errors without closing the modal and clears prior probe results when changing origin during edit', async () => {
+  const api = stubProviders({
+    'POST /api/providers/probe': async (request) => {
+      const body = await request.json()
+      if (body.endpoint.includes('bad.example.test')) {
+        return Response.json({ success: false, endpoint: body.endpoint, models: [], error: 'API not reachable: HTTP 401' })
+      }
+      return Response.json({ success: true, endpoint: body.endpoint, models: ['m1'], error: null })
+    },
+  }, {
+    providers: [
+      { id: 'keyed', name: 'Keyed API', type: 'api', endpoint: 'https://api.example.test/v1', apiKey: '[REDACTED]', enabled: true },
+    ],
+    activeProvider: 'keyed',
+  })
+  render(<Providers />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Edit' }))
+  const dialog = within(screen.getByRole('dialog', { name: 'Edit Provider' }))
+
+  // Initial same-origin probe succeeds and sends providerId + [REDACTED].
+  fireEvent.click(dialog.getByRole('button', { name: 'Test & Load Models' }))
+  expect(await dialog.findByText('Connected — 1 model loaded')).toBeTruthy()
+  const firstProbe = api.calls.find(call => call.method === 'POST' && new URL(call.url).pathname === '/api/providers/probe')
+  expect(await firstProbe.json()).toEqual({
+    endpoint: 'https://api.example.test/v1',
+    apiKey: '[REDACTED]',
+    providerId: 'keyed',
+  })
+
+  // Changing endpoint origin clears prior probe result and clears [REDACTED].
+  change(dialog, 'Endpoint *', 'https://bad.example.test/v1')
+  expect(dialog.queryByText('Connected — 1 model loaded')).toBeNull()
+  expect(dialog.getByLabelText('API Key').value).toBe('')
+  expect(dialog.getByText(/Endpoint origin changed/)).toBeTruthy()
+
+  // Probing with explicit key reports failure inline without closing the modal.
+  fireEvent.click(dialog.getByRole('button', { name: 'Test & Load Models' }))
+  expect(await dialog.findByText('API not reachable: HTTP 401')).toBeTruthy()
+  expect(screen.getByRole('dialog', { name: 'Edit Provider' })).toBeTruthy()
+})
+
+it('shows a readable inline probe failure when the server returns no JSON error', async () => {
+  stubProviders({
+    'POST /api/providers/probe': () => new Response('<html>Gateway timeout</html>', { status: 504 }),
+  })
+  render(<Providers />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Add Provider' }))
+  const dialog = within(screen.getByRole('dialog', { name: 'Add Provider' }))
+  change(dialog, 'Endpoint *', 'https://api.example.test/v1')
+  fireEvent.click(dialog.getByRole('button', { name: 'Test & Load Models' }))
+  expect(await dialog.findByText(/may have been applied; refresh status.*before retrying/i)).toBeTruthy()
+  expect(screen.getByRole('dialog', { name: 'Add Provider' })).toBeTruthy()
+})

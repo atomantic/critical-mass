@@ -1,4 +1,4 @@
-import React from 'react'
+import { memo } from 'react'
 import OptimizerStatusCard from './OptimizerStatusCard'
 import { plural } from '../../utils/plural.mjs'
 
@@ -34,4 +34,4 @@ function TpOptimizerPanel({ tpOptimizer }) {
   )
 }
 
-export default React.memo(TpOptimizerPanel)
+export default memo(TpOptimizerPanel)

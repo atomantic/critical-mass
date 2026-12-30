@@ -33,7 +33,10 @@ describe('configuration save error copy', () => {
     })
     assert.equal(describeConfigSaveError(503, { persisted: true, errors: ['enabled: expected boolean'] }).kind, 'notApplied')
     for (const body of [undefined, null, {}, { errors: [] }]) {
-      assert.deepEqual(describeConfigSaveError(502, body), { kind: 'failed', message: 'Could not save settings (HTTP 502)' })
+      assert.deepEqual(describeConfigSaveError(502, body), {
+        kind: 'failed',
+        message: 'Could not save settings: the server is temporarily unavailable. The request may have been applied; refresh status before retrying.',
+      })
     }
     assert.equal(describeConfigSaveError(null, new Error('Network offline')).message, 'Network offline')
     assert.equal(describeConfigSaveError(null, {}).kind, 'failed')

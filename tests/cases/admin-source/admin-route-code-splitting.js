@@ -16,7 +16,7 @@ const routeComponents = [
   'ConfigEditor',
   'TransactionsRegime',
   'Overview',
-  'KeysConfig',
+  'ExchangeKeysPage',
   'NotificationsConfig',
   'BackupRestore',
   'RegimeDashboard',
@@ -29,9 +29,15 @@ const routeComponents = [
 describe('admin route code splitting', () => {
   it('loads route-only dashboard modules through dynamic imports', () => {
     for (const component of routeComponents) {
-      assert.match(
-        routeSource,
-        new RegExp(`const ${component} = lazyRoute\\(routePaths\\.\\w+, \\(\\) => import\\('\\./components/${component}'\\)\\)`),
+      const inlineLazy = new RegExp(
+        `const ${component} = lazyRoute\\(routePaths\\.\\w+, \\(\\) => import\\(['"]\\./components/${component}['"]\\)\\)`,
+      )
+      const sharedLazy = new RegExp(
+        `const (\\w+) = \\(\\) => import\\(['"]\\./components/${component}['"]\\)[\\s\\S]*?const ${component} = lazyRoute\\(routePaths\\.\\w+, \\1\\)`,
+      )
+      assert.ok(
+        inlineLazy.test(routeSource) || sharedLazy.test(routeSource),
+        `expected ${component} to be lazily loaded via lazyRoute`,
       )
       assert.doesNotMatch(
         routeSource + appSource,

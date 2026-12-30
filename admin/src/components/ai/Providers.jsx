@@ -11,9 +11,11 @@ import { DurationInput, FormCheckbox, FormInput, FormSelect } from '../ui/FormCo
 import { useState, useEffect, useRef, useId } from 'react'
 import ModalDialog from '../ui/ModalDialog'
 import DestructiveConfirmation from '../ui/DestructiveConfirmation'
-import { apiGet, apiPost, apiPut, apiDelete, formatMutationFailure } from '../../utils/apiClient'
-import { formatOperatorErrorText } from '../../utils/formatOperatorError.mjs'
+import { apiGet, apiPost, apiPut, apiDelete, describeMutationFailure } from '../../utils/apiClient'
+import { formatHttpStatusError, formatOperatorErrorText } from '../../utils/formatOperatorError.mjs'
+import { plural } from '../../utils/plural.mjs'
 import { createRequestOwner } from '../../utils/requestOwner.mjs'
+import { Check } from '../icons'
 import { useNotify } from '../useToast'
 
 const PROVIDER_TYPES = { cli: 'CLI (unavailable)', api: 'API' }
@@ -42,13 +44,20 @@ async function readJson(url, label, signal) {
   if (result.ok) return { data: result.data }
   if (result.status === 0) return { error: `Could not load ${label}: the server is unreachable.` }
   if (result.data === null) {
-    return { error: result.status < 400 ? `Could not load ${label}: the response was unreadable.` : `Could not load ${label} (HTTP ${result.status}).` }
+    return {
+      error: result.status < 400
+        ? `Could not load ${label}: the response was unreadable.`
+        : formatHttpStatusError(result.status, { prefix: `Could not load ${label}` }),
+    }
   }
   const rawReason = typeof result.data.error === 'string' && result.data.error.trim()
     ? formatOperatorErrorText(result.data.error)
     : ''
-  const reason = rawReason ? `: ${rawReason}` : ` (HTTP ${result.status}).`
-  return { error: `Could not load ${label}${reason}` }
+  return {
+    error: rawReason
+      ? `Could not load ${label}: ${rawReason}`
+      : formatHttpStatusError(result.status, { prefix: `Could not load ${label}` }),
+  }
 }
 
 // Owned-resource sources: a failed read keeps the last good list and reports the
@@ -68,7 +77,7 @@ async function readSamples({ signal }) {
 // Throws the operator-facing reason when a provider write was not accepted.
 function requireAccepted(result) {
   if (result.ok) return
-  throw new Error(formatMutationFailure(result))
+  throw new Error(describeMutationFailure(result))
 }
 
 export default function AIProviders() {
@@ -168,7 +177,7 @@ export default function AIProviders() {
       ...prev,
       [id]: result.data && typeof result.data === 'object'
         ? { ...result.data, ...(result.data.error ? { error: formatOperatorErrorText(result.data.error) } : {}) }
-        : { success: false, error: formatMutationFailure(result, 'Provider test failed') },
+        : { success: false, error: describeMutationFailure(result, 'Provider test failed') },
     }))
   }
 
@@ -496,8 +505,18 @@ export default function AIProviders() {
 
 function ProviderForm({ provider, onClose, onBeforeSave, onSave }) {
   const [pending, setPending] = useState(false)
+  const [probing, setProbing] = useState(false)
+  const [probeResult, setProbeResult] = useState(null)
   const [error, setError] = useState('')
   const pendingLock = useRef(false)
+  const probeOwnerRef = useRef(null)
+  if (!probeOwnerRef.current) probeOwnerRef.current = createRequestOwner()
+  useEffect(() => () => probeOwnerRef.current.invalidate(), [])
+  const invalidateProbe = () => {
+    probeOwnerRef.current.invalidate()
+    setProbing(false)
+    setProbeResult(null)
+  }
   // Null when the stored endpoint is missing or unparseable; any valid endpoint then counts as a change.
   const originalOrigin = endpointOrigin(provider?.endpoint)
   const hadSavedKey = provider?.apiKey === REDACTED_SECRET
@@ -516,6 +535,7 @@ function ProviderForm({ provider, onClose, onBeforeSave, onSave }) {
   const originChanged = Boolean(hadSavedKey && currentOrigin && currentOrigin !== originalOrigin)
 
   const handleEndpointChange = (endpoint) => {
+    invalidateProbe()
     const nextOrigin = endpointOrigin(endpoint)
     const changedOrigin = Boolean(hadSavedKey && nextOrigin && nextOrigin !== originalOrigin)
     if (changedOrigin && formData.apiKey === REDACTED_SECRET) {
@@ -550,9 +570,46 @@ function ProviderForm({ provider, onClose, onBeforeSave, onSave }) {
     setFormData(prev => ({ ...prev, models }))
   }
 
+  const handleProbe = async () => {
+    if (pendingLock.current || !formData.endpoint.trim()) return
+    const owner = probeOwnerRef.current
+    const generation = owner.claim()
+    const signal = owner.getSignal()
+    setProbing(true)
+    setProbeResult(null)
+    const payload = {
+      endpoint: formData.endpoint,
+      apiKey: formData.apiKey,
+      ...(provider?.id ? { providerId: provider.id } : {}),
+    }
+    const result = await apiPost('/api/providers/probe', payload, { signal })
+    if (!owner.owns(generation)) return
+    setProbing(false)
+    if (result.ok && result.data?.success) {
+      const models = Array.isArray(result.data.models) ? result.data.models : []
+      if (models.length > 0) {
+        setModelsText(models.join(', '))
+        setFormData(prev => ({
+          ...prev,
+          models,
+          defaultModel: prev.defaultModel || models[0],
+        }))
+      }
+      setProbeResult({ success: true, count: models.length })
+      return
+    }
+    const rawError = result.data?.error
+    const message = typeof rawError === 'string' && rawError.trim()
+      ? formatOperatorErrorText(rawError)
+      : describeMutationFailure(result, 'Connection test failed')
+    setProbeResult({ success: false, error: message })
+  }
+
   const handleSubmit = async (e) => {
     e.preventDefault()
     if (pendingLock.current) return
+    probeOwnerRef.current.invalidate()
+    setProbing(false)
     pendingLock.current = true
     setPending(true)
     setError('')
@@ -643,20 +700,52 @@ function ProviderForm({ provider, onClose, onBeforeSave, onSave }) {
             type="password"
             value={formData.apiKey}
             onChange={(apiKey) => {
+              invalidateProbe()
               setKeyClearedForOriginChange(false)
               setFormData(prev => ({ ...prev, apiKey }))
             }}
           />
+          <div className="flex flex-wrap items-center gap-3">
+            <Button
+              variant="secondary"
+              size="compact"
+              onClick={handleProbe}
+              loading={probing}
+              disabled={pending || !formData.endpoint.trim()}
+            >
+              Test &amp; Load Models
+            </Button>
+            {probeResult?.success && (
+              <StatusAlert
+                tone="success"
+                variant="banner"
+                size="compact"
+                className="inline-flex items-center gap-1.5"
+              >
+                <Check size={14} className="shrink-0" aria-hidden="true" />
+                <span>
+                  {probeResult.count > 0
+                    ? `Connected — ${plural(probeResult.count, 'model')} loaded`
+                    : 'Connected — no models returned'}
+                </span>
+              </StatusAlert>
+            )}
+            {probeResult && !probeResult.success && (
+              <StatusAlert
+                tone="error"
+                variant="banner"
+                size="compact"
+                className="w-full"
+              >
+                {probeResult.error}
+              </StatusAlert>
+            )}
+          </div>
           <FormInput
             id={availableModelsId}
             density="standard"
             multiline
-            label={(
-              <>
-                Available Models
-                {formData.type === 'api' && <span className="text-xs text-gray-400 ml-2">(Use Refresh after saving)</span>}
-              </>
-            )}
+            label="Available Models"
             value={modelsText}
             onChange={setModelsText}
             onBlur={handleModelsBlur}

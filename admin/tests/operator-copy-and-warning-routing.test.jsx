@@ -7,10 +7,12 @@ import PlacementIntentsPanel from '../src/components/regime/PlacementIntentsPane
 import SignalBanner from '../src/components/updown/SignalBanner'
 import FundLifecycleDialogs from '../src/components/shell/FundLifecycleDialogs'
 import {
+  formatHttpStatusError,
   formatOperatorAction,
   formatOperatorError,
   formatOperatorErrorText,
   formatOperatorReason,
+  formatRegimeHealthToast,
   isTransportError,
 } from '../src/utils/formatOperatorError.mjs'
 import { isBackgroundSystemWarning, tradeEventToToast } from '../src/utils/tradeEventToToast.mjs'
@@ -73,6 +75,59 @@ describe('formatOperatorError, formatOperatorReason, and formatOperatorAction', 
     expect(formatOperatorAction('STALE')).toBe('Waiting for fresh data')
     expect(formatOperatorAction('FORCE_CLOSE')).toBe('Force close')
     expect(formatOperatorAction(null)).toBe('')
+  })
+
+  it('formats HTTP status failures into plain language without raw HTTP codes', () => {
+    for (const status of [0, 200, 400, 401, 403, 404, 408, 409, 429, 500, 502, 503, 504]) {
+      const msg = formatHttpStatusError(status)
+      expect(msg.length).toBeGreaterThan(10)
+      expect(msg).not.toMatch(/HTTP\s+\d+/)
+    }
+    expect(formatHttpStatusError(503, { prefix: 'Failed to load backups' })).toBe(
+      'Failed to load backups: the server is temporarily unavailable. Wait a moment and try again.',
+    )
+    expect(formatHttpStatusError(429, { prefix: 'Sign-in failed' })).toBe(
+      'Sign-in failed: too many requests were sent. Wait a moment and try again.',
+    )
+    expect(formatHttpStatusError(500, { prefix: 'Presets unavailable' })).toBe(
+      'Presets unavailable: the server encountered an internal error. Try again or check the engine logs.',
+    )
+  })
+
+  it('advises refreshing status before retrying ambiguous mutation statuses (0, 408, 500, 502, 503, 504)', () => {
+    for (const status of [0, 408, 500, 502, 503, 504]) {
+      const msg = formatHttpStatusError(status, { mutation: true })
+      expect(msg).toMatch(/refresh status\b.*\bbefore retrying/i)
+      expect(msg).not.toMatch(/wait a moment and try again/i)
+      expect(msg).not.toMatch(/HTTP\s+\d+/)
+    }
+    // Definite 4xx rejections keep standard retry/fix advice even for mutations
+    expect(formatHttpStatusError(400, { mutation: true })).toBe(
+      'The server rejected the request. Check your input and try again.',
+    )
+    expect(formatHttpStatusError(429, { mutation: true })).toBe(
+      'Too many requests were sent. Wait a moment and try again.',
+    )
+  })
+
+  it('translates regime:health mode enums into plain-language toast titles', () => {
+    expect(formatRegimeHealthToast('SAFE')).toEqual({
+      type: 'warning',
+      title: 'Safe mode active — new entries paused',
+    })
+    expect(formatRegimeHealthToast('ACTIVE')).toEqual({
+      type: 'success',
+      title: 'Trading health restored',
+    })
+    expect(formatRegimeHealthToast('AUTH_DENIED')).toEqual({
+      type: 'error',
+      title: 'API key denied — trading paused',
+    })
+    expect(formatRegimeHealthToast('AUTH_DENIED', { denialScope: 'orders' })).toEqual({
+      type: 'error',
+      title: 'Exchange refusing new orders — trading paused',
+    })
+    expect(formatRegimeHealthToast('UNKNOWN')).toBeNull()
   })
 })
 

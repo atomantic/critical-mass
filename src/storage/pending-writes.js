@@ -99,22 +99,24 @@ const drainPendingWrites = async (timeoutMs = 30_000, matches = () => true) => {
   if (entries.length === 0) return { drained: true, pending: [] };
 
   let timedOut = false;
-  /** @type {() => void} */
-  let wake = () => {};
+  /** @type {(() => void) | null} */
+  let wake = null;
   // The timer ends the loop, so a timed-out drain leaves no waiter behind. It
   // must keep the process alive even when the outstanding writer has no active
   // event-loop handles.
-  const timer = setTimeout(() => { timedOut = true; wake(); }, timeoutMs);
+  const timer = setTimeout(() => { timedOut = true; wake?.(); }, timeoutMs);
   // allSettled: a cycle that rejected has stopped writing, which is what we need.
   // A park/unpark re-evaluates the cohort: `matches` may select on isParkedWrite.
   let batch = entries;
   while (!timedOut && batch.length) {
-    const woken = new Promise((resolve) => { wake = () => resolve(undefined); });
-    parkWaiters.add(wake);
+    /** @type {PromiseWithResolvers<void>} */
+    const { promise: woken, resolve } = Promise.withResolvers();
+    wake = resolve;
+    parkWaiters.add(resolve);
     try {
       await Promise.race([Promise.allSettled(batch.map((e) => e.promise)), woken]);
     } finally {
-      parkWaiters.delete(wake);
+      parkWaiters.delete(resolve);
     }
     batch = [...pending].filter(matches);
   }

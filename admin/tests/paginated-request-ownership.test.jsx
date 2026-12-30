@@ -17,17 +17,20 @@ function heldPage() {
 }
 async function release(held, response) { await act(async () => { held.resolve(response); await held.promise }) }
 
+const tradesPage0 = 'GET /api/updown/trades?order=desc&limit=50&offset=0'
+const tradesPage1 = 'GET /api/updown/trades?order=desc&limit=50&offset=1'
+
 it('keeps a post-save list and summary when the old mount page ignores abort', async () => {
   const held = heldPage()
   let reads = 0, signal
   mockApi([
-    'GET /api/updown/trades',
-    'GET /api/updown/trades?offset=1',
+    tradesPage0,
     'POST /api/updown/trades',
-  ], (url, options) => {
+  ], (_url, options) => {
     if (options?.method === 'POST') return Promise.resolve(ok({ success: true }))
-    if (url.includes('offset=')) { signal = options.signal; return held.promise }
-    return Promise.resolve(ok(++reads === 1 ? page([trade(1, 'Old first')], 2) : page([trade(1, 'Old first'), trade(2, 'Old last'), trade(3, 'Saved trade')])))
+    reads += 1
+    if (reads === 1) { signal = options.signal; return held.promise }
+    return Promise.resolve(ok(page([trade(3, 'Saved trade'), trade(2, 'Old last'), trade(1, 'Old first')])))
   })
   render(<TradeHistory />)
   await waitFor(() => expect(signal).toBeTruthy())
@@ -43,15 +46,13 @@ it('keeps a post-save list and summary when the old mount page ignores abort', a
   expect(screen.queryByText('Loading trades...')).toBeNull()
 })
 
-it.each([['alerts', SentinelDashboard], ['trades', TradeHistory]])('aborts the entire %s walk on unmount and consumes an abort rejection', async (kind, Component) => {
+it('aborts the entire alerts walk on unmount and consumes an abort rejection', async () => {
   const held = []
   const signals = []
   mockApi([
     'GET /api/sentinel/alerts',
     ...Array.from({ length: 4 }, (_, i) => `GET /api/sentinel/alerts?offset=${i + 1}`),
     'GET /api/sentinel/status',
-    'GET /api/updown/trades',
-    ...Array.from({ length: 4 }, (_, i) => `GET /api/updown/trades?offset=${i + 1}`),
   ], (url, options) => {
     if (url.includes('/status')) return Promise.resolve(ok({ config: { enabled: true, feeds: [] } }))
     if (url.includes('offset=')) {
@@ -60,9 +61,9 @@ it.each([['alerts', SentinelDashboard], ['trades', TradeHistory]])('aborts the e
       held.push(pending)
       return pending.promise
     }
-    return Promise.resolve(ok(page([kind === 'alerts' ? alert(1, 'Old') : trade(1, 'Old')], 6)))
+    return Promise.resolve(ok(page([alert(1, 'Old')], 6)))
   })
-  const mounted = render(<Component />)
+  const mounted = render(<SentinelDashboard />)
   await waitFor(() => expect(signals).toHaveLength(4))
   mounted.unmount()
   expect(signals.every(signal => signal.aborted)).toBe(true)
@@ -71,6 +72,27 @@ it.each([['alerts', SentinelDashboard], ['trades', TradeHistory]])('aborts the e
     await Promise.resolve()
   })
   expect(fetch.mock.calls.filter(([url]) => url.includes('offset='))).toHaveLength(4)
+})
+
+it('aborts an in-flight trade Load more request on unmount and consumes its abort rejection', async () => {
+  const held = heldPage()
+  let loadMoreSignal
+  mockApi([tradesPage0, tradesPage1], (url, options) => {
+    if (url.includes('offset=1')) {
+      loadMoreSignal = options.signal
+      return held.promise
+    }
+    return Promise.resolve(ok(page([trade(2, 'Newest')], 2)))
+  })
+  const mounted = render(<TradeHistory />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Load more' }))
+  await waitFor(() => expect(loadMoreSignal).toBeTruthy())
+  mounted.unmount()
+  expect(loadMoreSignal.aborted).toBe(true)
+  await act(async () => {
+    held.reject(new DOMException('Aborted', 'AbortError'))
+    await Promise.resolve()
+  })
 })
 
 it('clearing alerts invalidates a later page of a refresh even when it ignores abort', async () => {
@@ -108,13 +130,13 @@ it('unmount aborts a held post-delete refresh as well as initial reads', async (
   const existing = trade(1, 'Existing trade')
   mockApi([
     'DELETE /api/updown/trades/1',
-    'GET /api/updown/trades',
-    'GET /api/updown/trades?offset=1',
-  ], (url, options) => {
+    tradesPage0,
+  ], (_url, options) => {
     if (options?.method && options.method !== 'GET') return Promise.resolve(ok({ success: true }))
-    if (url.includes('offset=')) { signal = options.signal; return held.promise }
     reads += 1
-    return Promise.resolve(ok(reads === 1 ? page([existing]) : reads === 2 ? page([existing], 2) : page([])))
+    if (reads === 1) return Promise.resolve(ok(page([existing])))
+    signal = options.signal
+    return held.promise
   })
   render(<TradeHistory />)
   await screen.findByText('Note: Existing trade')
@@ -132,13 +154,13 @@ it('an obsolete page cannot clear a newer trade read error or finish its loading
   const held = heldPage()
   let reads = 0, signal
   mockApi([
-    'GET /api/updown/trades',
-    'GET /api/updown/trades?offset=1',
+    tradesPage0,
     'POST /api/updown/trades',
-  ], (url, options) => {
+  ], (_url, options) => {
     if (options?.method === 'POST') return Promise.resolve(ok({ success: true }))
-    if (url.includes('offset=')) { signal = options.signal; return held.promise }
-    return Promise.resolve(ok(++reads === 1 ? page([trade(1, 'Stale trade')], 2) : { success: false, error: 'Current read failed' }))
+    reads += 1
+    if (reads === 1) { signal = options.signal; return held.promise }
+    return Promise.resolve(ok({ success: false, error: 'Current read failed' }))
   })
   render(<TradeHistory />)
   await waitFor(() => expect(signal).toBeTruthy())
@@ -147,7 +169,7 @@ it('an obsolete page cannot clear a newer trade read error or finish its loading
   fireEvent.change(screen.getByLabelText('Return (Close)'), { target: { value: '20' } })
   fireEvent.click(screen.getByRole('button', { name: 'Save' }))
   await screen.findByText('Current read failed')
-  await release(held, ok(page([trade(2, 'Stale last')])) )
+  await release(held, ok(page([trade(2, 'Stale last'), trade(1, 'Stale trade')], 2)))
   expect(screen.getByText('Current read failed')).toBeTruthy()
   expect(screen.queryByText('Note: Stale trade')).toBeNull()
   expect(screen.queryByText('2 trades')).toBeNull()

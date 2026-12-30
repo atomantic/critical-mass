@@ -16,6 +16,7 @@
  * The file is re-read on every call, so a backup restore needs no reload hook.
  */
 
+const fs = require('fs');
 const { UP_DIP_PARAMS, decideUpDip, markPosition, nextExpiryMs } = require('./up-dip-setup');
 const { FEE_PER_CONTRACT, maxPayoutForRange } = require('./app-order-history');
 const { parseFiniteNumber } = require('./vision-client');
@@ -73,10 +74,13 @@ const parseHeld = (body, now) => {
  * @param {{statePath: string, readJSON: (p: string, d: any) => any, writeJSON: (p: string, d: any) => void,
  *   asyncJsonWriter?: ReturnType<typeof import('../storage/async-json-writer').createAsyncJsonWriter>,
  *   getCandles: (tf: string) => any[], getCoinbaseCandles?: (tf: string) => any[], getHalfSpread: (range: number) => number,
+ *   getHalfSpreadAsync?: (range: number) => Promise<number>,
  *   clock?: () => number, onChange?: () => void}} deps  `getCandles` is the Crypto.com index source
  */
-const createUpDipHeld = ({ statePath, readJSON, writeJSON, asyncJsonWriter, getCandles, getCoinbaseCandles = () => [], getHalfSpread, clock = Date.now, onChange }) => {
+const createUpDipHeld = ({ statePath, readJSON, writeJSON, asyncJsonWriter, getCandles, getCoinbaseCandles = () => [], getHalfSpread, getHalfSpreadAsync, clock = Date.now, onChange }) => {
   if (typeof getHalfSpread !== 'function') throw new TypeError('the operator contract needs getHalfSpread');
+  /** @type {{signature: string, held: any} | null} */
+  let cache = null;
   let hasPendingWrite = false;
   /** @type {any} */
   let pendingHeld = null;
@@ -88,7 +92,31 @@ const createUpDipHeld = ({ statePath, readJSON, writeJSON, asyncJsonWriter, getC
     }
     return readJSON(statePath, null)?.held ?? null;
   };
+  const readAsync = async () => {
+    if (asyncJsonWriter && hasPendingWrite) {
+      if (asyncJsonWriter.isPending(statePath)) return pendingHeld;
+      hasPendingWrite = false;
+      pendingHeld = null;
+    }
+    try {
+      const stat = await fs.promises.stat(statePath);
+      const signature = `${stat.size}:${stat.mtimeMs}`;
+      if (cache?.signature === signature) return cache.held;
+      const raw = await fs.promises.readFile(statePath, 'utf8');
+      if (asyncJsonWriter && hasPendingWrite && asyncJsonWriter.isPending(statePath)) {
+        return pendingHeld;
+      }
+      const parsed = JSON.parse(raw);
+      const held = parsed?.held ?? null;
+      cache = { signature, held };
+      return held;
+    } catch {
+      cache = null;
+      return null;
+    }
+  };
   const write = (held) => {
+    cache = null;
     if (asyncJsonWriter) {
       hasPendingWrite = true;
       pendingHeld = held;
@@ -147,23 +175,35 @@ const createUpDipHeld = ({ statePath, readJSON, writeJSON, asyncJsonWriter, getC
     }
   };
 
-  const decide = (held, latest, now) => {
+  const decide = (held, latest, now, halfSpread) => {
     if (now >= held.contract.expiry) return { action: 'EXPIRED', reasons: ['contract has expired: clear it'] };
     const touch = touched(held);
     if (touch) return { action: 'CHECK_APP', reasons: [`${touch.source} touched the ${touch.bound} since this fill: the app may have knocked it out`] };
     if (!latest?.features || now - latest.at > STALE_MS) return { action: 'STALE', reasons: ['no fresh candles: no exit advice'] };
-    return decideUpDip({ features: latest.features, position: held, now, halfSpread: getHalfSpread(held.contract.range), params: PARAMS });
+    return decideUpDip({ features: latest.features, position: held, now, halfSpread, params: PARAMS });
+  };
+
+  const buildStatus = (held, latest, halfSpread) => {
+    if (!held) return null;
+    const decision = decide(held, latest, clock(), halfSpread);
+    const live = decision.action === 'HOLD' || decision.action === 'EXIT';
+    const pnl = (h) => (live ? round2(markPosition(held, latest.features.price, h).pnl) : null);
+    return { ...held, decision, halfSpread, pnl: pnl(halfSpread), pnlBeforeSpread: pnl(0) };
   };
 
   /** @param {any} latest the paper book's latest evaluation ({at, features}) */
   const getStatus = (latest) => {
     const held = read();
     if (!held) return null;
-    const decision = decide(held, latest, clock());
-    const live = decision.action === 'HOLD' || decision.action === 'EXIT';
-    const halfSpread = getHalfSpread(held.contract.range);
-    const pnl = (h) => (live ? round2(markPosition(held, latest.features.price, h).pnl) : null);
-    return { ...held, decision, halfSpread, pnl: pnl(halfSpread), pnlBeforeSpread: pnl(0) };
+    return buildStatus(held, latest, getHalfSpread(held.contract.range));
+  };
+
+  /** @param {any} latest the paper book's latest evaluation ({at, features}) */
+  const getStatusAsync = async (latest) => {
+    const held = await readAsync();
+    if (!held) return null;
+    const halfSpread = getHalfSpreadAsync ? await getHalfSpreadAsync(held.contract.range) : getHalfSpread(held.contract.range);
+    return buildStatus(held, latest, halfSpread);
   };
 
   /** @returns {{error?: string}} */
@@ -192,7 +232,7 @@ const createUpDipHeld = ({ statePath, readJSON, writeJSON, asyncJsonWriter, getC
     return {};
   };
 
-  return { getStatus, set, observe, clear, flush };
+  return { getStatus, getStatusAsync, set, observe, clear, flush };
 };
 
 module.exports = { createUpDipHeld };

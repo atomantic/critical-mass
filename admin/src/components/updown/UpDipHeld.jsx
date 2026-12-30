@@ -4,7 +4,7 @@ import ConfirmDialog from '../ui/ConfirmDialog'
 import StatusAlert from '../ui/StatusAlert'
 import { FormInput } from '../ui/FormControls'
 import { useMutationLocks } from '../../hooks/useMutationLocks'
-import { apiPut, apiDelete, formatMutationFailure } from '../../utils/apiClient'
+import { apiPut, apiDelete, describeMutationFailure } from '../../utils/apiClient'
 import { formatOperatorAction, formatOperatorErrorText, formatOperatorReason } from '../../utils/formatOperatorError.mjs'
 import { formatSpread, formatUsd } from '../../utils/format.mjs'
 import { pnlColorClass } from '../../utils/pnlFormat.mjs'
@@ -82,7 +82,7 @@ export default function UpDipHeld({ held, contract, onChange, disabled }) {
         const res = await apiPut('/api/updown/up-dip/held', {
           floor, ceiling, expiry, contracts: Number(form.contracts), cost: Number(form.cost),
         })
-        if (!res?.ok) throw new Error(formatMutationFailure(res, 'Failed to save contract'))
+        if (!res?.ok) throw new Error(describeMutationFailure(res, 'Failed to save contract'))
         setSubmitted(false)
         setTouched({ contracts: false, cost: false })
         setNotice('Contract tracked')
@@ -106,7 +106,7 @@ export default function UpDipHeld({ held, contract, onChange, disabled }) {
       try {
         const query = target.openedAt != null ? `?openedAt=${encodeURIComponent(String(target.openedAt))}` : ''
         const res = await apiDelete(`/api/updown/up-dip/held${query}`)
-        if (!res?.ok) throw new Error(formatMutationFailure(res, 'Failed to clear contract'))
+        if (!res?.ok) throw new Error(describeMutationFailure(res, 'Failed to clear contract'))
         setPendingClearHeld(null)
         setNotice('Contract cleared')
         onChange()

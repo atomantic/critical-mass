@@ -214,6 +214,16 @@ describe('Intl formatter caching', () => {
     expect(formatted).toBe(`$${(1.5).toLocaleString('en-US', { minimumFractionDigits: 25, maximumFractionDigits: 25 })}`)
     expect(nfSpy).not.toHaveBeenCalled()
   })
+
+  it('reuses a cached Intl.DateTimeFormat instance for calendarDate and shortDate', () => {
+    const dtfSpy = vi.spyOn(Intl, 'DateTimeFormat')
+    const toLocaleDateSpy = vi.spyOn(Date.prototype, 'toLocaleDateString')
+    expect(formatDateTime('2026-01-02', 'calendarDate')).toBe('Jan 2')
+    expect(formatDateTime(new Date(2026, 2, 15), 'shortDate')).toBe('Mar 15')
+    expect(formatDateTime('2026-12-30', 'calendarDate')).toBe('Dec 30')
+    expect(dtfSpy).not.toHaveBeenCalled()
+    expect(toLocaleDateSpy).not.toHaveBeenCalled()
+  })
 })
 
 describe('candle label formatting and cache sync', () => {

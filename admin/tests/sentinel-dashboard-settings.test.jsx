@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import { renderWithToasts as render } from './renderWithToasts'
 import SentinelDashboard from '../src/components/sentinel/Dashboard.jsx'
+import { BrowserRouter } from '../src/lib/router'
 import { jsonReply, mockApi } from './fixtures/vitestApi'
 
 
@@ -234,5 +235,42 @@ describe('Sentinel dashboard settings', () => {
     save()
     await waitFor(() => expect(write).toHaveBeenCalledTimes(2))
     expect(write).toHaveBeenLastCalledWith({ keywords: { info: ['New keyword'] } })
+  })
+
+  it('displays active provider and default model when AI Classification is enabled and ready', async () => {
+    aiStatus = {
+      aiReadiness: { ready: true, providerName: 'OpenAI', defaultModel: 'gpt-4o-mini', reason: null },
+    }
+    render(<BrowserRouter><SentinelDashboard /></BrowserRouter>)
+    fireEvent.click(await screen.findByRole('tab', { name: /Feeds & Settings/ }))
+    await screen.findByRole('heading', { name: 'Sentinel Settings' })
+
+    const readyRow = screen.getByText(/AI provider ready:/).closest('[role="status"]')
+    expect(readyRow.textContent).toContain('OpenAI')
+    expect(readyRow.textContent).toContain('gpt-4o-mini')
+    expect(screen.queryByRole('link', { name: /Configure AI Providers/ })).toBeNull()
+  })
+
+  it('immediately shows a readiness warning linking to /ai when enabling AI Classification without a ready provider', async () => {
+    config = { ...config, aiClassification: { enabled: false, maxPerHour: 10 } }
+    aiStatus = {
+      aiReadiness: {
+        ready: false,
+        providerName: null,
+        defaultModel: null,
+        reason: 'No enabled API provider is configured',
+      },
+    }
+    render(<BrowserRouter><SentinelDashboard /></BrowserRouter>)
+    fireEvent.click(await screen.findByRole('tab', { name: /Feeds & Settings/ }))
+    await screen.findByRole('heading', { name: 'Sentinel Settings' })
+
+    expect(screen.queryByRole('link', { name: /Configure AI Providers/ })).toBeNull()
+
+    fireEvent.click(field('AI Classification'))
+    const alert = screen.getByRole('alert')
+    expect(alert.textContent).toContain('No enabled API provider is configured')
+    const link = screen.getByRole('link', { name: /Configure AI Providers/ })
+    expect(link.getAttribute('href')).toBe('/ai')
   })
 })

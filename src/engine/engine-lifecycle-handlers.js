@@ -104,11 +104,35 @@ const registerEngineLifecycleHandlers = (registry, deps) => {
     return result;
   };
 
-  const startAttempt = async (payload, exchange, pair, isCurrent) => {
+  const resolveMode = (exchange, pair) => {
+    const key = fundKey(exchange, pair);
+    const engine = regimeEngines.get(key);
+    if (engine) {
+      const engineDryRun = engine.isDryRun !== undefined
+        ? Boolean(engine.isDryRun)
+        : (engine.getStatus?.()?.isDryRun !== undefined ? Boolean(engine.getStatus().isDryRun) : null);
+      if (engineDryRun !== null) {
+        return { actualDryRun: engineDryRun, fundConfig: null };
+      }
+    }
+    const fundConfig = getFundConfig(exchange, pair);
+    const actualDryRun = fundConfig && Object.hasOwn(fundConfig, 'dryRun')
+      ? fundConfig.dryRun === true
+      : Boolean(isDryRunFund(exchange, pair));
+    return { actualDryRun, fundConfig };
+  };
+
+  const startAttempt = async (payload, exchange, pair, isCurrent, verifiedFundConfig = null) => {
     const resolvedPair = resolvePair(exchange, pair);
     const key = fundKey(exchange, resolvedPair);
     const label = fundLabel(exchange, resolvedPair);
     const fundLogger = logger(exchange, resolvedPair);
+
+    const rawExpectedDryRun = payload?.expectedDryRun;
+    if (rawExpectedDryRun !== undefined && rawExpectedDryRun !== null && typeof rawExpectedDryRun !== 'boolean') {
+      return { success: false, statusCode: 400, exchange, pair: resolvedPair, error: 'expectedDryRun must be a boolean' };
+    }
+    const expectedDryRun = typeof rawExpectedDryRun === 'boolean' ? rawExpectedDryRun : null;
 
     if (regimeEngines.has(key)) {
       return { success: false, error: 'Regime engine already running for this fund' };
@@ -118,6 +142,30 @@ const registerEngineLifecycleHandlers = (registry, deps) => {
     // may not load them until it finishes.
     if (isFundWriting(exchange, resolvedPair)) {
       return { success: false, error: 'A ledger write is in progress for this fund — click Start again once it finishes', retryable: true };
+    }
+
+    // When the caller confirmed a specific mode (Dry-Run vs Live), reuse the
+    // authoritative fundConfig snapshot verified by the supervisor (or load it
+    // once before any side effects) so a concurrent config write while queued
+    // cannot flip Dry-Run -> Live between confirmation and admission.
+    /** @type {Record<string, any> | null} */
+    let preloadedFundConfig = verifiedFundConfig ?? null;
+    if (expectedDryRun !== null) {
+      if (!preloadedFundConfig) {
+        preloadedFundConfig = getFundConfig(exchange, resolvedPair);
+      }
+      const actualDryRun = preloadedFundConfig && Object.hasOwn(preloadedFundConfig, 'dryRun')
+        ? preloadedFundConfig.dryRun === true
+        : Boolean(isDryRunFund(exchange, resolvedPair));
+      if (actualDryRun !== expectedDryRun) {
+        return {
+          success: false,
+          statusCode: 409,
+          exchange,
+          pair: resolvedPair,
+          error: `Fund mode is ${actualDryRun ? 'Dry-Run' : 'Live'}, expected ${expectedDryRun ? 'Dry-Run' : 'Live'}`,
+        };
+      }
     }
 
     // Never trade on a mixed DCA-import generation (issue #860): complete or
@@ -131,7 +179,10 @@ const registerEngineLifecycleHandlers = (registry, deps) => {
 
     // Refuse to start a closed fund — operator must reopen it first.
     // A dry-run fund keeps its lifecycle on the paper position, never in the live file (#2664).
-    const savedState = isDryRunFund(exchange, resolvedPair)
+    const startDryRun = preloadedFundConfig && Object.hasOwn(preloadedFundConfig, 'dryRun')
+      ? preloadedFundConfig.dryRun === true
+      : isDryRunFund(exchange, resolvedPair);
+    const savedState = startDryRun
       ? dryRunState.peekState(exchange, resolvedPair)
       : loadFundRegimeState(exchange, resolvedPair);
     if (savedState?.position?.lifecycle === LIFECYCLE.CLOSED) {
@@ -165,7 +216,7 @@ const registerEngineLifecycleHandlers = (registry, deps) => {
     // absolute ledger path / parser internals across the IPC boundary.
     let engine;
     try {
-      const fundConfig = getFundConfig(exchange, resolvedPair);
+      const fundConfig = preloadedFundConfig ?? getFundConfig(exchange, resolvedPair);
       engine = createRegimeEngine(exchange, resolvedPair, fundConfig, createEngineCallbacks(exchange, resolvedPair));
     } catch (err) {
       fundLogger.error(`❌ [${label}] Fill ledger init failed on regime:start: ${err.message}`, { error: err.message });
@@ -222,7 +273,7 @@ const registerEngineLifecycleHandlers = (registry, deps) => {
   };
   const supervisor = createFundStartSupervisor({
     startAttempt, fundKey, resolvePair, regimeEngines,
-    saveRegimeRunningFlag, logger,
+    saveRegimeRunningFlag, logger, resolveMode,
     isPaused: deps.isPaused,
     beforeStop: deps.beforeStop, beforeCancelAll: deps.beforeCancelAll,
     setTimer: deps.setTimer, clearTimer: deps.clearTimer,
@@ -236,9 +287,30 @@ const registerEngineLifecycleHandlers = (registry, deps) => {
     const label = fundLabel(exchange, resolvedPair);
     const fundLogger = logger(exchange, resolvedPair);
 
+    const rawExpectedDryRun = payload?.expectedDryRun;
+    if (rawExpectedDryRun !== undefined && rawExpectedDryRun !== null && typeof rawExpectedDryRun !== 'boolean') {
+      return { success: false, statusCode: 400, exchange, pair: resolvedPair, error: 'expectedDryRun must be a boolean' };
+    }
+    const expectedDryRun = typeof rawExpectedDryRun === 'boolean' ? rawExpectedDryRun : null;
+
     const engine = regimeEngines.get(key);
     if (!engine) {
       return { success: false, error: 'Regime engine not running for this fund' };
+    }
+
+    if (expectedDryRun !== null) {
+      const actualDryRun = engine.isDryRun !== undefined
+        ? Boolean(engine.isDryRun)
+        : Boolean(engine.getStatus?.()?.isDryRun);
+      if (actualDryRun !== expectedDryRun) {
+        return {
+          success: false,
+          statusCode: 409,
+          exchange,
+          pair: resolvedPair,
+          error: `Fund mode is ${actualDryRun ? 'Dry-Run' : 'Live'}, expected ${expectedDryRun ? 'Dry-Run' : 'Live'}`,
+        };
+      }
     }
 
     fundLogger.info(`ℹ️ 🛑 [${label}] Stopping regime engine...`);

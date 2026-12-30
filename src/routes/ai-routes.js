@@ -25,7 +25,9 @@ module.exports = (app, { providers }) => {
   // ── Providers ──────────────────────────────────────────────────────────
   // Static segments are registered before /:id so they are never read as IDs.
 
-  app.get('/api/providers', (req, res) => sendRedacted(res, providers.list()));
+  app.get('/api/providers', asyncRoute(async (req, res) => {
+    sendRedacted(res, providers.listAsync ? await providers.listAsync() : providers.list());
+  }));
 
   app.put('/api/providers/active', (req, res) => {
     const id = req.body?.id;
@@ -34,7 +36,13 @@ module.exports = (app, { providers }) => {
     return provider ? sendRedacted(res, provider) : providerNotFound(res);
   });
 
-  app.get('/api/providers/samples', (req, res) => sendRedacted(res, { providers: providers.samples() }));
+  app.get('/api/providers/samples', asyncRoute(async (req, res) => {
+    sendRedacted(res, { providers: providers.samplesAsync ? await providers.samplesAsync() : providers.samples() });
+  }));
+
+  app.post('/api/providers/probe', asyncRoute(async (req, res) => {
+    sendRedacted(res, await providers.probe(req.body || {}));
+  }));
 
   app.post('/api/providers', (req, res) => {
     res.status(201);

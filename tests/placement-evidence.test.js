@@ -3,7 +3,14 @@
 // for intents with no client order id or whose id lookup came back empty.
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const { findPlacementOnExchange, MIN_INTENT_AGE_MS, CLIENT_ID_SETTLE_MS } = require('../src/storage/placement-evidence');
+const {
+  findPlacementOnExchange,
+  createPlacementEvidenceCache,
+  CREATED_BEFORE_INTENT_MS,
+  MIN_INTENT_AGE_MS,
+  CLIENT_ID_SETTLE_MS,
+  ORDER_LOOKUP_CONCURRENCY,
+} = require('../src/storage/placement-evidence');
 
 const DISPATCHED_AT = Date.parse('2026-10-20T03:46:30.811Z');
 const NOW = DISPATCHED_AT + 12 * 60 * 60_000;
@@ -312,5 +319,294 @@ describe('findPlacementOnExchange', () => {
     const result = await search(adapter);
     assert.equal(result.verdict, 'inconclusive');
     assert.equal(adapter.calls.getOrder, 0);
+  });
+
+  describe('pass-scoped evidenceCache and batched getOrder lookups', () => {
+    it('reuses snapshots once per pass across multiple intents in strict read order', async () => {
+      const sequence = /** @type {string[]} */ ([]);
+      const counts = { increments: 0, openOrders: 0, fills: 0, getOrder: 0 };
+      const sharedFills = [
+        fill({ tradeId: 'u-1', orderId: 'unrelated-1', size: 0.001, timestamp: DISPATCHED_AT + 60_000 }),
+        recentUnrelatedFill(),
+      ];
+      const adapter = {
+        getProductIncrements: async () => {
+          counts.increments += 1;
+          sequence.push('increments');
+          return { baseIncrement: '0.00000001', quoteIncrement: '0.00000001', baseMinSize: '0' };
+        },
+        getOpenOrders: async () => {
+          counts.openOrders += 1;
+          sequence.push('open');
+          return [];
+        },
+        getReconciliationFills: async () => {
+          counts.fills += 1;
+          sequence.push('fills');
+          return sharedFills;
+        },
+        getOrder: async (orderId) => {
+          counts.getOrder += 1;
+          return { orderId, side: 'BUY', status: 'FILLED', filledSize: 0.001, completionPercentage: 100, createdTime: iso(400) };
+        },
+      };
+      const evidenceCache = createPlacementEvidenceCache({ fillsStartAt: DISPATCHED_AT - CREATED_BEFORE_INTENT_MS });
+      const intents = [
+        intent({ id: 'i-1', price: 2402.64, createdAt: DISPATCHED_AT }),
+        intent({ id: 'i-2', price: 2410.00, createdAt: DISPATCHED_AT + 5_000 }),
+        intent({ id: 'i-3', price: 2420.00, createdAt: DISPATCHED_AT + 10_000 }),
+      ];
+
+      for (const item of intents) {
+        const result = await search(adapter, { intent: item, evidenceCache });
+        assert.deepEqual(result, { verdict: 'absent' });
+      }
+
+      assert.deepEqual(counts, { increments: 1, openOrders: 2, fills: 1, getOrder: 1 });
+      assert.deepEqual(sequence, ['increments', 'open', 'fills', 'open']);
+    });
+
+    it('reuses cached OrderDetails on fill match without a duplicate getOrder call, while resting matches still fetch status', async () => {
+      const fillAdapter = makeAdapter({ fills: [fill()] });
+      const fillMatch = await search(fillAdapter);
+      assert.equal(fillMatch.verdict, 'match');
+      assert.equal(fillMatch.verdict === 'match' && fillMatch.resting, false);
+      assert.equal(fillAdapter.calls.getOrder, 1, 'fill-matched order is not looked up a second time');
+
+      const restingAdapter = makeAdapter({
+        openOrders: [openOrder()],
+        orders: { 'open-1': { orderId: 'open-1', status: 'OPEN', filledSize: 0 } },
+      });
+      const restingMatch = await search(restingAdapter);
+      assert.equal(restingMatch.verdict, 'match');
+      assert.equal(restingMatch.verdict === 'match' && restingMatch.resting, true);
+      assert.equal(restingAdapter.calls.getOrder, 1, 'resting match fetches its live order status');
+    });
+
+    it('bounds concurrent getOrder lookups to ORDER_LOOKUP_CONCURRENCY', async () => {
+      const fills = [
+        ...Array.from({ length: 14 }, (_, i) => fill({ tradeId: `t-${i}`, orderId: `o-${i}`, size: 0.0001 })),
+        recentUnrelatedFill(),
+      ];
+      let inFlight = 0;
+      let maxInFlight = 0;
+      let totalCalls = 0;
+      const adapter = {
+        ...makeAdapter({ fills }),
+        getOrder: async (orderId) => {
+          totalCalls += 1;
+          inFlight += 1;
+          maxInFlight = Math.max(maxInFlight, inFlight);
+          await new Promise(resolve => setTimeout(resolve, 10));
+          inFlight -= 1;
+          return { orderId, side: 'BUY', status: 'FILLED', filledSize: 0.0001, completionPercentage: 100, createdTime: iso(400) };
+        },
+      };
+
+      const result = await search(adapter);
+      assert.deepEqual(result, { verdict: 'absent' });
+      assert.equal(totalCalls, 14);
+      assert.equal(maxInFlight, ORDER_LOOKUP_CONCURRENCY);
+    });
+
+    it('filters shared fill history per intent by intent.createdAt - CREATED_BEFORE_INTENT_MS', async () => {
+      const olderTime = DISPATCHED_AT;
+      const newerTime = DISPATCHED_AT + 10 * 60_000;
+      const olderFill = fill({ tradeId: 't-old', orderId: 'ord-old', timestamp: olderTime + 1_000 });
+      const newerFill = fill({ tradeId: 't-new', orderId: 'ord-new', timestamp: newerTime + 1_000 });
+      const lookedUp = /** @type {string[]} */ ([]);
+      const adapter = {
+        ...makeAdapter({
+          fills: [olderFill, newerFill, recentUnrelatedFill()],
+          orders: {
+            'ord-old': { orderId: 'ord-old', side: 'BUY', status: 'FILLED', filledSize: 0.013293, completionPercentage: 100, createdTime: new Date(olderTime + 400).toISOString() },
+            'ord-new': { orderId: 'ord-new', side: 'BUY', status: 'FILLED', filledSize: 0.013293, completionPercentage: 100, createdTime: new Date(newerTime + 400).toISOString() },
+          },
+        }),
+        getOrder: async (orderId) => {
+          lookedUp.push(orderId);
+          const created = orderId === 'ord-old' ? olderTime + 400 : newerTime + 400;
+          return { orderId, side: 'BUY', status: 'FILLED', filledSize: 0.013293, completionPercentage: 100, createdTime: new Date(created).toISOString() };
+        },
+      };
+      const evidenceCache = createPlacementEvidenceCache({ fillsStartAt: olderTime - CREATED_BEFORE_INTENT_MS });
+
+      // Newer intent runs first: must ignore olderFill because its timestamp is before newerTime - CREATED_BEFORE_INTENT_MS.
+      const newerResult = await search(adapter, { intent: intent({ id: 'newer', createdAt: newerTime }), evidenceCache });
+      assert.equal(newerResult.verdict, 'match');
+      assert.equal(newerResult.verdict === 'match' && newerResult.order.orderId, 'ord-new');
+      assert.deepEqual(lookedUp, ['ord-new'], 'older fill outside newer intent window is not looked up');
+
+      // Older intent runs next with the same cache, excluding already-adopted ord-new.
+      const olderResult = await search(adapter, {
+        intent: intent({ id: 'older', createdAt: olderTime }),
+        isKnownOrder: (id) => id === 'ord-new',
+        evidenceCache,
+      });
+      assert.equal(olderResult.verdict, 'match');
+      assert.equal(olderResult.verdict === 'match' && olderResult.order.orderId, 'ord-old');
+    });
+
+    it('falls back to a per-intent fill scan when a wider shared window is incomplete', async () => {
+      const olderTime = DISPATCHED_AT;
+      const newerTime = DISPATCHED_AT + 30 * 60_000;
+      const fillStartArgs = /** @type {number[]} */ ([]);
+      let openReads = 0;
+      const adapter = {
+        ...makeAdapter(),
+        getOpenOrders: async () => { openReads += 1; return []; },
+        getReconciliationFills: async (_productId, startAt) => {
+          fillStartArgs.push(startAt);
+          if (startAt <= olderTime - CREATED_BEFORE_INTENT_MS) {
+            return Object.defineProperty([recentUnrelatedFill()], 'incomplete', { value: true });
+          }
+          return [recentUnrelatedFill()];
+        },
+      };
+      const evidenceCache = createPlacementEvidenceCache({ fillsStartAt: olderTime - CREATED_BEFORE_INTENT_MS });
+
+      const olderResult = await search(adapter, { intent: intent({ id: 'older', createdAt: olderTime }), evidenceCache });
+      assert.equal(olderResult.verdict, 'inconclusive');
+
+      const newerResult = await search(adapter, { intent: intent({ id: 'newer', createdAt: newerTime }), evidenceCache });
+      assert.deepEqual(newerResult, { verdict: 'absent' });
+      assert.deepEqual(fillStartArgs, [olderTime - CREATED_BEFORE_INTENT_MS, newerTime - CREATED_BEFORE_INTENT_MS]);
+      assert.equal(openReads, 2, 'first open read shared, second open read taken after the per-intent fills');
+    });
+
+    it('makes zero exchange calls when an intent is younger than MIN_INTENT_AGE_MS', async () => {
+      let anyCall = 0;
+      const adapter = {
+        getProductIncrements: async () => { anyCall += 1; return { baseIncrement: '0.00000001', quoteIncrement: '0.00000001' }; },
+        getOpenOrders: async () => { anyCall += 1; return []; },
+        getReconciliationFills: async () => { anyCall += 1; return []; },
+        getOrder: async () => { anyCall += 1; return {}; },
+      };
+      const evidenceCache = createPlacementEvidenceCache({ fillsStartAt: DISPATCHED_AT - CREATED_BEFORE_INTENT_MS });
+      const result = await search(adapter, { now: DISPATCHED_AT + MIN_INTENT_AGE_MS - 1, evidenceCache });
+      assert.equal(result.verdict, 'inconclusive');
+      assert.equal(anyCall, 0);
+    });
+
+    it('re-reads fresh instead of reporting absent when a shared empty snapshot was acquired before a later intent reached MIN_INTENT_AGE_MS', async () => {
+      const intent1Time = DISPATCHED_AT;
+      const intent2Time = DISPATCHED_AT + 10_000;
+      let currentTime = intent1Time + MIN_INTENT_AGE_MS; // intent1 age 120s, intent2 age 110s
+      const clock = () => currentTime;
+      let openOrderAppeared = false;
+
+      const lateOpen = openOrder({
+        orderId: 'late-open',
+        price: 2410,
+        createdTime: new Date(intent2Time + 400).toISOString(),
+      });
+      const makeFixtureAdapter = () => ({
+        getProductIncrements: async () => ({ baseIncrement: '0.00000001', quoteIncrement: '0.00000001', baseMinSize: '0' }),
+        getOpenOrders: async () => (openOrderAppeared ? [lateOpen] : []),
+        getReconciliationFills: async () => [fill({ tradeId: 'recent', orderId: 'other', side: 'sell', timestamp: currentTime })],
+        getOrder: async (orderId) => ({ orderId, side: 'BUY', status: 'OPEN', filledSize: 0, createdTime: lateOpen.createdTime }),
+      });
+
+      const sharedAdapter = makeFixtureAdapter();
+      const evidenceCache = createPlacementEvidenceCache({ fillsStartAt: intent1Time - CREATED_BEFORE_INTENT_MS });
+
+      // Intent 1 populates the shared empty snapshot while Intent 2 is age 110s.
+      const firstResult = await search(sharedAdapter, {
+        intent: intent({ id: 'i-1', createdAt: intent1Time }),
+        now: currentTime,
+        clock,
+        evidenceCache,
+      });
+      assert.deepEqual(firstResult, { verdict: 'absent' });
+
+      // 20s later: Intent 2 is now age 130s and its OPEN order has landed.
+      currentTime += 20_000;
+      openOrderAppeared = true;
+
+      const intent2 = intent({ id: 'i-2', price: 2410, createdAt: intent2Time });
+      const sharedResult = await search(sharedAdapter, { intent: intent2, now: currentTime, clock, evidenceCache });
+      const uncachedResult = await search(makeFixtureAdapter(), { intent: intent2, now: currentTime, clock });
+
+      assert.equal(uncachedResult.verdict, 'match');
+      assert.equal(sharedResult.verdict, 'match');
+      assert.equal(sharedResult.verdict === 'match' && sharedResult.order.orderId, 'late-open');
+      assert.equal(sharedResult.verdict === 'match' && sharedResult.order.status, 'OPEN');
+      assert.equal(sharedResult.verdict === 'match' && sharedResult.resting, true);
+    });
+
+    it('re-reads fresh when a shared empty snapshot predates a later intent crossing CLIENT_ID_SETTLE_MS', async () => {
+      const intent1Time = DISPATCHED_AT;
+      const intent2Time = DISPATCHED_AT + 20_000;
+      let currentTime = intent1Time + CLIENT_ID_SETTLE_MS + 10_000; // intent2 is 10s inside settle window
+      const clock = () => currentTime;
+      let openOrderAppeared = false;
+
+      const lateOpen = openOrder({
+        orderId: 'late-settled-open',
+        price: 2410,
+        createdTime: new Date(intent2Time + 400).toISOString(),
+      });
+      const adapter = {
+        getProductIncrements: async () => ({ baseIncrement: '0.00000001', quoteIncrement: '0.00000001', baseMinSize: '0' }),
+        getOpenOrders: async () => (openOrderAppeared ? [lateOpen] : []),
+        getReconciliationFills: async () => [],
+        getOrder: async (orderId) => ({ orderId, side: 'BUY', status: 'OPEN', filledSize: 0, createdTime: lateOpen.createdTime }),
+      };
+      const evidenceCache = createPlacementEvidenceCache({ fillsStartAt: intent1Time - CREATED_BEFORE_INTENT_MS });
+
+      const firstResult = await search(adapter, {
+        intent: intent({ id: 'i-1', createdAt: intent1Time }),
+        clientIdLookupEmpty: true,
+        now: currentTime,
+        clock,
+        evidenceCache,
+      });
+      assert.deepEqual(firstResult, { verdict: 'absent', settledByClientIdLookup: true });
+
+      // Advance past intent2's settle window and land its OPEN order.
+      currentTime += 20_000;
+      openOrderAppeared = true;
+
+      const secondResult = await search(adapter, {
+        intent: intent({ id: 'i-2', price: 2410, createdAt: intent2Time }),
+        clientIdLookupEmpty: true,
+        now: currentTime,
+        clock,
+        evidenceCache,
+      });
+      assert.equal(secondResult.verdict, 'match');
+      assert.equal(secondResult.verdict === 'match' && secondResult.order.orderId, 'late-settled-open');
+    });
+
+    it('preserves fills with missing or nonfinite timestamps in shared history so order.createdTime still matches', async () => {
+      const olderTime = DISPATCHED_AT;
+      const newerTime = DISPATCHED_AT + 10 * 60_000;
+      for (const badTimestamp of [undefined, NaN]) {
+        const undatedFill = fill({ tradeId: 't-undated', orderId: 'undated-filled', timestamp: badTimestamp });
+        const adapter = makeAdapter({
+          fills: [undatedFill, recentUnrelatedFill()],
+          orders: {
+            'undated-filled': {
+              orderId: 'undated-filled',
+              side: 'BUY',
+              status: 'FILLED',
+              filledSize: 0.013293,
+              completionPercentage: 100,
+              createdTime: new Date(newerTime + 400).toISOString(),
+            },
+          },
+        });
+        const evidenceCache = createPlacementEvidenceCache({ fillsStartAt: olderTime - CREATED_BEFORE_INTENT_MS });
+        const newerIntent = intent({ id: 'newer', createdAt: newerTime });
+
+        const sharedResult = await search(adapter, { intent: newerIntent, evidenceCache });
+        const uncachedResult = await search(adapter, { intent: newerIntent });
+
+        assert.equal(uncachedResult.verdict, 'match');
+        assert.equal(sharedResult.verdict, 'match');
+        assert.equal(sharedResult.verdict === 'match' && sharedResult.order.orderId, 'undated-filled');
+        assert.equal(sharedResult.verdict === 'match' && sharedResult.order.status, 'FILLED');
+      }
+    });
   });
 });

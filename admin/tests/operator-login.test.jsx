@@ -54,7 +54,10 @@ describe('OperatorLogin recovery', () => {
     expect(screen.getByRole('button', { name: 'Sign in' }).disabled).toBe(false)
   })
 
-  it.each([429, 502])('does not call HTTP %s a bad password when the response has no error body', async (status) => {
+  it.each([
+    [429, 'Sign-in failed: too many requests were sent. Wait a moment and try again.'],
+    [502, 'Sign-in failed: the server is temporarily unavailable. Wait a moment and try again.'],
+  ])('does not call HTTP %s a bad password when the response has no error body', async (status, expected) => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(sessionResponse())
       .mockResolvedValueOnce(new Response('Invalid JSON', { status: status }))
@@ -63,7 +66,7 @@ describe('OperatorLogin recovery', () => {
     fireEvent.change(await screen.findByLabelText('Password'), { target: { value: 'secret' } })
     fireEvent.click(screen.getByRole('button', { name: 'Sign in' }))
 
-    expect((await screen.findByRole('alert')).textContent).toBe(`Sign-in failed (HTTP ${status}).`)
+    expect((await screen.findByRole('alert')).textContent).toBe(expected)
   })
 
   it('identifies an empty 401 response as a rejected password', async () => {

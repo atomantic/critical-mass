@@ -164,9 +164,8 @@ const createEngineLocks = (opts = {}) => {
   /** Close the backup fence: new top-level writers park until release. Idempotent. */
   const holdBackupFence = () => {
     if (backupHold) return;
-    /** @type {() => void} */
-    let release = () => {};
-    const released = new Promise((resolve) => { release = () => resolve(undefined); });
+    /** @type {PromiseWithResolvers<void>} */
+    const { promise: released, resolve: release } = Promise.withResolvers();
     backupHold = { released, release };
   };
 
@@ -470,9 +469,9 @@ const createEngineLocks = (opts = {}) => {
     }
 
     const prev = ladderTail;
-    /** @type {() => void} */
-    let release = () => {};
-    ladderTail = new Promise((resolve) => { release = resolve; });
+    /** @type {PromiseWithResolvers<void>} */
+    const { promise: nextTail, resolve: release } = Promise.withResolvers();
+    ladderTail = nextTail;
     ladderPending++;
 
     let proceededPastHolder = false;
@@ -547,7 +546,6 @@ const createEngineLocks = (opts = {}) => {
       setMergeInProgress: (v) => { mergeInProgress = !!v; },
       setReconcileInProgress: (v) => { reconcileInProgress = !!v; },
       setFillInProgress: (v) => { fillInProgress = v; },
-      setEntryInProgress: (v) => { entryInProgress = !!v; },
       getFlags,
     },
   };

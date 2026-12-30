@@ -1,6 +1,6 @@
 import RetryBanner from '../ui/RetryBanner'
 import StatusAlert from '../ui/StatusAlert'
-import React from 'react'
+import { memo } from 'react'
 import { STATUS_SILENCE_MESSAGE } from '../../hooks/useFundStatus'
 
 function StoppedBanner({
@@ -55,4 +55,4 @@ function StoppedBanner({
   )
 }
 
-export default React.memo(StoppedBanner)
+export default memo(StoppedBanner)

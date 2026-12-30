@@ -268,6 +268,85 @@ describe('regime reopen IPC', () => {
     const activeCall = register({ LIFECYCLE, isDryRunFund: () => false, loadFundRegimeState: () => makeSaved(LIFECYCLE.ACTIVE) });
     assert.match((await activeCall(channel)).error, /Fund is not closed or draining/);
   });
+
+  it('enforces expectedLifecycle=draining atomically on stopped funds so an auto-closed fund is rejected with 409', async () => {
+    const closedSaved = makeSaved('closed');
+    const persisted = mock.fn();
+    const emitted = mock.fn();
+    const call = register({
+      LIFECYCLE,
+      isDryRunFund: () => false,
+      loadFundRegimeState: () => closedSaved,
+      saveFundRegimeState: persisted,
+      getFundConfig: () => ({ dryRun: false }),
+      ioProxy: { emit: emitted },
+      logger: () => ({ info: () => {} }),
+      fundLabel: () => 'test',
+    });
+
+    const rejected = await call(channel, { expectedLifecycle: 'draining' });
+    assert.equal(rejected.success, false);
+    assert.equal(rejected.statusCode, 409);
+    assert.match(rejected.error, /lifecycle is closed, expected draining/);
+    assert.equal(closedSaved.position.lifecycle, 'closed');
+    assert.equal(argsOf(persisted).length, 0);
+    assert.equal(argsOf(emitted).length, 0);
+
+    const invalid = await call(channel, { expectedLifecycle: 'active' });
+    assert.equal(invalid.success, false);
+    assert.equal(invalid.statusCode, 400);
+    assert.match(invalid.error, /expectedLifecycle must be 'draining' or 'closed'/);
+  });
+
+  it('forwards expectedLifecycle=draining to a running engine and rejects expectedLifecycle=closed with 409', async () => {
+    const status = { isRunning: true, lifecycle: { lifecycle: 'active' } };
+    const reactivate = mock.fn(() => ({ success: true, lifecycle: 'active' }));
+    const emitted = mock.fn();
+    const call = register({
+      LIFECYCLE,
+      isDryRunFund: () => false,
+      loadFundRegimeState: () => assert.fail('must not load'),
+      ioProxy: { emit: emitted },
+    }, { reactivate, getStatus: () => status, isDryRun: false });
+
+    const ok = await call(channel, { expectedLifecycle: 'draining' });
+    assert.equal(ok.success, true);
+    assert.deepEqual(argsOf(reactivate), [[{ expectedLifecycle: 'draining' }]]);
+
+    const modeMismatchRunning = await call(channel, { expectedLifecycle: 'draining', expectedDryRun: true });
+    assert.equal(modeMismatchRunning.success, false);
+    assert.equal(modeMismatchRunning.statusCode, 409);
+    assert.match(modeMismatchRunning.error, /Fund mode is Live, expected Dry-Run/);
+    assert.equal(argsOf(reactivate).length, 1);
+
+    const saved = makeSaved('draining');
+    const persisted = mock.fn();
+    const stoppedCall = register({
+      LIFECYCLE,
+      isDryRunFund: () => false,
+      loadFundRegimeState: () => saved,
+      saveFundRegimeState: persisted,
+      getFundConfig: () => ({ dryRun: false }),
+      ioProxy: { emit: () => {} },
+      logger: () => ({ info: () => {} }),
+      fundLabel: () => 'test',
+    });
+    const modeMismatchStopped = await stoppedCall(channel, { expectedLifecycle: 'draining', expectedDryRun: true });
+    assert.equal(modeMismatchStopped.success, false);
+    assert.equal(modeMismatchStopped.statusCode, 409);
+    assert.match(modeMismatchStopped.error, /Fund mode is Live, expected Dry-Run/);
+    assert.equal(saved.position.lifecycle, 'draining');
+    assert.equal(argsOf(persisted).length, 0);
+
+    const invalidDryRun = await stoppedCall(channel, { expectedDryRun: 'true' });
+    assert.equal(invalidDryRun.success, false);
+    assert.equal(invalidDryRun.statusCode, 400);
+
+    const mismatch = await call(channel, { expectedLifecycle: 'closed' });
+    assert.equal(mismatch.success, false);
+    assert.equal(mismatch.statusCode, 409);
+    assert.equal(argsOf(reactivate).length, 1);
+  });
 });
 
 it('refuses to persist stopped deposited capital while another write owns the fund', async () => {

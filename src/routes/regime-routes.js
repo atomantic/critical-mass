@@ -7,6 +7,8 @@
  * config writes go through PUT /api/:exchange/config.
  */
 
+const config = require('../config/config-utils');
+const exchanges = require('../config/exchanges');
 const { validateConfigUpdate } = require('../schema-validate');
 const { REGIME_FIELD_RULES } = require('../../shared/regime-fields.mjs');
 const { buildClientConfig } = require('./config-update');
@@ -17,7 +19,10 @@ const { parseFiniteNumber, readBooleanFlag } = require('../shared-utils');
 const { isRequestObject, parseSellImport, parseBuyImport, parsePairImport, parseDismissFills, parseTradeIdPayload, parseRetryRecovery } = require('../ledger/manual-trade-input');
 const { parseFillsQuery, parseAggregateQuery } = require('../ledger/transactions-regime-query');
 const {
-  createIPCResolver, fundRoute, engineError, ipcFailureKind, sendIpcFailure,
+  CSV_HEADER_LINE, formatFillCsvRow, parseExportQuery, buildExportFilename, pinExportHoldbackValuation,
+} = require('../ledger/transactions-export');
+const {
+  asyncRoute, createIPCResolver, fundRoute, engineError, ipcFailureKind, ipcFailureResponse, sendIpcFailure,
 } = require('./route-utils');
 const { IPC_CHANNELS, IPC_ERROR_CODE } = require('../ipc/ipc-protocol');
 const { LADDER_WAIT_MS, FILL_DRAIN_MS } = require('../engine/engine-locks');
@@ -43,6 +48,91 @@ const LADDER_SWEEP_TIMEOUT_MS = LADDER_WAIT_MS;
 const LIFECYCLE_TIMEOUT_MS = FILL_DRAIN_MS + 50_000;
 // Verified TP cancellation and replacement can exceed the default IPC deadline.
 const BODY_TP_REPLACE_TIMEOUT_MS = 60_000;
+// Cap concurrent bulk lifecycle calls per exchange so startup reconciliation
+// and fill drain do not saturate exchange REST rate limits.
+const BULK_EXCHANGE_CONCURRENCY = 2;
+/** @type {Record<string, string>} */
+const BULK_ACTION_CHANNELS = {
+  start: IPC_CHANNELS.REGIME_START,
+  stop: IPC_CHANNELS.REGIME_STOP,
+  reopen: IPC_CHANNELS.REGIME_REOPEN,
+};
+
+const VALID_REOPEN_LIFECYCLES = new Set(['draining', 'closed']);
+
+/**
+ * Parse and validate an optional `expectedLifecycle` precondition for reopen.
+ * @param {unknown} raw
+ * @returns {{ value: string|null, error: string|null }}
+ */
+const parseExpectedLifecycle = (raw) => {
+  if (raw === undefined || raw === null) return { value: null, error: null };
+  const trimmed = typeof raw === 'string' ? raw.trim() : '';
+  if (!VALID_REOPEN_LIFECYCLES.has(trimmed)) {
+    return { value: null, error: "expectedLifecycle must be 'draining' or 'closed'" };
+  }
+  return { value: trimmed, error: null };
+};
+
+/**
+ * Parse and validate an optional `expectedDryRun` boolean precondition.
+ * @param {unknown} raw
+ * @returns {{ value: boolean|null, error: string|null }}
+ */
+const parseExpectedDryRun = (raw) => {
+  if (raw === undefined || raw === null) return { value: null, error: null };
+  if (typeof raw !== 'boolean') {
+    return { value: null, error: 'expectedDryRun must be a boolean' };
+  }
+  return { value: raw, error: null };
+};
+
+/**
+ * Create a per-exchange FIFO concurrency limiter shared across concurrent bulk
+ * requests and single-fund lifecycle operations on the same gateway instance.
+ * Transfers slots directly to the next queued waiter so active count never
+ * exceeds `maxConcurrent` across microtask boundaries.
+ * @param {number} maxConcurrent
+ */
+const createExchangeLimiter = (maxConcurrent) => {
+  const limit = Math.max(1, maxConcurrent);
+  /** @type {Map<string, { active: number, queue: Array<() => void> }>} */
+  const buckets = new Map();
+
+  /**
+   * @template T
+   * @param {string} exchange
+   * @param {() => Promise<T>} task
+   * @returns {Promise<T>}
+   */
+  const run = async (exchange, task) => {
+    let bucket = buckets.get(exchange);
+    if (!bucket) {
+      bucket = { active: 0, queue: [] };
+      buckets.set(exchange, bucket);
+    }
+    if (bucket.active >= limit) {
+      await new Promise((resolve) => {
+        bucket.queue.push(() => resolve(undefined));
+      });
+    } else {
+      bucket.active += 1;
+    }
+    try {
+      return await task();
+    } finally {
+      const next = bucket.queue.shift();
+      if (next) {
+        next();
+      } else {
+        bucket.active -= 1;
+        if (bucket.active === 0) buckets.delete(exchange);
+      }
+    }
+  };
+
+  return { run };
+};
 
 /**
  * A DCA import (convert-dca, preview:false) rewrites state.json, the fill
@@ -134,6 +224,7 @@ const ladderPayload = (input, floorRaw) => {
 module.exports = (app, deps) => {
   const { exchangeIPCMap } = deps;
   const getIPC = createIPCResolver(exchangeIPCMap);
+  const lifecycleLimiter = createExchangeLimiter(BULK_EXCHANGE_CONCURRENCY);
 
   /**
    * Build the handler for a route that forwards one request to the engine over
@@ -147,13 +238,15 @@ module.exports = (app, deps) => {
    * @param {(req: import('express').Request) => any} [options.payload] - Builds the IPC payload;
    *   return `rejectRequest(message)` to answer 400 without calling the engine
    * @param {(ctx: {exchange: string, pair: string}, payload: any) => void} [options.onSuccess] - Runs before the reply is sent
+   * @param {boolean} [options.limitByExchange] - Share the per-exchange lifecycle concurrency cap
    */
-  const proxyRegime = (channel, { timeoutMs, payload = () => ({}), onSuccess } = {}) => fundRoute(async (req, res) => {
+  const proxyRegime = (channel, { timeoutMs, payload = () => ({}), onSuccess, limitByExchange = false } = {}) => fundRoute(async (req, res) => {
     const { exchange, pair } = req.fund;
     const body = payload(req);
     if (body?.[REJECT]) return res.status(400).json({ success: false, error: body[REJECT] });
     const timeoutArgs = timeoutMs === undefined ? [] : [timeoutMs];
-    const result = await getIPC(exchange).request(channel, body, exchange, pair, ...timeoutArgs).catch(engineError);
+    const send = () => getIPC(exchange).request(channel, body, exchange, pair, ...timeoutArgs).catch(engineError);
+    const result = limitByExchange ? await lifecycleLimiter.run(exchange, send) : await send();
     if (!result.success) return sendIpcFailure(res, result);
     if (onSuccess) onSuccess({ exchange, pair }, body);
     res.json(result);
@@ -190,9 +283,213 @@ module.exports = (app, deps) => {
 
   app.get('/api/:exchange/regime/body-buys', proxyRegime(IPC_CHANNELS.REGIME_BODY_BUYS));
 
-  app.post('/api/:exchange/regime/start', proxyRegime(IPC_CHANNELS.REGIME_START, { timeoutMs: LIFECYCLE_TIMEOUT_MS }));
+  app.post('/api/:exchange/regime/start', proxyRegime(IPC_CHANNELS.REGIME_START, {
+    timeoutMs: LIFECYCLE_TIMEOUT_MS,
+    limitByExchange: true,
+    payload: (req) => {
+      const parsed = parseExpectedDryRun(req.body?.expectedDryRun);
+      if (parsed.error) return rejectRequest(parsed.error);
+      return parsed.value !== null ? { expectedDryRun: parsed.value } : {};
+    },
+  }));
 
-  app.post('/api/:exchange/regime/stop', proxyRegime(IPC_CHANNELS.REGIME_STOP, { timeoutMs: LIFECYCLE_TIMEOUT_MS }));
+  app.post('/api/:exchange/regime/stop', proxyRegime(IPC_CHANNELS.REGIME_STOP, {
+    timeoutMs: LIFECYCLE_TIMEOUT_MS,
+    limitByExchange: true,
+    payload: (req) => {
+      const parsed = parseExpectedDryRun(req.body?.expectedDryRun);
+      if (parsed.error) return rejectRequest(parsed.error);
+      return parsed.value !== null ? { expectedDryRun: parsed.value } : {};
+    },
+  }));
+
+  // Batch lifecycle control across mixed exchanges with shared per-exchange concurrency.
+  app.post('/api/regime/bulk', asyncRoute(async (req, res) => {
+    const { action, targets, expectedLifecycle: rawTopExpectedLifecycle } = req.body || {};
+    const channel = typeof action === 'string' && Object.hasOwn(BULK_ACTION_CHANNELS, action)
+      ? BULK_ACTION_CHANNELS[action]
+      : null;
+    if (!channel) {
+      return res.status(400).json({
+        success: false,
+        error: "action must be one of 'start', 'stop', or 'reopen'",
+      });
+    }
+    if (!Array.isArray(targets) || targets.length === 0) {
+      return res.status(400).json({
+        success: false,
+        error: 'targets must be a non-empty array of { exchange, pair } entries',
+      });
+    }
+    const parsedTopExpected = parseExpectedLifecycle(rawTopExpectedLifecycle);
+    if (parsedTopExpected.error) {
+      return res.status(400).json({ success: false, error: parsedTopExpected.error });
+    }
+    if (parsedTopExpected.value && action !== 'reopen') {
+      return res.status(400).json({
+        success: false,
+        error: "expectedLifecycle is only supported for action 'reopen'",
+      });
+    }
+    // Bulk reactivate targets draining funds by default so a fund that auto-closed
+    // while queued or awaiting confirmation is rejected instead of reopened.
+    const defaultExpectedLifecycle = action === 'reopen'
+      ? (parsedTopExpected.value ?? 'draining')
+      : null;
+
+    /** @type {Array<{exchange: string, pair: string, success: boolean, status?: unknown, autoClosed?: boolean, message?: string, statusCode?: number, error?: string}>} */
+    const results = new Array(targets.length);
+    /** @type {Array<{index: number, exchange: string, pair: string, ipcPayload: Object}>} */
+    const validTargets = [];
+    const seenKeys = new Set();
+
+    for (let index = 0; index < targets.length; index += 1) {
+      const rawTarget = targets[index];
+      if (!rawTarget || typeof rawTarget !== 'object') {
+        results[index] = {
+          exchange: '',
+          pair: '',
+          success: false,
+          statusCode: 400,
+          error: 'Each target must be an object with exchange and pair',
+        };
+        continue;
+      }
+      const exchange = typeof rawTarget.exchange === 'string' ? rawTarget.exchange.trim() : '';
+      const rawPair = typeof rawTarget.pair === 'string' ? rawTarget.pair.trim() : '';
+      if (!exchange || !exchanges.some(({ name }) => exchange === name)) {
+        results[index] = {
+          exchange,
+          pair: rawPair,
+          success: false,
+          statusCode: 400,
+          error: `Unknown exchange: ${exchange}`,
+        };
+        continue;
+      }
+      const { pair, error } = config.resolveConfiguredPair(exchange, rawPair || undefined);
+      if (pair === null) {
+        results[index] = {
+          exchange,
+          pair: rawPair,
+          success: false,
+          statusCode: 400,
+          error: error || 'Invalid pair',
+        };
+        continue;
+      }
+      const parsedTargetExpected = parseExpectedLifecycle(rawTarget.expectedLifecycle);
+      if (parsedTargetExpected.error) {
+        results[index] = {
+          exchange,
+          pair,
+          success: false,
+          statusCode: 400,
+          error: parsedTargetExpected.error,
+        };
+        continue;
+      }
+      if (parsedTargetExpected.value && action !== 'reopen') {
+        results[index] = {
+          exchange,
+          pair,
+          success: false,
+          statusCode: 400,
+          error: "expectedLifecycle is only supported for action 'reopen'",
+        };
+        continue;
+      }
+      const parsedTargetDryRun = parseExpectedDryRun(rawTarget.expectedDryRun);
+      if (parsedTargetDryRun.error) {
+        results[index] = {
+          exchange,
+          pair,
+          success: false,
+          statusCode: 400,
+          error: parsedTargetDryRun.error,
+        };
+        continue;
+      }
+      const key = `${exchange}::${pair}`;
+      if (seenKeys.has(key)) {
+        results[index] = {
+          exchange,
+          pair,
+          success: false,
+          statusCode: 400,
+          error: 'Duplicate target fund in batch request',
+        };
+        continue;
+      }
+      seenKeys.add(key);
+      const targetExpectedLifecycle = action === 'reopen'
+        ? (parsedTargetExpected.value ?? defaultExpectedLifecycle)
+        : null;
+      validTargets.push({
+        index,
+        exchange,
+        pair,
+        ipcPayload: {
+          ...(targetExpectedLifecycle ? { expectedLifecycle: targetExpectedLifecycle } : {}),
+          ...(parsedTargetDryRun.value !== null ? { expectedDryRun: parsedTargetDryRun.value } : {}),
+        },
+      });
+    }
+
+    await Promise.all(
+      validTargets.map(({ index, exchange, pair, ipcPayload }) =>
+        lifecycleLimiter.run(exchange, async () => {
+          const reply = await getIPC(exchange)
+            .request(channel, ipcPayload, exchange, pair, LIFECYCLE_TIMEOUT_MS)
+            .catch(engineError);
+          if (!reply?.success) {
+            const { status: statusCode, body } = ipcFailureResponse(reply);
+            const error = typeof body?.error === 'string' ? body.error
+              : typeof body?.message === 'string' ? body.message
+                : 'Engine rejected the request';
+            results[index] = { exchange, pair, success: false, statusCode, error };
+            return;
+          }
+          results[index] = {
+            exchange,
+            pair,
+            success: true,
+            status: reply.status ?? null,
+            ...(reply.autoClosed !== undefined ? { autoClosed: Boolean(reply.autoClosed) } : {}),
+            ...(typeof reply.message === 'string' ? { message: reply.message } : {}),
+          };
+        })),
+    );
+
+    const succeeded = results.filter((item) => item.success).length;
+    const failed = results.length - succeeded;
+    const failures = results
+      .filter((item) => !item.success)
+      .map((item) => ({ exchange: item.exchange, pair: item.pair, statusCode: item.statusCode, error: item.error }));
+
+    const bulkLogger = createContextLogger({ module: 'regime-routes', route: '/api/regime/bulk' });
+    const auditPayload = {
+      action: 'bulk-regime-action',
+      bulkAction: action,
+      total: results.length,
+      succeeded,
+      failed,
+      targets: results.map((item) => `${item.exchange}/${item.pair}`),
+      ...(failures.length > 0 ? { failures } : {}),
+    };
+    if (failed === 0) {
+      bulkLogger.info(`ℹ️ 🚦 Bulk regime ${action} completed (${succeeded}/${results.length} succeeded)`, auditPayload);
+    } else {
+      bulkLogger.warn(`⚠️ 🚦 Bulk regime ${action} completed with failures (${succeeded}/${results.length} succeeded, ${failed} failed)`, auditPayload);
+    }
+
+    res.json({
+      success: failed === 0,
+      action,
+      results,
+      summary: { total: results.length, succeeded, failed },
+    });
+  }));
 
 
   app.post('/api/:exchange/regime/resume', proxyRegime(IPC_CHANNELS.REGIME_RESUME));
@@ -200,6 +497,7 @@ module.exports = (app, deps) => {
   // Mark fund as draining: blocks new entries, lets the current TP cycle complete,
   // then auto-stops the engine and marks lifecycle 'closed'.
   app.post('/api/:exchange/regime/close', proxyRegime(IPC_CHANNELS.REGIME_CLOSE, {
+    limitByExchange: true,
     payload: (req) => ({ reason: typeof req.body?.reason === 'string' ? req.body.reason : undefined }),
     onSuccess: ({ exchange, pair }, payload) => {
       regimeLogger(exchange, pair, '/api/:exchange/regime/close').info(`ℹ️ 🚦 [${exchange}/${pair}] Fund close requested${payload.reason ? `: ${payload.reason}` : ''}`, {
@@ -209,8 +507,19 @@ module.exports = (app, deps) => {
     },
   }));
 
-  // Reopen a closed fund: lifecycle 'closed' → 'active'. Does not restart the engine.
+  // Reopen a closed or draining fund: lifecycle → 'active'. Does not restart the engine.
   app.post('/api/:exchange/regime/reopen', proxyRegime(IPC_CHANNELS.REGIME_REOPEN, {
+    limitByExchange: true,
+    payload: (req) => {
+      const parsedLifecycle = parseExpectedLifecycle(req.body?.expectedLifecycle);
+      if (parsedLifecycle.error) return rejectRequest(parsedLifecycle.error);
+      const parsedDryRun = parseExpectedDryRun(req.body?.expectedDryRun);
+      if (parsedDryRun.error) return rejectRequest(parsedDryRun.error);
+      return {
+        ...(parsedLifecycle.value ? { expectedLifecycle: parsedLifecycle.value } : {}),
+        ...(parsedDryRun.value !== null ? { expectedDryRun: parsedDryRun.value } : {}),
+      };
+    },
     onSuccess: ({ exchange, pair }) => {
       regimeLogger(exchange, pair, '/api/:exchange/regime/reopen').info(`ℹ️ 🔓 [${exchange}/${pair}] Fund reopened`, { action: 'reopen-fund' });
     },
@@ -375,6 +684,101 @@ module.exports = (app, deps) => {
     const result = await getIPC(exchange).request(IPC_CHANNELS.REGIME_FILLS, query, exchange, pair).catch(engineError);
     if (result.success === false) return sendIpcFailure(res, result);
     res.json({ success: true, exchange, pair, ...result });
+  }));
+
+  app.get('/api/:exchange/regime/fills/export', fundRoute(async (req, res) => {
+    const { exchange, pair } = req.fund;
+    const exportQuery = parseExportQuery(/** @type {Record<string, unknown>} */ (req.query));
+    if (exportQuery.success === false) return res.status(400).json(exportQuery);
+
+    const { format, baseQuery, filters } = exportQuery;
+    const ipc = getIPC(exchange);
+    const maxAttempts = 2;
+    /** @type {Array<Array<Record<string, unknown>>>} */
+    let pages = [];
+    let lockedRevision = null;
+    /** @type {unknown} */
+    let lockedValuationPrice;
+    let summary = null;
+    let total = 0;
+
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      pages = [];
+      const first = await ipc.request(IPC_CHANNELS.REGIME_FILLS, { ...baseQuery, page: 0 }, exchange, pair).catch(engineError);
+      if (first?.success === false) return sendIpcFailure(res, first);
+      lockedRevision = first.revision ?? null;
+      lockedValuationPrice = first.valuationPrice;
+      summary = first.summary ?? null;
+      total = first.pageInfo?.total ?? (Array.isArray(first.fills) ? first.fills.length : 0);
+      const pageCount = first.pageInfo?.pageCount ?? 1;
+      pages.push(Array.isArray(first.fills) ? first.fills : []);
+
+      let stale = false;
+      for (let page = 1; page < pageCount; page++) {
+        const nextPayload = lockedRevision !== null
+          ? { ...baseQuery, page, revision: lockedRevision }
+          : { ...baseQuery, page };
+        const next = await ipc.request(IPC_CHANNELS.REGIME_FILLS, nextPayload, exchange, pair).catch(engineError);
+        if (next?.success === false) {
+          if (next.statusCode === 409 || next.code === 'STALE_FILL_REVISION') {
+            stale = true;
+            break;
+          }
+          return sendIpcFailure(res, next);
+        }
+        pages.push(Array.isArray(next.fills) ? next.fills : []);
+      }
+
+      if (!stale) break;
+      if (attempt === maxAttempts - 1) {
+        return res.status(409).json({
+          success: false,
+          code: 'STALE_FILL_REVISION',
+          error: 'Fill history changed during export; please retry',
+        });
+      }
+    }
+
+    pages = pinExportHoldbackValuation(pages, summary, lockedValuationPrice);
+
+    const filename = buildExportFilename(exchange, pair, format);
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.setHeader('Cache-Control', 'no-store');
+
+    if (format === 'csv') {
+      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      res.write(CSV_HEADER_LINE);
+      for (const rows of pages) {
+        let chunk = '';
+        for (const row of rows) chunk += formatFillCsvRow(row);
+        if (chunk) res.write(chunk);
+      }
+      res.end();
+      return;
+    }
+
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    const preamble = JSON.stringify({
+      exchange,
+      pair,
+      exportedAt: new Date().toISOString(),
+      revision: lockedRevision,
+      filters,
+      summary,
+      total,
+    });
+    res.write(`${preamble.slice(0, -1)},"fills":[`);
+    let firstRow = true;
+    for (const rows of pages) {
+      let chunk = '';
+      for (const row of rows) {
+        chunk += `${firstRow ? '' : ','}${JSON.stringify(row)}`;
+        firstRow = false;
+      }
+      if (chunk) res.write(chunk);
+    }
+    res.write(']}');
+    res.end();
   }));
 
   app.get('/api/:exchange/regime/fills/cycles', fundRoute(async (req, res) => {
