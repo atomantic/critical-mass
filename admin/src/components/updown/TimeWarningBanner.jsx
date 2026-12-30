@@ -1,6 +1,7 @@
 import { memo, useEffect, useRef, useState } from 'react'
 import { formatDuration } from '../../utils/format.mjs'
 import { Clock } from '../icons'
+import Card from '../ui/Card'
 import { parseExpiry } from '../../utils/parseExpiry.mjs'
 import useMotionPaused from '../../hooks/useMotionPaused'
 import { useNow } from '../../hooks/useNow'
@@ -70,11 +71,11 @@ function TimeWarningBanner({ timeRemaining, expiry }) {
     return (
       <>
         {liveRegion}
-        <div className="rounded-lg border border-gray-700 bg-gray-800/50 p-3 flex items-center gap-3">
+        <Card padding="p-3" className="flex items-center gap-3">
           {/* eslint-disable-next-line no-restricted-syntax -- icon-only element */}
           <Clock size={16} className="text-gray-500" aria-hidden="true" />
           <span className="text-sm text-gray-400">Contract has expired — signals are not expiry-gated until you set the contract you are trading in Contract Setup</span>
-        </div>
+        </Card>
       </>
     )
   }
@@ -86,7 +87,7 @@ function TimeWarningBanner({ timeRemaining, expiry }) {
   return (
     <>
       {liveRegion}
-      <div className={`rounded-lg border ${colors.border} bg-gray-800/50 p-3`}>
+      <Card padding="p-3" border={colors.border}>
         <div className="flex items-center justify-between mb-2">
           <div className="flex items-center gap-2">
             <Clock size={16} className={colors.text} aria-hidden="true" />
@@ -110,7 +111,7 @@ function TimeWarningBanner({ timeRemaining, expiry }) {
             style={{ width: `${progressPct}%` }}
           />
         </div>
-      </div>
+      </Card>
     </>
   )
 }

@@ -1,11 +1,14 @@
 import { formatUsd } from '../../utils/format.mjs'
 import { plural } from '../../utils/plural.mjs'
 import Button from '../ui/Button'
+import Card from '../ui/Card'
 import StatusAlert from '../ui/StatusAlert'
+import SaveBar from '../ui/SaveBar'
 import DestructiveConfirmation from '../ui/DestructiveConfirmation'
 import { FormInput } from '../ui/FormControls'
+import { useNotify } from '../useToast'
 import { memo, useState, useEffect, useRef } from 'react'
-import { Crosshair, Save, Trash2 } from '../icons'
+import { Crosshair, Trash2 } from '../icons'
 import { calculateManualPositionPnl } from './position-tracker-math'
 import { useMutationLocks } from '../../hooks/useMutationLocks'
 import { useUnsavedChanges } from '../../lib/routerContext'
@@ -25,6 +28,7 @@ function PositionTracker({ initialPosition, currentPrice, priceFresh, onPosition
   const [error, setError] = useState('')
   const [fieldErrors, setFieldErrors] = useState({})
   const [confirmation, setConfirmation] = useState('')
+  const notify = useNotify()
 
   // Only update form when the server-side position actually changes
   const prevPositionRef = useRef(null)
@@ -101,6 +105,7 @@ function PositionTracker({ initialPosition, currentPrice, priceFresh, onPosition
         setAmount(String(parsedContracts))
         setDirection('Up')
         setConfirmation('Position tracker saved.')
+        notify('success', 'Position tracker saved.')
         onPositionChange?.()
       } catch (err) {
         setError(formatOperatorErrorText(err?.message || 'Failed to save tracker'))
@@ -123,6 +128,7 @@ function PositionTracker({ initialPosition, currentPrice, priceFresh, onPosition
         setAmount('')
         setDirection('Up')
         setConfirmation('Position tracker cleared.')
+        notify('success', 'Position tracker cleared.')
         onPositionChange?.()
       } catch (err) {
         const message = formatOperatorErrorText(err?.message || 'Failed to clear tracker')
@@ -130,6 +136,17 @@ function PositionTracker({ initialPosition, currentPrice, priceFresh, onPosition
         throw new Error(message, { cause: err })
       }
     })
+  }
+
+  const handleDiscard = () => {
+    setEntryPrice(savedPosition ? String(savedPosition.entryPrice ?? '') : '')
+    setAmount(savedPosition ? String(savedPosition.contracts ?? '') : '')
+    setDirection(savedPosition?.direction
+      ? savedPosition.direction.charAt(0).toUpperCase() + savedPosition.direction.slice(1)
+      : 'Up')
+    setFieldErrors({})
+    setError('')
+    setConfirmation('')
   }
 
   const hasPosition = Boolean(savedPosition?.entryPrice)
@@ -148,7 +165,7 @@ function PositionTracker({ initialPosition, currentPrice, priceFresh, onPosition
     : null
 
   return (
-    <div className="bg-gray-800 rounded-lg p-4 border border-gray-700">
+    <Card>
       {confirmClearOpen && (
         <DestructiveConfirmation
           id="clear-position-tracker"
@@ -170,7 +187,7 @@ function PositionTracker({ initialPosition, currentPrice, priceFresh, onPosition
 
       <div className="space-y-3">
         {error && <StatusAlert tone="error" variant="inline" className="text-xs">{error}</StatusAlert>}
-        <div role="status" className={confirmation ? 'text-xs text-green-400' : 'sr-only'}>{confirmation}</div>
+        <div role="status" aria-live="polite" className="sr-only">{confirmation}</div>
         <FormInput
           id="entry-price"
           label="Entry Price ($)"
@@ -230,15 +247,7 @@ function PositionTracker({ initialPosition, currentPrice, priceFresh, onPosition
           </div>
         )}
 
-        <div className="flex flex-wrap gap-2">
-          <Button
-            onClick={handleSave}
-            disabled={saving || clearing}
-            variant="primary" size="md" className="flex-auto whitespace-nowrap font-medium gap-2"
-          >
-            <Save size={14} className="shrink-0" />
-            {saving ? 'Saving...' : 'Save'}
-          </Button>
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-gray-700">
           {hasPosition && (
             <Button
               onClick={() => setConfirmClearOpen(true)}
@@ -249,9 +258,19 @@ function PositionTracker({ initialPosition, currentPrice, priceFresh, onPosition
               {clearing ? 'Clearing...' : 'Clear tracker'}
             </Button>
           )}
+          <SaveBar
+            dirty={isDirty}
+            saving={saving}
+            disabled={clearing}
+            onSave={handleSave}
+            onDiscard={handleDiscard}
+            saveLabel="Save"
+            saveWhenClean
+            className="ml-auto"
+          />
         </div>
       </div>
-    </div>
+    </Card>
   )
 }
 

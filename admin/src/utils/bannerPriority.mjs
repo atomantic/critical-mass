@@ -15,6 +15,7 @@ export const BANNER_PRIORITY = Object.freeze({
   POSITION_COVERAGE: 60,
   LEGACY_DCA_PANEL: 70,
   LEGACY_DCA_BANNER: 75,
+  DRY_RUN: 80,
 })
 
 /**

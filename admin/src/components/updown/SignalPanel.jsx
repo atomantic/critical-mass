@@ -2,6 +2,7 @@ import { formatDateTime } from '../../utils/format.mjs'
 import { memo, useState, useEffect, useMemo } from 'react'
 import { Clock } from '../icons'
 import InfoTooltip from '../ui/InfoTooltip'
+import Card from '../ui/Card'
 import ScrollableTableRegion from '../ui/ScrollableTableRegion'
 import { signalBadgeColors, compactHistoryActions } from '../../constants/signals'
 
@@ -42,7 +43,7 @@ function SignalPanel({ signal, signalHistory }) {
   }, [liveSignals, signalHistory])
 
   return (
-    <div className="bg-gray-800 rounded-lg p-4 border border-gray-700">
+    <Card>
       <div className="flex items-center gap-2 mb-3">
         <Clock size={16} className="text-gray-400" />
         <h2 className="text-sm font-semibold">Signal History</h2>
@@ -78,7 +79,7 @@ function SignalPanel({ signal, signalHistory }) {
       ) : (
         <div className="text-xs text-gray-400">No signal changes yet.</div>
       )}
-    </div>
+    </Card>
   )
 }
 

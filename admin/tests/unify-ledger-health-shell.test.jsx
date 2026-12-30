@@ -119,7 +119,7 @@ describe('Unified ledger health and reconciliation shell', () => {
 
     render(<BrowserRouter><App /></BrowserRouter>)
 
-    const banner = (await screen.findByText('2 manual trades need attention.')).closest('[role="status"]')
+    const banner = (await screen.findByText('2 manual trades need attention.')).closest('[role="alert"]')
     expect(within(banner).getByText('Manual trades need attention')).toBeTruthy()
     expect(within(banner).getByRole('button', { name: 'Reconcile Ledger' })).toBeTruthy()
 
@@ -146,7 +146,7 @@ describe('Unified ledger health and reconciliation shell', () => {
     render(<BrowserRouter><App /></BrowserRouter>)
 
     await screen.findByRole('group', { name: 'Filter transactions by side' })
-    const banner = (await screen.findByText(/Position ledger gap/)).closest('[role="status"]')
+    const banner = (await screen.findByText(/Position ledger gap/)).closest('[role="alert"]')
     expect(banner.textContent).toContain('ord-miss-1')
 
     fireEvent.click(within(banner).getByRole('button', { name: 'Reconcile Ledger' }))

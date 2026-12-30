@@ -1,6 +1,7 @@
 import { memo, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import SegmentedControl from '../ui/SegmentedControl'
 import StatusAlert from '../ui/StatusAlert'
+import Card from '../ui/Card'
 import { AlertTriangle } from '../icons'
 import { CartesianChart } from '../charts/primitives/CartesianChart'
 import HeikinAshiRenderer from '../charts/HeikinAshiRenderer'
@@ -326,7 +327,7 @@ function SecondChart({ contract, held }) {
   )
 
   return (
-    <section aria-label="BTC 1-second chart" className="bg-gray-800 rounded-lg p-4 border border-gray-700">
+    <Card as="section" aria-label="BTC 1-second chart">
       <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 mb-2">
         <h2 className="text-sm font-semibold">BTC {interval}s</h2>
         <div className="flex items-center gap-1.5">
@@ -378,7 +379,7 @@ function SecondChart({ contract, held }) {
           floor {distances(bounds.floor)} · ceiling {distances(bounds.ceiling)} ({bounds.label}){bounds.note && ` — ${bounds.note}`}
         </div>
       )}
-    </section>
+    </Card>
   )
 }
 

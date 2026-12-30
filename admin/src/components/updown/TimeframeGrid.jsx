@@ -1,6 +1,7 @@
 import { memo, useMemo } from 'react'
 import { TrendingUp, TrendingDown, Minus, AlertTriangle, ChevronsUp, ChevronsDown } from '../icons'
 import InfoTooltip from '../ui/InfoTooltip'
+import Card from '../ui/Card'
 import { TF_ORDER, getTfDirection } from '../../utils/timeframes.mjs'
 import { signedPrefix } from '../../utils/pnlFormat.mjs'
 
@@ -69,7 +70,7 @@ function TimeframeGrid({ indicators, tickMomentum }) {
       : 'border-gray-700'
 
   return (
-    <div className={`bg-gray-800 rounded-lg border p-2 ${alignmentTint} lg:col-span-1`}>
+    <Card padding="p-2" border={alignmentTint} className="lg:col-span-1">
       <div className="flex items-center justify-between gap-1 mb-1">
         <h2 className="text-xs font-semibold text-gray-400 uppercase tracking-wider">Timeframe Alignment</h2>
         <InfoTooltip
@@ -200,7 +201,7 @@ function TimeframeGrid({ indicators, tickMomentum }) {
           className="ml-0 shrink-0"
         />
       </div>
-    </div>
+    </Card>
   )
 }
 

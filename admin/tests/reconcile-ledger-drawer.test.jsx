@@ -132,7 +132,7 @@ describe('ReconcileLedgerDrawer integration', () => {
 
     render(<BrowserRouter><App /></BrowserRouter>)
 
-    const banner = (await screen.findByText(/Position ledger gap/)).closest('[role="status"]')
+    const banner = (await screen.findByText(/Position ledger gap/)).closest('[role="alert"]')
     fireEvent.click(within(banner).getByRole('button', { name: 'Reconcile Ledger' }))
 
     const dialog = await screen.findByRole('dialog', { name: 'Reconcile Ledger' })
@@ -202,7 +202,7 @@ describe('ReconcileLedgerDrawer integration', () => {
     render(<BrowserRouter><App /></BrowserRouter>)
 
     await screen.findByRole('group', { name: 'Filter transactions by side' })
-    const banner = (await screen.findByText('1 manual trade needs attention.')).closest('[role="status"]')
+    const banner = (await screen.findByText('1 manual trade needs attention.')).closest('[role="alert"]')
     expect(within(banner).getByText('Manual trades need attention')).toBeTruthy()
 
     const subNav = screen.getByRole('navigation', { name: 'Fund views' })

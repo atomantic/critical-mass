@@ -1,6 +1,7 @@
 import { formatUsd } from '../../utils/format.mjs'
 import { memo, useCallback, useState } from 'react'
 import Button from '../ui/Button'
+import Card from '../ui/Card'
 import ConfirmDialog from '../ui/ConfirmDialog'
 import StatusAlert from '../ui/StatusAlert'
 import { useOwnedResource } from '../../hooks/useOwnedResource'
@@ -67,7 +68,7 @@ function PriceSourceControl({ status, onSwitched }) {
     : pauseReason === 'candles-not-seeded' && priceSource === 'cryptocom'
 
   return (
-    <div className="bg-gray-800 rounded-lg p-4 space-y-2 text-sm">
+    <Card className="space-y-2 text-sm">
       <div className="flex items-center gap-2 flex-wrap">
         <span className="text-gray-400">Price source:</span>
         {Object.entries(PRICE_SOURCE_LABELS).map(([source, label]) => (
@@ -84,25 +85,33 @@ function PriceSourceControl({ status, onSwitched }) {
         ))}
       </div>
 
-      <div className={mismatch ? 'flex items-center gap-2 flex-wrap text-yellow-400' : 'sr-only'}>
-        <span role="status">{mismatch && `Paper history is on ${labelOf(stateSource)}; the setting says ${labelOf(priceSource)}`}</span>
-        {mismatch && (
-          <Button onClick={() => openConfirmation(priceSource)} disabled={switching} variant="caution" size="compact" touchTarget="always">
-            {`Archive and switch to ${labelOf(priceSource)}`}
-          </Button>
-        )}
-      </div>
+      {mismatch && (
+        <StatusAlert
+          tone="warning"
+          variant="inline"
+          className="flex-wrap"
+          action={(
+            <Button onClick={() => openConfirmation(priceSource)} disabled={switching} variant="caution" size="compact" touchTarget="always">
+              {`Archive and switch to ${labelOf(priceSource)}`}
+            </Button>
+          )}
+        >
+          {`Paper history is on ${labelOf(stateSource)}; the setting says ${labelOf(priceSource)}`}
+        </StatusAlert>
+      )}
       {pauseReason === 'setting-unreadable' && (
         <StatusAlert tone="error" variant="inline">
           <div>UpDown price source setting can&apos;t be read</div>
           {settingError && <div className="text-xs font-mono break-words">{settingError}</div>}
         </StatusAlert>
       )}
-      <div role="status" className={seedingCandles ? 'text-yellow-400' : 'sr-only'}>
-        {seedingCandles && 'Seeding Crypto.com candles'}
-      </div>
+      {seedingCandles && (
+        <StatusAlert tone="warning" variant="inline">
+          Seeding Crypto.com candles
+        </StatusAlert>
+      )}
       {substitutesLastHour > 0 && (
-        <div className="text-gray-400">{`${substitutesLastHour} of the last 60 minutes used BTC_USD in place of the index`}</div>
+        <div className="text-gray-400">{`${substitutesLastHour} of the last 60 minutes used BTC/USD in place of the index`}</div>
       )}
 
       {pending && (
@@ -121,7 +130,7 @@ function PriceSourceControl({ status, onSwitched }) {
       )}
 
       {lastArchive && <div className="text-xs text-gray-400">{archiveLine(lastArchive)}</div>}
-    </div>
+    </Card>
   )
 }
 

@@ -1,6 +1,7 @@
 import RetryBanner from '../ui/RetryBanner'
 import LoadingState from '../ui/LoadingState'
 import Button from '../ui/Button'
+import Card from '../ui/Card'
 import StatusAlert from '../ui/StatusAlert'
 import ScrollableTableRegion from '../ui/ScrollableTableRegion'
 import { FormInput } from '../ui/FormControls'
@@ -221,7 +222,7 @@ function TradeHistory() {
   const winRate = summary?.count > 0 ? ((summary.wins / summary.count) * 100).toFixed(0) : 0
 
   return (
-    <div className="bg-gray-800 rounded-lg p-4 border border-gray-700">
+    <Card>
       <div role="status" className="sr-only">{announcement}</div>
       {deleteTrade && (
         <DestructiveConfirmation title="Delete trade?" confirmLabel="Delete trade" onClose={() => setDeleteTrade(null)} onConfirm={async () => { if (!await handleDelete(deleteTrade.id)) throw new Error('Unable to delete trade. Please try again.') }}>
@@ -520,7 +521,7 @@ function TradeHistory() {
       ) : (
         <div className="text-gray-400 text-xs text-center py-4">No trades recorded yet</div>
       )}
-    </div>
+    </Card>
   )
 }
 

@@ -1,5 +1,6 @@
 import { quoteFormatters, formatDuration } from '../../utils/format.mjs'
 import React from 'react'
+import Card from '../ui/Card'
 import { useNow } from '../../hooks/useNow'
 import { resolveElapsedDisplay } from '../../utils/liveTimerElapsed.mjs'
 import { fieldValue } from '../../utils/regimeFieldValue.mjs'
@@ -118,7 +119,7 @@ function LiveStatusBar({ asset, market, position, config, prevPrice, health, reg
   const { formatPrice } = quoteFormatters(quoteCurrency)
   const maxWaitMs = Number.isFinite(maxIntervalMs) ? maxIntervalMs : fieldValue(config, 'maxIntervalMs')
   return (
-    <div className="bg-gray-800 rounded-lg p-2 sm:p-3">
+    <Card padding="p-2 sm:p-3">
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-2 sm:gap-3">
         {/* Live Price */}
         <div className="col-span-1">
@@ -167,7 +168,7 @@ function LiveStatusBar({ asset, market, position, config, prevPrice, health, reg
         <EntryModeCard quoteCurrency={quoteCurrency} entryMode={entryMode} ladder={ladder} autoSwitch={autoSwitch} ladderAutoSwitch={config?.ladderAutoSwitch} />
 
       </div>
-    </div>
+    </Card>
 
   )
 }

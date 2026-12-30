@@ -2,6 +2,7 @@ import React from 'react'
 import { expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import PositionTracker from '../src/components/updown/PositionTracker.jsx'
+import { renderWithToasts } from './renderWithToasts'
 import { mockApi } from './fixtures/vitestApi'
 
 const saved = { entryPrice: 100000, contracts: 2, direction: 'up' }
@@ -97,4 +98,34 @@ it('closes DestructiveConfirmation if an external update clears the saved positi
 
   rerender(<PositionTracker initialPosition={null} currentPrice={101000} priceFresh />)
   expect(screen.queryByRole('dialog')).toBeNull()
+})
+
+it('uses SaveBar for unsaved changes/discard and emits toast + sr-only status on save and clear', async () => {
+  mockApi(['PUT /api/updown/position', 'DELETE /api/updown/position'], async () => Response.json({ success: true }))
+  renderWithToasts(<PositionTracker initialPosition={saved} currentPrice={101000} priceFresh />)
+
+  const entryInput = screen.getByLabelText(/entry price/i)
+  fireEvent.change(entryInput, { target: { value: '95000' } })
+  expect(screen.getByText('Unsaved changes')).toBeTruthy()
+
+  fireEvent.click(screen.getByRole('button', { name: 'Discard' }))
+  expect(entryInput.value).toBe('100000')
+  expect(screen.queryByText('Unsaved changes')).toBeNull()
+
+  fireEvent.change(entryInput, { target: { value: '95000' } })
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+  })
+  const savedMessages = screen.getAllByText('Position tracker saved.')
+  expect(savedMessages.some(el => el.classList.contains('sr-only'))).toBe(true)
+  expect(savedMessages.some(el => !el.classList.contains('sr-only'))).toBe(true)
+
+  fireEvent.click(screen.getByRole('button', { name: 'Clear tracker' }))
+  const dialog = screen.getByRole('dialog', { name: 'Clear position tracker?' })
+  await act(async () => {
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Clear tracker' }))
+  })
+  const clearedMessages = screen.getAllByText('Position tracker cleared.')
+  expect(clearedMessages.some(el => el.classList.contains('sr-only'))).toBe(true)
+  expect(clearedMessages.some(el => !el.classList.contains('sr-only'))).toBe(true)
 })
