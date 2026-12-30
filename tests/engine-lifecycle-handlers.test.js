@@ -782,7 +782,7 @@ it('admits the internal backup-resume start while paused but defers its retries 
 });
 
 describe('expectedDryRun admission guard', () => {
-  it('rejects regime:start with 409 when mode drifted without side effects or blocking startup status', async () => {
+  it('rejects regime:start with 409 when mode drifted without side effects or creating supervisor entry', async () => {
     const h = createHarness({
       getFundConfig: (exchange, pair) => ({ exchange, pair, dryRun: false }),
       isDryRunFund: () => false,
@@ -795,11 +795,12 @@ describe('expectedDryRun admission guard', () => {
     assert.match(rejected.error, /Fund mode is Live, expected Dry-Run/);
     assert.equal(h.calls.length, 0);
     assert.equal(h.regimeEngines.has(fundKey(EXCHANGE, PAIR_A)), false);
-    assert.equal(h.getStartStatus(EXCHANGE, PAIR_A)?.state, 'stopped');
+    assert.equal(h.getStartStatus(EXCHANGE, PAIR_A), null);
 
     const badPayload = await h.start({ expectedDryRun: 'true' }, EXCHANGE, PAIR_A);
     assert.equal(badPayload.success, false);
     assert.equal(badPayload.statusCode, 400);
+    assert.equal(h.getStartStatus(EXCHANGE, PAIR_A), null);
 
     // Matching expectedDryRun succeeds and passes the verified config snapshot
     const ok = await h.start({ expectedDryRun: false }, EXCHANGE, PAIR_A);
@@ -808,8 +809,35 @@ describe('expectedDryRun admission guard', () => {
     assert.equal(countOf(h.calls, 'engine.start', PAIR_A), 1);
   });
 
-  it('rejects regime:stop with 409 when running engine mode mismatches expectedDryRun', async () => {
-    const h = createHarness();
+  it('preserves the exact matching config snapshot verified in supervisor for createRegimeEngine', async () => {
+    let configReads = 0;
+    const firstSnapshot = { exchange: EXCHANGE, pair: PAIR_A, dryRun: true, tag: 'verified-snapshot' };
+    const driftedSnapshot = { exchange: EXCHANGE, pair: PAIR_A, dryRun: false, tag: 'drifted-snapshot' };
+    /** @type {any} */
+    let receivedConfig = null;
+    const h = createHarness({
+      getFundConfig: () => {
+        configReads++;
+        return configReads === 1 ? firstSnapshot : driftedSnapshot;
+      },
+      isDryRunFund: () => configReads <= 1,
+      createRegimeEngine: (exchange, pair, fundConfig) => {
+        receivedConfig = fundConfig;
+        return createFakeEngine(h.calls, exchange, pair);
+      },
+    });
+
+    const ok = await h.start({ expectedDryRun: true }, EXCHANGE, PAIR_A);
+    assert.equal(ok.success, true);
+    assert.equal(configReads, 1, 'getFundConfig must be read once and reused from supervisor');
+    assert.strictEqual(receivedConfig, firstSnapshot);
+  });
+
+  it('rejects regime:stop with 409 when running engine mode mismatches expectedDryRun without calling beforeStop', async () => {
+    let beforeStopCalls = 0;
+    const h = createHarness({
+      beforeStop: () => { beforeStopCalls++; },
+    });
     const engine = {
       ...createFakeEngine(h.calls, EXCHANGE, PAIR_A, { status: { mode: 'RUNNING', isRunning: true } }),
       isDryRun: false,
@@ -820,11 +848,93 @@ describe('expectedDryRun admission guard', () => {
     assert.equal(rejected.success, false);
     assert.equal(rejected.statusCode, 409);
     assert.match(rejected.error, /Fund mode is Live, expected Dry-Run/);
+    assert.equal(beforeStopCalls, 0);
     assert.equal(countOf(h.calls, 'engine.stop', PAIR_A), 0);
     assert.equal(h.regimeEngines.has(fundKey(EXCHANGE, PAIR_A)), true);
 
     const ok = await h.stop({ expectedDryRun: false }, EXCHANGE, PAIR_A);
     assert.equal(ok.success, true);
+    assert.equal(beforeStopCalls, 1);
     assert.equal(countOf(h.calls, 'engine.stop', PAIR_A), 1);
+  });
+
+  for (const kind of ['auto', 'backup']) {
+    it(`leaves pending LIVE ${kind}-resume retry timer, running flag, and entry unchanged on stale PAPER stop/start`, async () => {
+      let beforeStopCalls = 0;
+      let shouldFail = true;
+      const h = retryHarness({
+        getFundConfig: (exchange, pair) => ({ exchange, pair, dryRun: false }),
+        isDryRunFund: () => false,
+        beforeStop: () => { beforeStopCalls++; },
+      });
+      const key = fundKey(EXCHANGE, PAIR_A);
+      h.runningFlags.set(key, true);
+      h.engineFactories.set(key, () => (shouldFail
+        ? { start: async () => { throw new Error('fetch failed'); }, stop: async () => {} }
+        : { ...createFakeEngine(h.calls, EXCHANGE, PAIR_A), isDryRun: false }));
+
+      if (kind === 'auto') {
+        await h.autoResumeFund(EXCHANGE, PAIR_A);
+      } else {
+        await h.resumeAfterBackup(EXCHANGE, PAIR_A);
+      }
+
+      assert.equal(h.timers.size, 1);
+      const [initialTimerId] = [...h.timers.keys()];
+      const initialStatus = h.getStartStatus(EXCHANGE, PAIR_A);
+      assert.equal(initialStatus?.state, 'retrying');
+      assert.equal(h.runningFlags.get(key), true);
+
+      // 1) Stale PAPER stop (expectedDryRun=true) must reject 409 before beforeStop/cancel/flag clear
+      const stopRejected = await h.stop({ expectedDryRun: true }, EXCHANGE, PAIR_A);
+      assert.equal(stopRejected.success, false);
+      assert.equal(stopRejected.statusCode, 409);
+      assert.match(stopRejected.error, /Fund mode is Live, expected Dry-Run/);
+      assert.equal(beforeStopCalls, 0);
+      assert.equal(h.timers.size, 1);
+      assert.equal([...h.timers.keys()][0], initialTimerId);
+      assert.equal(h.runningFlags.get(key), true);
+      assert.deepEqual(h.getStartStatus(EXCHANGE, PAIR_A), initialStatus);
+
+      // 2) Stale PAPER start (expectedDryRun=true) must reject 409 before cancelling/replacing entry
+      const startRejected = await h.start({ expectedDryRun: true }, EXCHANGE, PAIR_A);
+      assert.equal(startRejected.success, false);
+      assert.equal(startRejected.statusCode, 409);
+      assert.match(startRejected.error, /Fund mode is Live, expected Dry-Run/);
+      assert.equal(h.timers.size, 1);
+      assert.equal([...h.timers.keys()][0], initialTimerId);
+      assert.equal(h.runningFlags.get(key), true);
+      assert.deepEqual(h.getStartStatus(EXCHANGE, PAIR_A), initialStatus);
+
+      // 3) Preserved retry timer still recovers and starts the LIVE engine
+      shouldFail = false;
+      await h.fire();
+      assert.equal(h.timers.size, 0);
+      assert.equal(h.regimeEngines.has(key), true);
+      assert.equal(h.getStartStatus(EXCHANGE, PAIR_A)?.state, 'running');
+      assert.equal(h.runningFlags.get(key), true);
+    });
+  }
+
+  it('cancels pending LIVE retry on matching expectedDryRun=false stop', async () => {
+    let beforeStopCalls = 0;
+    const h = retryHarness({
+      getFundConfig: (exchange, pair) => ({ exchange, pair, dryRun: false }),
+      isDryRunFund: () => false,
+      beforeStop: () => { beforeStopCalls++; },
+    });
+    const key = fundKey(EXCHANGE, PAIR_A);
+    h.runningFlags.set(key, true);
+    h.engineFactories.set(key, () => ({ start: async () => { throw new Error('fetch failed'); }, stop: async () => {} }));
+
+    await h.autoResumeFund(EXCHANGE, PAIR_A);
+    assert.equal(h.timers.size, 1);
+
+    const stopped = await h.stop({ expectedDryRun: false }, EXCHANGE, PAIR_A);
+    assert.equal(stopped.success, true);
+    assert.equal(beforeStopCalls, 1);
+    assert.equal(h.timers.size, 0);
+    assert.equal(h.runningFlags.get(key), false);
+    assert.equal(h.getStartStatus(EXCHANGE, PAIR_A)?.state, 'stopped');
   });
 });

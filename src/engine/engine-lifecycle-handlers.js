@@ -104,7 +104,25 @@ const registerEngineLifecycleHandlers = (registry, deps) => {
     return result;
   };
 
-  const startAttempt = async (payload, exchange, pair, isCurrent) => {
+  const resolveMode = (exchange, pair) => {
+    const key = fundKey(exchange, pair);
+    const engine = regimeEngines.get(key);
+    if (engine) {
+      const engineDryRun = engine.isDryRun !== undefined
+        ? Boolean(engine.isDryRun)
+        : (engine.getStatus?.()?.isDryRun !== undefined ? Boolean(engine.getStatus().isDryRun) : null);
+      if (engineDryRun !== null) {
+        return { actualDryRun: engineDryRun, fundConfig: null };
+      }
+    }
+    const fundConfig = getFundConfig(exchange, pair);
+    const actualDryRun = fundConfig && Object.hasOwn(fundConfig, 'dryRun')
+      ? fundConfig.dryRun === true
+      : Boolean(isDryRunFund(exchange, pair));
+    return { actualDryRun, fundConfig };
+  };
+
+  const startAttempt = async (payload, exchange, pair, isCurrent, verifiedFundConfig = null) => {
     const resolvedPair = resolvePair(exchange, pair);
     const key = fundKey(exchange, resolvedPair);
     const label = fundLabel(exchange, resolvedPair);
@@ -126,14 +144,16 @@ const registerEngineLifecycleHandlers = (registry, deps) => {
       return { success: false, error: 'A ledger write is in progress for this fund — click Start again once it finishes', retryable: true };
     }
 
-    // When the caller confirmed a specific mode (Dry-Run vs Live), load the
-    // authoritative fundConfig once before any side effects and reuse that
-    // exact snapshot for createRegimeEngine so a concurrent config write while
-    // queued cannot flip Dry-Run -> Live between confirmation and admission.
+    // When the caller confirmed a specific mode (Dry-Run vs Live), reuse the
+    // authoritative fundConfig snapshot verified by the supervisor (or load it
+    // once before any side effects) so a concurrent config write while queued
+    // cannot flip Dry-Run -> Live between confirmation and admission.
     /** @type {Record<string, any> | null} */
-    let preloadedFundConfig = null;
+    let preloadedFundConfig = verifiedFundConfig ?? null;
     if (expectedDryRun !== null) {
-      preloadedFundConfig = getFundConfig(exchange, resolvedPair);
+      if (!preloadedFundConfig) {
+        preloadedFundConfig = getFundConfig(exchange, resolvedPair);
+      }
       const actualDryRun = preloadedFundConfig && Object.hasOwn(preloadedFundConfig, 'dryRun')
         ? preloadedFundConfig.dryRun === true
         : Boolean(isDryRunFund(exchange, resolvedPair));
@@ -253,7 +273,7 @@ const registerEngineLifecycleHandlers = (registry, deps) => {
   };
   const supervisor = createFundStartSupervisor({
     startAttempt, fundKey, resolvePair, regimeEngines,
-    saveRegimeRunningFlag, logger,
+    saveRegimeRunningFlag, logger, resolveMode,
     isPaused: deps.isPaused,
     beforeStop: deps.beforeStop, beforeCancelAll: deps.beforeCancelAll,
     setTimer: deps.setTimer, clearTimer: deps.clearTimer,

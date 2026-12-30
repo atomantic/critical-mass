@@ -14,6 +14,7 @@ const isTransientStartError = (error) => {
 /** One owner per fund across boot, manual requests, retry callbacks and stop. */
 const createFundStartSupervisor = ({
   startAttempt, fundKey, resolvePair, regimeEngines, saveRegimeRunningFlag, logger,
+  resolveMode = /** @type {((exchange: string, pair: string) => { actualDryRun: boolean, fundConfig?: Record<string, any> | null } | null) | null} */ (null),
   beforeStop = (/** @type {string} */ _fundKey) => {}, beforeCancelAll = () => {},
   isPaused = () => refuseDuringMaintenance('regime:start'),
   setTimer = /** @type {(callback: () => void, delay: number) => NodeJS.Timeout} */ (setTimeout),
@@ -22,20 +23,47 @@ const createFundStartSupervisor = ({
   const entries = new Map();
   const stopping = new Map();
   let shuttingDown = false;
+  const checkExpectedMode = (payload, exchange, pair) => {
+    const rawExpectedDryRun = payload?.expectedDryRun;
+    if (rawExpectedDryRun !== undefined && rawExpectedDryRun !== null && typeof rawExpectedDryRun !== 'boolean') {
+      return {
+        rejection: { success: false, statusCode: 400, exchange, pair, error: 'expectedDryRun must be a boolean' },
+        fundConfig: null,
+      };
+    }
+    const expectedDryRun = typeof rawExpectedDryRun === 'boolean' ? rawExpectedDryRun : null;
+    if (expectedDryRun !== null && resolveMode) {
+      const modeSnapshot = resolveMode(exchange, pair);
+      if (modeSnapshot && modeSnapshot.actualDryRun !== expectedDryRun) {
+        return {
+          rejection: {
+            success: false,
+            statusCode: 409,
+            exchange,
+            pair,
+            error: `Fund mode is ${modeSnapshot.actualDryRun ? 'Dry-Run' : 'Live'}, expected ${expectedDryRun ? 'Dry-Run' : 'Live'}`,
+          },
+          fundConfig: null,
+        };
+      }
+      return { rejection: null, fundConfig: modeSnapshot?.fundConfig ?? null };
+    }
+    return { rejection: null, fundConfig: null };
+  };
   const cancel = (entry) => {
     entry.desired = false;
     if (entry.timer) clearTimer(entry.timer);
     entry.timer = null;
     entry.state = 'stopped';
   };
-  const attempt = (entry, payload) => {
+  const attempt = (entry, payload, preloadedFundConfig = null) => {
     entry.state = 'starting';
     entry.promise = Promise.resolve().then(async () => {
       if (!entry.desired || shuttingDown) return { success: false, error: 'Engine start cancelled' };
       const current = () => entry.desired && !shuttingDown;
       let result;
       try {
-        result = await startAttempt(payload, entry.exchange, entry.pair, current);
+        result = await startAttempt(payload, entry.exchange, entry.pair, current, preloadedFundConfig);
       } catch (err) {
         logger(entry.exchange, entry.pair).error(`Fund startup blocked: ${err.message}`, { error: err.message });
         result = { success: false, error: 'Fund startup failed — see engine logs for details', needsOperator: true };
@@ -78,6 +106,8 @@ const createFundStartSupervisor = ({
   // closed; any retry it schedules still waits for the gate (timer above).
   const begin = async (payload, exchange, pair, automatic, internal = false) => {
     pair = resolvePair(exchange, pair);
+    const { rejection, fundConfig } = checkExpectedMode(payload, exchange, pair);
+    if (rejection) return rejection;
     const key = fundKey(exchange, pair);
     if (shuttingDown || stopping.has(key) || automatic && !internal && isPaused()) return Promise.resolve({ success: false, error: 'Engine lifecycle is stopping or paused' });
     const previous = entries.get(key);
@@ -85,14 +115,12 @@ const createFundStartSupervisor = ({
     if (previous) cancel(previous);
     const entry = { exchange, pair, automatic, desired: true, attempts: 0, state: 'starting', promise: null, timer: null, error: null, nextRetryAt: null };
     entries.set(key, entry);
-    return attempt(entry, payload);
+    return attempt(entry, payload, fundConfig);
   };
   const wrapStop = (stopFund) => async (payload, exchange, pair) => {
     pair = resolvePair(exchange, pair);
-    const rawExpectedDryRun = payload?.expectedDryRun;
-    if (rawExpectedDryRun !== undefined && rawExpectedDryRun !== null && typeof rawExpectedDryRun !== 'boolean') {
-      return { success: false, statusCode: 400, exchange, pair, error: 'expectedDryRun must be a boolean' };
-    }
+    const { rejection } = checkExpectedMode(payload, exchange, pair);
+    if (rejection) return rejection;
     const key = fundKey(exchange, pair);
     if (stopping.has(key)) return stopping.get(key);
     // Cancel retained backup recovery synchronously, then join it before handover.
