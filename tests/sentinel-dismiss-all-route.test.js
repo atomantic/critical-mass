@@ -116,7 +116,7 @@ describe('DELETE /api/sentinel/alerts confirmation fence', () => {
     /** @type {Record<string, Function>} */
     const deletes = {};
     let clears = 0;
-    let status = { totalAlerts: 2, undismissedAlerts: 1, alertRevision: 8 };
+    let status = { totalAlerts: 2, undismissedAlerts: 1, alertRevision: 8, alertEpoch: 'epoch-a' };
     const sentinelService = {
       getStatus: () => status, getAlerts: () => [{ id: 'a' }, { id: 'b' }],
       forcePoll: async () => {}, dismissAlert: () => false, clearAlerts: () => { clears++; },
@@ -127,7 +127,7 @@ describe('DELETE /api/sentinel/alerts confirmation fence', () => {
       { sentinelService, getSentinelConfig: () => ({}), updateSentinelConfig: () => ({}) },
     );
     const handler = deletes['/api/sentinel/alerts'];
-    const confirmed = { expectedTotal: 2, expectedUndismissed: 1, expectedRevision: 7 };
+    const confirmed = { expectedTotal: 2, expectedUndismissed: 1, expectedRevision: 7, expectedEpoch: 'epoch-a' };
     const staleRevision = response();
     handler({ body: confirmed }, staleRevision);
     assert.equal(staleRevision.statusCode, 409);
@@ -159,4 +159,65 @@ describe('DELETE /api/sentinel/alerts confirmation fence', () => {
     assert.equal(legacy.statusCode, 200);
     assert.equal(clears, 3);
   });
+});
+
+it('does not accept a previous process epoch even when revision and counts restart identically', () => {
+  const makeService = (id) => createSentinelService(
+    { to: () => ({ emit: () => {} }) },
+    {
+      readJSON: (file) => path.basename(file) === 'sentinel-state.json'
+        ? { alerts: [{ id, severity: 'critical', detectedAt: new Date().toISOString(), dismissed: false }] }
+        : null,
+      writeJSON: () => {},
+      DATA_DIR: path.join(os.tmpdir(), `cm-sentinel-clear-epoch-${process.pid}`),
+      getSentinelConfig: () => ({ enabled: false, feeds: [], keywords: { critical: [], warning: [], info: [] } }),
+      fetchAllFeeds: async () => [],
+    },
+  );
+  const oldService = makeService('old-cohort');
+  const restarted = makeService('new-cohort');
+  const oldStatus = oldService.getStatus();
+  const currentStatus = restarted.getStatus();
+  assert.equal(oldStatus.alertRevision, 1);
+  assert.equal(currentStatus.alertRevision, oldStatus.alertRevision);
+  assert.equal(currentStatus.totalAlerts, oldStatus.totalAlerts);
+  assert.equal(currentStatus.undismissedAlerts, oldStatus.undismissedAlerts);
+  assert.notEqual(currentStatus.alertEpoch, oldStatus.alertEpoch);
+
+  /** @type {Record<string, Function>} */
+  const routes = {};
+  registerSentinelRoutes(
+    { get: (p, fn) => { routes['GET ' + p] = fn; }, post() {}, put() {}, patch() {}, delete: (p, fn) => { routes['DELETE ' + p] = fn; } },
+    { sentinelService: restarted, getSentinelConfig: () => ({}), updateSentinelConfig: () => ({}) },
+  );
+  const page = response();
+  routes['GET /api/sentinel/alerts']({ query: { limit: '1' } }, page);
+  assert.equal(page.body.alertEpoch, currentStatus.alertEpoch);
+  assert.equal(page.body.alertRevision, currentStatus.alertRevision);
+  const status = response();
+  routes['GET /api/sentinel/status']({}, status);
+  assert.equal(status.body.alertEpoch, page.body.alertEpoch);
+
+  const stale = response();
+  routes['DELETE /api/sentinel/alerts']({ body: {
+    expectedTotal: oldStatus.totalAlerts, expectedUndismissed: oldStatus.undismissedAlerts,
+    expectedRevision: oldStatus.alertRevision, expectedEpoch: oldStatus.alertEpoch,
+  } }, stale);
+  assert.equal(stale.statusCode, 409);
+  assert.deepEqual(restarted.getAlerts().map(alert => alert.id), ['new-cohort']);
+  const missingEpoch = response();
+  routes['DELETE /api/sentinel/alerts']({ body: {
+    expectedTotal: currentStatus.totalAlerts, expectedUndismissed: currentStatus.undismissedAlerts,
+    expectedRevision: currentStatus.alertRevision,
+  } }, missingEpoch);
+  assert.equal(missingEpoch.statusCode, 400);
+  assert.deepEqual(restarted.getAlerts().map(alert => alert.id), ['new-cohort']);
+
+  const approved = response();
+  routes['DELETE /api/sentinel/alerts']({ body: {
+    expectedTotal: currentStatus.totalAlerts, expectedUndismissed: currentStatus.undismissedAlerts,
+    expectedRevision: currentStatus.alertRevision, expectedEpoch: currentStatus.alertEpoch,
+  } }, approved);
+  assert.equal(approved.statusCode, 200);
+  assert.equal(restarted.getAlerts().length, 0);
 });

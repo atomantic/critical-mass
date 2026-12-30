@@ -222,7 +222,7 @@ const pagedEnvelope = (all, paging) => {
 /** @typedef {RouteRegistrar} MonitorRouteRegistrar */
 /** @typedef {{value: object} | {errors: string[]} | {error: string}} MonitorConfigValidation */
 /** @typedef {Pick<ReturnType<typeof import('../gateway/poll-monitor').createPollMonitor>, 'forcePoll'|'dismissAlert'|'dismissAllAlerts'|'clearAlerts'|'applyConfig'>
- *   & {getStatus: () => {alertRevision?: number, [key: string]: any}, getAlerts: (filter: Record<string, unknown>) => object[], getAlertRevision?: () => number}} MonitorRouteService */
+ *   & {getStatus: () => {alertRevision?: number, [key: string]: any}, getAlerts: (filter: Record<string, unknown>) => object[], getAlertRevision?: () => number, getAlertEpoch?: () => string}} MonitorRouteService */
 /**
  * Register the alert, polling and configuration endpoints shared by the monitors.
  * @param {MonitorRouteRegistrar} app
@@ -257,6 +257,7 @@ const registerMonitorRoutes = (app, prefix, monitor, {
     res.json({
       ...pagedEnvelope(monitor.getAlerts(getAlertFilter(req.query)), parsePaging(req.query)),
       ...(Number.isInteger(alertRevision) ? { alertRevision } : {}),
+      ...(typeof monitor.getAlertEpoch === 'function' ? { alertEpoch: monitor.getAlertEpoch() } : {}),
     });
   });
 

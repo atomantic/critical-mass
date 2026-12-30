@@ -61,6 +61,9 @@ const seenSourceKey = (source) => source === null || source === undefined
  * @param {number} [deps.aiClassifyDeadlineMs] - Per-poll AI classification deadline override for tests
  */
 const createSentinelService = (io, deps) => {
+  // Poll-monitor revisions restart at 1 when recreated. A fresh opaque
+  // identity prevents a previous process's confirmation matching this one.
+  const alertEpoch = randomUUID();
   const { readJSON, writeJSON, asyncJsonWriter, DATA_DIR, getSentinelConfig, fetchAllFeeds: fetchFeeds = fetchAllFeeds,
     providers, classifyByAI: classifyAI = (item, config, signal) => classifyByAI(providers, item, config, signal, aiStatus),
     aiClassifyDeadlineMs = AI_CLASSIFY_DEADLINE_MS } = deps;
@@ -475,6 +478,7 @@ const createSentinelService = (io, deps) => {
       warningAlerts,
       undismissedAlerts,
       nextBannerExpiryAt: Number.isFinite(nextBannerExpiryAt) ? nextBannerExpiryAt : null,
+      alertEpoch,
       seenItems: seenGuids.size,
       aiLastError: aiStatus.lastError,
       aiLastErrorAt: aiStatus.lastErrorAt,
@@ -539,7 +543,7 @@ const createSentinelService = (io, deps) => {
     return cachedSortedAlerts;
   };
 
-  return createPollMonitor({
+  const monitor = createPollMonitor({
     name: 'Sentinel',
     room: 'sentinel',
     io,
@@ -580,6 +584,7 @@ const createSentinelService = (io, deps) => {
     },
     migrateAlert,
   });
+  return { ...monitor, getAlertEpoch: () => alertEpoch };
 };
 
 module.exports = { createSentinelService, MAX_SEEN_GUIDS };

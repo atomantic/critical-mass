@@ -254,7 +254,7 @@ describe('SentinelProvider route transitions and announcement ordering', () => {
           criticalAlerts: 1,
           warningAlerts: 0,
           undismissedAlerts: 1,
-          alertRevision: 7,
+          alertRevision: 7, alertEpoch: 'epoch-a',
           config: baseConfig,
         })
       }
@@ -276,7 +276,7 @@ describe('SentinelProvider route transitions and announcement ordering', () => {
 
     // Unchanged alertRevision on sentinel:status updates status without refetching alerts.
     pollCount = 2
-    socket.emit('sentinel:status', { pollCount: 2, alertRevision: 7 })
+    socket.emit('sentinel:status', { pollCount: 2, alertRevision: 7, alertEpoch: 'epoch-a' })
     await waitFor(() => expect(countStatusCalls()).toBe(2), { timeout: 4000 })
     expect(countAlertCalls()).toBe(1)
 
@@ -287,7 +287,7 @@ describe('SentinelProvider route transitions and announcement ordering', () => {
 
     // Unchanged alertRevision on /sentinel updates poll metadata with zero alert refetches.
     pollCount = 3
-    socket.emit('sentinel:status', { pollCount: 3, alertRevision: 7 })
+    socket.emit('sentinel:status', { pollCount: 3, alertRevision: 7, alertEpoch: 'epoch-a' })
     await screen.findByText('Polls: 3', {}, { timeout: 4000 })
     expect(countAlertCalls()).toBe(2)
   })
@@ -312,7 +312,7 @@ describe('SentinelProvider route transitions and announcement ordering', () => {
           criticalAlerts: dismissed ? 0 : 1,
           warningAlerts: dismissed ? 0 : 199,
           undismissedAlerts: dismissed ? 0 : 200,
-          alertRevision: dismissed ? 2 : 1,
+          alertRevision: dismissed ? 2 : 1, alertEpoch: 'epoch-a',
           config: baseConfig,
         })
       }
@@ -373,7 +373,7 @@ describe('SentinelProvider route transitions and announcement ordering', () => {
           criticalAlerts: 1,
           warningAlerts: 1199,
           undismissedAlerts: 1200,
-          alertRevision,
+          alertRevision, alertEpoch: 'epoch-a',
           config: baseConfig,
         })
       }
@@ -408,7 +408,7 @@ describe('SentinelProvider route transitions and announcement ordering', () => {
 
     // A changed alertRevision refreshes ONLY the 2 loaded pages (offset=0 and offset=50), not all 40 pages.
     alertRevision = 2
-    socket.emit('sentinel:status', { pollCount: 2, alertRevision: 2 })
+    socket.emit('sentinel:status', { pollCount: 2, alertRevision: 2, alertEpoch: 'epoch-a' })
     await screen.findByText('Polls: 2', {}, { timeout: 4000 })
     await waitFor(() => {
       expect(api.calls.filter(c => new URL(c.url).pathname === '/api/sentinel/alerts')).toHaveLength(4)
@@ -429,7 +429,7 @@ describe('Sentinel partial snapshots and active-window changes', () => {
       if (url === '/api/sentinel/status') return jsonReply({
         running: true, pollCount: expired ? 2 : 1, totalAlerts: 2,
         activeAlerts: expired ? 1 : 2, criticalAlerts: expired ? 0 : 1,
-        warningAlerts: 1, undismissedAlerts: 2, alertRevision: 7, config: baseConfig,
+        warningAlerts: 1, undismissedAlerts: 2, alertRevision: 7, alertEpoch: 'epoch-a', config: baseConfig,
       })
       return jsonReply({
         items: [{
@@ -443,7 +443,7 @@ describe('Sentinel partial snapshots and active-window changes', () => {
     render(<Shell isSentinelRoute={false} />)
     expect((await screen.findByRole('link', { name: /View details/ })).textContent).toContain('Expired critical')
     expired = true
-    socket.emit('sentinel:status', { pollCount: 2, alertRevision: 7 })
+    socket.emit('sentinel:status', { pollCount: 2, alertRevision: 7, alertEpoch: 'epoch-a' })
     await waitFor(() => {
       const link = screen.getByRole('link', { name: /View details/ })
       expect(link.textContent).toContain('Remaining warning')
@@ -468,7 +468,7 @@ describe('Sentinel partial snapshots and active-window changes', () => {
         if (url === '/api/sentinel/status') return jsonReply({
           running: false, totalAlerts: 2, activeAlerts: expired ? 1 : 2,
           criticalAlerts: expired ? 0 : 1, warningAlerts: 1, undismissedAlerts: 2,
-          alertRevision: 7, config: baseConfig,
+          alertRevision: 7, alertEpoch: 'epoch-a', config: baseConfig,
         })
         return jsonReply({
           items: [expired
@@ -496,10 +496,10 @@ describe('Sentinel partial snapshots and active-window changes', () => {
     mockApi(['GET /api/sentinel/status', 'GET /api/sentinel/alerts?limit=50'], async url => {
       if (url.endsWith('/status')) return jsonReply({
         running: true, totalAlerts: 1, activeAlerts: 1, criticalAlerts: 1,
-        warningAlerts: 0, undismissedAlerts: 1, alertRevision: 7, config: baseConfig,
+        warningAlerts: 0, undismissedAlerts: 1, alertRevision: 7, alertEpoch: 'epoch-a', config: baseConfig,
       })
       await pageGate.promise
-      return jsonReply({ items: [{ id: 'c1', severity: 'critical', title: 'Details arrived', detectedAt: now }], total: 1, limit: 50, offset: 0, alertRevision: 7 })
+      return jsonReply({ items: [{ id: 'c1', severity: 'critical', title: 'Details arrived', detectedAt: now }], total: 1, limit: 50, offset: 0, alertRevision: 7, alertEpoch: 'epoch-a' })
     })
     render(<Shell isSentinelRoute />)
     const link = await screen.findByRole('link', { name: /View details/ })
@@ -523,12 +523,12 @@ describe('Sentinel partial snapshots and active-window changes', () => {
         if (url === '/api/sentinel/status') return jsonReply({
           running: false, totalAlerts: 51, activeAlerts: expired ? 50 : 51,
           criticalAlerts: expired ? 0 : 1, warningAlerts: 50, undismissedAlerts: 51,
-          alertRevision: 7, nextBannerExpiryAt: expired ? Date.parse(now) + 48 * 60 * 60 * 1000 + 1 : expires,
+          alertRevision: 7, alertEpoch: 'epoch-a', nextBannerExpiryAt: expired ? Date.parse(now) + 48 * 60 * 60 * 1000 + 1 : expires,
           config: baseConfig,
         })
         return jsonReply({
           items: Array.from({ length: 50 }, (_, i) => ({ id: 'w' + i, severity: 'warning', title: 'Warning ' + i, detectedAt: now, dismissed: false })),
-          total: 51, limit: 50, offset: 0, alertRevision: 7,
+          total: 51, limit: 50, offset: 0, alertRevision: 7, alertEpoch: 'epoch-a',
         })
       })
       render(<Shell isSentinelRoute />)
@@ -554,7 +554,7 @@ describe('Sentinel partial snapshots and active-window changes', () => {
       ], async url => {
         if (url === '/api/sentinel/status') return jsonReply({
           running: false, totalAlerts: 51, activeAlerts: 51, criticalAlerts: 1,
-          warningAlerts: 50, alertRevision: 7, config: baseConfig,
+          warningAlerts: 50, alertRevision: 7, alertEpoch: 'epoch-a', config: baseConfig,
         })
         return jsonReply({ items: [{ id:'c1', severity:'critical', title:'Critical', detectedAt:now }], total:1, limit:10, offset:0 })
       })
@@ -588,7 +588,7 @@ describe('Sentinel partial snapshots and active-window changes', () => {
         running: true, pollCount: 1, totalAlerts: 51,
         activeAlerts: dismissed ? 1 : 51, criticalAlerts: 1,
         warningAlerts: dismissed ? 0 : 50, undismissedAlerts: dismissed ? 1 : 51,
-        alertRevision: dismissed ? 2 : 1, config: baseConfig,
+        alertRevision: dismissed ? 2 : 1, alertEpoch: 'epoch-a', config: baseConfig,
       })
       if (options?.method === 'POST') {
         dismissBodies.push(JSON.parse(options.body))
@@ -640,7 +640,7 @@ describe('Sentinel partial snapshots and active-window changes', () => {
         statusReads++
         const count = statusReads === 1 ? 1 : 51
         return jsonReply({ running: true, totalAlerts: count, activeAlerts: count,
-          criticalAlerts: 0, warningAlerts: count, undismissedAlerts: count, alertRevision: statusReads, config: baseConfig })
+          criticalAlerts: 0, warningAlerts: count, undismissedAlerts: count, alertRevision: statusReads, alertEpoch: 'epoch-a', config: baseConfig })
       }
       return jsonReply({
         items: Array.from({ length: 50 }, (_, i) => ({
@@ -657,6 +657,29 @@ describe('Sentinel partial snapshots and active-window changes', () => {
     expect(statusReads).toBe(2)
   })
 
+  it('re-reads the same numeric revision/count when the gateway epoch changes', async () => {
+    const socket = fakeRealtime({ shared: true, startConnected: true })
+    const now = new Date().toISOString()
+    let epoch = 'old-boot'
+    const api = mockApi([
+      'GET /api/sentinel/status',
+      'GET /api/sentinel/alerts?activeOnly=true&severities=critical&limit=10',
+    ], async url => {
+      if (url.endsWith('/status')) return jsonReply({
+        running: true, totalAlerts: 1, activeAlerts: 1, criticalAlerts: 1, warningAlerts: 0,
+        undismissedAlerts: 1, alertRevision: 1, alertEpoch: epoch, config: baseConfig,
+      })
+      return jsonReply({ items: [{ id: epoch, severity: 'critical', title: epoch, detectedAt: now }],
+        total: 1, limit: 10, offset: 0, alertRevision: 1, alertEpoch: epoch })
+    })
+    render(<Shell isSentinelRoute={false} />)
+    expect((await screen.findByRole('link', { name: /View details/ })).textContent).toContain('old-boot')
+    epoch = 'new-boot'
+    socket.emit('sentinel:status', { alertRevision: 1, alertEpoch: epoch })
+    await waitFor(() => expect(screen.getByRole('link', { name: /View details/ }).textContent).toContain('new-boot'), { timeout: 4000 })
+    expect(api.calls.filter(c => new URL(c.url).pathname === '/api/sentinel/alerts')).toHaveLength(2)
+  })
+
   it('does not clear a changed cohort after the operator confirms an older revision', async () => {
     fakeRealtime({ shared: true, startConnected: true })
     const now = new Date().toISOString()
@@ -666,7 +689,7 @@ describe('Sentinel partial snapshots and active-window changes', () => {
     ], async (url, options) => {
       if (url === '/api/sentinel/status') return jsonReply({
         running: true, totalAlerts: 2, activeAlerts: 2, criticalAlerts: 0,
-        warningAlerts: 2, undismissedAlerts: 2, alertRevision: 7, config: baseConfig,
+        warningAlerts: 2, undismissedAlerts: 2, alertRevision: 7, alertEpoch: 'epoch-a', config: baseConfig,
       })
       if (options?.method === 'DELETE') {
         clearBodies.push(JSON.parse(options.body))
@@ -680,7 +703,7 @@ describe('Sentinel partial snapshots and active-window changes', () => {
     expect(await screen.findByRole('heading', { name: 'Clear all 2 alerts?' })).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Clear alerts' }))
     await screen.findByText(/Alerts changed since confirmation/)
-    expect(clearBodies).toEqual([{ expectedTotal: 2, expectedUndismissed: 2, expectedRevision: 7 }])
+    expect(clearBodies).toEqual([{ expectedTotal: 2, expectedUndismissed: 2, expectedRevision: 7, expectedEpoch: 'epoch-a' }])
     expect(screen.getByRole('dialog')).toBeTruthy()
     expect(screen.getByRole('heading', { name: 'First warning' })).toBeTruthy()
   })

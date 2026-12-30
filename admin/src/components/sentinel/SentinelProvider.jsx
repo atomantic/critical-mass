@@ -30,7 +30,7 @@ const alertStateSignature = (statusData) => {
   const fields = ['totalAlerts', 'activeAlerts', 'criticalAlerts', 'warningAlerts', 'undismissedAlerts']
   const hasRevision = typeof statusData.alertRevision === 'number'
   if (!hasRevision && !fields.some(field => typeof statusData[field] === 'number')) return null
-  return JSON.stringify([statusData.alertRevision, statusData.config?.enabled, ...fields.map(field => statusData[field])])
+  return JSON.stringify([statusData.alertEpoch, statusData.alertRevision, statusData.config?.enabled, ...fields.map(field => statusData[field])])
 }
 
 const computeBannerCounts = (items, filtered, statusData, pageTotal, criticalOnly) => {
@@ -79,7 +79,9 @@ async function fetchAlertPages(options, pageCount) {
   let totalKnown = Number.isSafeInteger(first.data.total) && first.data.total >= firstItems.length
   const total = totalKnown ? first.data.total : firstItems.length
   const firstRevision = Number.isSafeInteger(first.data.alertRevision) ? first.data.alertRevision : null
+  const firstEpoch = typeof first.data.alertEpoch === 'string' ? first.data.alertEpoch : null
   let snapshotRevision = firstRevision
+  let snapshotEpoch = firstEpoch
   const pageSize = firstItems.length
   const targetPages = pageSize > 0
     ? Math.min(pageCount, Math.ceil(total / pageSize))
@@ -109,9 +111,11 @@ async function fetchAlertPages(options, pageCount) {
           }
           if (result.data.total !== total) totalKnown = false
           const revision = Number.isSafeInteger(result.data.alertRevision) ? result.data.alertRevision : null
-          if (revision !== firstRevision) {
+          const epoch = typeof result.data.alertEpoch === 'string' ? result.data.alertEpoch : null
+          if (revision !== firstRevision || epoch !== firstEpoch) {
             totalKnown = false
             snapshotRevision = null
+            snapshotEpoch = null
           }
           results[index] = result.data.items
         }
@@ -144,6 +148,7 @@ async function fetchAlertPages(options, pageCount) {
       total,
       totalKnown,
       snapshotRevision,
+      snapshotEpoch,
       loadedPages: Math.max(1, targetPages),
     },
   }
@@ -438,6 +443,7 @@ export default function SentinelProvider({ isSentinelRoute = false, children }) 
   const alertTotal = alertsPayload?.total ?? (allAlerts?.length ?? 0)
   const alertTotalKnown = alertsPayload?.totalKnown === true
   const alertSnapshotRevision = alertsPayload?.snapshotRevision ?? null
+  const alertSnapshotEpoch = alertsPayload?.snapshotEpoch ?? null
 
   const loadMoreAlerts = useCallback(async () => {
     if (loadMoreControllerRef.current || !allAlertsRef.current) return { ok: true }
@@ -467,13 +473,15 @@ export default function SentinelProvider({ isSentinelRoute = false, children }) 
         const validTotal = Number.isSafeInteger(result.data.total) && result.data.total >= nextItems.length
         const nextTotal = validTotal ? result.data.total : Math.max(prev?.total ?? 0, nextItems.length)
         const revision = Number.isSafeInteger(result.data.alertRevision) ? result.data.alertRevision : null
-        const sameRevision = revision === (prev?.snapshotRevision ?? null)
+        const epoch = typeof result.data.alertEpoch === 'string' ? result.data.alertEpoch : null
+        const sameRevision = revision === (prev?.snapshotRevision ?? null) && epoch === (prev?.snapshotEpoch ?? null)
         const totalKnown = validTotal && prev?.totalKnown === true && result.data.total === prev.total && sameRevision
         return {
           items: nextItems,
           total: nextTotal,
           totalKnown,
           snapshotRevision: sameRevision ? revision : null,
+          snapshotEpoch: sameRevision ? epoch : null,
           loadedPages: items.length > 0 ? alertPagesRef.current + 1 : alertPagesRef.current,
         }
       })
@@ -519,13 +527,14 @@ export default function SentinelProvider({ isSentinelRoute = false, children }) 
       if (!Array.isArray(nextItems)) return null
       if (nextItems.length === 0) {
         alertPagesRef.current = 1
-        return { items: nextItems, total: 0, totalKnown: true, snapshotRevision: null, loadedPages: 1 }
+        return { items: nextItems, total: 0, totalKnown: true, snapshotRevision: null, snapshotEpoch: null, loadedPages: 1 }
       }
       return {
         items: nextItems,
         total: Math.max(prev?.total ?? nextItems.length, nextItems.length),
         totalKnown: prev?.totalKnown === true,
         snapshotRevision: null,
+        snapshotEpoch: null,
         loadedPages: prev?.loadedPages ?? alertPagesRef.current,
       }
     })
@@ -748,6 +757,7 @@ export default function SentinelProvider({ isSentinelRoute = false, children }) 
     alertTotal,
     alertTotalKnown,
     alertSnapshotRevision,
+    alertSnapshotEpoch,
     alertsError,
     alertsLoading,
     loadingMore,
@@ -770,6 +780,7 @@ export default function SentinelProvider({ isSentinelRoute = false, children }) 
     alertTotal,
     alertTotalKnown,
     alertSnapshotRevision,
+    alertSnapshotEpoch,
     alertsError,
     alertsLoading,
     loadingMore,

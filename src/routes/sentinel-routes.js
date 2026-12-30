@@ -90,17 +90,19 @@ const validateConfirmedClear = (monitor, body) => {
   if (body == null || (typeof body === 'object' && !Array.isArray(body) && Object.keys(body).length === 0)) return null;
   const invalid = { status: 400, error: 'Invalid alert clear confirmation' };
   if (typeof body !== 'object' || Array.isArray(body)) return invalid;
-  const { expectedTotal, expectedUndismissed, expectedRevision, expectedIds } = body;
+  const { expectedTotal, expectedUndismissed, expectedRevision, expectedEpoch, expectedIds } = body;
   if (!Number.isSafeInteger(expectedTotal) || expectedTotal < 0
     || !Number.isSafeInteger(expectedUndismissed) || expectedUndismissed < 0 || expectedUndismissed > expectedTotal
     || (expectedRevision !== undefined && (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0))
+    || (expectedEpoch !== undefined && (typeof expectedEpoch !== 'string' || !expectedEpoch))
+    || ((expectedRevision === undefined) !== (expectedEpoch === undefined))
     || (expectedIds !== undefined && (!Array.isArray(expectedIds) || expectedIds.length !== expectedTotal
       || expectedIds.some(id => typeof id !== 'string') || new Set(expectedIds).size !== expectedTotal))
     || (expectedRevision === undefined && expectedIds === undefined)) return invalid;
   const current = monitor.getStatus();
   const conflict = { status: 409, error: 'Alerts changed since confirmation. Cancel and review the current count before clearing them.' };
   if (current.totalAlerts !== expectedTotal || current.undismissedAlerts !== expectedUndismissed
-    || (expectedRevision !== undefined && current.alertRevision !== expectedRevision)) return conflict;
+    || (expectedRevision !== undefined && (current.alertRevision !== expectedRevision || current.alertEpoch !== expectedEpoch))) return conflict;
   if (expectedIds !== undefined) {
     const actual = monitor.getAlerts({});
     const ids = new Set(expectedIds);
