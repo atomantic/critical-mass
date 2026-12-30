@@ -648,9 +648,13 @@ const createManualTradeImporter = ({
     // while a concurrent request is deciding whether to replace it, and the
     // buy's lock because settling writes the buy's ledger rows.
     const { buyOrderId } = trade;
-    const result = await withBuyThenSellLock(buyOrderId, recoveryLockKey(trade), async () =>
-      // The attempt was replaced while we waited: take the new buy's lock.
-      (store.getById(tradeId).buyOrderId === buyOrderId ? checkPendingBuyLocked(tradeId) : null));
+    const result = await withBuyThenSellLock(buyOrderId, recoveryLockKey(trade), async () => {
+      const current = store.getById(tradeId);
+      // Removed while we waited for the locks.
+      if (!current) return fail(`Manual trade ${tradeId} not found`);
+      // The attempt was replaced: go again under the new buy's lock.
+      return current.buyOrderId === buyOrderId ? checkPendingBuyLocked(tradeId) : null;
+    });
     return result || checkPendingBuy(payload);
   };
 

@@ -1558,6 +1558,19 @@ describe('Manual Trade Import', () => {
       });
     }
 
+    it('reports a trade removed while a check waits for the buy', async () => {
+      const { importer } = setup();
+      const { trade } = await importer.importSell({ sellOrderId: 'sell-1', existingBuyOrderId: 'buy-1' });
+      let pending;
+
+      await store.withBuyLock('buy-1', async () => {
+        pending = importer.checkPendingBuy({ tradeId: trade.id });
+        store.removeTrade(trade.id);
+      });
+
+      assert.deepEqual(await pending, { success: false, error: `Manual trade ${trade.id} not found` });
+    });
+
     it('takes the new buy\'s lock when the attempt changes while a check waits', async () => {
       const { importer, orders } = setup();
       const { trade } = await importer.importSell({ sellOrderId: 'sell-1', existingBuyOrderId: 'buy-1' });
