@@ -1,5 +1,25 @@
+import { useMemo, useRef } from 'react'
 import IconButton from './IconButton'
 import { inputClassName } from './FormControls'
+
+// Combines object and callback refs into one callback ref. A callback ref's
+// cleanup return value is honored (React 19); a callback ref without one is
+// called with null on detach, matching React's own behavior.
+function mergeRefs(...refs) {
+  return node => {
+    const cleanups = refs.map(ref => {
+      if (typeof ref === 'function') {
+        const cleanup = ref(node)
+        return typeof cleanup === 'function' ? cleanup : () => ref(null)
+      }
+      if (ref) ref.current = node
+      return () => {
+        if (ref) ref.current = null
+      }
+    })
+    return () => cleanups.forEach(cleanup => cleanup())
+  }
+}
 
 export default function ClearableFilterInput({
   value,
@@ -13,18 +33,25 @@ export default function ClearableFilterInput({
   className = '',
   inputClass = '',
   'aria-label': ariaLabel,
+  ref: forwardedRef,
   ...rest
 }) {
+  const inputRef = useRef(null)
+  // Stable while the caller's ref is stable, so a callback ref is not re-run each render.
+  const composedRef = useMemo(() => mergeRefs(inputRef, forwardedRef), [forwardedRef])
   const hasValue = Boolean(value) || Boolean(showClear)
   const resolvedAriaLabel = ariaLabel ?? (rest.id || rest['aria-labelledby'] ? undefined : 'Filter')
   const handleClear = () => {
     if (onClear) onClear()
     else onChange('')
+    // The inline clear button unmounts once the value empties, so keep focus on the field.
+    inputRef.current?.focus()
   }
 
   return (
     <div className={`relative flex items-center ${className}`.trim()}>
       <input
+        ref={composedRef}
         aria-label={resolvedAriaLabel}
         type={type}
         value={value}
