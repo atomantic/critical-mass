@@ -21,7 +21,12 @@ const {
   resolvePlacementIntentAsync,
 } = require('../storage/placement-intent-storage');
 const { isCancelledStatus, isFilledStatus, isOpenStatus, hasOrderExecution } = require('../engine/order-status');
-const { findPlacementOnExchange } = require('../storage/placement-evidence');
+const {
+  findPlacementOnExchange,
+  createPlacementEvidenceCache,
+  CREATED_BEFORE_INTENT_MS,
+  MIN_INTENT_AGE_MS,
+} = require('../storage/placement-evidence');
 const celestialHierarchy = require('./celestial-hierarchy');
 
 // How often a fund that is blocked by an unresolved placement intent repeats
@@ -285,19 +290,20 @@ const createPlacementReconciler = ({
    * leave the fund blocked forever: the evidence search is the same standard
    * already trusted for intents that never recorded a client order id.
    * @param {string} intentId
+   * @param {{evidenceCache?: import('../storage/placement-evidence').PlacementEvidenceCache}} [options]
    * @returns {Promise<{success: boolean, deferred?: boolean, message?: string, error?: string, adoptedOrderId?: string}>}
    */
-  const recoverPlacementIntent = async (intentId) => {
+  const recoverPlacementIntent = async (intentId, { evidenceCache } = {}) => {
     const intent = findReconcilableIntent(intentId);
     if (!intent) return noReconcilableIntent(intentId);
 
     if (!intent.clientOrderId) {
-      return resolveFromExchangeEvidence(intentId, intent);
+      return resolveFromExchangeEvidence(intentId, intent, { evidenceCache });
     }
 
     const lookup = await lookupPlacementByClientOrderId(intent);
     if ('lookupError' in lookup) {
-      const evidence = await resolveFromExchangeEvidence(intentId, intent);
+      const evidence = await resolveFromExchangeEvidence(intentId, intent, { evidenceCache });
       if (evidence.success || evidence.deferred) return evidence;
       return { ...evidence, error: `${lookupFailed(lookup.lookupError).error}; ${evidence.error}` };
     }
@@ -305,7 +311,7 @@ const createPlacementReconciler = ({
     if (classification === 'clear-unfilled-terminal') return clearUnfilledTerminalIntent(intentId);
     if (classification === 'status-unknown') return { success: false, error: 'Exchange order status remains unknown; retrying automatically' };
     // An empty lookup may only reflect bounded history; corroborate it.
-    if (classification === 'absent') return resolveFromExchangeEvidence(intentId, intent, { clientIdLookupEmpty: true });
+    if (classification === 'absent') return resolveFromExchangeEvidence(intentId, intent, { clientIdLookupEmpty: true, evidenceCache });
     return adoptFoundPlacement(intentId, intent, lookup.found, { automatic: true });
   };
 
@@ -335,10 +341,10 @@ const createPlacementReconciler = ({
    * clears the intent, and an ambiguous or failed search retries later.
    * @param {string} intentId
    * @param {Object} intent
-   * @param {{clientIdLookupEmpty?: boolean}} [lookup] - Whether the exchange positively reported no order for the client order id
+   * @param {{clientIdLookupEmpty?: boolean, evidenceCache?: import('../storage/placement-evidence').PlacementEvidenceCache}} [lookup] - Whether the exchange positively reported no order for the client order id, plus optional pass-scoped cache
    * @returns {Promise<{success: boolean, deferred?: boolean, message?: string, error?: string, adoptedOrderId?: string}>}
    */
-  const resolveFromExchangeEvidence = async (intentId, intent, { clientIdLookupEmpty = false } = {}) => {
+  const resolveFromExchangeEvidence = async (intentId, intent, { clientIdLookupEmpty = false, evidenceCache = undefined } = {}) => {
     const lastChecked = placementEvidenceCheckedAt.get(intentId) ?? 0;
     if (Date.now() - lastChecked < PLACEMENT_EVIDENCE_INTERVAL_MS) {
       return { success: false, deferred: true, error: 'Exchange evidence search ran recently; retrying automatically' };
@@ -346,7 +352,14 @@ const createPlacementReconciler = ({
     const searchStartedAt = Date.now();
     placementEvidenceCheckedAt.set(intentId, searchStartedAt);
 
-    const evidence = await findPlacementOnExchange({ adapter: getAdapter(), productId, intent, clientIdLookupEmpty, ...ownedExchangeActivity() })
+    const evidence = await findPlacementOnExchange({
+      adapter: getAdapter(),
+      productId,
+      intent,
+      clientIdLookupEmpty,
+      evidenceCache,
+      ...ownedExchangeActivity(),
+    })
       .catch(err => ({ verdict: /** @type {const} */ ('inconclusive'), reason: `exchange search failed (${err.message})` }));
     const settled = evidence.verdict === 'absent' && 'settledByClientIdLookup' in evidence && evidence.settledByClientIdLookup === true;
     // Any other outcome restarts the confirmation.
@@ -457,11 +470,25 @@ const createPlacementReconciler = ({
   // repair. Sequential lookups avoid bursts and cannot overlap another tick.
   const reconcilePendingPlacements = async () => {
     if (isDryRun) return;
-    for (const intent of getBlockingPlacementIntents(exchange, pair)) {
+    const blockingIntents = getBlockingPlacementIntents(exchange, pair)
       // An unparseable intent file is a disk problem, not an exchange question.
-      if (intent.id === 'unreadable-intent-file') continue;
+      .filter(intent => intent.id !== 'unreadable-intent-file');
+    if (blockingIntents.length === 0) return;
+
+    const now = Date.now();
+    const eligibleCreatedAts = blockingIntents
+      .filter(intent => Number.isFinite(intent.createdAt)
+        && now - intent.createdAt >= MIN_INTENT_AGE_MS
+        && now - (placementEvidenceCheckedAt.get(intent.id) ?? 0) >= PLACEMENT_EVIDENCE_INTERVAL_MS)
+      .map(intent => intent.createdAt);
+    const earliestCreatedAt = eligibleCreatedAts.length > 0 ? Math.min(...eligibleCreatedAts) : undefined;
+    const evidenceCache = createPlacementEvidenceCache(
+      earliestCreatedAt === undefined ? {} : { fillsStartAt: earliestCreatedAt - CREATED_BEFORE_INTENT_MS },
+    );
+
+    for (const intent of blockingIntents) {
       try {
-        const result = await recoverPlacementIntent(intent.id);
+        const result = await recoverPlacementIntent(intent.id, { evidenceCache });
         if (!result.success && !result.deferred) logger.warn(`⏳ [${exchange}] Placement ${intent.id}: ${result.error}`);
       } catch (err) {
         logger.warn(`⏳ [${exchange}] Placement ${intent.id} recovery will retry: ${err.message}`);

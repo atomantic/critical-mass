@@ -472,6 +472,101 @@ describe('automatic placement recovery from exchange evidence', () => {
     await engine._test.reconcilePendingPlacements();
     assert.equal(placementIntents.loadPlacementIntents('coinbase', PAIR).length, 1);
   });
+
+  it('shares exchange snapshots and deduplicates getOrder calls across multiple stuck intents per pass', async () => {
+    const baseCreatedAt = Date.now() - HOUR;
+    for (let i = 0; i < 4; i += 1) {
+      const seeded = await seedPlacementIntent({
+        exchange: 'coinbase', pair: PAIR, action: 'ladder_entry', ladderIndex: i,
+        side: 'buy', price: 120 + i, size: 0.9, sizeUsdc: (120 + i) * 0.9,
+      });
+      ageIntent(seeded.id, { createdAt: baseCreatedAt + i * 1_000, instanceId: 'a-process-that-died' });
+    }
+
+    const counts = { increments: 0, openOrders: 0, fills: 0, getOrder: 0 };
+    adapter.getProductIncrements = async () => {
+      counts.increments += 1;
+      return { baseIncrement: '0.00000001', quoteIncrement: '0.00000001', baseMinSize: '0' };
+    };
+    adapter.getOpenOrders = async () => {
+      counts.openOrders += 1;
+      return [];
+    };
+    adapter.getReconciliationFills = async () => {
+      counts.fills += 1;
+      return [
+        { tradeId: 'cand-1', orderId: 'unrelated-1', side: 'buy', price: 115, size: 0.1, timestamp: baseCreatedAt + 5_000 },
+        { tradeId: 'cand-2', orderId: 'unrelated-2', side: 'buy', price: 116, size: 0.1, timestamp: baseCreatedAt + 6_000 },
+        { tradeId: 'recent', orderId: 'other', side: 'sell', price: 120, size: 10, timestamp: Date.now() },
+      ];
+    };
+    adapter.getOrder = async (orderId) => {
+      counts.getOrder += 1;
+      return { orderId, side: 'BUY', status: 'FILLED', filledSize: 0.1, completionPercentage: 100, createdTime: new Date(baseCreatedAt + 500).toISOString() };
+    };
+
+    await engine._test.reconcilePendingPlacements();
+    assert.equal(placementIntents.loadPlacementIntents('coinbase', PAIR).length, 0);
+    assert.equal(counts.increments, 1, 'product increments fetched once per pass');
+    assert.equal(counts.openOrders, 2, 'getOpenOrders called at most twice per pass');
+    assert.equal(counts.fills, 1, 'getReconciliationFills called once per pass');
+    assert.equal(counts.getOrder, 2, 'each candidate fill order looked up once per pass');
+
+    // A subsequent pass must not reuse the previous pass's snapshots.
+    await strandedEntry();
+    await engine._test.reconcilePendingPlacements();
+    assert.equal(counts.openOrders, 4, 'next pass takes fresh open-order snapshots');
+    assert.equal(counts.fills, 2, 'next pass takes a fresh fill-history snapshot');
+  });
+
+  it('adopts distinct exchange orders for identical-price intents in the same pass', async () => {
+    const firstTime = Date.now() - HOUR;
+    // Second intent is 30s later: both orders fall inside its dispatch window,
+    // while only order-1 falls inside firstTime's window if order-2 is 150s after firstTime.
+    const secondTime = firstTime + 60_000;
+    const firstSeeded = await seedPlacementIntent({
+      exchange: 'coinbase', pair: PAIR, action: 'entry_bid', side: 'buy', price: 120, size: 0.9, sizeUsdc: 108,
+    });
+    const secondSeeded = await seedPlacementIntent({
+      exchange: 'coinbase', pair: PAIR, action: 'entry_bid', side: 'buy', price: 120, size: 0.9, sizeUsdc: 108,
+    });
+    ageIntent(firstSeeded.id, { createdAt: firstTime, instanceId: 'a-process-that-died' });
+    ageIntent(secondSeeded.id, { createdAt: secondTime, instanceId: 'a-process-that-died' });
+
+    const fills = [
+      { tradeId: 't-1', orderId: 'filled-1', side: 'buy', price: 120, size: 0.9, timestamp: firstTime + 5_000 },
+      { tradeId: 't-2', orderId: 'filled-2', side: 'buy', price: 120, size: 0.9, timestamp: secondTime + 5_000 },
+    ];
+    const orderDetails = {
+      'filled-1': { orderId: 'filled-1', side: 'BUY', status: 'FILLED', filledSize: 0.9, completionPercentage: 100, createdTime: new Date(firstTime + 400).toISOString() },
+      'filled-2': { orderId: 'filled-2', side: 'BUY', status: 'FILLED', filledSize: 0.9, completionPercentage: 100, createdTime: new Date(secondTime + 70_000).toISOString() },
+    };
+    const counts = { openOrders: 0, fills: 0, getOrder: 0 };
+    adapter.getOpenOrders = async () => { counts.openOrders += 1; return []; };
+    adapter.getReconciliationFills = async () => { counts.fills += 1; return fills; };
+    adapter.getOrder = async (orderId) => { counts.getOrder += 1; return orderDetails[orderId]; };
+
+    await engine._test.reconcilePendingPlacements();
+    assert.equal(placementIntents.loadPlacementIntents('coinbase', PAIR).length, 0);
+    const adoptedIds = diskPosition().pendingEntryOrders.map(o => o.orderId).sort();
+    assert.deepEqual(adoptedIds, ['filled-1', 'filled-2']);
+    assert.equal(counts.openOrders, 1);
+    assert.equal(counts.fills, 1);
+    assert.equal(counts.getOrder, 2, 'each fill order is fetched once with no duplicate match lookup');
+  });
+
+  it('makes zero evidence calls when all intents resolve via clientOrderId', async () => {
+    await makeIntent('entry_bid', { side: 'buy' });
+    let evidenceCalls = 0;
+    adapter.getProductIncrements = async () => { evidenceCalls += 1; return { baseIncrement: '0.00000001', quoteIncrement: '0.00000001' }; };
+    adapter.getOpenOrders = async () => { evidenceCalls += 1; return []; };
+    adapter.getReconciliationFills = async () => { evidenceCalls += 1; return []; };
+    adapter.getOrder = async () => { evidenceCalls += 1; return {}; };
+
+    await engine._test.reconcilePendingPlacements();
+    assert.equal(placementIntents.loadPlacementIntents('coinbase', PAIR).length, 0);
+    assert.equal(evidenceCalls, 0);
+  });
 });
 
 // Exercise the production scheduler entry point, including its overlap guard.

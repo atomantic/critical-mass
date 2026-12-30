@@ -35,6 +35,8 @@ const CLIENT_ID_SETTLE_MS = 10 * 60_000;
 // Each untracked fill's order costs a status request; above this the result is
 // treated as inconclusive rather than spending a burst of requests.
 const MAX_ORDER_LOOKUPS = 20;
+// Match DEFAULT_LADDER_PLACE_CONCURRENCY in src/engine/order-executor.js.
+const ORDER_LOOKUP_CONCURRENCY = 8;
 // Adapters round the requested size to the product's increment before sending.
 const SIZE_TOLERANCE = 1e-3;
 // An order size derived from filled size and a completion percentage carries
@@ -138,6 +140,69 @@ const fillsFitIntent = (fills, intent, side, candidates) => {
 };
 
 /**
+ * Pass-scoped cache shared across intents reconciled in one tick so
+ * exchange snapshots and `getOrder` lookups are fetched at most once.
+ * @typedef {Array<import('../types').ReconciliationFill> & {coveredThrough?: number, incomplete?: boolean}} ReconciliationFillsList
+ * @typedef {Object} PlacementEvidenceCache
+ * @property {number|undefined} fillsStartAt
+ * @property {Promise<{baseIncrement?: string|number, quoteIncrement?: string|number}|null>|null} increments
+ * @property {Promise<{openOrders: Array<import('../types').OpenOrder>|null|undefined, readAt: number}>|null} firstOpen
+ * @property {Promise<{startAt: number, fills: ReconciliationFillsList|null|undefined}>|null} fills
+ * @property {Promise<Array<import('../types').OpenOrder>|null|undefined>|null} secondOpen
+ * @property {Map<string, Promise<import('../types').OrderDetails>>} orders
+ */
+
+/**
+ * Create a pass-scoped cache for `findPlacementOnExchange`.
+ * Discard when the pass exits so exchange snapshots never leak across ticks.
+ * @param {{fillsStartAt?: number}} [options]
+ * @returns {PlacementEvidenceCache}
+ */
+const createPlacementEvidenceCache = ({ fillsStartAt } = {}) => ({
+  fillsStartAt: Number.isFinite(fillsStartAt) ? fillsStartAt : undefined,
+  increments: null,
+  firstOpen: null,
+  fills: null,
+  secondOpen: null,
+  orders: new Map(),
+});
+
+/**
+ * Run an async mapper over `items` with at most `limit` in-flight calls.
+ * Stops launching new work on the first rejection while awaiting in-flight
+ * workers so no rejection goes unhandled.
+ * @template T, R
+ * @param {T[]} items
+ * @param {number} limit
+ * @param {(item: T) => Promise<R>} fn
+ * @returns {Promise<R[]>}
+ */
+const mapWithConcurrency = async (items, limit, fn) => {
+  /** @type {R[]} */
+  const results = new Array(items.length);
+  let nextIndex = 0;
+  /** @type {{caught: boolean, value: unknown}} */
+  const failure = { caught: false, value: null };
+  const workerCount = Math.min(limit, items.length);
+  await Promise.all(Array.from({ length: workerCount }, async () => {
+    while (nextIndex < items.length && !failure.caught) {
+      const idx = nextIndex;
+      nextIndex += 1;
+      try {
+        results[idx] = await fn(items[idx]);
+      } catch (err) {
+        if (!failure.caught) {
+          failure.caught = true;
+          failure.value = err;
+        }
+      }
+    }
+  }));
+  if (failure.caught) throw failure.value;
+  return results;
+};
+
+/**
  * `settledByClientIdLookup` marks an absent verdict that needed the
  * client-order-id settle rule because no trade dated the fill history.
  * @typedef {{verdict: 'absent', settledByClientIdLookup?: true}
@@ -156,10 +221,12 @@ const fillsFitIntent = (fills, intent, side, candidates) => {
  * @param {boolean} [params.clientIdLookupEmpty] - The exchange positively reported no order for the intent's client order id
  * @param {number} [params.now] - Clock override for tests
  * @param {() => number} [params.clock] - Read-time clock override for tests
+ * @param {PlacementEvidenceCache} [params.evidenceCache] - Optional pass-scoped cache shared across intents
  * @returns {Promise<PlacementEvidence>}
  */
 const findPlacementOnExchange = async ({
-  adapter, productId, intent, isKnownOrder, isKnownTrade, clientIdLookupEmpty = false, now = Date.now(), clock = Date.now,
+  adapter, productId, intent, isKnownOrder, isKnownTrade, clientIdLookupEmpty = false,
+  now = Date.now(), clock = Date.now, evidenceCache = undefined,
 }) => {
   const inconclusive = (reason) => ({ verdict: /** @type {const} */ ('inconclusive'), reason });
   const side = String(intent?.side ?? '').toLowerCase();
@@ -174,17 +241,20 @@ const findPlacementOnExchange = async ({
   }
 
   // Without the product's increments the exchange-rounded order may not match.
-  const increments = await adapter.getProductIncrements(productId).catch(() => null);
+  const incrementsPromise = evidenceCache
+    ? (evidenceCache.increments ??= adapter.getProductIncrements(productId).catch(() => null))
+    : adapter.getProductIncrements(productId).catch(() => null);
+  const increments = await incrementsPromise;
   if (!increments) return inconclusive('product increments are unavailable to match the exchange-rounded order');
   const placement = placementCandidates(intent, increments);
 
   /**
    * Untracked resting orders that match the intent, or null when the listing
    * may be truncated (it then cannot prove the placement is not resting).
-   * @returns {Promise<Set<string>|null>}
+   * @param {Array<import('../types').OpenOrder>|null|undefined} openOrders
+   * @returns {Set<string>|null}
    */
-  const readRestingMatches = async () => {
-    const openOrders = await adapter.getOpenOrders(productId);
+  const matchRestingOrders = (openOrders) => {
     if (isIncomplete(openOrders)) return null;
     /** @type {Set<string>} */
     const ids = new Set();
@@ -196,17 +266,58 @@ const findPlacementOnExchange = async ({
     return ids;
   };
 
-  const restingIds = await readRestingMatches();
+  const readFirstOpenOrders = async () => {
+    if (!evidenceCache) {
+      const openOrders = await adapter.getOpenOrders(productId);
+      return { openOrders, readAt: clock() };
+    }
+    if (!evidenceCache.firstOpen) {
+      evidenceCache.firstOpen = (async () => {
+        const openOrders = await adapter.getOpenOrders(productId);
+        return { openOrders, readAt: clock() };
+      })();
+    }
+    return evidenceCache.firstOpen;
+  };
+
+  const { openOrders: firstOpenOrders, readAt: firstOpenReadAt } = await readFirstOpenOrders();
+  const restingIds = matchRestingOrders(firstOpenOrders);
   if (!restingIds) return inconclusive('the exchange returned an incomplete open-order list');
-  const firstOpenReadAt = clock();
   const candidates = new Set(restingIds);
+
+  const intentFillsStartAt = intent.createdAt - CREATED_BEFORE_INTENT_MS;
+  let usedSharedFills = false;
+  /** @type {ReconciliationFillsList|null|undefined} */
+  let fills;
+  if (evidenceCache) {
+    if (!evidenceCache.fills) {
+      const sharedStartAt = evidenceCache.fillsStartAt ?? intentFillsStartAt;
+      evidenceCache.fills = (async () => ({
+        startAt: sharedStartAt,
+        fills: await adapter.getReconciliationFills(productId, sharedStartAt),
+      }))();
+    }
+    const shared = await evidenceCache.fills;
+    if (intentFillsStartAt < shared.startAt) {
+      // The shared snapshot started later than this intent needs; read per-intent.
+      fills = await adapter.getReconciliationFills(productId, intentFillsStartAt);
+    } else if (isIncomplete(shared.fills) && intentFillsStartAt > shared.startAt) {
+      // A wider shared window hit the exchange page limit; retry this intent's narrower window.
+      fills = await adapter.getReconciliationFills(productId, intentFillsStartAt);
+    } else {
+      fills = shared.fills;
+      usedSharedFills = true;
+    }
+  } else {
+    fills = await adapter.getReconciliationFills(productId, intentFillsStartAt);
+  }
+  // A partial history cannot prove that the placement never filled.
+  if (isIncomplete(fills)) return inconclusive('the exchange returned an incomplete fill history');
 
   /** @type {Map<string, Array<import('../types').ReconciliationFill>>} */
   const untrackedFills = new Map();
-  const fills = await adapter.getReconciliationFills(productId, intent.createdAt - CREATED_BEFORE_INTENT_MS);
-  // A partial history cannot prove that the placement never filled.
-  if (isIncomplete(fills)) return inconclusive('the exchange returned an incomplete fill history');
   for (const fill of fills ?? []) {
+    if (usedSharedFills && !(Number.isFinite(fill?.timestamp) && fill.timestamp >= intentFillsStartAt)) continue;
     if (!fill?.orderId || fill.side !== side || isKnownTrade(fill.tradeId) || isKnownOrder(fill.orderId)) continue;
     if (candidates.has(fill.orderId)) continue;
     untrackedFills.set(fill.orderId, [...(untrackedFills.get(fill.orderId) ?? []), fill]);
@@ -215,9 +326,26 @@ const findPlacementOnExchange = async ({
   if (fillOrderIds.length > MAX_ORDER_LOOKUPS) {
     return inconclusive(`${fillOrderIds.length} untracked orders filled since the dispatch; too many to inspect`);
   }
+
+  const orderCache = evidenceCache?.orders ?? new Map();
+  /**
+   * @param {string} orderId
+   * @returns {Promise<import('../types').OrderDetails>}
+   */
+  const getOrderCached = (orderId) => {
+    let cached = orderCache.get(orderId);
+    if (!cached) {
+      cached = (async () => adapter.getOrder(orderId))();
+      orderCache.set(orderId, cached);
+    }
+    return cached;
+  };
+
+  const fetchedOrders = await mapWithConcurrency(fillOrderIds, ORDER_LOOKUP_CONCURRENCY, getOrderCached);
   let unsizedCandidates = 0;
-  for (const orderId of fillOrderIds) {
-    const order = await adapter.getOrder(orderId);
+  for (let i = 0; i < fillOrderIds.length; i += 1) {
+    const orderId = fillOrderIds[i];
+    const order = fetchedOrders[i];
     if (!sameSide(order, side) || !createdWithDispatch(order.createdTime, intent.createdAt)) continue;
     // A smaller unrelated order also fits under the limit; require the order's
     // own size to match before treating it as the placement.
@@ -240,13 +368,16 @@ const findPlacementOnExchange = async ({
     const hasRecentTrade = fills?.some(fill => Number.isFinite(fill?.timestamp) && fill.timestamp >= firstOpenReadAt);
     const settledByClientIdLookup = !hasRecentTrade && clientIdLookupEmpty && now - intent.createdAt >= CLIENT_ID_SETTLE_MS;
     if ((!hasRecentTrade && !settledByClientIdLookup)
-      || (Number.isFinite(fills.coveredThrough) && fills.coveredThrough < firstOpenReadAt)) {
+      || (Number.isFinite(fills?.coveredThrough) && /** @type {number} */ (fills?.coveredThrough) < firstOpenReadAt)) {
       return inconclusive('the fill history does not yet reach past the open-order read');
     }
     // An order that filled between the reads can be missing from the first
     // listing and from a lagging history; only a second listing taken after
     // the fills that agrees (still no match) lets the intent be cleared.
-    const restingAfterFills = await readRestingMatches();
+    const secondOpenOrders = evidenceCache && usedSharedFills
+      ? await (evidenceCache.secondOpen ??= adapter.getOpenOrders(productId))
+      : await adapter.getOpenOrders(productId);
+    const restingAfterFills = matchRestingOrders(secondOpenOrders);
     if (!restingAfterFills) return inconclusive('the exchange returned an incomplete open-order list on the re-read');
     if (restingAfterFills.size > 0) {
       return inconclusive(`untracked order(s) ${[...restingAfterFills].join(', ')} matching the intent appeared between open-order reads`);
@@ -257,14 +388,20 @@ const findPlacementOnExchange = async ({
     return inconclusive(`${candidates.size} untracked exchange orders (${[...candidates].join(', ')}) match the intent`);
   }
   const [orderId] = candidates;
+  const resting = restingIds.has(orderId);
   // `resting` records that the open-order list showed this order live, so a
   // status that contradicts it is not taken as proof the placement is gone.
-  return { verdict: 'match', order: await adapter.getOrder(orderId), resting: restingIds.has(orderId) };
+  // Fill-matched candidates were already fetched above; reuse that lookup
+  // instead of issuing a duplicate getOrder call.
+  const order = resting ? await adapter.getOrder(orderId) : await getOrderCached(orderId);
+  return { verdict: 'match', order, resting };
 };
 
 module.exports = {
   findPlacementOnExchange,
+  createPlacementEvidenceCache,
   CREATED_BEFORE_INTENT_MS,
   MIN_INTENT_AGE_MS,
   CLIENT_ID_SETTLE_MS,
+  ORDER_LOOKUP_CONCURRENCY,
 };
