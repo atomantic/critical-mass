@@ -55,7 +55,7 @@ describe('Global preset save lifecycle', () => {
 
     const request = fetchMock.mock.calls.find(([url, options]) => String(url).includes('/presets/aggressiveness') && options.method === 'PUT')
     const confirmed = { ...initialPresets, conservative: { kFactor: 1.1, minIntervalMs: 90000 } }
-    expect(JSON.parse(request[1].body)).toEqual(confirmed)
+    expect(JSON.parse(request[1].body)).toEqual({ conservative: { kFactor: 1.1, minIntervalMs: 90000 } })
     save.resolve(response(200, { presets: confirmed }))
     await waitFor(() => {
       expect(screen.queryByRole('button', { name: 'Save Presets' })).toBeNull()

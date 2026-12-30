@@ -15,6 +15,7 @@ import { humanizeConfigError } from '../utils/configSaveError.mjs'
 import { useDraftConfig } from '../hooks/useDraftConfig'
 import { formatDurationBound, validateNumericField } from '../utils/formValidation.mjs'
 import {
+  buildPresetPatch,
   buildSaveBarSummary,
   computePresetDiffs,
   computeTierFleetImpact,
@@ -79,10 +80,10 @@ function FundConfigChip({ fund, duplicatePairs, chipClass }) {
   const to = `/${encodeURIComponent(exchange)}/${encodeURIComponent(pair)}/config`
   const name = formatFundChipName(fund, duplicatePairs)
   const statusTag = fund.aggressivenessAutoFollow === true
-    ? 'Auto-follow'
+    ? (fund.regimeRunning ? 'Auto-follow' : 'Auto-follow, stopped')
     : fund.regimeRunning
-      ? (fund.dryRun ? 'Paper' : 'Live')
-      : 'Stopped'
+      ? (fund.dryRun ? 'Manual, paper' : 'Manual')
+      : 'Manual, stopped'
   const label = `${name} (${statusTag})`
   const className = `inline-flex items-center px-2 py-0.5 rounded-sm text-xs font-medium border transition-colors ${chipClass}`
 
@@ -123,11 +124,10 @@ function TierFleetHeader({
     if (impact.matchedCount === 0) {
       summaryText = '0 funds'
     } else {
-      const parts = [
-        `${impact.matchedCount} ${impact.matchedCount === 1 ? 'fund' : 'funds'}`,
-      ]
-      if (impact.runningCount > 0) parts.push(`${impact.runningCount} running`)
-      if (impact.autoFollowCount > 0) parts.push(`${impact.autoFollowCount} auto-follow`)
+      const parts = []
+      if (impact.affectedCount > 0) parts.push(`${impact.affectedCount} auto-follow running`)
+      if (impact.stoppedAutoFollowCount > 0) parts.push(`${impact.stoppedAutoFollowCount} stopped auto-follow`)
+      if (impact.manualCount > 0) parts.push(`${impact.manualCount} manual`)
       summaryText = parts.join(' · ')
     }
   } else if (fundsState === 'loading') {
@@ -273,8 +273,9 @@ export default function AggressivenessPresets({
     submit: submitPresets,
   } = useDraftConfig({ saved: presets, save: savePresets })
 
-  async function savePresets(draft) {
-    const result = await apiPut('/api/presets/aggressiveness', draft, { allowEmpty: true })
+  async function savePresets(draft, baseline) {
+    const patch = buildPresetPatch(baseline, draft)
+    const result = await apiPut('/api/presets/aggressiveness', patch, { allowEmpty: true })
     if (!result.ok) throw new Error(humanizeConfigError(result.error) || 'Failed to save')
     const confirmed = result.data?.presets ?? draft
     setPresetsData(previous => ({ ...previous, presets: confirmed }))

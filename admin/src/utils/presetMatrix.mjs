@@ -31,8 +31,10 @@ export function formatPresetValue(field, value) {
 }
 
 /**
- * Group funds by detected aggressiveness level and compute matched, running,
- * and auto-following counts per tier.
+ * Group funds by resolved aggressiveness level and separate running auto-follow
+ * funds (actually updated when a global preset is saved) from stopped
+ * auto-follow funds (inactive until started) and manual/non-follower funds
+ * (merely matching values; unchanged by global preset saves).
  * @param {Array<Record<string, any>> | null | undefined} funds
  * @param {string[]} levels
  */
@@ -40,21 +42,47 @@ export function computeTierFleetImpact(funds, levels) {
   const list = Array.isArray(funds) ? funds : []
   const byTier = Object.fromEntries(levels.map(level => [
     level,
-    { matched: [], running: [], autoFollow: [], matchedCount: 0, runningCount: 0, autoFollowCount: 0 },
+    {
+      matched: [],
+      affected: [],
+      stoppedAutoFollow: [],
+      manual: [],
+      running: [],
+      autoFollow: [],
+      matchedCount: 0,
+      affectedCount: 0,
+      stoppedAutoFollowCount: 0,
+      manualCount: 0,
+      runningCount: 0,
+      autoFollowCount: 0,
+    },
   ]))
 
   for (const fund of list) {
     const level = fund?.aggressivenessLevel
     if (!level || !Object.hasOwn(byTier, level)) continue
     const bucket = byTier[level]
-    bucket.matched.push(fund)
-    if (fund.regimeRunning) bucket.running.push(fund)
-    if (fund.aggressivenessAutoFollow === true) bucket.autoFollow.push(fund)
+    const isRunning = fund.regimeRunning === true
+    const isAutoFollow = fund.aggressivenessAutoFollow === true
+
+    if (isRunning) bucket.running.push(fund)
+    if (isAutoFollow) {
+      bucket.autoFollow.push(fund)
+      if (isRunning) bucket.affected.push(fund)
+      else bucket.stoppedAutoFollow.push(fund)
+    } else {
+      bucket.manual.push(fund)
+    }
   }
 
   for (const level of levels) {
     const bucket = byTier[level]
+    // Show running auto-follow (affected) chips first, then stopped auto-follow, then manual matches.
+    bucket.matched = [...bucket.affected, ...bucket.stoppedAutoFollow, ...bucket.manual]
     bucket.matchedCount = bucket.matched.length
+    bucket.affectedCount = bucket.affected.length
+    bucket.stoppedAutoFollowCount = bucket.stoppedAutoFollow.length
+    bucket.manualCount = bucket.manual.length
     bucket.runningCount = bucket.running.length
     bucket.autoFollowCount = bucket.autoFollow.length
   }
@@ -110,6 +138,35 @@ export function computePresetDiffs(baseline, draft, fields, levelMeta) {
 }
 
 /**
+ * Build a minimal field-level patch containing only tiers and fields whose
+ * draft values differ from the saved baseline, so PUT /api/presets/aggressiveness
+ * does not overwrite unrelated concurrent edits on untouched tiers or fields.
+ * @param {Record<string, Record<string, any>> | null} baseline
+ * @param {Record<string, Record<string, any>> | null} draft
+ * @returns {Record<string, Record<string, any>>}
+ */
+export function buildPresetPatch(baseline, draft) {
+  const patch = {}
+  if (!draft || typeof draft !== 'object') return patch
+
+  for (const [level, draftTier] of Object.entries(draft)) {
+    if (!draftTier || typeof draftTier !== 'object') continue
+    const savedTier = baseline?.[level] || {}
+    const tierPatch = {}
+    for (const [key, value] of Object.entries(draftTier)) {
+      if (!Object.is(savedTier[key], value)) {
+        tierPatch[key] = value
+      }
+    }
+    if (Object.keys(tierPatch).length > 0) {
+      patch[level] = tierPatch
+    }
+  }
+
+  return patch
+}
+
+/**
  * Format a fund display label (pair, or exchange/pair when multiple exchanges
  * share the same pair).
  * @param {{ exchange?: string, name?: string, pair?: string }} fund
@@ -123,12 +180,22 @@ export function formatFundChipName(fund, duplicatePairs) {
   return pair || exchange
 }
 
+function formatNamePreview(funds, duplicatePairs, limit = 3) {
+  const names = funds.map(f => formatFundChipName(f, duplicatePairs))
+  return names.length <= limit
+    ? names.join(', ')
+    : `${names.slice(0, limit).join(', ')} +${names.length - limit} more`
+}
+
 /**
  * Build the SaveBar status message and affected fund details for edited tiers.
+ * Counts running auto-follow funds separately from stopped auto-follow and
+ * manual/non-follower funds because saving global presets only causes the
+ * controller to reapply presets on running auto-follow funds.
  * @param {{
  *   diffs: Array<{ id: string, level: string, group: string, label: string, before: string, after: string }>,
  *   changedTiers: string[],
- *   impactByTier: Record<string, { matched: any[], running: any[], autoFollow: any[] }>,
+ *   impactByTier: Record<string, { affected: any[], stoppedAutoFollow: any[], manual: any[] }>,
  *   levelMeta: Record<string, { label: string }>,
  *   fundsAvailable: boolean,
  *   duplicatePairs?: Set<string>,
@@ -143,7 +210,13 @@ export function buildSaveBarSummary({
   duplicatePairs = new Set(),
 }) {
   if (!diffs.length || !changedTiers.length) {
-    return { statusMessage: '', diffNote: '', affectedRunningCount: 0, affectedAutoFollowCount: 0 }
+    return {
+      statusMessage: '',
+      diffNote: '',
+      affectedCount: 0,
+      stoppedAutoFollowCount: 0,
+      manualCount: 0,
+    }
   }
 
   let tierPart
@@ -163,42 +236,62 @@ export function buildSaveBarSummary({
     return {
       statusMessage: tierPart,
       diffNote: '',
-      affectedRunningCount: 0,
-      affectedAutoFollowCount: 0,
+      affectedCount: 0,
+      stoppedAutoFollowCount: 0,
+      manualCount: 0,
     }
   }
 
-  const affectedRunning = []
-  const affectedAutoFollow = []
+  const affected = []
+  const stoppedAutoFollow = []
+  const manual = []
   for (const tierId of changedTiers) {
     const bucket = impactByTier[tierId]
     if (!bucket) continue
-    affectedRunning.push(...bucket.running)
-    affectedAutoFollow.push(...bucket.autoFollow)
+    affected.push(...(bucket.affected || []))
+    stoppedAutoFollow.push(...(bucket.stoppedAutoFollow || []))
+    manual.push(...(bucket.manual || []))
   }
 
-  const runningCount = affectedRunning.length
-  const autoFollowCount = affectedAutoFollow.length
-  const runningLabel = `${runningCount} running ${runningCount === 1 ? 'fund' : 'funds'}`
+  const affectedCount = affected.length
+  const stoppedAutoFollowCount = stoppedAutoFollow.length
+  const manualCount = manual.length
+
+  const statusSuffixes = []
+  if (stoppedAutoFollowCount > 0) statusSuffixes.push(`${stoppedAutoFollowCount} stopped auto-follow`)
+  if (manualCount > 0) statusSuffixes.push(`${manualCount} manual unchanged`)
 
   let impactPart
-  if (autoFollowCount > 0) {
-    const names = affectedAutoFollow.map(f => formatFundChipName(f, duplicatePairs))
-    const namePreview = names.length <= 3 ? names.join(', ') : `${names.slice(0, 3).join(', ')} +${names.length - 3} more`
-    impactPart = `Affects ${runningLabel} (${autoFollowCount} auto-follow: ${namePreview})`
+  if (affectedCount > 0) {
+    const label = `${affectedCount} running auto-follow ${affectedCount === 1 ? 'fund' : 'funds'}`
+    const preview = formatNamePreview(affected, duplicatePairs)
+    impactPart = `Affects ${label} (${preview})`
+    if (statusSuffixes.length > 0) impactPart += ` · ${statusSuffixes.join(' · ')}`
+  } else if (statusSuffixes.length > 0) {
+    impactPart = `Affects 0 running auto-follow funds (${statusSuffixes.join(', ')})`
   } else {
-    impactPart = `Affects ${runningLabel} (0 auto-follow)`
+    impactPart = 'Affects 0 running auto-follow funds'
   }
 
-  const runningNames = affectedRunning.map(f => formatFundChipName(f, duplicatePairs))
-  const diffNote = runningCount > 0 || autoFollowCount > 0
-    ? `Affected funds: ${runningCount} running${runningNames.length ? ` (${runningNames.join(', ')})` : ''} · ${autoFollowCount} auto-follow`
-    : 'No running or auto-following funds use the edited tiers.'
+  const noteParts = []
+  if (affectedCount > 0) {
+    noteParts.push(`Running auto-follow (will reapply): ${affected.map(f => formatFundChipName(f, duplicatePairs)).join(', ')}`)
+  }
+  if (stoppedAutoFollowCount > 0) {
+    noteParts.push(`Stopped auto-follow (applies when started): ${stoppedAutoFollow.map(f => formatFundChipName(f, duplicatePairs)).join(', ')}`)
+  }
+  if (manualCount > 0) {
+    noteParts.push(`Manual matching (unchanged by preset save): ${manual.map(f => formatFundChipName(f, duplicatePairs)).join(', ')}`)
+  }
+  const diffNote = noteParts.length > 0
+    ? noteParts.join(' · ')
+    : 'No funds use the edited tiers.'
 
   return {
     statusMessage: `${tierPart} · ${impactPart}`,
     diffNote,
-    affectedRunningCount: runningCount,
-    affectedAutoFollowCount: autoFollowCount,
+    affectedCount,
+    stoppedAutoFollowCount,
+    manualCount,
   }
 }

@@ -21,7 +21,7 @@ const {
   getBaseCurrency,
   getQuoteCurrency,
 } = require('../config/config-utils');
-const { detectLevelByValues } = require('../config/regime-preset-contract');
+const { resolveFundAggressivenessLevel } = require('../config/regime-preset-contract');
 const { createContextLogger } = require('../logger');
 const { shouldAutoResumeRegime } = require('../shared-utils');
 const { isPlainObject, isFiniteNumber } = require('../value-guards');
@@ -142,7 +142,7 @@ module.exports = (app, deps) => {
     const exchanges = funds.map(({ exchange, pair }) => {
       const config = getFundConfig(exchange, pair);
       const hasRegimeConfig = !!(config.regime && Object.keys(config.regime).length > 0);
-      const aggressivenessLevel = hasRegimeConfig ? detectLevelByValues(config.regime, presets) : null;
+      const aggressivenessLevel = hasRegimeConfig ? resolveFundAggressivenessLevel(config.regime, presets) : null;
       const aggressivenessAutoFollow = config.regime?.aggressivenessAutoFollow === true;
       const engineDown = getEngineDown(exchange);
       // Surface fund lifecycle from saved regime state so the UI can render

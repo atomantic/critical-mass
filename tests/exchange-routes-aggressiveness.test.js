@@ -199,4 +199,91 @@ describe('GET /api/exchanges aggressiveness metadata', () => {
     assert.equal(byPair['UNI-USDC'].aggressivenessLevel, null);
     assert.equal(byPair['UNI-USDC'].aggressivenessAutoFollow, false);
   });
+
+  it('uses configured aggressiveness for lagged auto-follow funds even when values lag or match another tier', async () => {
+    const app = setupConfig({
+      global: {
+        aggressivenessPresets: {
+          // Edited moderate preset so old moderate values no longer match moderate
+          moderate: { entryOffsetBps: 14 },
+        },
+      },
+      exchanges: {
+        coinbase: {
+          pairs: {
+            // Auto-follow fund on moderate whose actual values lag the edited preset (detectLevelByValues === null)
+            'LAG-NULL-USDC': {
+              productId: 'LAG-NULL-USDC',
+              dryRun: false,
+              regime: {
+                ...DEFAULT_AGGRESSIVENESS_PRESETS.moderate,
+                aggressiveness: 'moderate',
+                aggressivenessAutoFollow: true,
+              },
+            },
+            // Auto-follow fund configured for aggressive whose actual values match conservative
+            'LAG-OTHER-USDC': {
+              productId: 'LAG-OTHER-USDC',
+              dryRun: false,
+              regime: {
+                ...DEFAULT_AGGRESSIVENESS_PRESETS.conservative,
+                aggressiveness: 'aggressive',
+                aggressivenessAutoFollow: true,
+              },
+            },
+            // Auto-follow fund with an invalid configured label falls back to value detection
+            'BAD-LABEL-USDC': {
+              productId: 'BAD-LABEL-USDC',
+              dryRun: false,
+              regime: {
+                ...DEFAULT_AGGRESSIVENESS_PRESETS.conservative,
+                aggressiveness: 'custom',
+                aggressivenessAutoFollow: true,
+              },
+            },
+            // Non-follower with stale moderate label whose values no longer match edited moderate -> null
+            'NONFOLLOWER-LAG-USDC': {
+              productId: 'NONFOLLOWER-LAG-USDC',
+              dryRun: false,
+              regime: {
+                ...DEFAULT_AGGRESSIVENESS_PRESETS.moderate,
+                aggressiveness: 'moderate',
+                aggressivenessAutoFollow: false,
+              },
+            },
+            // Stopped auto-follow fund (no running state file -> regimeRunning: false) still reports its configured tier
+            'STOPPED-AF-USDC': {
+              productId: 'STOPPED-AF-USDC',
+              dryRun: false,
+              regime: {
+                ...DEFAULT_AGGRESSIVENESS_PRESETS.moderate,
+                aggressiveness: 'moderate',
+                aggressivenessAutoFollow: true,
+              },
+            },
+          },
+        },
+      },
+    });
+
+    const res = await invoke(app, 'GET /api/exchanges');
+    assert.equal(res.statusCode, 200);
+    const byPair = Object.fromEntries(res.body.exchanges.map((fund) => [fund.pair, fund]));
+
+    assert.equal(byPair['LAG-NULL-USDC'].aggressivenessLevel, 'moderate');
+    assert.equal(byPair['LAG-NULL-USDC'].aggressivenessAutoFollow, true);
+
+    assert.equal(byPair['LAG-OTHER-USDC'].aggressivenessLevel, 'aggressive');
+    assert.equal(byPair['LAG-OTHER-USDC'].aggressivenessAutoFollow, true);
+
+    assert.equal(byPair['BAD-LABEL-USDC'].aggressivenessLevel, 'conservative');
+    assert.equal(byPair['BAD-LABEL-USDC'].aggressivenessAutoFollow, true);
+
+    assert.equal(byPair['NONFOLLOWER-LAG-USDC'].aggressivenessLevel, null);
+    assert.equal(byPair['NONFOLLOWER-LAG-USDC'].aggressivenessAutoFollow, false);
+
+    assert.equal(byPair['STOPPED-AF-USDC'].aggressivenessLevel, 'moderate');
+    assert.equal(byPair['STOPPED-AF-USDC'].aggressivenessAutoFollow, true);
+    assert.equal(byPair['STOPPED-AF-USDC'].regimeRunning, false);
+  });
 });
