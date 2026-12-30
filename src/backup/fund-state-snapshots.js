@@ -18,6 +18,7 @@ const { JOURNAL_FILENAME: DCA_IMPORT_JOURNAL_FILENAME } = require('../dca-legacy
 const { PLACEMENT_INTENTS_FILENAME, parsePlacementIntentsDocument, assertPlacementIntentRows } = require('../storage/placement-intent-document');
 const { ensureBackupsDirAsync, FUND_STATE_MANIFEST_FILENAME, readEffectiveConfig, resolvePaths, RETIRED_FUND_STATE_FILENAMES, SILENT_LOGGER } = require('./backup-common');
 const { NON_EXCHANGE_DIRS } = require('./backup-layout-translation');
+const { mapWithConcurrency } = require('../concurrency');
 
 const FUND_STATE_MANIFEST_VERSION = 1;
 // manual-trades.json names the sell and recovery-buy pairs the manual trade
@@ -38,46 +39,6 @@ const FUND_STATE_CAPTURED_FILENAMES = [...FUND_STATE_SNAPSHOT_FILENAMES, PLACEME
 
 const SNAPSHOT_CAPTURE_CONCURRENCY = 4;
 const SNAPSHOT_FSYNC_CONCURRENCY = 8;
-
-/**
- * Run an async mapper over `items` with at most `concurrency` in-flight calls,
- * preserving result order. Stops scheduling new work on the first error while
- * waiting for already-started workers to settle before rethrowing, so callers
- * can safely clean up staging directories without racing in-flight I/O.
- * @template T, R
- * @param {readonly T[]} items
- * @param {number} concurrency
- * @param {(item: T, index: number) => Promise<R>} fn
- * @returns {Promise<R[]>}
- */
-const mapWithConcurrency = async (items, concurrency, fn) => {
-  if (items.length === 0) return [];
-  const limit = Math.max(1, Math.min(concurrency, items.length));
-  /** @type {R[]} */
-  const results = new Array(items.length);
-  let nextIndex = 0;
-  let hasError = false;
-  /** @type {unknown} */
-  let firstError = null;
-  const worker = async () => {
-    while (!hasError) {
-      const index = nextIndex++;
-      if (index >= items.length) return;
-      try {
-        results[index] = await fn(items[index], index);
-      } catch (error) {
-        if (!hasError) {
-          hasError = true;
-          firstError = error;
-        }
-        return;
-      }
-    }
-  };
-  await Promise.all(Array.from({ length: limit }, worker));
-  if (hasError) throw firstError;
-  return results;
-};
 
 const isSafeFundStateSegment = (value) => typeof value === 'string' && /^[A-Za-z0-9._-]+$/.test(value)
   && value !== '.' && value !== '..';

@@ -1,6 +1,6 @@
 import { fieldValue } from '../../utils/regimeFieldValue.mjs'
 import { quoteFormatters, formatDateTime } from '../../utils/format.mjs'
-import React from 'react'
+import { memo } from 'react'
 import Card from '../ui/Card'
 import StatusBadge from '../ui/StatusBadge'
 import { MACRO_BADGE_TONES } from '../ui/statusBadgeTones.mjs'
@@ -97,4 +97,4 @@ function MacroRegimePanel({ config, macro, quoteCurrency }) {
   )
 }
 
-export default React.memo(MacroRegimePanel)
+export default memo(MacroRegimePanel)

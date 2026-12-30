@@ -24,11 +24,21 @@ const mocks = vi.hoisted(() => ({
   regimeDashboard: { mode: 'ok' },
   mounts: [],
   loadLogViewer: vi.fn(),
+  loadExchangeKeysPage: vi.fn(),
+  loadKeysConfig: vi.fn(),
   exchangesFail: false,
 }))
 vi.mock('../src/components/LogViewer', () => {
   mocks.loadLogViewer()
   return { default: () => <div>Private gateway logs</div> }
+})
+vi.mock('../src/components/ExchangeKeysPage', () => {
+  mocks.loadExchangeKeysPage()
+  return { default: () => <div>Exchange keys page</div> }
+})
+vi.mock('../src/components/KeysConfig', () => {
+  mocks.loadKeysConfig()
+  return { default: () => <div>Keys config</div> }
 })
 vi.mock('../src/components/Overview', () => ({
   default: () => {
@@ -104,6 +114,12 @@ it('starts fetching a known route while the session check gates its UI and data'
 
   probe.resolve(response({ required: true, authenticated: false }))
   expect(await screen.findByRole('heading', { name: 'Operator sign-in' })).toBeTruthy()
+})
+
+it('preloads ExchangeKeysPage instead of KeysConfig for legacy per-fund keys URLs', async () => {
+  preloadInitialRoute('/coinbase/BTC-USDC/keys')
+  await waitFor(() => expect(mocks.loadExchangeKeysPage).toHaveBeenCalledOnce())
+  expect(mocks.loadKeysConfig).not.toHaveBeenCalled()
 })
 
 it('recovers from a failed route with Try again in-place reset, logging, and a Reload page button', async () => {

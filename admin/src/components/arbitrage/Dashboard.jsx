@@ -106,6 +106,16 @@ async function fetchAlertPage(offset, options) {
   return { ok, status, data, error: describeActionFailure(res.ok && data === null ? 0 : status, data) }
 }
 
+// Only treat a multi-page read as belonging to a known revision when every page
+// carries the exact same valid integer token; mixed revisions (including server
+// restarts like 10 -> 1) or missing tokens record null so the next status event
+// forces a clean reconciliation.
+const consistentRevision = (current, candidate) => (
+  Number.isInteger(current) && Number.isInteger(candidate) && current === candidate
+    ? current
+    : null
+)
+
 async function readAlertPages(options, pageCount) {
   const first = await fetchAlertPage(0, options)
   if (!first.ok) return first
@@ -115,6 +125,7 @@ async function readAlertPages(options, pageCount) {
   const targetPages = pageSize > 0
     ? Math.min(pageCount, Math.ceil(total / pageSize))
     : 1
+  let alertRevision = Number.isInteger(first.data?.alertRevision) ? first.data.alertRevision : null
 
   const pages = [firstItems]
   if (targetPages > 1) {
@@ -138,7 +149,7 @@ async function readAlertPages(options, pageCount) {
             if (!failure) failure = result
             return
           }
-          results[index] = Array.isArray(result.data?.items) ? result.data.items : []
+          results[index] = result.data
         }
       }
       const workers = Array.from(
@@ -152,8 +163,13 @@ async function readAlertPages(options, pageCount) {
         throw error
       }
       if (failure) return failure
-      for (const items of results) {
-        if (items) pages.push(items)
+      for (const data of results) {
+        if (!data) {
+          alertRevision = null
+          continue
+        }
+        pages.push(Array.isArray(data.items) ? data.items : [])
+        alertRevision = consistentRevision(alertRevision, data.alertRevision)
       }
     }
   }
@@ -168,6 +184,7 @@ async function readAlertPages(options, pageCount) {
       alerts: [...alertsById.values()],
       alertTotal: total,
       loadedPages: Math.max(1, targetPages),
+      alertRevision,
     },
   }
 }
@@ -470,6 +487,7 @@ export default function ArbitrageDashboard() {
   const [attemptedSave, setAttemptedSave] = useState(false)
 
   const alertPagesRef = useRef(1)
+  const loadedAlertRevisionRef = useRef(null)
   const alertsReloadEpochRef = useRef(0)
   const loadMoreControllerRef = useRef(null)
   const [loadingMore, setLoadingMore] = useState(false)
@@ -518,10 +536,16 @@ export default function ArbitrageDashboard() {
       enabled: activeTab === 'monitor',
       events: ALERT_EVENTS,
       rooms: [ROOM],
+      filter: payload => (
+        !Number.isInteger(payload?.alertRevision) ||
+        loadedAlertRevisionRef.current === null ||
+        payload.alertRevision !== loadedAlertRevisionRef.current
+      ),
       minIntervalMs: 2000,
       errorMessage: 'Could not load arbitrage alerts.',
       onData: result => {
         if (result?.loadedPages) alertPagesRef.current = result.loadedPages
+        loadedAlertRevisionRef.current = Number.isInteger(result?.alertRevision) ? result.alertRevision : null
       },
     },
   )
@@ -566,6 +590,7 @@ export default function ArbitrageDashboard() {
         }
       })
       if (items.length > 0) alertPagesRef.current += 1
+      loadedAlertRevisionRef.current = consistentRevision(loadedAlertRevisionRef.current, result.data?.alertRevision)
     } catch (error) {
       if (error?.name !== 'AbortError') {
         notify('error', formatOperatorErrorText(error?.message || 'Could not load more alerts'))

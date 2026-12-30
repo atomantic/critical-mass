@@ -222,7 +222,7 @@ const pagedEnvelope = (all, paging) => {
 /** @typedef {RouteRegistrar} MonitorRouteRegistrar */
 /** @typedef {{value: object} | {errors: string[]} | {error: string}} MonitorConfigValidation */
 /** @typedef {Pick<ReturnType<typeof import('../gateway/poll-monitor').createPollMonitor>, 'forcePoll'|'dismissAlert'|'dismissAllAlerts'|'clearAlerts'|'applyConfig'>
- *   & {getStatus: () => object, getAlerts: (filter: Record<string, unknown>) => object[]}} MonitorRouteService */
+ *   & {getStatus: () => {alertRevision?: number, [key: string]: any}, getAlerts: (filter: Record<string, unknown>) => object[], getAlertRevision?: () => number}} MonitorRouteService */
 /**
  * Register the alert, polling and configuration endpoints shared by the monitors.
  * @param {MonitorRouteRegistrar} app
@@ -249,7 +249,13 @@ const registerMonitorRoutes = (app, prefix, monitor, {
   });
 
   app.get(`${prefix}/alerts`, (req, res) => {
-    res.json(pagedEnvelope(monitor.getAlerts(getAlertFilter(req.query)), parsePaging(req.query)));
+    const alertRevision = typeof monitor.getAlertRevision === 'function'
+      ? monitor.getAlertRevision()
+      : monitor.getStatus?.()?.alertRevision;
+    res.json({
+      ...pagedEnvelope(monitor.getAlerts(getAlertFilter(req.query)), parsePaging(req.query)),
+      ...(Number.isInteger(alertRevision) ? { alertRevision } : {}),
+    });
   });
 
   app.post(`${prefix}/poll`, asyncRoute(async (req, res) => {

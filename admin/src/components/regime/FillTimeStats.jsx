@@ -1,5 +1,5 @@
 import Card from '../ui/Card'
-import React from 'react'
+import { memo } from 'react'
 import { plural } from '../../utils/plural.mjs'
 
 function FillTimeStats({ fillTimeStats, effectiveStaleMs, pendingEntryStaleMs, orderStaleMs }) {
@@ -58,4 +58,4 @@ function FillTimeStats({ fillTimeStats, effectiveStaleMs, pendingEntryStaleMs, o
   )
 }
 
-export default React.memo(FillTimeStats)
+export default memo(FillTimeStats)

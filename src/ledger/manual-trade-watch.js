@@ -12,6 +12,7 @@
 const { STATUS } = require('./manual-trade-store');
 
 const CHECK_INTERVAL_MS = 60_000;
+const DEFAULT_CONCURRENCY = 4;
 
 /**
  * @param {Object} deps
@@ -19,25 +20,43 @@ const CHECK_INTERVAL_MS = 60_000;
  * @param {() => {checkPendingBuy: (payload: {tradeId: string}) => Promise<unknown>}} deps.getImporter
  * @param {{warn: (message: string, data?: Object) => void}} deps.logger
  * @param {() => number} [deps.now]
+ * @param {number} [deps.concurrency]
  * @returns {(isRunning?: () => boolean) => Promise<void>} isRunning stops the pass when the fund stops
  */
-const createPendingManualTradeSettler = ({ getStore, getImporter, logger, now = Date.now }) => {
+const createPendingManualTradeSettler = ({ getStore, getImporter, logger, now = Date.now, concurrency = DEFAULT_CONCURRENCY }) => {
   /** @type {Map<string, number>} tradeId -> when it was last checked */
   const checkedAt = new Map();
   let running = false;
+  const maxConcurrency = Number.isFinite(concurrency) && concurrency >= 1
+    ? Math.floor(concurrency)
+    : DEFAULT_CONCURRENCY;
 
   const checkDue = async (isRunning) => {
+    if (!isRunning()) return;
     const due = getStore().getAll().filter((trade) => (trade.status === STATUS.BUY_PENDING || trade.status === STATUS.TP_PENDING)
       && now() - (checkedAt.get(trade.id) ?? -Infinity) >= CHECK_INTERVAL_MS);
-    for (const { id } of due) {
-      if (!isRunning()) return;
-      checkedAt.set(id, now());
-      try {
-        await getImporter().checkPendingBuy({ tradeId: id });
-      } catch (err) {
-        logger.warn(`⚠️ Manual trade ${id} check failed (will retry): ${err.message}`, { tradeId: id, error: err.message });
+    if (!due.length) return;
+
+    /** @type {{checkPendingBuy: (payload: {tradeId: string}) => Promise<unknown>} | null} */
+    let importer = null;
+    let nextIndex = 0;
+    const workerCount = Math.min(maxConcurrency, due.length);
+
+    await Promise.all(Array.from({ length: workerCount }, async (_, workerIdx) => {
+      // Yield a microtask for secondary workers so a synchronous stop inside the
+      // first lookup prevents additional lookups from starting.
+      if (workerIdx > 0) await Promise.resolve();
+      while (nextIndex < due.length && isRunning()) {
+        const { id } = due[nextIndex++];
+        checkedAt.set(id, now());
+        try {
+          if (!importer) importer = getImporter();
+          await importer.checkPendingBuy({ tradeId: id });
+        } catch (err) {
+          logger.warn(`⚠️ Manual trade ${id} check failed (will retry): ${err.message}`, { tradeId: id, error: err.message });
+        }
       }
-    }
+    }));
   };
 
   // A pass slowed by the exchange outlasts the reconcile interval; the next
