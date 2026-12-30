@@ -86,11 +86,13 @@ it('retains matching Sentinel data on later-page failure, blocks Clear-all, and 
   expect(await screen.findByText('Clear all 501 alerts?')).toBeTruthy()
 })
 
-it('initial incomplete trade history is an error, and retry adopts all rows and their matching summary', async () => {
+const tradesPage0 = 'GET /api/updown/trades?order=desc&limit=50&offset=0'
+
+it('initial failed trade history read is an error, and retry adopts the newest page and full-history summary', async () => {
   let down = true
-  mockApi(['GET /api/updown/trades', 'GET /api/updown/trades?offset=1'], async url => url.includes('offset=1')
-    ? down ? unavailable : ok(page([trade(2, 'Second trade')], 2))
-    : ok(page([trade(1, 'First trade')], 2, { count: 2, wins: 2 })))
+  mockApi([tradesPage0], async () => down
+    ? unavailable
+    : ok(page([trade(2, 'Second trade'), trade(1, 'First trade')], 2, { count: 2, wins: 2 })))
   render(<TradeHistory />)
   await screen.findByRole('alert')
   expect(screen.queryByText('Note: First trade')).toBeNull()
@@ -103,18 +105,17 @@ it('initial incomplete trade history is an error, and retry adopts all rows and 
   expect(screen.getByText('2 trades')).toBeTruthy()
 })
 
-it('trade refresh failure preserves its previous table and summary until a complete retry', async () => {
-  let reads = 0, down = true
+it('trade refresh failure preserves its previous table and summary until a successful retry', async () => {
+  let reads = 0
   mockApi([
-    'GET /api/updown/trades',
-    'GET /api/updown/trades?offset=1',
+    tradesPage0,
     'POST /api/updown/trades',
-  ], async (url, options) => {
+  ], async (_url, options) => {
     if (options?.method === 'POST') return ok({ success: true })
-    if (url.includes('offset=1')) return down ? unavailable : ok(page([trade(3, 'Later trade')], 2))
     reads += 1
-    return ok(reads === 1 ? page([trade(1, 'Saved snapshot')], 1, { count: 1, wins: 1 })
-      : page([trade(2, 'Replacement snapshot')], 2, { count: 2, wins: 2 }))
+    if (reads === 1) return ok(page([trade(1, 'Saved snapshot')], 1, { count: 1, wins: 1 }))
+    if (reads === 2) return unavailable
+    return ok(page([trade(3, 'Later trade'), trade(2, 'Replacement snapshot')], 2, { count: 2, wins: 2 }))
   })
   render(<TradeHistory />)
   await screen.findByText('Note: Saved snapshot')
@@ -126,7 +127,6 @@ it('trade refresh failure preserves its previous table and summary until a compl
   expect(screen.getByText('Note: Saved snapshot')).toBeTruthy()
   expect(screen.getByText('1 trade')).toBeTruthy()
   expect(screen.queryByText('Note: Replacement snapshot')).toBeNull()
-  down = false
   fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
   await screen.findByText('Note: Later trade')
   expect(screen.getByText('2 trades')).toBeTruthy()

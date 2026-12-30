@@ -17,7 +17,7 @@ const field = label => screen.getByLabelText(label, { exact: false })
 async function setup(method, reply) {
   const path = method === 'POST' ? tradesPath : `${tradesPath}/${trade.id}`
   const api = mockApi({
-    [`GET ${tradesPath}`]: { success: true, items: [trade], total: 1, summary: null },
+    [`GET ${tradesPath}?order=desc&limit=50&offset=0`]: { success: true, items: [trade], total: 1, summary: null },
     ...reply && { [`${method} ${path}`]: reply },
   })
   render(<TradeHistory />)
