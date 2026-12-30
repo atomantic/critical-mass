@@ -1,3 +1,5 @@
+// Read by PM2 on native installs and by scripts/container-supervisor.js in the
+// container image. The supervisor applies only the settings used below.
 require('./src/runtime-env').loadRuntimeEnv();
 
 const exchanges = require('./src/config/exchanges');

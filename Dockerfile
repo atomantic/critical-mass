@@ -20,21 +20,12 @@ WORKDIR /app
 
 ENV npm_config_ignore_scripts=true
 
-# Install the container process manager from its dedicated dependency lock
-COPY docker/pm2/package.json docker/pm2/package-lock.json /opt/pm2/
-# Build with the pinned Node image’s npm. The runtime image drops npm below.
-RUN --mount=type=cache,target=/root/.npm npm ci --omit=dev --prefix /opt/pm2
-ENV PATH="/opt/pm2/node_modules/.bin:${PATH}"
-# PM2 otherwise calls version.pm2.io daily with TLS verification disabled
-ENV PM2_DISABLE_VERSION_CHECK=1
-# pm2-runtime needs a writable PM2 home.
-ENV PM2_HOME=/opt/pm2-home
-RUN mkdir -p "$PM2_HOME" && chown 1000:1000 "$PM2_HOME"
-
 # zip/unzip are used by src/backup/backup-service.js for archive create/restore.
+# tini runs as PID 1: it forwards signals to the supervisor and reaps orphaned
+# processes, which Node.js does not do.
 # Upgrade the base image's Alpine packages so fixes released after the base image ship too.
 # The release build rebuilds this stage without cache (no-cache-filters in docker-build.yml).
-RUN apk upgrade --no-cache && apk add --no-cache zip unzip
+RUN apk upgrade --no-cache && apk add --no-cache tini zip unzip
 
 # Prepare writable application storage before adding dependencies or code.
 RUN mkdir -p data logs && chown 1000:1000 /app data logs
@@ -57,8 +48,8 @@ COPY --chown=1000:1000 config.example.json ./
 COPY --chown=1000:1000 src/ ./src/
 COPY --chown=1000:1000 shared/ ./shared/
 COPY --chown=1000:1000 engines/ ./engines/
-# Ordered gateway-then-engines stop, run by docker-entrypoint.sh on SIGTERM
-COPY --chown=1000:1000 scripts/pm2-stack.js ./scripts/pm2-stack.js
+# Runs the gateway and engines; stops the gateway before the engines
+COPY --chown=1000:1000 scripts/container-supervisor.js ./scripts/container-supervisor.js
 
 # Copy built admin UI from builder stage
 COPY --chown=1000:1000 --from=builder /app/admin/dist ./admin/dist
@@ -67,8 +58,8 @@ COPY --chmod=755 docker-entrypoint.sh /docker-entrypoint.sh
 
 EXPOSE 5570
 
-# Check the gateway even when PM2 keeps the exchange engines running.
+# Report a dead gateway even while the exchange engines keep running.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
     CMD ["node", "-e", "fetch('http://127.0.0.1:' + (process.env.PORT || 5570) + '/api/auth/session', { signal: AbortSignal.timeout(3000) }).then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
 
-ENTRYPOINT ["/docker-entrypoint.sh"]
+ENTRYPOINT ["/sbin/tini", "--", "/docker-entrypoint.sh"]

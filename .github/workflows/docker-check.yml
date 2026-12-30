@@ -5,7 +5,6 @@ on:
     paths:
       - Dockerfile
       - .dockerignore
-      - docker/**
       - docker-entrypoint.sh
       - docker-compose.yml
       - package*.json
@@ -17,8 +16,8 @@ on:
       - engines/**
       - server.js
       - config.example.json
+      - scripts/container-supervisor.js
       - scripts/docker-*.sh
-      - scripts/pm2-stack.js
       - scripts/prepare-docker-storage.sh
       - .github/workflows/docker-build.yml
       - .github/workflows/docker-check.yml

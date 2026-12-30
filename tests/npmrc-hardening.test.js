@@ -13,7 +13,7 @@ const execFileAsync = promisify(execFile);
 const root = path.resolve(__dirname, '..');
 
 test('each npm package disables dependency lifecycle scripts', () => {
-  for (const directory of ['.', 'admin', 'docker/pm2']) {
+  for (const directory of ['.', 'admin']) {
     const config = path.join(directory, '.npmrc');
     assert.match(readFileSync(path.join(root, config), 'utf8'), /^ignore-scripts=true$/m, config);
   }
@@ -27,7 +27,6 @@ test('npm resolves ignore-scripts from each package with a clean home', async (t
     { directory: '.' },
     { directory: '.', prefix: 'admin' },
     { directory: 'admin' },
-    { directory: '.', prefix: 'docker/pm2' },
   ];
 
   // Settle every npm process before asserting, so teardown never removes a home still in use.

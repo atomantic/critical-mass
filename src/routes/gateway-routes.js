@@ -16,8 +16,31 @@ const PM2_PREFLIGHT_TIMEOUT_MS = 10_000;
 
 const gatewayRouteLogger = (route) => createContextLogger({ module: 'gateway-routes', route });
 
+// Leaves time for the 202 response to reach the browser first.
+const RESTART_DELAY_MS = 500;
+
+/** Ask scripts/container-supervisor.js, the parent process, to restart only the gateway. */
+const restartFromSupervisor = (res, logger) => {
+  if (!process.connected) {
+    logger.error('❌ 🔄 The container supervisor is not connected', { action: 'restart-preflight' });
+    return res.status(503).json({ success: false, error: 'The gateway lost contact with the container supervisor — restart the container' });
+  }
+  res.status(202).json({ success: true, message: 'Restarting...' });
+  setTimeout(() => {
+    process.send({ type: 'restart' }, (err) => {
+      if (err) logger.error(`❌ 🔄 Restart request failed err=${err.message}`, { action: 'restart-exec', error: err.message });
+    });
+  }, RESTART_DELAY_MS);
+};
+
 module.exports = (app) => {
   app.post('/api/gateway/restart', async (req, res) => {
+    if (process.env.CRITICAL_MASS_SUPERVISOR === '1') {
+      const logger = gatewayRouteLogger('/api/gateway/restart');
+      logger.info('ℹ️ 🔄 Gateway restart requested via API', { action: 'restart' });
+      return restartFromSupervisor(res, logger);
+    }
+
     const processName = process.env.PM2_PROCESS_NAME ?? 'critical-mass';
     const logger = gatewayRouteLogger('/api/gateway/restart');
 
@@ -67,6 +90,6 @@ module.exports = (app) => {
           });
         }
       });
-    }, 500);
+    }, RESTART_DELAY_MS);
   });
 };
