@@ -28,6 +28,7 @@
 const { beginMaintenance, endMaintenance } = require('./restore-maintenance');
 const { IPC_CHANNELS } = require('../ipc/ipc-protocol');
 const { FILL_DRAIN_MS } = require('../engine/engine-locks');
+const { mapWithConcurrency } = require('../concurrency');
 
 /** Engines flush state on stop; give them meaningfully longer than a status poll. */
 const DEFAULT_STOP_TIMEOUT_MS = 30_000;
@@ -280,30 +281,31 @@ const restartStoppedFunds = async ({ funds, exchangeIPCMap, logger, filename, ti
 
   await Promise.all([...byExchange].map(async ([exchange, items]) => {
     const ipc = exchangeIPCMap[exchange];
-    let nextIndex = 0;
-    const workerCount = Math.min(MAX_CONCURRENT_FUND_RESTARTS, items.length);
-    const worker = async () => {
-      while (nextIndex < items.length) {
-        const { index, pair } = items[nextIndex++];
-        const fund = describeFund({ exchange, pair });
-        const outcome = !ipc || typeof ipc.request !== 'function'
+    // Every start is turned into an outcome, never a rejection, so the pool
+    // (fail-fast on a throw) always reaches every fund.
+    await mapWithConcurrency(items, MAX_CONCURRENT_FUND_RESTARTS, async ({ index, pair }) => {
+      const fund = describeFund({ exchange, pair });
+      let outcome;
+      try {
+        outcome = !ipc || typeof ipc.request !== 'function'
           ? { error: 'no IPC client' }
           : await ipc.request(IPC_CHANNELS.REGIME_START, {}, exchange, pair, timeoutMs).then(
             (ack) => (ack?.success === true ? {} : { error: (typeof ack?.error === 'string' && ack.error) || 'engine refused the start' }),
             (err) => ({ error: err?.message || String(err) }),
           );
-        if (outcome.error) {
-          outcomes[index] = { failed: { fund, error: outcome.error } };
-          logger.error(`❌ 💾 Could not restart ${fund} after the restore of ${filename}: ${outcome.error}`, {
-            action: 'restore-backup', filename, exchange, pair, error: outcome.error,
-          });
-        } else {
-          outcomes[index] = { restarted: fund };
-          logger.info(`ℹ️ 💾 Restarted ${fund} after the restore of ${filename}`, { action: 'restore-backup', filename, exchange, pair });
-        }
+      } catch (err) {
+        outcome = { error: err?.message || String(err) };
       }
-    };
-    await Promise.all(Array.from({ length: workerCount }, () => worker()));
+      if (outcome.error) {
+        outcomes[index] = { failed: { fund, error: outcome.error } };
+        logger.error(`❌ 💾 Could not restart ${fund} after the restore of ${filename}: ${outcome.error}`, {
+          action: 'restore-backup', filename, exchange, pair, error: outcome.error,
+        });
+      } else {
+        outcomes[index] = { restarted: fund };
+        logger.info(`ℹ️ 💾 Restarted ${fund} after the restore of ${filename}`, { action: 'restore-backup', filename, exchange, pair });
+      }
+    });
   }));
 
   /** @type {string[]} */

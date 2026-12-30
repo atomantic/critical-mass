@@ -35,7 +35,6 @@ const {
   MANIFEST_FILENAME,
   MANIFEST_VERSION,
   readEffectiveConfig,
-  resolveArchivePath,
   resolveArchivePathAsync,
   resolvePaths,
   spawnAsync,
@@ -402,23 +401,6 @@ const listBackups = async ({ deep = false } = {}) => {
 };
 
 /**
- * Delete a single backup
- * @param {string} filename - Backup filename to delete
- * @returns {{ success: boolean, error?: string }}
- */
-const deleteBackup = (filename) => {
-  const resolved = resolveArchivePath(filename, BACKUPS_DIR);
-  if (!resolved.ok) return { success: false, error: resolved.error };
-
-  try {
-    fs.unlinkSync(resolved.zipPath);
-  } catch (err) {
-    return { success: false, error: err?.code === 'ENOENT' ? 'Backup not found' : 'Failed to delete backup file' };
-  }
-  return { success: true };
-};
-
-/**
  * Delete a single backup asynchronously
  * @param {string} filename - Backup filename to delete
  * @returns {Promise<{ success: boolean, error?: string }>}
@@ -508,7 +490,6 @@ module.exports = {
   listFundStateBackupsAsync,
   getNewestBackupTimeAsync,
   getNewestFundStateBackupTimeAsync,
-  deleteBackup,
   deleteBackupAsync,
   pruneBackups,
   pruneFundStateBackupsAsync,
