@@ -111,6 +111,36 @@ const makeFund = (name) => {
   const adapter = EXCHANGES[name].create(keysPath);
   global.fetch = EXCHANGES[name].fetch(exchange);
 
+  const calls = {
+    openOrders: 0,
+    orderFills: 0,
+    reconciliationFills: 0,
+    /** @type {number[]} */
+    reconciliationStarts: [],
+  };
+  const origGetOpenOrders = adapter.getOpenOrders.bind(adapter);
+  adapter.getOpenOrders = (...args) => {
+    calls.openOrders++;
+    return origGetOpenOrders(...args);
+  };
+  const origGetOrderFills = adapter.getOrderFills.bind(adapter);
+  adapter.getOrderFills = (...args) => {
+    calls.orderFills++;
+    return origGetOrderFills(...args);
+  };
+  const origGetReconciliationFills = adapter.getReconciliationFills.bind(adapter);
+  adapter.getReconciliationFills = (productId, startMs, ...rest) => {
+    calls.reconciliationFills++;
+    calls.reconciliationStarts.push(startMs);
+    return origGetReconciliationFills(productId, startMs, ...rest);
+  };
+  const resetCalls = () => {
+    calls.openOrders = 0;
+    calls.orderFills = 0;
+    calls.reconciliationFills = 0;
+    calls.reconciliationStarts.length = 0;
+  };
+
   const sells = [];
   const engine = createRegimeEngine(name, pair, { dryRun: false, productId: 'BTC-USD' }, {});
   engines.push(engine);
@@ -151,7 +181,7 @@ const makeFund = (name) => {
     elapsed = ms;
     await engine._test.reconcileTick();
   };
-  return { engine, adapter, exchange, position, sells, addBody, passAt };
+  return { engine, adapter, exchange, position, sells, addBody, passAt, calls, resetCalls };
 };
 
 for (const name of /** @type {Array<keyof typeof EXCHANGES>} */ (['gemini', 'cryptocom'])) {
@@ -306,19 +336,232 @@ for (const name of /** @type {Array<keyof typeof EXCHANGES>} */ (['gemini', 'cry
 
     for (const history of /** @type {HistoryMode[]} */ (name === 'gemini' ? ['incomplete', 'failed'] : ['failed'])) {
       it(`keeps the take-profit and the saved row while the history read is ${history}`, async () => {
-        const { exchange, position, sells, addBody, passAt } = makeFund(name);
+        const { exchange, position, sells, addBody, passAt, calls, resetCalls } = makeFund(name);
         const body = addBody();
         position.pendingEntryOrders = [{ orderId: 'entry-gone', price: 100, assetQty: 1, sizeUsdc: 100, placedAt: Date.now() }];
         exchange.history = history;
 
         await passAt(0);
+        resetCalls();
         await passAt(11 * MINUTE);
 
+        assert.equal(calls.openOrders, 1);
+        assert.equal(calls.orderFills, 0);
+        assert.equal(calls.reconciliationFills, 1);
         assert.ok(exchange.historyReads > 0);
         assert.equal(body.tpOrderId, 'tp-old');
         assert.equal(position.pendingEntryOrders.length, 1);
         assert.equal(sells.length, 0);
       });
     }
+
+    it('shares one open-order snapshot and one history scan across 5 absent TPs and 5 parked orphaned entries, skipping repeat getOrderFills probes', async () => {
+      const { exchange, position, sells, passAt, calls, resetCalls } = makeFund(name);
+      const baseNow = Date.now();
+      const HOUR = 60 * MINUTE;
+
+      // 5 absent body TPs with older timestamps (3-7 hours ago), each partly filled so they stay parked.
+      position.celestialBodies = Array.from({ length: 5 }, (_, i) => ({
+        id: `body-absent-${i}`,
+        tier: 'ASTEROID',
+        assetQty: 1,
+        costBasis: 100,
+        avgPrice: 100,
+        tpOrderId: `tp-absent-${i}`,
+        tpPrice: 110,
+        assetOnOrder: 1,
+        createdAt: baseNow - (i + 3) * HOUR,
+        buyOrders: [{ orderId: `buy-src-${i}`, price: 100, assetQty: 1, sizeUsdc: 100, filledAt: baseNow - (i + 3) * HOUR }],
+        sourceOrderIds: [`buy-src-${i}`],
+      }));
+      position.totalAsset = 5;
+      position.totalCostBasis = 500;
+
+      // 5 parked orphaned entries (3 entries + 2 ladder rungs) with newer timestamps (1-2 hours ago)
+      // and knownFilledSize = 1 with only 0.4 in history so they stay parked across ticks.
+      position.pendingEntryOrders = Array.from({ length: 3 }, (_, i) => ({
+        orderId: `entry-parked-${i}`,
+        price: 100,
+        assetQty: 1,
+        sizeUsdc: 100,
+        placedAt: baseNow - (i + 1) * 30 * MINUTE,
+        knownFilledSize: 1,
+      }));
+      position.pendingLadderOrders = Array.from({ length: 2 }, (_, i) => ({
+        orderId: `ladder-parked-${i}`,
+        price: 95,
+        assetQty: 1,
+        sizeUsdc: 95,
+        placedAt: baseNow - (i + 1) * 45 * MINUTE,
+        ladderIndex: i,
+        knownFilledSize: 1,
+      }));
+
+      exchange.trades = [
+        ...Array.from({ length: 5 }, (_, i) => ({
+          orderId: `tp-absent-${i}`, tradeId: `tp-trade-${i}`, side: /** @type {const} */ ('Sell'),
+          price: 110, size: 0.4, fee: 0, time: baseNow - HOUR,
+        })),
+        ...Array.from({ length: 3 }, (_, i) => ({
+          orderId: `entry-parked-${i}`, tradeId: `entry-trade-${i}`, side: /** @type {const} */ ('Buy'),
+          price: 100, size: 0.4, fee: 0, time: baseNow - 15 * MINUTE,
+        })),
+        ...Array.from({ length: 2 }, (_, i) => ({
+          orderId: `ladder-parked-${i}`, tradeId: `ladder-trade-${i}`, side: /** @type {const} */ ('Buy'),
+          price: 95, size: 0.4, fee: 0, time: baseNow - 15 * MINUTE,
+        })),
+      ];
+
+      // Tick 1: first not-found tick — 1 shared open-orders read, 10 initial getOrderFills probes, 0 history scans.
+      await passAt(0);
+      assert.equal(calls.openOrders, 1, 'tick 1 shares one getOpenOrders call across all 10 absent orders');
+      assert.equal(calls.orderFills, 10, 'tick 1 probes getOrderFills once per newly absent order');
+      assert.equal(calls.reconciliationFills, 0, 'tick 1 does not scan history before settle window');
+
+      // Tick 2: still within settle window — 1 open-orders read, 0 repeat getOrderFills probes, 0 history scans.
+      resetCalls();
+      await passAt(5 * MINUTE);
+      assert.equal(calls.openOrders, 1, 'tick 2 shares one getOpenOrders call');
+      assert.equal(calls.orderFills, 0, 'tick 2 skips repeat getOrderFills for known not-found orders');
+      assert.equal(calls.reconciliationFills, 0, 'tick 2 still waits out settle window');
+
+      // Tick 3: past settle window — 1 open-orders read, 0 getOrderFills, 1 shared history scan covering the oldest TP.
+      resetCalls();
+      await passAt(11 * MINUTE);
+      assert.equal(calls.openOrders, 1, 'tick 3 shares one getOpenOrders call');
+      assert.equal(calls.orderFills, 0, 'tick 3 skips getOrderFills for known not-found orders');
+      assert.equal(calls.reconciliationFills, 1, 'tick 3 runs at most one getReconciliationFills scan across all 10 orders');
+      const oldestTpStart = baseNow - 7 * HOUR;
+      assert.ok(calls.reconciliationStarts[0] <= oldestTpStart, 'shared scan starts at or before the oldest settled absent order');
+      assert.equal(position.pendingEntryOrders.length, 3);
+      assert.equal(position.pendingLadderOrders.length, 2);
+      assert.equal(sells.length, 0);
+
+      // Tick 4: within historyFills TTL — 1 open-orders read, 0 getOrderFills, 0 history scans.
+      resetCalls();
+      await passAt(12 * MINUTE);
+      assert.equal(calls.openOrders, 1, 'tick 4 shares one getOpenOrders call');
+      assert.equal(calls.orderFills, 0, 'tick 4 skips getOrderFills while historyFills is fresh');
+      assert.equal(calls.reconciliationFills, 0, 'tick 4 serves all 10 parked orders from fresh historyFills');
+
+      // Tick 5: after historyFills TTL expires — 1 open-orders read, 0 getOrderFills, 1 shared history scan.
+      resetCalls();
+      await passAt(22 * MINUTE);
+      assert.equal(calls.openOrders, 1, 'tick 5 shares one getOpenOrders call');
+      assert.equal(calls.orderFills, 0, 'tick 5 skips getOrderFills after historyFills expires');
+      assert.equal(calls.reconciliationFills, 1, 'tick 5 shares one fresh history scan across all 10 orders');
+    });
+
+    it('issues a wider history scan when a later caller in the same pass needs an earlier lookback timestamp', async () => {
+      const { engine, adapter, exchange, position, passAt, calls, resetCalls } = makeFund(name);
+      const baseNow = Date.now();
+      const HOUR = 60 * MINUTE;
+
+      // Entry 1 is discovered not-found on tick 1 (placed 1 hour ago).
+      position.pendingEntryOrders = [
+        { orderId: 'entry-newer', price: 100, assetQty: 1, sizeUsdc: 100, placedAt: baseNow - HOUR },
+      ];
+      await passAt(0);
+
+      // Entry 2 (placed 5 hours ago) is discovered not-found 2 minutes later.
+      position.pendingEntryOrders.push({
+        orderId: 'entry-older', price: 100, assetQty: 1, sizeUsdc: 100, placedAt: baseNow - 5 * HOUR,
+      });
+      await passAt(2 * MINUTE);
+
+      // Both orders have fills at their respective times; the older fill is only returned when startMs reaches it.
+      exchange.trades = [
+        { orderId: 'entry-newer', tradeId: 'trade-newer', side: 'Buy', price: 100, size: 1, fee: 0, time: baseNow - 30 * MINUTE },
+        { orderId: 'entry-older', tradeId: 'trade-older', side: 'Buy', price: 100, size: 1, fee: 0, time: baseNow - 4 * HOUR },
+      ];
+      const wrappedRead = adapter.getReconciliationFills;
+      let firstScan = true;
+      adapter.getReconciliationFills = async (productId, startMs, ...rest) => {
+        const rows = await wrappedRead(productId, startMs, ...rest);
+        // Simulate clock advancing past entry-older's settle window mid-pass so entry-older
+        // requests an earlier lookback timestamp after entry-newer's narrower scan was cached.
+        if (firstScan) {
+          firstScan = false;
+          elapsed = 13 * MINUTE;
+        }
+        return rows.filter(row => row.timestamp >= startMs);
+      };
+
+      resetCalls();
+      await passAt(11 * MINUTE);
+      assert.equal(calls.openOrders, 1, 'open orders are still shared across the pass');
+      assert.equal(calls.reconciliationFills, 2, 'earlier lookback window triggers a fresh scan instead of reusing the narrower one');
+      assert.ok(calls.reconciliationStarts[1] < calls.reconciliationStarts[0], 'second scan starts earlier than the first');
+      assert.deepEqual(position.pendingEntryOrders, [], 'both entries book their fills without missing the older trade');
+      assert.equal(engine.getFillLedger().getFillsForOrder('entry-newer').length, 1);
+      assert.equal(engine.getFillLedger().getFillsForOrder('entry-older').length, 1);
+      assert.equal(position.totalAsset, 2);
+    });
   });
 }
+
+describe('coinbase: direct getOrderFills stays enabled while getOpenOrders is memoized per pass', () => {
+  it('shares one getOpenOrders call per pass and preserves direct getOrderFills routing to Manual Trades', async () => {
+    const pair = `__testabsentcoinbase${++sequence}__`;
+    const engine = createRegimeEngine('coinbase', pair, { dryRun: false, productId: 'BTC-USD' }, {});
+    engines.push(engine);
+    engine._test.setRunning(true);
+    engine._test.setProductDetails({ baseMinSize: '0.0001', baseIncrement: '0.00000001' });
+
+    const counts = { openOrders: 0, orderFills: 0, reconciliationFills: 0 };
+    const notFoundErr = Object.assign(new Error('Order not found'), { orderNotFound: true });
+    engine._test.setAdapter({
+      getOrder: async () => { throw notFoundErr; },
+      getOpenOrders: async () => { counts.openOrders++; return []; },
+      getOrderFills: async (orderId) => {
+        counts.orderFills++;
+        if (orderId.startsWith('cb-entry-')) {
+          return [{ tradeId: `t-${orderId}`, orderId, side: 'buy', price: 100, size: 1, fee: 0, tradeTime: new Date().toISOString() }];
+        }
+        return [];
+      },
+      getReconciliationFills: async () => { counts.reconciliationFills++; return []; },
+    });
+    engine._test.setOrderExecutor({
+      capabilities: { liveReconciliation: true },
+      checkPendingOrderFills: async () => ({ polled: 0, filled: 0, cancelled: 0 }),
+      getPendingOrdersList: () => [],
+      getPendingCounts: () => ({ total: 0 }),
+      getPendingEntries: () => new Map(),
+      getOrderPlacedAt: () => null,
+      isLadderOrder: () => false,
+      restorePendingOrder: () => {},
+      markSettled: () => {},
+      removeBodyTracking: () => {},
+      handleOrderFill: () => {},
+      getPendingLadderOrders: () => [],
+      cancelBodyTpOrder: async () => ({ cancelled: true }),
+      placeBodyTpOrder: async () => ({ success: true, orderId: 'tp-new' }),
+    });
+
+    const position = engine._getPositionState();
+    position.pendingEntryOrders = [
+      { orderId: 'cb-entry-1', price: 100, assetQty: 1, sizeUsdc: 100, placedAt: Date.now() - MINUTE },
+      { orderId: 'cb-entry-2', price: 100, assetQty: 1, sizeUsdc: 100, placedAt: Date.now() - MINUTE },
+    ];
+
+    // Tick 1: 1 shared getOpenOrders, 2 direct getOrderFills, 0 history scans, entries kept for Manual Trades.
+    await engine._test.reconcileTick();
+    assert.equal(counts.openOrders, 1);
+    assert.equal(counts.orderFills, 2);
+    assert.equal(counts.reconciliationFills, 0);
+    assert.equal(position.pendingEntryOrders.length, 2);
+    assert.equal(position.pendingEntryOrders[0].knownFilledSize, 1);
+    assert.equal(position.pendingEntryOrders[1].knownFilledSize, 1);
+
+    // Tick 2 (past settle window): notFoundSince was never set, so direct getOrderFills still runs and history is untouched.
+    counts.openOrders = 0;
+    counts.orderFills = 0;
+    elapsed = 11 * MINUTE;
+    await engine._test.reconcileTick();
+    assert.equal(counts.openOrders, 1);
+    assert.equal(counts.orderFills, 2);
+    assert.equal(counts.reconciliationFills, 0);
+    assert.equal(position.pendingEntryOrders.length, 2);
+  });
+});
