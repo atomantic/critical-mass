@@ -97,6 +97,7 @@ const inspectBackup = async (filename, { paths: pathOverrides } = {}) => {
   if (archive.ok === false) return { success: false, code: archive.code, error: archive.error };
   const manifestName = archive.members.get(MANIFEST_FILENAME);
   const read = manifestName ? await readArchiveManifestAsync(resolved.zipPath, manifestName) : { present: false };
+  if (read.transient) return { success: false, code: read.code, error: read.error };
   if (read.error) {
     return { success: true, filename, legacy: !read.present, compatible: false, manifestVersion: null, funds: [], removedFunds: [], error: read.error };
   }

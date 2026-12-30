@@ -47,6 +47,48 @@ const archiveCorrupt = (detail) => ({
   error: `Archive failed its integrity check: ${detail}. No files were changed.`,
 });
 
+// Info-ZIP exits that describe this machine rather than the archive (unzip(1)):
+// 4-7 could not allocate memory, 50 the disk filled, 80 the user aborted. Exit 51
+// (the archive ended early) is real truncation and stays a verdict on the archive.
+const TRANSIENT_UNZIP_DETAIL = new Map([
+  [4, 'unzip ran out of memory'],
+  [5, 'unzip ran out of memory'],
+  [6, 'unzip ran out of memory'],
+  [7, 'unzip ran out of memory'],
+  [50, 'the disk is full'],
+  [80, 'unzip was interrupted'],
+]);
+
+/**
+ * A spawn error, a timeout, one of the exits above, or a process killed by a
+ * signal (spawnAsync reports that as a null status) says something about this
+ * machine, not about the archive, so the verdict must not be remembered. unzip
+ * never exits with a null status on its own.
+ * @param {{status?: number|null, error?: Error}} result
+ */
+const isTransientSpawnFailure = (result) => Boolean(result.error)
+  || result.status === null
+  || TRANSIENT_UNZIP_DETAIL.has(result.status);
+
+/** What went wrong on this machine, for the operator. */
+const transientDetail = (result) => {
+  if (result.error) return result.error.message;
+  if (result.status === null) return 'unzip was interrupted before it finished';
+  return TRANSIENT_UNZIP_DETAIL.get(result.status) ?? `unzip exited ${result.status}`;
+};
+
+/**
+ * @param {string} subject - What could not be checked, for the operator
+ * @param {string} detail
+ * @returns {{ok: false, code: 'verify-unavailable', transient: true, error: string}}
+ */
+const verifyUnavailable = (subject, detail) => ({
+  ok: false,
+  code: 'verify-unavailable',
+  transient: true,
+  error: `Unable to check ${subject} (temporary storage or unzip failed: ${detail}). No files were changed.`,
+});
+
 /**
  * Validate member paths. unzip collapses dot and repeated-slash components, so
  * two differently-spelled names can overwrite the same staged file. Retain the
@@ -87,7 +129,7 @@ const parseArchivePaths = (names, { listed = false } = {}) => {
 const inspectArchivePathsAsync = async (zipPath) => {
   const listing = await spawnAsync('unzip', ['-Z1', zipPath]);
   const failure = checkTailFailure(listing, 'Archive listing failed');
-  if (failure) return archiveCorrupt(failure.error);
+  if (failure) return tailFailureVerdict(failure);
   const names = listing.stdout.toString('utf8').split('\n').filter(Boolean);
   if (!names.length) return archiveCorrupt('the archive has no members');
   return parseArchivePaths(names, { listed: true });
@@ -109,7 +151,7 @@ const extractArchiveToStage = async (zipPath, stageDir) => {
   if (listed.ok === false) return listed;
   const result = await spawnAsync('unzip', ['-q', '-n', zipPath, '-d', stageDir]);
   const failure = checkTailFailure(result, 'Archive integrity check failed');
-  if (failure) return archiveCorrupt(failure.error);
+  if (failure) return tailFailureVerdict(failure);
 
   const names = [];
   for (const entry of await fs.promises.readdir(stageDir, { recursive: true, withFileTypes: true })) {
@@ -129,10 +171,18 @@ const extractArchiveToStage = async (zipPath, stageDir) => {
   return { ok: true, entries: [...extracted.members.keys()] };
 };
 
+/**
+ * @returns {null | {detail: string, transient: boolean}} The failure, or null on success
+ */
 const checkTailFailure = (result, fallback) => {
   if (!result.error && result.status === 0) return null;
-  return { ok: false, error: result.error ? result.error.message : (result.stderr?.toString().trim() || fallback) };
+  const transient = isTransientSpawnFailure(result);
+  const detail = transient ? transientDetail(result) : (result.stderr?.toString().trim() || fallback);
+  return { detail, transient };
 };
+
+/** A failed unzip step: a machine failure is verify-unavailable, anything else is a corrupt archive. */
+const tailFailureVerdict = ({ detail, transient }) => (transient ? verifyUnavailable('the archive', detail) : archiveCorrupt(detail));
 
 /** Shared decision logic once an archive's integrity, listing and manifest reads are in hand. */
 const evaluateArchive = ({ archive, readManifest, allowLegacy }) => {
@@ -140,6 +190,7 @@ const evaluateArchive = ({ archive, readManifest, allowLegacy }) => {
   if (!manifestName && allowLegacy) return { ok: true };
   if (!manifestName) return { ok: false, error: `Archive must contain exactly one ${MANIFEST_FILENAME}` };
   const read = readManifest(manifestName);
+  if (read.transient) return { ok: false, code: read.code, transient: true, error: read.error };
   if (read.error || !read.present) return { ok: false, error: read.error || `Missing ${MANIFEST_FILENAME}` };
   const validated = readManifestSnapshot(read.manifest);
   if (validated.ok === false) return { ok: false, error: validated.error };
@@ -186,7 +237,7 @@ const checkArchivePayloadsAsync = async (zipPath, members, payloads) => {
   // With no member arguments unzip would extract the whole archive.
   if (!payloads.length) return { ok: true };
   const unreadable = (what) => ({ ok: false, code: 'archive-corrupt', error: `Unable to read ${what} from the archive. No files were changed.` });
-  const unverified = (detail) => ({ ok: false, code: 'verify-unavailable', transient: true, error: `Unable to check the archive's accounting files (temporary storage or unzip failed: ${detail}). No files were changed.` });
+  const unverified = (detail) => verifyUnavailable("the archive's accounting files", detail);
   let dir;
   try {
     dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'cm-backup-verify-'));
@@ -196,9 +247,8 @@ const checkArchivePayloadsAsync = async (zipPath, members, payloads) => {
   try {
     const names = payloads.map(({ entry }) => unzipMember(members.get(entry)));
     const extracted = await spawnAsync('unzip', ['-q', '-n', zipPath, ...names, '-d', dir]);
-    if (extracted.error) return unverified(extracted.error.message);
-    // Info-ZIP exit 50: the disk filled during extraction.
-    if (extracted.status === 50) return unverified('the disk is full');
+    // Includes Info-ZIP exit 50: the disk filled during extraction.
+    if (isTransientSpawnFailure(extracted)) return unverified(transientDetail(extracted));
     if (extracted.status !== 0) return unreadable('the accounting files');
     for (const { entry, target } of payloads) {
       const file = path.join(dir, entry);
@@ -250,7 +300,11 @@ const checkArchiveRestorableAsync = async (zipPath, { entries, members }, { deep
 const validateBackupArchiveAsync = async (zipPath, { allowLegacy = false, deep = true } = {}) => {
   const integrity = await spawnAsync('unzip', ['-tq', zipPath]);
   const integrityFailure = checkTailFailure(integrity, 'Archive integrity check failed');
-  if (integrityFailure) return integrityFailure;
+  if (integrityFailure) {
+    return integrityFailure.transient
+      ? verifyUnavailable('the archive', integrityFailure.detail)
+      : { ok: false, error: integrityFailure.detail };
+  }
   const archive = await inspectArchivePathsAsync(zipPath);
   if (archive.ok === false) return archive;
   const manifestName = archive.members.get(MANIFEST_FILENAME);
@@ -262,13 +316,18 @@ const validateBackupArchiveAsync = async (zipPath, { allowLegacy = false, deep =
 /**
  * Read an archive's manifest without extracting the archive.
  * @param {string} zipPath
- * @returns {Promise<{present: boolean, manifest?: Object, error?: string}>}
+ * @returns {Promise<{present: boolean, manifest?: Object, error?: string, transient?: boolean, code?: string}>}
+ *   `transient` with `code: 'verify-unavailable'` means the read failed on this machine: the
+ *   manifest was not checked and the archive is not known to be legacy.
  */
 const readArchiveManifestAsync = async (zipPath, member = MANIFEST_FILENAME) =>
   parseManifestRead(await spawnAsync('unzip', ['-p', zipPath, unzipMember(member)]));
 
 function parseManifestRead(result) {
-  if (result.error) return { present: false, error: result.error.message };
+  // Exit 50 must not read as the "absent manifest" of a legacy archive below.
+  if (isTransientSpawnFailure(result)) {
+    return { present: false, ...verifyUnavailable("the archive's manifest", transientDetail(result)) };
+  }
   const raw = result.stdout ? result.stdout.toString().trim() : '';
   // `unzip -p` exits non-zero (11) when the entry is absent — a legacy archive.
   if (result.status !== 0 || !raw) return { present: false };
