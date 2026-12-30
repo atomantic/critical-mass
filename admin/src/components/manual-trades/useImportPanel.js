@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { apiPost, formatMutationFailure as mutationError } from '../../utils/apiClient'
+import { apiPost, describeMutationFailure as mutationError } from '../../utils/apiClient'
 import { useNotify } from '../useToast'
 import { computeMatchSuggestions, pairRemainder } from './tradeRules'
 

@@ -1,5 +1,6 @@
 import RetryBanner from '../ui/RetryBanner'
 import LoadingState from '../ui/LoadingState'
+import EmptyState from '../ui/EmptyState'
 import { plural } from '../../utils/plural.mjs'
 import { formatDateTime, formatUsd, formatDuration } from '../../utils/format.mjs'
 import ConfirmDialog from '../ui/ConfirmDialog'
@@ -23,7 +24,7 @@ import { useOwnedResource } from '../../hooks/useOwnedResource'
 import { useRealtimeConnection } from '../../hooks/useRealtimeConnection'
 import { useDraftConfig } from '../../hooks/useDraftConfig'
 import { useMutationLocks } from '../../hooks/useMutationLocks'
-import { apiFetch, apiGet, apiPost, apiPut, apiDelete, formatMutationFailure } from '../../utils/apiClient'
+import { apiFetch, apiGet, apiPost, apiPut, apiDelete, describeMutationFailure } from '../../utils/apiClient'
 import { describeActionFailure } from '../../utils/actionFailure.mjs'
 import { formatOperatorErrorText, formatOperatorReason } from '../../utils/formatOperatorError.mjs'
 import { useNotify } from '../useToast'
@@ -262,7 +263,7 @@ function OpportunityCard({ alert, onDismiss, dismissing = false }) {
   )
 }
 
-function VenueCard({ venue, status, alertBps }) {
+function VenueCard({ venue, status, alertBps, monitorEnabled = true }) {
   const headingId = useId()
   const analysis = venue?.analysis
   const home = analysis?.home ?? DEFAULT_HOME_CURRENCY
@@ -278,12 +279,17 @@ function VenueCard({ venue, status, alertBps }) {
         </div>
       </div>
       {!status.enabled && <p className="text-sm text-gray-400">Not monitored.</p>}
+      {status.enabled && !monitorEnabled && !venue && status.ok !== false && (
+        <p className="text-sm text-gray-400">Monitoring is disabled.</p>
+      )}
       {status.enabled && status.ok === false && (
         <StatusAlert tone="error" variant="inline" className="text-sm">
           Unavailable: {formatOperatorErrorText(status.error, { exchange: status.id }) || 'Unable to reach venue'}
         </StatusAlert>
       )}
-      {status.enabled && !venue && status.ok === null && <p className="text-sm text-gray-400">Waiting for the first poll.</p>}
+      {status.enabled && monitorEnabled && !venue && status.ok === null && (
+        <p className="text-sm text-gray-400">Waiting for the first poll.</p>
+      )}
       {analysis && (
         <>
           <ScrollableTableRegion aria-labelledby={headingId}>
@@ -570,7 +576,7 @@ export default function ArbitrageDashboard() {
       const result = await fetchAlertPage(alerts.length, { signal: controller.signal })
       if (controller.signal.aborted || loadMoreControllerRef.current !== controller || alertsReloadEpochRef.current !== epoch) return
       if (!result.ok) {
-        notify('error', formatMutationFailure(result, 'Could not load more alerts'))
+        notify('error', describeMutationFailure(result, 'Could not load more alerts'))
         return
       }
       const items = Array.isArray(result.data?.items) ? result.data.items : []
@@ -602,7 +608,7 @@ export default function ArbitrageDashboard() {
     setConfigWarning(null)
     const result = await apiPut('/api/arbitrage/config', updates)
     const confirmed = result.ok && result.data?.config
-    if (!confirmed) throw new Error(formatMutationFailure(result, 'Could not save settings'))
+    if (!confirmed) throw new Error(describeMutationFailure(result, 'Could not save settings'))
     setConfigWarning(result.data.warning || null)
     confirmedConfig.current = confirmed
     setMonitorData(prev => ({ ...prev, status: { ...prev?.status, config: confirmed } }))
@@ -625,7 +631,7 @@ export default function ArbitrageDashboard() {
     setPolling(true)
     try {
       const result = await apiPost('/api/arbitrage/poll')
-      if (!result.ok) notify('error', formatMutationFailure(result, 'Poll failed'))
+      if (!result.ok) notify('error', describeMutationFailure(result, 'Poll failed'))
       await refreshAll()
     } finally {
       setPolling(false)
@@ -634,7 +640,7 @@ export default function ArbitrageDashboard() {
 
   const handleDismiss = (id) => runLocked(`dismiss:${id}`, async () => {
     const result = await apiPost(`/api/arbitrage/dismiss/${encodeURIComponent(id)}`)
-    if (!result.ok) notify('error', formatMutationFailure(result, 'Could not dismiss'))
+    if (!result.ok) notify('error', describeMutationFailure(result, 'Could not dismiss'))
     await refreshAll()
   })
 
@@ -642,7 +648,7 @@ export default function ArbitrageDashboard() {
     setClearHistoryError('')
     const result = await apiDelete('/api/arbitrage/alerts')
     if (!result.ok) {
-      const message = formatMutationFailure(result, 'Could not clear history')
+      const message = describeMutationFailure(result, 'Could not clear history')
       setClearHistoryError(message)
       return
     }
@@ -795,9 +801,25 @@ export default function ArbitrageDashboard() {
             connectionState={connected ? 'live' : 'offline'}
             actionsClassName="ml-auto"
             actions={<>
-              <Button onClick={handlePoll} disabled={!enabled} loading={polling} variant="primary" size="compact" touchTarget="always">
-                Poll now
-              </Button>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  onClick={handlePoll}
+                  disabled={!enabled}
+                  loading={polling}
+                  title={enabled ? undefined : 'Enable the monitor first'}
+                  aria-describedby={!enabled ? 'arbitrage-poll-now-hint' : undefined}
+                  variant="primary"
+                  size="compact"
+                  touchTarget="always"
+                >
+                  Poll now
+                </Button>
+                {!enabled && (
+                  <span id="arbitrage-poll-now-hint" className="text-xs text-gray-400">
+                    Enable the monitor first
+                  </span>
+                )}
+              </div>
               <Button onClick={toggleEnabled} disabled={!toggling && (!config || isBusy('config') || saving)} loading={toggling} variant={enabled ? 'warning' : 'success'} size="compact" touchTarget="always">
                 {enabled ? 'Disable monitor' : 'Enable monitor'}
               </Button>
@@ -841,7 +863,22 @@ export default function ArbitrageDashboard() {
             <section className="space-y-3">
               <h2 className="text-lg font-semibold text-white">Open opportunities</h2>
               {!alerts && !alertsError && <LoadingState variant="card" message="Loading open opportunities..." />}
-              {alerts && openOpportunities.length === 0 && <p className="text-sm text-gray-400">No executable cross-pair opportunities right now.</p>}
+              {alerts && openOpportunities.length === 0 && (
+                status && !enabled ? (
+                  <Card>
+                    <EmptyState
+                      title="Monitor is disabled"
+                      description="Enable the monitor to start polling public order books for cross-pair opportunities."
+                      actionLabel="Enable monitor"
+                      actionVariant="success"
+                      actionDisabled={!toggling && (!config || isBusy('config') || saving)}
+                      onAction={toggleEnabled}
+                    />
+                  </Card>
+                ) : (
+                  <p className="text-sm text-gray-400">No executable cross-pair opportunities right now.</p>
+                )
+              )}
               {openOpportunities.map(a => <OpportunityCard key={a.id} alert={a} onDismiss={handleDismiss} dismissing={isBusy(`dismiss:${a.id}`)} />)}
             </section>
           </PanelErrorBoundary>
@@ -874,7 +911,7 @@ export default function ArbitrageDashboard() {
                     resetKeys={[v.id, activeTab]}
                     onRetry={reloadMonitor}
                   >
-                    <VenueCard status={v} venue={snapshot?.venues?.[v.id]} alertBps={config?.alertMinNetBps ?? 50} />
+                    <VenueCard status={v} venue={snapshot?.venues?.[v.id]} alertBps={config?.alertMinNetBps ?? 50} monitorEnabled={enabled} />
                   </PanelErrorBoundary>
                 ))}
               </div>

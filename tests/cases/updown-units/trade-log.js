@@ -118,4 +118,20 @@ describe('createTradeLog', () => {
     assert.equal(t.pnl, 221.04);
     assert.equal((await log.update(t.id, { note: 'edited', cost: 1285.98, returnAmount: 1507.02 })).pnl, 221.04);
   });
+
+  it('caches summary alongside the file-stat cache and invalidates on writes', async () => {
+    await log.add({ cost: 100, returnAmount: 150, direction: 'up', exitTime: null });
+    const first = log.summary();
+    const second = log.summary();
+    assert.strictEqual(first, second);
+    assert.equal(first.count, 1);
+    assert.equal(first.totalPnl, 50);
+
+    await log.add({ cost: 100, returnAmount: 80, direction: 'down', exitTime: null });
+    const afterAdd = log.summary();
+    assert.notStrictEqual(afterAdd, first);
+    assert.equal(afterAdd.count, 2);
+    assert.equal(afterAdd.totalPnl, 30);
+    assert.strictEqual(log.summary(), afterAdd);
+  });
 });

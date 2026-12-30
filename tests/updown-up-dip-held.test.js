@@ -280,35 +280,35 @@ describe('/api/updown/up-dip/held', () => {
       readJSON: () => ({ trades: [], nextId: 1 }), writeJSON: () => {}, DATA_DIR: os.tmpdir(),
       upDipPaper: { getStatus: () => ({ latest: latest(61375) }) }, upDipHeld,
     });
-    return (key, body = {}, query = {}) => {
+    return async (key, body = {}, query = {}) => {
       const res = { statusCode: 200, body: null, status(c) { this.statusCode = c; return this; }, json(b) { this.body = b; return this; } };
-      handlers[key]({ query, params: {}, body }, res);
+      await handlers[key]({ query, params: {}, body }, res);
       return res;
     };
   };
-  it('saves, reports beside the paper book, and clears', () => {
+  it('saves, reports beside the paper book, and clears', async () => {
     const call = setup(make());
-    assert.equal(call('GET /api/updown/up-dip').body.held, null);
-    assert.equal(call('PUT /api/updown/up-dip/held', BUY).statusCode, 200);
-    assert.equal(call('GET /api/updown/up-dip').body.held.decision.action, 'EXIT');
-    assert.equal(call('DELETE /api/updown/up-dip/held').statusCode, 200);
-    assert.equal(call('GET /api/updown/up-dip').body.held, null);
+    assert.equal((await call('GET /api/updown/up-dip')).body.held, null);
+    assert.equal((await call('PUT /api/updown/up-dip/held', BUY)).statusCode, 200);
+    assert.equal((await call('GET /api/updown/up-dip')).body.held.decision.action, 'EXIT');
+    assert.equal((await call('DELETE /api/updown/up-dip/held')).statusCode, 200);
+    assert.equal((await call('GET /api/updown/up-dip')).body.held, null);
   });
-  it('rejects conditional DELETE with 409 when openedAt does not match the tracked contract', () => {
+  it('rejects conditional DELETE with 409 when openedAt does not match the tracked contract', async () => {
     const call = setup(make());
-    assert.equal(call('PUT /api/updown/up-dip/held', BUY).statusCode, 200);
-    const openedAt = call('GET /api/updown/up-dip').body.held.openedAt;
-    const stale = call('DELETE /api/updown/up-dip/held', {}, { openedAt: String(openedAt - 1) });
+    assert.equal((await call('PUT /api/updown/up-dip/held', BUY)).statusCode, 200);
+    const openedAt = (await call('GET /api/updown/up-dip')).body.held.openedAt;
+    const stale = await call('DELETE /api/updown/up-dip/held', {}, { openedAt: String(openedAt - 1) });
     assert.equal(stale.statusCode, 409);
     assert.match(stale.body.error, /not the currently tracked contract/i);
-    assert.ok(call('GET /api/updown/up-dip').body.held, 'contract should remain tracked after stale delete');
-    assert.equal(call('DELETE /api/updown/up-dip/held', {}, { openedAt: String(openedAt) }).statusCode, 200);
-    assert.equal(call('GET /api/updown/up-dip').body.held, null);
+    assert.ok((await call('GET /api/updown/up-dip')).body.held, 'contract should remain tracked after stale delete');
+    assert.equal((await call('DELETE /api/updown/up-dip/held', {}, { openedAt: String(openedAt) })).statusCode, 200);
+    assert.equal((await call('GET /api/updown/up-dip')).body.held, null);
   });
-  it('answers 400 with the reason for bad input and 503 when not running', () => {
-    const bad = setup(make())('PUT /api/updown/up-dip/held', { ...BUY, contracts: 0 });
+  it('answers 400 with the reason for bad input and 503 when not running', async () => {
+    const bad = await setup(make())('PUT /api/updown/up-dip/held', { ...BUY, contracts: 0 });
     assert.equal(bad.statusCode, 400);
     assert.match(bad.body.error, /contracts/);
-    assert.equal(setup(null)('PUT /api/updown/up-dip/held', BUY).statusCode, 503);
+    assert.equal((await setup(null)('PUT /api/updown/up-dip/held', BUY)).statusCode, 503);
   });
 });

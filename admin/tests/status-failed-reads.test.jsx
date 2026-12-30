@@ -93,13 +93,13 @@ describe('UpDown dashboard failed status read', () => {
       'GET /api/updown/config',
       'GET /api/updown/providers',
       'GET /api/updown/status',
-      'GET /api/updown/trades',
+      'GET /api/updown/trades?order=desc&limit=50&offset=0',
       'GET /api/updown/up-dip',
     ], async (url) => {
       if (url === '/api/updown/status') {
         return down ? unavailable('UpDown engine is restarting') : ok({ success: true, running: true, contract: { target: 70000, stop: 65000, range: 500, direction: 'up' }, position: null })
       }
-      if (url === '/api/updown/trades') return ok({ success: true, items: [], summary: null })
+      if (url.startsWith('/api/updown/trades')) return ok({ success: true, items: [], summary: null })
       if (url === '/api/updown/providers') return ok({ success: true, providers: [] })
       return ok({})
     })

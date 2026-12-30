@@ -9,6 +9,7 @@ import { fieldValue } from '../utils/regimeFieldValue.mjs'
 import Button from './ui/Button'
 import { useState, useMemo, useCallback, lazy, Suspense } from 'react'
 import { useLivePrice } from './celestial/livePrice'
+import CelestialLoadingShell from './celestial/CelestialLoadingShell'
 import { useDerivedDashboardStatus } from './regime/deriveDashboardStatus'
 import { FundReturnsContext } from './regime/FundReturnsContext'
 import EmptyRegimeState from './regime/EmptyRegimeState'
@@ -596,7 +597,17 @@ function RegimeDashboard({ exchange = 'coinbase', pair, onStart, starting = fals
                   {/* 3D Celestial Visualization kept above the fold over Position */}
                   {status?.celestial && (
                     <PanelErrorBoundary title="Celestial visualization">
-                      <Suspense fallback={<LoadingState as={Card} message="Loading celestial system..." className="text-xs" />}>
+                      <Suspense
+                        fallback={
+                          <CelestialLoadingShell
+                            hasSceneContent={Boolean(
+                              status.celestial?.bodies?.length ||
+                              pendingOrdersList.some(o => o.side === 'buy' && o.status === 'open')
+                            )}
+                            showBodyFilter={Boolean(status.celestial?.bodies?.some(b => b.tpOrderId))}
+                          />
+                        }
+                      >
                         <CelestialVisualization
                           celestial={status.celestial}
                           pendingOrders={pendingOrdersList}

@@ -12,7 +12,7 @@ import { Crosshair, Trash2 } from '../icons'
 import { calculateManualPositionPnl } from './position-tracker-math'
 import { useMutationLocks } from '../../hooks/useMutationLocks'
 import { useUnsavedChanges } from '../../lib/routerContext'
-import { apiPut, apiDelete, formatMutationFailure } from '../../utils/apiClient'
+import { apiPut, apiDelete, describeMutationFailure } from '../../utils/apiClient'
 import { formatOperatorErrorText } from '../../utils/formatOperatorError.mjs'
 import { pnlColorClass, signedPrefix } from '../../utils/pnlFormat.mjs'
 
@@ -98,7 +98,7 @@ function PositionTracker({ initialPosition, currentPrice, priceFresh, onPosition
           direction: 'up',
         }
         const res = await apiPut('/api/updown/position', nextPosition)
-        if (!res.ok) throw new Error(formatMutationFailure(res, 'Failed to save tracker'))
+        if (!res.ok) throw new Error(describeMutationFailure(res, 'Failed to save tracker'))
         prevPositionRef.current = `${nextPosition.entryPrice}-${nextPosition.contracts}-${nextPosition.direction}`
         setSavedPosition(nextPosition)
         setEntryPrice(String(parsedEntry))
@@ -121,7 +121,7 @@ function PositionTracker({ initialPosition, currentPrice, priceFresh, onPosition
       setConfirmation('')
       try {
         const res = await apiDelete('/api/updown/position')
-        if (!res.ok) throw new Error(formatMutationFailure(res, 'Failed to clear tracker'))
+        if (!res.ok) throw new Error(describeMutationFailure(res, 'Failed to clear tracker'))
         prevPositionRef.current = null
         setSavedPosition(null)
         setEntryPrice('')

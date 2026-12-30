@@ -417,6 +417,7 @@ function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = nul
             setActiveTab(tabId)
           }}
           className="mb-4"
+          fadeFrom="from-gray-800 via-gray-800/75"
           trailing={(
             <Button
               variant="quiet"

@@ -54,6 +54,14 @@ const RETIRED_PRESET_FIELD_RULES = {
 const presetValueOf = (config, key) => config[key] ?? (key === 'mergeProximityScale' ? MERGE_PROXIMITY_BOUNDS.default : undefined);
 
 /**
+ * Whether `value` is a canonical aggressiveness preset level.
+ * @param {unknown} value
+ * @returns {value is typeof AGGRESSIVENESS_LEVELS[number]}
+ */
+const isAggressivenessLevel = (value) => typeof value === 'string'
+  && AGGRESSIVENESS_LEVELS.includes(/** @type {any} */ (value));
+
+/**
  * The level whose preset values the fund's VALUES match, or null for a
  * customized fund. The stored `aggressiveness` label can be wrong, so it is
  * only used when the config lacks a preset key altogether (see detectPresetLevel).
@@ -66,10 +74,44 @@ const detectLevelByValues = (config, presets) => {
   return /** @type {typeof AGGRESSIVENESS_LEVELS[number] | null} */ (detectPresetLevel(values, presets));
 };
 
+/**
+ * Resolve a fund's effective aggressiveness level using the same rule as
+ * aggressiveness-controller's `levelOf`: a following fund's valid configured
+ * `aggressiveness` label names its tier (even while its actual values lag an
+ * edited preset before the controller reapplies it); otherwise detect by values.
+ * @param {Record<string, any>} config
+ * @param {Record<string, Record<string, number>>} presets - keyed by level
+ * @returns {typeof AGGRESSIVENESS_LEVELS[number] | null}
+ */
+const resolveFundAggressivenessLevel = (config, presets) => (
+  config?.aggressivenessAutoFollow === true && isAggressivenessLevel(config.aggressiveness)
+    ? config.aggressiveness
+    : detectLevelByValues(config, presets)
+);
+
+/**
+ * Whether a fund's regime config enables the prerequisites for the
+ * aggressiveness controller (Macro Regime and Long-Term Bias) alongside
+ * Auto-follow. Matches the config checks in aggressiveness-controller's
+ * `inactiveReason`: when false, `refreshOnce` returns early and Auto-follow
+ * will not reapply presets even if the fund is running. Runtime activation
+ * still depends on a live running engine and macro regime instance.
+ * @param {Record<string, any> | null | undefined} config
+ * @returns {boolean}
+ */
+const isAggressivenessAutoFollowConfigured = (config) => (
+  config?.aggressivenessAutoFollow === true
+  && Boolean(config?.macroEnabled)
+  && config?.longTermBiasEnabled !== false
+);
+
 module.exports = {
   DEFAULT_AGGRESSIVENESS_PRESETS,
   presetValueOf,
+  isAggressivenessLevel,
   detectLevelByValues,
+  resolveFundAggressivenessLevel,
+  isAggressivenessAutoFollowConfigured,
   RETIRED_PRESET_FIELD_RULES,
   MERGE_PROXIMITY_BOUNDS,
   PRESET_KEYS,

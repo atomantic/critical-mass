@@ -91,8 +91,6 @@ function PriceChart({
   getIndicators,
   priceSource = 'coinbase',
   indicators,
-  weeklyTrend,
-  dailySMA,
   contract,
   signalAnnotations,
 }) {
@@ -109,11 +107,11 @@ function PriceChart({
     raw => {
       const primaryScore = raw?.timeframes?.[PRIMARY_TF.interval]?.score ?? indicators?.[PRIMARY_TF.interval]?.score ?? 0
       const secondaryScore = raw?.timeframes?.[secondaryInterval]?.score ?? indicators?.[secondaryInterval]?.score ?? 0
-      const sma = raw?.dailySMA ?? dailySMA
+      const sma = raw?.dailySMA
       return {
         primarySignal: tfScoreToSignal(primaryScore),
         secondarySignal: tfScoreToSignal(secondaryScore),
-        weeklyBias: raw?.weeklyTrend?.weeklyBias || weeklyTrend?.weeklyBias || 'neutral',
+        weeklyBias: raw?.weeklyTrend?.weeklyBias || 'neutral',
         sma50: sma?.sma50 ?? null,
         sma100: sma?.sma100 ?? null,
         sma200: sma?.sma200 ?? null,

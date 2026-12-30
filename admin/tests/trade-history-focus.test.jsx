@@ -8,11 +8,12 @@ import { mockApi } from './fixtures/vitestApi'
 const ok = data => Response.json(data)
 const trade = { id: 7, date: '2026-09-09', cost: 500, returnAmount: 650, note: 'test', direction: 'up' }
 const listReply = () => ok({ success: true, items: [trade], total: 1, summary: null })
+const tradesPage = 'GET /api/updown/trades?order=desc&limit=50&offset=0'
 const editButton = () => screen.findByRole('button', { name: /Edit trade from/ })
 const statusText = container => container.querySelector('[role="status"]').textContent
 
 it('moves focus to the form heading when Edit opens the form, with Date next in order', async () => {
-  mockApi(['GET /api/updown/trades'], listReply)
+  mockApi([tradesPage], listReply)
   render(<TradeHistory />)
   fireEvent.click(await editButton())
 
@@ -26,7 +27,7 @@ it('moves focus to the form heading when Edit opens the form, with Date next in 
 })
 
 it('Cancel returns focus to the Edit button of the row that opened the form', async () => {
-  mockApi(['GET /api/updown/trades'], listReply)
+  mockApi([tradesPage], listReply)
   render(<TradeHistory />)
   const edit = await editButton()
   fireEvent.click(edit)
@@ -37,7 +38,7 @@ it('Cancel returns focus to the Edit button of the row that opened the form', as
 })
 
 it('a successful update returns focus to the same row and announces the change', async () => {
-  mockApi(['GET /api/updown/trades', 'PUT /api/updown/trades/7'], async (_url, options = {}) => options.method === 'PUT'
+  mockApi([tradesPage, 'PUT /api/updown/trades/7'], async (_url, options = {}) => options.method === 'PUT'
     ? ok({ success: true })
     : listReply())
   const { container } = render(<TradeHistory />)
@@ -50,7 +51,7 @@ it('a successful update returns focus to the same row and announces the change',
 })
 
 it('a successful save of a new trade focuses Add Trade and announces it', async () => {
-  mockApi(['GET /api/updown/trades', 'POST /api/updown/trades'], async (_url, options = {}) => options.method === 'POST'
+  mockApi([tradesPage, 'POST /api/updown/trades'], async (_url, options = {}) => options.method === 'POST'
     ? ok({ success: true })
     : listReply())
   const { container } = render(<TradeHistory />)
@@ -65,7 +66,7 @@ it('a successful save of a new trade focuses Add Trade and announces it', async 
 })
 
 it('a failed update leaves the status region empty', async () => {
-  mockApi(['GET /api/updown/trades', 'PUT /api/updown/trades/7'], async (_url, options = {}) => options.method === 'PUT'
+  mockApi([tradesPage, 'PUT /api/updown/trades/7'], async (_url, options = {}) => options.method === 'PUT'
     ? Response.json({ error: 'Trade not found' }, { status: 404 })
     : listReply())
   const { container } = render(<TradeHistory />)
@@ -77,7 +78,7 @@ it('a failed update leaves the status region empty', async () => {
 })
 
 it('a successful save announces again when the previous save announced the same text', async () => {
-  mockApi(['GET /api/updown/trades', 'POST /api/updown/trades'], async (_url, options = {}) => options.method === 'POST'
+  mockApi([tradesPage, 'POST /api/updown/trades'], async (_url, options = {}) => options.method === 'POST'
     ? ok({ success: true })
     : listReply())
   const { container } = render(<TradeHistory />)
@@ -95,7 +96,7 @@ it('a successful save announces again when the previous save announced the same 
 
 it('a confirmed delete focuses Add Trade, not the removed row, and announces the deletion', async () => {
   let deleted = false
-  mockApi(['GET /api/updown/trades', 'DELETE /api/updown/trades/7'], async (_url, options = {}) => {
+  mockApi([tradesPage, 'DELETE /api/updown/trades/7'], async (_url, options = {}) => {
     if (options.method === 'DELETE') {
       deleted = true
       return ok({ success: true })
@@ -115,7 +116,7 @@ it('a confirmed delete focuses Add Trade, not the removed row, and announces the
 })
 
 it('Add Trade reports the open form through aria-expanded', async () => {
-  mockApi(['GET /api/updown/trades'], listReply)
+  mockApi([tradesPage], listReply)
   render(<TradeHistory />)
   const addTrade = screen.getByRole('button', { name: 'Add Trade' })
   expect(addTrade.getAttribute('aria-expanded')).toBe('false')

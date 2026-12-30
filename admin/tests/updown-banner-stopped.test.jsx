@@ -19,7 +19,7 @@ it('lets a stale tick countdown go while UpDown is stopped', async () => {
     'GET /api/updown/config',
     'GET /api/updown/status',
     'GET /api/updown/up-dip',
-    'GET /api/updown/trades',
+    'GET /api/updown/trades?order=desc&limit=50&offset=0',
     'GET /api/updown/providers',
   ], async url => Response.json(url === '/api/updown/status'
     ? { running: false, contract: { expiry }, signalHistory: [], scorecard: {} }

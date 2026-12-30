@@ -1,54 +1,355 @@
+import { useContext, useEffect, useMemo, useState } from 'react'
 import RetryBanner from './ui/RetryBanner'
 import LoadingState from './ui/LoadingState'
 import PageHeader from './ui/PageHeader'
 import Card from './ui/Card'
-import CollapsibleSection from './ui/CollapsibleSection'
+import Button from './ui/Button'
 import { SectionCard } from './ui/SectionCard'
-import RegimeField from './config/RegimeField'
+import { DurationInput, FormInput } from './ui/FormControls'
+import StickySaveBar from './ui/StickySaveBar'
 import { PRESET_FIELDS } from '../../../shared/regime-fields.mjs'
 import { apiPut } from '../utils/apiClient'
 import { AGGRESSIVENESS_LEVEL_META } from './regime/aggressiveness'
 import { useOwnedResource } from '../hooks/useOwnedResource'
-import StickySaveBar from './ui/StickySaveBar'
 import { humanizeConfigError } from '../utils/configSaveError.mjs'
-import { useState } from 'react'
 import { useDraftConfig } from '../hooks/useDraftConfig'
+import { formatDurationBound, validateNumericField } from '../utils/formValidation.mjs'
+import {
+  buildPresetPatch,
+  buildSaveBarSummary,
+  computePresetDiffs,
+  computeTierFleetImpact,
+  formatFundChipName,
+  formatPresetValue,
+} from '../utils/presetMatrix.mjs'
+import { Link } from '../lib/router'
+import { RouterContext } from '../lib/routerContext'
+
+const TIER_ENTRIES = Object.entries(AGGRESSIVENESS_LEVEL_META)
+const TIER_IDS = TIER_ENTRIES.map(([id]) => id)
+const NARROW_VIEWPORT_QUERY = '(max-width: 1023px)'
+const DEFAULT_VISIBLE_CHIPS = 2
 
 // Tailwind needs the full class names, so the shared level colours map here.
-const LEVEL_TEXT_CLASS = { green: 'text-green-400', blue: 'text-blue-400', yellow: 'text-yellow-400', red: 'text-red-400' }
+const TIER_STYLES = {
+  green: {
+    text: 'text-emerald-400',
+    chip: 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30 hover:bg-emerald-500/20',
+    tabActive: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40',
+  },
+  blue: {
+    text: 'text-blue-400',
+    chip: 'bg-blue-500/10 text-blue-300 border-blue-500/30 hover:bg-blue-500/20',
+    tabActive: 'bg-blue-500/15 text-blue-300 border-blue-500/40',
+  },
+  yellow: {
+    text: 'text-amber-400',
+    chip: 'bg-amber-500/10 text-amber-300 border-amber-500/30 hover:bg-amber-500/20',
+    tabActive: 'bg-amber-500/15 text-amber-300 border-amber-500/40',
+  },
+  red: {
+    text: 'text-rose-400',
+    chip: 'bg-rose-500/10 text-rose-300 border-rose-500/30 hover:bg-rose-500/20',
+    tabActive: 'bg-rose-500/15 text-rose-300 border-rose-500/40',
+  },
+}
 
-export default function AggressivenessPresets() {
-  const [expandedPresets, setExpandedPresets] = useState(new Set())
-  const { data: presetsData, error: presetsLoadError, loading: presetsLoading, reload: loadPresets, setData: setPresetsData } = useOwnedResource('/api/presets/aggressiveness', {
+function useIsNarrowViewport() {
+  const [narrow, setNarrow] = useState(() => (
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia(NARROW_VIEWPORT_QUERY).matches
+      : false
+  ))
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return undefined
+    const mql = window.matchMedia(NARROW_VIEWPORT_QUERY)
+    const onChange = () => setNarrow(mql.matches)
+    onChange()
+    mql.addEventListener?.('change', onChange)
+    return () => mql.removeEventListener?.('change', onChange)
+  }, [])
+
+  return narrow
+}
+
+function FundConfigChip({ fund, duplicatePairs, chipClass }) {
+  const hasRouter = Boolean(useContext(RouterContext))
+  const exchange = fund.exchange || fund.name || ''
+  const pair = fund.pair || ''
+  const to = `/${encodeURIComponent(exchange)}/${encodeURIComponent(pair)}/config`
+  const name = formatFundChipName(fund, duplicatePairs)
+  const statusTag = fund.aggressivenessAutoFollow === true
+    ? (fund.aggressivenessAutoFollowEligible !== true
+      ? 'Auto-follow, inactive'
+      : fund.regimeRunning ? 'Auto-follow, eligible' : 'Auto-follow, stopped')
+    : fund.regimeRunning
+      ? (fund.dryRun ? 'Manual, paper' : 'Manual')
+      : 'Manual, stopped'
+  const label = `${name} (${statusTag})`
+  const className = `inline-flex items-center px-2 py-0.5 rounded-sm text-xs font-medium border transition-colors ${chipClass}`
+
+  if (hasRouter) {
+    return (
+      <Link to={to} title={`Configure ${exchange}/${pair}`} className={className}>
+        {label}
+      </Link>
+    )
+  }
+  return (
+    <a href={to} title={`Configure ${exchange}/${pair}`} className={className}>
+      {label}
+    </a>
+  )
+}
+
+function TierFleetHeader({
+  tierId,
+  label,
+  levelColor,
+  impact,
+  fundsState,
+  duplicatePairs,
+  isTierDirty,
+  saving,
+  expandedChips,
+  onToggleChips,
+  onResetTier,
+}) {
+  const styles = TIER_STYLES[levelColor] || TIER_STYLES.blue
+  const matched = impact?.matched || []
+  const hiddenCount = Math.max(0, matched.length - DEFAULT_VISIBLE_CHIPS)
+  const visibleFunds = expandedChips ? matched : matched.slice(0, DEFAULT_VISIBLE_CHIPS)
+
+  let summaryText = null
+  if (fundsState === 'ready') {
+    if (impact.matchedCount === 0) {
+      summaryText = '0 funds'
+    } else {
+      const parts = []
+      if (impact.affectedCount > 0) parts.push(`${impact.affectedCount} auto-follow eligible`)
+      if (impact.stoppedAutoFollowCount > 0) parts.push(`${impact.stoppedAutoFollowCount} stopped auto-follow`)
+      if (impact.inactiveAutoFollowCount > 0) parts.push(`${impact.inactiveAutoFollowCount} inactive auto-follow`)
+      if (impact.manualCount > 0) parts.push(`${impact.manualCount} manual`)
+      summaryText = parts.join(' · ')
+    }
+  } else if (fundsState === 'loading') {
+    summaryText = 'Loading fund usage…'
+  } else if (fundsState === 'error') {
+    summaryText = 'Fund usage unavailable'
+  }
+
+  return (
+    <div className="space-y-1.5" data-tier-header={tierId}>
+      <div className="flex items-center justify-between gap-2">
+        <span className={`text-sm font-semibold ${styles.text}`}>{label}</span>
+        {isTierDirty && (
+          <Button
+            variant="quiet"
+            size="inline"
+            disabled={saving}
+            onClick={() => onResetTier(tierId)}
+            aria-label={`Reset ${label} tier`}
+            className="text-xs underline underline-offset-2 text-gray-300 hover:text-amber-300"
+          >
+            Reset tier
+          </Button>
+        )}
+      </div>
+      {summaryText && (
+        <div className="text-xs font-normal text-gray-400">{summaryText}</div>
+      )}
+      {fundsState === 'ready' && matched.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+          {visibleFunds.map(fund => (
+            <FundConfigChip
+              key={`${fund.exchange || fund.name}:${fund.pair}`}
+              fund={fund}
+              duplicatePairs={duplicatePairs}
+              chipClass={styles.chip}
+            />
+          ))}
+          {hiddenCount > 0 && (
+            <Button
+              variant="quiet"
+              size="inline"
+              aria-expanded={expandedChips}
+              onClick={() => onToggleChips(tierId)}
+              className="text-xs text-gray-300 hover:text-white underline underline-offset-2"
+            >
+              {expandedChips ? 'Show less' : `+${hiddenCount} more`}
+            </Button>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function PresetMatrixCell({
+  tierId,
+  tierLabel,
+  field,
+  value,
+  baselineValue,
+  onChange,
+  showVisibleLabel = false,
+}) {
+  const isModified = !Object.is(baselineValue, value)
+  const clientError = field.type === 'number'
+    ? validateNumericField(
+      value,
+      field.input === 'duration'
+        ? { ...field, formatValue: formatDurationBound, noun: 'duration' }
+        : field,
+    )
+    : null
+  const inputLabel = showVisibleLabel ? field.label : `${tierLabel} ${field.label}`
+  const labelClassName = showVisibleLabel ? '' : 'sr-only'
+
+  return (
+    <div data-preset-cell={`${tierId}.${field.key}`} data-modified={isModified ? 'true' : undefined}>
+      {field.input === 'duration' ? (
+        <DurationInput
+          name={`${tierId}.${field.key}`}
+          label={inputLabel}
+          labelClassName={labelClassName}
+          value={value}
+          error={clientError}
+          modified={isModified}
+          onChange={onChange}
+        />
+      ) : (
+        <FormInput
+          name={`${tierId}.${field.key}`}
+          type="number"
+          label={inputLabel}
+          labelClassName={labelClassName}
+          value={value}
+          error={clientError}
+          modified={isModified}
+          onChange={onChange}
+        />
+      )}
+      {isModified && (
+        <div className="text-xs text-amber-300 mt-1" data-preset-baseline="">
+          was {formatPresetValue(field, baselineValue)}
+        </div>
+      )}
+    </div>
+  )
+}
+
+export default function AggressivenessPresets({
+  funds,
+  fundsLoaded,
+  fundsError,
+  refreshFunds,
+} = {}) {
+  const isNarrow = useIsNarrowViewport()
+  const [activeTier, setActiveTier] = useState(TIER_IDS[0])
+  const [expandedChipTiers, setExpandedChipTiers] = useState(() => new Set())
+  const [resetRevisions, setResetRevisions] = useState(() => ({}))
+
+  const {
+    data: presetsData,
+    error: presetsLoadError,
+    loading: presetsLoading,
+    reload: loadPresets,
+    setData: setPresetsData,
+  } = useOwnedResource('/api/presets/aggressiveness', {
     errorMessage: 'request failed',
   })
+
   const presets = presetsData?.presets ?? null
-  const presetsError = presetsLoadError ? `Presets unavailable: ${presetsLoadError}` : (presetsData && !presets && !presetsLoading ? 'Presets unavailable' : null)
+  const presetsError = presetsLoadError
+    ? `Presets unavailable: ${presetsLoadError}`
+    : (presetsData && !presets && !presetsLoading ? 'Presets unavailable' : null)
+
   const {
-    draft: editingPresets, dirty: presetsDirty, saving: savingPresets,
-    setField: setPreset, reset: resetPresets, submit: submitPresets,
+    draft: editingPresets,
+    baseline: baselinePresets,
+    dirty: presetsDirty,
+    saving: savingPresets,
+    setField: setPreset,
+    reset: resetPresets,
+    submit: submitPresets,
   } = useDraftConfig({ saved: presets, save: savePresets })
+
+  async function savePresets(draft, baseline) {
+    const patch = buildPresetPatch(baseline, draft)
+    const result = await apiPut('/api/presets/aggressiveness', patch, { allowEmpty: true })
+    if (!result.ok) throw new Error(humanizeConfigError(result.error) || 'Failed to save')
+    const confirmed = result.data?.presets ?? draft
+    setPresetsData(previous => ({ ...previous, presets: confirmed }))
+    refreshFunds?.()
+    return confirmed
+  }
 
   const handlePresetParamChange = (level, key, value) => {
     setPreset(level, prev => ({ ...prev, [key]: value }))
   }
 
-  async function savePresets(draft) {
-    const result = await apiPut('/api/presets/aggressiveness', draft, { allowEmpty: true })
-    if (!result.ok) throw new Error(humanizeConfigError(result.error) || 'Failed to save')
-    const confirmed = result.data?.presets ?? draft
-    setPresetsData(previous => ({ ...previous, presets: confirmed }))
-    return confirmed
+  const handleResetTier = (level) => {
+    if (!baselinePresets?.[level]) return
+    setPreset(level, { ...baselinePresets[level] })
+    setResetRevisions(prev => ({ ...prev, [level]: (prev[level] || 0) + 1 }))
   }
 
-  const togglePresetExpanded = (level) => {
-    setExpandedPresets(prev => {
+  const handleDiscardAll = () => {
+    resetPresets()
+    setResetRevisions(prev => Object.fromEntries(TIER_IDS.map(id => [id, (prev[id] || 0) + 1])))
+  }
+
+  const toggleTierChips = (level) => {
+    setExpandedChipTiers(prev => {
       const next = new Set(prev)
       if (next.has(level)) next.delete(level)
       else next.add(level)
       return next
     })
   }
+
+  const fundsState = fundsError
+    ? 'error'
+    : fundsLoaded === false
+      ? 'loading'
+      : Array.isArray(funds)
+        ? 'ready'
+        : 'unavailable'
+
+  const duplicatePairs = useMemo(() => {
+    const counts = new Map()
+    for (const fund of Array.isArray(funds) ? funds : []) {
+      if (!fund?.pair) continue
+      counts.set(fund.pair, (counts.get(fund.pair) || 0) + 1)
+    }
+    return new Set([...counts.entries()].filter(([, count]) => count > 1).map(([pair]) => pair))
+  }, [funds])
+
+  const impactByTier = useMemo(
+    () => computeTierFleetImpact(funds, TIER_IDS),
+    [funds],
+  )
+
+  const { diffs, diffsByTier, changedTiers } = useMemo(
+    () => computePresetDiffs(baselinePresets, editingPresets, PRESET_FIELDS, AGGRESSIVENESS_LEVEL_META),
+    [baselinePresets, editingPresets],
+  )
+
+  const saveBarSummary = useMemo(
+    () => buildSaveBarSummary({
+      diffs,
+      changedTiers,
+      impactByTier,
+      levelMeta: AGGRESSIVENESS_LEVEL_META,
+      fundsAvailable: fundsState === 'ready',
+      duplicatePairs,
+    }),
+    [diffs, changedTiers, impactByTier, fundsState, duplicatePairs],
+  )
+
+  const activeTierMeta = AGGRESSIVENESS_LEVEL_META[activeTier] || AGGRESSIVENESS_LEVEL_META[TIER_IDS[0]]
 
   return (
     <div className="space-y-4">
@@ -60,37 +361,153 @@ export default function AggressivenessPresets() {
         )}
         {editingPresets && (
           <SectionCard as="h2" title="Global Aggressiveness Presets">
-          <div className="text-xs text-gray-400 mb-3">
-            These presets are shared across all regime funds.
-          </div>
-          <fieldset disabled={savingPresets} className="contents">
-            <div className="space-y-2">
-              {Object.entries(AGGRESSIVENESS_LEVEL_META).map(([id, { label, color: levelColor }]) => {
-                const color = LEVEL_TEXT_CLASS[levelColor]
-                const isExpanded = expandedPresets.has(id)
-                const params = editingPresets[id] || {}
-                return (
-                  <CollapsibleSection
-                    key={id}
-                    as="button"
-                    open={isExpanded}
-                    onToggle={() => togglePresetExpanded(id)}
-                    className="bg-gray-800/60 border border-gray-700/80 rounded-lg overflow-hidden"
-                    summaryClassName="min-h-11 md:pointer-fine:min-h-10 px-3 py-2 hover:bg-gray-700/50"
-                    contentClassName="px-3 pb-3"
-                    title={<span className={`text-sm font-medium ${color}`}>{label}</span>}
+            <div className="flex flex-wrap items-baseline justify-between gap-2 mb-4">
+              <p className="text-xs text-gray-400">
+                These presets are shared across all regime funds.
+              </p>
+              {fundsState === 'loading' && (
+                <p className="text-xs text-gray-400" role="status">
+                  Loading fund usage… You can edit presets while fleet data loads.
+                </p>
+              )}
+              {fundsState === 'error' && (
+                <p className="text-xs text-amber-300" role="status">
+                  Fund usage unavailable — you can still edit and save presets.
+                </p>
+              )}
+            </div>
+
+            <fieldset disabled={savingPresets} className="contents">
+              {isNarrow ? (
+                <div className="space-y-4" data-preset-layout="mobile">
+                  <div
+                    role="tablist"
+                    aria-label="Aggressiveness tiers"
+                    className="grid grid-cols-2 sm:grid-cols-4 gap-1.5"
                   >
-                    <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                    {TIER_ENTRIES.map(([id, { label, color }]) => {
+                      const selected = activeTier === id
+                      const styles = TIER_STYLES[color] || TIER_STYLES.blue
+                      const hasChanges = (diffsByTier[id]?.length || 0) > 0
+                      return (
+                        <Button
+                          key={id}
+                          role="tab"
+                          aria-selected={selected}
+                          variant="outline"
+                          size="compact-xs"
+                          onClick={() => setActiveTier(id)}
+                          className={`border font-medium justify-between gap-1.5 ${
+                            selected
+                              ? styles.tabActive
+                              : 'border-gray-700 bg-gray-800/70 text-gray-300 hover:text-white'
+                          }`}
+                        >
+                          <span className="truncate">{label}</span>
+                          {hasChanges && (
+                            <span
+                              aria-label={`${label} has unsaved changes`}
+                              className="inline-block w-2 h-2 rounded-full bg-amber-400 shrink-0"
+                            />
+                          )}
+                        </Button>
+                      )
+                    })}
+                  </div>
+
+                  <div
+                    role="tabpanel"
+                    aria-label={`${activeTierMeta.label} preset parameters`}
+                    className="space-y-4 bg-gray-800/50 border border-gray-700/80 rounded-lg p-3.5"
+                  >
+                    <TierFleetHeader
+                      tierId={activeTier}
+                      label={activeTierMeta.label}
+                      levelColor={activeTierMeta.color}
+                      impact={impactByTier[activeTier]}
+                      fundsState={fundsState}
+                      duplicatePairs={duplicatePairs}
+                      isTierDirty={(diffsByTier[activeTier]?.length || 0) > 0}
+                      saving={savingPresets}
+                      expandedChips={expandedChipTiers.has(activeTier)}
+                      onToggleChips={toggleTierChips}
+                      onResetTier={handleResetTier}
+                    />
+                    <div className="space-y-3 pt-2 border-t border-gray-700/80">
                       {PRESET_FIELDS.map(field => (
-                        <RegimeField key={field.key} field={field} preset value={params[field.key]}
-                          onChange={value => handlePresetParamChange(id, field.key, value)} />
+                        <PresetMatrixCell
+                          key={`${field.key}-${resetRevisions[activeTier] || 0}`}
+                          tierId={activeTier}
+                          tierLabel={activeTierMeta.label}
+                          field={field}
+                          value={editingPresets[activeTier]?.[field.key]}
+                          baselineValue={baselinePresets?.[activeTier]?.[field.key]}
+                          onChange={value => handlePresetParamChange(activeTier, field.key, value)}
+                          showVisibleLabel={true}
+                        />
                       ))}
                     </div>
-                  </CollapsibleSection>
-                )
-              })}
-            </div>
-          </fieldset>
+                  </div>
+                </div>
+              ) : (
+                <div className="overflow-x-auto" data-preset-layout="desktop">
+                  <table className="w-full border-collapse text-left min-w-[880px]">
+                    <thead>
+                      <tr className="border-b border-gray-700 align-top">
+                        <th
+                          scope="col"
+                          className="py-3 pr-4 w-[22%] text-xs font-semibold uppercase tracking-wider text-gray-400"
+                        >
+                          Parameter
+                        </th>
+                        {TIER_ENTRIES.map(([id, { label, color }]) => (
+                          <th key={id} scope="col" className="py-3 px-3 w-[19.5%] font-normal">
+                            <TierFleetHeader
+                              tierId={id}
+                              label={label}
+                              levelColor={color}
+                              impact={impactByTier[id]}
+                              fundsState={fundsState}
+                              duplicatePairs={duplicatePairs}
+                              isTierDirty={(diffsByTier[id]?.length || 0) > 0}
+                              saving={savingPresets}
+                              expandedChips={expandedChipTiers.has(id)}
+                              onToggleChips={toggleTierChips}
+                              onResetTier={handleResetTier}
+                            />
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-gray-800 text-sm">
+                      {PRESET_FIELDS.map(field => (
+                        <tr key={field.key} className="hover:bg-gray-800/40 transition-colors">
+                          <th
+                            scope="row"
+                            className="py-3 pr-4 font-medium text-gray-300 align-top text-left"
+                          >
+                            {field.label}
+                          </th>
+                          {TIER_ENTRIES.map(([id, { label }]) => (
+                            <td key={id} className="py-2.5 px-3 align-top">
+                              <PresetMatrixCell
+                                key={`${field.key}-${resetRevisions[id] || 0}`}
+                                tierId={id}
+                                tierLabel={label}
+                                field={field}
+                                value={editingPresets[id]?.[field.key]}
+                                baselineValue={baselinePresets?.[id]?.[field.key]}
+                                onChange={value => handlePresetParamChange(id, field.key, value)}
+                              />
+                            </td>
+                          ))}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </fieldset>
           </SectionCard>
         )}
       </Card>
@@ -101,8 +518,11 @@ export default function AggressivenessPresets() {
           saving={savingPresets}
           showDiscard={true}
           onSave={submitPresets}
-          onDiscard={resetPresets}
+          onDiscard={handleDiscardAll}
           saveLabel="Save Presets"
+          statusMessage={saveBarSummary.statusMessage}
+          diffItems={diffs}
+          diffNote={saveBarSummary.diffNote}
         />
       )}
     </div>

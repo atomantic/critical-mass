@@ -115,7 +115,7 @@ const summarizePosition = (state) => {
 /**
  * @template {ReturnType<typeof import('../storage/async-json-writer').createAsyncJsonWriter> | undefined} [W=undefined]
  * @param {{getCandles: (tf: string) => any[], statePath: string,
- *   getHalfSpread: (range: number) => number, pick?: typeof pickContract | ((price: number, now: number, params: any) => any),
+ *   getHalfSpread: (range: number) => number, getHalfSpreadAsync?: (range: number) => Promise<number>, pick?: typeof pickContract | ((price: number, now: number, params: any) => any),
  *   archiveDir?: string,
  *   writeJSON: (p: string, d: any) => void,
  *   asyncJsonWriter?: W,
@@ -124,7 +124,7 @@ const summarizePosition = (state) => {
  *   entryFilter?: (input: {tf: Record<string, any[]>, features: any, decision: any}) => {decision: any, filter: any},
  *   rule?: UpDipRule, label?: string, onCycleClosed?: (cycle: any) => void, onEvent?: (event: any) => void, flatSignal?: boolean}} deps
  */
-const createUpDipPaper = ({ getCandles, statePath, getHalfSpread, pick = pickContract, archiveDir, writeJSON, asyncJsonWriter, backtestPath, backtestMethod, params = UP_DIP_PARAMS, logger, onChange, onCycleClosed, entryFilter, rule = UP_DIP_RULE, label = 'up-dip paper', onEvent, flatSignal = true }) => {
+const createUpDipPaper = ({ getCandles, statePath, getHalfSpread, getHalfSpreadAsync, pick = pickContract, archiveDir, writeJSON, asyncJsonWriter, backtestPath, backtestMethod, params = UP_DIP_PARAMS, logger, onChange, onCycleClosed, entryFilter, rule = UP_DIP_RULE, label = 'up-dip paper', onEvent, flatSignal = true }) => {
   if (typeof getHalfSpread !== 'function') throw new TypeError(`${label} needs getHalfSpread`);
   /** @type {any} */
   let state = emptyState();
@@ -389,6 +389,21 @@ const createUpDipPaper = ({ getCandles, statePath, getHalfSpread, pick = pickCon
   };
 
   let backtestCache = null;
+  const parseBacktestSummary = (raw) => {
+    const r = JSON.parse(raw);
+    // An older methodology must say so, so the dashboard offers the regeneration command instead of hiding the report.
+    if (backtestMethod && r.method !== backtestMethod) {
+      return { stale: 'method' };
+    }
+    // A report priced without the spread must not sit beside a book that charges it.
+    if (PRICING.spread && !(r.spread > 0)) {
+      return { stale: 'pricing' };
+    }
+    const pick = (s) => s && ({ cycles: s.cycles, winRate: s.winRate, pnl: s.pnl, worst: s.worst, maxDrawdown: s.maxDrawdown,
+      adamEntries: s.adamEntries, adamEntriesWithSignal: s.adamEntriesWithSignal });
+    return { from: r.from, split: r.split, to: r.to, spread: r.spread, listing: r.listing ?? null, train: pick(r.defaults?.train), test: pick(r.defaults?.test) };
+  };
+
   const readBacktest = () => {
     if (!backtestPath) return null;
     try {
@@ -399,20 +414,23 @@ const createUpDipPaper = ({ getCandles, statePath, getHalfSpread, pick = pickCon
       }
       const signature = `${stat.size}:${stat.mtimeMs}`;
       if (backtestCache?.signature === signature) return backtestCache.summary;
-      const r = JSON.parse(fs.readFileSync(backtestPath, 'utf8'));
-      // An older methodology must say so, so the dashboard offers the regeneration command instead of hiding the report.
-      if (backtestMethod && r.method !== backtestMethod) {
-        backtestCache = { signature, summary: { stale: 'method' } };
-        return backtestCache.summary;
-      }
-      // A report priced without the spread must not sit beside a book that charges it.
-      if (PRICING.spread && !(r.spread > 0)) {
-        backtestCache = { signature, summary: { stale: 'pricing' } };
-        return backtestCache.summary;
-      }
-      const pick = (s) => s && ({ cycles: s.cycles, winRate: s.winRate, pnl: s.pnl, worst: s.worst, maxDrawdown: s.maxDrawdown,
-        adamEntries: s.adamEntries, adamEntriesWithSignal: s.adamEntriesWithSignal });
-      const summary = { from: r.from, split: r.split, to: r.to, spread: r.spread, listing: r.listing ?? null, train: pick(r.defaults?.train), test: pick(r.defaults?.test) };
+      const summary = parseBacktestSummary(fs.readFileSync(backtestPath, 'utf8'));
+      backtestCache = { signature, summary };
+      return summary;
+    } catch {
+      backtestCache = null;
+      return null;
+    }
+  };
+
+  const readBacktestAsync = async () => {
+    if (!backtestPath) return null;
+    try {
+      const stat = await fs.promises.stat(backtestPath);
+      const signature = `${stat.size}:${stat.mtimeMs}`;
+      if (backtestCache?.signature === signature) return backtestCache.summary;
+      const raw = await fs.promises.readFile(backtestPath, 'utf8');
+      const summary = parseBacktestSummary(raw);
       backtestCache = { signature, summary };
       return summary;
     } catch {
@@ -424,14 +442,14 @@ const createUpDipPaper = ({ getCandles, statePath, getHalfSpread, pick = pickCon
   /** The open position, unrounded and without building a status (offline replay). */
   const getPosition = () => state.position;
 
-  const getStatus = () => {
+  const buildStatus = (backtest, precomputedSpread) => {
     const { latest, lastEntrySignal } = needsReset ? frozen : state;
     // A frozen book settles nothing, so a live mark could show a contract recovering from a knock-out.
     const price = (needsReset ? state.latest : latest)?.features?.price;
     const cycles = state.cycles;
     const t = state.totals;
     // A frozen book keeps the pricing it was recorded with, which had no spread.
-    const markSpread = () => (needsReset ? 0 : getHalfSpread(params.range));
+    const markSpread = () => (needsReset ? 0 : (precomputedSpread ?? getHalfSpread(params.range)));
     return {
       paperOnly: true,
       params,
@@ -451,8 +469,19 @@ const createUpDipPaper = ({ getCandles, statePath, getHalfSpread, pick = pickCon
           losses: t.losses - t.assumed.losses, pnl: r2(t.pnl - t.assumed.pnl) } },
       cycles: cycles.slice(-50).reverse(),
       events: state.events.slice(-30).reverse(),
-      backtest: readBacktest(),
+      backtest,
     };
+  };
+
+  const getStatus = () => buildStatus(readBacktest(), undefined);
+
+  const getStatusAsync = async () => {
+    const needSpread = Boolean(state.position && !needsReset && getHalfSpreadAsync);
+    const [backtest, spread] = await Promise.all([
+      readBacktestAsync(),
+      needSpread && getHalfSpreadAsync ? getHalfSpreadAsync(params.range) : undefined,
+    ]);
+    return buildStatus(backtest, spread);
   };
 
   /** Poll for newly completed 1m bars every intervalMs; returns a stop function. */
@@ -542,7 +571,7 @@ const createUpDipPaper = ({ getCandles, statePath, getHalfSpread, pick = pickCon
   /** Re-read the state file (after a restore) so in-memory state never overwrites it. */
   const reload = () => { load(); };
 
-  return { step, getStatus, getPosition, start, stop, reload, reset, isRunning: () => timer !== null };
+  return { step, getStatus, getStatusAsync, getPosition, start, stop, reload, reset, isRunning: () => timer !== null };
 };
 
 module.exports = { createUpDipPaper, UP_DIP_RULE };

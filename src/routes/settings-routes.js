@@ -10,7 +10,7 @@ const {
   createBackup,
   listBackups,
   listFundStateBackupsAsync,
-  deleteBackup,
+  deleteBackupAsync,
   pruneBackups,
   applyStagedAsync,
   restoreFundStateBackupAsync,
@@ -217,9 +217,9 @@ module.exports = (app, deps) => {
     res.status(result.success ? 200 : 400).json(result);
   }));
 
-  app.delete('/api/backups/:filename', (req, res) => {
+  app.delete('/api/backups/:filename', asyncRoute(async (req, res) => {
     const { filename } = req.params;
-    const result = deleteBackup(filename);
+    const result = await deleteBackupAsync(filename);
     if (!result.success) {
       return res.status(400).json(result);
     }
@@ -228,7 +228,7 @@ module.exports = (app, deps) => {
       filename,
     });
     res.json({ success: true });
-  });
+  }));
 
   // Fund-state snapshots contain only the non-reconstructable per-fund files
   // and are restored through the same writer-quiescence/transaction gate as a

@@ -97,11 +97,21 @@ it('Crypto.com seeding follows sourcesSeeded whatever the selected source or pau
   expect(screen.queryByText('Seeding Crypto.com candles')).toBeNull()
 })
 
-it('the unreadable badge shows why', async () => {
+it('the unreadable badge shows plain-language copy by default and reveals raw settingError in Technical details', async () => {
   stubApi()
   render(<PriceSourceControl status={{ ...coinbase, priceSource: null, pauseReason: 'setting-unreadable', settingError: 'Invalid global.updown.priceSource "kraken"; expected one of coinbase, cryptocom' }} />)
   expect(await screen.findByText("UpDown price source setting can't be read")).toBeTruthy()
+  expect(screen.getByText(/Check the UpDown price source setting/)).toBeTruthy()
+  expect(screen.queryByText('Invalid global.updown.priceSource "kraken"; expected one of coinbase, cryptocom')).toBeNull()
+
+  const toggle = screen.getByRole('button', { name: 'Technical details' })
+  expect(toggle.getAttribute('aria-expanded')).toBe('false')
+  fireEvent.click(toggle)
+  expect(toggle.getAttribute('aria-expanded')).toBe('true')
   expect(screen.getByText('Invalid global.updown.priceSource "kraken"; expected one of coinbase, cryptocom')).toBeTruthy()
+
+  fireEvent.click(screen.getByRole('button', { name: 'Hide technical details' }))
+  expect(screen.queryByText('Invalid global.updown.priceSource "kraken"; expected one of coinbase, cryptocom')).toBeNull()
 })
 
 it('switching back to the stamped source says nothing is archived', async () => {

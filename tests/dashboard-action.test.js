@@ -48,7 +48,10 @@ describe('DCA dashboard request lifecycle (issue #283)', () => {
 
     assert.equal(succeeded, false)
     assert.deepEqual(busyStates, [true, false])
-    assert.equal(toasts[0].message, 'exchange is unavailable')
+    assert.equal(
+      toasts[0].message,
+      'exchange is unavailable. The request may have been applied; refresh status before retrying.',
+    )
   })
 
   it('does not report an accepted request as failed when its reply cannot be read', async () => {

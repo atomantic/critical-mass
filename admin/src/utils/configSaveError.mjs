@@ -1,5 +1,6 @@
 import { REGIME_FIELDS } from '../../../shared/regime-fields.mjs'
 import { readActionFailureReason } from './actionFailure.mjs'
+import { formatHttpStatusError } from './formatOperatorError.mjs'
 
 // UI labels only: server validation messages remain stable for API clients.
 export const CONFIG_FIELD_LABELS = {
@@ -30,6 +31,6 @@ export function describeConfigSaveError(status, body) {
   const kind = data.persisted === true ? 'notApplied' : hasValidationErrors ? 'rejected' : 'failed'
   const reason = readActionFailureReason(data) ||
     (kind === 'notApplied' ? 'Settings were saved but not applied to the live engine. Save again to retry.' :
-      status ? `Could not save settings (HTTP ${status})` : 'Could not save settings. Check your connection and retry.')
+      formatHttpStatusError(status, { prefix: 'Could not save settings', mutation: true }))
   return { kind, message: humanizeConfigError(reason) }
 }

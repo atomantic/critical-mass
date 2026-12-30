@@ -7,7 +7,7 @@ import { useContext, useEffect, useRef, useState } from 'react'
 import ModalDialog from './ui/ModalDialog'
 import { RouterContext } from '../lib/routerContext'
 import { useOwnedResource } from '../hooks/useOwnedResource'
-import { apiGet, apiPost, formatMutationFailure } from '../utils/apiClient'
+import { apiGet, apiPost, describeMutationFailure } from '../utils/apiClient'
 import { formatOperatorErrorText } from '../utils/formatOperatorError.mjs'
 import { parseStrictNumber, validateFields } from '../utils/formValidation.mjs'
 import { formatExchangeName } from './exchangeStyles'
@@ -354,7 +354,7 @@ function AddFundDialog({ onClose, onCreated, exchanges = [], restoreDraft = fals
       }
       const res = await apiPost(`/api/${exchange}/funds`, payload)
       if (!res.ok) {
-        setError(formatMutationFailure(res, 'Could not create fund', { exchange }))
+        setError(describeMutationFailure(res, 'Could not create fund', { exchange }))
         return
       }
       clearAddFundDraft()

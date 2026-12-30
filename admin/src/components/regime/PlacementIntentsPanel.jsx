@@ -6,7 +6,7 @@ import { formatTimestamp } from './regimeFormat'
 import ConfirmDialog from '../ui/ConfirmDialog'
 import { useMutationLocks } from '../../hooks/useMutationLocks'
 import { describeActionFailure } from '../../utils/actionFailure.mjs'
-import { apiPost, formatMutationFailure } from '../../utils/apiClient'
+import { apiPost, describeMutationFailure } from '../../utils/apiClient'
 import { formatOperatorErrorText, formatOperatorReason } from '../../utils/formatOperatorError.mjs'
 import { LEGACY_DCA_CHANGED_EVENT } from '../../utils/legacyDca.mjs'
 
@@ -55,7 +55,7 @@ function PlacementIntentsPanel({ placementIntents, asset, exchange, pairQuery, a
           // A resolved Simple DCA placement leaves the app-wide Simple DCA banner's inventory.
           window.dispatchEvent(new Event(LEGACY_DCA_CHANGED_EVENT))
         } else {
-          const message = formatMutationFailure(result, describeActionFailure(result.status, data), { exchange })
+          const message = describeMutationFailure(result, describeActionFailure(result.status, data), { exchange })
           setIntentError(message)
           addToast({
             type: 'error',

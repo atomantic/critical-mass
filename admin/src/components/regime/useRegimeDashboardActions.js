@@ -1,12 +1,12 @@
 import { useCallback, useState } from 'react'
 import { useMutationLocks } from '../../hooks/useMutationLocks'
 import { describeActionFailure } from '../../utils/actionFailure.mjs'
-import { apiPost, formatMutationFailure } from '../../utils/apiClient'
+import { apiPost, describeMutationFailure } from '../../utils/apiClient'
 import { formatOperatorErrorText } from '../../utils/formatOperatorError.mjs'
 
-const failureMessage = (result, data, exchange) => formatMutationFailure(
+const failureMessage = (result, data, exchange) => describeMutationFailure(
   result,
-  describeActionFailure(result.status, data),
+  describeActionFailure(result.status, data, { mutation: true }),
   { exchange },
 )
 
@@ -65,7 +65,7 @@ export default function useRegimeDashboardActions({ exchange, pairQuery, addToas
   }, [])
   const cancellingLadder = isBusy('cancel-ladder')
   const [cancelLadderConfirm, setCancelLadderConfirm] = useState(false)
-  // Shared client: keep status === 0 results intact so formatMutationFailure
+  // Shared client: keep status === 0 results intact so describeMutationFailure
   // appends the refresh-before-retrying warning instead of discarding it.
   const post = useCallback((path, body) => (
     apiPost(`/api/${exchange}/regime/${path}${pairQuery}`, body)

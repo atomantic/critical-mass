@@ -1,5 +1,5 @@
 import { formatUsd } from '../../utils/format.mjs'
-import { memo, useCallback, useState } from 'react'
+import { memo, useCallback, useId, useState } from 'react'
 import Button from '../ui/Button'
 import Card from '../ui/Card'
 import ConfirmDialog from '../ui/ConfirmDialog'
@@ -7,6 +7,7 @@ import StatusAlert from '../ui/StatusAlert'
 import { useOwnedResource } from '../../hooks/useOwnedResource'
 import { useMutationLocks } from '../../hooks/useMutationLocks'
 import { apiPut, describeMutationFailure } from '../../utils/apiClient'
+import { formatOperatorErrorText, isTransportError } from '../../utils/formatOperatorError.mjs'
 import { PRICE_SOURCE_LABELS } from '../../constants/priceSources'
 
 const labelOf = (source) => PRICE_SOURCE_LABELS[source] ?? source
@@ -24,6 +25,8 @@ const archiveLine = ({ from, predictions, hitRate, perpRealizedPnl }) => {
  */
 function PriceSourceControl({ status, onSwitched }) {
   const [pending, setPending] = useState(null)
+  const [showSettingDetails, setShowSettingDetails] = useState(false)
+  const settingDetailsId = useId()
   const { isBusy, runLocked } = useMutationLocks()
   const switching = isBusy('switch')
   const [error, setError] = useState(null)
@@ -100,9 +103,40 @@ function PriceSourceControl({ status, onSwitched }) {
         </StatusAlert>
       )}
       {pauseReason === 'setting-unreadable' && (
-        <StatusAlert tone="error" variant="inline">
+        <StatusAlert
+          tone="error"
+          variant="inline"
+          className="flex-wrap items-start"
+          action={settingError && (
+            <Button
+              type="button"
+              variant="quiet-muted"
+              size="xs"
+              touchTarget="always"
+              aria-expanded={showSettingDetails}
+              aria-controls={settingDetailsId}
+              onClick={() => setShowSettingDetails(open => !open)}
+            >
+              {showSettingDetails ? 'Hide technical details' : 'Technical details'}
+            </Button>
+          )}
+        >
           <div>UpDown price source setting can&apos;t be read</div>
-          {settingError && <div className="text-xs font-mono break-words">{settingError}</div>}
+          {settingError && (
+            <div className="text-xs text-red-300 mt-0.5">
+              {isTransportError(settingError)
+                ? formatOperatorErrorText(settingError)
+                : 'Check the UpDown price source setting in your configuration and choose Coinbase or Crypto.com index.'}
+            </div>
+          )}
+          {settingError && showSettingDetails && (
+            <div
+              id={settingDetailsId}
+              className="mt-2 rounded border border-red-800/60 bg-gray-950/60 px-3 py-2 font-mono text-xs text-red-200 break-words"
+            >
+              {settingError}
+            </div>
+          )}
         </StatusAlert>
       )}
       {seedingCandles && (

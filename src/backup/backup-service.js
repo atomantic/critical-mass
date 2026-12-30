@@ -27,14 +27,16 @@ const { fsyncDirAsync } = require('../storage/fsync-dir');
 const { fsyncFileAsync } = require('../storage/durable-write');
 const { buildConfigSnapshot } = require('../config/config-snapshot');
 const { GLOBAL_DEFAULTS } = require('../config/config-utils');
+const { mapWithConcurrency } = require('../concurrency');
 const {
   BACKUPS_DIR,
   buildZipExcludeArgs,
-  ensureBackupsDir,
+  ensureBackupsDirAsync,
   MANIFEST_FILENAME,
   MANIFEST_VERSION,
   readEffectiveConfig,
   resolveArchivePath,
+  resolveArchivePathAsync,
   resolvePaths,
   spawnAsync,
 } = require('./backup-common');
@@ -49,6 +51,49 @@ const {
 } = require('./fund-state-snapshots');
 const { validateBackupArchiveAsync } = require('./backup-archive');
 const { stageRestore, applyStagedAsync, inspectBackup } = require('./backup-restore');
+
+const ARCHIVE_VALIDATION_CONCURRENCY = 4;
+const ARCHIVE_STAT_CONCURRENCY = 8;
+
+/**
+ * Shared semaphore capping concurrent archive validations across all callers
+ * (shallow listing, deep retention, schedule anchor, and finalization) so
+ * overlapping requests never exceed `ARCHIVE_VALIDATION_CONCURRENCY` parallel
+ * `unzip` validation flows. Uses slot handoff so a waking waiter cannot race
+ * a newly arriving caller past `limit`.
+ * @param {number} limit
+ */
+const createConcurrencyLimiter = (limit) => {
+  let active = 0;
+  /** @type {Array<() => void>} */
+  const waiters = [];
+  /**
+   * @template T
+   * @param {() => Promise<T>} fn
+   * @returns {Promise<T>}
+   */
+  return async (fn) => {
+    if (active >= limit) {
+      await new Promise((resolve) => {
+        waiters.push(() => resolve(undefined));
+      });
+    } else {
+      active++;
+    }
+    try {
+      return await fn();
+    } finally {
+      const next = waiters.shift();
+      if (next) {
+        next();
+      } else {
+        active--;
+      }
+    }
+  };
+};
+
+const runArchiveValidation = createConcurrencyLimiter(ARCHIVE_VALIDATION_CONCURRENCY);
 
 /**
  * Add the manifest to an already-created archive. Written from a staging
@@ -65,8 +110,8 @@ const appendManifest = async (zipPath, manifest) => {
   let stagingDir = null;
   let result;
   try {
-    stagingDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-backup-manifest-'));
-    fs.writeFileSync(path.join(stagingDir, MANIFEST_FILENAME), JSON.stringify(manifest, null, 2));
+    stagingDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'cm-backup-manifest-'));
+    await fs.promises.writeFile(path.join(stagingDir, MANIFEST_FILENAME), JSON.stringify(manifest, null, 2));
     result = await spawnAsync('zip', ['-q', '-g', zipPath, MANIFEST_FILENAME], { cwd: stagingDir });
   } catch (error) {
     return { success: false, error: `Failed to write backup manifest: ${error.message}` };
@@ -74,7 +119,7 @@ const appendManifest = async (zipPath, manifest) => {
     // A staging dir left in the OS temp dir is harmless; a throw here would
     // strand the archive this function exists to clean up.
     if (stagingDir) {
-      try { fs.rmSync(stagingDir, { recursive: true, force: true }); } catch { /* best effort */ }
+      await fs.promises.rm(stagingDir, { recursive: true, force: true }).catch(() => {});
     }
   }
   if (result.error || result.status !== 0) {
@@ -123,9 +168,10 @@ const pendingArchiveValidity = new Map();
 const isArchiveListableAsync = async (filePath, stats, { deep = true } = {}) => {
   const key = archiveValidityKey(filePath, stats, deep);
   if (archiveValidityCache.has(key)) return archiveValidityCache.get(key);
-  if (!deep && archiveValidityCache.get(archiveValidityKey(filePath, stats)) === true) return true;
+  if (!deep && archiveValidityCache.get(archiveValidityKey(filePath, stats, true)) === true) return true;
+  if (deep && archiveValidityCache.get(archiveValidityKey(filePath, stats, false)) === false) return false;
   if (!pendingArchiveValidity.has(key)) {
-    const pending = validateBackupArchiveAsync(filePath, { allowLegacy: true, deep })
+    const pending = runArchiveValidation(() => validateBackupArchiveAsync(filePath, { allowLegacy: true, deep }))
       .then(({ ok, transient }) => {
         // A failure of this machine is retried, not remembered against the archive.
         if (!transient) archiveValidityCache.set(key, ok);
@@ -165,7 +211,7 @@ const pruneArchiveValidityCache = (liveKeys) => {
  */
 const snapshotBackup = async ({ includePriceCache = false, includeTelemetry = false, paths: pathOverrides } = {}) => {
   const paths = resolvePaths(pathOverrides);
-  ensureBackupsDir(paths.backupsDir);
+  await ensureBackupsDirAsync(paths.backupsDir);
 
   // Build the manifest BEFORE the archive: an unreadable/corrupt config must
   // not produce an archive that silently lacks configuration portability.
@@ -201,11 +247,11 @@ const snapshotBackup = async ({ includePriceCache = false, includeTelemetry = fa
       const error = result.error
         ? result.error.message
         : (result.stderr ? result.stderr.toString().trim() : 'Unknown zip error');
-      fs.rmSync(zipPath, { force: true });
+      await fs.promises.rm(zipPath, { force: true });
       return { success: false, error };
     }
   } catch (error) {
-    fs.rmSync(zipPath, { force: true });
+    await fs.promises.rm(zipPath, { force: true });
     return { success: false, error: error.message };
   }
 
@@ -233,7 +279,7 @@ const finalizeBackup = async (snapshot) => {
       return { success: false, error: appended.error };
     }
 
-    const validation = await validateBackupArchiveAsync(zipPath);
+    const validation = await runArchiveValidation(() => validateBackupArchiveAsync(zipPath));
     if (!validation.ok) {
       await fs.promises.rm(zipPath, { force: true });
       return { success: false, error: `Backup validation failed: ${validation.error}` };
@@ -303,29 +349,29 @@ const compareArchivesNewestFirst = (a, b) =>
   || b.mtimeMs - a.mtimeMs
   || b.filename.localeCompare(a.filename);
 
-/** Enumerate regular backup archives sorted newest-first. */
-const listArchiveCandidates = (backupsDir = BACKUPS_DIR) => {
-  ensureBackupsDir(backupsDir);
-  const candidates = [];
-  for (const filename of fs.readdirSync(backupsDir)) {
-    if (!filename.startsWith('backup-') || !filename.endsWith('.zip')) continue;
+/** Enumerate regular backup archives sorted newest-first without blocking the event loop. */
+const listArchiveCandidatesAsync = async (backupsDir = BACKUPS_DIR) => {
+  await ensureBackupsDirAsync(backupsDir);
+  const filenames = (await fs.promises.readdir(backupsDir))
+    .filter((filename) => filename.startsWith('backup-') && filename.endsWith('.zip'));
+  const settled = await mapWithConcurrency(filenames, ARCHIVE_STAT_CONCURRENCY, async (filename) => {
     const filePath = path.join(backupsDir, filename);
     let stats;
     try {
-      stats = fs.lstatSync(filePath);
+      stats = await fs.promises.lstat(filePath);
     } catch (_error) {
       // An archive can disappear between readdir and lstat.
-      continue;
+      return null;
     }
-    if (!stats.isFile()) continue;
-    candidates.push({ filename, filePath, stats, createdAtMs: archiveCreatedAtMs(filename, stats), mtimeMs: stats.mtimeMs });
-  }
-  return candidates.sort(compareArchivesNewestFirst);
+    if (!stats.isFile()) return null;
+    return { filename, filePath, stats, createdAtMs: archiveCreatedAtMs(filename, stats), mtimeMs: stats.mtimeMs };
+  });
+  return settled.filter((candidate) => candidate !== null).sort(compareArchivesNewestFirst);
 };
 
 /** Archive candidates, with cached verdicts for vanished archive states dropped. */
-const refreshArchiveCandidates = () => {
-  const candidates = listArchiveCandidates();
+const refreshArchiveCandidatesAsync = async () => {
+  const candidates = await listArchiveCandidatesAsync();
   pruneArchiveValidityCache(new Set(candidates.flatMap(({ filePath, stats }) => [
     archiveValidityKey(filePath, stats), archiveValidityKey(filePath, stats, false),
   ])));
@@ -338,12 +384,18 @@ const refreshArchiveCandidates = () => {
  * @returns {Promise<Array<{ filename: string, createdAt: string, sizeBytes: number }>>}
  */
 const listBackups = async ({ deep = false } = {}) => {
-  const candidates = refreshArchiveCandidates();
+  const candidates = await refreshArchiveCandidatesAsync();
+  // Bounded concurrency: speeds up cold listings after a restart without
+  // fanning out an unbounded number of unzip processes at once.
+  const listable = await mapWithConcurrency(
+    candidates,
+    ARCHIVE_VALIDATION_CONCURRENCY,
+    ({ filePath, stats }) => isArchiveListableAsync(filePath, stats, { deep }),
+  );
   const backups = [];
-  // One archive at a time: a cold listing after a restart must not fan out an
-  // unzip -tq per retained archive at once.
-  for (const { filename, filePath, stats, createdAtMs } of candidates) {
-    if (!(await isArchiveListableAsync(filePath, stats, { deep }))) continue;
+  for (let i = 0; i < candidates.length; i++) {
+    if (!listable[i]) continue;
+    const { filename, stats, createdAtMs } = candidates[i];
     backups.push({ filename, createdAt: new Date(createdAtMs).toISOString(), sizeBytes: stats.size });
   }
   return backups;
@@ -367,6 +419,23 @@ const deleteBackup = (filename) => {
 };
 
 /**
+ * Delete a single backup asynchronously
+ * @param {string} filename - Backup filename to delete
+ * @returns {Promise<{ success: boolean, error?: string }>}
+ */
+const deleteBackupAsync = async (filename) => {
+  const resolved = await resolveArchivePathAsync(filename, BACKUPS_DIR);
+  if (!resolved.ok) return { success: false, error: resolved.error };
+
+  try {
+    await fs.promises.unlink(resolved.zipPath);
+  } catch (err) {
+    return { success: false, error: err?.code === 'ENOENT' ? 'Backup not found' : 'Failed to delete backup file' };
+  }
+  return { success: true };
+};
+
+/**
  * Prune old backups to keep only maxBackups. Falls back to
  * `GLOBAL_DEFAULTS.backup.maxBackups` when `maxBackups` is not a positive
  * integer, so an invalid retain count can never delete every archive.
@@ -382,13 +451,33 @@ const pruneBackups = async (maxBackups) => {
   // hand this a 0/null/-1/non-number. Falling back to the default retain
   // count keeps that from deleting every archive (#547).
   const keep = typeof maxBackups === 'number' && Number.isInteger(maxBackups) && maxBackups >= 1 ? maxBackups : GLOBAL_DEFAULTS.backup.maxBackups;
+  const candidates = await refreshArchiveCandidatesAsync();
   let confirmed = 0;
+  let cursor = 0;
+  // Validate in waves bounded by both concurrency and remaining slots needed,
+  // so archives older than the keep cut are never tested (#3005).
+  while (confirmed < keep && cursor < candidates.length) {
+    const waveSize = Math.min(ARCHIVE_VALIDATION_CONCURRENCY, keep - confirmed);
+    const wave = candidates.slice(cursor, cursor + waveSize);
+    cursor += wave.length;
+    const verdicts = await mapWithConcurrency(
+      wave,
+      wave.length,
+      ({ filePath, stats }) => isArchiveListableAsync(filePath, stats),
+    );
+    for (const valid of verdicts) {
+      if (valid) confirmed++;
+    }
+  }
   let pruned = 0;
-  for (const { filename, filePath, stats } of refreshArchiveCandidates()) {
-    if (confirmed < keep) {
-      if (await isArchiveListableAsync(filePath, stats)) confirmed++;
-    } else if (deleteBackup(filename).success) {
-      pruned++;
+  if (confirmed >= keep && cursor < candidates.length) {
+    const deletions = await mapWithConcurrency(
+      candidates.slice(cursor),
+      ARCHIVE_STAT_CONCURRENCY,
+      ({ filename }) => deleteBackupAsync(filename),
+    );
+    for (const result of deletions) {
+      if (result.success) pruned++;
     }
   }
   return { pruned, remaining: confirmed };
@@ -403,7 +492,7 @@ const pruneBackups = async (maxBackups) => {
  * @returns {Promise<number | null>}
  */
 const getNewestBackupTimeAsync = async () => {
-  for (const { filePath, stats, createdAtMs } of listArchiveCandidates()) {
+  for (const { filePath, stats, createdAtMs } of await listArchiveCandidatesAsync()) {
     if (await isArchiveListableAsync(filePath, stats)) return createdAtMs;
   }
   return null;
@@ -420,6 +509,7 @@ module.exports = {
   getNewestBackupTimeAsync,
   getNewestFundStateBackupTimeAsync,
   deleteBackup,
+  deleteBackupAsync,
   pruneBackups,
   pruneFundStateBackupsAsync,
   restoreFundStateBackupAsync,

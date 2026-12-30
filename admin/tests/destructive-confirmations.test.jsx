@@ -20,7 +20,7 @@ beforeEach(() => {
     'GET /api/providers',
     'GET /api/sentinel/alerts?limit=50',
     'GET /api/sentinel/status',
-    'GET /api/updown/trades',
+    'GET /api/updown/trades?order=desc&limit=50&offset=0',
     'PUT /api/sentinel/config',
   ], async (url, options) => {
     if (options?.method && options.method !== 'GET') {
