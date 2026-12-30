@@ -675,6 +675,52 @@ describe('owned AI provider routes', () => {
     assert.match(onlySecretRefresh.json.error, /listed no models/);
     assert.deepEqual(readProvidersFile().providers['echo-provider'].models, ['initial-model']);
   });
+
+  it('rejects prefixed short-key model IDs below scrubSecretText length threshold', async () => {
+    await api('/api/providers', {
+      method: 'POST',
+      body: apiProvider({ id: 'short-key-provider', endpoint: `${provider.origin}/v1`, apiKey: 'abc', models: ['initial-model'] }),
+    });
+
+    providerBehavior['/v1/models'] = (req, res) => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({
+      data: [
+        { id: 'gpt-4o' },
+        { id: 'abc' },
+        { id: 'model/abc' },
+      ],
+    }));
+
+    const probedStored = await api('/api/providers/probe', {
+      method: 'POST',
+      body: { providerId: 'short-key-provider', endpoint: `${provider.origin}/v1`, apiKey: REDACTED },
+    });
+    assert.equal(probedStored.status, 200);
+    assert.deepEqual(probedStored.json.models, ['gpt-4o']);
+    assert.ok(!probedStored.text.includes('abc'));
+    assert.ok(!probedStored.text.includes(REDACTED));
+
+    const testedStored = await api('/api/providers/short-key-provider/test', { method: 'POST' });
+    assert.equal(testedStored.status, 200);
+    assert.deepEqual(testedStored.json.models, ['gpt-4o']);
+    assert.ok(!testedStored.text.includes('abc'));
+
+    // Also match both raw and trimmed substrings for whitespace-padded short keys.
+    providerBehavior['/v1/models'] = (req, res) => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({
+      data: [
+        { id: 'gpt-4o' },
+        { id: 'model/xyz' },
+        { id: 'model/  xyz  ' },
+      ],
+    }));
+
+    const probedPadded = await api('/api/providers/probe', {
+      method: 'POST',
+      body: { endpoint: `${provider.origin}/v1`, apiKey: '  xyz  ' },
+    });
+    assert.equal(probedPadded.status, 200);
+    assert.deepEqual(probedPadded.json.models, ['gpt-4o']);
+    assert.ok(!probedPadded.text.includes('xyz'));
+  });
 });
 
 describe('providerStore.chat() timeout and abort composition', () => {

@@ -157,12 +157,16 @@ const createProviderStore = ({ dataDir, fetchImpl, samplesFile = DEFAULT_SAMPLES
   /** @param {Response} response */
   const readChatError = async (response, provider) => scrubSecretText(await response.text(), [provider.apiKey]);
 
+  // Drop model IDs containing the configured key (failing closed on any non-empty
+  // actual/trimmed key substring, including short keys below scrubSecretText's
+  // 4-char literal threshold) or recognizable secret tokens.
   const isSecretBearingModelId = (model, apiKey) => {
     if (typeof model !== 'string') return false;
     if (model.includes(REDACTED)) return true;
-    const trimmedKey = typeof apiKey === 'string' ? apiKey.trim() : '';
-    if (trimmedKey && (model === trimmedKey || model.trim() === trimmedKey)) return true;
-    return scrubSecretText(model, [apiKey, trimmedKey]) !== model;
+    const rawKey = typeof apiKey === 'string' ? apiKey : '';
+    const trimmedKey = rawKey.trim();
+    if ((rawKey && model.includes(rawKey)) || (trimmedKey && model.includes(trimmedKey))) return true;
+    return scrubSecretText(model, [rawKey, trimmedKey]) !== model;
   };
 
   const fetchModels = async (provider) => {
