@@ -284,7 +284,7 @@ describe('AlertBanner and ToastProvider vertical offset coordination', () => {
   it('publishes --alert-banner-height from AlertBanner and offsets ToastProvider above it', async () => {
     mockApi([
       'GET /api/sentinel/status',
-      'GET /api/sentinel/alerts?activeOnly=true&severities=critical,warning',
+      'GET /api/sentinel/alerts?activeOnly=true&severities=critical&limit=10',
     ], async (url) => url.endsWith('/status')
       ? jsonReply({ criticalAlerts: 1, warningAlerts: 0 })
       : jsonReply({

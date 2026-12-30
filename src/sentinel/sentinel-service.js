@@ -13,7 +13,7 @@ const { classifyByKeywords, classifyByAI, resolveSeverity, sanitizeForTelegram }
 const { createContextLogger } = require('../logger');
 const { createPollMonitor } = require('../gateway/poll-monitor');
 const { tradeEvents } = require('../trade-events');
-const { isActiveSentinelAlert } = require('../../shared/sentinel-alert-window.mjs');
+const { isActiveSentinelAlert, SENTINEL_ACTIVE_WINDOW_MS } = require('../../shared/sentinel-alert-window.mjs');
 
 /**
  * Sentinel watches news feeds, not a trading pair, so `module` is the only
@@ -61,6 +61,9 @@ const seenSourceKey = (source) => source === null || source === undefined
  * @param {number} [deps.aiClassifyDeadlineMs] - Per-poll AI classification deadline override for tests
  */
 const createSentinelService = (io, deps) => {
+  // Poll-monitor revisions restart at 1 when recreated. A fresh opaque
+  // identity prevents a previous process's confirmation matching this one.
+  const alertEpoch = randomUUID();
   const { readJSON, writeJSON, asyncJsonWriter, DATA_DIR, getSentinelConfig, fetchAllFeeds: fetchFeeds = fetchAllFeeds,
     providers, classifyByAI: classifyAI = (item, config, signal) => classifyByAI(providers, item, config, signal, aiStatus),
     aiClassifyDeadlineMs = AI_CLASSIFY_DEADLINE_MS } = deps;
@@ -411,7 +414,7 @@ const createSentinelService = (io, deps) => {
     const seenRefreshDue = seenGuidsDirtySince > 0 && Date.now() - seenGuidsDirtySince >= SEEN_REFRESH_SAVE_THRESHOLD_MS;
     const save = newAlerts > 0 || suppressed > 0 || pruned > 0 || fetched.failed > 0
       || seenChanged || seenGuidsAddedSinceSave || seenRefreshDue;
-    finishPoll(now, save);
+    finishPoll(now, save, newAlerts > 0);
     if (save) {
       seenGuidsDirtySince = 0;
       seenGuidsAddedSinceSave = false;
@@ -477,12 +480,34 @@ const createSentinelService = (io, deps) => {
   // Alerts older than the active window stay listed until dismissed but no longer count.
   const getStatusDetails = (config, alerts) => {
     const now = Date.now();
-    const active = alerts.filter(a => isActiveSentinelAlert(a, now));
+    let activeAlerts = 0;
+    let criticalAlerts = 0;
+    let warningAlerts = 0;
+    let undismissedAlerts = 0;
+    let nextBannerExpiryAt = Infinity;
+    for (const a of alerts) {
+      if (!a.dismissed) {
+        undismissedAlerts++;
+        if (isActiveSentinelAlert(a, now)) {
+          activeAlerts++;
+          if (a.severity === 'critical') criticalAlerts++;
+          else if (a.severity === 'warning') warningAlerts++;
+          if (a.severity === 'critical' || a.severity === 'warning') {
+            // Include the next expiry across every page, even when the
+            // critical alert is not present in the capped client preview.
+            nextBannerExpiryAt = Math.min(nextBannerExpiryAt, Date.parse(a.detectedAt) + SENTINEL_ACTIVE_WINDOW_MS + 1);
+          }
+        }
+      }
+    }
     return {
       ...getFeedHealth(config),
-      activeAlerts: active.length,
-      criticalAlerts: active.filter(a => a.severity === 'critical').length,
-      warningAlerts: active.filter(a => a.severity === 'warning').length,
+      activeAlerts,
+      criticalAlerts,
+      warningAlerts,
+      undismissedAlerts,
+      nextBannerExpiryAt: Number.isFinite(nextBannerExpiryAt) ? nextBannerExpiryAt : null,
+      alertEpoch,
       seenItems: seenGuids.size,
       aiLastError: aiStatus.lastError,
       aiLastErrorAt: aiStatus.lastErrorAt,
@@ -490,6 +515,9 @@ const createSentinelService = (io, deps) => {
       aiReadiness: getAiReadiness(),
     };
   };
+
+  /** @type {WeakMap<object, number>} */
+  const recencyCache = new WeakMap();
 
   /**
    * Recency timestamp for alert ordering. Prefer publishedAt (what the UI
@@ -499,11 +527,53 @@ const createSentinelService = (io, deps) => {
    * @returns {number}
    */
   const alertRecencyMs = (alert) => {
-    const ms = new Date(alert.publishedAt || alert.detectedAt).getTime();
-    return Number.isFinite(ms) ? ms : Number.NEGATIVE_INFINITY;
+    let cached = recencyCache.get(alert);
+    if (cached === undefined) {
+      const raw = alert.publishedAt || alert.detectedAt;
+      const ms = typeof raw === 'number'
+        ? raw
+        : typeof raw === 'string'
+          ? Date.parse(raw)
+          : raw instanceof Date
+            ? raw.getTime()
+            : Number.NaN;
+      cached = Number.isFinite(ms) ? ms : Number.NEGATIVE_INFINITY;
+      recencyCache.set(alert, cached);
+    }
+    return cached;
   };
 
-  return createPollMonitor({
+  /** @type {import('../gateway/poll-monitor').Alert[] | null} */
+  let cachedSourceAlerts = null;
+  let cachedSourceLength = -1;
+  /** @type {import('../gateway/poll-monitor').Alert | undefined} */
+  let cachedFirstAlert;
+  /** @type {import('../gateway/poll-monitor').Alert | undefined} */
+  let cachedLastAlert;
+  /** @type {import('../gateway/poll-monitor').Alert[]} */
+  let cachedSortedAlerts = [];
+
+  /** @param {import('../gateway/poll-monitor').Alert[]} alerts */
+  const getSortedAlerts = (alerts) => {
+    const len = alerts.length;
+    const first = len > 0 ? alerts[0] : undefined;
+    const last = len > 0 ? alerts[len - 1] : undefined;
+    if (
+      alerts !== cachedSourceAlerts
+      || len !== cachedSourceLength
+      || first !== cachedFirstAlert
+      || last !== cachedLastAlert
+    ) {
+      cachedSourceAlerts = alerts;
+      cachedSourceLength = len;
+      cachedFirstAlert = first;
+      cachedLastAlert = last;
+      cachedSortedAlerts = alerts.slice().sort((a, b) => alertRecencyMs(b) - alertRecencyMs(a));
+    }
+    return cachedSortedAlerts;
+  };
+
+  const monitor = createPollMonitor({
     name: 'Sentinel',
     room: 'sentinel',
     io,
@@ -516,20 +586,22 @@ const createSentinelService = (io, deps) => {
     getStatusDetails,
     // Feed order is independent of publication order.
     selectAlerts: (alerts, filter = {}) => {
+      const sorted = getSortedAlerts(alerts);
       const { severity, severities, activeOnly, dismissed } = filter;
       const severitySet = Array.isArray(severities) && severities.length > 0
         ? new Set(severities.filter((entry) => typeof entry === 'string'))
         : null;
+      if (!severity && !severitySet && !activeOnly && typeof dismissed !== 'boolean') {
+        return sorted.slice();
+      }
       const now = activeOnly ? Date.now() : 0;
-      return alerts
-        .filter((alert) => {
-          if (severity && alert.severity !== severity) return false;
-          if (severitySet && !severitySet.has(alert.severity)) return false;
-          if (activeOnly && !isActiveSentinelAlert(alert, now)) return false;
-          if (typeof dismissed === 'boolean' && Boolean(alert.dismissed) !== dismissed) return false;
-          return true;
-        })
-        .sort((a, b) => alertRecencyMs(b) - alertRecencyMs(a));
+      return sorted.filter((alert) => {
+        if (severity && alert.severity !== severity) return false;
+        if (severitySet && !severitySet.has(alert.severity)) return false;
+        if (activeOnly && !isActiveSentinelAlert(alert, now)) return false;
+        if (typeof dismissed === 'boolean' && Boolean(alert.dismissed) !== dismissed) return false;
+        return true;
+      });
     },
     trimAlerts: (alerts, config) => {
       const maxAlerts = config.maxAlerts || 200;
@@ -542,6 +614,7 @@ const createSentinelService = (io, deps) => {
     },
     migrateAlert,
   });
+  return { ...monitor, getAlertEpoch: () => alertEpoch };
 };
 
 module.exports = { createSentinelService, MAX_SEEN_GUIDS };

@@ -24,7 +24,7 @@ const sentinelStatus = {
 describe('Sentinel dashboard failed reads', () => {
   it('reports a failed status read instead of a disabled service and blocks Add Feed from replacing the saved list', async () => {
     let down = true
-    mockApi(['GET /api/sentinel/alerts', 'GET /api/sentinel/status'], async (url) => {
+    mockApi(['GET /api/sentinel/alerts?limit=50', 'GET /api/sentinel/status'], async (url) => {
       if (url === '/api/sentinel/status') return down ? unavailable('Sentinel status store is unavailable') : ok(sentinelStatus)
       if (url.startsWith('/api/sentinel/alerts')) return ok({ items: [] })
       return ok({})
@@ -47,7 +47,7 @@ describe('Sentinel dashboard failed reads', () => {
   })
 
   it('reports a failed alerts read instead of "No alerts yet"', async () => {
-    mockApi(['GET /api/sentinel/alerts', 'GET /api/sentinel/status'], async (url) => {
+    mockApi(['GET /api/sentinel/alerts?limit=50', 'GET /api/sentinel/status'], async (url) => {
       if (url === '/api/sentinel/status') return ok(sentinelStatus)
       if (url.startsWith('/api/sentinel/alerts')) return unavailable('Alerts store is unavailable')
       return ok({})
@@ -60,14 +60,14 @@ describe('Sentinel dashboard failed reads', () => {
 
   it('filters alerts client-side without any network request', async () => {
     mockApi([
-      'GET /api/sentinel/alerts',
+      'GET /api/sentinel/alerts?limit=50',
       'GET /api/sentinel/status',
     ], (url) => {
       if (url === '/api/sentinel/status') return Promise.resolve(ok(sentinelStatus))
       return Promise.resolve(ok({ items: [
         { id: 'a', severity: 'info', title: 'Info alert' },
         { id: 'c', severity: 'critical', title: 'Critical alert' },
-      ] }))
+      ], total: 2 }))
     })
     render(<SentinelDashboard />)
     await screen.findByText('Critical alert')

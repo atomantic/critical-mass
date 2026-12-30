@@ -13,7 +13,7 @@ const ok = data => Response.json(data)
 const unavailable = Response.json({}, { status: 503 })
 const page = (items, total = items.length, summary) => ({ success: true, items, total, summary })
 // detectedAt keeps the fixture inside the banner's 48-hour active window.
-const alert = (id, severity = 'info') => ({ id, severity, title: `Synthetic alert ${id}`, detectedAt: new Date().toISOString() })
+const alert = (id, severity = 'info') => ({ id: String(id), severity, title: `Synthetic alert ${id}`, detectedAt: new Date().toISOString() })
 const first500 = Array.from({ length: 500 }, (_, i) => alert(i))
 const critical = alert(500, 'critical')
 const trade = (id, note) => ({ id, note, date: '2026-10-22', cost: 10, returnAmount: 20 })
@@ -33,16 +33,14 @@ it.each(['503', 'network', 'malformed', 'unreadable', 'empty'])('rejects an inco
   await expect(completePagedItems('/api/sentinel/alerts', page([critical]))).resolves.toEqual([critical])
 })
 
-it('keeps a visible global warning for the 501st active alert when its page fails, then recovers on Retry', async () => {
+it('keeps a visible global warning for an active critical alert when the banner alert fetch fails, then recovers on Retry', async () => {
   let down = true
   mockApi([
-    'GET /api/sentinel/alerts?activeOnly=true&severities=critical,warning',
-    'GET /api/sentinel/alerts?activeOnly=true&severities=critical,warning&offset=500',
+    'GET /api/sentinel/alerts?activeOnly=true&severities=critical&limit=10',
     'GET /api/sentinel/status',
   ], async url => {
     if (url.endsWith('/status')) return ok({ criticalAlerts: 1, warningAlerts: 0 })
-    if (url.includes('offset=500')) return down ? unavailable : ok(page([critical], 501))
-    return ok(page(first500, 501))
+    return down ? unavailable : ok(page([critical], 1))
   })
   render(<AlertBanner />)
   const loadError = await screen.findByText('Sentinel alerts unavailable.')
@@ -55,20 +53,23 @@ it('keeps a visible global warning for the 501st active alert when its page fail
   expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
 })
 
-it('retains matching Sentinel data on later-page failure, blocks Clear-all, and retries the full collection', async () => {
+it('retains matching Sentinel data on later-page failure during loaded-range refresh, blocks Clear-all without totals, and recovers on Retry', async () => {
   let mode = 'initial'
   mockApi([
-    'GET /api/sentinel/alerts',
-    'GET /api/sentinel/alerts?offset=500',
+    'GET /api/sentinel/alerts?limit=50',
+    'GET /api/sentinel/alerts?limit=50&offset=1',
     'GET /api/sentinel/status',
     'POST /api/sentinel/poll',
   ], async url => {
     if (url.endsWith('/status')) return ok({ config: { enabled: true, feeds: [] } })
-    if (url.includes('offset=500')) return mode === 'down' ? unavailable : ok(page([critical], 501))
-    return ok(mode === 'initial' ? page([alert('saved', 'critical')]) : page(first500, 501))
+    if (url.includes('offset=1')) return mode === 'down' ? unavailable : ok(page([critical], 2))
+    return ok(mode === 'initial' ? page([alert('saved', 'critical')], 2) : page([alert(0)], 2))
   })
   render(<SentinelDashboard />)
   await screen.findByText('Synthetic alert saved')
+  // Load page 2 so the dashboard tracks 2 loaded pages.
+  fireEvent.click(screen.getByRole('button', { name: 'Load more' }))
+  await screen.findByText('Synthetic alert 500')
   mode = 'down'
   fireEvent.click(screen.getByRole('button', { name: 'Force Poll' }))
   expect((await screen.findByRole('alert')).textContent).toContain('Showing the last loaded alerts.')
@@ -83,7 +84,7 @@ it('retains matching Sentinel data on later-page failure, blocks Clear-all, and 
   expect(screen.queryByText('Synthetic alert saved')).toBeNull()
   expect(screen.queryByText(/Showing the last loaded alerts/)).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: 'Clear all alerts' }))
-  expect(await screen.findByText('Clear all 501 alerts?')).toBeTruthy()
+  expect(await screen.findByText('Clear all 2 alerts?')).toBeTruthy()
 })
 
 const tradesPage0 = 'GET /api/updown/trades?order=desc&limit=50&offset=0'

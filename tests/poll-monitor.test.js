@@ -141,6 +141,75 @@ for (const [label, onConfigChange] of [['without', undefined], ['with', () => {}
   });
 }
 
+it('tracks monotonic alertRevision across add, dismiss, predicate dismissAll, clear, trim, and reload without bumping on no-op polls', async (t) => {
+  let maxAlerts = 10;
+  let state = { alerts: [{ id: 'a1', dismissed: false }, { id: 'a2', dismissed: false }] };
+  let addNext = false;
+  const emitted = [];
+  const monitor = makeMonitor({
+    getConfig: () => ({ enabled: true, pollIntervalMs: 60_000, maxAlerts }),
+    readJSON: () => structuredClone(state),
+    writeJSON: (_file, saved) => { state = structuredClone(saved); },
+    trimAlerts: (list, cfg) => (list.length > cfg.maxAlerts ? list.slice(-cfg.maxAlerts) : list),
+    io: { to: () => ({ emit: (event, payload) => { emitted.push({ event, payload }); } }) },
+    runPoll: async ({ getAlertList, emitAlert, finishPoll }) => {
+      if (addNext) {
+        addNext = false;
+        const next = { id: 'a3', dismissed: false };
+        getAlertList().push(next);
+        emitAlert(next);
+        finishPoll('2026-12-03T00:01:00.000Z', true);
+      } else {
+        finishPoll('2026-12-03T00:02:00.000Z', false);
+      }
+    },
+  });
+  t.after(() => monitor.stop());
+
+  const initialRev = monitor.getStatus().alertRevision;
+  assert.equal(typeof initialRev, 'number');
+  assert.ok(initialRev >= 1);
+
+  // No-op poll emits status with unchanged alertRevision.
+  await monitor.forcePoll();
+  assert.equal(monitor.getStatus().alertRevision, initialRev);
+  const statusAfterNoop = emitted.filter((e) => e.event === 'test:status').at(-1)?.payload;
+  assert.equal(statusAfterNoop.alertRevision, initialRev);
+
+  // Adding an alert bumps alertRevision.
+  addNext = true;
+  await monitor.forcePoll();
+  const afterAdd = monitor.getStatus().alertRevision;
+  assert.ok(afterAdd > initialRev);
+
+  // Dismissing an alert bumps alertRevision; dismissing an already-dismissed alert does not.
+  assert.equal(monitor.dismissAlert('a1'), true);
+  const afterDismiss = monitor.getStatus().alertRevision;
+  assert.ok(afterDismiss > afterAdd);
+  assert.equal(monitor.dismissAlert('a1'), true);
+  assert.equal(monitor.getStatus().alertRevision, afterDismiss);
+
+  // Predicate-based dismissAllAlerts bumps alertRevision.
+  assert.equal(monitor.dismissAllAlerts((entry) => entry.id === 'a2'), 1);
+  const afterDismissAll = monitor.getStatus().alertRevision;
+  assert.ok(afterDismissAll > afterDismiss);
+
+  // Lowering maxAlerts triggers trim in applyConfig -> persistState and bumps alertRevision.
+  maxAlerts = 1;
+  monitor.applyConfig();
+  const afterTrim = monitor.getStatus().alertRevision;
+  assert.ok(afterTrim > afterDismissAll);
+
+  // Clearing alerts bumps alertRevision.
+  monitor.clearAlerts();
+  const afterClear = monitor.getStatus().alertRevision;
+  assert.ok(afterClear > afterTrim);
+
+  // Reloading state from disk bumps alertRevision.
+  monitor.reloadState();
+  assert.ok(monitor.getStatus().alertRevision > afterClear);
+});
+
 it('maintains a monotonic alertRevision across all alert mutations while keeping idle polls unchanged', async (t) => {
   let state = { alerts: [{ id: 'a1', dismissed: false }, { id: 'a2', dismissed: false }], pollCount: 0, lastPollAt: null };
   let maxAlerts = 10;

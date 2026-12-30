@@ -34,11 +34,11 @@ describe('Sentinel dashboard dismissed alerts separation and bulk dismissal', ()
 
     mockApi([
       'GET /api/sentinel/status',
-      'GET /api/sentinel/alerts',
+      'GET /api/sentinel/alerts?limit=50',
       'POST /api/sentinel/dismiss-all',
     ], async (url, options) => {
       if (url === '/api/sentinel/status') return Response.json(status)
-      if (url.startsWith('/api/sentinel/alerts')) return Response.json({ items: alerts })
+      if (url.startsWith('/api/sentinel/alerts')) return Response.json({ items: alerts, total: alerts.length })
       if (url === '/api/sentinel/dismiss-all' && options?.method === 'POST') {
         const body = JSON.parse(options.body)
         dismissAllRequests.push(body)

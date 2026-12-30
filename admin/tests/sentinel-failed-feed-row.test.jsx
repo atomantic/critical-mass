@@ -12,7 +12,7 @@ const feeds = [
 describe('Sentinel dashboard failed feed', () => {
   it('names the failed feed on its own row with the failure category', async () => {
     mockApi([
-      'GET /api/sentinel/alerts',
+      'GET /api/sentinel/alerts?limit=50',
       'GET /api/sentinel/status',
     ], async (url) => {
       if (url === '/api/sentinel/status') {

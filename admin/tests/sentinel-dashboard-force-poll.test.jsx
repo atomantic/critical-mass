@@ -14,11 +14,11 @@ const baseConfig = {
 
 const useStatus = (enabled) => {
   mockApi([
-    'GET /api/sentinel/alerts',
+    'GET /api/sentinel/alerts?limit=50',
     'GET /api/sentinel/status',
   ], async (url) => {
     if (url === '/api/sentinel/status') return jsonReply({ running: false, config: { ...baseConfig, enabled } })
-    return jsonReply({ items: [] })
+    return jsonReply({ items: [], total: 0 })
   })
 }
 
@@ -42,7 +42,7 @@ describe('Sentinel dashboard Force Poll', () => {
   it('updates status from POST /api/sentinel/poll without calling GET /api/sentinel/status and preserves config', async () => {
     let pollTriggered = false
     const api = mockApi([
-      'GET /api/sentinel/alerts',
+      'GET /api/sentinel/alerts?limit=50',
       'GET /api/sentinel/status',
       'POST /api/sentinel/poll',
     ], async (url, options) => {
@@ -113,7 +113,7 @@ describe('Sentinel dashboard Force Poll', () => {
       { id: 'i1', severity: 'info', title: 'Info 1', dismissed: true },
     ]
     const api = mockApi([
-      'GET /api/sentinel/alerts',
+      'GET /api/sentinel/alerts?limit=50',
       'GET /api/sentinel/status',
     ], async (url) => {
       if (url === '/api/sentinel/status') {
@@ -140,11 +140,11 @@ describe('Sentinel dashboard Force Poll', () => {
 
   it('shows setup guidance when no RSS feeds are configured and no alerts exist', async () => {
     mockApi([
-      'GET /api/sentinel/alerts',
+      'GET /api/sentinel/alerts?limit=50',
       'GET /api/sentinel/status',
     ], async (url) => {
       if (url === '/api/sentinel/status') return jsonReply({ running: false, config: { ...baseConfig, feeds: [], enabled: false } })
-      return jsonReply({ items: [] })
+      return jsonReply({ items: [], total: 0 })
     })
 
     render(<SentinelDashboard />)
@@ -158,7 +158,7 @@ describe('Sentinel dashboard Force Poll', () => {
   it('shows disabled-service empty state with an inline Enable service button when feeds exist and service is disabled', async () => {
     let enabled = false
     const api = mockApi([
-      'GET /api/sentinel/alerts',
+      'GET /api/sentinel/alerts?limit=50',
       'GET /api/sentinel/status',
       'PUT /api/sentinel/config',
     ], async (url, options) => {
@@ -167,7 +167,7 @@ describe('Sentinel dashboard Force Poll', () => {
         return jsonReply({ config: { ...baseConfig, enabled } })
       }
       if (url === '/api/sentinel/status') return jsonReply({ running: enabled, config: { ...baseConfig, enabled } })
-      return jsonReply({ items: [] })
+      return jsonReply({ items: [], total: 0 })
     })
 
     render(<SentinelDashboard />)

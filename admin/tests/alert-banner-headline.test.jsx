@@ -76,7 +76,7 @@ it('dismisses every active alert with one request, labelled with the count', asy
   await waitFor(() => expect(screen.queryAllByText(/First warning/)).toHaveLength(0))
   expect(screen.queryByRole('button', { name: /Dismiss/ })).toBeNull()
   expect(apiPost).toHaveBeenCalledTimes(1)
-  expect(apiPost).toHaveBeenCalledWith('/api/sentinel/dismiss-all', { ids: ['w1', 'w2'] })
+  expect(apiPost).toHaveBeenCalledWith('/api/sentinel/dismiss-all', { scope: 'active-banner' })
 })
 
 it('sends one Dismiss all while busy, then moves focus to the main content as the banner leaves', async () => {

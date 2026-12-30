@@ -106,7 +106,7 @@ const createPollMonitor = ({
     const beforeLength = alerts.length;
     const trimmed = trimAlerts(alerts, getConfig());
     alerts = trimmed;
-    if (trimmed !== before || trimmed.length !== beforeLength) {
+    if (trimmed.length !== beforeLength || (trimmed !== before && trimmed.some((entry, index) => entry !== before[index]))) {
       bumpAlertRevision();
     }
     const payload = { alerts, pollCount, lastPollAt, ...saveExtraState?.() };
@@ -293,18 +293,25 @@ const createPollMonitor = ({
   const dismissAlert = (alertId) => {
     const alert = alerts.find((entry) => entry.id === alertId);
     if (!alert) return false;
-    alert.dismissed = true;
-    bumpAlertRevision();
+    if (!alert.dismissed) {
+      alert.dismissed = true;
+      bumpAlertRevision();
+    }
     persistState();
     emitStatus();
     return true;
   };
 
   // One state write and one broadcast for the whole batch. With `ids`, only those alerts
-  // are dismissed, so the caller dismisses exactly the set it displayed.
-  const dismissAllAlerts = (ids) => {
-    const wanted = Array.isArray(ids) ? new Set(ids) : null;
-    const pending = alerts.filter((entry) => !entry.dismissed && (!wanted || wanted.has(entry.id)));
+  // are dismissed, so the caller dismisses exactly the set it displayed. With a predicate,
+  // only matching undismissed alerts are dismissed.
+  /** @param {string[] | ((alert: Alert) => boolean)} [selector] */
+  const dismissAllAlerts = (selector) => {
+    const wanted = Array.isArray(selector) ? new Set(selector) : null;
+    const predicate = typeof selector === 'function' ? selector : null;
+    const pending = alerts.filter((entry) => !entry.dismissed
+      && (!wanted || wanted.has(entry.id))
+      && (!predicate || predicate(entry)));
     if (!pending.length) return 0;
     for (const entry of pending) entry.dismissed = true;
     bumpAlertRevision();
@@ -314,8 +321,9 @@ const createPollMonitor = ({
   };
 
   const clearAlerts = () => {
-    alerts = alerts.filter(retainOnClear);
-    bumpAlertRevision();
+    const next = alerts.filter(retainOnClear);
+    if (next.length !== alerts.length) bumpAlertRevision();
+    alerts = next;
     persistState();
     emitStatus();
   };

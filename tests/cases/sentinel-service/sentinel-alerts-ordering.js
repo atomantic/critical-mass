@@ -185,4 +185,56 @@ describe('Sentinel getAlerts ordering', () => {
       ['dismissed-crit'],
     );
   });
+
+  it('reports the earliest banner expiry even when older critical is beyond the first page', () => {
+    const now = Date.now();
+    const old = new Date(now - 24 * 60 * 60 * 1000).toISOString();
+    const recent = new Date(now - 5_000).toISOString();
+    const service = makeServiceWithAlerts([
+      ...Array.from({ length: 50 }, (_, i) => ({ id: `w-${i}`, severity: 'warning', detectedAt: recent, publishedAt: recent, dismissed: false })),
+      { id: 'old-critical', severity: 'critical', detectedAt: old, publishedAt: old, dismissed: false },
+      { id: 'older-info', severity: 'info', detectedAt: new Date(now - 36 * 60 * 60 * 1000).toISOString(), dismissed: false },
+    ]);
+    assert.equal(service.getStatus().nextBannerExpiryAt, Date.parse(old) + 48 * 60 * 60 * 1000 + 1);
+  });
+
+  it('reports undismissedAlerts in status separately from activeAlerts and avoids re-parsing dates across repeated getAlerts calls', () => {
+    const now = Date.now();
+    const recent = new Date(now - 5_000).toISOString();
+    const stale = new Date(now - 72 * 60 * 60 * 1000).toISOString();
+    let publishedReads = 0;
+    const makeTrackedAlert = (id, severity, detectedAt, dismissed) => {
+      const entry = { id, severity, detectedAt, dismissed };
+      Object.defineProperty(entry, 'publishedAt', {
+        enumerable: true,
+        get() {
+          publishedReads++;
+          return detectedAt;
+        },
+      });
+      return entry;
+    };
+
+    const service = makeServiceWithAlerts([
+      makeTrackedAlert('a1', 'critical', recent, false),
+      makeTrackedAlert('a2', 'warning', stale, false),
+      makeTrackedAlert('a3', 'info', recent, true),
+    ]);
+
+    const status = service.getStatus();
+    assert.equal(status.totalAlerts, 3);
+    assert.equal(status.activeAlerts, 1);
+    assert.equal(status.undismissedAlerts, 2);
+    assert.equal(status.nextBannerExpiryAt, Date.parse(recent) + 48 * 60 * 60 * 1000 + 1);
+
+    // First call parses timestamps once to build the cached sorted list.
+    assert.deepEqual(service.getAlerts().map((a) => a.id), ['a1', 'a3', 'a2']);
+    const readsAfterFirst = publishedReads;
+    assert.ok(readsAfterFirst > 0);
+
+    // Subsequent paged/filtered reads reuse the cached order without re-parsing timestamps.
+    assert.deepEqual(service.getAlerts().map((a) => a.id), ['a1', 'a3', 'a2']);
+    assert.deepEqual(service.getAlerts({ severity: 'critical' }).map((a) => a.id), ['a1']);
+    assert.equal(publishedReads, readsAfterFirst);
+  });
 });

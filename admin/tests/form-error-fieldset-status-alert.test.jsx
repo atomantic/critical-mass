@@ -602,7 +602,7 @@ describe('Standardized form labels, inline errors, and fieldsets', () => {
           keywords: { critical: [], warning: [], info: [] },
         },
       },
-      'GET /api/sentinel/alerts': { items: [] },
+      'GET /api/sentinel/alerts?limit=50': { items: [] },
     })
     renderWithToasts(<SentinelDashboard />)
     const filterControl = await screen.findByLabelText('Alert filter')
