@@ -22,7 +22,7 @@ import { useFundHeaderStatus } from '../hooks/useFundStatus'
 import StoppedBanner from './regime/StoppedBanner'
 import { useFundConnectivity, useRegisterFundRetry } from './shell/FundConnectivityContext'
 import { useRegisterFillsRefresh } from './shell/FundLedgerHealthContext'
-import { formatOperatorErrorText } from '../utils/formatOperatorError.mjs'
+import { formatHttpStatusError, formatOperatorErrorText } from '../utils/formatOperatorError.mjs'
 import { BANNER_PRIORITY } from '../utils/bannerPriority.mjs'
 
 const EMPTY_SUMMARY = { totalBuys: 0, totalSells: 0, totalAssetBought: 0, totalBtcSold: 0, totalFees: 0, totalPnL: 0, totalHoldbackBtc: 0, totalHoldbackValue: 0 }
@@ -84,9 +84,7 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
       setPage(fillsData.pageInfo.page)
       setFillsError(null)
     } else {
-      setFillsError(fillsData?.error || (fillsStatus
-        ? `Transactions unavailable (HTTP ${fillsStatus})`
-        : 'Transactions unavailable: request failed'))
+      setFillsError(formatOperatorErrorText(fillsData?.error, { exchange }) || formatHttpStatusError(fillsStatus, { prefix: 'Transactions unavailable' }))
     }
     setLoading(false)
     setReloading(false)

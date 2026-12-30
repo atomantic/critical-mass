@@ -42,10 +42,11 @@ it('shows fund health toasts across routes and releases the listener on unmount'
   await screen.findByRole('heading', { name: 'Config for gemini/BTCUSD' })
   const health = { exchange: 'coinbase', pair: 'ETH-USD' }
 
-  act(() => socket.emit('regime:health', { ...health, mode: 'SAFE', reason: 'REST rate limited' }))
-  const warning = screen.getByText('[coinbase/ETH-USD] Entered SAFE mode').closest('[role="alert"]')
+  act(() => socket.emit('regime:health', { ...health, mode: 'SAFE', reason: 'IPC request timeout (coinbase)' }))
+  const warning = screen.getByText('[coinbase/ETH-USD] Safe mode active — trading paused').closest('[role="alert"]')
   expect(warning.classList.contains('bg-yellow-900/90')).toBe(true)
-  expect(within(warning).getByText('REST rate limited')).toBeTruthy()
+  expect(within(warning).getByText(/Coinbase engine did not respond in time/)).toBeTruthy()
+  expect(warning.textContent).not.toContain('IPC request timeout')
 
   fireEvent.click(screen.getByRole('link', { name: 'Arbitrage', exact: true }))
   await screen.findByRole('heading', { name: 'Arbitrage dashboard' })
@@ -58,7 +59,7 @@ it('shows fund health toasts across routes and releases the listener on unmount'
   const error = screen.getByText('[coinbase/ETH-USD] API key denied — trading paused').closest('[role="alert"]')
   expect(error.classList.contains('bg-red-900/90')).toBe(true)
   expect(within(error).getByText('IP outside the allowlist')).toBeTruthy()
-  const success = screen.getByText('[coinbase/ETH-USD] Health restored to ACTIVE').closest('[role="alert"]')
+  const success = screen.getByText('[coinbase/ETH-USD] Trading health restored').closest('[role="alert"]')
   expect(success.classList.contains('bg-green-900/90')).toBe(true)
 
   unmount()

@@ -21,7 +21,7 @@ it('AI Providers reports a failed providers read with Retry instead of "No provi
     return ok({})
   })
   render(<AIProviders />)
-  expect((await screen.findByRole('alert')).textContent).toContain('Could not load providers (HTTP 503).')
+  expect((await screen.findByRole('alert')).textContent).toContain('Could not load providers: the server is temporarily unavailable. Wait a moment and try again.')
   expect(screen.queryByText('No providers configured.')).toBeNull()
   down = false
   fireEvent.click(screen.getByRole('button', { name: 'Retry' }))

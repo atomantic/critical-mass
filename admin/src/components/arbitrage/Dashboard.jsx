@@ -1,5 +1,6 @@
 import RetryBanner from '../ui/RetryBanner'
 import LoadingState from '../ui/LoadingState'
+import EmptyState from '../ui/EmptyState'
 import { plural } from '../../utils/plural.mjs'
 import { formatDateTime, formatUsd, formatDuration } from '../../utils/format.mjs'
 import ConfirmDialog from '../ui/ConfirmDialog'
@@ -245,7 +246,7 @@ function OpportunityCard({ alert, onDismiss, dismissing = false }) {
   )
 }
 
-function VenueCard({ venue, status, alertBps }) {
+function VenueCard({ venue, status, alertBps, monitorEnabled = true }) {
   const headingId = useId()
   const analysis = venue?.analysis
   const home = analysis?.home ?? DEFAULT_HOME_CURRENCY
@@ -261,12 +262,17 @@ function VenueCard({ venue, status, alertBps }) {
         </div>
       </div>
       {!status.enabled && <p className="text-sm text-gray-400">Not monitored.</p>}
+      {status.enabled && !monitorEnabled && !venue && status.ok !== false && (
+        <p className="text-sm text-gray-400">Monitoring is disabled.</p>
+      )}
       {status.enabled && status.ok === false && (
         <StatusAlert tone="error" variant="inline" className="text-sm">
           Unavailable: {formatOperatorErrorText(status.error, { exchange: status.id }) || 'Unable to reach venue'}
         </StatusAlert>
       )}
-      {status.enabled && !venue && status.ok === null && <p className="text-sm text-gray-400">Waiting for the first poll.</p>}
+      {status.enabled && monitorEnabled && !venue && status.ok === null && (
+        <p className="text-sm text-gray-400">Waiting for the first poll.</p>
+      )}
       {analysis && (
         <>
           <ScrollableTableRegion aria-labelledby={headingId}>
@@ -770,9 +776,25 @@ export default function ArbitrageDashboard() {
             connectionState={connected ? 'live' : 'offline'}
             actionsClassName="ml-auto"
             actions={<>
-              <Button onClick={handlePoll} disabled={!enabled} loading={polling} variant="primary" size="compact" touchTarget="always">
-                Poll now
-              </Button>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  onClick={handlePoll}
+                  disabled={!enabled}
+                  loading={polling}
+                  title={enabled ? undefined : 'Enable the monitor first'}
+                  aria-describedby={!enabled ? 'arbitrage-poll-now-hint' : undefined}
+                  variant="primary"
+                  size="compact"
+                  touchTarget="always"
+                >
+                  Poll now
+                </Button>
+                {!enabled && (
+                  <span id="arbitrage-poll-now-hint" className="text-xs text-gray-400">
+                    Enable the monitor first
+                  </span>
+                )}
+              </div>
               <Button onClick={toggleEnabled} disabled={!toggling && (!config || isBusy('config') || saving)} loading={toggling} variant={enabled ? 'warning' : 'success'} size="compact" touchTarget="always">
                 {enabled ? 'Disable monitor' : 'Enable monitor'}
               </Button>
@@ -816,7 +838,22 @@ export default function ArbitrageDashboard() {
             <section className="space-y-3">
               <h2 className="text-lg font-semibold text-white">Open opportunities</h2>
               {!alerts && !alertsError && <LoadingState variant="card" message="Loading open opportunities..." />}
-              {alerts && openOpportunities.length === 0 && <p className="text-sm text-gray-400">No executable cross-pair opportunities right now.</p>}
+              {alerts && openOpportunities.length === 0 && (
+                status && !enabled ? (
+                  <Card>
+                    <EmptyState
+                      title="Monitor is disabled"
+                      description="Enable the monitor to start polling public order books for cross-pair opportunities."
+                      actionLabel="Enable monitor"
+                      actionVariant="success"
+                      actionDisabled={!toggling && (!config || isBusy('config') || saving)}
+                      onAction={toggleEnabled}
+                    />
+                  </Card>
+                ) : (
+                  <p className="text-sm text-gray-400">No executable cross-pair opportunities right now.</p>
+                )
+              )}
               {openOpportunities.map(a => <OpportunityCard key={a.id} alert={a} onDismiss={handleDismiss} dismissing={isBusy(`dismiss:${a.id}`)} />)}
             </section>
           </PanelErrorBoundary>
@@ -849,7 +886,7 @@ export default function ArbitrageDashboard() {
                     resetKeys={[v.id, activeTab]}
                     onRetry={reloadMonitor}
                   >
-                    <VenueCard status={v} venue={snapshot?.venues?.[v.id]} alertBps={config?.alertMinNetBps ?? 50} />
+                    <VenueCard status={v} venue={snapshot?.venues?.[v.id]} alertBps={config?.alertMinNetBps ?? 50} monitorEnabled={enabled} />
                   </PanelErrorBoundary>
                 ))}
               </div>

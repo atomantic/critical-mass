@@ -68,8 +68,76 @@ const OPERATOR_ACTION_LABELS = {
   STALE: 'Waiting for fresh data',
 }
 
+const REGIME_HEALTH_TOASTS = {
+  AUTH_DENIED: { type: 'error', title: 'API key denied — trading paused' },
+  SAFE: { type: 'warning', title: 'Safe mode active — trading paused' },
+  ACTIVE: { type: 'success', title: 'Trading health restored' },
+}
+
 const UNDERSCORE_TOKEN_RE = /^[a-z0-9]+(?:_[a-z0-9]+)+$/i
 const KEBAB_TOKEN_RE = /^[a-z0-9]+(?:-[a-z0-9]+)+$/
+
+function lowercaseLeading(sentence) {
+  if (!sentence) return ''
+  return `${sentence[0].toLowerCase()}${sentence.slice(1)}`
+}
+
+/**
+ * Translate an HTTP status code or transport failure (status 0 / missing) into
+ * plain-language operator guidance without exposing raw `HTTP <status>` codes.
+ *
+ * @param {number | null | undefined} status
+ * @param {{ prefix?: string }} [options]
+ * @returns {string}
+ */
+export function formatHttpStatusError(status, { prefix } = {}) {
+  const code = Number(status)
+  let detail
+  if (!Number.isFinite(code) || code <= 0) {
+    detail = 'The server did not respond. Check your connection and try again.'
+  } else if (code < 400) {
+    detail = 'The server reported a failure without giving a reason. Check the engine logs.'
+  } else if (code === 401) {
+    detail = 'Your session is no longer authorized. Sign in again and retry.'
+  } else if (code === 403) {
+    detail = 'This action is not permitted. Check your access settings and try again.'
+  } else if (code === 404) {
+    detail = 'The requested resource could not be found. Refresh the page and try again.'
+  } else if (code === 408) {
+    detail = 'The server did not respond in time. Try again in a moment.'
+  } else if (code === 409) {
+    detail = 'This conflicts with another operation in progress. Refresh and try again.'
+  } else if (code === 429) {
+    detail = 'Too many requests were sent. Wait a moment and try again.'
+  } else if (code < 500) {
+    detail = 'The server rejected the request. Check your input and try again.'
+  } else if (code === 502 || code === 503 || code === 504) {
+    detail = 'The server is temporarily unavailable. Wait a moment and try again.'
+  } else {
+    detail = 'The server encountered an internal error. Try again or check the engine logs.'
+  }
+
+  const trimmedPrefix = typeof prefix === 'string' ? prefix.trim().replace(/[:.]+$/, '') : ''
+  return trimmedPrefix ? `${trimmedPrefix}: ${lowercaseLeading(detail)}` : detail
+}
+
+/**
+ * Translate a `regime:health` mode enum into plain-language toast metadata.
+ *
+ * @param {string | null | undefined} mode
+ * @param {{ denialScope?: string }} [options]
+ * @returns {{ type: 'error' | 'warning' | 'success', title: string } | null}
+ */
+export function formatRegimeHealthToast(mode, { denialScope } = {}) {
+  if (typeof mode !== 'string') return null
+  const key = mode.trim().toUpperCase()
+  if (!Object.hasOwn(REGIME_HEALTH_TOASTS, key)) return null
+  const toast = REGIME_HEALTH_TOASTS[key]
+  if (denialScope === 'orders') {
+    return { ...toast, title: 'Exchange refusing new orders — trading paused' }
+  }
+  return toast
+}
 
 export function isTransportError(rawError) {
   if (typeof rawError !== 'string') return false

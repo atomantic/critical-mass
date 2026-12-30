@@ -337,7 +337,7 @@ describe('ContractSetup failure recovery', () => {
     })
     render(<ContractSetup />)
 
-    expect((await screen.findByRole('alert')).textContent).toContain('Could not load AI providers (The server rejected the request (HTTP 502)')
+    expect((await screen.findByRole('alert')).textContent).toContain('Could not load AI providers (The server is temporarily unavailable.')
     down = false
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
     expect(await screen.findByRole('option', { name: 'Provider A' })).toBeTruthy()

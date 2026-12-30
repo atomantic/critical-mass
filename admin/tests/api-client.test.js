@@ -46,7 +46,8 @@ describe('apiClient', () => {
     mockApi(['DELETE /api/x'], vi.fn().mockResolvedValue(reply(502, '<html>Bad gateway</html>')))
     const result = await apiDelete('/api/x')
     expect(result).toMatchObject({ ok: false, status: 502, data: null })
-    expect(result.error).toContain('HTTP 502')
+    expect(result.error).toContain('temporarily unavailable')
+    expect(result.error).not.toContain('HTTP 502')
   })
 
   it('treats a 200 non-JSON body as a failure unless an empty reply is allowed', async () => {

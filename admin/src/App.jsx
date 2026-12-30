@@ -35,6 +35,7 @@ import { useRegisterBanners } from './components/ui/bannerStackStore'
 import { BANNER_PRIORITY } from './utils/bannerPriority.mjs'
 import { useToast } from './components/useToast'
 import { tradeEventToToast, TOAST_TRADE_EVENT_TYPES, isBackgroundSystemWarning } from './utils/tradeEventToToast.mjs'
+import { formatOperatorErrorText, formatRegimeHealthToast } from './utils/formatOperatorError.mjs'
 import { useTradeEvents } from './hooks/useTradeEvents'
 import useFundController from './hooks/useFundController'
 import useFundLedgerHealth from './hooks/useFundLedgerHealth'
@@ -208,12 +209,6 @@ function LedgerHealthBannerRegistrar({
   return null
 }
 
-const regimeHealthToasts = new Map([
-  ['AUTH_DENIED', { type: 'error', title: 'API key denied — trading paused' }],
-  ['SAFE', { type: 'warning', title: 'Entered SAFE mode' }],
-  ['ACTIVE', { type: 'success', title: 'Health restored to ACTIVE' }],
-])
-
 function RegimeHealthListener() {
   const { addToast } = useToast()
 
@@ -222,10 +217,10 @@ function RegimeHealthListener() {
     const handleHealthChange = (payload) => {
       if (!payload) return
       const { exchange, pair, mode, reason, denialScope } = payload
-      const toast = regimeHealthToasts.get(mode)
+      const toast = formatRegimeHealthToast(mode, { denialScope })
       if (!toast || !exchange || !pair) return
-      const title = denialScope === 'orders' ? 'Exchange refusing new orders — trading paused' : toast.title
-      addToast({ type: toast.type, title: `[${exchange}/${pair}] ${title}`, message: reason })
+      const formattedReason = reason ? formatOperatorErrorText(reason, { exchange }) : undefined
+      addToast({ type: toast.type, title: `[${exchange}/${pair}] ${toast.title}`, message: formattedReason })
     }
 
     socket.on('regime:health', handleHealthChange)

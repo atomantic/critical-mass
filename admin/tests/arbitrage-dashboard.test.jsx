@@ -1026,3 +1026,59 @@ it('dispatches only one dismiss POST on rapid pre-render double clicks and re-en
     expect(dismissBtn.getAttribute('aria-busy')).toBeNull()
   })
 })
+
+it('shows disabled-state guidance, EmptyState, and venue copy when monitor is disabled, and restores waiting state when enabled', async () => {
+  let currentConfig = { ...config, enabled: false }
+  const makeStatus = (isEnabled) => ({
+    success: true,
+    running: isEnabled,
+    enabled: isEnabled,
+    pollCount: 0,
+    lastPollAt: null,
+    openOpportunities: 0,
+    referenceFx: { enabled: false },
+    venues: [
+      { id: 'coinbase', label: 'Coinbase', enabled: true, takerFeeBps: 60, ok: null, at: null },
+      { id: 'kraken', label: 'Kraken', enabled: true, takerFeeBps: 40, ok: null, at: null },
+    ],
+    config: currentConfig,
+  })
+
+  replyToApi.mockImplementation(async (url, options = {}) => {
+    if (url === '/api/arbitrage/config' && options.method === 'PUT') {
+      currentConfig = { ...currentConfig, ...JSON.parse(options.body) }
+      return ok({ success: true, config: currentConfig })
+    }
+    if (url === '/api/arbitrage/status') return ok(makeStatus(currentConfig.enabled))
+    if (url === '/api/arbitrage/snapshot') return ok({ success: true, venues: {} })
+    if (url.startsWith('/api/arbitrage/alerts')) return ok({ success: true, items: [] })
+    return ok({ success: true })
+  })
+
+  render(<ArbitrageDashboard />)
+
+  // Status bar shows Disabled and explains why Poll now is disabled via aria-describedby
+  expect(await screen.findByText('Monitor is disabled')).toBeTruthy()
+  const pollBtn = screen.getByRole('button', { name: 'Poll now' })
+  expect(pollBtn.disabled).toBe(true)
+  expect(pollBtn.getAttribute('aria-describedby')).toBe('arbitrage-poll-now-hint')
+  expect(document.getElementById('arbitrage-poll-now-hint')?.textContent).toBe('Enable the monitor first')
+
+  // Open opportunities shows EmptyState with Enable monitor CTA
+  expect(screen.getByText('Enable the monitor to start polling public order books for cross-pair opportunities.')).toBeTruthy()
+  const enableButtons = screen.getAllByRole('button', { name: 'Enable monitor' })
+  expect(enableButtons.length).toBe(2)
+
+  // Every enabled venue card says Monitoring is disabled instead of Waiting for the first poll
+  expect(screen.getAllByText('Monitoring is disabled.')).toHaveLength(2)
+  expect(screen.queryByText('Waiting for the first poll.')).toBeNull()
+
+  // Enabling the monitor restores Waiting for the first poll and enables Poll now
+  fireEvent.click(enableButtons[1])
+  await waitFor(() => {
+    expect(screen.getByRole('button', { name: 'Poll now' }).disabled).toBe(false)
+    expect(screen.queryByText('Enable the monitor first')).toBeNull()
+    expect(screen.queryByText('Monitor is disabled')).toBeNull()
+    expect(screen.getAllByText('Waiting for the first poll.')).toHaveLength(2)
+  })
+})

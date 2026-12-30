@@ -42,13 +42,13 @@ it('shows the engine refusal reason from either error or message', async () => {
   expect(denied.addToast).toHaveBeenCalledWith({ type: 'error', title: 'Resume failed', message: 'API access is still denied' })
 })
 
-it('reports the HTTP status and where to look when the response has no readable reason', async () => {
+it('reports plain-language guidance when the response has no readable reason', async () => {
   const { result, addToast } = setup(reply(502, undefined))
   await act(() => result.current.handleResetCycle())
   expect(addToast).toHaveBeenCalledWith({
     type: 'error',
     title: 'Cycle reset failed',
-    message: 'The server rejected the request (HTTP 502) without giving a reason. Check the engine logs.',
+    message: 'The server is temporarily unavailable. Wait a moment and try again.',
   })
 })
 
@@ -60,7 +60,7 @@ it('prefers a non-blank error over message and ignores blank text', () => {
   })).toBe('First issue; Second issue')
   expect(describeActionFailure(400, { error: 'Server reason', errors: ['Ignored detail'] })).toBe('Server reason')
   expect(describeActionFailure(undefined, null)).toBe('The server sent an unreadable response. Check the engine logs.')
-  expect(describeActionFailure(200, { success: false })).toBe('The server reported a failure (HTTP 200) without giving a reason. Check the engine logs.')
+  expect(describeActionFailure(200, { success: false })).toBe('The server reported a failure without giving a reason. Check the engine logs.')
 })
 
 it('keeps TP edit failures inline without spawning background error toasts', async () => {

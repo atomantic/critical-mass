@@ -18,7 +18,7 @@ import { formatBytes, formatDateTime } from '../utils/format.mjs'
 import { plural } from '../utils/plural.mjs'
 import { apiGet, apiPost, apiPut, apiDelete, describeMutationFailure } from '../utils/apiClient'
 import { formatExchangeName } from './exchangeStyles'
-import { formatOperatorErrorText, formatOperatorReason } from '../utils/formatOperatorError.mjs'
+import { formatHttpStatusError, formatOperatorErrorText, formatOperatorReason } from '../utils/formatOperatorError.mjs'
 import ConfirmDialog from './ui/ConfirmDialog'
 import DestructiveConfirmation from './ui/DestructiveConfirmation'
 import Button from './ui/Button'
@@ -78,7 +78,7 @@ const readBackups = async options => {
   const result = await apiGet('/api/backups', options)
   return result.ok || result.status === 0
     ? result
-    : { ...result, error: `Failed to load backups (HTTP ${result.status})` }
+    : { ...result, error: formatHttpStatusError(result.status, { prefix: 'Failed to load backups' }) }
 }
 
 const INTERVAL_OPTIONS = [
@@ -498,7 +498,7 @@ function BackupRestore() {
       try {
         const result = await apiDelete(`/api/backups/${filename}`, { allowEmpty: true })
         if (!result.ok) {
-          throw new Error(`Could not delete ${filename}: ${result.data?.error || (result.status ? `HTTP ${result.status}` : describeMutationFailure(result))}`)
+          throw new Error(`Could not delete ${filename}: ${formatOperatorErrorText(result.data?.error) || (result.status ? formatHttpStatusError(result.status) : describeMutationFailure(result))}`)
         }
         notify('success', `Deleted ${filename}`)
         reload()
