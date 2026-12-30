@@ -903,7 +903,7 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
       const targetByKey = new Map(targets.map((target) => [target.key, target]))
       const succeededKeys = new Set()
       const failures = []
-      let reopenedAny = false
+      let needsFleetRefresh = false
 
       for (const outcome of outcomes) {
         const key = `${outcome.exchange}::${outcome.pair}`
@@ -920,7 +920,7 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
             ),
           })
           // A 409 means the card's mode or lifecycle is stale: reload it and the fleet once below.
-          if (outcome.statusCode === 409) reopenedAny = true
+          if (outcome.statusCode === 409) needsFleetRefresh = true
           snapshotMapRef.current[key]?.reload()
           continue
         }
@@ -942,13 +942,13 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
           updateFundStatus(outcome.exchange, outcome.pair, { regimeRunning: false })
           snapshotMapRef.current[key]?.reload()
         } else if (spec.id === 'reactivate') {
-          reopenedAny = true
+          needsFleetRefresh = true
           updateFundStatus(outcome.exchange, outcome.pair, { lifecycle: 'active' })
           if (target) snapshotMapRef.current[target.key]?.reload()
         }
       }
 
-      if (reopenedAny) refreshFunds?.()
+      if (needsFleetRefresh) refreshFunds?.()
 
       if (succeededKeys.size > 0) {
         setSelectedKeys((prev) => {

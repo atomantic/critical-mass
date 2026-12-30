@@ -285,21 +285,21 @@ const restartStoppedFunds = async ({ funds, exchangeIPCMap, logger, filename, ti
     // (fail-fast on a throw) always reaches every fund.
     await mapWithConcurrency(items, MAX_CONCURRENT_FUND_RESTARTS, async ({ index, pair }) => {
       const fund = describeFund({ exchange, pair });
-      let outcome;
+      let error = '';
       try {
-        outcome = !ipc || typeof ipc.request !== 'function'
-          ? { error: 'no IPC client' }
-          : await ipc.request(IPC_CHANNELS.REGIME_START, {}, exchange, pair, timeoutMs).then(
-            (ack) => (ack?.success === true ? {} : { error: (typeof ack?.error === 'string' && ack.error) || 'engine refused the start' }),
-            (err) => ({ error: err?.message || String(err) || 'restart request failed' }),
-          );
+        if (!ipc || typeof ipc.request !== 'function') {
+          error = 'no IPC client';
+        } else {
+          const ack = await ipc.request(IPC_CHANNELS.REGIME_START, {}, exchange, pair, timeoutMs);
+          if (ack?.success !== true) error = (typeof ack?.error === 'string' && ack.error) || 'engine refused the start';
+        }
       } catch (err) {
-        outcome = { error: err?.message || String(err) || 'restart request failed' };
+        error = err?.message || String(err) || 'restart request failed';
       }
-      if (outcome.error) {
-        outcomes[index] = { failed: { fund, error: outcome.error } };
-        logger.error(`❌ 💾 Could not restart ${fund} after the restore of ${filename}: ${outcome.error}`, {
-          action: 'restore-backup', filename, exchange, pair, error: outcome.error,
+      if (error) {
+        outcomes[index] = { failed: { fund, error } };
+        logger.error(`❌ 💾 Could not restart ${fund} after the restore of ${filename}: ${error}`, {
+          action: 'restore-backup', filename, exchange, pair, error,
         });
       } else {
         outcomes[index] = { restarted: fund };

@@ -6,20 +6,15 @@ const path = require('path');
 // Discover write-then-publish publishers: a sync or async write (or descriptor
 // open for write/append) to the same name that is then renamed or hard-linked
 // into place. Moves/quarantines without a write to that source are fine.
-const PUBLISH = String.raw`fs\.(?:promises\.)?(?:renameSync|rename|linkSync|link)\(\s*([A-Za-z_$][\w$]*)\s*,`;
 const ownsPublication = (source) => {
-  const names = [...source.matchAll(new RegExp(PUBLISH, 'g'))].map((match) => match[1]);
+  const names = [...source.matchAll(/fs\.(?:promises\.)?(?:rename|link)(?:Sync)?\(\s*([A-Za-z_$][\w$]*)\s*,/g)].map((match) => match[1]);
   return names.some((name) => {
     const escaped = name.replace(/[$]/g, '\\$');
-    return new RegExp(`fs\\.(?:writeFileSync|appendFileSync)\\(\\s*${escaped}\\s*,`).test(source)
-      || new RegExp(`fs\\.copyFileSync\\([^,]+,\\s*${escaped}\\s*[,)]`).test(source)
-      || new RegExp(`fs\\.openSync\\(\\s*${escaped}\\s*,\\s*['"](?:w|a)`).test(source)
-      || new RegExp(`fs\\.promises\\.(?:writeFile|appendFile)\\(\\s*${escaped}\\s*,`).test(source)
-      || new RegExp(`fs\\.promises\\.copyFile\\([^,]+,\\s*${escaped}\\s*[,)]`).test(source)
-      || new RegExp(`fs\\.promises\\.open\\(\\s*${escaped}\\s*,\\s*['"](?:w|a)`).test(source)
-      || new RegExp(`fs\\.(?:writeFile|appendFile)\\(\\s*${escaped}\\s*,`).test(source)
-      || new RegExp(`fs\\.copyFile\\([^,]+,\\s*${escaped}\\s*[,)]`).test(source)
-      || new RegExp(`fs\\.open\\(\\s*${escaped}\\s*,\\s*['"](?:w|a)`).test(source);
+    return [
+      `(?:writeFile|appendFile)(?:Sync)?\\(\\s*${escaped}\\s*,`,
+      `copyFile(?:Sync)?\\([^,]+,\\s*${escaped}\\s*[,)]`,
+      `open(?:Sync)?\\(\\s*${escaped}\\s*,\\s*['"](?:w|a)`,
+    ].some((write) => new RegExp(`fs\\.(?:promises\\.)?${write}`).test(source));
   });
 };
 
