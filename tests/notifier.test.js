@@ -565,6 +565,30 @@ describe('createNotifier() integration (fs-mocked config, stubbed fetch)', () =>
     assert.deepEqual(await notifier.sendTest(), { success: false, error: 'socket hang up' });
   });
 
+  it('scrubs the bot token from Telegram failure text in its raw, encoded and URL forms (issue #3596)', async () => {
+    const token = '123456:ABC/def+ghi-xyz';
+    const encoded = encodeURIComponent(token);
+    const urlForm = encoded.replace('%3A', ':');
+    setupFsMocks({ ...RUNNING_CONFIG, telegram: { botToken: token, chatId: 'chat-1' } });
+    notifier = createNotifier();
+
+    global.fetch = fetchFixture(async () => ({
+      ok: false,
+      status: 401,
+      statusText: 'Unauthorized',
+      json: async () => ({ description: `Unauthorized: ${token} | ${encoded} | bot${urlForm}` }),
+    }));
+    const rejected = await notifier.sendTest();
+    assert.equal(rejected.success, false);
+    for (const form of [token, encoded, urlForm]) assert.ok(!rejected.error.includes(form), rejected.error);
+
+    global.fetch = async () => { throw new Error(`connect failed for https://api.telegram.org/bot${urlForm}/sendMessage`); };
+    const thrown = await notifier.sendTest();
+    assert.equal(thrown.success, false);
+    for (const form of [token, encoded, urlForm]) assert.ok(!thrown.error.includes(form), thrown.error);
+    assert.match(thrown.error, /connect failed for/);
+  });
+
   it('uses draft Telegram settings for one test and leaves the saved test destination intact', async () => {
     setupFsMocks(RUNNING_CONFIG);
     const calls = stubFetch();

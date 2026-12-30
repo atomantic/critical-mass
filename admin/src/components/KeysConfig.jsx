@@ -370,6 +370,8 @@ function KeysConfig({ exchange, funds = [], onSave }) {
               key={field.key}
               id={field.key}
               density="standard"
+              autoComplete="off"
+              spellCheck={false}
               multiline={field.type === 'textarea'}
               label={(
                 <span className="inline-flex items-center gap-2">
@@ -392,8 +394,6 @@ function KeysConfig({ exchange, funds = [], onSave }) {
                 // The field starts blank (the server never echoes stored secrets), so it is always
                 // editable; Show Secrets only controls the masking, where the browser supports it.
                 style: showSecrets ? undefined : { WebkitTextSecurity: 'disc' },
-                spellCheck: false,
-                autoComplete: 'off',
                 rows: 5,
               } : {})}
             />

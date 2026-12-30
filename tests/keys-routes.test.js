@@ -15,6 +15,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
+const crypto = require('node:crypto');
 
 const fundPaths = require('../src/config/fund-paths');
 const paths = require('../src/config/paths');
@@ -487,6 +488,55 @@ describe('API key routes', () => {
       assert.equal(realFs.readFileSync(path, 'utf8'), saved);
     });
 
+    it('signs a draft Coinbase key without caching it or evicting the saved key (issue #3596)', async () => {
+      const app = createFakeApp();
+      withFundConfig(app, 'BTC-USD');
+      const { generateJWT } = require('../src/adapters/coinbase/auth');
+      const newPair = () => crypto.generateKeyPairSync('ec', {
+        namedCurve: 'prime256v1',
+        privateKeyEncoding: { type: 'sec1', format: 'pem' },
+        publicKeyEncoding: { type: 'spki', format: 'pem' },
+      });
+      const saved = newPair();
+      const draft = newPair();
+      generateJWT('organizations/o/apiKeys/saved', saved.privateKey, 'GET', '/api/v3/brokerage/accounts');
+
+      // A fake adapter that signs one request with the credentials the route hands it.
+      /** @type {string} */
+      let draftToken = '';
+      /** @type {any} */
+      const fake = {
+        getAccountBalance: async () => {
+          const creds = fake.loadCredentials();
+          draftToken = generateJWT(creds.apiKey, creds.apiSecret, 'GET', '/api/v3/brokerage/accounts');
+          return { available: 1 };
+        },
+      };
+      mock.method(require('../src/adapters'), 'createAdapter', () => fake);
+      const parse = mock.method(crypto, 'createPrivateKey');
+
+      const res = await invoke(app, 'POST /api/:exchange/test-connection', {
+        params: { exchange: 'coinbase' },
+        body: { keys: { name: 'organizations/o/apiKeys/draft', privateKey: draft.privateKey } },
+      });
+      assert.equal(res.statusCode, 200);
+      const [h, p, s] = draftToken.split('.');
+      assert.equal(
+        crypto.verify('sha256', Buffer.from(`${h}.${p}`), { key: draft.publicKey, dsaEncoding: 'ieee-p1363' }, Buffer.from(s, 'base64url')),
+        true,
+        'draft request is signed with the draft key',
+      );
+
+      // The saved key is still cached: signing with it does not parse it again.
+      const parsedForDraft = parse.mock.callCount();
+      generateJWT('organizations/o/apiKeys/saved', saved.privateKey, 'GET', '/api/v3/brokerage/accounts');
+      assert.equal(parse.mock.callCount(), parsedForDraft, 'saved key stays cached');
+
+      // The draft PEM was not cached: signing with it parses it again.
+      generateJWT('organizations/o/apiKeys/draft', draft.privateKey, 'GET', '/api/v3/brokerage/accounts');
+      assert.equal(parse.mock.callCount(), parsedForDraft + 1, 'draft PEM is not cached');
+    });
+
     it('returns balance when adapter succeeds', async () => {
       const app = createFakeApp();
       registerKeysRoutes(app, { writeJSON: () => {} });
@@ -709,6 +759,23 @@ describe('API key routes', () => {
       assert.equal(res.statusCode, 200);
       assert.equal(res.body.success, true);
       assert.equal(res.body.configured, false);
+    });
+  });
+
+  describe('DELETE clears credential memory (issue #3596)', () => {
+    it('asks the cached adapter to drop its credential-derived caches', async () => {
+      const app = createFakeApp();
+      registerKeysRoutes(app, { writeJSON: () => {} });
+      const clearCredentialCaches = mock.fn();
+      mock.method(require('../src/adapters'), 'getAdapter', () => ({
+        hasValidKeys: () => false,
+        clearCredentialCaches,
+      }));
+
+      const res = await invoke(app, 'DELETE /api/:exchange/keys', { params: { exchange: 'coinbase' } });
+
+      assert.equal(res.statusCode, 200);
+      assert.equal(clearCredentialCaches.mock.callCount(), 1);
     });
   });
 

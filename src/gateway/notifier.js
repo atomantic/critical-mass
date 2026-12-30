@@ -9,6 +9,7 @@
 const timersPromises = require('node:timers/promises');
 const { tradeEvents } = require('../trade-events');
 const { getNotificationConfig } = require('../config/config-utils');
+const { scrubSecretText } = require('./ai-security');
 const {
   buildDailySummary, formatFundSummaryLines, escapeTelegramMarkdown,
   readNotifierState, updateNotifierState, flushNotifierState,
@@ -237,7 +238,12 @@ const createNotifier = ({ sleep = defaultSleep, onStatsChanged = () => {}, reque
    * @returns {Promise<{ok: boolean, retryable?: boolean, retryAfterMs?: number, plainTextRetry?: boolean, status?: number|string, desc?: string}>}
    */
   const attemptTelegramSend = async (text, markdown, telegram = config.telegram) => {
-    const url = `${TELEGRAM_API}${encodeURIComponent(telegram.botToken).replace('%3A', ':')}/sendMessage`;
+    // The token shows up raw, percent-encoded, and in the URL form (encoded, with
+    // the ':' after the bot id restored). Failure text is scrubbed of all three.
+    const encodedToken = encodeURIComponent(telegram.botToken);
+    const urlToken = encodedToken.replace('%3A', ':');
+    const scrub = (value) => scrubSecretText(String(value ?? ''), [telegram.botToken, encodedToken, urlToken]);
+    const url = `${TELEGRAM_API}${urlToken}/sendMessage`;
     try {
       const resp = await fetch(url, {
         method: 'POST',
@@ -252,7 +258,7 @@ const createNotifier = ({ sleep = defaultSleep, onStatsChanged = () => {}, reque
       });
       const data = await resp.json().catch(() => ({}));
       if (resp.ok) return { ok: true };
-      const desc = data.description || resp.statusText;
+      const desc = scrub(data.description || resp.statusText);
       const retryAfterSec = Number(data.parameters?.retry_after);
       return {
         ok: false,
@@ -265,7 +271,7 @@ const createNotifier = ({ sleep = defaultSleep, onStatsChanged = () => {}, reque
         plainTextRetry: markdown && resp.status === 400 && /can't parse entities/i.test(String(desc)),
       };
     } catch (err) {
-      return { ok: false, status: err.status || 'unknown', desc: err.message || String(err), retryable: true, retryAfterMs: 0 };
+      return { ok: false, status: err.status || 'unknown', desc: scrub(err.message || String(err)), retryable: true, retryAfterMs: 0 };
     }
   };
 
