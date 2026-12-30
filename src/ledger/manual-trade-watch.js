@@ -37,7 +37,8 @@ const createPendingManualTradeSettler = ({ getStore, getImporter, logger, now = 
       && now() - (checkedAt.get(trade.id) ?? -Infinity) >= CHECK_INTERVAL_MS);
     if (!due.length) return;
 
-    const importer = getImporter();
+    /** @type {{checkPendingBuy: (payload: {tradeId: string}) => Promise<unknown>} | null} */
+    let importer = null;
     let nextIndex = 0;
     const workerCount = Math.min(maxConcurrency, due.length);
 
@@ -49,6 +50,7 @@ const createPendingManualTradeSettler = ({ getStore, getImporter, logger, now = 
         const { id } = due[nextIndex++];
         checkedAt.set(id, now());
         try {
+          if (!importer) importer = getImporter();
           await importer.checkPendingBuy({ tradeId: id });
         } catch (err) {
           logger.warn(`⚠️ Manual trade ${id} check failed (will retry): ${err.message}`, { tradeId: id, error: err.message });

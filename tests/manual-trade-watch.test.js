@@ -314,4 +314,113 @@ describe('pending manual trades on the reconcile tick (#3090)', () => {
     assert.equal(warnings.length, 2);
     assert.deepEqual([...succeeded].sort(), ['e-0', 'e-2', 'e-3', 'e-5']);
   });
+
+  it('isolates transient getImporter failure to the failed trade with cooldown while remaining trades run concurrently', async () => {
+    let clock = 1_000_000;
+    const trades = Array.from({ length: 6 }, (_, idx) => ({ id: `tf-${idx}`, status: STATUS.BUY_PENDING }));
+    let importerBuilds = 0;
+    let inFlight = 0;
+    let maxInFlight = 0;
+    /** @type {string[]} */
+    const warnings = [];
+    /** @type {string[]} */
+    const checked = [];
+    /** @type {Array<() => void>} */
+    const waiters = [];
+
+    const settle = createPendingManualTradeSettler({
+      getStore: () => ({ getAll: () => trades }),
+      getImporter: () => {
+        importerBuilds += 1;
+        if (importerBuilds === 1) throw new Error('transient importer init failure');
+        return {
+          checkPendingBuy: async ({ tradeId }) => {
+            inFlight += 1;
+            maxInFlight = Math.max(maxInFlight, inFlight);
+            await new Promise((resolve) => { waiters.push(() => resolve(undefined)); });
+            inFlight -= 1;
+            checked.push(tradeId);
+          },
+        };
+      },
+      logger: { warn: (msg) => warnings.push(msg) },
+      now: () => clock,
+    });
+
+    const firstPass = settle();
+    for (let i = 0; i < 6; i++) await Promise.resolve();
+    assert.equal(inFlight, 4, 'remaining trades still use bounded concurrency of 4');
+    assert.equal(importerBuilds, 2, 'retries once after transient failure and caches the successful build');
+
+    while (checked.length < trades.length - 1) {
+      const release = waiters.shift();
+      if (release) release();
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    await firstPass;
+
+    assert.equal(importerBuilds, 2);
+    assert.equal(maxInFlight, 4);
+    assert.equal(warnings.length, 1);
+    assert.match(warnings[0], /tf-0/);
+    assert.match(warnings[0], /transient importer init failure/);
+    assert.deepEqual([...checked].sort(), ['tf-1', 'tf-2', 'tf-3', 'tf-4', 'tf-5']);
+
+    // Failed trade is marked checked and respects the 60s cooldown before retrying.
+    clock += 30_000;
+    await settle();
+    assert.equal(importerBuilds, 2);
+    assert.equal(checked.length, 5);
+
+    // Once the cooldown elapses, all still-pending trades (including tf-0) are retried.
+    clock += 30_000;
+    const secondPass = settle();
+    for (let i = 0; i < 6; i++) await Promise.resolve();
+    while (checked.length < 5 + trades.length) {
+      const release = waiters.shift();
+      if (release) release();
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    await secondPass;
+    assert.equal(importerBuilds, 3);
+    assert.ok(checked.includes('tf-0'));
+  });
+
+  it('applies per-row warning and cooldown backoff on persistent getImporter failure', async () => {
+    let clock = 1_000_000;
+    const trades = Array.from({ length: 4 }, (_, idx) => ({ id: `pf-${idx}`, status: STATUS.BUY_PENDING }));
+    let importerBuilds = 0;
+    /** @type {string[]} */
+    const warnings = [];
+
+    const settle = createPendingManualTradeSettler({
+      getStore: () => ({ getAll: () => trades }),
+      getImporter: () => {
+        importerBuilds += 1;
+        throw new Error('persistent importer init failure');
+      },
+      logger: { warn: (msg) => warnings.push(msg) },
+      now: () => clock,
+    });
+
+    await settle();
+    assert.equal(importerBuilds, 4);
+    assert.equal(warnings.length, 4);
+    for (const { id } of trades) {
+      assert.ok(warnings.some((w) => w.includes(id) && w.includes('persistent importer init failure')));
+    }
+
+    // Immediate and mid-interval ticks must not hammer getImporter again.
+    await settle();
+    clock += 59_999;
+    await settle();
+    assert.equal(importerBuilds, 4);
+    assert.equal(warnings.length, 4);
+
+    // After the 60s cadence backoff elapses, the pass retries once per due row.
+    clock += 1;
+    await settle();
+    assert.equal(importerBuilds, 8);
+    assert.equal(warnings.length, 8);
+  });
 });
