@@ -291,6 +291,7 @@ describe('SentinelDashboard skeletons, filter reset, and wrap-safe metrics', () 
       }
       return jsonReply({
         items: [{ id: 'a1', severity: 'info', title: 'Market update', source: 'CoinDesk', dismissed: false }],
+        total: 1,
       })
     })
 

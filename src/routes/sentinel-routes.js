@@ -81,6 +81,36 @@ const parseAlertFilter = (query = {}) => {
   return filter;
 };
 
+// The dashboard supplies the exact cohort the operator confirmed. Validate
+// it in the same synchronous route turn as the clear to avoid deleting a
+// newly changed history under an older confirmation. Preserve legacy callers
+// that explicitly clear everything without a confirmation body.
+/** @param {import('./route-utils').MonitorRouteService} monitor @param {any} body */
+const validateConfirmedClear = (monitor, body) => {
+  if (body == null || (typeof body === 'object' && !Array.isArray(body) && Object.keys(body).length === 0)) return null;
+  const invalid = { status: 400, error: 'Invalid alert clear confirmation' };
+  if (typeof body !== 'object' || Array.isArray(body)) return invalid;
+  const { expectedTotal, expectedUndismissed, expectedRevision, expectedIds } = body;
+  if (!Number.isSafeInteger(expectedTotal) || expectedTotal < 0
+    || !Number.isSafeInteger(expectedUndismissed) || expectedUndismissed < 0 || expectedUndismissed > expectedTotal
+    || (expectedRevision !== undefined && (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0))
+    || (expectedIds !== undefined && (!Array.isArray(expectedIds) || expectedIds.length !== expectedTotal
+      || expectedIds.some(id => typeof id !== 'string') || new Set(expectedIds).size !== expectedTotal))
+    || (expectedRevision === undefined && expectedIds === undefined)) return invalid;
+  const current = monitor.getStatus();
+  const conflict = { status: 409, error: 'Alerts changed since confirmation. Cancel and review the current count before clearing them.' };
+  if (current.totalAlerts !== expectedTotal || current.undismissedAlerts !== expectedUndismissed
+    || (expectedRevision !== undefined && current.alertRevision !== expectedRevision)) return conflict;
+  if (expectedIds !== undefined) {
+    const actual = monitor.getAlerts({});
+    const ids = new Set(expectedIds);
+    const actualIds = new Set(actual.map(alert => /** @type {{id?: unknown}} */ (alert).id));
+    if (actual.length !== expectedTotal || actualIds.size !== expectedTotal
+      || [...actualIds].some(id => !ids.has(id))) return conflict;
+  }
+  return null;
+};
+
 /**
  * @param {import('./route-utils').MonitorRouteRegistrar} app
  * @param {{sentinelService: import('./route-utils').MonitorRouteService, getSentinelConfig: () => ({enabled?: boolean} & Record<string, unknown>), updateSentinelConfig: (value: object) => unknown}} deps
@@ -92,6 +122,7 @@ module.exports = (app, { sentinelService, getSentinelConfig, updateSentinelConfi
     updateConfig: updateSentinelConfig,
     validateConfig,
     getAlertFilter: parseAlertFilter,
+    validateClear: (body) => validateConfirmedClear(sentinelService, body),
     dismissScopes: {
       'active-banner': () => {
         const now = Date.now();

@@ -110,3 +110,53 @@ describe('POST /api/sentinel/dismiss-all', () => {
     assert.equal(sentinelService.getStatus().warningAlerts, 0);
   });
 });
+
+describe('DELETE /api/sentinel/alerts confirmation fence', () => {
+  it('rejects a changed revision/count or id cohort before clearing; preserves explicit legacy calls', () => {
+    /** @type {Record<string, Function>} */
+    const deletes = {};
+    let clears = 0;
+    let status = { totalAlerts: 2, undismissedAlerts: 1, alertRevision: 8 };
+    const sentinelService = {
+      getStatus: () => status, getAlerts: () => [{ id: 'a' }, { id: 'b' }],
+      forcePoll: async () => {}, dismissAlert: () => false, clearAlerts: () => { clears++; },
+      applyConfig: () => {}, dismissAllAlerts: () => 0,
+    };
+    registerSentinelRoutes(
+      { get() {}, post() {}, put() {}, patch() {}, delete: (p, fn) => { deletes[p] = fn; } },
+      { sentinelService, getSentinelConfig: () => ({}), updateSentinelConfig: () => ({}) },
+    );
+    const handler = deletes['/api/sentinel/alerts'];
+    const confirmed = { expectedTotal: 2, expectedUndismissed: 1, expectedRevision: 7 };
+    const staleRevision = response();
+    handler({ body: confirmed }, staleRevision);
+    assert.equal(staleRevision.statusCode, 409);
+    assert.equal(clears, 0);
+    const staleIds = response();
+    handler({ body: { expectedTotal: 2, expectedUndismissed: 1, expectedIds: ['a', 'old'] } }, staleIds);
+    assert.equal(staleIds.statusCode, 409);
+    assert.equal(clears, 0);
+    const staleCount = response();
+    status = { ...status, totalAlerts: 3 };
+    handler({ body: { ...confirmed, expectedRevision: 8 } }, staleCount);
+    assert.equal(staleCount.statusCode, 409);
+    assert.equal(clears, 0);
+    const malformed = response();
+    handler({ body: { expectedTotal: 3, expectedUndismissed: 1 } }, malformed);
+    assert.equal(malformed.statusCode, 400);
+    assert.equal(clears, 0);
+    const exact = response();
+    status = { ...status, totalAlerts: 2 };
+    handler({ body: { ...confirmed, expectedRevision: 8 } }, exact);
+    assert.equal(exact.statusCode, 200);
+    assert.equal(clears, 1);
+    const exactIds = response();
+    handler({ body: { expectedTotal: 2, expectedUndismissed: 1, expectedIds: ['b', 'a'] } }, exactIds);
+    assert.equal(exactIds.statusCode, 200);
+    assert.equal(clears, 2);
+    const legacy = response();
+    handler({}, legacy);
+    assert.equal(legacy.statusCode, 200);
+    assert.equal(clears, 3);
+  });
+});

@@ -13,7 +13,7 @@ const { classifyByKeywords, classifyByAI, resolveSeverity, sanitizeForTelegram }
 const { createContextLogger } = require('../logger');
 const { createPollMonitor } = require('../gateway/poll-monitor');
 const { tradeEvents } = require('../trade-events');
-const { isActiveSentinelAlert } = require('../../shared/sentinel-alert-window.mjs');
+const { isActiveSentinelAlert, SENTINEL_ACTIVE_WINDOW_MS } = require('../../shared/sentinel-alert-window.mjs');
 
 /**
  * Sentinel watches news feeds, not a trading pair, so `module` is the only
@@ -452,6 +452,7 @@ const createSentinelService = (io, deps) => {
     let criticalAlerts = 0;
     let warningAlerts = 0;
     let undismissedAlerts = 0;
+    let nextBannerExpiryAt = Infinity;
     for (const a of alerts) {
       if (!a.dismissed) {
         undismissedAlerts++;
@@ -459,6 +460,11 @@ const createSentinelService = (io, deps) => {
           activeAlerts++;
           if (a.severity === 'critical') criticalAlerts++;
           else if (a.severity === 'warning') warningAlerts++;
+          if (a.severity === 'critical' || a.severity === 'warning') {
+            // Include the next expiry across every page, even when the
+            // critical alert is not present in the capped client preview.
+            nextBannerExpiryAt = Math.min(nextBannerExpiryAt, Date.parse(a.detectedAt) + SENTINEL_ACTIVE_WINDOW_MS + 1);
+          }
         }
       }
     }
@@ -468,6 +474,7 @@ const createSentinelService = (io, deps) => {
       criticalAlerts,
       warningAlerts,
       undismissedAlerts,
+      nextBannerExpiryAt: Number.isFinite(nextBannerExpiryAt) ? nextBannerExpiryAt : null,
       seenItems: seenGuids.size,
       aiLastError: aiStatus.lastError,
       aiLastErrorAt: aiStatus.lastErrorAt,

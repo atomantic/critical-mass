@@ -10,7 +10,7 @@ import { jsonReply, mockApi } from './fixtures/vitestApi'
 const trade = { id: 7, date: '2026-09-09', direction: 'up', cost: 500, returnAmount: 600 }
 let alerts, writes, fail, failMessage, release, providers
 beforeEach(() => {
-  alerts = [{ id: 1, title: 'News', severity: 'critical', dismissed: false }]
+  alerts = [{ id: '1', title: 'News', severity: 'critical', dismissed: false }]
   writes = []; fail = false; failMessage = 'Delete failed'; release = null
   providers = [{ id: 'provider-1', name: 'OpenAI', type: 'api', enabled: true, endpoint: 'https://api.example.com' }]
   mockApi([
@@ -84,7 +84,7 @@ it('provider delete names the default provider, waits for confirmation, and stay
   expect(writes).toHaveLength(2)
 })
 it.each([1, 3])('clear counts all %i alerts including those hidden by filtering and guards pending dismissal', async count => {
-  alerts = Array.from({ length: count }, (_, id) => ({ id, title: 'News', severity: 'info', dismissed: id > 0 }))
+  alerts = Array.from({ length: count }, (_, id) => ({ id: String(id), title: 'News', severity: 'info', dismissed: id > 0 }))
   render(<SentinelDashboard />)
   fireEvent.click(await screen.findByRole('button', { name: 'Clear all alerts' }))
   await screen.findByRole('heading', { name: `Clear all ${count} ${count === 1 ? 'alert' : 'alerts'}?` })
@@ -98,6 +98,9 @@ it.each([1, 3])('clear counts all %i alerts including those hidden by filtering 
   finish()
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   expect(writes[0].method).toBe('DELETE')
+  expect(JSON.parse(writes[0].body)).toEqual({
+    expectedTotal: count, expectedUndismissed: 1, expectedIds: Array.from({ length: count }, (_, id) => String(id)),
+  })
 })
 it('feed removal confirms the named feed, preserves it on failure, and succeeds on retry', async () => {
   render(<SentinelDashboard />)

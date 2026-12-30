@@ -7,7 +7,7 @@ import TradeHistory from '../src/components/updown/TradeHistory'
 import { mockApi } from './fixtures/vitestApi'
 
 const ok = data => Response.json(data)
-const alert = (id, title) => ({ id, title, severity: 'critical' })
+const alert = (id, title) => ({ id: String(id), title, severity: 'critical' })
 const trade = (id, note) => ({ id, note, date: '2026-10-22', cost: 10, returnAmount: 20 })
 const page = (items, total = items.length) => ({ success: true, items, total, summary: { count: total, wins: total, totalCost: total * 10, totalReturn: total * 20 } })
 function heldPage() {

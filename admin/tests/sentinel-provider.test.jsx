@@ -489,6 +489,89 @@ describe('Sentinel partial snapshots and active-window changes', () => {
     }
   })
 
+  it('announces known critical severity before a held dashboard page resolves', async () => {
+    fakeRealtime({ shared: true, startConnected: true })
+    const pageGate = deferred()
+    const now = new Date().toISOString()
+    mockApi(['GET /api/sentinel/status', 'GET /api/sentinel/alerts?limit=50'], async url => {
+      if (url.endsWith('/status')) return jsonReply({
+        running: true, totalAlerts: 1, activeAlerts: 1, criticalAlerts: 1,
+        warningAlerts: 0, undismissedAlerts: 1, alertRevision: 7, config: baseConfig,
+      })
+      await pageGate.promise
+      return jsonReply({ items: [{ id: 'c1', severity: 'critical', title: 'Details arrived', detectedAt: now }], total: 1, limit: 50, offset: 0, alertRevision: 7 })
+    })
+    render(<Shell isSentinelRoute />)
+    const link = await screen.findByRole('link', { name: /View details/ })
+    expect(link.textContent).toContain('Critical alert details not loaded')
+    expect(within(screen.getByTestId('alert-banner-slot')).getByRole('alert').textContent).toContain('1 critical alert')
+    pageGate.resolve()
+    await screen.findByRole('heading', { name: 'Details arrived' })
+    expect(link.textContent).toContain('Details arrived')
+  })
+
+  it('refreshes at the server-reported hidden critical expiry even while the visible warnings are much newer', async () => {
+    vi.useFakeTimers()
+    try {
+      fakeRealtime({ shared: true, startConnected: true })
+      const expires = Date.now() + 5_000
+      const now = new Date().toISOString()
+      const api = mockApi([
+        'GET /api/sentinel/status', 'GET /api/sentinel/alerts?limit=50',
+      ], async url => {
+        const expired = Date.now() >= expires
+        if (url === '/api/sentinel/status') return jsonReply({
+          running: false, totalAlerts: 51, activeAlerts: expired ? 50 : 51,
+          criticalAlerts: expired ? 0 : 1, warningAlerts: 50, undismissedAlerts: 51,
+          alertRevision: 7, nextBannerExpiryAt: expired ? Date.parse(now) + 48 * 60 * 60 * 1000 + 1 : expires,
+          config: baseConfig,
+        })
+        return jsonReply({
+          items: Array.from({ length: 50 }, (_, i) => ({ id: 'w' + i, severity: 'warning', title: 'Warning ' + i, detectedAt: now, dismissed: false })),
+          total: 51, limit: 50, offset: 0, alertRevision: 7,
+        })
+      })
+      render(<Shell isSentinelRoute />)
+      await act(async () => {})
+      expect(screen.getByRole('link', { name: /View details/ }).textContent).toContain('ALERT')
+      expect(screen.getByRole('link', { name: /View details/ }).textContent).toContain('Critical alert details not loaded')
+      await act(async () => { await vi.advanceTimersByTimeAsync(5_001) })
+      expect(screen.getByRole('link', { name: /View details/ }).textContent).toContain('WARNING')
+      expect(screen.getByRole('link', { name: /View details/ }).textContent).toContain('Warning 0')
+      expect(api.calls.filter(c => new URL(c.url).pathname === '/api/sentinel/status')).toHaveLength(2)
+      expect(api.calls.filter(c => new URL(c.url).pathname === '/api/sentinel/alerts')).toHaveLength(2)
+    } finally { vi.useRealTimers() }
+  })
+
+  it('uses only bounded status refreshes for hidden details when an older status has no expiry timestamp', async () => {
+    vi.useFakeTimers()
+    try {
+      const socket = fakeRealtime({ shared: true, startConnected: true })
+      socket.latest().accept({ pingInterval: 1_000_000, pingTimeout: 1_000_000 })
+      const now = new Date().toISOString()
+      const api = mockApi([
+        'GET /api/sentinel/status', 'GET /api/sentinel/alerts?activeOnly=true&severities=critical&limit=10',
+      ], async url => {
+        if (url === '/api/sentinel/status') return jsonReply({
+          running: false, totalAlerts: 51, activeAlerts: 51, criticalAlerts: 1,
+          warningAlerts: 50, alertRevision: 7, config: baseConfig,
+        })
+        return jsonReply({ items: [{ id:'c1', severity:'critical', title:'Critical', detectedAt:now }], total:1, limit:10, offset:0 })
+      })
+      render(<Shell isSentinelRoute={false} />)
+      await act(async () => {})
+      expect(screen.getByRole('link', { name: /View details/ }).textContent).toContain('Critical')
+      await act(async () => { await vi.advanceTimersByTimeAsync(59_999) })
+      expect(api.calls.filter(c => new URL(c.url).pathname === '/api/sentinel/status')).toHaveLength(1)
+      await act(async () => { await vi.advanceTimersByTimeAsync(1) })
+      expect(api.calls.filter(c => new URL(c.url).pathname === '/api/sentinel/status')).toHaveLength(2)
+      expect(api.calls.filter(c => new URL(c.url).pathname === '/api/sentinel/alerts')).toHaveLength(1)
+      await act(async () => { await vi.advanceTimersByTimeAsync(60_000) })
+      expect(api.calls.filter(c => new URL(c.url).pathname === '/api/sentinel/status')).toHaveLength(3)
+      expect(api.calls.filter(c => new URL(c.url).pathname === '/api/sentinel/alerts')).toHaveLength(1)
+    } finally { vi.useRealTimers() }
+  })
+
   it('does not downgrade a critical alert hidden beyond the loaded page or describe a partial filter as empty', async () => {
     fakeRealtime({ shared: true, startConnected: true })
     const now = new Date().toISOString()
@@ -557,7 +640,7 @@ describe('Sentinel partial snapshots and active-window changes', () => {
         statusReads++
         const count = statusReads === 1 ? 1 : 51
         return jsonReply({ running: true, totalAlerts: count, activeAlerts: count,
-          criticalAlerts: 0, warningAlerts: count, undismissedAlerts: count, config: baseConfig })
+          criticalAlerts: 0, warningAlerts: count, undismissedAlerts: count, alertRevision: statusReads, config: baseConfig })
       }
       return jsonReply({
         items: Array.from({ length: 50 }, (_, i) => ({
@@ -572,6 +655,34 @@ describe('Sentinel partial snapshots and active-window changes', () => {
     expect(await screen.findByRole('heading', { name: 'Clear all 51 alerts?' })).toBeTruthy()
     expect(screen.getByText(/including 51 undismissed/)).toBeTruthy()
     expect(statusReads).toBe(2)
+  })
+
+  it('does not clear a changed cohort after the operator confirms an older revision', async () => {
+    fakeRealtime({ shared: true, startConnected: true })
+    const now = new Date().toISOString()
+    const clearBodies = []
+    mockApi([
+      'GET /api/sentinel/status', 'GET /api/sentinel/alerts?limit=50', 'DELETE /api/sentinel/alerts',
+    ], async (url, options) => {
+      if (url === '/api/sentinel/status') return jsonReply({
+        running: true, totalAlerts: 2, activeAlerts: 2, criticalAlerts: 0,
+        warningAlerts: 2, undismissedAlerts: 2, alertRevision: 7, config: baseConfig,
+      })
+      if (options?.method === 'DELETE') {
+        clearBodies.push(JSON.parse(options.body))
+        return jsonReply({ success: false, error: 'Alerts changed since confirmation. Cancel and review the current count before clearing them.' }, 409)
+      }
+      return jsonReply({ items: [{ id:'w1', severity:'warning', title:'First warning', detectedAt:now }, { id:'w2', severity:'warning', title:'Second warning', detectedAt:now }], total:2, limit:50, offset:0, alertRevision:7 })
+    })
+    render(<Shell isSentinelRoute />)
+    await screen.findByRole('heading', { name: 'First warning' })
+    fireEvent.click(screen.getByRole('button', { name: 'Clear all alerts' }))
+    expect(await screen.findByRole('heading', { name: 'Clear all 2 alerts?' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Clear alerts' }))
+    await screen.findByText(/Alerts changed since confirmation/)
+    expect(clearBodies).toEqual([{ expectedTotal: 2, expectedUndismissed: 2, expectedRevision: 7 }])
+    expect(screen.getByRole('dialog')).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'First warning' })).toBeTruthy()
   })
 
   it.each([51, undefined])('refuses destructive clear when status counts are unavailable and page total is %s', async total => {
@@ -589,6 +700,13 @@ describe('Sentinel partial snapshots and active-window changes', () => {
     })
     render(<Shell isSentinelRoute />)
     await screen.findByRole('heading', { name: 'Loaded warning' })
+    expect(screen.getByRole('button', { name: 'Dismiss loaded active (1)' })).toBeTruthy()
+    fireEvent.change(screen.getByLabelText('Alert filter'), { target: { value: 'critical' } })
+    expect(screen.getByText('No active critical alerts in loaded results')).toBeTruthy()
+    if (total === undefined) {
+      expect(screen.getByRole('button', { name: 'Reload alerts' })).toBeTruthy()
+      expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull()
+    }
     fireEvent.click(screen.getByRole('button', { name: 'Clear all alerts' }))
     await screen.findByText('Unable to load alerts. Please try again before clearing them.')
     expect(screen.queryByRole('dialog')).toBeNull()

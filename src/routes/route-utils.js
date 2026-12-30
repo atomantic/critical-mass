@@ -235,13 +235,14 @@ const pagedEnvelope = (all, paging) => {
  * @param {(body: unknown, logger: ReturnType<typeof createContextLogger>) => MonitorConfigValidation | Promise<MonitorConfigValidation>} options.validateConfig
  * @param {(query: import('express').Request['query']) => Record<string, unknown>} options.getAlertFilter
  * @param {Record<string, () => (alert: import('../gateway/poll-monitor').Alert) => boolean>} [options.dismissScopes]
+ * @param {(body: unknown) => {status: number, error: string}|null} [options.validateClear]
  * @param {(status: any) => object} [options.getPollResponse]
  * @param {string} [options.disabledPollError]
  * @param {string} options.stateSaveError
  */
 const registerMonitorRoutes = (app, prefix, monitor, {
   name, getConfig, updateConfig, validateConfig, getAlertFilter, dismissScopes,
-  getPollResponse = (status) => status, disabledPollError, stateSaveError,
+  getPollResponse = (status) => status, disabledPollError, stateSaveError, validateClear,
 }) => {
   const routeLogger = (path) => createContextLogger({ module: `${name.toLowerCase()}-routes`, route: prefix + path });
 
@@ -297,6 +298,8 @@ const registerMonitorRoutes = (app, prefix, monitor, {
   });
 
   app.delete(`${prefix}/alerts`, (req, res) => {
+    const rejected = validateClear?.(req.body);
+    if (rejected) return res.status(rejected.status).json({ success: false, error: rejected.error });
     monitor.clearAlerts();
     routeLogger('/alerts').info(`ℹ️ ${name} alerts cleared via API`, { action: 'clear-alerts' });
     res.json({ success: true });

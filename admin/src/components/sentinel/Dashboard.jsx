@@ -185,6 +185,7 @@ function SentinelDashboardContent() {
     allAlerts,
     alertTotal,
     alertTotalKnown,
+    alertSnapshotRevision,
     alertsError,
     alertsLoading,
     loadingMore,
@@ -233,7 +234,12 @@ function SentinelDashboardContent() {
     }
   }), [subscribeStatusData])
 
-  const partialAlerts = allAlerts !== null && alertTotal > allAlerts.length
+  const totalMismatch = Number.isSafeInteger(status?.totalAlerts) && status.totalAlerts >= 0
+    && alertTotalKnown && status.totalAlerts !== alertTotal
+  const revisionMismatch = Number.isSafeInteger(status?.alertRevision) && Number.isSafeInteger(alertSnapshotRevision)
+    && status.alertRevision !== alertSnapshotRevision
+  const unknownAlertTotal = !alertTotalKnown || totalMismatch || revisionMismatch
+  const partialAlerts = allAlerts !== null && (unknownAlertTotal || alertTotal > allAlerts.length)
   const filteredAlerts = allAlerts && (filter === 'all' ? allAlerts : allAlerts.filter(alert => alert.severity === filter))
   // Dismissed alerts drop out of the primary feed; one collapsed toggle brings them back.
   const activeAlerts = filteredAlerts && filteredAlerts.filter(alert => !alert.dismissed)
@@ -292,7 +298,12 @@ function SentinelDashboardContent() {
   }
 
   const handleClearAll = async () => {
-    await request('Could not clear alerts', () => apiDelete('/api/sentinel/alerts'), { throwOnError: true })
+    const { count, active, revision, ids } = confirmation
+    await request('Could not clear alerts', () => apiDelete('/api/sentinel/alerts', { body: {
+      expectedTotal: count, expectedUndismissed: active,
+      ...(revision !== null && { expectedRevision: revision }),
+      ...(ids && { expectedIds: ids }),
+    } }), { throwOnError: true })
     setAlerts([])
     fetchStatus()
   }
@@ -425,11 +436,25 @@ function SentinelDashboardContent() {
     }
   }
 
+  const handleReloadCoverage = async () => {
+    await fetchStatus()
+    await fetchAlerts()
+  }
+
   const exactStatusCounts = (value) => Number.isSafeInteger(value?.totalAlerts)
     && value.totalAlerts >= 0
     && Number.isSafeInteger(value?.undismissedAlerts)
     && value.undismissedAlerts >= 0
     && value.undismissedAlerts <= value.totalAlerts
+
+  const exactRevision = value => Number.isSafeInteger(value) && value >= 0
+
+  const confirmationFromFullPage = (items, revision) => {
+    const ids = items.map(alert => alert.id)
+    if (ids.some(id => typeof id !== 'string') || new Set(ids).size !== items.length) return null
+    return { kind: 'alerts', count: items.length, active: items.filter(alert => !alert.dismissed).length,
+      revision: exactRevision(revision) ? revision : null, ids }
+  }
 
   const requestClearAll = async () => {
     if (loadingClearCounts) return
@@ -438,23 +463,23 @@ function SentinelDashboardContent() {
     // rather than draining every alert page.
     if (
       !statusError
-      && exactStatusCounts(status)
+      && exactStatusCounts(status) && exactRevision(status.alertRevision)
       && (!allAlerts || (status.totalAlerts >= allAlerts.length && (!alertTotalKnown || status.totalAlerts === alertTotal)))
     ) {
-      setConfirmation({ kind: 'alerts', count: status.totalAlerts, active: status.undismissedAlerts })
+      setConfirmation({ kind: 'alerts', count: status.totalAlerts, active: status.undismissedAlerts, revision: status.alertRevision })
       return
     }
-    if ((!status || statusError || !exactStatusCounts(status)) && Array.isArray(allAlerts) && !alertsError
-      && alertTotalKnown && alertTotal === allAlerts.length) {
-      setConfirmation({ kind: 'alerts', count: allAlerts.length, active: allAlerts.filter(alert => !alert.dismissed).length })
-      return
+    if ((!status || statusError || !exactStatusCounts(status) || !exactRevision(status.alertRevision))
+      && Array.isArray(allAlerts) && !alertsError && alertTotalKnown && !unknownAlertTotal && alertTotal === allAlerts.length) {
+      const exact = confirmationFromFullPage(allAlerts, alertSnapshotRevision)
+      if (exact) { setConfirmation(exact); return }
     }
     setLoadingClearCounts(true)
     try {
       const refreshedStatus = await fetchStatus()
       const nextStatus = refreshedStatus?.status ?? refreshedStatus
-      if (exactStatusCounts(nextStatus)) {
-        setConfirmation({ kind: 'alerts', count: nextStatus.totalAlerts, active: nextStatus.undismissedAlerts })
+      if (exactStatusCounts(nextStatus) && exactRevision(nextStatus.alertRevision)) {
+        setConfirmation({ kind: 'alerts', count: nextStatus.totalAlerts, active: nextStatus.undismissedAlerts, revision: nextStatus.alertRevision })
         return
       }
       const refreshed = await fetchAlerts()
@@ -462,7 +487,9 @@ function SentinelDashboardContent() {
       // A successful first page is not evidence of an exact whole-history count.
       if (!Array.isArray(refreshedItems) || !refreshed.totalKnown || !Number.isSafeInteger(refreshed.total)
         || refreshed.total !== refreshedItems.length) throw new Error('Unable to load alerts. Please try again.')
-      setConfirmation({ kind: 'alerts', count: refreshedItems.length, active: refreshedItems.filter(alert => !alert.dismissed).length })
+      const exact = confirmationFromFullPage(refreshedItems, refreshed.snapshotRevision)
+      if (!exact) throw new Error('Unable to load alerts. Please try again.')
+      setConfirmation(exact)
     } catch {
       setConfirmationError('Unable to load alerts. Please try again before clearing them.')
     } finally {
@@ -675,7 +702,9 @@ function SentinelDashboardContent() {
               partialAlerts ? (
                 <EmptyState
                   title={filter === 'all' ? 'No active alerts in loaded results' : `No active ${filter} alerts in loaded results`}
-                  description="More alerts are available. Load more to check the remaining results."
+                  description={unknownAlertTotal
+                    ? 'The total is unavailable or changed. Reload alerts to check remaining results.'
+                    : 'More alerts are available. Load more to check the remaining results.'}
                 />
               ) : allAlerts.length > 0 ? (
                 filter === 'all' ? (
@@ -730,7 +759,7 @@ function SentinelDashboardContent() {
                   size="xs"
                   touchTarget="always"
                 >
-                  {showDismissed ? 'Hide' : 'Show'} {plural(dismissedAlerts.length, 'dismissed alert')}
+                  {showDismissed ? 'Hide' : 'Show'} {plural(dismissedAlerts.length, partialAlerts ? 'loaded dismissed alert' : 'dismissed alert')}
                 </Button>
                 {showDismissed && (
                   <PanelErrorBoundary title="Dismissed alerts" compact resetKeys={[filter, activeTab, showDismissed]} onRetry={fetchAlerts}>
@@ -742,19 +771,19 @@ function SentinelDashboardContent() {
               </section>
             )}
 
-            {allAlerts && alertTotal > allAlerts.length && (
+            {allAlerts && partialAlerts && (
               <div className="mt-4 flex flex-wrap items-center gap-3">
                 <span className="text-sm text-gray-400">
-                  Showing {allAlerts.length} of {alertTotal} alerts
+                  {unknownAlertTotal ? `Showing ${plural(allAlerts.length, 'loaded alert')} — total unavailable or changed` : `Showing ${allAlerts.length} of ${alertTotal} alerts`}
                 </span>
                 <Button
                   variant="quiet"
                   size="xs"
                   touchTarget="always"
                   loading={loadingMore || alertsLoading}
-                  onClick={handleLoadMore}
+                  onClick={unknownAlertTotal ? handleReloadCoverage : handleLoadMore}
                 >
-                  Load more
+                  {unknownAlertTotal ? 'Reload alerts' : 'Load more'}
                 </Button>
               </div>
             )}

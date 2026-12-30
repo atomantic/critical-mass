@@ -78,6 +78,8 @@ async function fetchAlertPages(options, pageCount) {
   const firstItems = first.data.items
   let totalKnown = Number.isSafeInteger(first.data.total) && first.data.total >= firstItems.length
   const total = totalKnown ? first.data.total : firstItems.length
+  const firstRevision = Number.isSafeInteger(first.data.alertRevision) ? first.data.alertRevision : null
+  let snapshotRevision = firstRevision
   const pageSize = firstItems.length
   const targetPages = pageSize > 0
     ? Math.min(pageCount, Math.ceil(total / pageSize))
@@ -106,6 +108,11 @@ async function fetchAlertPages(options, pageCount) {
             return
           }
           if (result.data.total !== total) totalKnown = false
+          const revision = Number.isSafeInteger(result.data.alertRevision) ? result.data.alertRevision : null
+          if (revision !== firstRevision) {
+            totalKnown = false
+            snapshotRevision = null
+          }
           results[index] = result.data.items
         }
       }
@@ -136,6 +143,7 @@ async function fetchAlertPages(options, pageCount) {
       items: [...alertsById.values()],
       total,
       totalKnown,
+      snapshotRevision,
       loadedPages: Math.max(1, targetPages),
     },
   }
@@ -351,12 +359,17 @@ export default function SentinelProvider({ isSentinelRoute = false, children }) 
             failed: false,
           })
         }
-      } else if (allAlertsRef.current !== null && bannerSnapshotRef.current === null) {
+      } else if (bannerSnapshotRef.current === null) {
         const derived = filterBannerAlerts(allAlertsRef.current, payload.status)
         const counts = computeDerivedBannerCounts(derived, payload.status)
-        lastBannerAlertsRef.current = derived
-        for (const listener of bannerDataListenersRef.current) {
-          listener({ alerts: derived, ...counts, detailsUnavailable: false, failed: false })
+        // Status alone can establish an active critical alert even before the
+        // dashboard page arrives. Announce that known severity immediately,
+        // then update with titles once an owned page read succeeds.
+        if (allAlertsRef.current !== null || counts.totalCount > 0) {
+          lastBannerAlertsRef.current = derived
+          for (const listener of bannerDataListenersRef.current) {
+            listener({ alerts: derived, ...counts, detailsUnavailable: allAlertsRef.current === null, failed: false })
+          }
         }
       }
     }
@@ -424,6 +437,7 @@ export default function SentinelProvider({ isSentinelRoute = false, children }) 
   const allAlerts = alertsPayload?.items ?? null
   const alertTotal = alertsPayload?.total ?? (allAlerts?.length ?? 0)
   const alertTotalKnown = alertsPayload?.totalKnown === true
+  const alertSnapshotRevision = alertsPayload?.snapshotRevision ?? null
 
   const loadMoreAlerts = useCallback(async () => {
     if (loadMoreControllerRef.current || !allAlertsRef.current) return { ok: true }
@@ -452,11 +466,14 @@ export default function SentinelProvider({ isSentinelRoute = false, children }) 
         allAlertsRef.current = nextItems
         const validTotal = Number.isSafeInteger(result.data.total) && result.data.total >= nextItems.length
         const nextTotal = validTotal ? result.data.total : Math.max(prev?.total ?? 0, nextItems.length)
-        const totalKnown = validTotal && prev?.totalKnown === true && result.data.total === prev.total
+        const revision = Number.isSafeInteger(result.data.alertRevision) ? result.data.alertRevision : null
+        const sameRevision = revision === (prev?.snapshotRevision ?? null)
+        const totalKnown = validTotal && prev?.totalKnown === true && result.data.total === prev.total && sameRevision
         return {
           items: nextItems,
           total: nextTotal,
           totalKnown,
+          snapshotRevision: sameRevision ? revision : null,
           loadedPages: items.length > 0 ? alertPagesRef.current + 1 : alertPagesRef.current,
         }
       })
@@ -502,12 +519,13 @@ export default function SentinelProvider({ isSentinelRoute = false, children }) 
       if (!Array.isArray(nextItems)) return null
       if (nextItems.length === 0) {
         alertPagesRef.current = 1
-        return { items: nextItems, total: 0, totalKnown: true, loadedPages: 1 }
+        return { items: nextItems, total: 0, totalKnown: true, snapshotRevision: null, loadedPages: 1 }
       }
       return {
         items: nextItems,
         total: Math.max(prev?.total ?? nextItems.length, nextItems.length),
         totalKnown: prev?.totalKnown === true,
+        snapshotRevision: null,
         loadedPages: prev?.loadedPages ?? alertPagesRef.current,
       }
     })
@@ -689,22 +707,35 @@ export default function SentinelProvider({ isSentinelRoute = false, children }) 
     reloadBanner,
   ])
 
-  // Active-window aging is not itself a storage mutation. Reconcile the
-  // next visible expiry even if no poll/status event arrives (e.g. stopped).
+  // Active-window aging is not itself a storage mutation. The server
+  // reports the next expiry across every banner alert, including hidden rows.
+  // Older/malformed status payloads lacking that timestamp need a bounded
+  // fallback only when the capped view does not contain every active alert.
   useEffect(() => {
     if (!hasConsumer || status?.config?.enabled === false) return undefined
     const now = Date.now()
-    const expires = banner.alerts.reduce((earliest, alert) => {
+    const visibleExpiry = banner.alerts.reduce((earliest, alert) => {
       if (!isActiveSentinelAlert(alert, now)) return earliest
       return Math.min(earliest, Date.parse(alert.detectedAt) + SENTINEL_ACTIVE_WINDOW_MS + 1)
     }, Infinity)
+    const hidden = banner.totalCount > banner.alerts.length
+    const serverExpiry = Number.isFinite(status?.nextBannerExpiryAt) && status.nextBannerExpiryAt > now
+      ? status.nextBannerExpiryAt
+      : Infinity
+    const hiddenFallback = hidden && !Number.isFinite(serverExpiry) ? now + 60_000 : Infinity
+    const expires = Math.min(visibleExpiry, serverExpiry, hiddenFallback)
     if (!Number.isFinite(expires)) return undefined
-    const timer = setTimeout(() => {
-      lastBannerSigRef.current = null
-      reloadStatus()
-    }, Math.max(1, expires - now))
-    return () => clearTimeout(timer)
-  }, [hasConsumer, status?.config?.enabled, banner.alerts, reloadStatus])
+    let cancelled = false
+    let timer
+    const refresh = async () => {
+      if (visibleExpiry <= expires) lastBannerSigRef.current = null
+      // If a due refresh failed, retry at a bounded interval until status
+      // ownership changes/unmounts. Never loop at an expired timestamp.
+      if (!await reloadStatus() && !cancelled) timer = setTimeout(refresh, 60_000)
+    }
+    timer = setTimeout(refresh, Math.max(1, expires - now))
+    return () => { cancelled = true; clearTimeout(timer) }
+  }, [hasConsumer, status, banner.alerts, banner.totalCount, reloadStatus])
 
   const value = useMemo(() => ({
     status,
@@ -716,6 +747,7 @@ export default function SentinelProvider({ isSentinelRoute = false, children }) 
     allAlerts,
     alertTotal,
     alertTotalKnown,
+    alertSnapshotRevision,
     alertsError,
     alertsLoading,
     loadingMore,
@@ -737,6 +769,7 @@ export default function SentinelProvider({ isSentinelRoute = false, children }) 
     allAlerts,
     alertTotal,
     alertTotalKnown,
+    alertSnapshotRevision,
     alertsError,
     alertsLoading,
     loadingMore,

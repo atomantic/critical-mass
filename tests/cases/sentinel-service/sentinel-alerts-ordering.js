@@ -186,6 +186,18 @@ describe('Sentinel getAlerts ordering', () => {
     );
   });
 
+  it('reports the earliest banner expiry even when older critical is beyond the first page', () => {
+    const now = Date.now();
+    const old = new Date(now - 24 * 60 * 60 * 1000).toISOString();
+    const recent = new Date(now - 5_000).toISOString();
+    const service = makeServiceWithAlerts([
+      ...Array.from({ length: 50 }, (_, i) => ({ id: `w-${i}`, severity: 'warning', detectedAt: recent, publishedAt: recent, dismissed: false })),
+      { id: 'old-critical', severity: 'critical', detectedAt: old, publishedAt: old, dismissed: false },
+      { id: 'older-info', severity: 'info', detectedAt: new Date(now - 36 * 60 * 60 * 1000).toISOString(), dismissed: false },
+    ]);
+    assert.equal(service.getStatus().nextBannerExpiryAt, Date.parse(old) + 48 * 60 * 60 * 1000 + 1);
+  });
+
   it('reports undismissedAlerts in status separately from activeAlerts and avoids re-parsing dates across repeated getAlerts calls', () => {
     const now = Date.now();
     const recent = new Date(now - 5_000).toISOString();
@@ -213,6 +225,7 @@ describe('Sentinel getAlerts ordering', () => {
     assert.equal(status.totalAlerts, 3);
     assert.equal(status.activeAlerts, 1);
     assert.equal(status.undismissedAlerts, 2);
+    assert.equal(status.nextBannerExpiryAt, Date.parse(recent) + 48 * 60 * 60 * 1000 + 1);
 
     // First call parses timestamps once to build the cached sorted list.
     assert.deepEqual(service.getAlerts().map((a) => a.id), ['a1', 'a3', 'a2']);

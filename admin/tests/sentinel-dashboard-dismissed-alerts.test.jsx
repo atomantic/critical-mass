@@ -38,7 +38,7 @@ describe('Sentinel dashboard dismissed alerts separation and bulk dismissal', ()
       'POST /api/sentinel/dismiss-all',
     ], async (url, options) => {
       if (url === '/api/sentinel/status') return Response.json(status)
-      if (url.startsWith('/api/sentinel/alerts')) return Response.json({ items: alerts })
+      if (url.startsWith('/api/sentinel/alerts')) return Response.json({ items: alerts, total: alerts.length })
       if (url === '/api/sentinel/dismiss-all' && options?.method === 'POST') {
         const body = JSON.parse(options.body)
         dismissAllRequests.push(body)

@@ -67,7 +67,7 @@ describe('Sentinel dashboard failed reads', () => {
       return Promise.resolve(ok({ items: [
         { id: 'a', severity: 'info', title: 'Info alert' },
         { id: 'c', severity: 'critical', title: 'Critical alert' },
-      ] }))
+      ], total: 2 }))
     })
     render(<SentinelDashboard />)
     await screen.findByText('Critical alert')

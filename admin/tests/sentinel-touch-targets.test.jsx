@@ -20,7 +20,7 @@ beforeEach(() => {
     'PUT /api/sentinel/config',
   ], async (url, options) => {
     if (url === '/api/sentinel/status') return ok(status)
-    if (url.startsWith('/api/sentinel/alerts')) return ok({ items: [alert] })
+    if (url.startsWith('/api/sentinel/alerts')) return ok({ items: [alert], total: 1 })
     if (url === '/api/sentinel/config' && options?.method === 'PUT') return ok({ success: true })
     return ok()
   })

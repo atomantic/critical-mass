@@ -18,7 +18,7 @@ const useStatus = (enabled) => {
     'GET /api/sentinel/status',
   ], async (url) => {
     if (url === '/api/sentinel/status') return jsonReply({ running: false, config: { ...baseConfig, enabled } })
-    return jsonReply({ items: [] })
+    return jsonReply({ items: [], total: 0 })
   })
 }
 
@@ -144,7 +144,7 @@ describe('Sentinel dashboard Force Poll', () => {
       'GET /api/sentinel/status',
     ], async (url) => {
       if (url === '/api/sentinel/status') return jsonReply({ running: false, config: { ...baseConfig, feeds: [], enabled: false } })
-      return jsonReply({ items: [] })
+      return jsonReply({ items: [], total: 0 })
     })
 
     render(<SentinelDashboard />)
@@ -167,7 +167,7 @@ describe('Sentinel dashboard Force Poll', () => {
         return jsonReply({ config: { ...baseConfig, enabled } })
       }
       if (url === '/api/sentinel/status') return jsonReply({ running: enabled, config: { ...baseConfig, enabled } })
-      return jsonReply({ items: [] })
+      return jsonReply({ items: [], total: 0 })
     })
 
     render(<SentinelDashboard />)

@@ -99,6 +99,7 @@ function AlertBannerContent() {
       const urgent = changed.some(alert => alert.severity === 'critical')
         || (removedCount > 0 && removed.some(alert => alert.severity === 'critical'))
         || criticalCount > previous.criticalCount
+        || (criticalCount > 0 && previous.alerts.length === 0 && changed.length > 0)
         || (previous.initialized && previous.criticalCount !== criticalCount)
       setAssertiveAnnouncement(current => ({ text: urgent ? message : '', revision: current.revision + 1 }))
       setPoliteAnnouncement(current => ({ text: urgent ? '' : message, revision: current.revision + 1 }))
