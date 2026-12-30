@@ -75,6 +75,29 @@ describe('fetchFeedOutcome bounded transport', () => {
     assert.equal(outcome.failure, 'timeout');
   });
 
+  it('closes a non-OK streaming body without waiting for the feed timeout', async (t) => {
+    let onClosed;
+    const closed = new Promise((resolve) => { onClosed = resolve; });
+    const server = await listen((req, res) => {
+      res.writeHead(500, { 'Content-Type': 'application/rss+xml' });
+      res.write('<rss>partial');
+      res.on('close', onClosed);
+    });
+    t.after(server.close);
+    const feedTimeoutMs = 60_000;
+    const started = Date.now();
+    const outcomePromise = fetchFeedOutcome({ name: 'down', url: `${server.origin}/rss` }, feedTimeoutMs);
+    let guard;
+    const guardExpired = new Promise((resolve) => { guard = setTimeout(resolve, 5000, 'guard'); });
+    const first = await Promise.race([closed.then(() => 'closed'), guardExpired]);
+    clearTimeout(guard);
+    assert.equal(first, 'closed', 'the server should see the connection close well before the feed timeout');
+    assert.ok(Date.now() - started < feedTimeoutMs);
+    const outcome = await outcomePromise;
+    assert.equal(outcome.ok, false);
+    assert.equal(outcome.failure, 'http');
+  });
+
   it('times out a stalled body read', async (t) => {
     const server = await listen((req, res) => { res.write('<rss>'); });
     t.after(server.close);

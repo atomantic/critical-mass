@@ -158,6 +158,7 @@ const fetchFeedOutcome = async (feed, timeoutMs = 15000) => {
       headers: { 'User-Agent': 'CriticalMass-Sentinel/1.0' },
     }, { label: 'Feed', maxResponseBytes: MAX_FEED_RESPONSE_BYTES, timeoutMs });
     if (!response.ok) {
+      void response.body?.cancel().catch(() => {});
       throw Object.assign(new Error(`HTTP ${response.status}`), { feedFailureCategory: 'http' });
     }
     const body = await response.text();
