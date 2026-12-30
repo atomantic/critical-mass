@@ -489,7 +489,7 @@ for (const name of /** @type {Array<keyof typeof EXCHANGES>} */ (['gemini', 'cry
 
       resetCalls();
       await passAt(11 * MINUTE);
-      assert.equal(calls.openOrders, 1, 'open orders are still shared across the pass');
+      assert.equal(calls.openOrders, 2, 'each retiring entry confirms fresh open-order absence before auto-booking');
       assert.equal(calls.reconciliationFills, 2, 'earlier lookback window triggers a fresh scan instead of reusing the narrower one');
       assert.ok(calls.reconciliationStarts[1] < calls.reconciliationStarts[0], 'second scan starts earlier than the first');
       assert.deepEqual(position.pendingEntryOrders, [], 'both entries book their fills without missing the older trade');
@@ -528,6 +528,137 @@ for (const name of /** @type {Array<keyof typeof EXCHANGES>} */ (['gemini', 'cry
       assert.equal(calls.orderFills, 1, 're-probes direct getOrderFills before destructive purge');
       assert.equal(position.pendingEntryOrders.length, 1, 'retains saved entry when direct lookup recovers fills');
       assert.equal(position.pendingEntryOrders[0].knownFilledSize, 1);
+    });
+
+    it('re-probes direct getOrderFills before auto-booking a saved entry when broad history shows a partial fill and direct recovers full fills at 11min', async () => {
+      const { engine, adapter, exchange, position, passAt, calls, resetCalls } = makeFund(name);
+      const placedAt = Date.now();
+      position.pendingEntryOrders = [
+        { orderId: 'entry-partial-recover', price: 100, assetQty: 1, sizeUsdc: 100, placedAt },
+      ];
+
+      // Tick 1 (t=0): direct getOrderFills returns 404 -> populates notFoundSince.
+      await passAt(0);
+      assert.equal(calls.orderFills, 1);
+      assert.equal(position.pendingEntryOrders.length, 1);
+
+      // Before tick 2 (t=11min): broad history shows only a partial 0.4 fill,
+      // while authoritative direct getOrderFills has recovered both 0.4 and 0.6 fills.
+      exchange.trades = [
+        { orderId: 'entry-partial-recover', tradeId: 'hist-buy-1', side: 'Buy', price: 100, size: 0.4, fee: 0, time: placedAt + MINUTE },
+      ];
+      const t1 = new Date(placedAt + MINUTE).toISOString();
+      const t2 = new Date(placedAt + 2 * MINUTE).toISOString();
+      adapter.getOrderFills = async (orderId) => {
+        calls.orderFills++;
+        assert.equal(orderId, 'entry-partial-recover');
+        return [
+          {
+            tradeId: 'hist-buy-1', orderId, productId: 'BTC-USD', side: 'BUY',
+            price: 100, size: 0.4, sizeInQuote: 40, commission: 0, totalCommission: 0,
+            rebate: 0, fee: 0, netFee: 0, feeCurrency: 'USD', liquidityIndicator: 'M',
+            tradeTime: t1,
+          },
+          {
+            tradeId: 'direct-buy-2', orderId, productId: 'BTC-USD', side: 'BUY',
+            price: 100, size: 0.6, sizeInQuote: 60, commission: 0, totalCommission: 0,
+            rebate: 0, fee: 0, netFee: 0, feeCurrency: 'USD', liquidityIndicator: 'M',
+            tradeTime: t2,
+          },
+        ];
+      };
+
+      resetCalls();
+      await passAt(11 * MINUTE);
+      assert.equal(calls.orderFills, 1, 're-probes authoritative direct getOrderFills before auto-booking from history');
+      assert.equal(position.pendingEntryOrders.length, 1, 'retains saved entry for Manual Trades instead of auto-retiring on partial history');
+      assert.equal(position.pendingEntryOrders[0].knownFilledSize, 1, 'stamps full recovered direct fill size (0.4 + 0.6)');
+      assert.equal(engine.getFillLedger().getFillsForOrder('entry-partial-recover').length, 0, 'does not auto-book partial 0.4 history fill');
+      assert.equal(position.totalAsset, 0, 'does not mutate position with partial history fill');
+    });
+
+    it('conservatively holds on transient direct failure with positive partial history, then recovers full direct fills on the next tick', async () => {
+      const { engine, adapter, exchange, position, passAt, calls, resetCalls } = makeFund(name);
+      const placedAt = Date.now();
+      position.pendingEntryOrders = [
+        { orderId: 'entry-partial-retry', price: 100, assetQty: 1, sizeUsdc: 100, placedAt },
+      ];
+
+      await passAt(0);
+      exchange.trades = [
+        { orderId: 'entry-partial-retry', tradeId: 'hist-retry-1', side: 'Buy', price: 100, size: 0.4, fee: 0, time: placedAt + MINUTE },
+      ];
+      adapter.getOrderFills = async () => {
+        calls.orderFills++;
+        throw new Error('transient 503');
+      };
+
+      // Tick 2 (t=11min): direct re-probe fails -> conservatively holds instead of auto-booking 0.4.
+      resetCalls();
+      await passAt(11 * MINUTE);
+      assert.equal(calls.orderFills, 1, 're-probes direct getOrderFills before auto-booking');
+      assert.equal(position.pendingEntryOrders.length, 1, 'conservatively holds entry when direct re-probe fails');
+      assert.equal(engine.getFillLedger().getFillsForOrder('entry-partial-retry').length, 0);
+
+      // Tick 3 (t=12min, within historyFills TTL): direct recovers full 0.4 + 0.6 -> must still probe direct, not auto-book from cached historyFills.
+      const t1 = new Date(placedAt + MINUTE).toISOString();
+      const t2 = new Date(placedAt + 2 * MINUTE).toISOString();
+      adapter.getOrderFills = async (orderId) => {
+        calls.orderFills++;
+        return [
+          {
+            tradeId: 'hist-retry-1', orderId, productId: 'BTC-USD', side: 'BUY',
+            price: 100, size: 0.4, sizeInQuote: 40, commission: 0, totalCommission: 0,
+            rebate: 0, fee: 0, netFee: 0, feeCurrency: 'USD', liquidityIndicator: 'M',
+            tradeTime: t1,
+          },
+          {
+            tradeId: 'direct-retry-2', orderId, productId: 'BTC-USD', side: 'BUY',
+            price: 100, size: 0.6, sizeInQuote: 60, commission: 0, totalCommission: 0,
+            rebate: 0, fee: 0, netFee: 0, feeCurrency: 'USD', liquidityIndicator: 'M',
+            tradeTime: t2,
+          },
+        ];
+      };
+
+      resetCalls();
+      await passAt(12 * MINUTE);
+      assert.equal(calls.orderFills, 1, 'still probes direct getOrderFills even while historyFills is fresh');
+      assert.equal(position.pendingEntryOrders.length, 1, 'retains entry for Manual Trades');
+      assert.equal(position.pendingEntryOrders[0].knownFilledSize, 1);
+      assert.equal(engine.getFillLedger().getFillsForOrder('entry-partial-retry').length, 0);
+    });
+
+    it('refreshes open orders before auto-booking a second absent entry with positive partial history that becomes visible mid-pass', async () => {
+      const { engine, adapter, exchange, position, passAt, calls, resetCalls } = makeFund(name);
+      const placedAt = Date.now();
+      position.pendingEntryOrders = [
+        { orderId: 'entry-book-1', price: 100, assetQty: 1, sizeUsdc: 100, placedAt },
+        { orderId: 'entry-book-2', price: 100, assetQty: 1, sizeUsdc: 100, placedAt },
+      ];
+
+      await passAt(0);
+      exchange.trades = [
+        { orderId: 'entry-book-1', tradeId: 't-book-1', side: 'Buy', price: 100, size: 0.4, fee: 0, time: placedAt + MINUTE },
+        { orderId: 'entry-book-2', tradeId: 't-book-2', side: 'Buy', price: 100, size: 0.4, fee: 0, time: placedAt + MINUTE },
+      ];
+      let openOrderReads = 0;
+      adapter.getOpenOrders = async () => {
+        calls.openOrders++;
+        openOrderReads++;
+        if (openOrderReads === 1) return [];
+        return [{
+          orderId: 'entry-book-2', productId: 'BTC-USD', side: 'BUY', status: 'OPEN',
+          price: 100, size: 1, originalSize: 1, filledSize: 0.4, createdTime: new Date(placedAt).toISOString(),
+        }];
+      };
+
+      resetCalls();
+      await passAt(11 * MINUTE);
+      assert.equal(calls.openOrders, 2, 'refreshes open orders before auto-booking the second entry');
+      assert.deepEqual(position.pendingEntryOrders.map(row => row.orderId), ['entry-book-2'], 'retires first entry and keeps still-open second entry');
+      assert.equal(engine.getFillLedger().getFillsForOrder('entry-book-1').length, 1);
+      assert.equal(engine.getFillLedger().getFillsForOrder('entry-book-2').length, 0);
     });
 
     it('re-probes direct getOrderFills for a fully executed TP when history is empty at 11min, booking one ledger row and placing no replacement', async () => {

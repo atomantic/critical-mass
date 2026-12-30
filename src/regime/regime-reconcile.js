@@ -372,6 +372,27 @@ const createReconcileLoop = ({
     saveLiveState();
   };
 
+  const ORDER_NOT_FOUND = Symbol('order-not-found');
+
+  /**
+   * Authoritative direct per-order fill lookup. Returns ORDER_NOT_FOUND when
+   * the exchange explicitly reports the order missing, null when the lookup
+   * fails or is incomplete (conservatively hold), or `{ fills, fromHistory: false, probedDirect: true }`
+   * when direct fills are available (clearing `notFoundSince`/`historyFills`).
+   * @param {string} orderId
+   * @returns {Promise<typeof ORDER_NOT_FOUND | null | {fills: Array<{size: number, price: number, tradeId?: string}>, fromHistory: false, probedDirect: true}>}
+   */
+  const probeAbsentOrderDirect = async (orderId) => {
+    const direct = await lookupOrNull('getOrderFills', orderId, getAdapter().getOrderFills(orderId).catch((err) => {
+      if (isOrderNotFoundError(err)) return ORDER_NOT_FOUND;
+      throw err;
+    }));
+    if (direct === ORDER_NOT_FOUND) return ORDER_NOT_FOUND;
+    if (!Array.isArray(direct) || isIncomplete(direct)) return null;
+    forgetNotFound(orderId);
+    return { fills: direct, fromHistory: false, probedDirect: true };
+  };
+
   /**
    * The fills of an order whose status lookup says it does not exist. An
    * adapter that can still list them by order id answers directly. Gemini and
@@ -382,35 +403,24 @@ const createReconcileLoop = ({
    * @param {boolean} [cacheEmpty] - Also hold an empty history for the settle
    *   time, for a row no empty read can retire
    * @param {ReturnType<typeof createPassCache>} [passCache]
-   * @returns {Promise<{fills: Array<{size: number, price: number, tradeId?: string}>, fromHistory: boolean}|null>}
+   * @returns {Promise<{fills: Array<{size: number, price: number, tradeId?: string}>, fromHistory: boolean, probedDirect: boolean}|null>}
    *   null when unknown
    */
   const readAbsentOrderFills = async (orderId, sinceMs, cacheEmpty = false, passCache = createPassCache()) => {
-    const notFound = Symbol('order-not-found');
-    const probeDirect = async () => {
-      const direct = await lookupOrNull('getOrderFills', orderId, getAdapter().getOrderFills(orderId).catch((err) => {
-        if (isOrderNotFoundError(err)) return notFound;
-        throw err;
-      }));
-      if (direct === notFound) return notFound;
-      if (!Array.isArray(direct) || isIncomplete(direct)) return null;
-      forgetNotFound(orderId);
-      return { fills: direct, fromHistory: false };
-    };
     // An order its trades cannot resolve stays parked, possibly for days: do
     // not re-probe getOrderFills or walk the whole history again on every pass
     // while positive (or conservatively-holding) cached evidence is fresh.
     const cached = historyFills.get(orderId);
     if (cached && Date.now() - cached.readAt < CLIENT_ID_SETTLE_MS) {
       const hasCachedFills = cached.fills.some(fill => Number(fill?.size) > 0);
-      if (hasCachedFills || cacheEmpty) return { fills: cached.fills, fromHistory: true };
+      if (hasCachedFills || cacheEmpty) return { fills: cached.fills, fromHistory: true, probedDirect: false };
     }
     let probedDirect = false;
     let firstSeen = notFoundSince.get(orderId);
     if (firstSeen === undefined) {
-      const direct = await probeDirect();
+      const direct = await probeAbsentOrderDirect(orderId);
       probedDirect = true;
-      if (direct !== notFound) return direct;
+      if (direct !== ORDER_NOT_FOUND) return direct;
       firstSeen = Date.now();
       notFoundSince.set(orderId, firstSeen);
     }
@@ -425,11 +435,12 @@ const createReconcileLoop = ({
     // destructive purge or TP replacement, confirm with a fresh authoritative
     // direct lookup in case getOrderFills recovered since the initial 404.
     if (!hasExecutedFills && !cacheEmpty && !probedDirect) {
-      const direct = await probeDirect();
-      if (direct !== notFound) return direct;
+      const direct = await probeAbsentOrderDirect(orderId);
+      probedDirect = true;
+      if (direct !== ORDER_NOT_FOUND) return direct;
     }
     if (fills.length > 0 || cacheEmpty) historyFills.set(orderId, { readAt: Date.now(), fills });
-    return { fills, fromHistory: true };
+    return { fills, fromHistory: true, probedDirect };
   };
 
   /**
@@ -494,9 +505,40 @@ const createReconcileLoop = ({
       stampKnownFilledSize(orderId, filled);
       return keep('the exchange still reports fills for it', 'import the fill through Manual Trades');
     }
+    // Before auto-booking and retiring a saved entry from shared trade history,
+    // confirm with a fresh authoritative direct lookup (in case getOrderFills
+    // recovered with more complete fills since the initial 404) and fresh
+    // negative open-order confirmation (in case the order is still resting).
+    if (!read.probedDirect) {
+      const direct = await probeAbsentOrderDirect(orderId);
+      if (direct === null) {
+        return keep('its fills are not confirmed yet', recheck);
+      }
+      if (direct !== ORDER_NOT_FOUND) {
+        const refreshed = savedRow();
+        if (!refreshed || recentlyProcessedFills.has(orderId) || incompleteFillRetries.has(orderId)) return;
+        knownFilledSize = refreshed.knownFilledSize || 0;
+        const directExecuted = direct.fills.filter(fill => Number(fill?.size) > 0);
+        const directFilled = sumTrades(directExecuted).filledSize;
+        if (directFilled < knownFilledSize - 1e-8 || !(directFilled > 0)) {
+          return keep(`its trades show ${directFilled} of the ${Math.max(knownFilledSize, filled)} known to have filled`,
+            `${recheck}; if this persists, check the order on the exchange`);
+        }
+        stampKnownFilledSize(orderId, directFilled);
+        return keep('the exchange still reports fills for it', 'import the fill through Manual Trades');
+      }
+    }
+    if (!await confirmTpAbsent(orderId, 'not found', entryType, passCache, { freshForNegative: true })) return;
+    const latest = savedRow();
+    if (!latest || recentlyProcessedFills.has(orderId) || incompleteFillRetries.has(orderId)) return;
+    knownFilledSize = latest.knownFilledSize || 0;
+    if (filled < knownFilledSize - 1e-8) {
+      return keep(`its trades show ${filled} of the ${knownFilledSize} known to have filled`,
+        `${recheck}; if this persists, check the order on the exchange`);
+    }
     // Saved first, so a failed booking or a later empty read cannot purge a filled order.
     stampKnownFilledSize(orderId, filled);
-    await catchUpTerminalEntry(current, { status: 'CANCELLED', ...trades }, entryType, executed);
+    await catchUpTerminalEntry(latest, { status: 'CANCELLED', ...trades }, entryType, executed);
     if (!savedRow()) forgetNotFound(orderId);
   };
 
@@ -669,20 +711,49 @@ const createReconcileLoop = ({
     // exchange still reports. A synthetic coverage row stands in for real
     // trades it overlaps, so it is never added to them: the ledger's own rows
     // are used instead when they cover more than the merged real trades.
-    const remoteFills = executed(remote.fills);
-    const remoteIds = new Set(remoteFills.map(fill => fill.tradeId));
-    const ledgerFills = executed(fillLedger.getFillsForOrder(orderId)).filter(fill => fill.side === 'sell');
-    const ledgerOnlyTrades = ledgerFills.filter(fill => !fill.syntheticCoverage && !remoteIds.has(fill.tradeId));
-    const realFills = [...remoteFills, ...ledgerOnlyTrades];
-    const fills = totalSize(ledgerFills) > totalSize(realFills) ? ledgerFills : realFills;
-    const filledSize = totalSize(fills);
+    const mergeWithLedger = (sourceFills) => {
+      const remoteFills = executed(sourceFills);
+      const remoteIds = new Set(remoteFills.map(fill => fill.tradeId));
+      const ledgerFills = executed(fillLedger.getFillsForOrder(orderId)).filter(fill => fill.side === 'sell');
+      const ledgerOnlyTrades = ledgerFills.filter(fill => !fill.syntheticCoverage && !remoteIds.has(fill.tradeId));
+      const realFills = [...remoteFills, ...ledgerOnlyTrades];
+      const fills = totalSize(ledgerFills) > totalSize(realFills) ? ledgerFills : realFills;
+      return { fills, ledgerFills, filledSize: totalSize(fills) };
+    };
+    let { fills, ledgerFills, filledSize } = mergeWithLedger(remote.fills);
     if (!(filledSize > 0)) return 'none';
     // The body moved on to another TP while the fills were read.
     if (body.tpOrderId !== orderId) return 'unknown';
 
     // A partial goes through the partial-sell freeze, which cannot confirm an
     // order the exchange no longer knows: it stays tracked for the operator.
-    const fullTp = isFullTpExecution(body, filledSize);
+    let fullTp = isFullTpExecution(body, filledSize);
+    // Before auto-booking a full TP execution (which retires the body) from
+    // shared trade history, confirm with a fresh authoritative direct lookup
+    // in case getOrderFills recovered since the initial 404.
+    if (fullTp && remote.fromHistory && !remote.probedDirect) {
+      const direct = await probeAbsentOrderDirect(orderId);
+      if (direct === null) {
+        logger.warn(
+          `⚠️ [${exchange}] Body ${body.id.slice(-8)} TP ${orderId.slice(0, 8)} not found on exchange, but its fills are not confirmed yet — retaining tracking for the next reconcile`,
+          { bodyId: body.id, orderId, orderType: 'body_tp' }
+        );
+        return 'unknown';
+      }
+      if (body.tpOrderId !== orderId) return 'unknown';
+      if (direct !== ORDER_NOT_FOUND) {
+        const directMerged = mergeWithLedger(direct.fills);
+        if (!(directMerged.filledSize > 0)) {
+          logger.warn(
+            `⚠️ [${exchange}] Body ${body.id.slice(-8)} TP ${orderId.slice(0, 8)} not found on exchange, but its fills are not confirmed yet — retaining tracking for the next reconcile`,
+            { bodyId: body.id, orderId, orderType: 'body_tp' }
+          );
+          return 'unknown';
+        }
+        ({ fills, ledgerFills, filledSize } = directMerged);
+        fullTp = isFullTpExecution(body, filledSize);
+      }
+    }
     logger.warn(
       `⚠️ [${exchange}] Body ${body.id.slice(-8)} TP ${orderId.slice(0, 8)} not found on exchange but has ${filledSize} filled — booking it instead of re-placing`,
       { bodyId: body.id, orderId, orderType: 'body_tp', filledSize, source: fills === ledgerFills ? 'ledger' : 'merged trades' }
