@@ -10,6 +10,7 @@
  * - Anti-churn logic for TP updates
  */
 
+const timersPromises = require('node:timers/promises');
 const { roundAsset, roundPrice } = require('../regime/volatility-utils');
 const { createMutex } = require('../async-mutex');
 const { getBaseCurrency } = require('../config/config-utils');
@@ -1815,7 +1816,7 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
         // immediate auth-denial rejection on the first rung short-circuits
         // before dispatching additional rungs, while async I/O and verify waits
         // still overlap across the full pool.
-        await new Promise((resolve) => setImmediate(resolve));
+        await timersPromises.setImmediate();
         for (let i = 1; i < workerCount && !authError && nextIndex < ladderOrders.length; i++) {
           workers.push(runWorker());
         }
