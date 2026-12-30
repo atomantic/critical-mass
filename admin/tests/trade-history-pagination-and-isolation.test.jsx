@@ -160,4 +160,193 @@ describe('TradeHistory newest-first pagination and form isolation', () => {
     expect(dateSpy.mock.calls.length).toBeLessThanOrEqual(3)
     expect(dateSpy.mock.calls.length).toBeLessThan(50)
   })
+
+  it('reconciles external deletion during pagination via revision mismatch without losing ID 70, retaining deleted ID 120, or clobbering open form state', async () => {
+    let tradesDesc = Array.from({ length: 120 }, (_, i) => makeTrade(120 - i))
+    let revision = 'rev-1'
+    const summaryFor = (list) => ({
+      count: list.length,
+      wins: list.length,
+      losses: 0,
+      totalCost: list.length * 100,
+      totalReturn: list.length * 150,
+      totalPnl: list.length * 50,
+      upCount: list.length,
+      downCount: 0,
+      upWinRate: 100,
+      downWinRate: null,
+      totalFees: 0,
+      appSourcedCount: 0,
+    })
+
+    mockApi([
+      'GET /api/updown/trades?order=desc&limit=50&offset=0',
+      'GET /api/updown/trades?order=desc&limit=50&offset=50&revision=rev-1',
+      'GET /api/updown/trades?order=desc&limit=50&offset=50&revision=rev-2',
+      'GET /api/updown/trades?order=desc&limit=50&offset=100&revision=rev-2',
+    ], async (url) => {
+      const params = new URL(url, 'http://localhost').searchParams
+      const offset = Number(params.get('offset'))
+      const reqRev = params.get('revision')
+      if (offset > 0 && reqRev && reqRev !== revision) {
+        return ok({
+          success: true,
+          items: tradesDesc.slice(0, 50),
+          total: tradesDesc.length,
+          limit: 50,
+          offset: 0,
+          revision,
+          revisionMismatch: true,
+          summary: summaryFor(tradesDesc),
+        })
+      }
+      return ok({
+        success: true,
+        items: tradesDesc.slice(offset, offset + 50),
+        total: tradesDesc.length,
+        limit: 50,
+        offset,
+        revision,
+        summary: summaryFor(tradesDesc),
+      })
+    })
+
+    render(<TradeHistory />)
+    await screen.findByText('Note: Trade #120')
+    expect(screen.getByText('120 trades')).toBeTruthy()
+    expect(screen.getByText('Note: Trade #71')).toBeTruthy()
+    expect(screen.queryByText('Note: Trade #70')).toBeNull()
+
+    // Open Add Trade form and type unsaved input to verify form state survives reconciliation.
+    fireEvent.click(screen.getByRole('button', { name: /Add Trade/ }))
+    fireEvent.change(screen.getByLabelText('Note (optional)'), { target: { value: 'Draft note' } })
+
+    // External delete removes ID 120 before user clicks Load more.
+    tradesDesc = tradesDesc.filter(t => t.id !== 120)
+    revision = 'rev-2'
+
+    // First Load more detects revision mismatch and restarts cleanly at page 0 (119..70).
+    fireEvent.click(screen.getByRole('button', { name: 'Load more' }))
+    await screen.findByText('Note: Trade #70')
+    expect(screen.queryByText('Note: Trade #120')).toBeNull()
+    expect(screen.getByText('119 trades')).toBeTruthy()
+    expect(screen.getByText('Showing 50 of 119')).toBeTruthy()
+    expect(screen.getByLabelText('Note (optional)').value).toBe('Draft note')
+
+    // Drain remaining pages cleanly against rev-2.
+    fireEvent.click(screen.getByRole('button', { name: 'Load more' }))
+    await screen.findByText('Note: Trade #20')
+    expect(screen.getByText('Showing 100 of 119')).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Load more' }))
+    await screen.findByText('Note: Trade #1')
+    expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull()
+    const finalRows = screen.getAllByRole('row').slice(1)
+    expect(finalRows).toHaveLength(119)
+    expect(finalRows[0].textContent).toContain('Trade #119')
+    expect(finalRows[49].textContent).toContain('Trade #70')
+    expect(finalRows[118].textContent).toContain('Trade #1')
+    expect(screen.queryByText('Note: Trade #120')).toBeNull()
+    expect(screen.getByText('119 trades')).toBeTruthy()
+  })
+
+  it('reconciles external insertion during pagination without omitting newest trade or looping at the end', async () => {
+    let tradesDesc = Array.from({ length: 120 }, (_, i) => makeTrade(120 - i))
+    let revision = 'rev-1'
+    const summaryFor = (list) => ({
+      count: list.length,
+      wins: list.length,
+      losses: 0,
+      totalCost: list.length * 100,
+      totalReturn: list.length * 150,
+      totalPnl: list.length * 50,
+      upCount: list.length,
+      downCount: 0,
+      upWinRate: 100,
+      downWinRate: null,
+      totalFees: 0,
+      appSourcedCount: 0,
+    })
+
+    // Simulate a server that returns drifted revision without server-side restart,
+    // verifying client-side fallback restart to offset=0 as well.
+    mockApi([
+      'GET /api/updown/trades?order=desc&limit=50&offset=0',
+      'GET /api/updown/trades?order=desc&limit=50&offset=50&revision=rev-1',
+      'GET /api/updown/trades?order=desc&limit=50&offset=50&revision=rev-2',
+      'GET /api/updown/trades?order=desc&limit=50&offset=100&revision=rev-2',
+    ], async (url) => {
+      const params = new URL(url, 'http://localhost').searchParams
+      const offset = Number(params.get('offset'))
+      return ok({
+        success: true,
+        items: tradesDesc.slice(offset, offset + 50),
+        total: tradesDesc.length,
+        limit: 50,
+        offset,
+        revision,
+        summary: summaryFor(tradesDesc),
+      })
+    })
+
+    render(<TradeHistory />)
+    await screen.findByText('Note: Trade #120')
+
+    // External insertion prepends ID 121.
+    tradesDesc = [makeTrade(121), ...tradesDesc]
+    revision = 'rev-2'
+
+    // Load more detects revision drift and restarts cleanly from page 0.
+    fireEvent.click(screen.getByRole('button', { name: 'Load more' }))
+    await screen.findByText('Note: Trade #121')
+    expect(screen.getByText('121 trades')).toBeTruthy()
+    expect(screen.getByText('Showing 50 of 121')).toBeTruthy()
+
+    // Drain remaining pages cleanly to the end without looping.
+    fireEvent.click(screen.getByRole('button', { name: 'Load more' }))
+    await screen.findByText('Note: Trade #22')
+    fireEvent.click(screen.getByRole('button', { name: 'Load more' }))
+    await screen.findByText('Note: Trade #1')
+
+    expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull()
+    const finalRows = screen.getAllByRole('row').slice(1)
+    expect(finalRows).toHaveLength(121)
+    expect(finalRows[0].textContent).toContain('Trade #121')
+    expect(finalRows[120].textContent).toContain('Trade #1')
+    expect(screen.getByText('121 trades')).toBeTruthy()
+  })
+
+  it('closes the Edit form when the trade being edited is deleted', async () => {
+    let trades = [makeTrade(2), makeTrade(1)]
+    mockApi([
+      'GET /api/updown/trades?order=desc&limit=50&offset=0',
+      'DELETE /api/updown/trades/2',
+    ], async (_url, options = {}) => {
+      if (options.method === 'DELETE') {
+        trades = trades.filter(t => t.id !== 2)
+        return ok({ success: true })
+      }
+      return ok({
+        success: true,
+        items: trades,
+        total: trades.length,
+        revision: `rev-${trades.length}`,
+        summary: { count: trades.length, wins: trades.length, losses: 0, totalCost: trades.length * 100, totalReturn: trades.length * 150, totalPnl: trades.length * 50 },
+      })
+    })
+
+    render(<TradeHistory />)
+    await screen.findByText('Note: Trade #2')
+
+    // Open Edit form for Trade #2, then delete Trade #2.
+    fireEvent.click(screen.getAllByRole('button', { name: /Edit trade from/ })[0])
+    expect(screen.getByRole('button', { name: 'Update' })).toBeTruthy()
+
+    fireEvent.click(screen.getAllByRole('button', { name: /Delete trade from/ })[0])
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete trade' }))
+
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Update' })).toBeNull())
+    expect(screen.queryByText('Note: Trade #2')).toBeNull()
+    expect(screen.getByText('Note: Trade #1')).toBeTruthy()
+  })
 })

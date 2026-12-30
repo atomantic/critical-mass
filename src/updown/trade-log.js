@@ -6,19 +6,22 @@
  * No Express dependency — routes validate input, call this, and shape responses.
  */
 
+const crypto = require('crypto');
 const fs = require('fs');
 const { APP_SOURCE } = require('./app-order-history');
 const { writeJSONAsync: defaultWriteJSONAsync } = require('../shared-utils');
 
 const toPercent2 = (n) => Math.round(n * 10000) / 100;
 const cents = (n) => Math.round(n * 100) / 100;
+const hashRevision = (content) => crypto.createHash('sha256').update(content).digest('hex').slice(0, 16);
+const EMPTY_REVISION = hashRevision('[]');
 
 /**
  * @param {{ path: string, writeJSON?: (path: string, data: any) => void | Promise<void>, writeJSONAsync?: (path: string, data: any) => Promise<void> }} deps
  */
 const createTradeLog = ({ path: tradesPath, writeJSON, writeJSONAsync }) => {
   const persist = writeJSONAsync ?? writeJSON ?? defaultWriteJSONAsync;
-  /** @type {{ signature: string, data: { trades: any[], nextId: number }, summary: ReturnType<typeof summarize> | null } | null} */
+  /** @type {{ signature: string, data: { trades: any[], nextId: number }, revision: string, summary: ReturnType<typeof summarize> | null } | null} */
   let cache = null;
 
   // Writes are async, so each read-modify-write must finish before the next one
@@ -41,7 +44,7 @@ const createTradeLog = ({ path: tradesPath, writeJSON, writeJSONAsync }) => {
     const content = fs.readFileSync(tradesPath, 'utf8');
     if (content && content.trim() !== '') {
       try {
-        return JSON.parse(content);
+        return { data: JSON.parse(content), revision: hashRevision(content) };
       } catch (err) {
         const tmpPath = `${tradesPath}.tmp`;
         const tmpExists = fs.existsSync(tmpPath);
@@ -52,26 +55,29 @@ const createTradeLog = ({ path: tradesPath, writeJSON, writeJSONAsync }) => {
         );
       }
     }
-    return { trades: [], nextId: 1 };
+    return { data: { trades: [], nextId: 1 }, revision: EMPTY_REVISION };
   };
 
-  const read = () => {
+  const readEntry = () => {
     // Missing or empty file is OK — return default. Corrupt file is an error.
     const stat = fs.statSync(tradesPath, { throwIfNoEntry: false });
     if (stat) {
-      const signature = `${stat.size}:${stat.mtimeMs}`;
-      if (cache?.signature === signature) return cache.data;
-      const data = parseFile();
-      cache = { signature, data, summary: null };
-      return data;
+      const signature = `${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
+      if (cache?.signature === signature) return cache;
+      const { data, revision } = parseFile();
+      cache = { signature, data, revision, summary: null };
+      return cache;
     }
     cache = null;
     // Fallback for unit tests that mock fs.existsSync/readFileSync without fs.statSync.
     if (fs.existsSync(tradesPath)) {
-      return parseFile();
+      const { data, revision } = parseFile();
+      return { signature: '', data, revision, summary: null };
     }
-    return { trades: [], nextId: 1 };
+    return { signature: '', data: { trades: [], nextId: 1 }, revision: EMPTY_REVISION, summary: null };
   };
+
+  const read = () => readEntry().data;
 
   const list = () => read().trades || [];
 
@@ -98,14 +104,14 @@ const createTradeLog = ({ path: tradesPath, writeJSON, writeJSONAsync }) => {
     };
   };
 
-  const summary = () => {
-    const data = read();
-    if (cache && cache.data === data) {
-      if (!cache.summary) cache.summary = summarize(data.trades || []);
-      return cache.summary;
-    }
-    return summarize(data.trades || []);
+  const snapshot = () => {
+    const entry = readEntry();
+    const trades = entry.data.trades || [];
+    if (!entry.summary) entry.summary = summarize(trades);
+    return { trades, summary: entry.summary, revision: entry.revision };
   };
+
+  const summary = () => snapshot().summary;
 
   const has = (id) => list().some(t => t.id === id);
   const get = (id) => list().find(t => t.id === id) || null;
@@ -222,7 +228,7 @@ const createTradeLog = ({ path: tradesPath, writeJSON, writeJSONAsync }) => {
     return true;
   };
 
-  return { list, summary, summarize, has, get, add: serialized(add), update: serialized(update), remove: serialized(remove) };
+  return { list, snapshot, summary, summarize, has, get, add: serialized(add), update: serialized(update), remove: serialized(remove) };
 };
 
 module.exports = { createTradeLog };

@@ -487,20 +487,27 @@ const registerUpdownRoutes = (app, deps) => {
   // --- Trade History ---
   app.get('/api/updown/trades', (req, res, next) => {
     try {
-      const trades = tradeLog.list();
+      const { trades, summary, revision } = tradeLog.snapshot();
       const paging = parsePaging(req.query);
+      const expectedRevision = typeof req.query?.revision === 'string' && req.query.revision.length > 0
+        ? req.query.revision
+        : null;
+      const revisionMismatch = Boolean(expectedRevision && expectedRevision !== revision && paging.offset > 0);
+      const effectivePaging = revisionMismatch ? { limit: paging.limit, offset: 0 } : paging;
       let page;
       if (req.query?.order === 'desc') {
-        const end = trades.length - paging.offset;
-        const items = end > 0 ? trades.slice(Math.max(0, end - paging.limit), end).reverse() : [];
-        page = { success: true, items, total: trades.length, limit: paging.limit, offset: paging.offset };
+        const end = trades.length - effectivePaging.offset;
+        const items = end > 0 ? trades.slice(Math.max(0, end - effectivePaging.limit), end).reverse() : [];
+        page = { success: true, items, total: trades.length, limit: effectivePaging.limit, offset: effectivePaging.offset };
       } else {
-        page = pagedEnvelope(trades, paging);
+        page = pagedEnvelope(trades, effectivePaging);
       }
 
       res.json({
         ...page,
-        summary: tradeLog.summary(),
+        revision,
+        ...(revisionMismatch ? { revisionMismatch: true } : {}),
+        summary,
       });
     } catch (err) {
       next(err);

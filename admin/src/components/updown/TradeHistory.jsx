@@ -37,16 +37,39 @@ const PAGE_LIMIT = 50
 const EMPTY_TRADES = []
 const LOAD_ERROR = 'Could not load trade history.'
 
-const tradesPageUrl = (offset = 0) => `/api/updown/trades?order=desc&limit=${PAGE_LIMIT}&offset=${offset}`
+const tradesPageUrl = (offset = 0, revision = null) => {
+  const params = new URLSearchParams({
+    order: 'desc',
+    limit: String(PAGE_LIMIT),
+    offset: String(offset),
+  })
+  if (offset > 0 && revision) params.set('revision', revision)
+  return `/api/updown/trades?${params.toString()}`
+}
 
-async function readTradesPage(offset, options) {
-  const res = await apiGet(tradesPageUrl(offset), options)
+async function readTradesPage(offset, options, revision = null) {
+  const res = await apiGet(tradesPageUrl(offset, revision), options)
   if (!res.data?.success || !Array.isArray(res.data.items)) {
     return { ok: false, error: res.error || res.data?.error || LOAD_ERROR }
   }
   const items = res.data.items
   const total = Number.isFinite(res.data.total) ? res.data.total : items.length
-  return { ok: true, data: { items, total, summary: res.data.summary ?? null } }
+  const nextRevision = typeof res.data.revision === 'string' && res.data.revision.length > 0
+    ? res.data.revision
+    : null
+  const responseOffset = Number.isFinite(res.data.offset) ? res.data.offset : offset
+  const revisionMismatch = Boolean(res.data.revisionMismatch)
+  return {
+    ok: true,
+    data: {
+      items,
+      total,
+      revision: nextRevision,
+      summary: res.data.summary ?? null,
+    },
+    offset: responseOffset,
+    revisionMismatch,
+  }
 }
 
 const TradeRow = memo(function TradeRow({
@@ -315,6 +338,8 @@ function TradeHistory() {
           // The deleted row's Edit button is gone, so focus goes to Add Trade.
           setFocusRequest({ type: 'add' })
           setAnnouncement('Trade deleted')
+          setFormSession(current => (current?.mode === 'edit' && current.trade.id === id ? null : current))
+          setExpandedId(current => (current === id ? null : current))
           return fetchTrades()
         },
       })
@@ -326,12 +351,35 @@ function TradeHistory() {
     const controller = new AbortController()
     loadMoreControllerRef.current = controller
     const epoch = reloadEpochRef.current
+    const expectedRevision = data.revision ?? null
+    const expectedTotal = data.total ?? trades.length
     setLoadingMore(true)
     try {
-      const result = await readTradesPage(trades.length, { signal: controller.signal })
+      const result = await readTradesPage(trades.length, { signal: controller.signal }, expectedRevision)
       if (controller.signal.aborted || loadMoreControllerRef.current !== controller || reloadEpochRef.current !== epoch) return
       if (!result.ok) {
         addToast({ type: 'error', title: 'Load more failed', message: result.error || LOAD_ERROR })
+        return
+      }
+      // Server restarted cleanly to page 0 because the trade log revision changed.
+      if (result.revisionMismatch || result.offset === 0) {
+        setAnnouncement('Trade history changed; reloaded latest trades')
+        setData(result.data)
+        return
+      }
+      // Defense-in-depth for servers/mocks that do not restart server-side:
+      // never merge shifted offsets into a stale snapshot; restart from page 0.
+      const revisionDrifted = expectedRevision != null && result.data.revision != null && result.data.revision !== expectedRevision
+      const totalDrifted = result.data.total !== expectedTotal
+      if (revisionDrifted || totalDrifted) {
+        const fresh = await readTradesPage(0, { signal: controller.signal })
+        if (controller.signal.aborted || loadMoreControllerRef.current !== controller || reloadEpochRef.current !== epoch) return
+        if (!fresh.ok) {
+          addToast({ type: 'error', title: 'Load more failed', message: fresh.error || LOAD_ERROR })
+          return
+        }
+        setAnnouncement('Trade history changed; reloaded latest trades')
+        setData(fresh.data)
         return
       }
       setData(prev => {
@@ -341,6 +389,7 @@ function TradeHistory() {
         return {
           items: [...merged.values()],
           total: result.data.total ?? prev?.total ?? merged.size,
+          revision: result.data.revision ?? prev?.revision ?? null,
           summary: result.data.summary ?? prev?.summary ?? null,
         }
       })

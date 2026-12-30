@@ -542,4 +542,58 @@ describe('GET /api/updown/trades pagination and ordering', () => {
     const asc = await invoke(app, 'GET /api/updown/trades', { query: { limit: '5', offset: '0' } });
     assert.deepEqual(asc.body.items.map(t => t.id), [1, 2, 3, 4, 5]);
   });
+
+  it('returns a stable revision and restarts at offset 0 when a page request mismatches after external delete or insert', async () => {
+    const initial = makeLog(120);
+    const { app } = setup(initial);
+
+    const page0 = await invoke(app, 'GET /api/updown/trades', { query: { order: 'desc', limit: '50', offset: '0' } });
+    assert.equal(page0.statusCode, 200);
+    assert.equal(typeof page0.body.revision, 'string');
+    assert.ok(page0.body.revision.length > 0);
+    assert.equal(page0.body.items[0].id, 120);
+    assert.equal(page0.body.items[49].id, 71);
+
+    // Unchanged log keeps the same revision and serves offset=50 cleanly.
+    const page1 = await invoke(app, 'GET /api/updown/trades', {
+      query: { order: 'desc', limit: '50', offset: '50', revision: page0.body.revision },
+    });
+    assert.equal(page1.body.revision, page0.body.revision);
+    assert.equal(page1.body.revisionMismatch, undefined);
+    assert.equal(page1.body.offset, 50);
+    assert.equal(page1.body.items[0].id, 70);
+
+    // Delete trade #120 -> revision changes; requesting offset=50 with old revision restarts at offset 0.
+    const del = await invoke(app, 'DELETE /api/updown/trades/:id', { params: { id: '120' } });
+    assert.equal(del.statusCode, 200);
+
+    const afterDelete = await invoke(app, 'GET /api/updown/trades', {
+      query: { order: 'desc', limit: '50', offset: '50', revision: page0.body.revision },
+    });
+    assert.equal(afterDelete.statusCode, 200);
+    assert.equal(afterDelete.body.revisionMismatch, true);
+    assert.notEqual(afterDelete.body.revision, page0.body.revision);
+    assert.equal(afterDelete.body.offset, 0);
+    assert.equal(afterDelete.body.total, 119);
+    assert.equal(afterDelete.body.summary.count, 119);
+    assert.equal(afterDelete.body.items[0].id, 119);
+    assert.equal(afterDelete.body.items[49].id, 70);
+
+    // Insert a new trade (#121) -> requesting offset=50 with the previous revision restarts at offset 0 with #121.
+    const add = await invoke(app, 'POST /api/updown/trades', {
+      body: { date: '2026-03-28', cost: 100, returnAmount: 150, direction: 'up' },
+    });
+    assert.equal(add.statusCode, 200);
+
+    const afterInsert = await invoke(app, 'GET /api/updown/trades', {
+      query: { order: 'desc', limit: '50', offset: '50', revision: afterDelete.body.revision },
+    });
+    assert.equal(afterInsert.statusCode, 200);
+    assert.equal(afterInsert.body.revisionMismatch, true);
+    assert.notEqual(afterInsert.body.revision, afterDelete.body.revision);
+    assert.equal(afterInsert.body.offset, 0);
+    assert.equal(afterInsert.body.total, 120);
+    assert.equal(afterInsert.body.summary.count, 120);
+    assert.equal(afterInsert.body.items[0].id, 121);
+  });
 });
