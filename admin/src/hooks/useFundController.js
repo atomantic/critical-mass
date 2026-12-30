@@ -195,7 +195,7 @@ export default function useFundController({ location, navigate, addToast, isGlob
     if (!knownStatus && !unreachable) return
     patchFundState(currentExchange, currentPair, unreachable
       ? { engineDown: true, regimeRunning: false }
-      : { engineDown: false, regimeRunning, dryRun: regimeDryRun, lifecycle: regimeLifecycle })
+      : { engineDown: false, regimeRunning, ...(regimeDryRun != null ? { dryRun: regimeDryRun } : {}), lifecycle: regimeLifecycle })
   }
   const syncSelectedFund = useEffectEvent(patchSelectedFund)
 
@@ -218,6 +218,12 @@ export default function useFundController({ location, navigate, addToast, isGlob
         : await apiPost(`/api/${currentExchange}/regime/${path}${pairQuery()}`, body, { allowEmpty: true })
       if (result.ok) onApplied?.()
       if (!isCurrentFundAction(token)) return
+      // A refused precondition means the header controls are out of date. A
+      // dialog action's 409 (such as removing the last fund) is not one.
+      if (result.status === 409 && !inDialog) {
+        fetchRegimeStatus({ replace: true })
+        fetchExchanges()
+      }
       if (result.ok) {
         onSuccess(result)
       } else if (inDialog) {
@@ -233,8 +239,13 @@ export default function useFundController({ location, navigate, addToast, isGlob
     }
   }
 
+  // The engine refuses (409) a lifecycle request whose mode or lifecycle no
+  // longer matches what is on screen. An unknown mode is left out.
+  const expectedMode = typeof regimeDryRun === 'boolean' ? { expectedDryRun: regimeDryRun } : {}
+
   const start = () => runFundAction('start', {
     path: 'start',
+    body: expectedMode,
     failureTitle: 'Failed to start regime engine',
     onSuccess: (result) => {
       if (result.data?.autoClosed) {
@@ -259,6 +270,7 @@ export default function useFundController({ location, navigate, addToast, isGlob
 
   const stop = () => runFundAction('stop', {
     path: 'stop',
+    body: expectedMode,
     failureTitle: 'Failed to stop regime engine',
     onSuccess: () => updateRegimeControls({ regimeRunning: false }),
   })
@@ -286,6 +298,7 @@ export default function useFundController({ location, navigate, addToast, isGlob
   // reopens a stopped closed fund. A running engine stays running; a stopped one does not start.
   const reactivate = () => runFundAction('reactivate', {
     path: 'reopen',
+    body: { expectedLifecycle: 'draining', ...expectedMode },
     failureTitle: 'Failed to reactivate fund',
     onSuccess: () => {
       updateRegimeControls({ lifecycle: 'active' })
@@ -304,6 +317,7 @@ export default function useFundController({ location, navigate, addToast, isGlob
   // Reopen moves lifecycle 'closed' → 'active'. It does NOT restart the engine.
   const reopen = () => runFundAction('reopen', {
     path: 'reopen',
+    body: { expectedLifecycle: 'closed', ...expectedMode },
     failureTitle: 'Failed to reopen fund',
     onSuccess: () => {
       updateRegimeControls({ lifecycle: 'active' })

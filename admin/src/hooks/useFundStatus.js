@@ -14,7 +14,7 @@ const statusRoom = (exchange, pair) => pair
 const fundKey = (exchange, pair) => JSON.stringify([exchange, pair || ''])
 const EMPTY_VIEW = Object.freeze({ status: null, loading: true, error: null, stale: false, unreachable: false, socketStatus: null })
 const INACTIVE_VIEW = Object.freeze({ ...EMPTY_VIEW, loading: false })
-const EMPTY_HEADER = Object.freeze({ hasStatus: false, isRunning: null, isDryRun: false, lifecycle: null, engineDown: false, statusSilent: false, marketStale: false, error: null, positionCoverage: null, fillDrift: null })
+const EMPTY_HEADER = Object.freeze({ hasStatus: false, isRunning: null, isDryRun: null, lifecycle: null, engineDown: false, statusSilent: false, marketStale: false, error: null, positionCoverage: null, fillDrift: null })
 const readView = entry => entry?.view ?? EMPTY_VIEW
 const readHeader = entry => entry?.header ?? EMPTY_HEADER
 
@@ -39,7 +39,8 @@ function createEntry(exchange, pair) {
       const header = {
         hasStatus: Boolean(status),
         isRunning: status?.isRunning ?? null,
-        isDryRun: Boolean(status?.isDryRun),
+        // null means unknown: a patch can arrive before the first full read.
+        isDryRun: status?.isDryRun ?? null,
         lifecycle: status?.lifecycle?.lifecycle || 'active',
         engineDown: Boolean(status?.engineDown),
         statusSilent: isSilent,
