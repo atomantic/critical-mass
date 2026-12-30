@@ -27,13 +27,13 @@ const { fsyncDirAsync } = require('../storage/fsync-dir');
 const { fsyncFileAsync } = require('../storage/durable-write');
 const { buildConfigSnapshot } = require('../config/config-snapshot');
 const { GLOBAL_DEFAULTS } = require('../config/config-utils');
+const { mapWithConcurrency } = require('../concurrency');
 const {
   BACKUPS_DIR,
   buildZipExcludeArgs,
   ensureBackupsDirAsync,
   MANIFEST_FILENAME,
   MANIFEST_VERSION,
-  mapWithConcurrency,
   readEffectiveConfig,
   resolveArchivePath,
   resolveArchivePathAsync,

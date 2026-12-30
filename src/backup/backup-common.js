@@ -83,46 +83,6 @@ const spawnAsync = (command, args, { cwd, timeout = SPAWN_TIMEOUT_MS, maxBytes }
   child.on('close', (status) => finish({ status, error: undefined }));
 });
 
-/**
- * Run an async mapper over `items` with at most `concurrency` in-flight calls,
- * preserving result order. Stops scheduling new work on the first error while
- * waiting for already-started workers to settle before rethrowing, so callers
- * can safely clean up staging directories without racing in-flight I/O.
- * @template T, R
- * @param {readonly T[]} items
- * @param {number} concurrency
- * @param {(item: T, index: number) => Promise<R>} fn
- * @returns {Promise<R[]>}
- */
-const mapWithConcurrency = async (items, concurrency, fn) => {
-  if (items.length === 0) return [];
-  const limit = Math.max(1, Math.min(concurrency, items.length));
-  /** @type {R[]} */
-  const results = new Array(items.length);
-  let nextIndex = 0;
-  let hasError = false;
-  /** @type {unknown} */
-  let firstError = null;
-  const worker = async () => {
-    while (!hasError) {
-      const index = nextIndex++;
-      if (index >= items.length) return;
-      try {
-        results[index] = await fn(items[index], index);
-      } catch (error) {
-        if (!hasError) {
-          hasError = true;
-          firstError = error;
-        }
-        return;
-      }
-    }
-  };
-  await Promise.all(Array.from({ length: limit }, worker));
-  if (hasError) throw firstError;
-  return results;
-};
-
 const PLACEMENT_INTENT_LOCK = 'placement-intents.json.lock';
 const PLACEMENT_INTENT_LOCK_NAMES = [PLACEMENT_INTENT_LOCK, `${PLACEMENT_INTENT_LOCK}.reclaim`];
 const PLACEMENT_INTENT_CONTENDER_PREFIX = `${PLACEMENT_INTENT_LOCK}.new-`;
@@ -372,7 +332,6 @@ module.exports = {
   FUND_STATE_MANIFEST_FILENAME,
   ROOT_COMPARE_MAX_BYTES,
   spawnAsync,
-  mapWithConcurrency,
   SILENT_LOGGER,
   resolvePaths,
   ensureBackupsDir,
