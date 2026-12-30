@@ -134,8 +134,7 @@ it('shares status with the shell and keeps live controls on a failed follow-up p
   // Discovery supplies the initial list, while both views share the status read.
   window.history.replaceState({}, '', '/coinbase/BTC-USDC')
   render(<BrowserRouter><App /></BrowserRouter>)
-  // A first full App render can outlast the default 1s lookup on a loaded machine.
-  await screen.findByRole('heading', { name: 'Open Orders' }, { timeout: 4000 })
+  await screen.findByRole('heading', { name: 'Open Orders' })
   expect(statusReads()).toBe(1)
   fireEvent.click(screen.getByRole('tab', { name: /Orders & Execution/ }))
 
@@ -595,7 +594,7 @@ describe('status shared by mounted regime tabs', () => {
 
     const dryRunBanner = 'Viewing dry-run simulated transactions'
     const offlineBanner = 'Coinbase engine is offline'
-    expect(await screen.findByText(dryRunBanner, {}, { timeout: 4000 })).toBeTruthy()
+    expect(await screen.findByText(dryRunBanner)).toBeTruthy()
     expect(statusReads()).toBe(1)
     expect(screen.queryByText(offlineBanner)).toBeNull()
 

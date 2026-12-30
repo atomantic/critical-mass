@@ -127,7 +127,7 @@ it.each([
   ['/gateway/logs', 'Gateway Logs'],
 ])('renders one shared page heading at %s', async (url, title) => {
   await mount(url)
-  const heading = await screen.findByRole('heading', { level: 1, name: title }, { timeout: 10000 })
+  const heading = await screen.findByRole('heading', { level: 1, name: title })
   expect(screen.getAllByRole('heading', { level: 1 })).toEqual([heading])
   expect(heading.classList.contains('text-2xl')).toBe(true)
   expect(document.title).toBe(`${title} - Critical Mass Admin`)
@@ -168,7 +168,7 @@ it.each([
   selectedPair = pair
   await mount(`/coinbase/${pair}${tab}`)
   if (landsAt) await waitFor(() => expect(window.location.pathname).toBe(landsAt))
-  await screen.findByText(visible, {}, { timeout: 5000 })
+  await screen.findByText(visible)
   const headings = screen.getAllByRole('heading', { level: 1 })
   expect(headings).toHaveLength(1)
   expect(headings[0].classList.contains('text-2xl')).toBe(true)
