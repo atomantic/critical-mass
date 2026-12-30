@@ -492,10 +492,10 @@ describe('AIProviders sample locks and card action spinners', () => {
     renderWithToasts(<AIProviders />)
     await screen.findByText('Secondary API')
 
-    const refreshButtons = screen.getAllByRole('button', { name: 'Refresh' })
-    const disableButtons = screen.getAllByRole('button', { name: 'Disable' })
-    const setDefaultBtn = screen.getByRole('button', { name: 'Set Default' })
-    const deleteButtons = screen.getAllByRole('button', { name: 'Delete' })
+    const refreshButtons = screen.getAllByRole('button', { name: /^Refresh models for / })
+    const disableButtons = screen.getAllByRole('button', { name: /^Disable / })
+    const setDefaultBtn = screen.getByRole('button', { name: 'Set Default for Secondary API' })
+    const deleteButtons = screen.getAllByRole('button', { name: /^Delete / })
 
     fireEvent.click(refreshButtons[1])
     expect(refreshButtons[1].getAttribute('aria-busy')).toBe('true')

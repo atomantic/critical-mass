@@ -90,6 +90,35 @@ export default function AIProviders() {
   const [showSamples, setShowSamples] = useState(false)
   const { isLocked, hasLock, isBusy, hasBusy, runLocked } = useMutationLocks()
   const testOwnersRef = useRef(new Map())
+  const idPrefix = useId()
+  const controlId = (control, id = '') => `${idPrefix}-${control}-${id}`
+  const findControl = (control, id) => document.getElementById(controlId(control, id))
+  // The same control on the next remaining item, else on the closest previous one.
+  const findNeighborControl = (items, id, control) => {
+    const index = items.findIndex(item => item.id === id)
+    return [...items.slice(index + 1), ...items.slice(0, index).reverse()]
+      .map(item => findControl(control, item.id))
+      .find(Boolean)
+  }
+  // Set by a successful action that removes its own button; applied once that
+  // button has left the page.
+  const focusRequestRef = useRef(null)
+  const focusAfterRemoval = (trigger, findTarget) => {
+    // Another action can finish before the next render; the request for the
+    // button that holds focus wins.
+    const pending = focusRequestRef.current?.trigger
+    if (pending && pending === document.activeElement) return
+    focusRequestRef.current = { trigger, findTarget }
+  }
+
+  useEffect(() => {
+    const request = focusRequestRef.current
+    // The page behind an open dialog is inert and cannot take focus.
+    if (!request || deleteProvider || request.trigger?.isConnected) return
+    focusRequestRef.current = null
+    // Focus anywhere but <body> means the operator has moved on.
+    if (document.activeElement === document.body) request.findTarget()?.focus()
+  })
 
   const getTestOwner = (id) => {
     let owner = testOwnersRef.current.get(id)
@@ -150,8 +179,11 @@ export default function AIProviders() {
   } = useOwnedResource(readSamples, { enabled: showSamples })
   const sampleProviders = samplesData ?? []
 
-  const handleSetActive = async (id) => {
-    await runMutation('active', () => apiPut('/api/providers/active', { id }, { allowEmpty: true }), () => setActiveProviderId(id))
+  const handleSetActive = async (id, trigger) => {
+    await runMutation('active', () => apiPut('/api/providers/active', { id }, { allowEmpty: true }), () => {
+      focusAfterRemoval(trigger, () => findControl('edit', id))
+      setActiveProviderId(id)
+    })
   }
 
   const runMutation = async (key, request, onSuccess, onFailure) => {
@@ -187,7 +219,12 @@ export default function AIProviders() {
       invalidateProviderTest(provider.id)
       requireAccepted(await apiDelete(`/api/providers/${provider.id}`, { allowEmpty: true }))
       invalidateProviderTest(provider.id, { remove: true })
+      const trigger = findControl('delete', provider.id)
       await loadData()
+      // Requested after the reload, so an action finishing during it cannot take over.
+      focusAfterRemoval(trigger, () => (
+        findNeighborControl(providers, provider.id, 'edit') ?? findControl('add-provider')
+      ))
     }, {
       onLocked: () => {
         throw new Error('This provider is already being deleted.')
@@ -217,13 +254,25 @@ export default function AIProviders() {
     else setShowSamples(true)
   }
 
-  const handleAddSample = async (provider) => {
-    if (provider.type !== 'api') return
-    if (isLocked('sample-all')) return
-    await runMutation(`sample:${provider.id}`, () => apiPost('/api/providers', provider, { allowEmpty: true }), () => { setSamples(prev => (prev ?? []).filter(p => p.id !== provider.id)); loadData() })
+  // Load Samples stays mounted, so it can take focus before the panel unmounts.
+  const handleCloseSamples = () => {
+    findControl('load-samples')?.focus()
+    setShowSamples(false)
   }
 
-  const handleAddAllSamples = async () => {
+  const handleAddSample = async (provider, trigger) => {
+    if (provider.type !== 'api') return
+    if (isLocked('sample-all')) return
+    await runMutation(`sample:${provider.id}`, () => apiPost('/api/providers', provider, { allowEmpty: true }), () => {
+      focusAfterRemoval(trigger, () => (
+        findNeighborControl(sampleProviders, provider.id, 'add') ?? findControl('load-samples')
+      ))
+      setSamples(prev => (prev ?? []).filter(p => p.id !== provider.id))
+      loadData()
+    })
+  }
+
+  const handleAddAllSamples = async (trigger) => {
     if (hasLock(key => key.startsWith('sample:'))) return
     let addedAny = false
     await runMutation('sample-all', async () => {
@@ -233,7 +282,11 @@ export default function AIProviders() {
         setSamples(prev => (prev ?? []).filter(sample => sample.id !== provider.id))
       }
       return { ok: true }
-    }, () => { setSamples([]); loadData() }, () => { if (addedAny) loadData() })
+    }, () => {
+      focusAfterRemoval(trigger, () => findControl('load-samples'))
+      setSamples([])
+      loadData()
+    }, () => { if (addedAny) loadData() })
   }
 
   if (!providersLoaded && !providersError) {
@@ -259,10 +312,10 @@ export default function AIProviders() {
         </DestructiveConfirmation>
       )}
       <PageHeader title="AI Providers" actions={<>
-          <Button variant="secondary" onClick={handleLoadSamples} loading={loadingSamples}>
+          <Button id={controlId('load-samples')} variant="secondary" onClick={handleLoadSamples} loading={loadingSamples}>
             {loadingSamples ? 'Loading...' : 'Load Samples'}
           </Button>
-          <Button variant="primary" onClick={() => { setEditingProvider(null); setShowForm(true) }}>
+          <Button id={controlId('add-provider')} variant="primary" onClick={() => { setEditingProvider(null); setShowForm(true) }}>
             Add Provider
           </Button>
       </>} />
@@ -276,13 +329,13 @@ export default function AIProviders() {
             <div className="flex gap-2">
               <Button
                 variant="success"
-                onClick={handleAddAllSamples}
+                onClick={e => handleAddAllSamples(e.currentTarget)}
                 loading={isBusy('sample-all')}
                 disabled={hasBusy(key => key.startsWith('sample:'))}
               >
                 {`Add All (${sampleProviders.length})`}
               </Button>
-              <Button variant="quiet" size="compact" onClick={() => setShowSamples(false)}>
+              <Button variant="quiet" size="compact" onClick={handleCloseSamples}>
                 Close
               </Button>
             </div>
@@ -307,8 +360,10 @@ export default function AIProviders() {
                   </div>
                 </div>
                 <Button
+                  id={controlId('add', sp.id)}
+                  aria-label={`Add ${sp.name}`}
                   className="shrink-0"
-                  onClick={() => handleAddSample(sp)}
+                  onClick={e => handleAddSample(sp, e.currentTarget)}
                   loading={isBusy(`sample:${sp.id}`)}
                   disabled={isBusy('sample-all')}
                 >
@@ -328,14 +383,14 @@ export default function AIProviders() {
           message={samplesError}
           onRetry={handleLoadSamples}
           size="compact"
-          actions={<Button variant="quiet" size="compact" onClick={() => setShowSamples(false)}>Close</Button>}
+          actions={<Button variant="quiet" size="compact" onClick={handleCloseSamples}>Close</Button>}
         />
       )}
 
       {showSamples && !samplesError && sampleProviders.length === 0 && !loadingSamples && (
         <Card className="text-center">
           <p className="text-gray-400">No supported API sample providers are available.</p>
-          <Button variant="link" size="compact" className="mt-2" onClick={() => setShowSamples(false)}>Close</Button>
+          <Button variant="link" size="compact" className="mt-2" onClick={handleCloseSamples}>Close</Button>
         </Card>
       )}
 
@@ -411,6 +466,7 @@ export default function AIProviders() {
                   <Button
                     variant="secondary"
                     size="compact"
+                    aria-label={`Test ${provider.name}`}
                     onClick={() => handleTest(provider.id)}
                     loading={Boolean(testResults[provider.id]?.testing)}
                   >
@@ -422,6 +478,7 @@ export default function AIProviders() {
                   <Button
                     variant="secondary"
                     size="compact"
+                    aria-label={`Refresh models for ${provider.name}`}
                     onClick={() => handleRefreshModels(provider.id)}
                     loading={isBusy(`refresh:${provider.id}`)}
                   >
@@ -433,6 +490,7 @@ export default function AIProviders() {
                   <Button
                     variant={provider.enabled ? 'soft-warning' : 'soft-success'}
                     size="compact"
+                    aria-label={`${provider.enabled ? 'Disable' : 'Enable'} ${provider.name}`}
                     onClick={() => handleToggleEnabled(provider)}
                     loading={isBusy(`enabled:${provider.id}`)}
                   >
@@ -444,7 +502,8 @@ export default function AIProviders() {
                   <Button
                     variant="soft-info"
                     size="compact"
-                    onClick={() => handleSetActive(provider.id)}
+                    aria-label={`Set Default for ${provider.name}`}
+                    onClick={e => handleSetActive(provider.id, e.currentTarget)}
                     loading={isBusy('active')}
                   >
                     Set Default
@@ -452,6 +511,8 @@ export default function AIProviders() {
                 )}
 
                 <Button
+                  id={controlId('edit', provider.id)}
+                  aria-label={`Edit ${provider.name}`}
                   variant="secondary"
                   size="compact"
                   onClick={() => { setEditingProvider(provider); setShowForm(true) }}
@@ -462,6 +523,8 @@ export default function AIProviders() {
                 <Button
                   variant="soft-danger"
                   size="compact"
+                  aria-label={`Delete ${provider.name}`}
+                  id={controlId('delete', provider.id)}
                   onClick={() => setDeleteProvider(provider)}
                   loading={isBusy(`delete:${provider.id}`)}
                 >

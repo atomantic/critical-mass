@@ -74,12 +74,12 @@ it('marks legacy CLI providers unavailable and permits explicit API conversion o
   render(<Providers />)
   const legacy = within((await screen.findByRole('heading', { name: 'Old CLI' })).closest('.rounded-lg'))
   expect(legacy.getByRole('status').textContent).toMatch(/CLI providers are unsupported/)
-  expect(legacy.queryByRole('button', { name: /^(Test|Enable|Disable|Set Default)$/ })).toBeNull()
-  expect(legacy.getByRole('button', { name: 'Delete' })).toBeTruthy()
+  expect(legacy.queryByRole('button', { name: /^(Test|Enable|Disable|Set Default)( |$)/ })).toBeNull()
+  expect(legacy.getByRole('button', { name: 'Delete Old CLI' })).toBeTruthy()
 
-  fireEvent.click(button('Test'))
+  fireEvent.click(button('Test Working API'))
   await waitFor(() => expect(api.calls.some(call => call.method === 'POST' && new URL(call.url).pathname === '/api/providers/api/test')).toBe(true))
-  fireEvent.click(legacy.getByRole('button', { name: 'Edit' }))
+  fireEvent.click(legacy.getByRole('button', { name: 'Edit Old CLI' }))
   const dialog = within(screen.getByRole('dialog', { name: 'Edit Provider' }))
   expect(dialog.getByText(/Enter an API endpoint and save to convert it/)).toBeTruthy()
   expect(dialog.queryByLabelText('Command *')).toBeNull()
@@ -156,7 +156,7 @@ it('clears the redacted API key and prompts for a new one when editing a keyed p
     activeProvider: 'keyed',
   })
   render(<Providers />)
-  fireEvent.click(await screen.findByRole('button', { name: 'Edit' }))
+  fireEvent.click(await screen.findByRole('button', { name: /^Edit / }))
   const dialog = within(screen.getByRole('dialog', { name: 'Edit Provider' }))
   const apiKeyInput = dialog.getByLabelText('API Key')
 
@@ -197,7 +197,7 @@ it('prompts for a new API key when the stored endpoint of a keyed provider canno
     activeProvider: 'keyed',
   })
   render(<Providers />)
-  fireEvent.click(await screen.findByRole('button', { name: 'Edit' }))
+  fireEvent.click(await screen.findByRole('button', { name: /^Edit / }))
   const dialog = within(screen.getByRole('dialog', { name: 'Edit Provider' }))
   const apiKeyInput = dialog.getByLabelText('API Key')
   expect(apiKeyInput.value).toBe('[REDACTED]')
@@ -256,7 +256,7 @@ it('shows a default model missing from the model list and allows clearing it to 
     activeProvider: 'stale',
   })
   render(<Providers />)
-  fireEvent.click(await screen.findByRole('button', { name: 'Edit' }))
+  fireEvent.click(await screen.findByRole('button', { name: /^Edit / }))
   const dialog = within(screen.getByRole('dialog', { name: 'Edit Provider' }))
   const select = dialog.getByLabelText('Default Model')
   expect(select.value).toBe('old-model')
@@ -328,7 +328,7 @@ it('shows inline probe errors without closing the modal and clears prior probe r
     activeProvider: 'keyed',
   })
   render(<Providers />)
-  fireEvent.click(await screen.findByRole('button', { name: 'Edit' }))
+  fireEvent.click(await screen.findByRole('button', { name: /^Edit / }))
   const dialog = within(screen.getByRole('dialog', { name: 'Edit Provider' }))
 
   // Initial same-origin probe succeeds and sends providerId + [REDACTED].

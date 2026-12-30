@@ -402,7 +402,7 @@ describe('StatusAlert adoption across dynamic feedback banners', () => {
         : Response.json({ success: false, error: 'Connection refused' }),
     })
     renderWithToasts(<Providers />)
-    const testBtn = await screen.findByRole('button', { name: 'Test' })
+    const testBtn = await screen.findByRole('button', { name: 'Test Local LLM' })
     fireEvent.click(testBtn)
     const status = await screen.findByRole('status')
     expect(status.textContent).toContain('Available (1.2)')
