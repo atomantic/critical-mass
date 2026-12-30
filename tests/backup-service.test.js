@@ -963,54 +963,79 @@ describe('backup-service — pruneBackups retention', () => {
       // The GET listing reads only each manifest (one `-p` per archive), never every accounting file (#2530).
       assert.equal(memberReads(), 5, 'shallow listing extracts the manifest only');
 
-      // Retention is deep (an unrestorable archive must not displace a usable one),
-      // but reuses the shallow listing's parsed archive metadata without re-running
-      // unzip -tq or re-reading the manifest, then caches the deep verdict too.
+      // Retention is deep (an unrestorable archive must not displace a usable one) and
+      // therefore tests once more, then is cached too.
       await pruneBackups(5);
       await pruneBackups(5);
-      assert.equal(integrityTests(), 5, 'deep check reuses shallow validation without re-running unzip -tq');
-      assert.equal(memberReads(), 5, 'deep check does not re-read the manifest');
+      assert.equal(integrityTests(), 10);
     });
 
-    it('reuses shallow metadata for deep payload validation, retries transient deep failures, and evicts metadata on change', async (t) => {
+    it('preserves full deep validation on first deep use so a same-size/same-mtime corrupt replacement cannot displace the last usable backup', async () => {
       clearSeedBackups();
-      const { ledgerOf } = require('./helpers/ledger-fixture');
-      const sourceDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-shallow-deep-payload-'));
-      t.after(() => fs.rmSync(sourceDir, { recursive: true, force: true }));
-      fs.writeFileSync(path.join(sourceDir, 'backup-manifest.json'), JSON.stringify({
-        manifestVersion: 1, createdAt: '2026-01-01T00:00:00Z', config: {},
-      }));
-      fs.mkdirSync(path.join(sourceDir, 'coinbase', 'BTC-USDC'), { recursive: true });
-      fs.writeFileSync(path.join(sourceDir, 'coinbase', 'BTC-USDC', 'fill-ledger.json'), JSON.stringify(ledgerOf('t1')));
-      const archiveName = `backup-${prefix}-payload-reuse.zip`;
-      const archivePath = path.join(BACKUP_DIR, archiveName);
-      assert.equal(spawnSync('zip', ['-r', '-q', archivePath, '.'], { cwd: sourceDir }).status, 0);
-      created.push(archivePath);
+      const base = Date.UTC(2026, 0, 1, 0, 0, 0);
+      const olderName = `backup-2026-01-01T00-00-01-${prefix}-older.zip`;
+      const newerName = `backup-2026-01-01T00-00-02-${prefix}-newer.zip`;
+      makeBackup(olderName, base);
+      makeBackup(newerName, base + 1000);
+      const olderPath = path.join(BACKUP_DIR, olderName);
+      const newerPath = path.join(BACKUP_DIR, newerName);
 
-      // Shallow listing runs unzip -tq and -p once, without extracting accounting payloads.
-      assert.deepEqual((await listBackups()).map((b) => b.filename), [archiveName]);
-      assert.equal(integrityTests(), 1);
-      assert.equal(memberReads(), 1);
+      // Shallow listing caches both manifest-only archives (no accounting members).
+      assert.deepEqual((await listBackups()).map((b) => b.filename), [newerName, olderName]);
+      assert.equal(integrityTests(), 2);
 
-      // A transient deep failure (e.g. unwritable tmpdir) does not poison the cache
-      // and still reuses cached shallow metadata without re-running unzip -tq.
-      const tmpdirMock = t.mock.method(os, 'tmpdir', () => path.join(DATA_DIR, '__no_such_tmp_shallow_reuse__'));
-      assert.deepEqual(await listBackups({ deep: true }), []);
-      assert.equal(integrityTests(), 1, 'transient deep check reused shallow metadata');
-      tmpdirMock.mock.restore();
+      // Replace the newer archive with corrupt bytes while retaining its exact size and mtime.
+      const before = fs.statSync(newerPath);
+      fs.writeFileSync(newerPath, Buffer.alloc(before.size, 0x58));
+      fs.utimesSync(newerPath, before.atime, before.mtime);
+      const after = fs.statSync(newerPath);
+      assert.equal(after.size, before.size);
+      assert.equal(after.mtimeMs, before.mtimeMs);
 
-      // Retry succeeds, runs payload extraction once, and still does not re-run unzip -tq or -p.
-      assert.deepEqual((await listBackups({ deep: true })).map((b) => b.filename), [archiveName]);
-      assert.equal(integrityTests(), 1, 'retry after transient failure still reused shallow metadata');
-      assert.equal(memberReads(), 1, 'manifest was not re-read');
-      assert.equal(fs.readFileSync(logFile, 'utf8').split('\n').filter((line) => line === '-q').length, 1);
+      // First deep use (retention) must run full independent validation on disk,
+      // reject the corrupt replacement, and keep the last usable older backup.
+      assert.deepEqual(await pruneBackups(1), { pruned: 0, remaining: 1 });
+      assert.equal(fs.existsSync(olderPath), true, 'last usable backup must not be displaced');
+      assert.equal(integrityTests(), 4, 'deep validation independently re-tested both archives');
+    });
 
-      // Changing size/mtime evicts both verdicts and shallow metadata so the archive is re-tested.
-      const before = fs.statSync(archivePath);
-      fs.writeFileSync(archivePath, 'corrupted-after-change');
-      fs.utimesSync(archivePath, before.atime, before.mtime);
-      assert.deepEqual(await listBackups(), []);
-      assert.equal(integrityTests(), 2, 'changed archive evicted cached shallow metadata and re-tested');
+    it('shares the concurrency cap of 4 across overlapping shallow and deep callers', async () => {
+      clearSeedBackups();
+      const base = Date.UTC(2026, 0, 1, 0, 0, 0);
+      const expectedNewestFirst = [];
+      for (let i = 0; i < 8; i++) {
+        const name = `backup-2026-01-01T00-00-0${i + 1}-shared-cap-${i}.zip`;
+        makeBackup(name, base + i * 1000);
+        expectedNewestFirst.unshift(name);
+      }
+
+      const realUnzip = spawnSync('which', ['unzip'], { env: { PATH: originalPath } }).stdout.toString().trim();
+      const traceFile = path.join(fakeBin, 'shared-concurrency.log');
+      fs.writeFileSync(
+        path.join(fakeBin, 'unzip'),
+        `#!/bin/sh\necho "$1" >> "${logFile}"\nif [ "$1" = "-tq" ]; then\n  echo "+ $$" >> "${traceFile}"\n  sleep 0.06\n  echo "- $$" >> "${traceFile}"\nfi\nexec ${realUnzip} "$@"\n`,
+        { mode: 0o755 },
+      );
+
+      const [shallowListed, deepListed] = await Promise.all([
+        listBackups({ deep: false }),
+        listBackups({ deep: true }),
+      ]);
+
+      assert.deepEqual(shallowListed.map((b) => b.filename), expectedNewestFirst);
+      assert.deepEqual(deepListed.map((b) => b.filename), expectedNewestFirst);
+
+      let active = 0;
+      let maxActive = 0;
+      for (const line of fs.readFileSync(traceFile, 'utf8').trim().split('\n')) {
+        if (line.startsWith('+')) {
+          active++;
+          if (active > maxActive) maxActive = active;
+        } else if (line.startsWith('-')) {
+          active--;
+        }
+      }
+      assert.ok(maxActive >= 2 && maxActive <= 4, `expected shared global concurrency in [2, 4] across shallow+deep callers, got maxActive=${maxActive}`);
     });
 
     it('bounds cold listing validation concurrency to 4 while preserving newest-first order and speeding up over serial', async () => {

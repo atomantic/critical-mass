@@ -49,11 +49,51 @@ const {
   restoreFundStateBackupAsync,
   snapshotFundStateBackupAsync,
 } = require('./fund-state-snapshots');
-const { checkArchiveRestorableAsync, validateBackupArchiveAsync } = require('./backup-archive');
+const { validateBackupArchiveAsync } = require('./backup-archive');
 const { stageRestore, applyStagedAsync, inspectBackup } = require('./backup-restore');
 
 const ARCHIVE_VALIDATION_CONCURRENCY = 4;
 const ARCHIVE_STAT_CONCURRENCY = 8;
+
+/**
+ * Shared semaphore capping concurrent archive validations across all callers
+ * (shallow listing, deep retention, schedule anchor, and finalization) so
+ * overlapping requests never exceed `ARCHIVE_VALIDATION_CONCURRENCY` parallel
+ * `unzip` validation flows. Uses slot handoff so a waking waiter cannot race
+ * a newly arriving caller past `limit`.
+ * @param {number} limit
+ */
+const createConcurrencyLimiter = (limit) => {
+  let active = 0;
+  /** @type {Array<() => void>} */
+  const waiters = [];
+  /**
+   * @template T
+   * @param {() => Promise<T>} fn
+   * @returns {Promise<T>}
+   */
+  return async (fn) => {
+    if (active >= limit) {
+      await new Promise((resolve) => {
+        waiters.push(() => resolve(undefined));
+      });
+    } else {
+      active++;
+    }
+    try {
+      return await fn();
+    } finally {
+      const next = waiters.shift();
+      if (next) {
+        next();
+      } else {
+        active--;
+      }
+    }
+  };
+};
+
+const runArchiveValidation = createConcurrencyLimiter(ARCHIVE_VALIDATION_CONCURRENCY);
 
 /**
  * Add the manifest to an already-created archive. Written from a staging
@@ -107,15 +147,6 @@ const appendManifest = async (zipPath, manifest) => {
  */
 const archiveValidityCache = new Map();
 
-/**
- * Shallow validation metadata (`{ entries, members }`) keyed by the shallow
- * validity key, so a subsequent deep check on the same unchanged archive skips
- * re-running `unzip -tq`, `unzip -Z1`, and `unzip -p` and runs only
- * `checkArchiveRestorableAsync`.
- * @type {Map<string, { entries: string[], members: Map<string, string> }>}
- */
-const shallowArchiveMetadataCache = new Map();
-
 const archiveValidityKey = (filePath, stats, deep = true) => `${filePath}:${stats.mtimeMs}:${stats.size}${deep ? '' : ':shallow'}`;
 
 /** In-flight async validations keyed like archiveValidityCache, so concurrent listings share one test. */
@@ -137,26 +168,13 @@ const pendingArchiveValidity = new Map();
 const isArchiveListableAsync = async (filePath, stats, { deep = true } = {}) => {
   const key = archiveValidityKey(filePath, stats, deep);
   if (archiveValidityCache.has(key)) return archiveValidityCache.get(key);
-  const deepKey = archiveValidityKey(filePath, stats, true);
-  const shallowKey = archiveValidityKey(filePath, stats, false);
-  if (!deep && archiveValidityCache.get(deepKey) === true) return true;
-  if (deep && archiveValidityCache.get(shallowKey) === false) return false;
+  if (!deep && archiveValidityCache.get(archiveValidityKey(filePath, stats, true)) === true) return true;
+  if (deep && archiveValidityCache.get(archiveValidityKey(filePath, stats, false)) === false) return false;
   if (!pendingArchiveValidity.has(key)) {
-    const cachedShallow = deep ? shallowArchiveMetadataCache.get(shallowKey) : undefined;
-    const validation = cachedShallow
-      ? checkArchiveRestorableAsync(filePath, cachedShallow, { deep: true })
-      : validateBackupArchiveAsync(filePath, { allowLegacy: true, deep });
-    const pending = validation
-      .then(({ ok, transient, entries, members }) => {
+    const pending = runArchiveValidation(() => validateBackupArchiveAsync(filePath, { allowLegacy: true, deep }))
+      .then(({ ok, transient }) => {
         // A failure of this machine is retried, not remembered against the archive.
-        if (!transient) {
-          archiveValidityCache.set(key, ok);
-          if (!deep && ok && entries && members) {
-            shallowArchiveMetadataCache.set(shallowKey, { entries, members });
-          } else if (deep) {
-            shallowArchiveMetadataCache.delete(shallowKey);
-          }
-        }
+        if (!transient) archiveValidityCache.set(key, ok);
         return ok;
       })
       .finally(() => pendingArchiveValidity.delete(key));
@@ -165,13 +183,10 @@ const isArchiveListableAsync = async (filePath, stats, { deep = true } = {}) => 
   return pendingArchiveValidity.get(key);
 };
 
-/** Drop verdicts and shallow metadata for archive states that no longer exist so caches cannot grow without bound. */
+/** Drop verdicts for archive states that no longer exist so the cache cannot grow without bound. */
 const pruneArchiveValidityCache = (liveKeys) => {
   for (const key of archiveValidityCache.keys()) {
     if (!liveKeys.has(key)) archiveValidityCache.delete(key);
-  }
-  for (const key of shallowArchiveMetadataCache.keys()) {
-    if (!liveKeys.has(key)) shallowArchiveMetadataCache.delete(key);
   }
 };
 
@@ -264,7 +279,7 @@ const finalizeBackup = async (snapshot) => {
       return { success: false, error: appended.error };
     }
 
-    const validation = await validateBackupArchiveAsync(zipPath);
+    const validation = await runArchiveValidation(() => validateBackupArchiveAsync(zipPath));
     if (!validation.ok) {
       await fs.promises.rm(zipPath, { force: true });
       return { success: false, error: `Backup validation failed: ${validation.error}` };
