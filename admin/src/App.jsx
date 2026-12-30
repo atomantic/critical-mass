@@ -51,7 +51,7 @@ const globalRoutes = [
   { path: routePaths.overview, render: props => <Overview {...props} /> },
   { path: routePaths.globalKeys, render: props => <ExchangeKeysPage funds={props.funds} onSave={props.refreshFunds} /> },
   { path: routePaths.globalKeysExchange, render: props => <ExchangeKeysPage funds={props.funds} onSave={props.refreshFunds} /> },
-  { path: routePaths.presets, Page: AggressivenessPresets },
+  { path: routePaths.presets, render: props => <AggressivenessPresets funds={props.funds} fundsLoaded={props.fundsLoaded} fundsError={props.fundsError} refreshFunds={props.refreshFunds} /> },
   { path: routePaths.notifications, Page: NotificationsConfig },
   { path: routePaths.backups, Page: BackupRestore },
   { path: routePaths.systems, Page: Systems },

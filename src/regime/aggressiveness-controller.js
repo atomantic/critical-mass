@@ -20,7 +20,7 @@
  */
 
 const { AGGRESSIVENESS_LEVELS, presetValueMatches } = require('../../shared/regime-fields.mjs');
-const { PRESET_KEYS, presetValueOf, detectLevelByValues } = require('../config/regime-preset-contract');
+const { PRESET_KEYS, presetValueOf, resolveFundAggressivenessLevel } = require('../config/regime-preset-contract');
 const { validateRegimeConfig } = require('../config/config-validator');
 const { computeTrendLevel, createCashGate, trendIsUp, trendIsDown, MIN_CLOSES } = require('./trend-level');
 const { computeUsedCash, pacedMultiplier, ladderShare } = require('./cash-pacing');
@@ -171,9 +171,7 @@ const createAggressivenessController = ({
    * @param {Record<string, Record<string, number>>} presets
    * @returns {Level|null}
    */
-  const levelOf = (presets) => (isFollowing() && isLevel(config.aggressiveness)
-    ? config.aggressiveness
-    : detectLevelByValues(config, presets));
+  const levelOf = (presets) => resolveFundAggressivenessLevel(config, presets);
 
   let currentLevel = levelOf(getPresets());
 
