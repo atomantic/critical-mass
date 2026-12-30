@@ -21,7 +21,10 @@ const {
   getBaseCurrency,
   getQuoteCurrency,
 } = require('../config/config-utils');
-const { resolveFundAggressivenessLevel } = require('../config/regime-preset-contract');
+const {
+  resolveFundAggressivenessLevel,
+  isAggressivenessAutoFollowConfigured,
+} = require('../config/regime-preset-contract');
 const { createContextLogger } = require('../logger');
 const { shouldAutoResumeRegime } = require('../shared-utils');
 const { isPlainObject, isFiniteNumber } = require('../value-guards');
@@ -144,6 +147,7 @@ module.exports = (app, deps) => {
       const hasRegimeConfig = !!(config.regime && Object.keys(config.regime).length > 0);
       const aggressivenessLevel = hasRegimeConfig ? resolveFundAggressivenessLevel(config.regime, presets) : null;
       const aggressivenessAutoFollow = config.regime?.aggressivenessAutoFollow === true;
+      const aggressivenessAutoFollowEligible = hasRegimeConfig && isAggressivenessAutoFollowConfigured(config.regime);
       const engineDown = getEngineDown(exchange);
       // Surface fund lifecycle from saved regime state so the UI can render
       // Draining/Closed badges without an extra round-trip. A corrupt fund file
@@ -172,6 +176,7 @@ module.exports = (app, deps) => {
         hasRegimeConfig,
         aggressivenessLevel,
         aggressivenessAutoFollow,
+        aggressivenessAutoFollowEligible,
         lifecycle,
         lifecycleChangedAt: regimeState?.position?.lifecycleChangedAt || null,
         lifecycleReason: regimeState?.position?.lifecycleReason || null,

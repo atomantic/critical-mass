@@ -89,12 +89,29 @@ const resolveFundAggressivenessLevel = (config, presets) => (
     : detectLevelByValues(config, presets)
 );
 
+/**
+ * Whether a fund's regime config enables the prerequisites for the
+ * aggressiveness controller (Macro Regime and Long-Term Bias) alongside
+ * Auto-follow. Matches the config checks in aggressiveness-controller's
+ * `inactiveReason`: when false, `refreshOnce` returns early and Auto-follow
+ * will not reapply presets even if the fund is running. Runtime activation
+ * still depends on a live running engine and macro regime instance.
+ * @param {Record<string, any> | null | undefined} config
+ * @returns {boolean}
+ */
+const isAggressivenessAutoFollowConfigured = (config) => (
+  config?.aggressivenessAutoFollow === true
+  && Boolean(config?.macroEnabled)
+  && config?.longTermBiasEnabled !== false
+);
+
 module.exports = {
   DEFAULT_AGGRESSIVENESS_PRESETS,
   presetValueOf,
   isAggressivenessLevel,
   detectLevelByValues,
   resolveFundAggressivenessLevel,
+  isAggressivenessAutoFollowConfigured,
   RETIRED_PRESET_FIELD_RULES,
   MERGE_PROXIMITY_BOUNDS,
   PRESET_KEYS,

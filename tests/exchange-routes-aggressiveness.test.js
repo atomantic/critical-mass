@@ -286,4 +286,78 @@ describe('GET /api/exchanges aggressiveness metadata', () => {
     assert.equal(byPair['STOPPED-AF-USDC'].aggressivenessAutoFollow, true);
     assert.equal(byPair['STOPPED-AF-USDC'].regimeRunning, false);
   });
+
+  it('reports aggressivenessAutoFollowEligible only when Macro Regime and Long-Term Bias are enabled', async () => {
+    const app = setupConfig({
+      exchanges: {
+        coinbase: {
+          pairs: {
+            // Eligible: auto-follow + macroEnabled=true + default longTermBiasEnabled (true)
+            'ELIGIBLE-USDC': {
+              productId: 'ELIGIBLE-USDC',
+              dryRun: false,
+              regime: {
+                ...DEFAULT_AGGRESSIVENESS_PRESETS.moderate,
+                aggressiveness: 'moderate',
+                aggressivenessAutoFollow: true,
+                macroEnabled: true,
+              },
+            },
+            // Inactive: auto-follow enabled, but macroEnabled=false (controller refreshOnce returns early)
+            'MACRO-OFF-USDC': {
+              productId: 'MACRO-OFF-USDC',
+              dryRun: false,
+              regime: {
+                ...DEFAULT_AGGRESSIVENESS_PRESETS.moderate,
+                aggressiveness: 'moderate',
+                aggressivenessAutoFollow: true,
+                macroEnabled: false,
+                longTermBiasEnabled: true,
+              },
+            },
+            // Inactive: auto-follow + macroEnabled=true, but longTermBiasEnabled=false
+            'BIAS-OFF-USDC': {
+              productId: 'BIAS-OFF-USDC',
+              dryRun: false,
+              regime: {
+                ...DEFAULT_AGGRESSIVENESS_PRESETS.moderate,
+                aggressiveness: 'moderate',
+                aggressivenessAutoFollow: true,
+                macroEnabled: true,
+                longTermBiasEnabled: false,
+              },
+            },
+            // Manual: macro + bias enabled, but auto-follow is off
+            'MANUAL-MACRO-USDC': {
+              productId: 'MANUAL-MACRO-USDC',
+              dryRun: false,
+              regime: {
+                ...DEFAULT_AGGRESSIVENESS_PRESETS.moderate,
+                aggressiveness: 'moderate',
+                aggressivenessAutoFollow: false,
+                macroEnabled: true,
+                longTermBiasEnabled: true,
+              },
+            },
+          },
+        },
+      },
+    });
+
+    const res = await invoke(app, 'GET /api/exchanges');
+    assert.equal(res.statusCode, 200);
+    const byPair = Object.fromEntries(res.body.exchanges.map((fund) => [fund.pair, fund]));
+
+    assert.equal(byPair['ELIGIBLE-USDC'].aggressivenessAutoFollow, true);
+    assert.equal(byPair['ELIGIBLE-USDC'].aggressivenessAutoFollowEligible, true);
+
+    assert.equal(byPair['MACRO-OFF-USDC'].aggressivenessAutoFollow, true);
+    assert.equal(byPair['MACRO-OFF-USDC'].aggressivenessAutoFollowEligible, false);
+
+    assert.equal(byPair['BIAS-OFF-USDC'].aggressivenessAutoFollow, true);
+    assert.equal(byPair['BIAS-OFF-USDC'].aggressivenessAutoFollowEligible, false);
+
+    assert.equal(byPair['MANUAL-MACRO-USDC'].aggressivenessAutoFollow, false);
+    assert.equal(byPair['MANUAL-MACRO-USDC'].aggressivenessAutoFollowEligible, false);
+  });
 });

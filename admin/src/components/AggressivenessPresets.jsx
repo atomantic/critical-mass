@@ -80,7 +80,9 @@ function FundConfigChip({ fund, duplicatePairs, chipClass }) {
   const to = `/${encodeURIComponent(exchange)}/${encodeURIComponent(pair)}/config`
   const name = formatFundChipName(fund, duplicatePairs)
   const statusTag = fund.aggressivenessAutoFollow === true
-    ? (fund.regimeRunning ? 'Auto-follow' : 'Auto-follow, stopped')
+    ? (fund.aggressivenessAutoFollowEligible !== true
+      ? 'Auto-follow, inactive'
+      : fund.regimeRunning ? 'Auto-follow, eligible' : 'Auto-follow, stopped')
     : fund.regimeRunning
       ? (fund.dryRun ? 'Manual, paper' : 'Manual')
       : 'Manual, stopped'
@@ -125,8 +127,9 @@ function TierFleetHeader({
       summaryText = '0 funds'
     } else {
       const parts = []
-      if (impact.affectedCount > 0) parts.push(`${impact.affectedCount} auto-follow running`)
+      if (impact.affectedCount > 0) parts.push(`${impact.affectedCount} auto-follow eligible`)
       if (impact.stoppedAutoFollowCount > 0) parts.push(`${impact.stoppedAutoFollowCount} stopped auto-follow`)
+      if (impact.inactiveAutoFollowCount > 0) parts.push(`${impact.inactiveAutoFollowCount} inactive auto-follow`)
       if (impact.manualCount > 0) parts.push(`${impact.manualCount} manual`)
       summaryText = parts.join(' · ')
     }

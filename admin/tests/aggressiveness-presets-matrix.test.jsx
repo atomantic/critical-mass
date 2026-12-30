@@ -23,6 +23,7 @@ const SAMPLE_FUNDS = [
     regimeRunning: true,
     aggressivenessLevel: 'conservative',
     aggressivenessAutoFollow: false,
+    aggressivenessAutoFollowEligible: false,
   },
   {
     name: 'coinbase',
@@ -32,6 +33,7 @@ const SAMPLE_FUNDS = [
     regimeRunning: true,
     aggressivenessLevel: 'moderate',
     aggressivenessAutoFollow: true,
+    aggressivenessAutoFollowEligible: true,
   },
   {
     name: 'gemini',
@@ -41,6 +43,7 @@ const SAMPLE_FUNDS = [
     regimeRunning: true,
     aggressivenessLevel: 'moderate',
     aggressivenessAutoFollow: false,
+    aggressivenessAutoFollowEligible: false,
   },
   {
     name: 'coinbase',
@@ -50,6 +53,7 @@ const SAMPLE_FUNDS = [
     regimeRunning: false,
     aggressivenessLevel: 'moderate',
     aggressivenessAutoFollow: true,
+    aggressivenessAutoFollowEligible: true,
   },
   {
     name: 'coinbase',
@@ -59,6 +63,7 @@ const SAMPLE_FUNDS = [
     regimeRunning: true,
     aggressivenessLevel: 'aggressive',
     aggressivenessAutoFollow: true,
+    aggressivenessAutoFollowEligible: true,
   },
   {
     name: 'coinbase',
@@ -68,6 +73,7 @@ const SAMPLE_FUNDS = [
     regimeRunning: true,
     aggressivenessLevel: null,
     aggressivenessAutoFollow: false,
+    aggressivenessAutoFollowEligible: false,
   },
 ]
 
@@ -112,8 +118,8 @@ describe('AggressivenessPresets fleet impact and side-by-side matrix', () => {
     expect(btcLink.getAttribute('href')).toBe('/coinbase/BTC-USDC/config')
 
     const moderateHeader = within(container.querySelector('[data-tier-header="moderate"]'))
-    expect(moderateHeader.getByText('1 auto-follow running · 1 stopped auto-follow · 1 manual')).toBeTruthy()
-    expect(moderateHeader.getByRole('link', { name: 'ETH-USDC (Auto-follow)' }).getAttribute('href')).toBe('/coinbase/ETH-USDC/config')
+    expect(moderateHeader.getByText('1 auto-follow eligible · 1 stopped auto-follow · 1 manual')).toBeTruthy()
+    expect(moderateHeader.getByRole('link', { name: 'ETH-USDC (Auto-follow, eligible)' }).getAttribute('href')).toBe('/coinbase/ETH-USDC/config')
     expect(moderateHeader.getByRole('link', { name: 'LINK-USDC (Auto-follow, stopped)' }).getAttribute('href')).toBe('/coinbase/LINK-USDC/config')
     expect(moderateHeader.queryByRole('link', { name: 'SOL-USDC (Manual)' })).toBeNull()
 
@@ -124,8 +130,8 @@ describe('AggressivenessPresets fleet impact and side-by-side matrix', () => {
     expect(moderateHeader.queryByRole('link', { name: 'SOL-USDC (Manual)' })).toBeNull()
 
     const aggressiveHeader = within(container.querySelector('[data-tier-header="aggressive"]'))
-    expect(aggressiveHeader.getByText('1 auto-follow running')).toBeTruthy()
-    expect(aggressiveHeader.getByRole('link', { name: 'AVAX-USDC (Auto-follow)' }).getAttribute('href')).toBe('/coinbase/AVAX-USDC/config')
+    expect(aggressiveHeader.getByText('1 auto-follow eligible')).toBeTruthy()
+    expect(aggressiveHeader.getByRole('link', { name: 'AVAX-USDC (Auto-follow, eligible)' }).getAttribute('href')).toBe('/coinbase/AVAX-USDC/config')
 
     const maximumHeader = within(container.querySelector('[data-tier-header="maximum"]'))
     expect(maximumHeader.getByText('0 funds')).toBeTruthy()
@@ -162,10 +168,10 @@ describe('AggressivenessPresets fleet impact and side-by-side matrix', () => {
     expect(modifiedCell.getAttribute('data-modified')).toBe('true')
     expect(within(modifiedCell).getByText('was 12')).toBeTruthy()
 
-    // StickySaveBar shows modified tier, field, and running auto-follow affected funds
+    // StickySaveBar shows modified tier, field, and qualified potential auto-follow impact
     const saveBar = within(container.querySelector('[data-settings-save-bar]'))
     expect(saveBar.getByRole('status').textContent).toContain('1 tier changed (Aggressive: Entry Offset (bps))')
-    expect(saveBar.getByRole('status').textContent).toContain('Affects 1 running auto-follow fund (AVAX-USDC)')
+    expect(saveBar.getByRole('status').textContent).toContain('May affect 1 configured auto-follow fund (AVAX-USDC)')
 
     // Expandable diff summary inside SaveBar
     fireEvent.click(saveBar.getByRole('button', { name: 'View diff' }))
@@ -174,7 +180,7 @@ describe('AggressivenessPresets fleet impact and side-by-side matrix', () => {
     expect(diffPanel.textContent).toContain('Aggressive')
     expect(diffPanel.textContent).toContain('Entry Offset (bps)')
     expect(diffPanel.textContent).toContain('12 → 10')
-    expect(diffPanel.textContent).toContain('Running auto-follow (will reapply): AVAX-USDC')
+    expect(diffPanel.textContent).toContain('Configured auto-follow (applies if running & eligible): AVAX-USDC')
 
     // Per-tier Reset restores Aggressive and hides StickySaveBar
     fireEvent.click(screen.getByRole('button', { name: 'Reset Aggressive tier' }))
@@ -202,7 +208,7 @@ describe('AggressivenessPresets fleet impact and side-by-side matrix', () => {
     expect(refreshFunds).toHaveBeenCalledTimes(1)
   })
 
-  it('distinguishes manual non-followers and stopped auto-follow funds from running auto-follow affected funds', async () => {
+  it('distinguishes manual non-followers, inactive controllers, and stopped auto-follow funds from eligible auto-follow funds', async () => {
     const funds = [
       {
         name: 'coinbase',
@@ -212,6 +218,7 @@ describe('AggressivenessPresets fleet impact and side-by-side matrix', () => {
         regimeRunning: true,
         aggressivenessLevel: 'conservative',
         aggressivenessAutoFollow: false,
+        aggressivenessAutoFollowEligible: false,
       },
       {
         name: 'coinbase',
@@ -221,6 +228,18 @@ describe('AggressivenessPresets fleet impact and side-by-side matrix', () => {
         regimeRunning: false,
         aggressivenessLevel: 'maximum',
         aggressivenessAutoFollow: true,
+        aggressivenessAutoFollowEligible: true,
+      },
+      {
+        name: 'coinbase',
+        exchange: 'coinbase',
+        pair: 'XRP-USDC',
+        dryRun: false,
+        regimeRunning: true,
+        aggressivenessLevel: 'aggressive',
+        aggressivenessAutoFollow: true,
+        // Macro Regime or Long-Term Bias off -> controller refreshOnce returns early
+        aggressivenessAutoFollowEligible: false,
       },
       {
         name: 'coinbase',
@@ -230,6 +249,7 @@ describe('AggressivenessPresets fleet impact and side-by-side matrix', () => {
         regimeRunning: true,
         aggressivenessLevel: 'moderate',
         aggressivenessAutoFollow: true,
+        aggressivenessAutoFollowEligible: true,
       },
       {
         name: 'gemini',
@@ -239,6 +259,7 @@ describe('AggressivenessPresets fleet impact and side-by-side matrix', () => {
         regimeRunning: true,
         aggressivenessLevel: 'moderate',
         aggressivenessAutoFollow: false,
+        aggressivenessAutoFollowEligible: false,
       },
       {
         name: 'coinbase',
@@ -248,6 +269,7 @@ describe('AggressivenessPresets fleet impact and side-by-side matrix', () => {
         regimeRunning: false,
         aggressivenessLevel: 'moderate',
         aggressivenessAutoFollow: true,
+        aggressivenessAutoFollowEligible: true,
       },
     ]
     mockApi(['GET /api/presets/aggressiveness'], async () => jsonReply({ presets: FULL_PRESETS }))
@@ -258,26 +280,38 @@ describe('AggressivenessPresets fleet impact and side-by-side matrix', () => {
       </BrowserRouter>,
     )
 
-    // 1. Editing a tier with only a running manual non-follower reports 0 affected
+    // 1. Editing a tier with only a running manual non-follower reports 0 eligible
     fireEvent.change(await screen.findByLabelText('Conservative k Factor'), { target: { value: '0.75' } })
     let saveBar = within(container.querySelector('[data-settings-save-bar]'))
-    expect(saveBar.getByRole('status').textContent).toContain('Affects 0 running auto-follow funds (1 manual unchanged)')
+    expect(saveBar.getByRole('status').textContent).toContain('0 eligible auto-follow funds (1 manual unchanged)')
     fireEvent.click(saveBar.getByRole('button', { name: 'View diff' }))
     expect(container.querySelector('[data-save-bar-diff]').textContent).toContain('Manual matching (unchanged by preset save): BTC-USDC')
 
-    // Reset conservative, then edit Maximum (only a stopped auto-follow fund)
+    // 2. Editing a tier with only a running auto-follow fund whose controller is inactive (e.g. macroEnabled=false)
+    //    reports 0 eligible auto-follow funds and never claims it will reapply
     fireEvent.click(screen.getByRole('button', { name: 'Reset Conservative tier' }))
+    const aggressiveHeader = within(container.querySelector('[data-tier-header="aggressive"]'))
+    expect(aggressiveHeader.getByText('1 inactive auto-follow')).toBeTruthy()
+    expect(aggressiveHeader.getByRole('link', { name: 'XRP-USDC (Auto-follow, inactive)' })).toBeTruthy()
+    fireEvent.change(screen.getByLabelText('Aggressive k Factor'), { target: { value: '0.55' } })
+    saveBar = within(container.querySelector('[data-settings-save-bar]'))
+    expect(saveBar.getByRole('status').textContent).toContain('0 eligible auto-follow funds (1 inactive auto-follow)')
+    fireEvent.click(saveBar.getByRole('button', { name: 'View diff' }))
+    expect(container.querySelector('[data-save-bar-diff]').textContent).toContain('Inactive auto-follow (Macro Regime or Long-Term Bias off): XRP-USDC')
+
+    // 3. Reset aggressive, then edit Maximum (only a stopped eligible auto-follow fund)
+    fireEvent.click(screen.getByRole('button', { name: 'Reset Aggressive tier' }))
     fireEvent.change(screen.getByLabelText('Maximum k Factor'), { target: { value: '0.35' } })
     saveBar = within(container.querySelector('[data-settings-save-bar]'))
-    expect(saveBar.getByRole('status').textContent).toContain('Affects 0 running auto-follow funds (1 stopped auto-follow)')
+    expect(saveBar.getByRole('status').textContent).toContain('0 eligible auto-follow funds (1 stopped auto-follow)')
     fireEvent.click(saveBar.getByRole('button', { name: 'View diff' }))
-    expect(container.querySelector('[data-save-bar-diff]').textContent).toContain('Stopped auto-follow (applies when started): LINK-USDC')
+    expect(container.querySelector('[data-save-bar-diff]').textContent).toContain('Stopped auto-follow (applies when started if eligible): LINK-USDC')
 
-    // Reset maximum, then edit Moderate (mix of running auto-follow, stopped auto-follow, and manual)
+    // 4. Reset maximum, then edit Moderate (mix of eligible auto-follow, stopped auto-follow, and manual)
     fireEvent.click(screen.getByRole('button', { name: 'Reset Maximum tier' }))
     fireEvent.change(screen.getByLabelText('Moderate k Factor'), { target: { value: '0.6' } })
     saveBar = within(container.querySelector('[data-settings-save-bar]'))
-    expect(saveBar.getByRole('status').textContent).toContain('Affects 1 running auto-follow fund (ETH-USDC) · 1 stopped auto-follow · 1 manual unchanged')
+    expect(saveBar.getByRole('status').textContent).toContain('May affect 1 configured auto-follow fund (ETH-USDC) · 1 stopped auto-follow · 1 manual unchanged')
   })
 
   it('sends only changed tier/fields on PUT and preserves concurrent server edits to untouched fields', async () => {
@@ -360,7 +394,7 @@ describe('AggressivenessPresets fleet impact and side-by-side matrix', () => {
     // Switch to Aggressive tab
     fireEvent.click(screen.getByRole('tab', { name: 'Aggressive' }))
     expect(screen.getByRole('tab', { name: 'Aggressive' }).getAttribute('aria-selected')).toBe('true')
-    expect(screen.getByText('1 auto-follow running')).toBeTruthy()
+    expect(screen.getByText('1 auto-follow eligible')).toBeTruthy()
 
     // Edit Entry Offset (bps) in mobile panel
     fireEvent.change(screen.getByLabelText('Entry Offset (bps)'), { target: { value: '10' } })

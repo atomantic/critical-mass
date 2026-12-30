@@ -31,10 +31,11 @@ export function formatPresetValue(field, value) {
 }
 
 /**
- * Group funds by resolved aggressiveness level and separate running auto-follow
- * funds (actually updated when a global preset is saved) from stopped
- * auto-follow funds (inactive until started) and manual/non-follower funds
- * (merely matching values; unchanged by global preset saves).
+ * Group funds by resolved aggressiveness level and separate:
+ * - `affected`: configured-eligible auto-follow funds with resume intent (`regimeRunning`)
+ * - `stoppedAutoFollow`: configured-eligible auto-follow funds currently stopped
+ * - `inactiveAutoFollow`: auto-follow funds whose controller is inactive (Macro Regime or Long-Term Bias off)
+ * - `manual`: non-follower funds merely matching values (unchanged by global preset saves)
  * @param {Array<Record<string, any>> | null | undefined} funds
  * @param {string[]} levels
  */
@@ -46,12 +47,14 @@ export function computeTierFleetImpact(funds, levels) {
       matched: [],
       affected: [],
       stoppedAutoFollow: [],
+      inactiveAutoFollow: [],
       manual: [],
       running: [],
       autoFollow: [],
       matchedCount: 0,
       affectedCount: 0,
       stoppedAutoFollowCount: 0,
+      inactiveAutoFollowCount: 0,
       manualCount: 0,
       runningCount: 0,
       autoFollowCount: 0,
@@ -64,11 +67,13 @@ export function computeTierFleetImpact(funds, levels) {
     const bucket = byTier[level]
     const isRunning = fund.regimeRunning === true
     const isAutoFollow = fund.aggressivenessAutoFollow === true
+    const isEligible = isAutoFollow && fund.aggressivenessAutoFollowEligible === true
 
     if (isRunning) bucket.running.push(fund)
     if (isAutoFollow) {
       bucket.autoFollow.push(fund)
-      if (isRunning) bucket.affected.push(fund)
+      if (!isEligible) bucket.inactiveAutoFollow.push(fund)
+      else if (isRunning) bucket.affected.push(fund)
       else bucket.stoppedAutoFollow.push(fund)
     } else {
       bucket.manual.push(fund)
@@ -77,11 +82,17 @@ export function computeTierFleetImpact(funds, levels) {
 
   for (const level of levels) {
     const bucket = byTier[level]
-    // Show running auto-follow (affected) chips first, then stopped auto-follow, then manual matches.
-    bucket.matched = [...bucket.affected, ...bucket.stoppedAutoFollow, ...bucket.manual]
+    // Show eligible auto-follow (resume on) first, then stopped eligible, then inactive auto-follow, then manual matches.
+    bucket.matched = [
+      ...bucket.affected,
+      ...bucket.stoppedAutoFollow,
+      ...bucket.inactiveAutoFollow,
+      ...bucket.manual,
+    ]
     bucket.matchedCount = bucket.matched.length
     bucket.affectedCount = bucket.affected.length
     bucket.stoppedAutoFollowCount = bucket.stoppedAutoFollow.length
+    bucket.inactiveAutoFollowCount = bucket.inactiveAutoFollow.length
     bucket.manualCount = bucket.manual.length
     bucket.runningCount = bucket.running.length
     bucket.autoFollowCount = bucket.autoFollow.length
@@ -188,14 +199,16 @@ function formatNamePreview(funds, duplicatePairs, limit = 3) {
 }
 
 /**
- * Build the SaveBar status message and affected fund details for edited tiers.
- * Counts running auto-follow funds separately from stopped auto-follow and
- * manual/non-follower funds because saving global presets only causes the
- * controller to reapply presets on running auto-follow funds.
+ * Build the SaveBar status message and potential fleet impact details for edited
+ * tiers. Distinguishes configured-eligible auto-follow funds from stopped
+ * auto-follow, inactive auto-follow (Macro Regime or Long-Term Bias off), and
+ * manual/non-follower funds. Copy is qualified as configured/potential because
+ * `regimeRunning` reflects persisted resume intent rather than a live check of
+ * the running controller.
  * @param {{
  *   diffs: Array<{ id: string, level: string, group: string, label: string, before: string, after: string }>,
  *   changedTiers: string[],
- *   impactByTier: Record<string, { affected: any[], stoppedAutoFollow: any[], manual: any[] }>,
+ *   impactByTier: Record<string, { affected: any[], stoppedAutoFollow: any[], inactiveAutoFollow?: any[], manual: any[] }>,
  *   levelMeta: Record<string, { label: string }>,
  *   fundsAvailable: boolean,
  *   duplicatePairs?: Set<string>,
@@ -215,6 +228,7 @@ export function buildSaveBarSummary({
       diffNote: '',
       affectedCount: 0,
       stoppedAutoFollowCount: 0,
+      inactiveAutoFollowCount: 0,
       manualCount: 0,
     }
   }
@@ -238,47 +252,55 @@ export function buildSaveBarSummary({
       diffNote: '',
       affectedCount: 0,
       stoppedAutoFollowCount: 0,
+      inactiveAutoFollowCount: 0,
       manualCount: 0,
     }
   }
 
   const affected = []
   const stoppedAutoFollow = []
+  const inactiveAutoFollow = []
   const manual = []
   for (const tierId of changedTiers) {
     const bucket = impactByTier[tierId]
     if (!bucket) continue
     affected.push(...(bucket.affected || []))
     stoppedAutoFollow.push(...(bucket.stoppedAutoFollow || []))
+    inactiveAutoFollow.push(...(bucket.inactiveAutoFollow || []))
     manual.push(...(bucket.manual || []))
   }
 
   const affectedCount = affected.length
   const stoppedAutoFollowCount = stoppedAutoFollow.length
+  const inactiveAutoFollowCount = inactiveAutoFollow.length
   const manualCount = manual.length
 
   const statusSuffixes = []
   if (stoppedAutoFollowCount > 0) statusSuffixes.push(`${stoppedAutoFollowCount} stopped auto-follow`)
+  if (inactiveAutoFollowCount > 0) statusSuffixes.push(`${inactiveAutoFollowCount} inactive auto-follow`)
   if (manualCount > 0) statusSuffixes.push(`${manualCount} manual unchanged`)
 
   let impactPart
   if (affectedCount > 0) {
-    const label = `${affectedCount} running auto-follow ${affectedCount === 1 ? 'fund' : 'funds'}`
+    const label = `${affectedCount} configured auto-follow ${affectedCount === 1 ? 'fund' : 'funds'}`
     const preview = formatNamePreview(affected, duplicatePairs)
-    impactPart = `Affects ${label} (${preview})`
+    impactPart = `May affect ${label} (${preview})`
     if (statusSuffixes.length > 0) impactPart += ` · ${statusSuffixes.join(' · ')}`
   } else if (statusSuffixes.length > 0) {
-    impactPart = `Affects 0 running auto-follow funds (${statusSuffixes.join(', ')})`
+    impactPart = `0 eligible auto-follow funds (${statusSuffixes.join(', ')})`
   } else {
-    impactPart = 'Affects 0 running auto-follow funds'
+    impactPart = '0 eligible auto-follow funds'
   }
 
   const noteParts = []
   if (affectedCount > 0) {
-    noteParts.push(`Running auto-follow (will reapply): ${affected.map(f => formatFundChipName(f, duplicatePairs)).join(', ')}`)
+    noteParts.push(`Configured auto-follow (applies if running & eligible): ${affected.map(f => formatFundChipName(f, duplicatePairs)).join(', ')}`)
   }
   if (stoppedAutoFollowCount > 0) {
-    noteParts.push(`Stopped auto-follow (applies when started): ${stoppedAutoFollow.map(f => formatFundChipName(f, duplicatePairs)).join(', ')}`)
+    noteParts.push(`Stopped auto-follow (applies when started if eligible): ${stoppedAutoFollow.map(f => formatFundChipName(f, duplicatePairs)).join(', ')}`)
+  }
+  if (inactiveAutoFollowCount > 0) {
+    noteParts.push(`Inactive auto-follow (Macro Regime or Long-Term Bias off): ${inactiveAutoFollow.map(f => formatFundChipName(f, duplicatePairs)).join(', ')}`)
   }
   if (manualCount > 0) {
     noteParts.push(`Manual matching (unchanged by preset save): ${manual.map(f => formatFundChipName(f, duplicatePairs)).join(', ')}`)
@@ -292,6 +314,7 @@ export function buildSaveBarSummary({
     diffNote,
     affectedCount,
     stoppedAutoFollowCount,
+    inactiveAutoFollowCount,
     manualCount,
   }
 }
