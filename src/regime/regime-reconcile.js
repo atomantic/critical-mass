@@ -306,14 +306,37 @@ const createReconcileLoop = ({
   /**
    * Per-pass lazy memoization for shared exchange reads (open orders and trade
    * history), matching startup recovery's `getStartupTpOpenOrders` pattern.
+   * Cached positive or unknown/incomplete evidence can conservatively hold;
+   * a cached negative absence snapshot from another order never authorizes a
+   * destructive purge or replacement without a fresh read.
    */
   const createPassCache = () => {
+    /** @type {{ promise: Promise<any>, ownerId: string } | undefined} */
     let openOrders;
+    /** @type {{ startMs: number, promise: Promise<any> } | undefined} */
     let reconciliationFills;
-    return {
-      getOpenOrders: () => openOrders ??= lookupOrNull(
+    /** @param {string} orderId */
+    const fetchOpenOrders = (orderId) => {
+      const promise = lookupOrNull(
         'getOpenOrders', productId, getAdapter().getOpenOrders(productId)
-      ),
+      );
+      openOrders = { promise, ownerId: orderId };
+      return promise;
+    };
+    return {
+      /**
+       * @param {string} orderId
+       * @param {{ freshForNegative?: boolean }} [options]
+       */
+      getOpenOrders: async (orderId, { freshForNegative = false } = {}) => {
+        const current = openOrders;
+        if (!current) return fetchOpenOrders(orderId);
+        const cached = await current.promise;
+        if (!freshForNegative) return cached;
+        if (!isOrderConfirmedAbsent(cached, orderId)) return cached;
+        if (current.ownerId === orderId) return cached;
+        return fetchOpenOrders(orderId);
+      },
       /**
        * @param {string} orderId
        * @param {number} requestedStartMs
@@ -363,22 +386,31 @@ const createReconcileLoop = ({
    *   null when unknown
    */
   const readAbsentOrderFills = async (orderId, sinceMs, cacheEmpty = false, passCache = createPassCache()) => {
-    // An order its trades cannot resolve stays parked, possibly for days: do
-    // not re-probe getOrderFills or walk the whole history again on every pass.
-    const cached = historyFills.get(orderId);
-    if (cached && Date.now() - cached.readAt < CLIENT_ID_SETTLE_MS) return { fills: cached.fills, fromHistory: true };
-    let firstSeen = notFoundSince.get(orderId);
-    if (firstSeen === undefined) {
-      const notFound = Symbol('order-not-found');
+    const notFound = Symbol('order-not-found');
+    const probeDirect = async () => {
       const direct = await lookupOrNull('getOrderFills', orderId, getAdapter().getOrderFills(orderId).catch((err) => {
         if (isOrderNotFoundError(err)) return notFound;
         throw err;
       }));
-      if (direct !== notFound) {
-        if (!Array.isArray(direct) || isIncomplete(direct)) return null;
-        forgetNotFound(orderId);
-        return { fills: direct, fromHistory: false };
-      }
+      if (direct === notFound) return notFound;
+      if (!Array.isArray(direct) || isIncomplete(direct)) return null;
+      forgetNotFound(orderId);
+      return { fills: direct, fromHistory: false };
+    };
+    // An order its trades cannot resolve stays parked, possibly for days: do
+    // not re-probe getOrderFills or walk the whole history again on every pass
+    // while positive (or conservatively-holding) cached evidence is fresh.
+    const cached = historyFills.get(orderId);
+    if (cached && Date.now() - cached.readAt < CLIENT_ID_SETTLE_MS) {
+      const hasCachedFills = cached.fills.some(fill => Number(fill?.size) > 0);
+      if (hasCachedFills || cacheEmpty) return { fills: cached.fills, fromHistory: true };
+    }
+    let probedDirect = false;
+    let firstSeen = notFoundSince.get(orderId);
+    if (firstSeen === undefined) {
+      const direct = await probeDirect();
+      probedDirect = true;
+      if (direct !== notFound) return direct;
       firstSeen = Date.now();
       notFoundSince.set(orderId, firstSeen);
     }
@@ -388,6 +420,14 @@ const createReconcileLoop = ({
     // A trade once seen stays evidence, even if a later read no longer has it.
     const rows = history.filter(row => row?.orderId === orderId).map(toOrderFillRow);
     const fills = [...new Map([...(cached?.fills ?? []), ...rows].map(fill => [fill.tradeId, fill])).values()];
+    const hasExecutedFills = fills.some(fill => Number(fill?.size) > 0);
+    // Before returning a negative (zero-fill) result that can authorize a
+    // destructive purge or TP replacement, confirm with a fresh authoritative
+    // direct lookup in case getOrderFills recovered since the initial 404.
+    if (!hasExecutedFills && !cacheEmpty && !probedDirect) {
+      const direct = await probeDirect();
+      if (direct !== notFound) return direct;
+    }
     if (fills.length > 0 || cacheEmpty) historyFills.set(orderId, { readAt: Date.now(), fills });
     return { fills, fromHistory: true };
   };
@@ -435,6 +475,14 @@ const createReconcileLoop = ({
         `${recheck}; if this persists, check the order on the exchange`);
     }
     if (!(filled > 0)) {
+      if (!await confirmTpAbsent(orderId, 'not found', entryType, passCache, { freshForNegative: true })) return;
+      const refreshed = savedRow();
+      if (!refreshed || recentlyProcessedFills.has(orderId) || incompleteFillRetries.has(orderId)) return;
+      knownFilledSize = refreshed.knownFilledSize || 0;
+      if (knownFilledSize > 0) {
+        return keep(`its trades show ${filled} of the ${knownFilledSize} known to have filled`,
+          `${recheck}; if this persists, check the order on the exchange`);
+      }
       logger.warn(
         `⚠️ [${exchange}] Reconcile: saved ${entryType} ${orderId.slice(0, 8)} not found on exchange and never filled — purging row`,
         { orderId, entryType, error: err.message }
@@ -573,9 +621,16 @@ const createReconcileLoop = ({
     });
   };
 
-  // Historical order reads can briefly report a live order as cancelled or missing.
-  const confirmTpAbsent = async (orderId, status, kind = 'TP', passCache = createPassCache()) => {
-    const openOrders = await passCache.getOpenOrders();
+  /**
+   * Historical order reads can briefly report a live order as cancelled or missing.
+   * @param {string} orderId
+   * @param {string} status
+   * @param {string} [kind]
+   * @param {ReturnType<typeof createPassCache>} [passCache]
+   * @param {{ freshForNegative?: boolean }} [options]
+   */
+  const confirmTpAbsent = async (orderId, status, kind = 'TP', passCache = createPassCache(), options = {}) => {
+    const openOrders = await passCache.getOpenOrders(orderId, options);
     if (isOrderConfirmedAbsent(openOrders, orderId)) return true;
     if (isOrderStillOpen(openOrders, orderId)) forgetNotFound(orderId);
     logger.warn(
@@ -694,7 +749,7 @@ const createReconcileLoop = ({
               );
               getOrderExecutor().markSettled(body.tpOrderId);
               await handleOrderFill(normalizeOrderStatusToFillData(body.tpOrderId, 'sell', bodyStatus));
-            } else if (await confirmTpAbsent(orderId, bodyStatus.status, 'TP', passCache) && body.tpOrderId === orderId) {
+            } else if (await confirmTpAbsent(orderId, bodyStatus.status, 'TP', passCache, { freshForNegative: true }) && body.tpOrderId === orderId) {
               logger.warn(
                 `⚠️ [${exchange}] Reconcile detected body ${body.id.slice(-8)} TP ${orderId.slice(0, 8)} ${bodyStatus.status} — clearing for re-placement`,
                 { bodyId: body.id, orderId, status: bodyStatus.status }
@@ -759,6 +814,7 @@ const createReconcileLoop = ({
           // An exchange can age out a filled order or 404 one briefly after
           // it fills. Re-place only once no fills exist for it (#2992).
           if (await routeAbsentTpFills(body, orderId, passCache) !== 'none' || body.tpOrderId !== orderId) return;
+          if (!await confirmTpAbsent(orderId, 'not found', 'TP', passCache, { freshForNegative: true }) || body.tpOrderId !== orderId) return;
           logger.warn(
             `⚠️ [${exchange}] Body ${body.id.slice(-8)} TP ${orderId.slice(0, 8)} not found on exchange — clearing for re-placement`,
             { bodyId: body.id, orderId, orderType: 'body_tp', error: err.message }

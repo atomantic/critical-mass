@@ -497,6 +497,213 @@ for (const name of /** @type {Array<keyof typeof EXCHANGES>} */ (['gemini', 'cry
       assert.equal(engine.getFillLedger().getFillsForOrder('entry-older').length, 1);
       assert.equal(position.totalAsset, 2);
     });
+
+    it('re-probes direct getOrderFills before purging a saved entry when history is empty at 11min', async () => {
+      const { adapter, position, passAt, calls, resetCalls } = makeFund(name);
+      position.pendingEntryOrders = [
+        { orderId: 'entry-recover', price: 100, assetQty: 1, sizeUsdc: 100, placedAt: Date.now() },
+      ];
+
+      // Tick 1 (t=0): direct getOrderFills returns 404 -> populates notFoundSince.
+      await passAt(0);
+      assert.equal(calls.orderFills, 1);
+      assert.equal(position.pendingEntryOrders.length, 1);
+
+      // Before tick 2 (t=11min): direct getOrderFills recovers with valid executed fills,
+      // while trade history remains empty.
+      const recoveredTime = new Date(Date.now() + MINUTE).toISOString();
+      adapter.getOrderFills = async (orderId) => {
+        calls.orderFills++;
+        assert.equal(orderId, 'entry-recover');
+        return [{
+          tradeId: 'direct-buy-1', orderId, productId: 'BTC-USD', side: 'BUY',
+          price: 100, size: 1, sizeInQuote: 100, commission: 0, totalCommission: 0,
+          rebate: 0, fee: 0, netFee: 0, feeCurrency: 'USD', liquidityIndicator: 'M',
+          tradeTime: recoveredTime,
+        }];
+      };
+
+      resetCalls();
+      await passAt(11 * MINUTE);
+      assert.equal(calls.orderFills, 1, 're-probes direct getOrderFills before destructive purge');
+      assert.equal(position.pendingEntryOrders.length, 1, 'retains saved entry when direct lookup recovers fills');
+      assert.equal(position.pendingEntryOrders[0].knownFilledSize, 1);
+    });
+
+    it('re-probes direct getOrderFills for a fully executed TP when history is empty at 11min, booking one ledger row and placing no replacement', async () => {
+      const { engine, adapter, position, sells, addBody, passAt, calls, resetCalls } = makeFund(name);
+      addBody();
+
+      // Tick 1 (t=0): direct getOrderFills returns 404 -> populates notFoundSince.
+      await passAt(0);
+      assert.equal(calls.orderFills, 1);
+      assert.equal(sells.length, 0);
+
+      // Before tick 2 (t=11min): direct getOrderFills recovers with the full sell execution,
+      // while trade history remains empty.
+      const fillTime = Date.now() - 30 * MINUTE;
+      adapter.getOrderFills = async (orderId) => {
+        calls.orderFills++;
+        assert.equal(orderId, 'tp-old');
+        return [{
+          tradeId: 'direct-tp-1', orderId, productId: 'BTC-USD', side: 'SELL',
+          price: 110, size: 1, sizeInQuote: 110, commission: 0, totalCommission: 0,
+          rebate: 0, fee: 0, netFee: 0, feeCurrency: 'USD', liquidityIndicator: 'M',
+          tradeTime: new Date(fillTime).toISOString(),
+        }];
+      };
+
+      resetCalls();
+      await passAt(11 * MINUTE);
+      assert.equal(calls.orderFills, 1, 're-probes direct getOrderFills before clearing/replacing TP');
+      assert.equal(engine.getFillLedger().getFillsForOrder('tp-old').length, 1, 'books one ledger row from recovered direct fill');
+      assert.equal(sells.length, 0, 'places no replacement TP');
+      assert.deepEqual(position.celestialBodies, []);
+    });
+
+    it('conservatively holds entry and TP when direct getOrderFills fails on empty history at 11min', async () => {
+      const { adapter, position, sells, addBody, passAt, calls, resetCalls } = makeFund(name);
+      const body = addBody();
+      position.pendingEntryOrders = [
+        { orderId: 'entry-direct-err', price: 100, assetQty: 1, sizeUsdc: 100, placedAt: Date.now() },
+      ];
+
+      await passAt(0);
+      adapter.getOrderFills = async () => {
+        calls.orderFills++;
+        throw new Error('transient 503');
+      };
+
+      resetCalls();
+      await passAt(11 * MINUTE);
+      assert.equal(calls.orderFills, 2, 're-probes direct getOrderFills for both entry and TP');
+      assert.equal(position.pendingEntryOrders.length, 1, 'keeps entry when direct re-probe fails');
+      assert.equal(body.tpOrderId, 'tp-old', 'keeps TP when direct re-probe fails');
+      assert.equal(sells.length, 0, 'places no replacement TP when direct re-probe fails');
+    });
+
+    it('refreshes open orders before purging a second absent entry that becomes visible mid-pass', async () => {
+      const { adapter, position, passAt, calls, resetCalls } = makeFund(name);
+      const placedAt = Date.now();
+      position.pendingEntryOrders = [
+        { orderId: 'entry-first', price: 100, assetQty: 1, sizeUsdc: 100, placedAt },
+        { orderId: 'entry-second', price: 100, assetQty: 1, sizeUsdc: 100, placedAt },
+      ];
+
+      // Tick 1 (t=0): both absent, populate notFoundSince.
+      await passAt(0);
+      assert.equal(position.pendingEntryOrders.length, 2);
+
+      // Tick 2 (t=11min): first getOpenOrders returns [] (entry-first absent),
+      // then entry-second becomes visible on subsequent getOpenOrders calls.
+      let openOrderReads = 0;
+      adapter.getOpenOrders = async () => {
+        calls.openOrders++;
+        openOrderReads++;
+        if (openOrderReads === 1) return [];
+        return [{
+          orderId: 'entry-second', productId: 'BTC-USD', side: 'BUY', status: 'OPEN',
+          price: 100, size: 1, originalSize: 1, filledSize: 0, createdTime: new Date(placedAt).toISOString(),
+        }];
+      };
+
+      resetCalls();
+      await passAt(11 * MINUTE);
+      assert.equal(calls.openOrders, 2, 'refreshes open-order snapshot before purging the second entry');
+      assert.deepEqual(
+        position.pendingEntryOrders.map(row => row.orderId),
+        ['entry-second'],
+        'purges first absent entry and keeps second entry that became visible'
+      );
+    });
+
+    it('refreshes open orders before replacing a second absent body TP that becomes visible mid-pass', async () => {
+      const { adapter, position, sells, passAt, calls, resetCalls } = makeFund(name);
+      const createdAt = Date.now() - 60 * MINUTE;
+      position.celestialBodies = [
+        {
+          id: 'body-1', tier: 'ASTEROID', assetQty: 1, costBasis: 100, avgPrice: 100,
+          tpOrderId: 'tp-1', tpPrice: 110, assetOnOrder: 1, createdAt,
+          buyOrders: [{ orderId: 'buy-1', price: 100, assetQty: 1, sizeUsdc: 100, filledAt: createdAt }],
+          sourceOrderIds: ['buy-1'],
+        },
+        {
+          id: 'body-2', tier: 'ASTEROID', assetQty: 1, costBasis: 100, avgPrice: 100,
+          tpOrderId: 'tp-2', tpPrice: 110, assetOnOrder: 1, createdAt,
+          buyOrders: [{ orderId: 'buy-2', price: 100, assetQty: 1, sizeUsdc: 100, filledAt: createdAt }],
+          sourceOrderIds: ['buy-2'],
+        },
+      ];
+      position.totalAsset = 2;
+      position.totalCostBasis = 200;
+
+      // Tick 1 (t=0): both absent, populate notFoundSince.
+      await passAt(0);
+      assert.equal(sells.length, 0);
+
+      // Tick 2 (t=11min): first getOpenOrders returns [], subsequent calls show tp-2 open.
+      let openOrderReads = 0;
+      adapter.getOpenOrders = async () => {
+        calls.openOrders++;
+        openOrderReads++;
+        if (openOrderReads === 1) return [];
+        return [{
+          orderId: 'tp-2', productId: 'BTC-USD', side: 'SELL', status: 'OPEN',
+          price: 110, size: 1, originalSize: 1, filledSize: 0, createdTime: new Date(createdAt).toISOString(),
+        }];
+      };
+
+      resetCalls();
+      await passAt(11 * MINUTE);
+      assert.equal(calls.openOrders, 2, 'refreshes open-order snapshot before replacing the second TP');
+      assert.equal(sells.length, 1, 'replaces only the truly absent TP');
+      assert.equal(position.celestialBodies[0].tpOrderId, 'tp-new');
+      assert.equal(position.celestialBodies[1].tpOrderId, 'tp-2', 'retains second TP that became visible');
+    });
+
+    it('refreshes open orders before replacing a second cancelled body TP that becomes visible mid-pass', async () => {
+      const { adapter, position, sells, passAt, calls, resetCalls } = makeFund(name);
+      const createdAt = Date.now() - 60 * MINUTE;
+      position.celestialBodies = [
+        {
+          id: 'body-c1', tier: 'ASTEROID', assetQty: 1, costBasis: 100, avgPrice: 100,
+          tpOrderId: 'tp-c1', tpPrice: 110, assetOnOrder: 1, createdAt,
+          buyOrders: [{ orderId: 'buy-c1', price: 100, assetQty: 1, sizeUsdc: 100, filledAt: createdAt }],
+          sourceOrderIds: ['buy-c1'],
+        },
+        {
+          id: 'body-c2', tier: 'ASTEROID', assetQty: 1, costBasis: 100, avgPrice: 100,
+          tpOrderId: 'tp-c2', tpPrice: 110, assetOnOrder: 1, createdAt,
+          buyOrders: [{ orderId: 'buy-c2', price: 100, assetQty: 1, sizeUsdc: 100, filledAt: createdAt }],
+          sourceOrderIds: ['buy-c2'],
+        },
+      ];
+      position.totalAsset = 2;
+      position.totalCostBasis = 200;
+
+      adapter.getOrder = async (orderId) => ({
+        orderId, productId: 'BTC-USD', status: 'CANCELLED', filledSize: 0, filledValue: 0,
+        averageFilledPrice: 0, completionPercentage: 0, fee: 0, side: 'SELL',
+        createdTime: new Date(createdAt).toISOString(),
+      });
+      let openOrderReads = 0;
+      adapter.getOpenOrders = async () => {
+        calls.openOrders++;
+        openOrderReads++;
+        if (openOrderReads === 1) return [];
+        return [{
+          orderId: 'tp-c2', productId: 'BTC-USD', side: 'SELL', status: 'OPEN',
+          price: 110, size: 1, originalSize: 1, filledSize: 0, createdTime: new Date(createdAt).toISOString(),
+        }];
+      };
+
+      resetCalls();
+      await passAt(0);
+      assert.equal(calls.openOrders, 2, 'refreshes open-order snapshot before replacing the second cancelled TP');
+      assert.equal(sells.length, 1, 'replaces only the first cancelled TP');
+      assert.equal(position.celestialBodies[0].tpOrderId, 'tp-new');
+      assert.equal(position.celestialBodies[1].tpOrderId, 'tp-c2', 'retains second TP that became visible');
+    });
   });
 }
 
