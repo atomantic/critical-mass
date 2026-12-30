@@ -150,8 +150,8 @@ it('keeps focus where it was after Cancel on the delete confirmation (#3602)', a
   fireEvent.click(trigger)
   fireEvent.click(screen.getByRole('button', { name: 'Keep keys' }))
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  await waitFor(() => expect(document.activeElement).toBe(trigger))
   expect(document.activeElement).not.toBe(firstField)
-  expect(screen.getByRole('button', { name: 'Delete Keys' })).toBeTruthy()
 })
 
 it('does not move focus to the first field when the delete fails (#3602)', async () => {
