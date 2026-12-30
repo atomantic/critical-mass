@@ -94,7 +94,7 @@ function setupFleetStatuses({ onBulk, croEngineDown = false } = {}) {
     'gemini::ETHUSD': makeStatus({ isRunning: false, lifecycle: 'closed', cyclesCompleted: 9, realized: 75.0 }),
   }
 
-  mockApi([
+  const api = mockApi([
     'GET /api/coinbase/regime/status?pair=BTC-USDC',
     'GET /api/coinbase/regime/status?pair=ETH-USDC',
     'GET /api/coinbase/regime/status?pair=SOL-USDC',
@@ -130,12 +130,15 @@ function setupFleetStatuses({ onBulk, croEngineDown = false } = {}) {
     return Response.json({})
   })
 
-  return { bulkRequests, statusMap }
+  return { bulkRequests, statusMap, api }
 }
 
-function OverviewHost({ initial = MIXED_FLEET }) {
+function OverviewHost({ initial = MIXED_FLEET, onRefresh }) {
   const [funds] = useState(initial)
-  const refreshFunds = useCallback(async () => funds, [funds])
+  const refreshFunds = useCallback(async () => {
+    onRefresh?.()
+    return funds
+  }, [funds, onRefresh])
   return (
     <ToastProvider>
       <Overview funds={funds} fundsLoaded refreshFunds={refreshFunds} />
@@ -264,7 +267,7 @@ describe('Fleet bulk selection, action bar, confirmation dialog, and filtered cl
         action: 'stop',
         results: [
           { exchange: 'coinbase', pair: 'BTC-USDC', success: true, status: { isRunning: false } },
-          { exchange: 'coinbase', pair: 'ETH-USDC', success: false, statusCode: 503, error: 'Engine unavailable: ECONNREFUSED' },
+          { exchange: 'coinbase', pair: 'ETH-USDC', success: false, statusCode: 503, error: 'Engine unavailable: IPC request timeout: regime:stop (coinbase)' },
         ],
         summary: { total: 2, succeeded: 1, failed: 1 },
       }))
@@ -275,7 +278,9 @@ describe('Fleet bulk selection, action bar, confirmation dialog, and filtered cl
     const alert = await screen.findByRole('alert', { name: 'Bulk action summary' })
     expect(alert.textContent).toContain('Stopped 1 of 2 funds (1 failed)')
     expect(alert.textContent).toContain('Coinbase / ETH-USDC:')
-    expect(alert.textContent).toContain('Engine unavailable: ECONNREFUSED')
+    expect(alert.textContent).toContain('did not respond in time')
+    expect(alert.textContent).toMatch(/refresh status before retrying/)
+    expect(alert.textContent).not.toContain('IPC request timeout')
 
     // Succeeded fund (BTC-USDC) was deselected; ETH-USDC and skipped SOL-USDC remain selected
     expect(screen.getByLabelText('Select Coinbase BTC-USDC').checked).toBe(false)
@@ -415,5 +420,96 @@ describe('Fleet bulk selection, action bar, confirmation dialog, and filtered cl
       expectedLifecycle: 'draining',
       targets: [{ exchange: 'coinbase', pair: 'BTC-USDC', expectedDryRun: false }],
     })
+  })
+})
+
+describe('Bulk stop per-target failure messages and card reloads', () => {
+  // Stops BTC-USDC and ETH-USDC in one bulk request. BTC-USDC gets `btcFailure`
+  // (or succeeds when it is null); ETH-USDC always succeeds.
+  async function runBulkStopWithBtcOutcome(btcFailure) {
+    const onRefresh = vi.fn()
+    const baseline = {}
+    const countBtcStatus = () => setup.api.calls.filter(c => c.url.includes('pair=BTC-USDC')).length
+    const setup = setupFleetStatuses({
+      onBulk: async () => {
+        baseline.refresh = onRefresh.mock.calls.length
+        baseline.reloads = countBtcStatus()
+        const btc = btcFailure
+          ? { exchange: 'coinbase', pair: 'BTC-USDC', success: false, ...btcFailure }
+          : { exchange: 'coinbase', pair: 'BTC-USDC', success: true, status: { isRunning: false } }
+        return Response.json({
+          success: false,
+          action: 'stop',
+          results: [btc, { exchange: 'coinbase', pair: 'ETH-USDC', success: true, status: { isRunning: false } }],
+          summary: { total: 2, succeeded: 2, failed: 0 },
+        })
+      },
+    })
+
+    render(<OverviewHost onRefresh={onRefresh} />)
+    await screen.findByText('Cycles: 42')
+    fireEvent.click(within(screen.getByRole('region', { name: 'Fleet triage controls' })).getByRole('button', { name: 'Table' }))
+    fireEvent.click(screen.getByLabelText('Select Coinbase BTC-USDC'))
+    fireEvent.click(screen.getByLabelText('Select Coinbase ETH-USDC'))
+    fireEvent.click(within(screen.getByRole('region', { name: 'Bulk fund actions' })).getByRole('button', { name: 'Stop (2)' }))
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Stop 2 funds' }))
+
+    const alert = await screen.findByRole('alert', { name: 'Bulk action summary' })
+    return {
+      alert,
+      onRefresh,
+      refreshDelta: () => onRefresh.mock.calls.length - baseline.refresh,
+      btcReloadDelta: () => countBtcStatus() - baseline.reloads,
+    }
+  }
+
+  const REFRESH_WARNING = /refresh status before retrying/
+
+  it.each([
+    ['503 IPC timeout', { statusCode: 503, error: 'Engine unavailable: IPC request timeout: regime:stop (coinbase)' }],
+    ['500 handler error', { statusCode: 500, error: 'Engine error: boom' }],
+  ])('translates a %s and adds the refresh-before-retry warning to the banner and toast', async (_label, failure) => {
+    const { alert, refreshDelta, btcReloadDelta } = await runBulkStopWithBtcOutcome(failure)
+
+    expect(alert.textContent).toMatch(REFRESH_WARNING)
+    expect(alert.textContent).not.toContain('IPC request timeout: regime:stop')
+    expect(screen.getAllByText(REFRESH_WARNING)).toHaveLength(2)
+    await waitFor(() => expect(btcReloadDelta()).toBeGreaterThan(0))
+    expect(refreshDelta()).toBe(0)
+  })
+
+  it('translates the raw IPC transport string instead of showing it verbatim', async () => {
+    const { alert } = await runBulkStopWithBtcOutcome({ statusCode: 503, error: 'Engine unavailable: IPC request timeout: regime:stop (coinbase)' })
+
+    expect(alert.textContent).not.toContain('IPC request timeout')
+    expect(alert.textContent).toContain('did not respond in time')
+    expect(alert.textContent).toMatch(REFRESH_WARNING)
+  })
+
+  it.each([
+    ['409 stale mode or lifecycle', { statusCode: 409, error: 'Fund state changed since it was loaded' }],
+    ['400 bad request', { statusCode: 400, error: 'Duplicate target fund in batch request' }],
+  ])('does not add the ambiguous-5xx warning for a %s', async (_label, failure) => {
+    const { alert, btcReloadDelta } = await runBulkStopWithBtcOutcome(failure)
+
+    expect(alert.textContent).toContain(failure.error)
+    expect(alert.textContent).not.toMatch(REFRESH_WARNING)
+    expect(screen.queryAllByText(REFRESH_WARNING)).toHaveLength(0)
+    await waitFor(() => expect(btcReloadDelta()).toBeGreaterThan(0))
+  })
+
+  it('refreshes the fleet exactly once for a 409 failure', async () => {
+    const { refreshDelta } = await runBulkStopWithBtcOutcome({ statusCode: 409, error: 'Fund state changed since it was loaded' })
+    expect(refreshDelta()).toBe(1)
+  })
+
+  it('does not refresh the fleet for a 503-only failure', async () => {
+    const { refreshDelta } = await runBulkStopWithBtcOutcome({ statusCode: 503, error: 'Engine unavailable: IPC request timeout' })
+    expect(refreshDelta()).toBe(0)
+  })
+
+  it('reloads the status snapshot of a failed target even when no status was returned', async () => {
+    const { btcReloadDelta } = await runBulkStopWithBtcOutcome({ error: 'Engine rejected the request' })
+    await waitFor(() => expect(btcReloadDelta()).toBeGreaterThan(0))
   })
 })

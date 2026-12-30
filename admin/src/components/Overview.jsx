@@ -913,8 +913,15 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
             key,
             exchange: outcome.exchange,
             pair: outcome.pair,
-            error: outcome.error || 'Request failed',
+            error: describeMutationFailure(
+              { status: outcome.statusCode, error: outcome.error },
+              'Request failed',
+              { exchange: outcome.exchange },
+            ),
           })
+          // A 409 means the card's mode or lifecycle is stale: reload it and the fleet once below.
+          if (outcome.statusCode === 409) reopenedAny = true
+          snapshotMapRef.current[key]?.reload()
           continue
         }
         succeededKeys.add(key)
