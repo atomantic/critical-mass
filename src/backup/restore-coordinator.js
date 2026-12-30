@@ -45,6 +45,9 @@ const DEFAULT_DRAIN_TIMEOUT_MS = 30_000;
  */
 const ENGINE_MAINTENANCE_TTL_MS = 15 * 60_000;
 
+/** Maximum concurrent `regime:start` requests per exchange engine. */
+const MAX_CONCURRENT_FUND_RESTARTS = 4;
+
 /**
  * What an archive applier reports back.
  * @typedef {Object} RestoreApplyResult
@@ -240,8 +243,10 @@ const describeFund = (entry) => {
 
 /**
  * Restart the selected funds a restore stopped, through the same `regime:start`
- * path the dashboard uses. Funds on one engine start one after another (as at
- * engine boot); engines start in parallel. Never throws.
+ * path the dashboard uses. Funds on one engine start concurrently up to a
+ * bounded per-exchange limit (`MAX_CONCURRENT_FUND_RESTARTS`); engines start in
+ * parallel. Both `restarted` and `failed` preserve the input order of `funds`
+ * regardless of completion timing. Never throws.
  *
  * The caller must have closed the engine maintenance windows first — an engine
  * refuses `regime:start` while its restore window is open.
@@ -255,39 +260,60 @@ const describeFund = (entry) => {
  * @returns {Promise<{restarted: string[], failed: Array<{fund: string, error: string}>}>} Outcome per fund
  */
 const restartStoppedFunds = async ({ funds, exchangeIPCMap, logger, filename, timeoutMs }) => {
+  /** @type {Array<{restarted: string} | {failed: {fund: string, error: string}}>} */
+  const outcomes = new Array(funds.length);
+  /** @type {Map<string, Array<{index: number, pair: string}>>} */
   const byExchange = new Map();
-  const failed = [];
-  for (const entry of funds) {
+  for (let index = 0; index < funds.length; index++) {
+    const entry = funds[index];
     if (!entry || typeof entry !== 'object' || !entry.exchange || !entry.pair) {
-      failed.push({ fund: describeFund(entry), error: 'fund identity unknown' });
+      outcomes[index] = { failed: { fund: describeFund(entry), error: 'fund identity unknown' } };
       continue;
     }
-    if (!byExchange.has(entry.exchange)) byExchange.set(entry.exchange, []);
-    byExchange.get(entry.exchange).push(entry.pair);
+    let items = byExchange.get(entry.exchange);
+    if (!items) {
+      items = [];
+      byExchange.set(entry.exchange, items);
+    }
+    items.push({ index, pair: entry.pair });
   }
 
-  const restarted = [];
-  await Promise.all([...byExchange].map(async ([exchange, pairs]) => {
+  await Promise.all([...byExchange].map(async ([exchange, items]) => {
     const ipc = exchangeIPCMap[exchange];
-    for (const pair of pairs) {
-      const fund = describeFund({ exchange, pair });
-      const outcome = !ipc || typeof ipc.request !== 'function'
-        ? { error: 'no IPC client' }
-        : await ipc.request(IPC_CHANNELS.REGIME_START, {}, exchange, pair, timeoutMs).then(
-          (ack) => (ack?.success === true ? {} : { error: (typeof ack?.error === 'string' && ack.error) || 'engine refused the start' }),
-          (err) => ({ error: err?.message || String(err) }),
-        );
-      if (outcome.error) {
-        failed.push({ fund, error: outcome.error });
-        logger.error(`❌ 💾 Could not restart ${fund} after the restore of ${filename}: ${outcome.error}`, {
-          action: 'restore-backup', filename, exchange, pair, error: outcome.error,
-        });
-      } else {
-        restarted.push(fund);
-        logger.info(`ℹ️ 💾 Restarted ${fund} after the restore of ${filename}`, { action: 'restore-backup', filename, exchange, pair });
+    let nextIndex = 0;
+    const workerCount = Math.min(MAX_CONCURRENT_FUND_RESTARTS, items.length);
+    const worker = async () => {
+      while (nextIndex < items.length) {
+        const { index, pair } = items[nextIndex++];
+        const fund = describeFund({ exchange, pair });
+        const outcome = !ipc || typeof ipc.request !== 'function'
+          ? { error: 'no IPC client' }
+          : await ipc.request(IPC_CHANNELS.REGIME_START, {}, exchange, pair, timeoutMs).then(
+            (ack) => (ack?.success === true ? {} : { error: (typeof ack?.error === 'string' && ack.error) || 'engine refused the start' }),
+            (err) => ({ error: err?.message || String(err) }),
+          );
+        if (outcome.error) {
+          outcomes[index] = { failed: { fund, error: outcome.error } };
+          logger.error(`❌ 💾 Could not restart ${fund} after the restore of ${filename}: ${outcome.error}`, {
+            action: 'restore-backup', filename, exchange, pair, error: outcome.error,
+          });
+        } else {
+          outcomes[index] = { restarted: fund };
+          logger.info(`ℹ️ 💾 Restarted ${fund} after the restore of ${filename}`, { action: 'restore-backup', filename, exchange, pair });
+        }
       }
-    }
+    };
+    await Promise.all(Array.from({ length: workerCount }, () => worker()));
   }));
+
+  /** @type {string[]} */
+  const restarted = [];
+  /** @type {Array<{fund: string, error: string}>} */
+  const failed = [];
+  for (const outcome of outcomes) {
+    if ('restarted' in outcome) restarted.push(outcome.restarted);
+    else if ('failed' in outcome) failed.push(outcome.failed);
+  }
   return { restarted, failed };
 };
 
@@ -733,4 +759,5 @@ module.exports = {
   DEFAULT_STOP_TIMEOUT_MS,
   DEFAULT_DRAIN_TIMEOUT_MS,
   ENGINE_MAINTENANCE_TTL_MS,
+  MAX_CONCURRENT_FUND_RESTARTS,
 };
