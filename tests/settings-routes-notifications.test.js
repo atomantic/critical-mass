@@ -141,6 +141,18 @@ describe('PUT /api/notifications/config', () => {
     assert.equal(configUtils.getNotificationConfig().telegram.chatId, '1234');
   });
 
+  it('an empty token erases the stored token and keeps the other fields', async () => {
+    const { app, fsMocks } = setup();
+    const res = await invoke(app, 'PUT /api/notifications/config', {
+      body: { telegram: { botToken: '' } },
+    });
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.body.config.telegram.botToken, '');
+    assert.deepStrictEqual(fsMocks.written().global.notifications.telegram, { botToken: '', chatId: '999' });
+    assert.ok(!JSON.stringify(fsMocks.written()).includes(SECRET_TOKEN));
+    assert.equal((await invoke(app, 'GET /api/notifications/config')).body.telegram.botToken, '');
+  });
+
   it('a real new token is stored', async () => {
     const { app } = setup();
     const newToken = '654321:NEW-REAL-TOKEN-xyz';

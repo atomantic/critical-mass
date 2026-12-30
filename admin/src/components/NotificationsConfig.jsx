@@ -81,9 +81,10 @@ function NotificationsConfig() {
   // Re-read when the gateway reconnects or the tab is shown again; a failure
   // with settings on screen shows the inline warning instead of the page error.
   useRealtimeRefresh({ onRefresh: reload })
-  const savedConfig = useMemo(() => data && { ...data, rawToken: '' }, [data])
+  // rawToken and clearToken exist only in the draft; neither is sent as is.
+  const savedConfig = useMemo(() => data && { ...data, rawToken: '', clearToken: false }, [data])
 
-  const saveConfig = async ({ rawToken, ...config }, baseline) => {
+  const saveConfig = async ({ rawToken, clearToken, ...config }, baseline) => {
     const events = Object.fromEntries(
       Object.entries(config.events || {}).filter(([key]) => !LEGACY_NOTIFICATION_EVENT_KEYS.includes(key)),
     )
@@ -99,13 +100,15 @@ function NotificationsConfig() {
           ? { end: fallback.end } : {}),
       }
     }
-    const payload = { ...config, ...(quietHours ? { quietHours } : {}), events, telegram: rawToken ? { ...telegram, botToken: rawToken } : telegram }
+    // An omitted botToken keeps the stored one; an empty string erases it.
+    if (rawToken || clearToken) telegram.botToken = rawToken
+    const payload = { ...config, ...(quietHours ? { quietHours } : {}), events, telegram }
     const result = await apiPut('/api/notifications/config', payload)
     if (!result.ok) throw new Error(describeMutationFailure(result, 'Failed to save settings'))
     if (!result.data?.config) throw new Error('Saved settings could not be confirmed')
     setData(result.data.config)
     fetchStats()
-    return { ...result.data.config, rawToken: '' }
+    return { ...result.data.config, rawToken: '', clearToken: false }
   }
 
   const { draft: config, setField, dirty, saving, reset, submit } = useDraftConfig({ saved: savedConfig, save: saveConfig })
@@ -133,6 +136,17 @@ function NotificationsConfig() {
     }
   }
 
+  const setRawToken = value => {
+    setField('rawToken', value)
+    if (value) setField('clearToken', false)
+  }
+  const stageTokenRemoval = () => {
+    setField('rawToken', '')
+    setField('clearToken', true)
+    // The Clear token button unmounts; keep keyboard focus on its field.
+    document.getElementById('bot-token')?.focus()
+  }
+
   const updateEvent = (key, value) => {
     setField('events', prev => ({ ...prev, [key]: value }))
   }
@@ -157,7 +171,10 @@ function NotificationsConfig() {
     )
   }
 
-  const missingCredentials = !config.telegram.chatId || !(rawToken || config.telegram.botToken)
+  // The saved token as the draft sees it: gone once removal is staged. Send Test
+  // is disabled then, because the server would fall back to the stored token.
+  const savedToken = config.clearToken ? '' : config.telegram.botToken
+  const missingCredentials = !config.telegram.chatId || !(rawToken || savedToken)
 
   return (
     <SettingsPageLayout
@@ -307,10 +324,17 @@ function NotificationsConfig() {
                   id="bot-token"
                   type="password"
                   value={rawToken}
-                  onChange={value => setField('rawToken', value)}
-                  placeholder={config.telegram.botToken || 'Enter bot token from @BotFather'}
-                  hint={config.telegram.botToken && !rawToken && 'Token configured (masked). Enter a new value to change.'}
+                  onChange={setRawToken}
+                  placeholder={savedToken || 'Enter bot token from @BotFather'}
+                  hint={config.clearToken
+                    ? 'The saved token will be erased when you save. Discard to keep it.'
+                    : savedToken && !rawToken && 'Token configured (masked). Enter a new value to change.'}
                 />
+                {savedToken && (
+                  <Button onClick={stageTokenRemoval} variant="quiet-danger" size="sm" className="mt-1">
+                    Clear token
+                  </Button>
+                )}
               </div>
               <div className="max-w-md">
                 <FormInput
