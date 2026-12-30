@@ -13,7 +13,6 @@ const { isDeepStrictEqual } = require('node:util');
 const path = require('path');
 const { applyStagedFilesAsync, STAGE_PREFIX, JOURNAL_FILENAME } = require('./restore-apply');
 const { LEGACY_EXCHANGE } = require('../config/legacy-namespace-migration');
-const { RUNNING_FLAG } = require('../engine/engine-liveness');
 const {
   buildConfigSnapshot,
   restoreConfigFromSnapshot,
@@ -46,7 +45,7 @@ const {
   fundsWithPendingDcaImportAsync,
   pendingDcaImportRefusal,
   planAbsentFundStateAsync,
-  isSafeFundStateSegment,
+  planStoppedFunds,
   restoredArchiveFunds,
   stageMergedPlacementIntentsAsync,
 } = require('./fund-state-snapshots');
@@ -393,22 +392,6 @@ const finishRestore = ({ applied, filename, logger, restoredConfig, legacy, drop
 
   return { success: true, filesRestored: applied.filesRestored, configRestored: Boolean(restoredConfig), legacy, droppedFields };
 };
-
-/**
- * An archive taken while a fund traded carries its running flag. A restore
- * applied with the stack down must not resume those funds at the next boot:
- * drop the staged flag and remove the live one in the same transaction.
- * @param {string} stageDir
- * @param {Array<{exchange: string, pair: string}>} funds
- */
-const planStoppedFunds = (stageDir, funds) => funds.map(({ exchange, pair }) => {
-  if (!isSafeFundStateSegment(exchange) || !isSafeFundStateSegment(pair)) {
-    throw new Error('Unsafe fund identity in restore plan');
-  }
-  const dest = path.join(exchange, pair, RUNNING_FLAG);
-  fs.rmSync(path.join(stageDir, dest), { force: true });
-  return { dest, operation: 'remove' };
-});
 
 /**
  * @typedef {Object} RestoreOptions

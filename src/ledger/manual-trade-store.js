@@ -218,6 +218,14 @@ const getStorePath = (exchange, pair) => {
 };
 
 /**
+ * Whether a trade holds this buy, as its current buy or any recovery attempt.
+ * @param {ManualTrade} trade
+ * @param {string} orderId
+ */
+const tradeOwnsBuy = (trade, orderId) => trade.buyOrderId === orderId
+  || (trade.recoveryAttempts || []).some((a) => a.orderId === orderId);
+
+/**
  * Create manual trade store instance
  * @param {string} exchange
  * @param {string} [pair]
@@ -469,8 +477,7 @@ const createManualTradeStore = (exchange, pair) => {
         continue;
       }
       if (t.status === STATUS.DISMISSED) continue;
-      const ownsBuy = t.buyOrderId === buyOrderId || (t.recoveryAttempts || []).some((a) => a.orderId === buyOrderId);
-      if (ownsBuy) return `Buy order ${buyOrderId} already belongs to manual trade ${t.id} (${t.tradeType}, sell ${t.sellOrderId || 'none'})`;
+      if (tradeOwnsBuy(t, buyOrderId)) return `Buy order ${buyOrderId} already belongs to manual trade ${t.id} (${t.tradeType}, sell ${t.sellOrderId || 'none'})`;
       if (t.sellOrderId === sellOrderId) return `Sell order ${sellOrderId} already belongs to manual trade ${t.id} (${t.tradeType}, buy ${t.buyOrderId || 'none'})`;
     }
     return null;
@@ -1018,7 +1025,7 @@ const createManualTradeStore = (exchange, pair) => {
   const findRecoveryBuyOwner = (orderId, clientOrderId = null) => {
     for (const t of trades.values()) {
       if (t.tradeType !== 'sell_first') continue;
-      if (orderId && (t.buyOrderId === orderId || (t.recoveryAttempts || []).some((a) => a.orderId === orderId))) return t;
+      if (orderId && tradeOwnsBuy(t, orderId)) return t;
       if (clientOrderId && t.recoveryIntent?.clientOrderId === clientOrderId) return t;
     }
     return null;
@@ -1067,11 +1074,27 @@ const createManualTradeStore = (exchange, pair) => {
    */
   const withBuyLock = (buyOrderId, fn) => withOrderLock(`buy:${buyOrderId}`, fn);
 
+  /**
+   * Run `fn` holding both orders' locks, skipping a missing one. Buy before
+   * sell is the one order every path that needs both takes, so overlapping
+   * operations cannot deadlock.
+   * @template T
+   * @param {string|null|undefined} buyOrderId
+   * @param {string|null|undefined} sellKey
+   * @param {() => Promise<T>} fn
+   * @returns {Promise<T>}
+   */
+  const withBuyThenSellLock = (buyOrderId, sellKey, fn) => {
+    const underSellLock = () => (sellKey ? withSellLock(sellKey, fn) : fn());
+    return buyOrderId ? withBuyLock(buyOrderId, underSellLock) : underSellLock();
+  };
+
   return {
     load,
     persist,
     withSellLock,
     withBuyLock,
+    withBuyThenSellLock,
     addManualSell,
     addManualBuy,
     addPairedTrade,
@@ -1102,4 +1125,4 @@ const createManualTradeStore = (exchange, pair) => {
   };
 };
 
-module.exports = { createManualTradeStore, STATUS, INTENT_PHASE, SIZE_EPSILON, getUncoveredSize, recoveryClientOrderId };
+module.exports = { createManualTradeStore, STATUS, INTENT_PHASE, SIZE_EPSILON, getUncoveredSize, recoveryClientOrderId, tradeOwnsBuy };

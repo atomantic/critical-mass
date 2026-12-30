@@ -61,8 +61,7 @@ const removeManualTrade = async ({ store, getFillLedger, tradeId }) => {
   };
 
   // Same order as a paired import (buy, then sell), so the two cannot deadlock.
-  const underSellLock = () => (found.sellOrderId ? store.withSellLock(found.sellOrderId, remove) : remove());
-  return found.tradeType === 'paired' ? store.withBuyLock(found.buyOrderId, underSellLock) : underSellLock();
+  return store.withBuyThenSellLock(found.tradeType === 'paired' ? found.buyOrderId : null, found.sellOrderId, remove);
 };
 
 module.exports = { removeManualTrade };

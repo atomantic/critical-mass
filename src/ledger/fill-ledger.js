@@ -685,11 +685,9 @@ const createFillLedger = (exchange, productId, pair, opts = {}) => {
         // Atomic file publication kept the old disk state. Restore the matching
         // memory/index state too, so a retry is not dropped as a duplicate of
         // a row that never reached disk.
-        if (rollback) {
-          coverage.restoreIngestRollback(rollback, row, tradeId);
-          dirtySinceLastPersist = dirtyBeforeIngest;
-          bumpLedgerVersion();
-        }
+        coverage.restoreIngestRollback(rollback, row, tradeId);
+        dirtySinceLastPersist = dirtyBeforeIngest;
+        bumpLedgerVersion();
         throw err;
       }
     }

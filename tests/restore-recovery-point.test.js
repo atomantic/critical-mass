@@ -104,7 +104,11 @@ describe('single-fund restore recovery archive on live exchanges', () => {
         checkFundStateRestorePreconditionsAsync: async () => ({ ok: true }),
         restoreFundStateBackupAsync: record('apply', { success: true, filesRestored: 1 }),
         createBackup: record('createBackup', { success: true, filename: 'full.zip' }),
-        snapshotBackup: record('snapshot', { success: true, snapshot: {} }),
+        snapshotBackup: async (options) => {
+          assert.ok(!options?.includeTelemetry, 'telemetry would lengthen the pause and a fund restore never writes it');
+          events.push('snapshot');
+          return { success: true, snapshot: {} };
+        },
         finalizeBackup: record('finalize', { success: true, filename: 'undo.zip' }),
       }),
       'config/config-utils': (actual) => ({ ...actual, getConfiguredExchanges: () => exchanges }),
@@ -158,7 +162,7 @@ describe('single-fund restore recovery archive on live exchanges', () => {
 
   it('adds no pause traffic on a single-exchange install', async () => {
     const { events } = await restoreFund(['coinbase']);
-    assert.deepEqual(events, ['engine:maintenance:restore coinbase', 'regime:stop-all coinbase', 'createBackup',
+    assert.deepEqual(events, ['engine:maintenance:restore coinbase', 'regime:stop-all coinbase', 'snapshot', 'finalize',
       'apply', 'engine:maintenance:off coinbase']);
   });
 });

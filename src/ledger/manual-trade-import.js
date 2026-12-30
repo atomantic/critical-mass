@@ -25,7 +25,7 @@
 const { markReshaped } = require('../regime/recovery-targets');
 const { createNewBody, syncPositionState, mergeIntoBody, computeBuyOrderShortfall } = require('../regime/celestial-hierarchy');
 const { loadFundRegimeState, saveFundRegimeState } = require('../regime/regime-state-store');
-const { STATUS, INTENT_PHASE, SIZE_EPSILON, getUncoveredSize } = require('./manual-trade-store');
+const { STATUS, INTENT_PHASE, SIZE_EPSILON, getUncoveredSize, tradeOwnsBuy } = require('./manual-trade-store');
 const { FillValidationError, validateFillInput, LEGACY_CONSUMPTION_KEY } = require('./fill-ledger');
 const { isDcaConversionFill } = require('../dca-legacy/dca-converter');
 const { mapWithConcurrency } = require('../concurrency');
@@ -331,14 +331,13 @@ const createManualTradeImporter = ({
    * @returns {string|null}
    */
   const findBuyOwnershipConflict = (buyOrderId, sellOrderId, { ignoreTradeId } = {}) => {
-    const owner = store.getAll().find((t) => t.id !== ignoreTradeId && t.status !== STATUS.DISMISSED
-      && (t.buyOrderId === buyOrderId || (t.recoveryAttempts || []).some((a) => a.orderId === buyOrderId)));
+    const owner = store.getAll().find((t) => t.id !== ignoreTradeId && t.status !== STATUS.DISMISSED && tradeOwnsBuy(t, buyOrderId));
     if (owner) return `Buy order ${buyOrderId} already belongs to manual trade ${owner.id}`;
     const linked = findBuyRowConflict(buyOrderId, sellOrderId, 'recover');
     if (linked) return linked;
     let body;
     try {
-      body = loadFundRegimeState(exchange, pair).position?.celestialBodies?.find((b) => bodyOwnsOrder(b, null, buyOrderId));
+      body = findPersistedBody(buyOrderId);
     } catch (err) {
       return `Cannot verify body ownership of buy ${buyOrderId}: ${err.message}`;
     }
@@ -362,27 +361,11 @@ const createManualTradeImporter = ({
     }
     const executed = Number(order.filledSize) || 0;
     const completion = Number(order.completionPercentage) || 0;
-    const final = isCancelledStatus(order) && executed > 0;
-    const orderSize = !final && completion > 0 ? Math.max(executed, (executed * 100) / completion) : executed;
+    const orderSize = completion > 0 && !isCancelledStatus(order) ? Math.max(executed, (executed * 100) / completion) : executed;
     if (orderSize > remaining + SIZE_EPSILON) {
       return `Replacement buy ${buyOrderId} is for ${orderSize}, more than the ${remaining} still to recover`;
     }
     return null;
-  };
-
-  /**
-   * Run `fn` under the sell's lock, inside the buy's lock when a known buy is
-   * involved. Buy before sell is the one order every path takes (importPair,
-   * trade removal), so overlapping operations cannot deadlock.
-   * @template T
-   * @param {string|null|undefined} buyOrderId
-   * @param {string} sellKey
-   * @param {() => Promise<T>} fn
-   * @returns {Promise<T>}
-   */
-  const withBuyThenSellLock = (buyOrderId, sellKey, fn) => {
-    const underSellLock = () => store.withSellLock(sellKey, fn);
-    return buyOrderId ? store.withBuyLock(buyOrderId, underSellLock) : underSellLock();
   };
 
   /**
@@ -405,7 +388,7 @@ const createManualTradeImporter = ({
     // Serialize per sell on the store (shared by every importer instance) so
     // overlapping requests cannot both pass the buyOrderId check and place a
     // duplicate recovery buy while the first placement is still awaiting.
-    return withBuyThenSellLock(existingBuyOrderId, sellOrderId, () =>
+    return store.withBuyThenSellLock(existingBuyOrderId, sellOrderId, () =>
       importSellLocked({ sellOrderId, existingBuyOrderId, note, placingRecoveryBuy, buyPrice }));
   };
 
@@ -650,7 +633,7 @@ const createManualTradeImporter = ({
     // while a concurrent request is deciding whether to replace it, and the
     // buy's lock because settling writes the buy's ledger rows.
     const { buyOrderId } = trade;
-    const result = await withBuyThenSellLock(buyOrderId, recoveryLockKey(trade), async () => {
+    const result = await store.withBuyThenSellLock(buyOrderId, recoveryLockKey(trade), async () => {
       const current = store.getById(tradeId);
       // Removed while we waited for the locks.
       if (!current) return fail(`Manual trade ${tradeId} not found`);
@@ -817,7 +800,7 @@ const createManualTradeImporter = ({
 
     const trade = store.getById(tradeId);
     if (!trade) return fail(`Manual trade ${tradeId} not found`);
-    return withBuyThenSellLock(existingBuyOrderId, recoveryLockKey(trade), () => (existingBuyOrderId
+    return store.withBuyThenSellLock(existingBuyOrderId, recoveryLockKey(trade), () => (existingBuyOrderId
       ? linkReplacementLocked(tradeId, existingBuyOrderId)
       : placeReplacementLocked(tradeId, recoveryBuyPrice)));
   };
@@ -880,6 +863,14 @@ const createManualTradeImporter = ({
     || body.buyOrders?.some((order) => order.orderId === buyOrderId);
 
   /**
+   * The body saved on regime-state.json that owns this buy, if any.
+   * @param {string} buyOrderId
+   * @param {string|null} [bodyId]
+   */
+  const findPersistedBody = (buyOrderId, bodyId = null) => loadFundRegimeState(exchange, pair)
+    .position?.celestialBodies?.find((body) => bodyOwnsOrder(body, bodyId, buyOrderId));
+
+  /**
    * Persist a freshly created body when no engine is running. The engine picks
    * it up on next start and places its take-profit order. Idempotent for a
    * resumed intent (issue #1022): a body already on disk for this buy — same
@@ -922,8 +913,7 @@ const createManualTradeImporter = ({
    * @returns {{bodyId: string, tier?: string, live: true, tpOrderId?: string|null, tpPrice?: number} | {bodyId: string, live: false, sellOrderId: string, tier?: undefined} | null}
    */
   const findCommittedBody = (buyOrderId, bodyId, closingSaleOnly = false) => {
-    const persisted = loadFundRegimeState(exchange, pair).position?.celestialBodies
-      ?.find((body) => bodyOwnsOrder(body, bodyId, buyOrderId));
+    const persisted = findPersistedBody(buyOrderId, bodyId);
     if (persisted) {
       const { id, tier, tpOrderId, tpPrice } = persisted;
       return { bodyId: id, tier, live: true, tpOrderId, tpPrice };
@@ -1123,7 +1113,7 @@ const createManualTradeImporter = ({
     // store without its bodyId. The ledger normally retains the link; the
     // persisted body's order bookkeeping also recovers a missing annotation.
     const persistedBodyId = !trade.bodyId && !ledgerBodyId
-      ? loadFundRegimeState(exchange, pair).position?.celestialBodies?.find((body) => bodyOwnsOrder(body, null, buyOrderId))?.id
+      ? findPersistedBody(buyOrderId)?.id
       : null;
     let currentBodyId = ledgerBodyId || trade.bodyId || persistedBodyId;
     if (currentBodyId || trade.status === STATUS.TP_PENDING) {
@@ -1486,7 +1476,7 @@ const createManualTradeImporter = ({
     // A paired import claims both whole orders (issue #1802), so it holds both
     // legs' locks: the buy's (shared with importBuy and body recovery) and the
     // sell's (shared with importSell and every recovery operation).
-    return withBuyThenSellLock(buyOrderId, sellOrderId, () => importPairLocked(parsed.payload));
+    return store.withBuyThenSellLock(buyOrderId, sellOrderId, () => importPairLocked(parsed.payload));
   };
 
   /**

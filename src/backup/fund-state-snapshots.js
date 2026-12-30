@@ -81,6 +81,22 @@ const planAbsentFundStateAsync = async (stageDir, funds) => {
 };
 
 /**
+ * An archive taken while a fund traded carries its running flag, and a crashed
+ * engine leaves one on disk. A restore applied with the stack down must not resume those funds at the next boot:
+ * drop the staged flag and remove the live one in the same transaction.
+ * @param {string} stageDir
+ * @param {Array<{exchange: string, pair: string}>} funds
+ */
+const planStoppedFunds = (stageDir, funds) => funds.map(({ exchange, pair }) => {
+  if (!isSafeFundStateSegment(exchange) || !isSafeFundStateSegment(pair)) {
+    throw new Error('Unsafe fund identity in restore plan');
+  }
+  const dest = path.join(exchange, pair, RUNNING_FLAG);
+  fs.rmSync(path.join(stageDir, dest), { force: true });
+  return { dest, operation: 'remove' };
+});
+
+/**
  * Full archives can include retired funds and pre-manifest layouts. After layout
  * translation, discover only directories carrying authoritative accounting files;
  * also include the archive's configured funds, including entirely empty ones.
@@ -969,11 +985,7 @@ const stageFundStateRestoreAsync = async (snapshotId, exchange, pair, options) =
     const compatible = await checkPersistedPayloadsAsync(stageDir, resolved.files.map((name) => `${exchange}/${pair}/${name}`));
     if (!compatible.ok) throw new Error(compatible.error);
     const absent = await planAbsentFundStateAsync(stageDir, [{ exchange, pair }]);
-    // The snapshot never carries the running flag. A flag left on disk would
-    // auto-resume the restored fund at the next engine start, so remove it in
-    // the same transaction (a no-op when the fund has no flag). Full archives
-    // do the same in planStoppedFunds (backup-restore.js).
-    absent.push({ dest: path.join(exchange, pair, RUNNING_FLAG), operation: 'remove' });
+    absent.push(...planStoppedFunds(stageDir, [{ exchange, pair }]));
     return { ok: /** @type {const} */ (true), paths, resolved, stageDir, absent };
   } catch (error) {
     await fs.promises.rm(stageDir, { recursive: true, force: true });
@@ -1011,6 +1023,7 @@ const restoreFundStateBackupAsync = async (snapshotId, exchange, pair, { logger 
 module.exports = {
   isSafeFundStateSegment,
   planAbsentFundStateAsync,
+  planStoppedFunds,
   restoredArchiveFunds,
   fundsWithPendingDcaImportAsync,
   pendingDcaImportRefusal,
