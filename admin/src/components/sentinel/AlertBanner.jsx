@@ -78,7 +78,13 @@ function AlertBannerContent() {
       || previous.criticalCount !== criticalCount
       || previous.warningCount !== warningCount
     )
-    if (changed.length || removed.length || countsChanged) {
+    // A capped slice may omit still-active alerts when the severity/page changes.
+    // Only complete snapshots establish ID-level removals; otherwise announce
+    // at most the authoritative decline in the total active count.
+    const removedCount = previous.totalCount === previous.alerts.length && effectiveTotal === nextAlerts.length
+      ? removed.length
+      : Math.min(removed.length, Math.max(0, previous.totalCount - effectiveTotal))
+    if (changed.length || removedCount || countsChanged || (!previous.initialized && effectiveTotal > 0)) {
       const summary = [
         criticalCount && `${plural(criticalCount, 'critical alert')}`,
         warningCount && `${plural(warningCount, 'warning')}`,
@@ -86,12 +92,13 @@ function AlertBannerContent() {
       const titles = changed.slice(0, 3).map(alert => alert.title).filter(Boolean).join('; ')
       const additionalTitles = Math.max(0, changed.length - 3)
       const changes = [
-        removed.length && `${plural(removed.length, 'alert')} cleared`,
+        removedCount && `${plural(removedCount, 'alert')} cleared`,
         `${summary}${titles ? `: ${titles}${additionalTitles ? `, and ${additionalTitles} more` : ''}` : ''}`,
       ].filter(Boolean).join('. ')
       const message = `${changes}. View details in Sentinel.`
       const urgent = changed.some(alert => alert.severity === 'critical')
-        || removed.some(alert => alert.severity === 'critical')
+        || (removedCount > 0 && removed.some(alert => alert.severity === 'critical'))
+        || criticalCount > previous.criticalCount
         || (previous.initialized && previous.criticalCount !== criticalCount)
       setAssertiveAnnouncement(current => ({ text: urgent ? message : '', revision: current.revision + 1 }))
       setPoliteAnnouncement(current => ({ text: urgent ? '' : message, revision: current.revision + 1 }))
@@ -109,7 +116,7 @@ function AlertBannerContent() {
   const reload = banner.reload
   const loadError = dismissError
     || (banner.error || banner.failed ? 'Sentinel alerts unavailable.' : null)
-  const visible = activeAlerts.length > 0 || detailsUnavailable
+  const visible = bannerCount > 0 || detailsUnavailable
 
   // The banner is fixed (out of flow), so reserve its height as body padding
   // and publish --alert-banner-height while visible; otherwise it covers the
@@ -159,8 +166,14 @@ function AlertBannerContent() {
   // over the top of <main>, where it would cover the first row of content.
   // The list is newest first. A critical alert always wins the headline and the
   // colour, even when a burst of newer warnings sits in front of it.
-  const headline = activeAlerts.find(a => a.severity === 'critical') || activeAlerts[0]
-  const hasCritical = headline?.severity === 'critical'
+  const criticalHeadline = activeAlerts.find(a => a.severity === 'critical')
+  // The dashboard may have loaded only newer warnings. Never downgrade a
+  // server-reported critical alert or use a warning title under an ALERT label.
+  const hasCritical = Boolean(criticalHeadline || banner.criticalCount > 0)
+  const headline = hasCritical ? criticalHeadline : activeAlerts[0]
+  const headlineText = headline?.title || (hasCritical
+    ? 'Critical alert details not loaded.'
+    : 'Active alert details unavailable.')
 
   return (
     <>
@@ -182,9 +195,10 @@ function AlertBannerContent() {
         {hasCritical ? 'ALERT' : 'WARNING'}
       </span>
       <span className="truncate">
-        {headline?.title || 'Active alert details unavailable.'}
+        {headlineText}
         {loadError && <span role="alert"> {loadError}</span>}
-        {bannerCount > 1 && ` (+${bannerCount - 1} more)`}
+        {headline && bannerCount > 1 && ` (+${bannerCount - 1} more)`}
+        {!headline && bannerCount > 0 && ` (${plural(bannerCount, 'active alert')})`}
       </span>
       <span className="ml-auto text-xs opacity-75 shrink-0">View details</span>
     </Link>

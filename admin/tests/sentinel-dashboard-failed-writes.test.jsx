@@ -23,7 +23,7 @@ let replyToApi
 beforeEach(() => {
   replyToApi = vi.fn(async (url) => {
       if (url === '/api/sentinel/status') return success(sentinelStatus)
-      if (url.startsWith('/api/sentinel/alerts')) return success({ items: [sentinelAlert] })
+      if (url.startsWith('/api/sentinel/alerts')) return success({ items: [sentinelAlert], total: 1 })
       return success()
     })
   mockApi([
@@ -54,7 +54,7 @@ describe('Sentinel dashboard failed writes', () => {
     replyToApi.mockImplementation(async (url, options) => {
       if (url === '/api/sentinel/config' && options?.method === 'PUT') return failure(400, { errors: ['Feed URL resolves to a private address', 'Feed name is already used'] })
       if (url === '/api/sentinel/status') return success(sentinelStatus)
-      if (url.startsWith('/api/sentinel/alerts')) return success({ items: [sentinelAlert] })
+      if (url.startsWith('/api/sentinel/alerts')) return success({ items: [sentinelAlert], total: 1 })
       return success()
     })
 
@@ -72,7 +72,7 @@ describe('Sentinel dashboard failed writes', () => {
     replyToApi.mockImplementation(async (url) => {
       if (url === '/api/sentinel/dismiss/alert-1') return failure(404, { error: 'Alert not found' })
       if (url === '/api/sentinel/status') return success(sentinelStatus)
-      if (url.startsWith('/api/sentinel/alerts')) return success({ items: [sentinelAlert] })
+      if (url.startsWith('/api/sentinel/alerts')) return success({ items: [sentinelAlert], total: 1 })
       return success()
     })
 
@@ -118,7 +118,7 @@ describe('Sentinel dashboard failed writes', () => {
         return pendingDismiss.promise
       }
       if (url === '/api/sentinel/status') return success(sentinelStatus)
-      if (url.startsWith('/api/sentinel/alerts')) return success({ items: [sentinelAlert] })
+      if (url.startsWith('/api/sentinel/alerts')) return success({ items: [sentinelAlert], total: 1 })
       return success()
     })
 
@@ -150,7 +150,7 @@ describe('Sentinel dashboard failed writes', () => {
     replyToApi.mockImplementation(async (url, options) => {
       if (url === '/api/sentinel/alerts' && options?.method === 'DELETE') return failure(503, { error: 'Storage unavailable' })
       if (url === '/api/sentinel/status') return success(sentinelStatus)
-      if (url.startsWith('/api/sentinel/alerts')) return success({ items: [sentinelAlert] })
+      if (url.startsWith('/api/sentinel/alerts')) return success({ items: [sentinelAlert], total: 1 })
       return success()
     })
 
@@ -166,7 +166,7 @@ describe('Sentinel dashboard failed writes', () => {
     replyToApi.mockImplementation(async (url) => {
       if (url === '/api/sentinel/poll') throw new Error('Gateway restarting')
       if (url === '/api/sentinel/status') return success(sentinelStatus)
-      if (url.startsWith('/api/sentinel/alerts')) return success({ items: [sentinelAlert] })
+      if (url.startsWith('/api/sentinel/alerts')) return success({ items: [sentinelAlert], total: 1 })
       return success()
     })
 
@@ -183,7 +183,7 @@ describe('Sentinel dashboard failed writes', () => {
     replyToApi.mockImplementation(async (url) => {
       if (url === '/api/sentinel/config') return new Promise(resolve => { resolveWrite = resolve })
       if (url === '/api/sentinel/status') return success(sentinelStatus)
-      if (url.startsWith('/api/sentinel/alerts')) return success({ items: [sentinelAlert] })
+      if (url.startsWith('/api/sentinel/alerts')) return success({ items: [sentinelAlert], total: 1 })
       return success()
     })
 
@@ -209,7 +209,7 @@ describe('Sentinel dashboard failed writes', () => {
       }
       if (url === '/api/sentinel/status' && refreshFails) throw new Error('Status unavailable')
       if (url === '/api/sentinel/status') return success(sentinelStatus)
-      if (url.startsWith('/api/sentinel/alerts')) return success({ items: [sentinelAlert] })
+      if (url.startsWith('/api/sentinel/alerts')) return success({ items: [sentinelAlert], total: 1 })
       return success()
     })
 
@@ -243,7 +243,7 @@ function mockSavedConfig({ refreshFails = false } = {}) {
       if (refreshFails) throw new Error('Status unavailable')
       return success({ ...sentinelStatus, config })
     }
-    if (url.startsWith('/api/sentinel/alerts')) return success({ items: [sentinelAlert] })
+    if (url.startsWith('/api/sentinel/alerts')) return success({ items: [sentinelAlert], total: 1 })
     return success()
   })
   return { writes, config: () => config }
@@ -322,7 +322,7 @@ describe('Sentinel configuration partial persistence', () => {
     replyToApi.mockImplementation(async (url, options) => {
       if (url === '/api/sentinel/config') { writes.push(JSON.parse(options.body)); return failure(400, { errors: ['Invalid configuration'] }) }
       if (url === '/api/sentinel/status') return success(sentinelStatus)
-      return success({ items: [sentinelAlert] })
+      return success({ items: [sentinelAlert], total: 1 })
     })
     fireEvent.click(screen.getByRole('switch', { name: 'Enable Market News feed' }))
     await writesUnlocked()
@@ -349,7 +349,7 @@ describe('Sentinel configuration partial persistence', () => {
     replyToApi.mockImplementation(async (url, options) => {
       if (url === '/api/sentinel/poll') return success()
       if (url === '/api/sentinel/status') return new Promise(resolve => { resolveOldStatus = resolve })
-      return success({ items: [sentinelAlert] })
+      return success({ items: [sentinelAlert], total: 1 })
     })
     fireEvent.click(screen.getByRole('button', { name: 'Force Poll' }))
     await waitFor(() => expect(resolveOldStatus).toBeTypeOf('function'))
@@ -367,7 +367,7 @@ describe('Sentinel configuration partial persistence', () => {
         if (malformedReadback) return success({ config: {} })
         return success({ ...sentinelStatus, config })
       }
-      return success({ items: [sentinelAlert] })
+      return success({ items: [sentinelAlert], total: 1 })
     })
     addFeed('Feed A')
     await screen.findByText(/Configuration save outcome is unknown/)
@@ -400,7 +400,7 @@ it('keeps the single service toggle disabled until the config write completes', 
   replyToApi.mockImplementation(async (url, options) => {
     if (url === '/api/sentinel/config' && options?.method === 'PUT') return pending.promise
     if (url === '/api/sentinel/status') return success({ ...sentinelStatus, config: { ...sentinelStatus.config, enabled } })
-    if (url.startsWith('/api/sentinel/alerts')) return success({ items: [sentinelAlert] })
+    if (url.startsWith('/api/sentinel/alerts')) return success({ items: [sentinelAlert], total: 1 })
     return success()
   })
 

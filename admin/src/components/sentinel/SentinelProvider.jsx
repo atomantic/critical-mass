@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { isActiveSentinelAlert } from '../../../../shared/sentinel-alert-window.mjs'
+import { isActiveSentinelAlert, SENTINEL_ACTIVE_WINDOW_MS } from '../../../../shared/sentinel-alert-window.mjs'
 import { useOwnedResource } from '../../hooks/useOwnedResource'
 import { getRealtimeClient } from '../../lib/realtime'
 import { apiGet } from '../../utils/apiClient'
@@ -25,16 +25,15 @@ const filterBannerAlerts = (items, statusData) => {
 
 const alertStateSignature = (statusData) => {
   if (!statusData || typeof statusData !== 'object') return null
-  if (typeof statusData.alertRevision === 'number') {
-    return `rev:${statusData.alertRevision}`
-  }
-  const hasCounts = ['totalAlerts', 'activeAlerts', 'criticalAlerts', 'warningAlerts']
-    .some((field) => typeof statusData[field] === 'number')
-  if (!hasCounts) return null
-  return `counts:${statusData.totalAlerts ?? ''}:${statusData.activeAlerts ?? ''}:${statusData.criticalAlerts ?? ''}:${statusData.warningAlerts ?? ''}`
+  // A live alert can age out without a storage mutation (and therefore
+  // without a revision change). Include the active-window status counts.
+  const fields = ['totalAlerts', 'activeAlerts', 'criticalAlerts', 'warningAlerts', 'undismissedAlerts']
+  const hasRevision = typeof statusData.alertRevision === 'number'
+  if (!hasRevision && !fields.some(field => typeof statusData[field] === 'number')) return null
+  return JSON.stringify([statusData.alertRevision, statusData.config?.enabled, ...fields.map(field => statusData[field])])
 }
 
-const computeBannerCounts = (items, filtered, statusData, pageTotal) => {
+const computeBannerCounts = (items, filtered, statusData, pageTotal, criticalOnly) => {
   const filteredCritical = filtered.filter(a => a.severity === 'critical').length
   const filteredWarning = filtered.filter(a => a.severity === 'warning').length
   const statusCritical = Number(statusData?.criticalAlerts) || 0
@@ -43,10 +42,11 @@ const computeBannerCounts = (items, filtered, statusData, pageTotal) => {
   const staleFilteredOut = Array.isArray(items) && items.length > filtered.length
   const isCompletePage = Array.isArray(items) && (pageTotal ?? items.length) <= items.length
   if (staleFilteredOut && isCompletePage) {
+    const warningCount = criticalOnly ? Math.max(statusWarning, filteredWarning) : filteredWarning
     return {
-      totalCount: filtered.length,
+      totalCount: filteredCritical + warningCount,
       criticalCount: filteredCritical,
-      warningCount: filteredWarning,
+      warningCount,
     }
   }
   const criticalCount = Math.max(statusCritical, filteredCritical)
@@ -76,7 +76,8 @@ async function fetchAlertPages(options, pageCount) {
   const first = await apiGet(alertPageUrl(0), options)
   if (!first.ok || !Array.isArray(first.data?.items)) return { ...first, ok: false }
   const firstItems = first.data.items
-  const total = typeof first.data.total === 'number' ? first.data.total : firstItems.length
+  let totalKnown = Number.isSafeInteger(first.data.total) && first.data.total >= firstItems.length
+  const total = totalKnown ? first.data.total : firstItems.length
   const pageSize = firstItems.length
   const targetPages = pageSize > 0
     ? Math.min(pageCount, Math.ceil(total / pageSize))
@@ -104,6 +105,7 @@ async function fetchAlertPages(options, pageCount) {
             if (!failure) failure = { ...result, ok: false }
             return
           }
+          if (result.data.total !== total) totalKnown = false
           results[index] = result.data.items
         }
       }
@@ -133,6 +135,7 @@ async function fetchAlertPages(options, pageCount) {
     data: {
       items: [...alertsById.values()],
       total,
+      totalKnown,
       loadedPages: Math.max(1, targetPages),
     },
   }
@@ -275,7 +278,7 @@ export default function SentinelProvider({ isSentinelRoute = false, children }) 
       }
       const items = page.data.items
       const alerts = filterBannerAlerts(items, statusData)
-      const counts = computeBannerCounts(items, alerts, statusData, page.data.total)
+      const counts = computeBannerCounts(items, alerts, statusData, page.data.total, bannerUrl === ACTIVE_CRITICAL_BANNER_ALERTS_URL)
       lastBannerSigRef.current = nextSig
       return {
         ok: true,
@@ -420,6 +423,7 @@ export default function SentinelProvider({ isSentinelRoute = false, children }) 
 
   const allAlerts = alertsPayload?.items ?? null
   const alertTotal = alertsPayload?.total ?? (allAlerts?.length ?? 0)
+  const alertTotalKnown = alertsPayload?.totalKnown === true
 
   const loadMoreAlerts = useCallback(async () => {
     if (loadMoreControllerRef.current || !allAlertsRef.current) return { ok: true }
@@ -446,10 +450,13 @@ export default function SentinelProvider({ isSentinelRoute = false, children }) 
         for (const alert of items) merged.set(alert.id, alert)
         const nextItems = [...merged.values()]
         allAlertsRef.current = nextItems
-        const nextTotal = typeof result.data.total === 'number' ? result.data.total : nextItems.length
+        const validTotal = Number.isSafeInteger(result.data.total) && result.data.total >= nextItems.length
+        const nextTotal = validTotal ? result.data.total : Math.max(prev?.total ?? 0, nextItems.length)
+        const totalKnown = validTotal && prev?.totalKnown === true && result.data.total === prev.total
         return {
           items: nextItems,
           total: nextTotal,
+          totalKnown,
           loadedPages: items.length > 0 ? alertPagesRef.current + 1 : alertPagesRef.current,
         }
       })
@@ -495,11 +502,12 @@ export default function SentinelProvider({ isSentinelRoute = false, children }) 
       if (!Array.isArray(nextItems)) return null
       if (nextItems.length === 0) {
         alertPagesRef.current = 1
-        return { items: nextItems, total: 0, loadedPages: 1 }
+        return { items: nextItems, total: 0, totalKnown: true, loadedPages: 1 }
       }
       return {
         items: nextItems,
         total: Math.max(prev?.total ?? nextItems.length, nextItems.length),
+        totalKnown: prev?.totalKnown === true,
         loadedPages: prev?.loadedPages ?? alertPagesRef.current,
       }
     })
@@ -626,13 +634,13 @@ export default function SentinelProvider({ isSentinelRoute = false, children }) 
           reload: reloadBanner,
         }
       }
-      if (alertsError && hasReportedActive) {
+      if (hasReportedActive) {
         const counts = computeDerivedBannerCounts(EMPTY_ALERTS, status)
         return {
           alerts: EMPTY_ALERTS,
           ...counts,
           detailsUnavailable: true,
-          failed: true,
+          failed: Boolean(alertsError),
           error: statusError,
           loading: statusLoading || alertsLoading,
           reload: reloadBanner,
@@ -681,6 +689,23 @@ export default function SentinelProvider({ isSentinelRoute = false, children }) 
     reloadBanner,
   ])
 
+  // Active-window aging is not itself a storage mutation. Reconcile the
+  // next visible expiry even if no poll/status event arrives (e.g. stopped).
+  useEffect(() => {
+    if (!hasConsumer || status?.config?.enabled === false) return undefined
+    const now = Date.now()
+    const expires = banner.alerts.reduce((earliest, alert) => {
+      if (!isActiveSentinelAlert(alert, now)) return earliest
+      return Math.min(earliest, Date.parse(alert.detectedAt) + SENTINEL_ACTIVE_WINDOW_MS + 1)
+    }, Infinity)
+    if (!Number.isFinite(expires)) return undefined
+    const timer = setTimeout(() => {
+      lastBannerSigRef.current = null
+      reloadStatus()
+    }, Math.max(1, expires - now))
+    return () => clearTimeout(timer)
+  }, [hasConsumer, status?.config?.enabled, banner.alerts, reloadStatus])
+
   const value = useMemo(() => ({
     status,
     statusError,
@@ -690,6 +715,7 @@ export default function SentinelProvider({ isSentinelRoute = false, children }) 
     invalidateStatus,
     allAlerts,
     alertTotal,
+    alertTotalKnown,
     alertsError,
     alertsLoading,
     loadingMore,
@@ -710,6 +736,7 @@ export default function SentinelProvider({ isSentinelRoute = false, children }) 
     invalidateStatus,
     allAlerts,
     alertTotal,
+    alertTotalKnown,
     alertsError,
     alertsLoading,
     loadingMore,

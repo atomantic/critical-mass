@@ -184,6 +184,7 @@ function SentinelDashboardContent() {
     invalidateStatus,
     allAlerts,
     alertTotal,
+    alertTotalKnown,
     alertsError,
     alertsLoading,
     loadingMore,
@@ -232,6 +233,7 @@ function SentinelDashboardContent() {
     }
   }), [subscribeStatusData])
 
+  const partialAlerts = allAlerts !== null && alertTotal > allAlerts.length
   const filteredAlerts = allAlerts && (filter === 'all' ? allAlerts : allAlerts.filter(alert => alert.severity === filter))
   // Dismissed alerts drop out of the primary feed; one collapsed toggle brings them back.
   const activeAlerts = filteredAlerts && filteredAlerts.filter(alert => !alert.dismissed)
@@ -423,6 +425,12 @@ function SentinelDashboardContent() {
     }
   }
 
+  const exactStatusCounts = (value) => Number.isSafeInteger(value?.totalAlerts)
+    && value.totalAlerts >= 0
+    && Number.isSafeInteger(value?.undismissedAlerts)
+    && value.undismissedAlerts >= 0
+    && value.undismissedAlerts <= value.totalAlerts
+
   const requestClearAll = async () => {
     if (loadingClearCounts) return
     setConfirmationError('')
@@ -430,13 +438,14 @@ function SentinelDashboardContent() {
     // rather than draining every alert page.
     if (
       !statusError
-      && typeof status?.totalAlerts === 'number'
-      && typeof status?.undismissedAlerts === 'number'
+      && exactStatusCounts(status)
+      && (!allAlerts || (status.totalAlerts >= allAlerts.length && (!alertTotalKnown || status.totalAlerts === alertTotal)))
     ) {
       setConfirmation({ kind: 'alerts', count: status.totalAlerts, active: status.undismissedAlerts })
       return
     }
-    if (Array.isArray(allAlerts) && !alertsError && alertTotal <= allAlerts.length) {
+    if ((!status || statusError || !exactStatusCounts(status)) && Array.isArray(allAlerts) && !alertsError
+      && alertTotalKnown && alertTotal === allAlerts.length) {
       setConfirmation({ kind: 'alerts', count: allAlerts.length, active: allAlerts.filter(alert => !alert.dismissed).length })
       return
     }
@@ -444,13 +453,15 @@ function SentinelDashboardContent() {
     try {
       const refreshedStatus = await fetchStatus()
       const nextStatus = refreshedStatus?.status ?? refreshedStatus
-      if (typeof nextStatus?.totalAlerts === 'number' && typeof nextStatus?.undismissedAlerts === 'number') {
+      if (exactStatusCounts(nextStatus)) {
         setConfirmation({ kind: 'alerts', count: nextStatus.totalAlerts, active: nextStatus.undismissedAlerts })
         return
       }
       const refreshed = await fetchAlerts()
-      const refreshedItems = Array.isArray(refreshed) ? refreshed : refreshed?.items
-      if (!Array.isArray(refreshedItems)) throw new Error('Unable to load alerts. Please try again.')
+      const refreshedItems = refreshed?.items
+      // A successful first page is not evidence of an exact whole-history count.
+      if (!Array.isArray(refreshedItems) || !refreshed.totalKnown || !Number.isSafeInteger(refreshed.total)
+        || refreshed.total !== refreshedItems.length) throw new Error('Unable to load alerts. Please try again.')
       setConfirmation({ kind: 'alerts', count: refreshedItems.length, active: refreshedItems.filter(alert => !alert.dismissed).length })
     } catch {
       setConfirmationError('Unable to load alerts. Please try again before clearing them.')
@@ -637,7 +648,7 @@ function SentinelDashboardContent() {
                     touchTarget="always"
                     className="shrink-0"
                   >
-                    Dismiss all active
+                    {partialAlerts ? `Dismiss loaded active (${activeAlerts.length})` : 'Dismiss all active'}
                   </Button>
                 )}
                 {(status?.totalAlerts > 0 || allAlerts?.length > 0) && (
@@ -661,7 +672,12 @@ function SentinelDashboardContent() {
             {!filteredAlerts ? (
               !alertsError && <LoadingState className="text-center py-8" />
             ) : activeAlerts.length === 0 ? (
-              allAlerts.length > 0 ? (
+              partialAlerts ? (
+                <EmptyState
+                  title={filter === 'all' ? 'No active alerts in loaded results' : `No active ${filter} alerts in loaded results`}
+                  description="More alerts are available. Load more to check the remaining results."
+                />
+              ) : allAlerts.length > 0 ? (
                 filter === 'all' ? (
                   <EmptyState
                     title="No active alerts"
