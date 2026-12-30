@@ -42,6 +42,7 @@ import {
 } from '../utils/fleetTriage.mjs'
 import { useLivePrice } from './celestial/livePrice'
 import CelestialLoadingShell from './celestial/CelestialLoadingShell'
+import MotionPauseButton from './celestial/MotionPauseButton'
 
 // Summary-bar figures for the funds of one quote label (USD-pegged quotes share
 // one). Money is never summed across labels: there is no FX conversion.
@@ -707,18 +708,25 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
     )
   }
 
+  const hasCelestialPreviews = viewMode === 'cards' && visibleActiveCards.some(
+    card => !card.statusPending && !card.statusUnavailable && card.celestial?.bodies?.length > 0,
+  )
+
   return (
     <div>
       {exchanges.map(fund => <ObserveFundStatus key={fundKey(fund)} fund={fund} report={report} forget={forget} />)}
       {/* Header with Add Fund button */}
       <PageHeader title="Funds" className="mb-4" actions={
-        <Button
-          onClick={onAddFund}
-          variant="primary" size="compact" className="font-medium"
-          title="Create a new trading fund on a supported exchange"
-        >
-          + Add Fund
-        </Button>
+        <>
+          {hasCelestialPreviews && <MotionPauseButton />}
+          <Button
+            onClick={onAddFund}
+            variant="primary" size="compact" className="font-medium"
+            title="Create a new trading fund on a supported exchange"
+          >
+            + Add Fund
+          </Button>
+        </>
       } />
       <Link to="/keys" className="mb-4 mr-4 inline-flex min-h-10 items-center text-sm text-blue-300 hover:underline">
         Exchange Keys

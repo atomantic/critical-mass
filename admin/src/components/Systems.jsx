@@ -2,7 +2,7 @@ import PageHeader from './ui/PageHeader'
 import Button from './ui/Button'
 import LoadingState from './ui/LoadingState'
 import PanelErrorBoundary from './ui/PanelErrorBoundary'
-import { Suspense, useEffect, useId, useRef, useState } from 'react'
+import { Suspense, useCallback, useEffect, useId, useRef, useState } from 'react'
 import { Canvas, useThree } from '@react-three/fiber'
 import useCanvasActive from '../hooks/useCanvasActive'
 import useMotionPaused from '../hooks/useMotionPaused'
@@ -57,18 +57,53 @@ const SHOWCASE_CAMERA = { position: CAMERA_VIEWS.perspective.position, fov: 50, 
 const TIER_CAMERA = [0, 2, 4]
 const TIER_BODIES = Object.fromEntries(TIER_ORDER.map(tier => [tier, SHOWCASE_BODIES.find(body => body.tier === tier)]))
 
-function SceneLoadingBoundary({ onPendingChange }) {
+function useSceneLoadState({ mounted, identityKey }) {
+  const [mountState, setMountState] = useState({ mounted, identityKey, generation: 0 })
+  const [readyGeneration, setReadyGeneration] = useState(null)
+  const [pendingGeneration, setPendingGeneration] = useState(null)
+  const [hasError, setHasError] = useState(false)
+
+  let generation = mountState.generation
+  if (mountState.mounted !== mounted || mountState.identityKey !== identityKey) {
+    generation = mountState.generation + 1
+    setMountState({ mounted, identityKey, generation })
+  }
+
+  const markReady = useCallback((readyGen) => {
+    setReadyGeneration((prev) => (prev === readyGen ? prev : readyGen))
+  }, [])
+
+  const setPendingForGeneration = useCallback((gen, isPending) => {
+    setPendingGeneration((prev) => {
+      if (isPending) return gen
+      return prev === gen ? null : prev
+    })
+  }, [])
+
+  const isReady = mounted && readyGeneration === generation && pendingGeneration !== generation
+  const showLoading = !hasError && !isReady
+
+  return {
+    generation,
+    showLoading,
+    markReady,
+    setPendingForGeneration,
+    setHasError,
+  }
+}
+
+function SceneLoadingBoundary({ generation, onPendingChange }) {
   useEffect(() => {
-    onPendingChange(true)
-    return () => onPendingChange(false)
-  }, [onPendingChange])
+    onPendingChange(generation, true)
+    return () => onPendingChange(generation, false)
+  }, [generation, onPendingChange])
   return null
 }
 
-function SceneReadyMarker({ sceneKey, onReady }) {
+function SceneReadyMarker({ generation, onReady }) {
   useEffect(() => {
-    onReady(sceneKey)
-  }, [sceneKey, onReady])
+    onReady(generation)
+  }, [generation, onReady])
   return null
 }
 
@@ -137,11 +172,11 @@ const TierPreview = ({ tier, body }) => {
   const [motionPaused] = useMotionPaused()
   const paused = motionPaused || !active
   const { contextLost, canvasKey, attachCanvas, reloadCanvas } = useWebGLContextRecovery(nearView)
-  const [readyKey, setReadyKey] = useState(null)
-  const [scenePending, setScenePending] = useState(false)
-  const sceneKey = `${tier}:${canvasKey}:${nearView ? '1' : '0'}`
-  const isSceneReady = nearView && readyKey === sceneKey && !scenePending
-  const showLoading = !contextLost && !isSceneReady
+  const loadState = useSceneLoadState({
+    mounted: nearView,
+    identityKey: `${tier}:${canvasKey}`,
+  })
+  const showLoading = !contextLost && loadState.showLoading
 
   return (
     <div ref={boxRef} className="relative h-48" style={{ background: CANVAS_BG }}>
@@ -150,6 +185,7 @@ const TierPreview = ({ tier, body }) => {
         compact
         resetKeys={[tier, canvasKey]}
         onRetry={reloadCanvas}
+        onErrorChange={loadState.setHasError}
         className="h-full flex flex-col justify-between"
       >
         <div role="img" aria-label={`${tier.replace('_', ' ')} body preview`} className="h-full w-full">
@@ -168,9 +204,16 @@ const TierPreview = ({ tier, body }) => {
                 })
               }}
             >
-              <Suspense fallback={<SceneLoadingBoundary onPendingChange={setScenePending} />}>
+              <Suspense
+                fallback={
+                  <SceneLoadingBoundary
+                    generation={loadState.generation}
+                    onPendingChange={loadState.setPendingForGeneration}
+                  />
+                }
+              >
                 <SingleBodyScene body={body} paused={paused} bloomSamples={0} />
-                <SceneReadyMarker sceneKey={sceneKey} onReady={setReadyKey} />
+                <SceneReadyMarker generation={loadState.generation} onReady={loadState.markReady} />
               </Suspense>
             </Canvas>
           )}
@@ -202,12 +245,12 @@ const Systems = () => {
     attachCanvas: attachShowcaseCanvas,
     reloadCanvas: reloadShowcaseCanvas,
   } = useWebGLContextRecovery(nearView)
-  const [showcaseReadyKey, setShowcaseReadyKey] = useState(null)
-  const [showcasePending, setShowcasePending] = useState(false)
   const selectedBody = TIER_BODIES[view]
-  const showcaseSceneKey = `${view}:${revision}:${showcaseCanvasKey}:${nearView ? '1' : '0'}`
-  const isShowcaseReady = nearView && showcaseReadyKey === showcaseSceneKey && !showcasePending
-  const showShowcaseLoading = !showcaseContextLost && !isShowcaseReady
+  const showcaseLoadState = useSceneLoadState({
+    mounted: nearView,
+    identityKey: `${view}:${revision}:${showcaseCanvasKey}`,
+  })
+  const showShowcaseLoading = !showcaseContextLost && showcaseLoadState.showLoading
 
   const selectView = (nextView) => setSelection(previous => ({ view: nextView, revision: previous.revision + 1 }))
   const previewTier = (tier) => {
@@ -269,6 +312,7 @@ const Systems = () => {
             title={selectedBody ? `${view.replace('_', ' ')} preview` : 'Celestial showcase'}
             resetKeys={[view, revision, showcaseCanvasKey]}
             onRetry={reloadShowcaseCanvas}
+            onErrorChange={showcaseLoadState.setHasError}
             className="h-full flex flex-col justify-between"
           >
             <Canvas
@@ -286,7 +330,14 @@ const Systems = () => {
                 })
               }}
             >
-              <Suspense fallback={<SceneLoadingBoundary onPendingChange={setShowcasePending} />}>
+              <Suspense
+                fallback={
+                  <SceneLoadingBoundary
+                    generation={showcaseLoadState.generation}
+                    onPendingChange={showcaseLoadState.setPendingForGeneration}
+                  />
+                }
+              >
                 {selectedBody
                   ? <SingleBodyScene key={view} body={selectedBody} controlsRef={controlsRef} paused={paused} />
                   : (
@@ -301,7 +352,7 @@ const Systems = () => {
                     />
                   )}
                 <CameraController key={revision} targetView={view} controlsRef={controlsRef} />
-                <SceneReadyMarker sceneKey={showcaseSceneKey} onReady={setShowcaseReadyKey} />
+                <SceneReadyMarker generation={showcaseLoadState.generation} onReady={showcaseLoadState.markReady} />
               </Suspense>
             </Canvas>
           </PanelErrorBoundary>
