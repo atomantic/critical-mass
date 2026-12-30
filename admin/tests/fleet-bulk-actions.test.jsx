@@ -437,11 +437,12 @@ describe('Bulk stop per-target failure messages and card reloads', () => {
         const btc = btcFailure
           ? { exchange: 'coinbase', pair: 'BTC-USDC', success: false, ...btcFailure }
           : { exchange: 'coinbase', pair: 'BTC-USDC', success: true, status: { isRunning: false } }
+        const failed = btcFailure ? 1 : 0
         return Response.json({
-          success: false,
+          success: failed === 0,
           action: 'stop',
           results: [btc, { exchange: 'coinbase', pair: 'ETH-USDC', success: true, status: { isRunning: false } }],
-          summary: { total: 2, succeeded: 2, failed: 0 },
+          summary: { total: 2, succeeded: 2 - failed, failed },
         })
       },
     })
