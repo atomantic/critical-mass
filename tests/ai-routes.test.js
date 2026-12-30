@@ -215,6 +215,50 @@ describe('owned AI provider routes', () => {
     assert.equal((await api('/api/providers/second')).status, 404);
   });
 
+  it('moves the default to an enabled API provider as samples are added and toggled', async () => {
+    const { providers: samples } = (await api('/api/providers/samples')).json;
+    for (const sample of samples) await api('/api/providers', { method: 'POST', body: sample });
+    assert.equal(readProvidersFile().activeProvider, 'nvidia-kimi');
+
+    await api('/api/providers/ollama', { method: 'PUT', body: { enabled: true } });
+    assert.equal(readProvidersFile().activeProvider, 'ollama');
+    await api('/api/providers/lmstudio', { method: 'PUT', body: { enabled: true } });
+    assert.equal(readProvidersFile().activeProvider, 'ollama', 'a serving default is kept');
+    await api('/api/providers/ollama', { method: 'PUT', body: { enabled: false } });
+    assert.equal(readProvidersFile().activeProvider, 'lmstudio');
+  });
+
+  it('promotes a newly created enabled provider over a disabled default', async () => {
+    await api('/api/providers', { method: 'POST', body: apiProvider({ id: 'off', enabled: false }) });
+    await api('/api/providers', { method: 'POST', body: apiProvider({ id: 'on' }) });
+    assert.equal(readProvidersFile().activeProvider, 'on');
+  });
+
+  it('never promotes a CLI or disabled record ahead of an enabled API provider on delete', async () => {
+    writeProvidersFile({ activeProvider: 'gone', providers: {
+      cli: { id: 'cli', type: 'cli', enabled: true },
+      off: apiProvider({ id: 'off', enabled: false }),
+      keyless: apiProvider({ id: 'keyless', endpoint: 'https://api.example.invalid/v1', apiKey: '', enabled: true }),
+      on: apiProvider({ id: 'on', enabled: true }),
+      gone: apiProvider({ id: 'gone', enabled: true }),
+    } });
+    assert.equal((await api('/api/providers/gone', { method: 'DELETE' })).status, 204);
+    assert.equal(readProvidersFile().activeProvider, 'on');
+    for (const id of ['on', 'keyless', 'off']) await api(`/api/providers/${id}`, { method: 'DELETE' });
+    assert.equal(readProvidersFile().activeProvider, null, 'only a CLI record remains');
+  });
+
+  it('refuses a disabled or CLI provider as the default', async () => {
+    writeProvidersFile({ activeProvider: null, providers: {
+      cli: { id: 'cli', type: 'cli', enabled: true },
+      off: apiProvider({ id: 'off', enabled: false }),
+    } });
+    for (const id of ['cli', 'off']) {
+      assert.equal((await api('/api/providers/active', { method: 'PUT', body: { id } })).status, 400, id);
+    }
+    assert.equal(readProvidersFile().activeProvider, null);
+  });
+
   it('requires an explicit apiKey when changing a keyed provider endpoint origin', async () => {
     const initialEndpoint = 'https://api.example.invalid/v1';
     const canaryKey = 'canary-api-key-marker-12345678';

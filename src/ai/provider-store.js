@@ -36,6 +36,20 @@ const isLoopbackEndpoint = (endpoint) => {
   if (typeof endpoint !== 'string') return false;
   try { return LOOPBACK_HOSTS.has(new URL(endpoint).hostname); } catch { return false; }
 };
+const isEnabledApi = (provider) => Boolean(provider?.enabled) && provider.type === 'api';
+// A keyless remote endpoint would fail every call, so it is not usable.
+const isUsable = (provider) => Boolean(provider.apiKey) || isLoopbackEndpoint(provider.endpoint);
+/**
+ * The default to select when the current one cannot serve: a usable enabled API
+ * provider, then any enabled one, then a disabled API one. Never a CLI record.
+ * @param {Record<string, any>} providers
+ * @returns {string | null} lookup key (older records may omit or disagree on `id`)
+ */
+const pickPreferredActive = (providers) => {
+  const api = Object.entries(providers).filter(([, provider]) => provider?.type === 'api');
+  const enabled = api.filter(([, provider]) => provider.enabled);
+  return (enabled.find(([, provider]) => isUsable(provider)) ?? enabled[0] ?? api[0])?.[0] ?? null;
+};
 const parseHttpUrl = (endpoint) => {
   if (typeof endpoint !== 'string') return null;
   try {
@@ -188,14 +202,9 @@ const createProviderStore = ({ dataDir, fetchImpl, samplesFile = DEFAULT_SAMPLES
         throw jsonReadError(error, PROVIDERS_FILE);
       }
       signal?.throwIfAborted();
-      const isEnabledApi = (provider) => provider?.enabled && provider.type === 'api';
-      // Prefer a fallback that can authenticate: a keyless remote endpoint would fail
-      // every call while a keyed provider further down the list is never tried.
-      const isUsable = (provider) => Boolean(provider.apiKey) || isLoopbackEndpoint(provider.endpoint);
       const active = find(data, data.activeProvider);
-      const enabledApi = Object.values(data.providers).filter(isEnabledApi);
-      const provider = isEnabledApi(active) ? active : (enabledApi.find(isUsable) ?? enabledApi[0]);
-      if (!provider) return null;
+      const provider = isEnabledApi(active) ? active : find(data, pickPreferredActive(data.providers));
+      if (!isEnabledApi(provider)) return null;
       const error = validateProvider(provider);
       if (error) throw new Error(error);
       return provider;
@@ -238,6 +247,8 @@ const createProviderStore = ({ dataDir, fetchImpl, samplesFile = DEFAULT_SAMPLES
       const data = load();
       const provider = find(data, id);
       if (!provider) return null;
+      const error = validateProvider(provider) ?? (provider.enabled ? null : 'Enable the provider before making it the default');
+      if (error) throw httpError(400, error);
       data.activeProvider = id;
       save(data);
       return provider;
@@ -271,7 +282,9 @@ const createProviderStore = ({ dataDir, fetchImpl, samplesFile = DEFAULT_SAMPLES
       const error = validateProvider(provider);
       if (error) throw httpError(400, error);
       data.providers[id] = provider;
-      if (!data.activeProvider) data.activeProvider = id;
+      const active = find(data, data.activeProvider);
+      if (!isEnabledApi(active) && isEnabledApi(provider)) data.activeProvider = id;
+      else if (!active) data.activeProvider = pickPreferredActive(data.providers);
       save(data);
       return provider;
     },
@@ -296,6 +309,10 @@ const createProviderStore = ({ dataDir, fetchImpl, samplesFile = DEFAULT_SAMPLES
         }
       }
       data.providers[id] = provider;
+      // Disabling the default, or enabling one while the default cannot serve, moves it.
+      if ((data.activeProvider === id || isEnabledApi(provider)) && !isEnabledApi(find(data, data.activeProvider))) {
+        data.activeProvider = pickPreferredActive(data.providers);
+      }
       save(data);
       return provider;
     },
@@ -304,7 +321,7 @@ const createProviderStore = ({ dataDir, fetchImpl, samplesFile = DEFAULT_SAMPLES
       const data = load();
       if (!find(data, id)) return false;
       delete data.providers[id];
-      if (data.activeProvider === id) data.activeProvider = Object.keys(data.providers)[0] ?? null;
+      if (data.activeProvider === id) data.activeProvider = pickPreferredActive(data.providers);
       save(data);
       return true;
     },

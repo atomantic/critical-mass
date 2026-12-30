@@ -127,7 +127,7 @@ export default function AIProviders() {
           invalidateProviderTest(id, { remove: true })
         }
       }
-      setActiveProviderId(loaded.some(provider => provider.id === data.activeProvider && provider.type === 'api') ? data.activeProvider : null)
+      setActiveProviderId(loaded.some(provider => provider.id === data.activeProvider && provider.type === 'api' && provider.enabled) ? data.activeProvider : null)
     },
   })
   const handleReloadProviders = () => {
