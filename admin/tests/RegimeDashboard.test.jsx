@@ -249,7 +249,7 @@ describe('PositionCoverageBanner ledger coverage and attention states', () => {
       />,
     )
 
-    const warning = screen.getByText('Position ledger gap (-0.25 BTC unmodelled)').closest('[role="status"]')
+    const warning = screen.getByText('Position ledger gap (-0.25 BTC unmodelled)').closest('[role="alert"]')
     expect(warning.textContent).toContain('Ledger net 0.75 BTC · In bodies 0.875 BTC · Reserves 0.125 BTC · Untracked sells 0.25 BTC')
     expect(warning.querySelector('time').dateTime).toBe(new Date(checkedAt).toISOString())
     expect(warning.textContent).toContain('2 unaccounted exchange fills')
@@ -282,7 +282,7 @@ describe('PositionCoverageBanner ledger coverage and attention states', () => {
       />,
     )
 
-    const banner = screen.getByText('Fills missing from the ledger').closest('[role="status"]')
+    const banner = screen.getByText('Fills missing from the ledger').closest('[role="alert"]')
     expect(banner.textContent).toContain("2 of this fund's own orders have fills missing from the ledger")
     expect(banner.textContent).toContain('ord-aaa, ord-bbb')
     expect(within(banner).getByRole('button', { name: 'Reconcile Ledger' })).toBeTruthy()
@@ -299,7 +299,7 @@ describe('PositionCoverageBanner ledger coverage and attention states', () => {
       />,
     )
 
-    const banner = screen.getByText('Fills missing from the ledger').closest('[role="status"]')
+    const banner = screen.getByText('Fills missing from the ledger').closest('[role="alert"]')
     expect(banner.textContent).toContain("30 of this fund's own orders have fills missing from the ledger (showing 2): ord-1, ord-2")
     expect(within(banner).getByRole('button', { name: 'Reconcile Ledger' })).toBeTruthy()
   })
@@ -329,7 +329,7 @@ describe('PositionCoverageBanner ledger coverage and attention states', () => {
       />,
     )
 
-    const banner = screen.getByText('Position ledger gap (-0.25 BTC unmodelled)').closest('[role="status"]')
+    const banner = screen.getByText('Position ledger gap (-0.25 BTC unmodelled)').closest('[role="alert"]')
     expect(banner.textContent).toContain("1 of this fund's own order has fills missing from the ledger: ord-only")
   })
 
@@ -344,7 +344,7 @@ describe('PositionCoverageBanner ledger coverage and attention states', () => {
       />,
     )
 
-    const banner = screen.getByText('Manual trades need attention').closest('[role="status"]')
+    const banner = screen.getByText('Manual trades need attention').closest('[role="alert"]')
     expect(banner.textContent).toContain('2 manual trades need attention.')
     expect(within(banner).getByRole('button', { name: 'Reconcile Ledger' })).toBeTruthy()
   })

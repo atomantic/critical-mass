@@ -4,6 +4,7 @@ import { beforeEach, expect, it, vi } from 'vitest'
 import { act, fireEvent, renderHook, screen, waitFor } from '@testing-library/react'
 import { renderWithToasts as render } from './renderWithToasts'
 import TransactionsRegime from '../src/components/TransactionsRegime'
+import { BannerStackProvider, BannerStackSlot } from '../src/components/ui/BannerStack'
 import AggressivenessControl from '../src/components/regime/AggressivenessControl'
 import RegimeDashboard from '../src/components/RegimeDashboard'
 import useRegimeDashboardData from '../src/components/regime/useRegimeDashboardData'
@@ -95,6 +96,25 @@ it('transactions uses the fund pair when a separate product ID is unavailable', 
   await screen.findByRole('group', { name: 'Filter transactions by side' })
   expect(document.body.textContent).toContain('SOL')
   expect(document.body.textContent).not.toContain('BTC')
+})
+
+it('transactions registers its dry-run StatusAlert banner into BannerStackSlot when inside BannerStackProvider', async () => {
+  stubTransactions({ statusDown: false })
+  render(
+    <BannerStackProvider>
+      <div data-testid="banner-slot">
+        <BannerStackSlot />
+      </div>
+      <div data-testid="page-body">
+        <TransactionsRegime exchange="coinbase" pair="BTC-USD" />
+      </div>
+    </BannerStackProvider>,
+  )
+  const slot = screen.getByTestId('banner-slot')
+  await waitFor(() => {
+    expect(slot.textContent).toContain('Viewing dry-run simulated transactions')
+  })
+  expect(screen.getByTestId('page-body').textContent).not.toContain('Viewing dry-run simulated transactions')
 })
 
 it('regime dashboard presets failure leaves presets null until retry() reloads them', async () => {

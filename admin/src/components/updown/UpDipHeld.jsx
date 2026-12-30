@@ -19,6 +19,18 @@ const ACTION_STYLE = {
 }
 const k = (v) => `${(v / 1000).toFixed(1)}k`
 const HELD_CHANGED_ERROR = 'The tracked contract changed while this dialog was open. Close and review before clearing.'
+const validateUpDipForm = (form) => {
+  const errors = {}
+  const contracts = Number(form.contracts)
+  if (!String(form.contracts).trim() || !Number.isInteger(contracts) || contracts < 1) {
+    errors.contracts = 'Enter a whole number of at least 1'
+  }
+  const cost = Number(form.cost)
+  if (!String(form.cost).trim() || !Number.isFinite(cost) || cost <= 0) {
+    errors.cost = 'Enter a positive cost'
+  }
+  return errors
+}
 const heldIdentityKey = (item) => {
   if (!item) return null
   return [
@@ -47,10 +59,21 @@ export default function UpDipHeld({ held, contract, onChange, disabled }) {
   const [clearError, setClearError] = useState('')
   const [pendingClearHeld, setPendingClearHeld] = useState(null)
   const [notice, setNotice] = useState('')
+  const [touched, setTouched] = useState({ contracts: false, cost: false })
+  const [submitted, setSubmitted] = useState(false)
   const heldChanged = Boolean(pendingClearHeld && !clearing && heldIdentityKey(held) !== heldIdentityKey(pendingClearHeld))
-  const field = (name) => ({ value: form[name], onChange: (v) => setForm(f => ({ ...f, [name]: v })) })
+  const validationErrors = validateUpDipForm(form)
+  const field = (name) => ({
+    value: form[name],
+    onChange: (v) => setForm(f => ({ ...f, [name]: v })),
+    onBlur: () => setTouched(prev => (prev[name] ? prev : { ...prev, [name]: true })),
+    error: (submitted || touched[name]) ? validationErrors[name] : undefined,
+    errorRole: 'alert',
+  })
 
   const save = () => {
+    setSubmitted(true)
+    if (Object.keys(validationErrors).length > 0) return
     if (hasLock()) return
     return runLocked('save', async () => {
       setError('')
@@ -60,6 +83,8 @@ export default function UpDipHeld({ held, contract, onChange, disabled }) {
           floor, ceiling, expiry, contracts: Number(form.contracts), cost: Number(form.cost),
         })
         if (!res?.ok) throw new Error(formatMutationFailure(res, 'Failed to save contract'))
+        setSubmitted(false)
+        setTouched({ contracts: false, cost: false })
         setNotice('Contract tracked')
         onChange()
       } catch (err) {
@@ -94,7 +119,7 @@ export default function UpDipHeld({ held, contract, onChange, disabled }) {
   return (
     <div className="bg-gray-900/50 border border-gray-700 rounded-sm px-2 py-1.5 mt-3 text-xs">
       <div className="text-gray-400 text-2xs mb-1">Your contract</div>
-      <div role="status" className="text-gray-200 text-2xs mb-1">{notice}</div>
+      <div role="status" className={notice ? 'text-gray-200 text-2xs mb-1' : 'sr-only'}>{notice}</div>
       {error && <StatusAlert tone="error" variant="inline" className="mb-1">{error}</StatusAlert>}
       {held ? (
         <div data-testid="up-dip-held">
@@ -115,7 +140,7 @@ export default function UpDipHeld({ held, contract, onChange, disabled }) {
         <div className="grid grid-cols-2 gap-1.5">
           <FormInput label="Contracts" type="number" rawNumber min="1" step="1" {...field('contracts')} />
           <FormInput label="Total cost (with fees)" type="number" rawNumber {...field('cost')} />
-          <Button onClick={save} loading={saving} loadingLabel="Tracking..." disabled={clearing || disabled || !(Number(form.cost) > 0) || !Number.isInteger(Number(form.contracts)) || Number(form.contracts) < 1} variant="primary" size="sm" className="col-span-2">Track for Up Dip exit advice</Button>
+          <Button onClick={save} loading={saving} loadingLabel="Tracking..." disabled={clearing || disabled} variant="primary" size="sm" className="col-span-2">Track for Up Dip exit advice</Button>
         </div>
       ) : (
         <div className="text-gray-400">Save a current Up contract with a stop and target matching its range to track it here.</div>

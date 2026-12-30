@@ -1,4 +1,5 @@
 import Button from '../ui/Button'
+import Card from '../ui/Card'
 import StatusAlert from '../ui/StatusAlert'
 import StatusBadge from '../ui/StatusBadge'
 import ToggleSwitch from '../ui/ToggleSwitch'
@@ -151,7 +152,7 @@ function LongTermBiasPanel({ aggressiveness, isRunning, bias, config, presets, p
   const pacing = aggressiveness?.active && aggressiveness.pacing?.enabled ? aggressiveness.pacing : null
 
   return (
-    <div className={`bg-gray-800 rounded-lg p-3 border ${recommended ? style.border : 'border-gray-700'}`}>
+    <Card padding="p-3" border={recommended ? style.border : 'border-gray-700'}>
       <div className="flex items-center justify-between mb-2">
         <h2 className="text-xs font-medium text-gray-400">
           Recommended Aggressiveness<ConfigTooltip topic="Recommended Aggressiveness" tip={RECOMMENDED_AGGRESSIVENESS_TOOLTIP} align="left" width="w-80" />
@@ -280,7 +281,7 @@ function LongTermBiasPanel({ aggressiveness, isRunning, bias, config, presets, p
       </div>
 
       <LongTermBiasDetails bias={bias} />
-    </div>
+    </Card>
   )
 }
 

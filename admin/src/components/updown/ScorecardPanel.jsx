@@ -4,6 +4,7 @@ import { TF_ORDER } from '../../utils/timeframes.mjs'
 import { INDICATORS, INDICATOR_LABELS } from '../../../../shared/indicator-config.mjs'
 import { formatUsd } from '../../utils/format.mjs'
 import InfoTooltip from '../ui/InfoTooltip'
+import Card from '../ui/Card'
 import ResetBookButton from './ResetBookButton'
 import { SETUP_LABELS } from '../../constants/signals'
 
@@ -45,13 +46,13 @@ function AccuracyBar({ accuracy, label, detail }) {
 function ScorecardPanel({ scorecard, perp: perpOverride, onPerpReset }) {
   if (!scorecard) {
     return (
-      <div className="bg-gray-800 rounded-lg p-4 border border-gray-700">
+      <Card>
         <div className="flex items-center gap-2 mb-3">
           <Target size={16} className="text-purple-400" />
           <h2 className="text-sm font-semibold">Prediction Scorecard</h2>
         </div>
         <div className="text-xs text-gray-400">Waiting for predictions...</div>
-      </div>
+      </Card>
     )
   }
 
@@ -65,7 +66,7 @@ function ScorecardPanel({ scorecard, perp: perpOverride, onPerpReset }) {
   const scoreUsd = (n) => formatUsd(n, { decimals: Math.abs(n) >= 1000 ? 0 : 2 })
 
   return (
-    <div className="bg-gray-800 rounded-lg p-4 border border-gray-700">
+    <Card>
       {/* Header */}
       <div className="flex items-center gap-2 mb-3">
         <Target size={16} className="text-purple-400" />
@@ -279,7 +280,7 @@ function ScorecardPanel({ scorecard, perp: perpOverride, onPerpReset }) {
           </div>
         </div>
       )}
-    </div>
+    </Card>
   )
 }
 

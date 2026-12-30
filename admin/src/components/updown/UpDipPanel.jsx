@@ -193,7 +193,7 @@ function SideBook({ book, bookKey, onReset }) {
   const pos = book.position
   const s = book.summary
   return (
-    <div data-testid={`up-dip-${bookKey}`} className="bg-gray-800 rounded-lg p-4 border border-dashed border-purple-700">
+    <Card data-testid={`up-dip-${bookKey}`} border="border-dashed border-purple-700">
       <div className="flex items-center justify-between mb-2 gap-2">
         <h2 className="text-sm font-semibold">{copy.title}</h2>
         <span className="text-xs uppercase tracking-wide text-purple-300 border border-purple-700 rounded-sm px-1.5 py-0.5 text-right">{copy.badge}</span>
@@ -271,7 +271,7 @@ function SideBook({ book, bookKey, onReset }) {
       )}
       <ArchivedBook archived={book.archived} />
       {book.startedAt && <div className="text-xs text-gray-400 mt-1">{copy.tracking} {formatDateTime(book.startedAt)}</div>}
-    </div>
+    </Card>
   )
 }
 

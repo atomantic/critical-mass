@@ -314,7 +314,7 @@ export default function UpDownDashboard() {
   // unknown: never render them as a stopped engine with empty forms.
   if (!status) {
     return (
-      <div className="bg-gray-800 rounded-lg p-8 text-center space-y-3">
+      <Card padding="p-8" className="text-center space-y-3">
         {fillLiveRegion}
         <PageHeader title="UpDown BTC Perp Longs" className="justify-center" />
         <RetryBanner
@@ -324,7 +324,7 @@ export default function UpDownDashboard() {
           touchTarget="always"
           size="md"
         />
-      </div>
+      </Card>
     )
   }
 
@@ -403,7 +403,7 @@ export default function UpDownDashboard() {
                     signalAnnotations={signalAnnotations}
                   />
                 ) : (
-                  <div className="bg-gray-800 rounded-lg p-8 text-center text-sm text-gray-400">Charts load once the price source setting can be read.</div>
+                  <Card padding="p-8" className="text-center text-sm text-gray-400">Charts load once the price source setting can be read.</Card>
                 )}
               </>
             )}

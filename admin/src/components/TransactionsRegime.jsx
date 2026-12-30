@@ -3,7 +3,10 @@ import RetryBanner from './ui/RetryBanner'
 import LoadingState from './ui/LoadingState'
 import EmptyState from './ui/EmptyState'
 import Card from './ui/Card'
+import StatusAlert from './ui/StatusAlert'
 import StatusBadge from './ui/StatusBadge'
+import BannerStack from './ui/BannerStack'
+import { useRegisterBanners } from './ui/bannerStackStore'
 import ScrollableTableRegion from './ui/ScrollableTableRegion'
 import { TablePaginationNav } from './ui/TablePagination'
 import { quoteFormatters, formatAsset, formatDateTime } from '../utils/format.mjs'
@@ -20,6 +23,7 @@ import StoppedBanner from './regime/StoppedBanner'
 import { useFundConnectivity, useRegisterFundRetry } from './shell/FundConnectivityContext'
 import { useRegisterFillsRefresh } from './shell/FundLedgerHealthContext'
 import { formatOperatorErrorText } from '../utils/formatOperatorError.mjs'
+import { BANNER_PRIORITY } from '../utils/bannerPriority.mjs'
 
 const EMPTY_SUMMARY = { totalBuys: 0, totalSells: 0, totalAssetBought: 0, totalBtcSold: 0, totalFees: 0, totalPnL: 0, totalHoldbackBtc: 0, totalHoldbackValue: 0 }
 const EMPTY_PAGE = { page: 0, pageCount: 1, total: 0, start: 0, end: 0, hasPrev: false, hasNext: false }
@@ -126,12 +130,40 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
     setPage(0)
   }
 
-  const status = header.hasStatus ? { statusSilent: header.statusSilent, market: { stale: header.marketStale } } : null
-  const statusBanner = shellHandlesOffline ? null : <StoppedBanner status={status} unreachable={unreachable} onRetry={reload} />
+  const pageBanners = useMemo(() => {
+    const banners = []
+    if (!shellHandlesOffline && unreachable) {
+      const status = header.hasStatus
+        ? { statusSilent: header.statusSilent, market: { stale: header.marketStale } }
+        : null
+      banners.push({
+        id: 'engine-unreachable',
+        priority: BANNER_PRIORITY.ENGINE_UNREACHABLE,
+        label: 'Engine unreachable',
+        element: <StoppedBanner status={status} unreachable onRetry={reload} />,
+      })
+    }
+    if (header.isDryRun) {
+      banners.push({
+        id: 'dry-run',
+        priority: BANNER_PRIORITY.DRY_RUN,
+        label: 'Dry-run mode',
+        element: (
+          <StatusAlert tone="info" variant="banner" className="text-sm">
+            Viewing dry-run simulated transactions
+          </StatusAlert>
+        ),
+      })
+    }
+    return banners
+  }, [shellHandlesOffline, unreachable, header.hasStatus, header.statusSilent, header.marketStale, header.isDryRun, reload])
+
+  const registeredInParentStack = useRegisterBanners('transactions-regime', pageBanners)
+
   if (loading) {
     return (
       <>
-        {statusBanner}
+        {!registeredInParentStack && <BannerStack items={pageBanners} />}
         <div className="flex items-center justify-center h-64">
           <LoadingState message="Loading regime transactions..." />
         </div>
@@ -141,6 +173,7 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
 
   return (
     <div className="space-y-4">
+      {!registeredInParentStack && <BannerStack items={pageBanners} />}
       {fillsError && !shellHandlesOffline && (
         <RetryBanner
           variant="inline"
@@ -150,12 +183,6 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
           retrying={reloading}
           size="xs"
         />
-      )}
-      {statusBanner}
-      {header.isDryRun && (
-        <div className="bg-purple-900/30 border border-purple-700/50 rounded-lg p-3 text-sm text-purple-400">
-          Viewing dry-run simulated transactions
-        </div>
       )}
 
       {/* Summary */}

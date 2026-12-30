@@ -1,4 +1,5 @@
 import { memo } from 'react'
+import Card from '../ui/Card'
 import { DARK_TEXT_TOKENS } from '../ui/contrastTokens.mjs'
 import { quoteFormatters, formatAsset } from '../../utils/format.mjs'
 import { fieldValue } from '../../utils/regimeFieldValue.mjs'
@@ -24,7 +25,7 @@ function PositionCard({ position, apy, market, celestial, config, asset, isDryRu
   const unrealizedUnknown = heldAsset > 0 && (priceUnknown || currentValueUnknown)
 
   return (
-    <div className="bg-gray-800 rounded-lg p-4 overflow-hidden">
+    <Card className="overflow-hidden">
       <div className="flex items-center justify-between mb-2">
         <h2 className="text-sm font-medium text-gray-400">Position</h2>
         <div className="flex items-center gap-2">
@@ -162,7 +163,7 @@ function PositionCard({ position, apy, market, celestial, config, asset, isDryRu
           </div>
         </div>
       )}
-    </div>
+    </Card>
   )
 }
 

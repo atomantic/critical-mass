@@ -2,6 +2,7 @@ import { plural } from '../../utils/plural.mjs'
 import { formatDateTime } from '../../utils/format.mjs'
 import { Link } from '../../lib/router'
 import Button from '../ui/Button'
+import StatusAlert from '../ui/StatusAlert'
 import React from 'react'
 
 const quantity = new Intl.NumberFormat(undefined, { maximumFractionDigits: 8 })
@@ -60,20 +61,19 @@ function PositionCoverageBanner({ coverage, fillDrift, manualTradesAttentionCoun
 
   if (!hasLedgerGap && !hasOwnMissing) {
     return (
-      <div role="status" className="bg-yellow-900/40 border border-yellow-600/60 rounded-lg px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+      <StatusAlert tone="warning" variant="banner" action={actionButton} className="px-4 flex-wrap">
         <div className="min-w-0">
           <div className="text-yellow-300 font-medium text-sm">Manual trades need attention</div>
           <ManualTradesAttentionLine count={manualTradesAttentionCount} />
         </div>
-        {actionButton}
-      </div>
+      </StatusAlert>
     )
   }
 
   if (!hasLedgerGap) {
     const sweepTime = new Date(fillDrift.checkedAt)
     return (
-      <div role="status" className="bg-yellow-900/40 border border-yellow-600/60 rounded-lg px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+      <StatusAlert tone="warning" variant="banner" action={actionButton} className="px-4 flex-wrap">
         <div className="min-w-0">
           <div className="text-yellow-300 font-medium text-sm">Fills missing from the ledger</div>
           <OwnMissingFills own={own} exchange={exchange} pair={pair} hasDirectAction={hasDirectAction} />
@@ -84,8 +84,7 @@ function PositionCoverageBanner({ coverage, fillDrift, manualTradesAttentionCoun
             </div>
           )}
         </div>
-        {actionButton}
-      </div>
+      </StatusAlert>
     )
   }
 
@@ -94,7 +93,7 @@ function PositionCoverageBanner({ coverage, fillDrift, manualTradesAttentionCoun
   const missingFills = fillDrift?.fills
 
   return (
-    <div role="status" className="bg-yellow-900/40 border border-yellow-600/60 rounded-lg px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+    <StatusAlert tone="warning" variant="banner" action={actionButton} className="px-4 flex-wrap">
       <div className="min-w-0">
         <div className="text-yellow-300 font-medium text-sm">
           Position ledger gap ({quantity.format(ledger.unmodelled)} {asset} unmodelled)
@@ -116,8 +115,7 @@ function PositionCoverageBanner({ coverage, fillDrift, manualTradesAttentionCoun
           )}
         </div>
       </div>
-      {actionButton}
-    </div>
+    </StatusAlert>
   )
 }
 
