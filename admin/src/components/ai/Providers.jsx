@@ -100,7 +100,6 @@ export default function AIProviders() {
       .map(item => findControl(control, item.id))
       .find(Boolean)
   }
-  const deleteTriggerRef = useRef(null)
   // Set by a successful action that removes its own button; applied once that
   // button has left the page.
   const focusRequestRef = useRef(null)
@@ -109,7 +108,7 @@ export default function AIProviders() {
   useEffect(() => {
     const request = focusRequestRef.current
     // The page behind an open dialog is inert and cannot take focus.
-    if (!request || deleteProvider || request.trigger.isConnected) return
+    if (!request || deleteProvider || request.trigger?.isConnected) return
     focusRequestRef.current = null
     // Focus anywhere but <body> means the operator has moved on.
     if (document.activeElement === document.body) request.findTarget()?.focus()
@@ -214,7 +213,7 @@ export default function AIProviders() {
       invalidateProviderTest(provider.id)
       requireAccepted(await apiDelete(`/api/providers/${provider.id}`, { allowEmpty: true }))
       invalidateProviderTest(provider.id, { remove: true })
-      focusAfterRemoval(deleteTriggerRef.current, () => (
+      focusAfterRemoval(findControl('delete', provider.id), () => (
         findNeighborControl(providers, provider.id, 'edit') ?? findControl('add-provider')
       ))
       await loadData()
@@ -517,7 +516,8 @@ export default function AIProviders() {
                   variant="soft-danger"
                   size="compact"
                   aria-label={`Delete ${provider.name}`}
-                  onClick={e => { deleteTriggerRef.current = e.currentTarget; setDeleteProvider(provider) }}
+                  id={controlId('delete', provider.id)}
+                  onClick={() => setDeleteProvider(provider)}
                   loading={isBusy(`delete:${provider.id}`)}
                 >
                   Delete
