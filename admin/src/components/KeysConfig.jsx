@@ -77,6 +77,8 @@ function KeysConfig({ exchange, funds = [], onSave }) {
   const [writePending, setWritePending] = useState(false)
   const writePendingRef = useRef(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
+  // Set only after a confirmed delete; the focus move waits until the dialog has closed and the fields are enabled.
+  const focusFirstFieldAfterDeleteRef = useRef(false)
   const notify = useNotify()
   const [showSecrets, setShowSecrets] = useState(false)
   const [testing, setTesting] = useState(false)
@@ -126,6 +128,15 @@ function KeysConfig({ exchange, funds = [], onSave }) {
     setTestResult(null)
     return () => testRequest.invalidate()
   }, [exchange, testRequest])
+
+  // After a confirmed delete the Delete Keys button unmounts and the dialog's focus restore has no target,
+  // so focus the first credential field once the dialog has closed and the fields are enabled again.
+  useEffect(() => {
+    if (confirmDelete || writePending || !focusFirstFieldAfterDeleteRef.current) return
+    focusFirstFieldAfterDeleteRef.current = false
+    const firstField = config.fields[0]
+    if (firstField) document.getElementById(firstField.key)?.focus()
+  }, [confirmDelete, writePending, config.fields])
 
   // Announce connection test results via live regions
   useEffect(() => {
@@ -222,6 +233,7 @@ function KeysConfig({ exchange, funds = [], onSave }) {
         throw new Error(describeMutationFailure(result, 'Failed to delete keys'))
       }
       setKeys({})
+      focusFirstFieldAfterDeleteRef.current = true
       notify('success', 'API keys deleted successfully!')
       await fetchKeys()
       onSave?.()

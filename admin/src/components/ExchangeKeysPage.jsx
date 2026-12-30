@@ -128,7 +128,8 @@ export default function ExchangeKeysPage({ funds = [], onSave }) {
                 className={`min-h-11 shrink-0 inline-flex items-center gap-2.5 pb-3 pt-1 text-sm font-medium border-b-2 transition-colors whitespace-nowrap ${
                   isSelected
                     ? 'text-white border-blue-500'
-                    : 'text-gray-400 hover:text-gray-200 border-transparent'
+                    // Forced colors paint the transparent border as a line, so drop it and keep the box height.
+                    : 'text-gray-400 hover:text-gray-200 border-transparent forced-colors:border-b-0 forced-colors:pb-[calc(0.75rem+2px)]'
                 }`}
               >
                 <span>{formatExchangeName(exchange)}</span>
