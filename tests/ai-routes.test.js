@@ -525,6 +525,202 @@ describe('owned AI provider routes', () => {
       assert.deepEqual(readProvidersFile().providers.fixture.models, ['m1']);
     }
   });
+
+  it('probes unsaved credentials without writing providers.json and scrubs errors', async () => {
+    providerBehavior['/v1/models'] = (req, res) => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ data: [{ id: 'gpt-4o' }, { id: 'gpt-4o-mini' }] }));
+
+    const probed = await api('/api/providers/probe', {
+      method: 'POST',
+      body: { endpoint: `${provider.origin}/v1/`, apiKey: 'sk-unsaved-secret' },
+    });
+    assert.equal(probed.status, 200);
+    assert.deepEqual(probed.json, {
+      success: true,
+      endpoint: `${provider.origin}/v1`,
+      models: ['gpt-4o', 'gpt-4o-mini'],
+      error: null,
+    });
+    assert.equal(providerRequests.at(-1)?.auth, 'Bearer sk-unsaved-secret');
+    assert.equal(fs.existsSync(path.join(dataDir, 'providers.json')), false, 'probe must not create providers.json');
+
+    // Invalid endpoint fails validation with 400.
+    const invalid = await api('/api/providers/probe', { method: 'POST', body: { endpoint: 'file:///etc/passwd', apiKey: '' } });
+    assert.equal(invalid.status, 400);
+    assert.match(invalid.json.error, /must use http or https/);
+
+    // Scrubs raw API keys from probe error responses.
+    const secretKey = 'fixture-probe-secret-key';
+    providerFetch = async () => { throw new Error(`Auth failed for ${secretKey} with Bearer raw-token`); };
+    const failed = await api('/api/providers/probe', {
+      method: 'POST',
+      body: { endpoint: `${provider.origin}/v1`, apiKey: secretKey },
+    });
+    assert.equal(failed.status, 200);
+    assert.deepEqual(failed.json, {
+      success: false,
+      endpoint: `${provider.origin}/v1`,
+      models: [],
+      error: 'Auth failed for [REDACTED] with Bearer [REDACTED]',
+    });
+    assert.ok(!failed.text.includes(secretKey));
+  });
+
+  it('preserves stored key on same-origin probe with providerId and blocks cross-origin key reuse', async () => {
+    providerBehavior['/v1/models'] = (req, res) => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ data: [{ id: 'm1' }] }));
+    providerBehavior['/v2/models'] = (req, res) => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ data: [{ id: 'm2' }] }));
+
+    await api('/api/providers', {
+      method: 'POST',
+      body: apiProvider({ id: 'stored', endpoint: `${provider.origin}/v1`, apiKey: 'sk-stored-secret' }),
+    });
+    const beforeProbe = readProvidersFile();
+
+    // Same-origin path edit with REDACTED reuses stored key without modifying providers.json.
+    const sameOrigin = await api('/api/providers/probe', {
+      method: 'POST',
+      body: { providerId: 'stored', endpoint: `${provider.origin}/v2`, apiKey: REDACTED },
+    });
+    assert.equal(sameOrigin.status, 200);
+    assert.deepEqual(sameOrigin.json, { success: true, endpoint: `${provider.origin}/v2`, models: ['m2'], error: null });
+    assert.equal(providerRequests.at(-1)?.auth, 'Bearer sk-stored-secret');
+    assert.deepEqual(readProvidersFile(), beforeProbe);
+
+    // Cross-origin probe without an explicit key fails with 400 and makes no upstream request.
+    const requestsBefore = providerRequests.length;
+    const crossOriginBlocked = await api('/api/providers/probe', {
+      method: 'POST',
+      body: { providerId: 'stored', endpoint: 'https://other.example.invalid/v1', apiKey: REDACTED },
+    });
+    assert.equal(crossOriginBlocked.status, 400);
+    assert.match(crossOriginBlocked.json.error, /requires providing a new API key or clearing it/);
+    assert.equal(providerRequests.length, requestsBefore);
+
+    // Cross-origin probe with explicit blank key succeeds without sending stored key.
+    const otherServer = await listen((req, res) => {
+      providerRequests.push({ url: req.url, method: req.method, auth: req.headers.authorization });
+      res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ data: [{ id: 'local-1' }] }));
+    });
+    try {
+      const explicitBlank = await api('/api/providers/probe', {
+        method: 'POST',
+        body: { providerId: 'stored', endpoint: `${otherServer.origin}/v1`, apiKey: '' },
+      });
+      assert.equal(explicitBlank.status, 200);
+      assert.deepEqual(explicitBlank.json.models, ['local-1']);
+      assert.equal(providerRequests.at(-1)?.auth, undefined);
+    } finally {
+      await otherServer.close();
+    }
+
+    // Unknown providerId returns 404.
+    const missing = await api('/api/providers/probe', {
+      method: 'POST',
+      body: { providerId: 'does-not-exist', endpoint: `${provider.origin}/v1`, apiKey: '' },
+    });
+    assert.equal(missing.status, 404);
+  });
+
+  it('rejects secret-bearing model IDs echoed by a provider without returning fake redacted models', async () => {
+    const storedKey = 'canary-stored-provider-key-987654';
+    await api('/api/providers', {
+      method: 'POST',
+      body: apiProvider({ id: 'echo-provider', endpoint: `${provider.origin}/v1`, apiKey: storedKey, models: ['initial-model'] }),
+    });
+
+    // Mixed response: clean model + echoed stored key + prefixed stored key + Bearer token + literal REDACTED.
+    providerBehavior['/v1/models'] = (req, res) => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({
+      data: [
+        { id: 'gpt-4o' },
+        { id: storedKey },
+        { id: `models/${storedKey}` },
+        { id: 'Bearer opaque-echoed-token' },
+        { id: 'sk-1234567890abcdef' },
+        { id: REDACTED },
+      ],
+    }));
+
+    const probed = await api('/api/providers/probe', {
+      method: 'POST',
+      body: { providerId: 'echo-provider', endpoint: `${provider.origin}/v1`, apiKey: REDACTED },
+    });
+    assert.equal(probed.status, 200);
+    assert.equal(probed.json.success, true);
+    assert.deepEqual(probed.json.models, ['gpt-4o']);
+    assert.ok(!probed.text.includes(storedKey), 'stored key must never appear in probe response');
+    assert.ok(!probed.text.includes('opaque-echoed-token'));
+    assert.ok(!probed.text.includes(REDACTED), 'probe must not present fake redacted models');
+
+    const tested = await api('/api/providers/echo-provider/test', { method: 'POST' });
+    assert.equal(tested.status, 200);
+    assert.deepEqual(tested.json.models, ['gpt-4o']);
+    assert.ok(!tested.text.includes(storedKey));
+    assert.ok(!tested.text.includes(REDACTED));
+
+    // Response containing only an echoed stored key returns empty models on probe and does not overwrite stored models on refresh.
+    providerBehavior['/v1/models'] = (req, res) => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({
+      data: [{ id: storedKey }],
+    }));
+
+    const onlySecretProbe = await api('/api/providers/probe', {
+      method: 'POST',
+      body: { providerId: 'echo-provider', endpoint: `${provider.origin}/v1`, apiKey: REDACTED },
+    });
+    assert.equal(onlySecretProbe.status, 200);
+    assert.deepEqual(onlySecretProbe.json.models, []);
+    assert.ok(!onlySecretProbe.text.includes(storedKey));
+    assert.ok(!onlySecretProbe.text.includes(REDACTED));
+
+    const onlySecretRefresh = await api('/api/providers/echo-provider/refresh-models', { method: 'POST' });
+    assert.equal(onlySecretRefresh.status, 502);
+    assert.match(onlySecretRefresh.json.error, /listed no models/);
+    assert.deepEqual(readProvidersFile().providers['echo-provider'].models, ['initial-model']);
+  });
+
+  it('rejects prefixed short-key model IDs below scrubSecretText length threshold', async () => {
+    await api('/api/providers', {
+      method: 'POST',
+      body: apiProvider({ id: 'short-key-provider', endpoint: `${provider.origin}/v1`, apiKey: 'abc', models: ['initial-model'] }),
+    });
+
+    providerBehavior['/v1/models'] = (req, res) => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({
+      data: [
+        { id: 'gpt-4o' },
+        { id: 'abc' },
+        { id: 'model/abc' },
+      ],
+    }));
+
+    const probedStored = await api('/api/providers/probe', {
+      method: 'POST',
+      body: { providerId: 'short-key-provider', endpoint: `${provider.origin}/v1`, apiKey: REDACTED },
+    });
+    assert.equal(probedStored.status, 200);
+    assert.deepEqual(probedStored.json.models, ['gpt-4o']);
+    assert.ok(!probedStored.text.includes('abc'));
+    assert.ok(!probedStored.text.includes(REDACTED));
+
+    const testedStored = await api('/api/providers/short-key-provider/test', { method: 'POST' });
+    assert.equal(testedStored.status, 200);
+    assert.deepEqual(testedStored.json.models, ['gpt-4o']);
+    assert.ok(!testedStored.text.includes('abc'));
+
+    // Also match both raw and trimmed substrings for whitespace-padded short keys.
+    providerBehavior['/v1/models'] = (req, res) => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({
+      data: [
+        { id: 'gpt-4o' },
+        { id: 'model/xyz' },
+        { id: 'model/  xyz  ' },
+      ],
+    }));
+
+    const probedPadded = await api('/api/providers/probe', {
+      method: 'POST',
+      body: { endpoint: `${provider.origin}/v1`, apiKey: '  xyz  ' },
+    });
+    assert.equal(probedPadded.status, 200);
+    assert.deepEqual(probedPadded.json.models, ['gpt-4o']);
+    assert.ok(!probedPadded.text.includes('xyz'));
+  });
 });
 
 describe('providerStore.chat() timeout and abort composition', () => {

@@ -40,6 +40,10 @@ module.exports = (app, { providers }) => {
     sendRedacted(res, { providers: providers.samplesAsync ? await providers.samplesAsync() : providers.samples() });
   }));
 
+  app.post('/api/providers/probe', asyncRoute(async (req, res) => {
+    sendRedacted(res, await providers.probe(req.body || {}));
+  }));
+
   app.post('/api/providers', (req, res) => {
     res.status(201);
     sendRedacted(res, providers.create(req.body || {}));

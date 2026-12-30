@@ -206,6 +206,18 @@ const createProviderStore = ({ dataDir, fetchImpl, samplesFile = DEFAULT_SAMPLES
   /** @param {Response} response */
   const readChatError = async (response, provider) => scrubSecretText(await response.text(), [provider.apiKey]);
 
+  // Drop model IDs containing the configured key (failing closed on any non-empty
+  // actual/trimmed key substring, including short keys below scrubSecretText's
+  // 4-char literal threshold) or recognizable secret tokens.
+  const isSecretBearingModelId = (model, apiKey) => {
+    if (typeof model !== 'string') return false;
+    if (model.includes(REDACTED)) return true;
+    const rawKey = typeof apiKey === 'string' ? apiKey : '';
+    const trimmedKey = rawKey.trim();
+    if ((rawKey && model.includes(rawKey)) || (trimmedKey && model.includes(trimmedKey))) return true;
+    return scrubSecretText(model, [rawKey, trimmedKey]) !== model;
+  };
+
   const fetchModels = async (provider) => {
     const response = await fetchProvider(`${provider.endpoint}/models`, {
       headers: authHeaders(provider),
@@ -223,7 +235,16 @@ const createProviderStore = ({ dataDir, fetchImpl, samplesFile = DEFAULT_SAMPLES
     const entries = Array.isArray(body?.data) ? body.data : Array.isArray(body?.models) ? body.models : [];
     return entries
       .map((entry) => (typeof entry === 'string' ? entry : entry?.id || entry?.name || entry?.model))
-      .filter((model) => typeof model === 'string' && model);
+      .filter((model) => typeof model === 'string' && model && !isSecretBearingModelId(model, provider.apiKey));
+  };
+
+  const pickActiveProvider = (data) => {
+    const active = find(data, data.activeProvider);
+    const provider = isEnabledApi(active) ? active : find(data, pickPreferredActive(data.providers));
+    if (!isEnabledApi(provider)) return null;
+    const error = validateProvider(provider);
+    if (error) throw new Error(error);
+    return provider;
   };
 
   return {
@@ -250,12 +271,12 @@ const createProviderStore = ({ dataDir, fetchImpl, samplesFile = DEFAULT_SAMPLES
         throw jsonReadError(error, PROVIDERS_FILE);
       }
       signal?.throwIfAborted();
-      const active = find(data, data.activeProvider);
-      const provider = isEnabledApi(active) ? active : find(data, pickPreferredActive(data.providers));
-      if (!isEnabledApi(provider)) return null;
-      const error = validateProvider(provider);
-      if (error) throw new Error(error);
-      return provider;
+      return pickActiveProvider(data);
+    },
+
+    /** Synchronously resolve the preferred enabled API provider for status checks. */
+    resolveActiveSync() {
+      return pickActiveProvider(load());
     },
 
     /**
@@ -377,6 +398,52 @@ const createProviderStore = ({ dataDir, fetchImpl, samplesFile = DEFAULT_SAMPLES
       if (data.activeProvider === id) data.activeProvider = pickPreferredActive(data.providers);
       save(data);
       return true;
+    },
+
+    /**
+     * Stateless connectivity and model discovery check for unsaved or edited provider settings.
+     * Never writes to providers.json. Preserves the stored key when providerId is given and the
+     * endpoint origin is unchanged.
+     * @param {{ endpoint?: unknown, apiKey?: unknown, providerId?: unknown }} [body]
+     */
+    async probe(body = {}) {
+      if (typeof body.endpoint !== 'string') throw httpError(400, 'Provider endpoint must be a valid URL');
+      if (body.apiKey !== undefined && body.apiKey !== null && typeof body.apiKey !== 'string') {
+        throw httpError(400, 'API key must be a string');
+      }
+      const endpoint = body.endpoint.trim().replace(/\/+$/, '');
+      let existing = null;
+      if (body.providerId !== undefined && body.providerId !== null && body.providerId !== '') {
+        existing = find(load(), body.providerId);
+        if (!existing) throw httpError(404, 'Provider not found');
+      }
+
+      const hasExplicitApiKey = body.apiKey !== undefined && body.apiKey !== REDACTED;
+      let apiKey = hasExplicitApiKey ? (body.apiKey || '') : '';
+      if (existing) {
+        const existingUrl = parseHttpUrl(existing.endpoint);
+        const nextUrl = parseHttpUrl(endpoint);
+        const sameOrigin = Boolean(existingUrl && nextUrl && existingUrl.origin === nextUrl.origin);
+        if (existing.apiKey && !sameOrigin && !hasExplicitApiKey) {
+          throw httpError(400, 'Changing the provider endpoint origin requires providing a new API key or clearing it');
+        }
+        if (!hasExplicitApiKey && sameOrigin) {
+          apiKey = existing.apiKey || '';
+        }
+      }
+
+      const candidate = { type: 'api', endpoint, apiKey };
+      const error = validateProvider(candidate);
+      if (error) throw httpError(400, error);
+
+      return fetchModels(candidate)
+        .then((models) => ({ success: true, endpoint: candidate.endpoint, models, error: null }))
+        .catch((err) => ({
+          success: false,
+          endpoint: candidate.endpoint,
+          models: [],
+          error: scrubSecretText(err.message, [candidate.apiKey]),
+        }));
     },
 
     /** Contact `${endpoint}/models`; failures are reported, not thrown. */
