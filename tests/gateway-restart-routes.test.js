@@ -1,11 +1,55 @@
 // @ts-check
 /**
- * Route tests for issue #534 — POST /api/gateway/restart must verify PM2
- * manages the process before responding success, and log the outcome.
+ * Route tests for issue #534 — POST /api/gateway/restart must verify that PM2,
+ * or the container supervisor, manages the process before responding success.
  */
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const { createFakeApp, invoke } = require('./helpers/route-harness');
+
+describe('POST /api/gateway/restart in the container image', () => {
+  /** @param {import('node:test').TestContext} t @param {boolean} connected */
+  const setup = (t, connected) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    /** @type {unknown[]} */
+    const sent = [];
+    // The test process is itself a child with an IPC channel, so replace all three.
+    const fakes = { connected, send: (/** @type {unknown} */ message) => { sent.push(message); return true; } };
+    for (const [key, value] of Object.entries(fakes)) {
+      const original = Object.getOwnPropertyDescriptor(process, key);
+      Object.defineProperty(process, key, { value, configurable: true, writable: true });
+      t.after(() => {
+        if (original) Object.defineProperty(process, key, original);
+        else delete process[key];
+      });
+    }
+    process.env.CRITICAL_MASS_SUPERVISOR = '1';
+    t.after(() => { delete process.env.CRITICAL_MASS_SUPERVISOR; });
+    const app = createFakeApp();
+    require('../src/routes/gateway-routes')(app);
+    return { app, sent };
+  };
+
+  it('answers 202, then asks the supervisor to restart the gateway', async (t) => {
+    const { app, sent } = setup(t, true);
+    const res = await invoke(app, 'POST /api/gateway/restart');
+    assert.equal(res.statusCode, 202);
+    assert.deepEqual(res.body, { success: true, message: 'Restarting...' });
+    t.mock.timers.tick(499);
+    assert.deepEqual(sent, [], 'the response gets time to leave first');
+    t.mock.timers.tick(1);
+    assert.deepEqual(sent, [{ type: 'restart' }]);
+  });
+
+  it('answers 503 when the supervisor is not connected', async (t) => {
+    const { app, sent } = setup(t, false);
+    const res = await invoke(app, 'POST /api/gateway/restart');
+    assert.equal(res.statusCode, 503);
+    assert.match(res.body.error, /restart the container/);
+    t.mock.timers.tick(1_000);
+    assert.deepEqual(sent, []);
+  });
+});
 
 /** Minimal express-like app that captures route handlers. */
 /** Minimal res stub capturing the JSON payload and status code. */

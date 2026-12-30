@@ -63,7 +63,7 @@ The original fixed-interval DCA mode, its Backtest and its Optimizer have been r
 ## Requirements
 
 - Node.js 26 or newer for the gateway, engines and admin tooling. CI and the Docker image use Node.js 26.
-- PM2 available on your `PATH` for the production commands below (installed separately from the project dependencies)
+- For a native install, PM2 available on your `PATH` for the production commands below (installed separately from the project dependencies)
 - `zip` and `unzip` for creating, listing, and restoring full backup archives
 - Exchange API key with View and Trade permissions
 
@@ -95,7 +95,7 @@ Build the admin UI, then start the stack (see [Usage](#usage) for the dashboard 
 
 ```bash
 npm run build
-npm install -g pm2   # One-time prerequisite for a native install; Docker includes PM2
+npm install -g pm2   # One-time prerequisite for a native install; Docker does not need it
 npm run pm2:start    # To start again after a reboot, see "Start after a reboot" under PM2 (Production)
 ```
 
@@ -135,6 +135,12 @@ already exists with another owner, it stops and prints the explicit ownership
 correction needed. The Compose bind mounts also refuse missing paths, and the
 entrypoint reports an actionable error before generating a bootstrap secret if
 the mounted paths are not writable.
+
+`docker compose logs -f` shows the gateway and all exchange engines; the same
+output is saved in `logs/`. The container restarts a process that crashes. A
+process that fails 10 starts in a row, or refuses to start because its data needs
+attention, stays stopped while the others keep running. After you fix the
+cause, run `docker compose restart`.
 
 This preparation step is for the rootful Linux Compose deployment only. Do not
 run it against an Umbrel-managed `APP_DATA_DIR`; Umbrel owns those host paths.
@@ -357,7 +363,7 @@ Warnings:
 **Production**
 
 ```bash
-npm install -g pm2   # One-time prerequisite for a native install; Docker includes PM2
+npm install -g pm2   # One-time prerequisite for a native install; Docker does not need it
 npm run build
 npm run pm2:start    # To start again after a reboot, see "Start after a reboot" under PM2 (Production)
 ```

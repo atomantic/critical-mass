@@ -531,12 +531,12 @@ function AppContent() {
                     {/* The Charts and Cost Basis tabs are gone; old bookmarks land on the dashboard. */}
                     <Route path={routePaths.charts} element={<Navigate to={buildPath('')} replace />} />
                     <Route path={routePaths.costBasis} element={<Navigate to={buildPath('')} replace />} />
-                    <Route path={routePaths.config} element={<ConfigEditor key={`${currentExchange}-${currentPair}`} onSave={fetchExchanges} exchange={currentExchange} pair={currentPair} engineRunning={regimeRunning} />} />
+                    <Route path={routePaths.config} element={<ConfigEditor key={`${currentExchange}-${currentPair}`} onSave={() => { fetchExchanges(); fetchRegimeStatus({ replace: true }) }} exchange={currentExchange} pair={currentPair} engineRunning={regimeRunning} />} />
 
                     {/* Legacy per-fund API Keys route redirects to global Exchange Keys with return context */}
                     <Route path={routePaths.keys} element={<Navigate to={buildExchangeKeysPath(currentExchange, { exchange: currentExchange, pair: currentPair })} replace />} />
 
-                    {/* PM2 Logs - per exchange engine */}
+                    {/* Logs - per exchange engine */}
                     <Route path={routePaths.logs} element={<LogViewer key={currentExchange} processName={`critical-mass-${currentExchange}`} exchange={currentExchange} pair={currentPair} />} />
 
                   </>)}

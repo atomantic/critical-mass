@@ -34,7 +34,7 @@ it('compiles the admin stylesheet with responsive layout and accessible control 
   assert.ok(invalidBorder, 'the error border is scoped to aria-invalid="true"')
   assert.equal(declaration(invalidBorder, 'border-color'), 'var(--color-red-500)')
   const placeholderRule = rules.find(rule => rule.selector.replace(/\s+/g, ' ').trim() === 'input::placeholder, textarea::placeholder')
-  assert.equal(declaration(placeholderRule, 'color'), 'var(--color-gray-500)')
+  assert.equal(declaration(placeholderRule, 'color'), 'var(--color-gray-300)')
   assert.equal(declaration(placeholderRule, 'opacity'), '1')
   assert.match(result.css, /prefers-reduced-motion: reduce/)
   const tableTargets = rules.find(rule => rule.selector.includes('.regime-order-touch-target') && rule.selector.includes('.trade-history-touch-target'))

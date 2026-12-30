@@ -742,6 +742,8 @@ describe('regime manual-trade IPC', () => {
 
     for (const [channel, payload, error] of [
       [IPC_CHANNELS.REGIME_MANUAL_TRADE_CHECK, { tradeId: '   ' }, /tradeId/],
+      [IPC_CHANNELS.REGIME_MANUAL_TRADE_RESUME, { tradeId: '   ' }, /tradeId/],
+      [IPC_CHANNELS.REGIME_MANUAL_TRADE_RESUME, {}, /tradeId/],
       [IPC_CHANNELS.REGIME_MANUAL_TRADE_RETRY, { tradeId: 'trade-1', recoveryBuyPrice: true }, /recoveryBuyPrice/],
       [IPC_CHANNELS.REGIME_MANUAL_TRADE_RETRY, { tradeId: 'trade-1', existingBuyOrderId: '' }, /existingBuyOrderId/],
     ]) {
@@ -752,6 +754,26 @@ describe('regime manual-trade IPC', () => {
     }
     assert.equal(getAdapter.mock.callCount(), 0);
     assert.equal(createManualTradeImporter.mock.callCount(), 0);
+  });
+
+  it('resume trims the trade id and skips both recovery sweeps', async () => {
+    const reply = { success: true, trade: trades[0] };
+    const resumeBodyImport = mock.fn(async () => reply);
+    const call = register({
+      getAdapter: () => ({}),
+      getActiveLedger: () => ({}),
+      getManualTradeStore: () => ({}),
+      getFundConfig: () => ({}),
+      logger: () => ({}),
+      createManualTradeImporter: mock.fn(() => ({
+        resumeBodyImport,
+        recoverPendingBodyIntents: () => assert.fail('resume must not sweep body intents'),
+        recoverPendingRecoveryIntents: () => assert.fail('resume must not sweep recovery intents'),
+      })),
+    });
+
+    assert.deepEqual(await call(IPC_CHANNELS.REGIME_MANUAL_TRADE_RESUME, { tradeId: ' trade-1 ', unexpected: 'ignored' }), reply);
+    assert.deepEqual(argsOf(resumeBodyImport), [[{ tradeId: 'trade-1' }]]);
   });
 
   for (const [channel, method, payload, sweeps] of cases) {

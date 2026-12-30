@@ -451,9 +451,18 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
       return
     }
 
+    // Send the mode this card shows so the engine can refuse (409) a stale one.
+    // The card coerces an unknown mode to false, so read the snapshot.
+    const isDryRun = snapshotMapRef.current[key]?.status?.isDryRun
+    const body = { ...spec.body, ...(typeof isDryRun === 'boolean' ? { expectedDryRun: isDryRun } : {}) }
+
     try {
-      const result = await apiPost(`/api/${exchange}/regime/${spec.path}${buildPairQuery(pair)}`, spec.body, { allowEmpty: true })
+      const result = await apiPost(`/api/${exchange}/regime/${spec.path}${buildPairQuery(pair)}`, body, { allowEmpty: true })
       if (!result.ok) {
+        if (result.status === 409) {
+          snapshotMapRef.current[key]?.reload({ replace: true })
+          refreshFunds?.()
+        }
         addToast({
           type: 'error',
           title: `${spec.failureTitle} (${exchange}/${pair})`,

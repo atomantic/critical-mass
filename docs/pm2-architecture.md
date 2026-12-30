@@ -3,6 +3,8 @@
 ## Overview
 
 Production runs a thin API gateway and three isolated engine processes. The gateway serves the built admin UI.
+PM2 supervises them on native installs. The container image has no PM2; there
+[`scripts/container-supervisor.js`](#container-supervisor) applies the same `ecosystem.config.cjs` settings.
 
 ```
 ┌───────────────────────────────────────────────────┐
@@ -82,7 +84,7 @@ mutations); it is refused with 503 while the gateway drains. Frames are JSON:
 the server sends `{t:'open', id, pingInterval, pingTimeout}` and then
 `{t:'event', e, p}` and `{t:'ping'}`; the client sends `{t:'sub'|'unsub', r}`
 for the `coinbase`/`gemini`/`cryptocom`/`updown`/`sentinel`/`arbitrage`/`btc-feed` rooms plus dynamic `regime:status:all` and `regime:status:<exchange>:<pair>` rooms,
-`{t:'event', e, p}` for PM2 log commands, and `{t:'pong'}`. A client that misses
+`{t:'event', e, p}` for log viewer commands, and `{t:'pong'}`. A client that misses
 a heartbeat for 20 seconds is dropped. A password change closes every
 connection; shutdown closes them with 1001. `admin/src/lib/realtime.js` is the
 client: shared subscriptions re-sent after every reconnect, events queued while
@@ -192,7 +194,7 @@ Fund health and the selected exchange summary retain `startup` (`state`, `error`
 
 ## PM2 Config
 
-Docker starts every production app defined in `ecosystem.config.cjs` with the development UI disabled. The ecosystem builds the engine apps and gateway IPC settings from `src/config/exchanges.js`, sets `max_memory_restart: "4G"`, and configures `stop_exit_codes: [78]` (`STARTUP_REFUSED_EXIT_CODE` in `ecosystem.config.cjs`, the same value as `EXIT_STARTUP_REFUSED` in `src/config/layout-preflight.js`) so permanent startup refusals stay stopped instead of crash-looping. Set `CRITICAL_MASS_DEV_UI=1` and select `--only critical-mass-ui` to run the development UI separately under PM2.
+Native installs and Docker both start every production app defined in `ecosystem.config.cjs`; Docker always disables the development UI. The ecosystem builds the engine apps and gateway IPC settings from `src/config/exchanges.js`, sets `max_memory_restart: "4G"`, and configures `stop_exit_codes: [78]` (`STARTUP_REFUSED_EXIT_CODE` in `ecosystem.config.cjs`, the same value as `EXIT_STARTUP_REFUSED` in `src/config/layout-preflight.js`) so permanent startup refusals stay stopped instead of crash-looping. Set `CRITICAL_MASS_DEV_UI=1` and select `--only critical-mass-ui` to run the development UI separately under PM2.
 
 Native npm lifecycle commands use `scripts/pm2-stack.js`. They wait for the
 gateway stop command and verify its stopped state before stopping any engine.
@@ -201,9 +203,45 @@ starts before the gateway, and saves only when the gateway and every engine repo
 PM2 status check confirms process startup. Check funds and migrations on the
 dashboard after running `npm run upgrade` for native installs. See
 [Routine upgrade](../UPGRADE.md#routine-upgrade). Stop failures abort the
-sequence, and unrelated PM2 processes are left untouched. In Docker,
-`pm2-runtime` runs as a child of `docker-entrypoint.sh`; see
-[Docker ordered stop](#docker-ordered-stop).
+sequence, and unrelated PM2 processes are left untouched.
+
+## Container supervisor
+
+`docker-entrypoint.sh` execs `scripts/container-supervisor.js`, which uses only
+Node's standard library. `tini` is PID 1 in the image (`ENTRYPOINT` in the
+`Dockerfile`): it forwards signals to the supervisor and reaps orphaned processes,
+which Node.js does not do. The supervisor also handles signals correctly when it is
+PID 1 itself.
+
+- **Start:** the engines, then the gateway, each in its own process group so Ctrl+C
+  in an attached terminal reaches only the supervisor. Undefined `env` entries are
+  left out, and `CRITICAL_MASS_SUPERVISOR=1` is added.
+- **Restart rules:** exit code 78 leaves the process `stopped`. Any other unrequested
+  exit restarts it after `restart_delay`. After `max_restarts` exits in a row that each
+  came within `min_uptime` it is `errored` and stays down; a run of at least
+  `min_uptime` resets the count. PM2 differs here: it stops counting once a process is
+  `min_uptime × max_restarts` old, so on a native install an older process is retried forever.
+  A process above `max_memory_restart` (`VmRSS`, checked every 30 s) gets a graceful restart.
+- **Gateway restart:** `POST /api/gateway/restart` sends `{ type: 'restart' }` over the
+  gateway's IPC channel to the supervisor. It restarts only the gateway, does not count
+  toward `max_restarts`, and leaves the engines running. Without `CRITICAL_MASS_SUPERVISOR=1`
+  the route uses `pm2 describe` and `pm2 restart`.
+- **Logs:** output lines go to each app's `out_file` / `error_file` with a timestamp, and to
+  the container's stdout and stderr for `docker logs`. If Docker stops reading, at most about
+  1 MB waits in memory and further lines go only to the files. A log file that cannot be written
+  (a full disk) is reported once and never stops a process.
+- **Status:** each state change rewrites `/tmp/critical-mass-supervisor-status.json`
+  (`CRITICAL_MASS_SUPERVISOR_STATUS_FILE` overrides the path): name, status, pid, restarts and
+  start time per app, never `env`.
+
+**When processes are down.** The container stays up while any process runs or is waiting to
+restart, so engines keep managing their orders without a gateway. The `HEALTHCHECK` covers only
+the gateway and marks the container `unhealthy`; Docker does not restart it for that. The gateway's
+engine-down alert covers a missing engine. When every process is `stopped` or `errored`, the
+supervisor exits with code 2, as `pm2-runtime` did, and the restart policy (`unless-stopped` in
+`docker-compose.yml`, `on-failure` on Umbrel) starts the container again. Staying up instead would
+leave a transient fault unrecovered; a permanent startup refusal writes nothing, so repeating it is
+harmless and ends when the operator fixes the cause.
 
 ## Development topology
 
@@ -258,7 +296,7 @@ The internal deadline is **30 seconds** (`SHUTDOWN_TIMEOUT_MS` in
 1; it does not clear placement intents or other durable trading recovery state.
 Repeated signals share the same drain and deadline. Normal completion exits 0.
 
-The gateway's PM2 `kill_timeout` is **35000 ms** in `ecosystem.config.cjs`. Keep any
+The gateway's `kill_timeout` is **35000 ms** in `ecosystem.config.cjs`. Keep any
 supervisor/container stop grace longer than that. The supplied Docker Compose
 configuration uses `stop_grace_period: 70s` (see
 [Docker ordered stop](#docker-ordered-stop)); standalone Docker runs need
@@ -273,38 +311,44 @@ market-data-start joins 2 s each — a hung start is abandoned, not awaited), th
 flash-cancel/in-flight-fill wait that `regime-engine` `stop()` performs before saving state
 (`FILL_DRAIN_MS` in `src/engine/engine-locks.js`), and the 3 s post-stop process drain.
 PM2's 1600 ms default would SIGKILL an engine mid state-save. Required ordering:
-in-process deadline < PM2 `kill_timeout`, and Docker `stop_grace_period` (70 s)
+in-process deadline < `kill_timeout`, and Docker `stop_grace_period` (70 s)
 > gateway `kill_timeout` + engine `kill_timeout` (35 s + 25 s, the ordered
 worst case, plus margin). `tests/pm2-kill-timeout.test.js` enforces it.
 
 ### Docker ordered stop
 
-`pm2-runtime`'s own SIGTERM handler deletes every app concurrently, which would
-signal the gateway and all engines in the same tick and refuse an admitted
-command with `engine-shutting-down`. `docker-entrypoint.sh` therefore runs
-`pm2-runtime` as a child (not `exec`) and traps SIGTERM/SIGINT. On the signal it
-runs `node scripts/pm2-stack.js stop` (gateway stop, verified stopped, then the
-engines, using the in-container `pm2` CLI) and only then signals `pm2-runtime`
-and waits for it. If the ordered stop fails, `pm2-runtime` is still signaled so
-the container does not hang. The image copies `scripts/pm2-stack.js` for this
-purpose. The worst case is 35 s + 25 s = 60 s, hence the 70 s grace; Umbrel
+Signalling the gateway and the engines together would refuse an admitted command
+with `engine-shutting-down`. On SIGTERM, SIGINT or SIGHUP the
+[container supervisor](#container-supervisor) cancels pending restarts, sends
+SIGTERM to the gateway, waits for it to exit, and only then sends SIGTERM to all
+engines at once. A process that outlives its `kill_timeout` gets SIGKILL, with its
+whole process group. Nothing is started again after the first signal, and repeated
+signals join the same stop. The container exits 0, or 1 if a process had to be
+killed. The worst case is 35 s + 25 s = 60 s, hence the 70 s grace; Umbrel
 deployments should likewise use at least `70s`.
 
 `scripts/docker-stop-order-smoke-test.sh` verifies this order with a Docker
-engine: it runs the real entrypoint against stub `pm2-runtime`/`pm2-stack.js`,
-`docker stop`s it, and asserts gateway stopped → engines stopped → `pm2-runtime`
-SIGTERM with exit code 0 (it fails if the entrypoint reverts to `exec pm2-runtime`).
+engine: it runs the real entrypoint and supervisor with a stub gateway and stub
+engines, `docker stop`s the container, and asserts that the gateway exited before
+any engine received SIGTERM and that the exit code is 0. `tests/container-supervisor.test.js`
+covers the timeouts and restart cases.
 
 The gateway deadline bounds its own lifetime even
 when an exchange or transport hangs.
 
+## Log viewer
+
+The admin log viewer reads the same files on every deployment. `src/gateway/log-stream-manager.js`
+takes each app's `out_file` and `error_file` from `ecosystem.config.cjs`, resolved against its `cwd`
+as PM2 does, and `src/gateway/log-tail.js` replays the last lines and polls for new ones every 250 ms.
+A flush truncates both files in place. No `pm2` process is started. A gateway that runs without a
+supervisor (`npm run dev`) writes no log files, so its viewer stays empty.
+
 ## Process log rotation
 
-The gateway checks the ecosystem's eight PM2 stdout and stderr logs every
+The gateway checks the ecosystem's eight stdout and stderr logs every
 30 seconds on native, Docker and Umbrel deployments. It also checks
-`$PM2_HOME/pm2.log` when that environment variable is set. Docker sets
-`PM2_HOME=/opt/pm2-home` and gives UID 1000 write access. Keep this image-owned
-home outside the persistent `data/` and `logs/` mounts.
+`$PM2_HOME/pm2.log` when that environment variable is set.
 
 Each non-empty file rotates at 20 MiB or on the first check after local
 midnight. The gateway publishes a timestamped gzip archive beside the log

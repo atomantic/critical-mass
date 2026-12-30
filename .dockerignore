@@ -1,6 +1,5 @@
 node_modules/
 admin/node_modules/
-docker/pm2/node_modules/
 admin/dist/
 data/
 logs/
@@ -22,7 +21,7 @@ umbrel/
 tests/
 admin/tests/
 scripts/*
-!scripts/pm2-stack.js
+!scripts/container-supervisor.js
 
 # Local environment settings may contain credentials.
 **/.env

@@ -49,18 +49,15 @@ describe('PM2 kill_timeout ordering', () => {
     assert.ok(graceMs > gateway.kill_timeout + engineKill);
   });
 
-  it('entrypoint runs pm2-runtime as a child and stops the stack in order on SIGTERM', () => {
+  it('the image runs the container supervisor, which orders the stop, and has no PM2', () => {
+    const dockerfile = read('Dockerfile');
     const entrypoint = read('docker-entrypoint.sh');
-    assert.doesNotMatch(entrypoint, /^.*\bexec pm2-runtime/m);
-    assert.match(entrypoint, /trap stop_stack TERM INT/);
-    assert.match(entrypoint, /node \/app\/scripts\/pm2-stack\.js stop/);
-    assert.ok(entrypoint.indexOf('pm2-stack.js stop') < entrypoint.indexOf('kill -TERM "$PM2_PID"'));
-    assert.match(read('Dockerfile'), /COPY --chown=1000:1000 scripts\/pm2-stack\.js/);
-    assert.match(read('.dockerignore'), /^!scripts\/pm2-stack\.js$/m);
-  });
-
-  it('Dockerfile disables the PM2 daily version-check call-home', () => {
-    assert.match(read('Dockerfile'), /^ENV PM2_DISABLE_VERSION_CHECK=1$/m);
+    // `exec`: a shell left in between would not pass SIGTERM on.
+    assert.match(entrypoint, /^exec env CRITICAL_MASS_DEV_UI=0 node \/app\/scripts\/container-supervisor\.js$/m);
+    assert.match(dockerfile, /^ENTRYPOINT \["\/sbin\/tini", "--", "\/docker-entrypoint\.sh"\]$/m);
+    assert.match(dockerfile, /^COPY --chown=1000:1000 scripts\/container-supervisor\.js /m);
+    assert.match(read('.dockerignore'), /^!scripts\/container-supervisor\.js$/m);
+    for (const text of [dockerfile, entrypoint, read('.dockerignore')]) assert.doesNotMatch(text, /pm2/i);
   });
 
   for (const app of longRunning) {

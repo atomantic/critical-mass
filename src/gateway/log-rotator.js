@@ -94,7 +94,7 @@ async function rotate(file, source, size, stamp, retain, archives, shutdown) {
     throw error;
   }
 
-  // PM2 keeps appending on the same inode. Bytes written after the final size
+  // The process supervisor keeps appending on the same inode. Bytes written after the final size
   // check can still race the truncate, as with any uncoordinated copy-truncate.
   await source.truncate(0);
 
@@ -155,7 +155,7 @@ function createLogRotator({
         }
       } catch (error) {
         if (signal.aborted) return;
-        // PM2 may not have created every configured log yet. Warn once per absence.
+        // The supervisor may not have created every configured log yet. Warn once per absence.
         if (error.code === 'ENOENT') {
           if (missingFiles.has(file)) continue;
           missingFiles.add(file);

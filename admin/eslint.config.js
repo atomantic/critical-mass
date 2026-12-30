@@ -43,7 +43,7 @@ const FORMAT_SELECTORS = [
 const CONTRAST_MESSAGE = 'Below the 4.5:1 text contrast floor';
 const CONTRAST_PATTERNS = [
   'text-gray-(500|600)',
-  'placeholder-gray-(500|600)',
+  'placeholder-gray-(400|500|600)',
   'bg-(green|yellow|red)-600',
   'text-red-500',
   'text-(red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)-[0-9]+\\/[0-9]+',

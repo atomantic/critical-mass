@@ -16,8 +16,7 @@ STORAGE=(
   --mount "type=bind,source=$TMP_ROOT/logs,target=/app/logs"
 )
 
-# The generated bootstrap credential is 64 hex digits. Filter it without ever
-# reading the credential file, and never send PM2's process JSON to this stream.
+# The generated bootstrap credential is 64 hex digits. Keep it out of this stream.
 redact_logs() { sed -E 's/[[:xdigit:]]{64}/[redacted]/g'; }
 
 run_storage_helper() {
@@ -89,28 +88,57 @@ docker exec "$CONTAINER" sh -ec '
   test "$(stat -c "%a" /app/data/operator-bootstrap-secret)" = 600
 ' || fail "expected UID 1000 and an owner-only bootstrap credential"
 
-sleep 10
+# Tini, as PID 1, must reap a process whose parent has exited.
+# A process can vanish while grep reads it, so judge the matches, not grep's status.
+docker exec "$CONTAINER" sh -c 'sh -c "sleep 1 &"; sleep 2
+  grep -q "^State:" /proc/1/status && test -z "$(grep -l "^State:.*zombie" /proc/[0-9]*/status 2>/dev/null)"' \
+  || fail "an orphaned process was not reaped"
+
+sleep 8
 docker exec "$CONTAINER" node -e '
-  const { spawnSync } = require("node:child_process");
-  const expected = ["critical-mass", ...require("/app/src/config/exchanges").map(exchange => exchange.pm2Name)];
-  const { status, stdout } = spawnSync("pm2", ["jlist"], { encoding: "utf8", timeout: 5000 });
-  let apps;
-  try {
-    if (status !== 0) throw new Error();
-    apps = JSON.parse(stdout);
-    if (!Array.isArray(apps)) throw new Error();
-  } catch {
-    console.error("Could not read PM2 process status");
-    process.exit(1);
-  }
-  for (const name of expected) {
-    const app = apps.find(app => app.name === name);
-    if (app?.pm2_env?.status !== "online" || app.pm2_env.restart_time !== 0) {
-      console.error("Expected " + name + " to be online with zero restarts");
-      process.exitCode = 1;
+  const { readFileSync } = require("node:fs");
+  const { setTimeout: sleep } = require("node:timers/promises");
+  const base = "http://127.0.0.1:5570";
+  const password = "smoke-test-password";
+  const engines = require("/app/src/config/exchanges").map(exchange => exchange.pm2Name);
+  const readApps = () => new Map(JSON.parse(readFileSync("/tmp/critical-mass-supervisor-status.json", "utf8")).apps.map(app => [app.name, app]));
+  const online = (app, restarts) => app?.status === "online" && app.pid > 0 && app.restarts === restarts;
+
+  async function main() {
+    const before = readApps();
+    for (const name of ["critical-mass", ...engines]) {
+      if (!online(before.get(name), 0)) throw new Error("expected " + name + " to be online with zero restarts");
+    }
+
+    // Restart only the gateway, as the dashboard does.
+    const enrolled = await fetch(base + "/api/auth/password", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json", "X-Operator-Bootstrap": readFileSync("/app/data/operator-bootstrap-secret", "utf8").trim() },
+      body: JSON.stringify({ password }),
+    });
+    if (enrolled.status !== 200) throw new Error("operator enrollment answered " + enrolled.status);
+    const restart = await fetch(base + "/api/gateway/restart", { method: "POST", headers: { Authorization: "Bearer " + password } });
+    if (restart.status !== 202) throw new Error("gateway restart answered " + restart.status);
+
+    const deadline = performance.now() + 60_000;
+    for (;;) {
+      const serving = online(readApps().get("critical-mass"), 1)
+        && await fetch(base + "/api/auth/session", { signal: AbortSignal.timeout(1_000) }).then(res => res.ok, () => false);
+      if (serving) break;
+      if (performance.now() > deadline) throw new Error("the gateway did not come back within 60 seconds");
+      await sleep(250);
+    }
+    const after = readApps();
+    if (after.get("critical-mass").pid === before.get("critical-mass").pid) throw new Error("the gateway kept its process");
+    for (const name of engines) {
+      if (!online(after.get(name), 0) || after.get(name).pid !== before.get(name).pid) throw new Error(name + " was touched by the gateway restart");
     }
   }
-' || fail "production PM2 stack did not stay online"
+  main().then(() => process.exit(0), error => {
+    console.error(error.message);
+    process.exit(1);
+  });
+' || fail "the production stack did not stay online, or a gateway restart did not leave the engines running"
 
 docker stop --time 70 "$CONTAINER" >/dev/null
 EXIT_CODE="$(docker inspect --format '{{.State.ExitCode}}' "$CONTAINER")"

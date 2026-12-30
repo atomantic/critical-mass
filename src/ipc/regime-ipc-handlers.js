@@ -611,7 +611,7 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
         }
         // A row's Resume action owns only that intent. Do not sweep unrelated
         // imports or require an exchange lookup before returning its outcome.
-        if (method === 'resumeBodyImport') return importer.resumeBodyImport(payload || {});
+        if (method === 'resumeBodyImport') return importer.resumeBodyImport(parsed?.payload ?? (payload || {}));
         // Heal body creations a crash or failed publication interrupted (issue
         // #1022) before any new import work. Failures are logged by the importer
         // and leave the intent pending for the next request.
@@ -725,7 +725,7 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
   wireManualTradeImport(IPC_CHANNELS.REGIME_MANUAL_TRADE, 'importSell', parseSellImport);
   wireManualTradeImport(IPC_CHANNELS.REGIME_MANUAL_TRADE_CHECK, 'checkPendingBuy', parseTradeIdPayload);
   wireManualTradeImport(IPC_CHANNELS.REGIME_MANUAL_TRADE_RETRY, 'retryRecovery', parseRetryRecovery);
-  wireManualTradeImport(IPC_CHANNELS.REGIME_MANUAL_TRADE_RESUME, 'resumeBodyImport');
+  wireManualTradeImport(IPC_CHANNELS.REGIME_MANUAL_TRADE_RESUME, 'resumeBodyImport', parseTradeIdPayload);
   wireManualTradeImport(IPC_CHANNELS.REGIME_MANUAL_TRADE_BUY, 'importBuy', parseBuyImport);
   wireManualTradeImport(IPC_CHANNELS.REGIME_MANUAL_TRADE_PAIR, 'importPair', parsePairImport);
 
