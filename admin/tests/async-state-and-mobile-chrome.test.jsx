@@ -418,7 +418,7 @@ describe('BackupRestore compatibility inline retry', () => {
 
     renderWithToasts(<BackupRestore />)
     fireEvent.click(await screen.findByRole('tab', { name: /Full Archives/ }))
-    fireEvent.click(await screen.findByRole('button', { name: 'Restore' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Restore backup-1.zip' }))
 
     const dialog = await screen.findByRole('dialog')
     const alert = await within(dialog).findByRole('alert')

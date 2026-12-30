@@ -5,10 +5,14 @@ import { renderWithToasts as render } from './renderWithToasts'
 import BackupRestore from '../src/components/BackupRestore'
 import { jsonReply, mockApi } from './fixtures/vitestApi'
 import { formatDateTime } from '../src/utils/format.mjs'
+import { deferred } from './fixtures/deferred'
 
 
 const FILENAME = 'backup-2026-10-20.zip'
 const FUND_PATH = '/api/backups/fund-state/snap-1/coinbase/ETH-USDC/restore'
+const ROW_FUND_RESTORE = 'Restore fund state for coinbase/ETH-USDC from snap-1'
+const ROW_RESTORE = `Restore ${FILENAME}`
+const ROW_DELETE = `Delete ${FILENAME}`
 const listing = {
   config: { enabled: true, intervalMs: 24 * 60 * 60 * 1000 },
   backups: [{ filename: FILENAME, sizeBytes: 2048, createdAt: '2026-10-20T00:00:00Z' }],
@@ -62,7 +66,7 @@ async function expandSnapshot(snapshotId = 'snap-1') {
 it('Delete only opens the confirm dialog; Cancel and Escape send no request; Confirm sends exactly one DELETE', async () => {
   render(<BackupRestore />)
   await openArchivesTab()
-  const trigger = await screen.findByRole('button', { name: 'Delete' })
+  const trigger = await screen.findByRole('button', { name: ROW_DELETE })
   fireEvent.click(trigger)
   expect(screen.getByRole('heading', { name: 'Delete Backup' })).toBeTruthy()
   expect(within(screen.getByRole('dialog')).getByText(FILENAME)).toBeTruthy()
@@ -86,16 +90,60 @@ it('a failed delete reports the server error and sends no second request', async
   writeResponse = () => json(500, { error: 'disk busy' })
   render(<BackupRestore />)
   await openArchivesTab()
-  fireEvent.click(await screen.findByRole('button', { name: 'Delete' }))
+  fireEvent.click(await screen.findByRole('button', { name: ROW_DELETE }))
   fireEvent.click(screen.getByRole('button', { name: 'Delete Backup' }))
   expect(await screen.findByText(`Could not delete ${FILENAME}: disk busy. The request may have been applied; refresh status before retrying.`)).toBeTruthy()
   expect(writes).toHaveLength(1)
 })
 
+it('a failed delete keeps focus on Delete Backup, and Cancel returns it to the row', async () => {
+  writeResponse = () => json(500, { error: 'disk busy' })
+  render(<BackupRestore />)
+  await openArchivesTab()
+  const trigger = await screen.findByRole('button', { name: ROW_DELETE })
+  trigger.focus()
+  fireEvent.click(trigger)
+  const confirm = screen.getByRole('button', { name: 'Delete Backup' })
+  confirm.focus()
+  fireEvent.click(confirm)
+  await within(screen.getByRole('dialog')).findByRole('alert')
+  expect(document.activeElement).toBe(confirm)
+
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+  expect(document.activeElement).toBe(trigger)
+})
+
+it.each([
+  ['a middle archive: the one that took its place', ['a.zip', 'b.zip', 'c.zip'], 'b.zip', 'Restore c.zip'],
+  ['the last archive: the one before it', ['a.zip', 'b.zip'], 'b.zip', 'Restore a.zip'],
+  ['the only archive: the list heading', ['a.zip'], 'a.zip', null],
+])('focus after deleting %s', async (_name, filenames, deleted, expected) => {
+  let backups = filenames.map(filename => ({ filename, sizeBytes: 1, createdAt: '2026-10-20T00:00:00Z' }))
+  mockApi(['GET /api/backups', `DELETE /api/backups/${deleted}`], async (url, options = {}) => {
+    if (options.method !== 'DELETE') return json(200, { ...listing, backups })
+    backups = backups.filter(backup => backup.filename !== deleted)
+    return json(200, { success: true })
+  })
+  render(<BackupRestore />)
+  await openArchivesTab()
+  const trigger = await screen.findByRole('button', { name: `Delete ${deleted}` })
+  trigger.focus()
+  fireEvent.click(trigger)
+  const confirm = screen.getByRole('button', { name: 'Delete Backup' })
+  confirm.focus()
+  await act(async () => { fireEvent.click(confirm) })
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+
+  const target = expected
+    ? screen.getByRole('button', { name: expected })
+    : screen.getByRole('heading', { name: 'Full Archives (0)' })
+  expect(document.activeElement).toBe(target)
+})
+
 it('Restore Fund State only opens the confirm dialog; Cancel sends nothing; Confirm posts once without force', async () => {
   render(<BackupRestore />)
   await expandSnapshot()
-  const trigger = await screen.findByRole('button', { name: 'Restore Fund State' })
+  const trigger = await screen.findByRole('button', { name: ROW_FUND_RESTORE })
   fireEvent.click(trigger)
   const dialog = screen.getByRole('dialog')
   expect(within(dialog).getByText(/Restore coinbase\/ETH-USDC from snapshot snap-1/)).toBeTruthy()
@@ -122,7 +170,7 @@ it('shows which sibling needs a manual restart after a successful fund restore',
   })
   render(<BackupRestore />)
   await expandSnapshot()
-  fireEvent.click(await screen.findByRole('button', { name: 'Restore Fund State' }))
+  fireEvent.click(await screen.findByRole('button', { name: ROW_FUND_RESTORE }))
   fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Restore Fund State' }))
   expect(await screen.findByText(message)).toBeTruthy()
   expect(screen.queryByRole('dialog')).toBeNull()
@@ -134,7 +182,7 @@ it('fund-state restore blocked by unquiesced writers keeps the dialog open, list
     : json(409, { code: 'writers-not-quiesced', error: 'writers still running', unconfirmed: [{ exchange: 'coinbase', reason: 'ipc-timeout' }] })
   render(<BackupRestore />)
   await expandSnapshot()
-  fireEvent.click(await screen.findByRole('button', { name: 'Restore Fund State' }))
+  fireEvent.click(await screen.findByRole('button', { name: ROW_FUND_RESTORE }))
   fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Restore Fund State' }))
 
   expect(await screen.findByText(/Coinbase · did not respond in time/)).toBeTruthy()
@@ -163,7 +211,7 @@ it('Cancel on a blocked fund-state restore clears the blocked list so the next d
   writeResponse = () => json(409, { code: 'writers-not-quiesced', unconfirmed: [{ exchange: 'coinbase', reason: 'ipc-timeout' }] })
   render(<BackupRestore />)
   await expandSnapshot()
-  const trigger = await screen.findByRole('button', { name: 'Restore Fund State' })
+  const trigger = await screen.findByRole('button', { name: ROW_FUND_RESTORE })
   fireEvent.click(trigger)
   fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Restore Fund State' }))
   await screen.findByText(/did not respond in time/)
@@ -180,7 +228,7 @@ it('full archive Restore needs Confirm Restore; Cancel sends nothing; a 409 offe
     : json(409, { code: 'writers-not-quiesced', unconfirmed: [{ exchange: 'gemini', reason: 'no-ack' }] })
   render(<BackupRestore />)
   await openArchivesTab()
-  const trigger = await screen.findByRole('button', { name: 'Restore' })
+  const trigger = await screen.findByRole('button', { name: ROW_RESTORE })
   fireEvent.click(trigger)
   expect(await screen.findByRole('heading', { name: 'Confirm Restore' })).toBeTruthy()
   expect(writes).toHaveLength(0)
@@ -205,11 +253,58 @@ it('full archive Restore needs Confirm Restore; Cancel sends nothing; a 409 offe
   expect(JSON.parse(writes[1].body).force).toBe(true)
 })
 
+it('Force Restore Anyway keeps focus and ignores repeat activation while the request is in flight', async () => {
+  const forced = deferred()
+  writeResponse = (url, options) => JSON.parse(options.body).force
+    ? forced.promise
+    : json(409, { code: 'writers-not-quiesced', unconfirmed: [{ exchange: 'coinbase', reason: 'ipc-timeout' }] })
+  render(<BackupRestore />)
+  await expandSnapshot()
+  fireEvent.click(await screen.findByRole('button', { name: ROW_FUND_RESTORE }))
+  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Restore Fund State' }))
+
+  const force = await screen.findByRole('button', { name: 'Force Restore Anyway' })
+  force.focus()
+  fireEvent.click(force)
+  await waitFor(() => expect(force.getAttribute('aria-busy')).toBe('true'))
+  expect(force.getAttribute('aria-disabled')).toBe('true')
+  expect(force.disabled).toBe(false)
+  expect(document.activeElement).toBe(force)
+  fireEvent.click(force)
+  expect(writes).toHaveLength(2)
+
+  await act(async () => { forced.resolve(json(200, { success: true, message: 'Forced restore done' })) })
+  expect(screen.queryByRole('dialog')).toBeNull()
+})
+
+it('announces the compatibility result politely and the fund removals as an alert', async () => {
+  compatibility.funds = []
+  compatibility.removedFunds = [{ exchange: 'gemini', pair: 'BTC-USD' }]
+  const held = deferred()
+  mockApi(['GET /api/backups', `GET /api/backups/${FILENAME}/compatibility`], async url =>
+    String(url).endsWith('/compatibility') ? held.promise : json(200, listing))
+  render(<BackupRestore />)
+  await openArchivesTab()
+  fireEvent.click(await screen.findByRole('button', { name: ROW_RESTORE }))
+  const dialog = screen.getByRole('dialog')
+  // The region has to exist before the result arrives, or nothing is announced.
+  const region = dialog.querySelector('[aria-live="polite"]')
+  expect(region.textContent).toBe('')
+
+  await act(async () => { held.resolve(json(200, compatibility)) })
+  expect(region.isConnected).toBe(true)
+  expect(region.textContent).toContain('This archive carries no configured funds.')
+  const alert = within(dialog).getByRole('alert')
+  expect(alert.textContent).toContain('These funds will be removed from the configuration.')
+  expect(alert.textContent).toContain('gemini/BTC-USD')
+  expect(region.contains(alert)).toBe(false)
+})
+
 it('one confirmation acknowledges only the fund removals shown in the compatibility summary', async () => {
   compatibility.removedFunds = [{ exchange: 'gemini', pair: 'BTC-USD', hasStateOnDisk: true }]
   render(<BackupRestore />)
   await openArchivesTab()
-  fireEvent.click(await screen.findByRole('button', { name: 'Restore' }))
+  fireEvent.click(await screen.findByRole('button', { name: ROW_RESTORE }))
   expect(await screen.findByText(/gemini\/BTC-USD/)).toBeTruthy()
   const dialog = screen.getByRole('dialog')
   expect(within(dialog).queryByRole('checkbox')).toBeNull()
@@ -227,7 +322,7 @@ it('compatible archive lists each fund with its dry-run or live mode inside the 
   ]
   render(<BackupRestore />)
   await openArchivesTab()
-  fireEvent.click(await screen.findByRole('button', { name: 'Restore' }))
+  fireEvent.click(await screen.findByRole('button', { name: ROW_RESTORE }))
   const dialog = await screen.findByRole('dialog')
   expect(await within(dialog).findByText(/This archive restores 2 funds/)).toBeTruthy()
   expect(within(dialog).getByText('coinbase/ETH-USDC · dry-run')).toBeTruthy()
@@ -239,7 +334,7 @@ it('a compatible archive with an explicit empty funds list says it carries no co
   compatibility.funds = []
   render(<BackupRestore />)
   await openArchivesTab()
-  fireEvent.click(await screen.findByRole('button', { name: 'Restore' }))
+  fireEvent.click(await screen.findByRole('button', { name: ROW_RESTORE }))
   const dialog = await screen.findByRole('dialog')
   expect(await within(dialog).findByText('This archive carries no configured funds.')).toBeTruthy()
 })
@@ -251,7 +346,7 @@ it.each([
   compatibility = response
   render(<BackupRestore />)
   await openArchivesTab()
-  fireEvent.click(await screen.findByRole('button', { name: 'Restore' }))
+  fireEvent.click(await screen.findByRole('button', { name: ROW_RESTORE }))
   const dialog = await screen.findByRole('dialog')
   expect(await within(dialog).findByText(shown)).toBeTruthy()
   expect(within(dialog).queryByText(/carries no configured funds/)).toBeNull()
@@ -265,7 +360,7 @@ it('a legacy archive that unexpectedly carries a funds array still renders no fu
   }
   render(<BackupRestore />)
   await openArchivesTab()
-  fireEvent.click(await screen.findByRole('button', { name: 'Restore' }))
+  fireEvent.click(await screen.findByRole('button', { name: ROW_RESTORE }))
   const dialog = await screen.findByRole('dialog')
   expect(await within(dialog).findByText(/restores data files only/)).toBeTruthy()
   expect(within(dialog).queryByText(/This archive restores/)).toBeNull()
@@ -277,7 +372,7 @@ it('full archive Restore confirmation lives in a dialog, returns focus to Restor
   writeResponse = () => new Promise(resolve => { release = () => resolve(json(200, { success: true, message: 'Restored 1 files' })) })
   render(<BackupRestore />)
   await openArchivesTab()
-  const trigger = await screen.findByRole('button', { name: 'Restore' })
+  const trigger = await screen.findByRole('button', { name: ROW_RESTORE })
   trigger.focus()
   fireEvent.click(trigger)
   const dialog = await screen.findByRole('dialog')
@@ -309,7 +404,7 @@ it('a successful restore names its recovery archive and shows the server warning
   })
   render(<BackupRestore />)
   await openArchivesTab()
-  fireEvent.click(await screen.findByRole('button', { name: 'Restore' }))
+  fireEvent.click(await screen.findByRole('button', { name: ROW_RESTORE }))
   await waitFor(() => expect(screen.getByRole('button', { name: 'Confirm Restore' }).disabled).toBe(false))
   fireEvent.click(screen.getByRole('button', { name: 'Confirm Restore' }))
   expect(await screen.findByText(/saved as backup-pre\.zip; restore that backup to undo\..*UpDown failed to reload restored state: boom/)).toBeTruthy()
@@ -371,6 +466,6 @@ it.each([
   schedulerStatus = status
   render(<BackupRestore />)
   await openArchivesTab()
-  await screen.findByRole('button', { name: 'Delete' })
+  await screen.findByRole('button', { name: ROW_DELETE })
   expect(screen.queryByRole('alert')).toBeNull()
 })

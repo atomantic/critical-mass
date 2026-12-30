@@ -6,6 +6,9 @@ import { renderWithToasts as render } from './renderWithToasts'
 import BackupRestore from '../src/components/BackupRestore'
 import { jsonReply, mockApi } from './fixtures/vitestApi'
 
+const ROW_FUND_RESTORE = /^Restore fund state for /
+const accessibleNames = buttons => buttons.map(button => button.getAttribute('aria-label'))
+
 function makeSnapshots(count = 24) {
   return Array.from({ length: count }, (_, index) => {
     const hour = String(count - index).padStart(2, '0')
@@ -89,19 +92,19 @@ describe('BackupRestore tabs, fund filter, grouping, pagination, and URL params'
     expect(firstRowToggle.getAttribute('aria-expanded')).toBe('false')
     expect(firstRowToggle.textContent).toContain('6 files')
     expect(firstRowToggle.textContent).toContain('2 funds')
-    expect(screen.queryByRole('button', { name: 'Restore Fund State' })).toBeNull()
+    expect(screen.queryByRole('button', { name: ROW_FUND_RESTORE })).toBeNull()
 
     // Expand the first row: both funds are visible before filtering
     fireEvent.click(firstRowToggle)
     expect(firstRowToggle.getAttribute('aria-expanded')).toBe('true')
-    expect(screen.getAllByRole('button', { name: 'Restore Fund State' })).toHaveLength(2)
+    expect(screen.getAllByRole('button', { name: ROW_FUND_RESTORE })).toHaveLength(2)
     expect(screen.getByText(/coinbase · BTC-USD · 4 files/)).toBeTruthy()
     expect(screen.getByText(/kraken · SOL-USD · 2 files/)).toBeTruthy()
 
     // Select a single fund: hides restore buttons for all other funds and updates URL
     const fundSelect = screen.getByLabelText('Fund')
     fireEvent.change(fundSelect, { target: { value: 'coinbase/BTC-USD' } })
-    expect(screen.getAllByRole('button', { name: 'Restore Fund State' })).toHaveLength(1)
+    expect(screen.getAllByRole('button', { name: ROW_FUND_RESTORE })).toHaveLength(1)
     expect(screen.getByText(/coinbase · BTC-USD · 4 files/)).toBeTruthy()
     expect(screen.queryByText(/kraken · SOL-USD · 2 files/)).toBeNull()
     expect(window.location.search).toBe('?fund=coinbase%2FBTC-USD')
@@ -130,7 +133,7 @@ describe('BackupRestore tabs, fund filter, grouping, pagination, and URL params'
     expect(krakenGroup.textContent).toContain('3 snapshots')
 
     fireEvent.click(coinbaseGroup)
-    expect(screen.getAllByRole('button', { name: 'Restore Fund State' })).toHaveLength(3)
+    expect(screen.getAllByRole('button', { name: ROW_FUND_RESTORE })).toHaveLength(3)
     expect(screen.getByText(/2026-12-28T03-00-00Z/)).toBeTruthy()
     expect(screen.getByText(/2026-12-28T01-00-00Z/)).toBeTruthy()
   })
@@ -248,9 +251,44 @@ describe('BackupRestore tabs, fund filter, grouping, pagination, and URL params'
     expect(fundSelect.value).toBe('kraken/SOL-USD')
 
     fireEvent.click(screen.getByRole('button', { name: /2026-12-28T24-00-00Z/ }))
-    expect(screen.getAllByRole('button', { name: 'Restore Fund State' })).toHaveLength(1)
+    expect(screen.getAllByRole('button', { name: ROW_FUND_RESTORE })).toHaveLength(1)
     expect(screen.getByText(/kraken · SOL-USD · 2 files/)).toBeTruthy()
     expect(screen.queryByText(/coinbase · BTC-USD · 4 files/)).toBeNull()
+  })
+
+  it('names each row action after its fund and snapshot or archive in both groupings', async () => {
+    mountPage('/backups', { ...DEFAULT_PAYLOAD, fundStateBackups: makeSnapshots(2) })
+    fireEvent.click(await screen.findByRole('button', { name: /2026-12-28T02-00-00Z/ }))
+    fireEvent.click(screen.getByRole('button', { name: /2026-12-28T01-00-00Z/ }))
+    expect(accessibleNames(screen.getAllByRole('button', { name: ROW_FUND_RESTORE }))).toEqual([
+      'Restore fund state for coinbase/BTC-USD from 2026-12-28T02-00-00Z',
+      'Restore fund state for kraken/SOL-USD from 2026-12-28T02-00-00Z',
+      'Restore fund state for coinbase/BTC-USD from 2026-12-28T01-00-00Z',
+      'Restore fund state for kraken/SOL-USD from 2026-12-28T01-00-00Z',
+    ])
+
+    fireEvent.click(screen.getByRole('button', { name: 'By fund' }))
+    fireEvent.click(screen.getByRole('button', { name: /coinbase · BTC-USD/ }))
+    expect(accessibleNames(screen.getAllByRole('button', { name: ROW_FUND_RESTORE }))).toEqual([
+      'Restore fund state for coinbase/BTC-USD from 2026-12-28T02-00-00Z',
+      'Restore fund state for coinbase/BTC-USD from 2026-12-28T01-00-00Z',
+    ])
+
+    fireEvent.click(screen.getByRole('tab', { name: /Full Archives/ }))
+    for (const { filename } of DEFAULT_PAYLOAD.backups) {
+      expect(screen.getByRole('button', { name: `Restore ${filename}` }).textContent).toBe('Restore')
+      expect(screen.getByRole('button', { name: `Delete ${filename}` }).textContent).toBe('Delete')
+    }
+  })
+
+  it('moves focus to the fund filter after Show all funds clears an empty filter', async () => {
+    mountPage('/backups?fund=gemini/ETH-USD')
+    const showAll = await screen.findByRole('button', { name: 'Show all funds' })
+    showAll.focus()
+    fireEvent.click(showAll)
+    const fundSelect = screen.getByLabelText('Fund')
+    expect(fundSelect.value).toBe('')
+    expect(document.activeElement).toBe(fundSelect)
   })
 
   it('preserves unsaved settings across tab switches and shows the sticky save bar only on Settings', async () => {
