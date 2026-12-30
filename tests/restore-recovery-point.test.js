@@ -77,3 +77,88 @@ describe('pre-restore recovery archive', () => {
     assert.deepEqual(seen, [{ includeTelemetry: true }]);
   });
 });
+
+describe('single-fund restore recovery archive on live exchanges', () => {
+  // Runs the real route and restore coordinator; only archive I/O and IPC are faked.
+  const restoreFund = async (exchanges, { pauseAck = { success: true, quiesced: true }, connected = true, resumeAck = { success: true } } = {}) => {
+    const { loadWithFakes } = require('./helpers/module-fakes');
+    const { createFakeApp, invoke } = require('./helpers/route-harness');
+    const events = [];
+    const warned = [];
+    const record = (event, value) => async () => { events.push(event); return value; };
+    const ipc = (exchange) => ({
+      isConnected: () => exchange === 'coinbase' || connected,
+      request: async (channel, payload) => {
+        const window = channel === 'engine:maintenance';
+        events.push(`${channel}${window ? `:${payload.active ? payload.kind ?? 'restore' : 'off'}` : ''} ${exchange}`);
+        if (window) return { success: true, maintenance: payload.active ? { kind: payload.kind, reason: payload.reason } : null };
+        if (channel === 'regime:stop-all') return { success: true, stopped: [] };
+        if (channel === 'engine:backup-pause') return pauseAck;
+        if (channel === 'engine:backup-resume') return resumeAck;
+        return { success: true };
+      },
+    });
+    const registerSettingsRoutes = loadWithFakes('routes/settings-routes', {
+      'backup/backup-service': (actual) => ({
+        ...actual,
+        checkFundStateRestorePreconditionsAsync: async () => ({ ok: true }),
+        restoreFundStateBackupAsync: record('apply', { success: true, filesRestored: 1 }),
+        createBackup: record('createBackup', { success: true, filename: 'full.zip' }),
+        snapshotBackup: record('snapshot', { success: true, snapshot: {} }),
+        finalizeBackup: record('finalize', { success: true, filename: 'undo.zip' }),
+      }),
+      'config/config-utils': (actual) => ({ ...actual, getConfiguredExchanges: () => exchanges }),
+      logger: () => ({ createContextLogger: () => ({ ...logger, error: (message) => warned.push(message) }) }),
+    });
+    const app = createFakeApp();
+    registerSettingsRoutes(app, {
+      notifier: {}, rescheduleBackupTimer() {}, runBackup: async () => ({ success: true }),
+      exchangeIPCMap: Object.fromEntries(exchanges.map((name) => [name, ipc(name)])),
+    });
+    const res = await invoke(app, 'POST /api/backups/fund-state/:snapshotId/:exchange/:pair/restore', {
+      params: { snapshotId: 'snap', exchange: 'coinbase', pair: 'BTC-USDC' },
+    });
+    assert.equal(res.statusCode, 200, res.body.error);
+    assert.ok(events.includes('apply'), 'the fund restore completes');
+    return { body: res.body, events, warned };
+  };
+
+  it('holds the other exchanges only around the snapshot', async () => {
+    const { body, events } = await restoreFund(['coinbase', 'gemini']);
+    assert.deepEqual(events.slice(events.indexOf('engine:maintenance:backup gemini'), events.indexOf('apply') + 1), [
+      'engine:maintenance:backup gemini', 'engine:backup-pause gemini', 'snapshot',
+      'engine:backup-resume gemini', 'engine:maintenance:off gemini', 'finalize', 'apply',
+    ]);
+    assert.ok(!events.includes('createBackup'));
+    assert.ok(!events.includes('engine:backup-pause coinbase'), 'the restored exchange is stopped, not paused');
+    assert.equal(body.recoveryPoint, 'undo.zip');
+    assert.equal(body.warnings, undefined);
+  });
+
+  /** @type {Array<[string, Parameters<typeof restoreFund>[1]]>} */
+  const unpausable = [
+    ['refuses the backup pause', { pauseAck: { success: false, quiesced: false } }],
+    ['is disconnected', { connected: false }],
+  ];
+  for (const [name, options] of unpausable) {
+    it(`skips the archive but still restores when another engine ${name}`, async () => {
+      const { body, events } = await restoreFund(['coinbase', 'gemini'], options);
+      assert.ok(!events.some((event) => ['snapshot', 'finalize', 'createBackup'].includes(event)), events.join());
+      assert.equal(body.recoveryPoint, undefined);
+      assert.match(body.warnings[0], /Could not save a pre-restore recovery archive \(Engine gemini/);
+    });
+  }
+
+  it('tells the operator when another exchange fails to resume', async () => {
+    const { body, warned } = await restoreFund(['coinbase', 'gemini'], { resumeAck: { success: false } });
+    assert.equal(body.recoveryPoint, 'undo.zip');
+    assert.deepEqual(body.warnings, ['Engine gemini failed to resume after backup']);
+    assert.ok(warned.some((message) => message.includes('Engine gemini failed to resume')), warned.join());
+  });
+
+  it('adds no pause traffic on a single-exchange install', async () => {
+    const { events } = await restoreFund(['coinbase']);
+    assert.deepEqual(events, ['engine:maintenance:restore coinbase', 'regime:stop-all coinbase', 'createBackup',
+      'apply', 'engine:maintenance:off coinbase']);
+  });
+});

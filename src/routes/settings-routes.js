@@ -21,6 +21,7 @@ const {
 const { createContextLogger } = require('../logger');
 const { resetNotifierStateCache } = require('../gateway/daily-summary');
 const { performRestore } = require('../backup/restore-coordinator');
+const { withExchangesPausedForBackup } = require('../backup/backup-coordinator');
 const { drainPendingWrites } = require('../storage/pending-writes');
 const { validateConfigUpdate } = require('../schema-validate');
 const { BACKUP_CONFIG_SCHEMA } = require('../config/settings/backup');
@@ -49,9 +50,25 @@ module.exports = (app, deps) => {
   // Both restore paths archive the live data after draining the affected writers, before
   // replacing it, so a wrong restore can be undone from the Backups page.
   // Include telemetry here because restoring an older archive can overwrite btc-feed/
-  // or updown/archive/, and engines are already stopped for the restore.
+  // or updown/archive/.
   // Not pruned here: the next scheduled backup applies the retention count.
   const createRecoveryPoint = deps.createRecoveryPoint || (() => createBackup({ includeTelemetry: true }));
+
+  // A single-fund restore stops only its own exchange, so the others must be
+  // held while the archive reads their files, or it captures torn state.
+  const createFundRecoveryPoint = async (restoredExchange, warnings) => {
+    const others = getConfiguredExchanges().filter((name) => name !== restoredExchange && exchangeIPCMap[name]);
+    if (others.length === 0) return createRecoveryPoint();
+    const snapped = await withExchangesPausedForBackup({
+      exchanges: others,
+      exchangeIPCMap,
+      reason: 'backup pre-restore recovery',
+      warnings,
+      run: () => snapshotBackup({ includeTelemetry: true }),
+    });
+    // Validation and publication read only the staged zip, so engines are already resumed.
+    return snapped.success === false ? snapped : finalizeBackup(snapped.snapshot);
+  };
   const stageArchive = deps.stageRestore || stageRestore;
   const applyArchive = deps.applyStaged || applyStagedAsync;
 
@@ -239,6 +256,8 @@ module.exports = (app, deps) => {
     const { snapshotId, exchange, pair } = req.params;
     const filename = `${snapshotId}/${exchange}/${pair}`;
     const acceptMissingPlacementIntents = req.body?.acceptMissingPlacementIntents === true;
+    /** @type {string[]} */
+    const resumeWarnings = [];
     const { status, body } = await performRestore({
       filename,
       force: req.body?.force === true,
@@ -250,14 +269,19 @@ module.exports = (app, deps) => {
       restore: () => restoreFundStateBackupAsync(snapshotId, exchange, pair, { logger, acceptMissingPlacementIntents }),
       gatewayWriters: getGatewayWriters(),
       drainPendingWrites,
-      createRecoveryPoint,
+      // An injected createRecoveryPoint still wins over the quiescing default.
+      createRecoveryPoint: deps.createRecoveryPoint || (() => createFundRecoveryPoint(exchange, resumeWarnings)),
       invalidateCaches: () => {
         invalidateConfigCache();
         candleCache?.invalidate();
       },
       logger,
     });
-    res.status(status).json(body);
+    if (resumeWarnings.length === 0) return res.status(status).json(body);
+    logger.error(`❌ 💾 Other exchanges did not resume cleanly after the recovery archive: ${resumeWarnings.join('; ')}`, {
+      action: 'restore-backup', filename, warnings: resumeWarnings,
+    });
+    res.status(status).json({ ...body, warnings: [...(body.warnings ?? []), ...resumeWarnings] });
   }));
 
   // Restoring overwrites live data files in place, so it is gated on CONFIRMED
