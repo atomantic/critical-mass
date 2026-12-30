@@ -235,3 +235,24 @@ it('closes an unmodified ProviderForm immediately and prompts on Escape or backd
   fireEvent.click(screen.getByRole('button', { name: 'Discard Changes' }))
   expect(screen.queryByRole('dialog')).toBeNull()
 })
+
+it('shows a default model missing from the model list and allows clearing it to None', async () => {
+  const api = stubProviders({ 'PUT /api/providers/stale': {} }, {
+    providers: [
+      { id: 'stale', name: 'Refreshed API', type: 'api', endpoint: 'https://api.example.test/v1', models: ['new-model'], defaultModel: 'old-model', enabled: true },
+    ],
+    activeProvider: 'stale',
+  })
+  render(<Providers />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Edit' }))
+  const dialog = within(screen.getByRole('dialog', { name: 'Edit Provider' }))
+  const select = dialog.getByLabelText('Default Model')
+  expect(select.value).toBe('old-model')
+  expect(within(select).getByRole('option', { name: 'old-model (not in model list)' })).toBeTruthy()
+
+  change(dialog, 'Default Model', '')
+  expect(select.value).toBe('')
+  fireEvent.click(dialog.getByRole('button', { name: 'Save' }))
+  await expectApiWrite(api, 'PUT', '/api/providers/stale', { defaultModel: '' })
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+})

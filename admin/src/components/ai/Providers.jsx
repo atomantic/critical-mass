@@ -671,7 +671,14 @@ function ProviderForm({ provider, onClose, onBeforeSave, onSave }) {
               label="Default Model"
               value={formData.defaultModel}
               onChange={(defaultModel) => setFormData(prev => ({ ...prev, defaultModel }))}
-              options={[{ value: '', label: 'None' }, ...availableModels.map(m => ({ value: m, label: m }))]}
+              options={[
+                { value: '', label: 'None' },
+                // Without its own option the select shows None and can't fire a change to clear it.
+                ...(formData.defaultModel && !availableModels.includes(formData.defaultModel)
+                  ? [{ value: formData.defaultModel, label: `${formData.defaultModel} (not in model list)` }]
+                  : []),
+                ...availableModels.map(m => ({ value: m, label: m })),
+              ]}
             />
           ) : (
             <FormInput
