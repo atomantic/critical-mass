@@ -110,6 +110,38 @@ describe('IPC shared secret (#1580)', () => {
     assert.equal(ipcSecretMatches('', ''), false);
   });
 
+  it('publishes a new secret by flushing bytes, hard-linking, then flushing the directory', (t) => {
+    const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ipc-secret-order-')));
+    cleanup.push(() => fs.rmSync(dir, { recursive: true, force: true }));
+    resetIpcSecretCache();
+    const operations = [];
+    const sync = fs.fsyncSync;
+    const link = fs.linkSync;
+    t.mock.method(fs, 'fsyncSync', (fd) => {
+      operations.push(fs.fstatSync(fd).isDirectory() ? 'directory-fsync' : 'file-fsync');
+      return sync(fd);
+    });
+    t.mock.method(fs, 'linkSync', (...args) => { operations.push('link'); return link(...args); });
+    const secret = getIpcSecret({ env: {}, dataDir: dir });
+    assert.match(secret, /^[0-9a-f]{64}$/);
+    assert.deepEqual(operations, ['file-fsync', 'link', 'directory-fsync']);
+    assert.deepEqual(fs.readdirSync(dir), ['ipc-secret']);
+  });
+
+  it('adopts the winner of an EEXIST race and leaves no temporary file behind', (t) => {
+    const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ipc-secret-race-')));
+    cleanup.push(() => fs.rmSync(dir, { recursive: true, force: true }));
+    resetIpcSecretCache();
+    const winner = 'a'.repeat(64);
+    t.mock.method(fs, 'linkSync', (tmp, file) => {
+      // Another process publishes its secret between our read and our link.
+      fs.writeFileSync(file, `${winner}\n`);
+      throw Object.assign(new Error('EEXIST: file already exists'), { code: 'EEXIST' });
+    });
+    assert.equal(getIpcSecret({ env: {}, dataDir: dir }), winner);
+    assert.deepEqual(fs.readdirSync(dir), ['ipc-secret']);
+  });
+
   it('creates a 0600 secret file once and reuses it; env overrides', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ipc-secret-'));
     cleanup.push(() => fs.rmSync(dir, { recursive: true, force: true }));
