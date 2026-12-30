@@ -245,7 +245,7 @@ const createSentinelService = (io, deps) => {
   };
 
   /** @param {import('../gateway/poll-monitor').PollContext} context */
-  const runPoll = async ({ config, isCurrent, getAlertList, emitAlert, finishPoll }) => {
+  const runPoll = async ({ config, isCurrent, getAlertList, emitAlert, markAlertsChanged, finishPoll }) => {
     const seenCountBefore = seenGuids.size;
     const fetched = normalizeFetchResult(await fetchFeeds(config.feeds || []));
     if (!isCurrent()) return;
@@ -331,6 +331,7 @@ const createSentinelService = (io, deps) => {
       const alert = buildAlert(item, keywordResult, aiResult);
 
       alerts.push(alert);
+      markAlertsChanged?.();
       newAlerts++;
 
       emitAlert(alert);
@@ -410,7 +411,7 @@ const createSentinelService = (io, deps) => {
     const seenRefreshDue = seenGuidsDirtySince > 0 && Date.now() - seenGuidsDirtySince >= SEEN_REFRESH_SAVE_THRESHOLD_MS;
     const save = newAlerts > 0 || suppressed > 0 || pruned > 0 || fetched.failed > 0
       || seenChanged || seenGuidsAddedSinceSave || seenRefreshDue;
-    finishPoll(now, save);
+    finishPoll(now, save, newAlerts > 0);
     if (save) {
       seenGuidsDirtySince = 0;
       seenGuidsAddedSinceSave = false;

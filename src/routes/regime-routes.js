@@ -17,6 +17,9 @@ const { parseFiniteNumber, readBooleanFlag } = require('../shared-utils');
 const { isRequestObject, parseSellImport, parseBuyImport, parsePairImport, parseDismissFills, parseTradeIdPayload, parseRetryRecovery } = require('../ledger/manual-trade-input');
 const { parseFillsQuery, parseAggregateQuery } = require('../ledger/transactions-regime-query');
 const {
+  CSV_HEADER_LINE, formatFillCsvRow, parseExportQuery, buildExportFilename, pinExportHoldbackValuation,
+} = require('../ledger/transactions-export');
+const {
   createIPCResolver, fundRoute, engineError, ipcFailureKind, sendIpcFailure,
 } = require('./route-utils');
 const { IPC_CHANNELS, IPC_ERROR_CODE } = require('../ipc/ipc-protocol');
@@ -375,6 +378,101 @@ module.exports = (app, deps) => {
     const result = await getIPC(exchange).request(IPC_CHANNELS.REGIME_FILLS, query, exchange, pair).catch(engineError);
     if (result.success === false) return sendIpcFailure(res, result);
     res.json({ success: true, exchange, pair, ...result });
+  }));
+
+  app.get('/api/:exchange/regime/fills/export', fundRoute(async (req, res) => {
+    const { exchange, pair } = req.fund;
+    const exportQuery = parseExportQuery(/** @type {Record<string, unknown>} */ (req.query));
+    if (exportQuery.success === false) return res.status(400).json(exportQuery);
+
+    const { format, baseQuery, filters } = exportQuery;
+    const ipc = getIPC(exchange);
+    const maxAttempts = 2;
+    /** @type {Array<Array<Record<string, unknown>>>} */
+    let pages = [];
+    let lockedRevision = null;
+    /** @type {unknown} */
+    let lockedValuationPrice;
+    let summary = null;
+    let total = 0;
+
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      pages = [];
+      const first = await ipc.request(IPC_CHANNELS.REGIME_FILLS, { ...baseQuery, page: 0 }, exchange, pair).catch(engineError);
+      if (first?.success === false) return sendIpcFailure(res, first);
+      lockedRevision = first.revision ?? null;
+      lockedValuationPrice = first.valuationPrice;
+      summary = first.summary ?? null;
+      total = first.pageInfo?.total ?? (Array.isArray(first.fills) ? first.fills.length : 0);
+      const pageCount = first.pageInfo?.pageCount ?? 1;
+      pages.push(Array.isArray(first.fills) ? first.fills : []);
+
+      let stale = false;
+      for (let page = 1; page < pageCount; page++) {
+        const nextPayload = lockedRevision !== null
+          ? { ...baseQuery, page, revision: lockedRevision }
+          : { ...baseQuery, page };
+        const next = await ipc.request(IPC_CHANNELS.REGIME_FILLS, nextPayload, exchange, pair).catch(engineError);
+        if (next?.success === false) {
+          if (next.statusCode === 409 || next.code === 'STALE_FILL_REVISION') {
+            stale = true;
+            break;
+          }
+          return sendIpcFailure(res, next);
+        }
+        pages.push(Array.isArray(next.fills) ? next.fills : []);
+      }
+
+      if (!stale) break;
+      if (attempt === maxAttempts - 1) {
+        return res.status(409).json({
+          success: false,
+          code: 'STALE_FILL_REVISION',
+          error: 'Fill history changed during export; please retry',
+        });
+      }
+    }
+
+    pages = pinExportHoldbackValuation(pages, summary, lockedValuationPrice);
+
+    const filename = buildExportFilename(exchange, pair, format);
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.setHeader('Cache-Control', 'no-store');
+
+    if (format === 'csv') {
+      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      res.write(CSV_HEADER_LINE);
+      for (const rows of pages) {
+        let chunk = '';
+        for (const row of rows) chunk += formatFillCsvRow(row);
+        if (chunk) res.write(chunk);
+      }
+      res.end();
+      return;
+    }
+
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    const preamble = JSON.stringify({
+      exchange,
+      pair,
+      exportedAt: new Date().toISOString(),
+      revision: lockedRevision,
+      filters,
+      summary,
+      total,
+    });
+    res.write(`${preamble.slice(0, -1)},"fills":[`);
+    let firstRow = true;
+    for (const rows of pages) {
+      let chunk = '';
+      for (const row of rows) {
+        chunk += `${firstRow ? '' : ','}${JSON.stringify(row)}`;
+        firstRow = false;
+      }
+      if (chunk) res.write(chunk);
+    }
+    res.write(']}');
+    res.end();
   }));
 
   app.get('/api/:exchange/regime/fills/cycles', fundRoute(async (req, res) => {

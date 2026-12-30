@@ -141,7 +141,7 @@ for (const [label, onConfigChange] of [['without', undefined], ['with', () => {}
   });
 }
 
-it('tracks monotonic alertRevision across add, dismiss, dismissAll, clear, trim, and reload without bumping on no-op polls', async (t) => {
+it('tracks monotonic alertRevision across add, dismiss, predicate dismissAll, clear, trim, and reload without bumping on no-op polls', async (t) => {
   let maxAlerts = 10;
   let state = { alerts: [{ id: 'a1', dismissed: false }, { id: 'a2', dismissed: false }] };
   let addNext = false;
@@ -210,3 +210,186 @@ it('tracks monotonic alertRevision across add, dismiss, dismissAll, clear, trim,
   assert.ok(monitor.getStatus().alertRevision > afterClear);
 });
 
+it('maintains a monotonic alertRevision across all alert mutations while keeping idle polls unchanged', async (t) => {
+  let state = { alerts: [{ id: 'a1', dismissed: false }, { id: 'a2', dismissed: false }], pollCount: 0, lastPollAt: null };
+  let maxAlerts = 10;
+  let pollMode = 'idle';
+  let startMutates = false;
+  let stopMutates = false;
+  let configMutates = false;
+  const seenSelectRevisions = [];
+
+  const monitor = makeMonitor({
+    getConfig: () => ({ enabled: true, pollIntervalMs: 60_000, maxAlerts }),
+    readJSON: () => structuredClone(state),
+    writeJSON: (file, saved) => { state = structuredClone(saved); },
+    selectAlerts: (alerts, _filter, alertRevision) => {
+      seenSelectRevisions.push(alertRevision);
+      return [...alerts];
+    },
+    trimAlerts: (alerts, config) => (alerts.length > config.maxAlerts ? alerts.slice(-config.maxAlerts) : alerts),
+    onStart: () => startMutates,
+    onStop: () => stopMutates,
+    onConfigChange: () => configMutates,
+    runPoll: async ({ finishPoll, getAlertList }) => {
+      const at = '2026-12-03T00:00:00.000Z';
+      if (pollMode === 'idle') {
+        finishPoll(at, false);
+      } else if (pollMode === 'checkpoint') {
+        // Explicit save=true, alertsChanged=false (e.g. periodic checkpoint)
+        finishPoll(at, true, false);
+      } else if (pollMode === 'compat-save') {
+        // Two-arg backward-compatible call (alertsChanged defaults to save=true)
+        getAlertList().push({ id: 'a3', dismissed: false });
+        finishPoll(at, true);
+      } else if (pollMode === 'explicit-change') {
+        getAlertList().push({ id: 'a4', dismissed: false });
+        finishPoll(at, true, true);
+      }
+    },
+  });
+  t.after(() => monitor.stop());
+
+  assert.equal(monitor.getStatus().alertRevision, 1);
+  assert.equal(monitor.getAlertRevision(), 1);
+  monitor.getAlerts();
+  assert.equal(seenSelectRevisions.at(-1), 1);
+
+  // Idle poll (save=false) leaves alertRevision unchanged.
+  pollMode = 'idle';
+  await monitor.forcePoll();
+  assert.equal(monitor.getStatus().alertRevision, 1);
+
+  // Checkpoint poll (save=true, alertsChanged=false) with no trim leaves alertRevision unchanged.
+  pollMode = 'checkpoint';
+  await monitor.forcePoll();
+  assert.equal(monitor.getStatus().alertRevision, 1);
+
+  // Two-arg finishPoll(at, true) increments alertRevision for backward compatibility.
+  pollMode = 'compat-save';
+  await monitor.forcePoll();
+  assert.equal(monitor.getStatus().alertRevision, 2);
+
+  // Three-arg finishPoll(at, true, true) increments alertRevision.
+  pollMode = 'explicit-change';
+  await monitor.forcePoll();
+  assert.equal(monitor.getStatus().alertRevision, 3);
+
+  // dismissAlert increments alertRevision (missing id does not).
+  assert.equal(monitor.dismissAlert('missing'), false);
+  assert.equal(monitor.getStatus().alertRevision, 3);
+  assert.equal(monitor.dismissAlert('a1'), true);
+  assert.equal(monitor.getStatus().alertRevision, 4);
+
+  // dismissAllAlerts increments alertRevision when alerts are dismissed.
+  assert.equal(monitor.dismissAllAlerts(['a2']), 1);
+  assert.equal(monitor.getStatus().alertRevision, 5);
+  assert.equal(monitor.dismissAllAlerts(['a2']), 0);
+  assert.equal(monitor.getStatus().alertRevision, 5);
+
+  // trimAlerts dropping alerts during applyConfig increments alertRevision.
+  maxAlerts = 2;
+  monitor.applyConfig();
+  const afterTrim = monitor.getStatus().alertRevision;
+  assert.ok(afterTrim > 5, `expected trimAlerts to bump alertRevision above 5, got ${afterTrim}`);
+
+  // onConfigChange without mutation and without trim leaves alertRevision unchanged.
+  configMutates = false;
+  monitor.applyConfig();
+  assert.equal(monitor.getStatus().alertRevision, afterTrim);
+
+  // onConfigChange with mutation increments alertRevision.
+  configMutates = true;
+  monitor.applyConfig();
+  const afterConfigMutate = monitor.getStatus().alertRevision;
+  assert.equal(afterConfigMutate, afterTrim + 1);
+  configMutates = false;
+
+  // onStop with mutation increments alertRevision.
+  stopMutates = true;
+  monitor.stop();
+  const afterStopMutate = monitor.getStatus().alertRevision;
+  assert.equal(afterStopMutate, afterConfigMutate + 1);
+  stopMutates = false;
+
+  // onStart with mutation increments alertRevision.
+  startMutates = true;
+  monitor.start();
+  const afterStartMutate = monitor.getStatus().alertRevision;
+  assert.equal(afterStartMutate, afterStopMutate + 1);
+  startMutates = false;
+
+  // clearAlerts increments alertRevision.
+  monitor.clearAlerts();
+  const afterClear = monitor.getStatus().alertRevision;
+  assert.equal(afterClear, afterStartMutate + 1);
+
+  // reloadState increments alertRevision.
+  monitor.reloadState();
+  assert.equal(monitor.getStatus().alertRevision, afterClear + 1);
+  monitor.getAlerts();
+  assert.equal(seenSelectRevisions.at(-1), afterClear + 1);
+});
+
+it('bumps alertRevision and publishes status when a poll throws after mutating alerts', async () => {
+  const emitted = [];
+  const seenSelectRevisions = [];
+  let shouldThrowAfterMutation = true;
+  let shouldThrowOnConfigChange = false;
+  /** @type {any} */
+  let persisted = { alerts: [{ id: 'a1', status: 'open', dismissed: false }] };
+  const monitor = makeMonitor({
+    io: { to: () => ({ emit: (event, payload) => emitted.push({ event, payload }) }) },
+    runPoll: async ({ getAlertList, markAlertsChanged, finishPoll }) => {
+      const alerts = getAlertList();
+      alerts[0].status = 'closed';
+      markAlertsChanged();
+      if (shouldThrowAfterMutation) {
+        throw new Error('notify failed after mutation');
+      }
+      finishPoll('2026-01-01T00:00:01.000Z', true, true);
+    },
+    readJSON: () => structuredClone(persisted),
+    writeJSON: (_file, data) => { persisted = structuredClone(data); },
+    getStatusDetails: (_config, alerts) => ({ openAlerts: alerts.filter((a) => a.status === 'open').length }),
+    selectAlerts: (alerts, _filter, alertRevision) => {
+      seenSelectRevisions.push(alertRevision);
+      return alerts;
+    },
+    onConfigChange: ({ alerts, markAlertsChanged }) => {
+      if (!shouldThrowOnConfigChange) return false;
+      alerts[0].status = 'closed';
+      markAlertsChanged();
+      throw new Error('emit failed in onConfigChange');
+    },
+  });
+
+  const initialRev = monitor.getStatus().alertRevision;
+  assert.equal(initialRev, 1);
+
+  // Poll mutates alert, calls markAlertsChanged, then throws before finishPoll.
+  await monitor.forcePoll();
+  const statusAfterThrow = /** @type {any} */ (monitor.getStatus());
+  assert.equal(statusAfterThrow.alertRevision, initialRev + 1);
+  assert.equal(statusAfterThrow.errorCount, 1);
+  assert.equal(statusAfterThrow.openAlerts, 0);
+  const statusEvents = emitted.filter((entry) => entry.event === 'test:status');
+  assert.equal(statusEvents.length, 1);
+  assert.equal(statusEvents[0].payload.alertRevision, initialRev + 1);
+  assert.equal(statusEvents[0].payload.errorCount, 1);
+  assert.equal(statusEvents[0].payload.openAlerts, 0);
+  monitor.getAlerts();
+  assert.equal(seenSelectRevisions.at(-1), initialRev + 1);
+
+  // Normal poll that calls markAlertsChanged and finishPoll(..., true, true) bumps once (no double bump).
+  shouldThrowAfterMutation = false;
+  await monitor.forcePoll();
+  assert.equal(monitor.getStatus().alertRevision, initialRev + 2);
+
+  // onConfigChange that calls markAlertsChanged and throws still bumps revision and publishes status in finally.
+  shouldThrowOnConfigChange = true;
+  const beforeConfigThrow = monitor.getStatus().alertRevision;
+  assert.throws(() => monitor.applyConfig(), /emit failed in onConfigChange/);
+  assert.equal(monitor.getStatus().alertRevision, beforeConfigThrow + 1);
+  assert.equal(emitted.filter((entry) => entry.event === 'test:status').at(-1).payload.alertRevision, beforeConfigThrow + 1);
+});
