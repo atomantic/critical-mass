@@ -84,6 +84,30 @@ const isUnresolvedSyntheticCoverage = (fill) =>
   isSyntheticCoverage(fill) && unresolvedSyntheticSize(fill) > 1e-9;
 
 /**
+ * Yield fills for `orderId` via `orderIdIndex` when available, falling back to
+ * scanning `fills.values()` when callers omit the index (e.g., direct unit
+ * tests of `reconcileSyntheticCoverage`).
+ * @param {Map<string, Fill>} fills
+ * @param {Map<string, Set<string>> | undefined} orderIdIndex
+ * @param {string} orderId
+ * @returns {Iterable<Fill>}
+ */
+function* getOrderFills(fills, orderIdIndex, orderId) {
+  if (orderIdIndex) {
+    const tradeIds = orderIdIndex.get(orderId);
+    if (!tradeIds) return;
+    for (const tradeId of tradeIds) {
+      const row = fills.get(tradeId);
+      if (row) yield row;
+    }
+    return;
+  }
+  for (const row of fills.values()) {
+    if (row.orderId === orderId) yield row;
+  }
+}
+
+/**
  * @param {Map<string, Fill>} fills
  */
 const planCorrectionIfEconomicsDiffer = (fills, fill, covered, executionTotals, allocations, baseCurrency) => {
@@ -241,13 +265,17 @@ const coverageRequiresPreservation = (fill, covered, total, annotations) => {
  * only excess quantity becomes a new tranche. Both plans publish correction
  * journals before their accounting targets are updated.
  * @param {Fill} fill - the normalized real execution
- * @param {{fills: Map<string, Fill>, syntheticOrders: Set<string>, baseCurrency?: string}} state
+ * @param {{fills: Map<string, Fill>, orderIdIndex?: Map<string, Set<string>>, syntheticOrders: Set<string>, baseCurrency?: string}} state
  */
-const reconcileSyntheticCoverage = (fill, { fills, syntheticOrders, baseCurrency }) => {
+const reconcileSyntheticCoverage = (fill, { fills, orderIdIndex, syntheticOrders, baseCurrency }) => {
   if (isSyntheticCoverage(fill) || !syntheticOrders.has(fill.orderId)) return null;
-  const covered = Array.from(fills.values())
-    .filter(row => row.orderId === fill.orderId && row.side === fill.side && isUnresolvedSyntheticCoverage(row))
-    .sort((a, b) => a.timestamp - b.timestamp);
+  const covered = [];
+  for (const row of getOrderFills(fills, orderIdIndex, fill.orderId)) {
+    if (row.orderId === fill.orderId && row.side === fill.side && isUnresolvedSyntheticCoverage(row)) {
+      covered.push(row);
+    }
+  }
+  covered.sort((a, b) => a.timestamp - b.timestamp);
   if (!covered.length) return null;
   const total = covered.reduce((sum, row) => sum + unresolvedSyntheticSize(row), 0);
   if (!Number.isFinite(fill.size) || fill.size <= 0) {
@@ -354,8 +382,8 @@ const createSyntheticCoverage = (state) => {
     journalRow.buyEconomicCorrections = [...(journalRow.buyEconomicCorrections || []), correction];
     pendingCorrectionIds.add(journalRow.tradeId);
     for (const sell of correction.sells) {
-      for (const row of fills.values()) {
-        if (row.side !== 'sell' || row.orderId !== sell.sellOrderId) continue;
+      for (const row of getOrderFills(fills, orderIdIndex, sell.sellOrderId)) {
+        if (row.side !== 'sell') continue;
         if (row.bodyPnl != null) row.bodyPnl -= sell.costDelta;
         if (row.bodyCostBasis == null) continue;
         row.bodyCostBasis += sell.costDelta;
@@ -374,8 +402,8 @@ const createSyntheticCoverage = (state) => {
     pendingCorrectionIds.add(journalRow.tradeId);
     const applyPnlDelta = (field, delta) => {
       if (Math.abs(delta) <= 1e-12) return;
-      for (const row of fills.values()) {
-        if (row.side !== 'sell' || row.orderId !== correction.orderId || row[field] == null) continue;
+      for (const row of getOrderFills(fills, orderIdIndex, correction.orderId)) {
+        if (row.side !== 'sell' || row[field] == null) continue;
         const exact = Number(row[field]) + delta + Number(row.sellCorrectionPnlRemainder || 0);
         row[field] = roundUSDC(exact);
         row.sellCorrectionPnlRemainder = exact - row[field];
@@ -393,9 +421,64 @@ const createSyntheticCoverage = (state) => {
    * The ledger adds its own dirty flag. */
   const captureIngestRollback = (fill, tradeId, reconciliation) => {
     if (!reconciliation) return null;
+    /** @type {Map<string, Fill | undefined>} */
+    const capturedFills = new Map();
+    const snapshotFill = (id) => {
+      if (id == null || capturedFills.has(id)) return;
+      const existing = fills.get(id);
+      capturedFills.set(id, existing !== undefined ? structuredClone(existing) : undefined);
+    };
+    /** @type {Map<string, Set<string> | undefined>} */
+    const capturedCycles = new Map();
+    const snapshotCycle = (cycleId) => {
+      if (!cycleId || capturedCycles.has(cycleId)) return;
+      const existing = cycleIndex.get(cycleId);
+      capturedCycles.set(cycleId, existing !== undefined ? new Set(existing) : undefined);
+    };
+    /** @type {Map<string, boolean>} */
+    const capturedPendingCorrections = new Map();
+    const snapshotPendingCorrection = (id) => {
+      if (id == null || capturedPendingCorrections.has(id)) return;
+      capturedPendingCorrections.set(id, pendingCorrectionIds.has(id));
+    };
+
+    snapshotFill(tradeId);
+    for (const allocation of reconciliation.allocations || []) {
+      snapshotFill(allocation.row.tradeId);
+    }
+    for (const { old } of reconciliation.replacements || []) {
+      snapshotFill(old.tradeId);
+      snapshotCycle(old.cycleId);
+    }
+    snapshotCycle(fill.cycleId);
+
+    if (fill.buyEconomicCorrection) {
+      const journalRow = fill.size > 1e-9 ? fill : reconciliation.allocations[0]?.row;
+      if (journalRow) {
+        snapshotFill(journalRow.tradeId);
+        snapshotPendingCorrection(journalRow.tradeId);
+      }
+      for (const sell of fill.buyEconomicCorrection.sells || []) {
+        for (const row of getOrderFills(fills, orderIdIndex, sell.sellOrderId)) {
+          snapshotFill(row.tradeId);
+        }
+      }
+    }
+    if (fill.sellEconomicCorrection) {
+      const journalRow = fill.size > 1e-9 ? fill : reconciliation.allocations[0]?.row;
+      if (journalRow) {
+        snapshotFill(journalRow.tradeId);
+        snapshotPendingCorrection(journalRow.tradeId);
+      }
+      for (const row of getOrderFills(fills, orderIdIndex, fill.sellEconomicCorrection.orderId)) {
+        snapshotFill(row.tradeId);
+      }
+    }
+
     return {
-      fills: new Map(Array.from(fills, ([id, row]) => [id, structuredClone(row)])),
-      cycleIndex: new Map(Array.from(cycleIndex, ([id, ids]) => [id, new Set(ids)])),
+      fills: capturedFills,
+      cycleIndex: capturedCycles,
+      pendingCorrectionIds: capturedPendingCorrections,
       orderSize: orderSizeIndex.get(fill.orderId),
       orderTradeIds: orderIdIndex.has(fill.orderId) ? new Set(orderIdIndex.get(fill.orderId)) : undefined,
       hadSyntheticCoverage: syntheticOrders.has(fill.orderId),
@@ -404,10 +487,33 @@ const createSyntheticCoverage = (state) => {
   };
 
   const restoreIngestRollback = (snapshot, fill, tradeId) => {
-    fills.clear();
-    for (const [id, row] of snapshot.fills) fills.set(id, row);
-    cycleIndex.clear();
-    for (const [id, ids] of snapshot.cycleIndex) cycleIndex.set(id, ids);
+    /** @type {Array<[string, Fill]>} */
+    const deletedEntries = [];
+    for (const [id, row] of snapshot.fills) {
+      if (row === undefined) {
+        fills.delete(id);
+      } else if (fills.has(id)) {
+        fills.set(id, row);
+      } else {
+        deletedEntries.push([id, row]);
+      }
+    }
+    if (deletedEntries.length > 0) {
+      // A full replacement deleted the covered row(s) from `fills`. Re-insert
+      // them in chronological order so `getAllFills()` matches pre-ingest order.
+      const entries = [...deletedEntries, ...fills.entries()];
+      entries.sort(([, a], [, b]) => (a.timestamp - b.timestamp) || (a.ingestedAt - b.ingestedAt));
+      fills.clear();
+      for (const [id, row] of entries) fills.set(id, row);
+    }
+    for (const [id, ids] of snapshot.cycleIndex) {
+      if (ids === undefined) cycleIndex.delete(id);
+      else cycleIndex.set(id, ids);
+    }
+    for (const [id, hadPending] of snapshot.pendingCorrectionIds) {
+      if (hadPending) pendingCorrectionIds.add(id);
+      else pendingCorrectionIds.delete(id);
+    }
     if (snapshot.orderTradeIds === undefined) orderIdIndex.delete(fill.orderId);
     else orderIdIndex.set(fill.orderId, snapshot.orderTradeIds);
     if (snapshot.orderSize === undefined) orderSizeIndex.delete(fill.orderId);
@@ -434,8 +540,12 @@ const createSyntheticCoverage = (state) => {
   /** Keep `syntheticOrders` to the orders that still have unresolved coverage. */
   const refreshSyntheticOrder = (row, reconciliation) => {
     if (isUnresolvedSyntheticCoverage(row)) syntheticOrders.add(row.orderId);
-    else if (reconciliation && !Array.from(fills.values()).some(stored =>
-      stored.orderId === row.orderId && isUnresolvedSyntheticCoverage(stored))) syntheticOrders.delete(row.orderId);
+    else if (reconciliation) {
+      for (const stored of getOrderFills(fills, orderIdIndex, row.orderId)) {
+        if (isUnresolvedSyntheticCoverage(stored)) return;
+      }
+      syntheticOrders.delete(row.orderId);
+    }
   };
 
   const indexIngestedFill = (fill, tradeId, replacements) => {

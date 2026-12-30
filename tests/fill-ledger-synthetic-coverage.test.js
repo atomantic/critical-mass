@@ -297,4 +297,330 @@ describe('fill-ledger synthetic coverage (issue #1613)', () => {
       ]);
     });
   });
+
+  describe('targeted delta rollback and orderIdIndex lookups', () => {
+    /**
+     * @param {string} tradeId
+     * @param {string} orderId
+     * @param {'buy' | 'sell'} side
+     * @param {number} size
+     * @param {number} price
+     * @param {Record<string, any>} [extra]
+     * @returns {import('../src/types').Fill}
+     */
+    const makeRow = (tradeId, orderId, side, size, price, extra = {}) => ({
+      tradeId,
+      orderId,
+      side,
+      size,
+      price,
+      quoteAmount: size * price,
+      fee: size * 2,
+      netFee: size * 2,
+      rebate: 0,
+      feeAsset: 'USDC',
+      liquidityIndicator: 'MAKER',
+      timestamp: NOW,
+      ingestedAt: NOW,
+      cycleId: 'cycle-1',
+      ...extra,
+    });
+
+    /**
+     * @param {import('../src/types').Fill[]} rows
+     */
+    const buildState = (rows) => {
+      /** @type {Map<string, import('../src/types').Fill>} */
+      const fills = new Map();
+      /** @type {Map<string, Set<string>>} */
+      const cycleIndex = new Map();
+      /** @type {Map<string, number>} */
+      const orderSizeIndex = new Map();
+      /** @type {Map<string, Set<string>>} */
+      const orderIdIndex = new Map();
+      /** @type {Set<string>} */
+      const syntheticOrders = new Set();
+      /** @type {Set<string>} */
+      const reconciledTradeIds = new Set();
+      /** @type {Set<string>} */
+      const pendingCorrectionIds = new Set();
+
+      for (const row of rows) {
+        fills.set(row.tradeId, row);
+        if (row.cycleId && row.size > 1e-9) {
+          const cycleSet = cycleIndex.get(row.cycleId) || new Set();
+          cycleSet.add(row.tradeId);
+          cycleIndex.set(row.cycleId, cycleSet);
+        }
+        const orderSet = orderIdIndex.get(row.orderId) || new Set();
+        orderSet.add(row.tradeId);
+        orderIdIndex.set(row.orderId, orderSet);
+        orderSizeIndex.set(row.orderId, (orderSizeIndex.get(row.orderId) || 0) + row.size);
+        if (coverage.isUnresolvedSyntheticCoverage(row)) syntheticOrders.add(row.orderId);
+      }
+
+      return {
+        fills,
+        cycleIndex,
+        orderSizeIndex,
+        orderIdIndex,
+        syntheticOrders,
+        reconciledTradeIds,
+        pendingCorrectionIds,
+      };
+    };
+
+    const serializeState = (state) => JSON.stringify({
+      fills: Array.from(state.fills.entries()).sort(([a], [b]) => a.localeCompare(b)),
+      cycleIndex: Array.from(state.cycleIndex.entries())
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([k, v]) => [k, Array.from(v).sort()]),
+      orderIdIndex: Array.from(state.orderIdIndex.entries())
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([k, v]) => [k, Array.from(v).sort()]),
+      orderSizeIndex: Array.from(state.orderSizeIndex.entries()).sort(([a], [b]) => a.localeCompare(b)),
+      syntheticOrders: Array.from(state.syntheticOrders).sort(),
+      reconciledTradeIds: Array.from(state.reconciledTradeIds).sort(),
+      pendingCorrectionIds: Array.from(state.pendingCorrectionIds).sort(),
+    });
+
+    it('restores mutated fills, cycleIndex, orderIdIndex, and pendingCorrectionIds across buy and sell economic corrections', () => {
+      const state = buildState([
+        makeRow('hist-1', 'hist-ord', 'buy', 0.01, 1800, { cycleId: 'cycle-1' }),
+        // Buy replace order linked to a multi-row sell order
+        makeRow('synthetic-br', 'buy-rep', 'buy', 0.02, 2000, {
+          cycleId: 'cycle-2',
+          syntheticCoverage: { orderId: 'buy-rep' },
+          isBodyOwned: true,
+          bodyId: 'body-1',
+          consumedBy: { 'sell-linked': 0.02 },
+          sellOrderId: 'sell-linked',
+        }),
+        makeRow('sell-linked-a', 'sell-linked', 'sell', 0.01, 2200, {
+          cycleId: 'cycle-2',
+          bodyPnl: 3.96,
+          bodyCostBasis: 40.04,
+          bodyBtcQty: 0.02,
+          bodyAvgPrice: 2002,
+          bodyBooked: true,
+        }),
+        makeRow('sell-linked-b', 'sell-linked', 'sell', 0.01, 2200, {
+          cycleId: 'cycle-2',
+          bodyPnl: 3.96,
+          bodyCostBasis: 40.04,
+          bodyBtcQty: 0.02,
+          bodyAvgPrice: 2002,
+          bodyBooked: true,
+        }),
+        // Buy identity-only preserve order (differing cycleId forces preserve mode)
+        makeRow('synthetic-bp-1', 'buy-pres', 'buy', 0.01, 2000, {
+          cycleId: 'cycle-3',
+          syntheticCoverage: { orderId: 'buy-pres' },
+        }),
+        makeRow('synthetic-bp-2', 'buy-pres', 'buy', 0.01, 2000, {
+          cycleId: 'cycle-4',
+          syntheticCoverage: { orderId: 'buy-pres' },
+        }),
+        // Sell replace order with an existing real partial fill on the same orderId
+        makeRow('real-sc-0', 'sell-corr', 'sell', 0.01, 2100, {
+          cycleId: 'cycle-5',
+          bodyPnl: 5,
+          satellitePnl: 1,
+          bodyBooked: true,
+        }),
+        makeRow('synthetic-sc-1', 'sell-corr', 'sell', 0.01, 2000, {
+          cycleId: 'cycle-5',
+          syntheticCoverage: { orderId: 'sell-corr' },
+          bodyPnl: 5,
+          satellitePnl: 1,
+          bodyBooked: true,
+        }),
+        // Sell identity-only preserve order (one booked, one unbooked forces preserve)
+        makeRow('synthetic-sp-1', 'sell-pres', 'sell', 0.01, 2000, {
+          cycleId: 'cycle-6',
+          syntheticCoverage: { orderId: 'sell-pres' },
+          bodyPnl: 2,
+          satellitePnl: 0.5,
+          bodyBooked: true,
+        }),
+        makeRow('synthetic-sp-2', 'sell-pres', 'sell', 0.01, 2000, {
+          cycleId: 'cycle-6',
+          syntheticCoverage: { orderId: 'sell-pres' },
+        }),
+      ]);
+      state.pendingCorrectionIds.add('hist-pending');
+      state.pendingCorrectionIds.add('synthetic-sp-1');
+
+      const cov = coverage.createSyntheticCoverage(state);
+      const histRef = state.fills.get('hist-1');
+
+      /**
+       * @param {import('../src/types').Fill} reported
+       * @param {() => void} assertMutated
+       */
+      const applyAndRollback = (reported, assertMutated) => {
+        const before = serializeState(state);
+        const reconciliation = cov.reconcile(reported);
+        assert.ok(reconciliation, `expected reconciliation for ${reported.tradeId}`);
+        const row = reconciliation.ledgerExecution;
+        const replacements = reconciliation.replacements || [];
+        const rollback = cov.captureIngestRollback(row, reported.tradeId, reconciliation);
+        assert.ok(rollback);
+
+        if (reconciliation.mode === 'preserve') {
+          cov.recordPreservedCoverage(row, reconciliation, reported.tradeId);
+        }
+        cov.applyCoverageReplacements(replacements);
+        if (row.size > 1e-9) state.fills.set(reported.tradeId, row);
+        cov.refreshSyntheticOrder(row, reconciliation);
+        cov.indexIngestedFill(row, reported.tradeId, replacements);
+        if (row.buyEconomicCorrection) cov.journalBuyEconomicCorrection(row, reconciliation);
+        if (row.sellEconomicCorrection) cov.journalSellEconomicCorrection(row, reconciliation);
+
+        assertMutated();
+
+        cov.restoreIngestRollback(rollback, row, reported.tradeId);
+        assert.equal(serializeState(state), before, `rollback must restore full state for ${reported.tradeId}`);
+        assert.equal(state.fills.get('hist-1'), histRef, 'unrelated fill row must keep reference identity');
+      };
+
+      // 1. Buy replace with buy economic correction touching linked sell rows
+      applyAndRollback(
+        makeRow('real-br', 'buy-rep', 'buy', 0.02, 2100, { cycleId: 'cycle-99' }),
+        () => {
+          assert.equal(state.fills.has('synthetic-br'), false);
+          assert.equal(state.fills.has('real-br'), true);
+          assert.equal(state.pendingCorrectionIds.has('real-br'), true);
+          assert.notEqual(state.fills.get('sell-linked-a')?.bodyCostBasis, 40.04);
+          assert.notEqual(state.fills.get('sell-linked-b')?.bodyCostBasis, 40.04);
+        },
+      );
+
+      // 2. Buy identity-only preserve journaling onto allocations[0].row
+      applyAndRollback(
+        makeRow('real-bp', 'buy-pres', 'buy', 0.015, 2050, { cycleId: 'cycle-3' }),
+        () => {
+          assert.equal(state.fills.has('real-bp'), false);
+          assert.equal(state.reconciledTradeIds.has('real-bp'), true);
+          assert.equal(state.pendingCorrectionIds.has('synthetic-bp-1'), true);
+          const bp1 = /** @type {Record<string, any> | undefined} */ (state.fills.get('synthetic-bp-1'));
+          assert.equal(bp1?.buyEconomicCorrections?.length, 1);
+        },
+      );
+
+      // 3. Sell replace with sell economic correction mutating all rows for orderId
+      applyAndRollback(
+        makeRow('real-sc-1', 'sell-corr', 'sell', 0.01, 2150, { cycleId: 'cycle-5' }),
+        () => {
+          assert.equal(state.fills.has('synthetic-sc-1'), false);
+          assert.equal(state.fills.has('real-sc-1'), true);
+          assert.equal(state.pendingCorrectionIds.has('real-sc-1'), true);
+          assert.notEqual(state.fills.get('real-sc-0')?.bodyPnl, 5);
+          assert.notEqual(state.fills.get('real-sc-0')?.satellitePnl, 1);
+        },
+      );
+
+      // 4. Sell identity-only preserve where journalRow already had a pending correction
+      applyAndRollback(
+        makeRow('real-sp-1', 'sell-pres', 'sell', 0.015, 2100, { cycleId: 'cycle-6' }),
+        () => {
+          assert.equal(state.fills.has('real-sp-1'), false);
+          assert.equal(state.reconciledTradeIds.has('real-sp-1'), true);
+          assert.equal(state.pendingCorrectionIds.has('synthetic-sp-1'), true);
+          assert.notEqual(state.fills.get('synthetic-sp-1')?.bodyPnl, 2);
+        },
+      );
+      assert.equal(state.pendingCorrectionIds.has('synthetic-sp-1'), true,
+        'pre-existing pendingCorrectionIds membership must be preserved on rollback');
+      assert.equal(state.pendingCorrectionIds.has('hist-pending'), true);
+    });
+
+    it('uses orderIdIndex and O(k) rollback snapshots as unrelated historical fills grow', () => {
+      const HISTORY_COUNT = 5000;
+      /** @type {import('../src/types').Fill[]} */
+      const rows = [];
+      for (let i = 0; i < HISTORY_COUNT; i++) {
+        rows.push(makeRow(`hist-${i}`, `hist-order-${i}`, i % 2 === 0 ? 'buy' : 'sell', 0.01, 2000, {
+          cycleId: `cycle-${i % 500}`,
+          timestamp: NOW - (HISTORY_COUNT - i) * 1000,
+        }));
+      }
+      rows.push(makeRow('synthetic-sell-target', 'sell-target', 'sell', 0.02, 2000, {
+        cycleId: 'cycle-target',
+        syntheticCoverage: { orderId: 'sell-target' },
+        bodyPnl: 4,
+        bodyBooked: true,
+      }));
+      rows.push(makeRow('synthetic-buy-target', 'buy-target', 'buy', 0.02, 2000, {
+        cycleId: 'cycle-target',
+        syntheticCoverage: { orderId: 'buy-target' },
+      }));
+      rows.push(makeRow('linked-sell-target', 'linked-sell', 'sell', 0.02, 2200, {
+        cycleId: 'cycle-target',
+        bodyPnl: 3.96,
+        bodyCostBasis: 40.04,
+        bodyBtcQty: 0.02,
+        bodyAvgPrice: 2002,
+        bodyBooked: true,
+      }));
+
+      const state = buildState(rows);
+      const cov = coverage.createSyntheticCoverage(state);
+      const sampleUnrelated = state.fills.get('hist-2500');
+
+      let fillsValuesCalls = 0;
+      const originalValues = state.fills.values.bind(state.fills);
+      state.fills.values = () => {
+        fillsValuesCalls += 1;
+        return originalValues();
+      };
+
+      // 1. Sell replace with sell economic correction: zero fills.values() scans, O(k) snapshot
+      const realSell = makeRow('real-sell-target', 'sell-target', 'sell', 0.01, 2100, { cycleId: 'cycle-target' });
+      const sellPlan = cov.reconcile(realSell);
+      assert.ok(sellPlan);
+      const sellRollback = cov.captureIngestRollback(sellPlan.ledgerExecution, realSell.tradeId, sellPlan);
+      assert.ok(sellRollback);
+      assert.ok(sellRollback.fills.size <= 4, `expected O(k) fill snapshot, got ${sellRollback.fills.size}`);
+      assert.ok(sellRollback.cycleIndex.size <= 2, `expected O(k) cycle snapshot, got ${sellRollback.cycleIndex.size}`);
+      cov.applyCoverageReplacements(sellPlan.replacements);
+      state.fills.set(realSell.tradeId, sellPlan.ledgerExecution);
+      cov.refreshSyntheticOrder(sellPlan.ledgerExecution, sellPlan);
+      cov.indexIngestedFill(sellPlan.ledgerExecution, realSell.tradeId, sellPlan.replacements);
+      cov.journalSellEconomicCorrection(sellPlan.ledgerExecution, sellPlan);
+      cov.restoreIngestRollback(sellRollback, sellPlan.ledgerExecution, realSell.tradeId);
+
+      // 2. Buy replace (matching economics) + direct journalBuyEconomicCorrection: zero fills.values() scans
+      const realBuy = makeRow('real-buy-target', 'buy-target', 'buy', 0.02, 2000, { cycleId: 'cycle-target' });
+      const buyPlan = cov.reconcile(realBuy);
+      assert.ok(buyPlan);
+      const buyWithCorrection = {
+        ...buyPlan.ledgerExecution,
+        buyEconomicCorrection: {
+          id: realBuy.tradeId,
+          orderId: realBuy.orderId,
+          size: 0.02,
+          costDelta: 2,
+          consumedQty: 0.02,
+          owned: true,
+          sells: [{ sellOrderId: 'linked-sell', costDelta: 2, capitalCreditFraction: 0 }],
+          status: 'pending',
+        },
+      };
+      const buyRollback = cov.captureIngestRollback(buyWithCorrection, realBuy.tradeId, buyPlan);
+      assert.ok(buyRollback);
+      assert.ok(buyRollback.fills.size <= 4, `expected O(k) buy fill snapshot, got ${buyRollback.fills.size}`);
+      assert.ok(buyRollback.cycleIndex.size <= 2, `expected O(k) buy cycle snapshot, got ${buyRollback.cycleIndex.size}`);
+      cov.applyCoverageReplacements(buyPlan.replacements);
+      state.fills.set(realBuy.tradeId, buyWithCorrection);
+      cov.refreshSyntheticOrder(buyWithCorrection, buyPlan);
+      cov.indexIngestedFill(buyWithCorrection, realBuy.tradeId, buyPlan.replacements);
+      cov.journalBuyEconomicCorrection(buyWithCorrection, buyPlan);
+      cov.restoreIngestRollback(buyRollback, buyWithCorrection, realBuy.tradeId);
+
+      assert.equal(fillsValuesCalls, 0, 'indexed reconciliation helpers must not scan fills.values()');
+      assert.equal(state.fills.size, HISTORY_COUNT + 3);
+      assert.equal(state.fills.get('hist-2500'), sampleUnrelated, 'unrelated rows must remain untouched');
+    });
+  });
 });
