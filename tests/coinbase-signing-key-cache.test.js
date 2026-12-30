@@ -104,12 +104,10 @@ describe('Coinbase account lookup and keys-file removal (#3596)', () => {
     });
   };
 
+  // One PEM for the whole suite: restoring a different key would be re-parsed
+  // whether or not the cache had been cleared.
+  const privateKey = newPem();
   const writeKeys = () => {
-    const { privateKey } = crypto.generateKeyPairSync('ec', {
-      namedCurve: 'prime256v1',
-      privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
-      publicKeyEncoding: { type: 'spki', format: 'pem' },
-    });
     fs.writeFileSync(keysPath, JSON.stringify({ name: 'organizations/o/apiKeys/btc', privateKey }));
   };
 
