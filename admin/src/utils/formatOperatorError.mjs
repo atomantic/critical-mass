@@ -70,7 +70,7 @@ const OPERATOR_ACTION_LABELS = {
 
 const REGIME_HEALTH_TOASTS = {
   AUTH_DENIED: { type: 'error', title: 'API key denied — trading paused' },
-  SAFE: { type: 'warning', title: 'Safe mode active — trading paused' },
+  SAFE: { type: 'warning', title: 'Safe mode active — new entries paused' },
   ACTIVE: { type: 'success', title: 'Trading health restored' },
 }
 
@@ -83,18 +83,36 @@ function lowercaseLeading(sentence) {
 }
 
 /**
+ * Whether an HTTP status (or 0 / missing transport failure) leaves the outcome
+ * of a state-changing request uncertain because the server or upstream exchange
+ * may have already applied it before the failure occurred.
+ *
+ * @param {number | null | undefined} status
+ * @returns {boolean}
+ */
+export function isAmbiguousMutationStatus(status) {
+  const code = Number(status)
+  return !Number.isFinite(code) || code <= 0 || code === 408 || code >= 500
+}
+
+/**
  * Translate an HTTP status code or transport failure (status 0 / missing) into
  * plain-language operator guidance without exposing raw `HTTP <status>` codes.
  *
+ * When `mutation` is true, ambiguous statuses (0, 408, 5xx) advise refreshing
+ * status before retrying instead of blindly recommending a retry.
+ *
  * @param {number | null | undefined} status
- * @param {{ prefix?: string }} [options]
+ * @param {{ prefix?: string, mutation?: boolean }} [options]
  * @returns {string}
  */
-export function formatHttpStatusError(status, { prefix } = {}) {
+export function formatHttpStatusError(status, { prefix, mutation = false } = {}) {
   const code = Number(status)
   let detail
   if (!Number.isFinite(code) || code <= 0) {
-    detail = 'The server did not respond. Check your connection and try again.'
+    detail = mutation
+      ? 'The server did not respond. The request may have reached the server; refresh status before retrying.'
+      : 'The server did not respond. Check your connection and try again.'
   } else if (code < 400) {
     detail = 'The server reported a failure without giving a reason. Check the engine logs.'
   } else if (code === 401) {
@@ -104,7 +122,9 @@ export function formatHttpStatusError(status, { prefix } = {}) {
   } else if (code === 404) {
     detail = 'The requested resource could not be found. Refresh the page and try again.'
   } else if (code === 408) {
-    detail = 'The server did not respond in time. Try again in a moment.'
+    detail = mutation
+      ? 'The server did not respond in time. The request may have been applied; refresh status before retrying.'
+      : 'The server did not respond in time. Try again in a moment.'
   } else if (code === 409) {
     detail = 'This conflicts with another operation in progress. Refresh and try again.'
   } else if (code === 429) {
@@ -112,9 +132,13 @@ export function formatHttpStatusError(status, { prefix } = {}) {
   } else if (code < 500) {
     detail = 'The server rejected the request. Check your input and try again.'
   } else if (code === 502 || code === 503 || code === 504) {
-    detail = 'The server is temporarily unavailable. Wait a moment and try again.'
+    detail = mutation
+      ? 'The server is temporarily unavailable. The request may have been applied; refresh status before retrying.'
+      : 'The server is temporarily unavailable. Wait a moment and try again.'
   } else {
-    detail = 'The server encountered an internal error. Try again or check the engine logs.'
+    detail = mutation
+      ? 'The server encountered an internal error. The request may have been applied; refresh status and check the engine logs before retrying.'
+      : 'The server encountered an internal error. Try again or check the engine logs.'
   }
 
   const trimmedPrefix = typeof prefix === 'string' ? prefix.trim().replace(/[:.]+$/, '') : ''

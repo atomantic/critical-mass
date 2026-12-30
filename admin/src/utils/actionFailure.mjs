@@ -11,10 +11,14 @@ export function readActionFailureReason(body) {
   return validation || readMessage(body?.message)
 }
 
-export function describeActionFailure(status, body) {
+export function describeActionFailure(status, body, { mutation = false } = {}) {
   const reason = readActionFailureReason(body)
   if (reason) return reason
-  if (!status) return 'The server sent an unreadable response. Check the engine logs.'
+  if (!status) {
+    return mutation
+      ? 'The server sent an unreadable response. The request may have been applied; refresh status and check the engine logs before retrying.'
+      : 'The server sent an unreadable response. Check the engine logs.'
+  }
   // A 2xx reply can still carry { success: false } or a body that is not JSON.
-  return formatHttpStatusError(status)
+  return formatHttpStatusError(status, { mutation })
 }

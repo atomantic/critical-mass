@@ -43,7 +43,7 @@ it('shows fund health toasts across routes and releases the listener on unmount'
   const health = { exchange: 'coinbase', pair: 'ETH-USD' }
 
   act(() => socket.emit('regime:health', { ...health, mode: 'SAFE', reason: 'IPC request timeout (coinbase)' }))
-  const warning = screen.getByText('[coinbase/ETH-USD] Safe mode active — trading paused').closest('[role="alert"]')
+  const warning = screen.getByText('[coinbase/ETH-USD] Safe mode active — new entries paused').closest('[role="alert"]')
   expect(warning.classList.contains('bg-yellow-900/90')).toBe(true)
   expect(within(warning).getByText(/Coinbase engine did not respond in time/)).toBeTruthy()
   expect(warning.textContent).not.toContain('IPC request timeout')

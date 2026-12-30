@@ -115,7 +115,7 @@ describe('gateway restart confirmation', () => {
 
     fireEvent.click(within(dialog).getByRole('button', { name: 'Restart gateway' }))
 
-    expect((await within(dialog).findByRole('alert')).textContent).toBe('PM2 did not respond')
+    expect((await within(dialog).findByRole('alert')).textContent).toBe('PM2 did not respond. The request may have been applied; refresh status before retrying.')
     expect(within(dialog).getByRole('button', { name: 'Cancel' }).disabled).toBe(false)
     fireEvent.click(within(dialog).getByRole('button', { name: 'Restart gateway' }))
 

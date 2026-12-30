@@ -31,6 +31,6 @@ export function describeConfigSaveError(status, body) {
   const kind = data.persisted === true ? 'notApplied' : hasValidationErrors ? 'rejected' : 'failed'
   const reason = readActionFailureReason(data) ||
     (kind === 'notApplied' ? 'Settings were saved but not applied to the live engine. Save again to retry.' :
-      status ? formatHttpStatusError(status, { prefix: 'Could not save settings' }) : 'Could not save settings. Check your connection and retry.')
+      formatHttpStatusError(status, { prefix: 'Could not save settings', mutation: true }))
   return { kind, message: humanizeConfigError(reason) }
 }

@@ -94,10 +94,26 @@ describe('formatOperatorError, formatOperatorReason, and formatOperatorAction', 
     )
   })
 
+  it('advises refreshing status before retrying ambiguous mutation statuses (0, 408, 500, 502, 503, 504)', () => {
+    for (const status of [0, 408, 500, 502, 503, 504]) {
+      const msg = formatHttpStatusError(status, { mutation: true })
+      expect(msg).toMatch(/refresh status\b.*\bbefore retrying/i)
+      expect(msg).not.toMatch(/wait a moment and try again/i)
+      expect(msg).not.toMatch(/HTTP\s+\d+/)
+    }
+    // Definite 4xx rejections keep standard retry/fix advice even for mutations
+    expect(formatHttpStatusError(400, { mutation: true })).toBe(
+      'The server rejected the request. Check your input and try again.',
+    )
+    expect(formatHttpStatusError(429, { mutation: true })).toBe(
+      'Too many requests were sent. Wait a moment and try again.',
+    )
+  })
+
   it('translates regime:health mode enums into plain-language toast titles', () => {
     expect(formatRegimeHealthToast('SAFE')).toEqual({
       type: 'warning',
-      title: 'Safe mode active — trading paused',
+      title: 'Safe mode active — new entries paused',
     })
     expect(formatRegimeHealthToast('ACTIVE')).toEqual({
       type: 'success',

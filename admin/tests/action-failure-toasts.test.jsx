@@ -29,7 +29,11 @@ function setup(response) {
 it('names the engine outage when cancelling the ladder fails with the gateway error body', async () => {
   const { result, addToast } = setup(reply(503, { success: false, error: 'Engine unavailable: IPC socket closed' }))
   await act(() => result.current.handleExecuteCancelLadder())
-  expect(addToast).toHaveBeenCalledWith({ type: 'error', title: 'Cancel ladder failed', message: 'Engine unavailable: IPC socket closed' })
+  expect(addToast).toHaveBeenCalledWith({
+    type: 'error',
+    title: 'Cancel ladder failed',
+    message: 'Engine unavailable: IPC socket closed. The request may have been applied; refresh status before retrying.',
+  })
 })
 
 it('shows the engine refusal reason from either error or message', async () => {
@@ -42,13 +46,21 @@ it('shows the engine refusal reason from either error or message', async () => {
   expect(denied.addToast).toHaveBeenCalledWith({ type: 'error', title: 'Resume failed', message: 'API access is still denied' })
 })
 
-it('reports plain-language guidance when the response has no readable reason', async () => {
+it('reports mutation-safe guidance when a 502 or 504 response has no readable reason', async () => {
   const { result, addToast } = setup(reply(502, undefined))
   await act(() => result.current.handleResetCycle())
   expect(addToast).toHaveBeenCalledWith({
     type: 'error',
     title: 'Cycle reset failed',
-    message: 'The server is temporarily unavailable. Wait a moment and try again.',
+    message: 'The server is temporarily unavailable. The request may have been applied; refresh status before retrying.',
+  })
+
+  const timedOut = setup(reply(504, undefined))
+  await act(() => timedOut.result.current.handleResetCycle())
+  expect(timedOut.addToast).toHaveBeenCalledWith({
+    type: 'error',
+    title: 'Cycle reset failed',
+    message: 'The server is temporarily unavailable. The request may have been applied; refresh status before retrying.',
   })
 })
 
@@ -202,7 +214,11 @@ it('handleCollapseAll toggles busy state, emits success/error toasts, and clears
   })
   expect(result.current.collapsingAll).toBe(false)
   expect(result.current.collapseAllConfirm).toBe(false)
-  expect(addToast).toHaveBeenCalledWith({ type: 'error', title: 'Collapse failed', message: 'Exchange timeout' })
+  expect(addToast).toHaveBeenCalledWith({
+    type: 'error',
+    title: 'Collapse failed',
+    message: 'Exchange timeout. The request may have been applied; refresh status before retrying.',
+  })
   expect(fetchStatus).toHaveBeenCalledTimes(1)
 })
 

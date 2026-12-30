@@ -498,7 +498,7 @@ function BackupRestore() {
       try {
         const result = await apiDelete(`/api/backups/${filename}`, { allowEmpty: true })
         if (!result.ok) {
-          throw new Error(`Could not delete ${filename}: ${formatOperatorErrorText(result.data?.error) || (result.status ? formatHttpStatusError(result.status) : describeMutationFailure(result))}`)
+          throw new Error(`Could not delete ${filename}: ${describeMutationFailure(result, result.data?.error || formatHttpStatusError(result.status, { mutation: true }))}`)
         }
         notify('success', `Deleted ${filename}`)
         reload()

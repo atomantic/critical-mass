@@ -352,7 +352,7 @@ describe('FillRecalculation mid-flight guards', () => {
     expect(addToast).toHaveBeenLastCalledWith({
       type: 'error',
       title: 'Recalculate failed',
-      message: 'Engine busy',
+      message: 'Engine busy. The request may have been applied; refresh status before retrying.',
     })
     expect(calcBtn.getAttribute('aria-busy')).not.toBe('true')
 
