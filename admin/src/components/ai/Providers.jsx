@@ -103,7 +103,13 @@ export default function AIProviders() {
   // Set by a successful action that removes its own button; applied once that
   // button has left the page.
   const focusRequestRef = useRef(null)
-  const focusAfterRemoval = (trigger, findTarget) => { focusRequestRef.current = { trigger, findTarget } }
+  const focusAfterRemoval = (trigger, findTarget) => {
+    // Another action can finish before the next render; the request for the
+    // button that holds focus wins.
+    const pending = focusRequestRef.current?.trigger
+    if (pending && pending === document.activeElement) return
+    focusRequestRef.current = { trigger, findTarget }
+  }
 
   useEffect(() => {
     const request = focusRequestRef.current

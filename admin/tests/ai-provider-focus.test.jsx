@@ -97,6 +97,27 @@ describe('AI Providers focus', () => {
     await waitFor(() => expect(focused()).toBe(button('Load Samples')))
   })
 
+  it('follows the focused sample when two additions finish together in reverse order', async () => {
+    const samples = ['a', 'b', 'c', 'd'].map(id => api(id, `Sample ${id}`))
+    const writes = new Map()
+    await renderProviders({ samples, routes: { 'POST /api/providers': async request => {
+      const write = Promise.withResolvers()
+      writes.set((await request.json()).id, write)
+      return write.promise
+    } } })
+    await activate('Load Samples')
+    await screen.findByText('Sample a')
+    await activate('Add Sample a')
+    await activate('Add Sample c')
+    await waitFor(() => expect(writes.size).toBe(2))
+
+    await act(async () => {
+      writes.get('c').resolve(jsonReply({}))
+      writes.get('a').resolve(jsonReply({}))
+    })
+    await waitFor(() => expect(focused()).toBe(button('Add Sample d')))
+  })
+
   it('returns to Load Samples after Add All removes the panel', async () => {
     await renderProviders({ samples: [sampleOne, sampleTwo] })
     await activate('Load Samples')
