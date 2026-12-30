@@ -352,3 +352,16 @@ it('shows inline probe errors without closing the modal and clears prior probe r
   expect(await dialog.findByText('API not reachable: HTTP 401')).toBeTruthy()
   expect(screen.getByRole('dialog', { name: 'Edit Provider' })).toBeTruthy()
 })
+
+it('shows a readable inline probe failure when the server returns no JSON error', async () => {
+  stubProviders({
+    'POST /api/providers/probe': () => new Response('<html>Gateway timeout</html>', { status: 504 }),
+  })
+  render(<Providers />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Add Provider' }))
+  const dialog = within(screen.getByRole('dialog', { name: 'Add Provider' }))
+  change(dialog, 'Endpoint *', 'https://api.example.test/v1')
+  fireEvent.click(dialog.getByRole('button', { name: 'Test & Load Models' }))
+  expect(await dialog.findByText(/may have been applied; refresh status.*before retrying/i)).toBeTruthy()
+  expect(screen.getByRole('dialog', { name: 'Add Provider' })).toBeTruthy()
+})
