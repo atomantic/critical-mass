@@ -7,6 +7,7 @@ const { resolveFundDataDir } = require('../config/fund-paths');
 const { createContextLogger } = require('../logger');
 const { atomicWriteSync } = require('./durable-write');
 const { quarantineFile } = require('./state-file-quarantine');
+const { deepFreeze } = require('../value-guards');
 
 /** @typedef {import('../types').BotState} BotState */
 
@@ -216,22 +217,6 @@ const statSignature = (file) => {
   } catch {
     return null;
   }
-};
-
-/**
- * Recursively freeze objects and arrays so the shared read-only regime-state
- * cache cannot be mutated accidentally by callers.
- * @template T
- * @param {T} value
- * @returns {T}
- */
-const deepFreeze = (value) => {
-  if (!value || typeof value !== 'object' || Object.isFrozen(value)) return value;
-  Object.freeze(value);
-  for (const child of Object.values(value)) {
-    if (child && typeof child === 'object') deepFreeze(child);
-  }
-  return value;
 };
 
 /**
