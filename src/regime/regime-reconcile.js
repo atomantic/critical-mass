@@ -496,6 +496,10 @@ const createReconcileLoop = ({
     const executed = read.fills.filter(fill => Number(fill?.size) > 0);
     const trades = sumTrades(executed);
     const filled = trades.filledSize;
+    // Preserve positive evidence before awaiting another exchange read. An
+    // intervening OPEN response can forget the in-memory history, but must not
+    // allow a later empty direct lookup (including after restart) to purge it.
+    stampKnownFilledSize(orderId, filled);
     // The tolerance is for summing trades: no trades never cover a known fill.
     if (filled < knownFilledSize - 1e-8 || (knownFilledSize > 0 && !(filled > 0))) {
       return keep(`its trades show ${filled} of the ${knownFilledSize} known to have filled`,
@@ -546,8 +550,8 @@ const createReconcileLoop = ({
           return keep(`its trades show ${directFilled} of the ${highWater} known to have filled`,
             `${recheck}; if this persists, check the order on the exchange`);
         }
-        forgetNotFound(orderId);
         stampKnownFilledSize(orderId, Math.max(highWater, directFilled));
+        forgetNotFound(orderId);
         return keep('the exchange still reports fills for it', 'import the fill through Manual Trades');
       }
     }
@@ -723,8 +727,10 @@ const createReconcileLoop = ({
         ? Number(body.knownTpFilled.filledSize)
         : 0
     );
+    const isCurrentTp = () => body.tpOrderId === orderId
+      && (positionState.celestialBodies || []).includes(body);
     const stampKnownTpFilledSize = (size) => {
-      if (!(size > 0) || body.tpOrderId !== orderId) return;
+      if (!(size > 0) || !isCurrentTp()) return;
       if (size > readKnownTpFilledSize()) {
         body.knownTpFilled = { orderId, filledSize: size };
         saveLiveState();
@@ -756,8 +762,13 @@ const createReconcileLoop = ({
       const fills = totalSize(ledgerFills) > totalSize(realFills) ? ledgerFills : realFills;
       return { fills, ledgerFills, filledSize: totalSize(fills) };
     };
+    // Do not stamp an old body or its successor TP after an asynchronous read.
+    if (!isCurrentTp()) return 'unknown';
     let { fills, ledgerFills, filledSize } = mergeWithLedger(remote.fills);
     const knownTpFilledSize = readKnownTpFilledSize();
+    // Persist observed execution before the second direct/open-order lookup
+    // can contradict or discard the per-pass history cache.
+    stampKnownTpFilledSize(filledSize);
     if (filledSize < knownTpFilledSize - 1e-8 || (knownTpFilledSize > 0 && !(filledSize > 0))) {
       logger.warn(
         `⚠️ [${exchange}] Body ${body.id.slice(-8)} TP ${orderId.slice(0, 8)} not found on exchange, but its trades show ${filledSize} of the ${knownTpFilledSize} known to have filled — retaining tracking for the next reconcile`,
@@ -766,9 +777,6 @@ const createReconcileLoop = ({
       return 'unknown';
     }
     if (!(filledSize > 0)) return 'none';
-    // The body moved on to another TP while the fills were read.
-    if (body.tpOrderId !== orderId) return 'unknown';
-
     // A partial goes through the partial-sell freeze, which cannot confirm an
     // order the exchange no longer knows: it stays tracked for the operator.
     let fullTp = isFullTpExecution(body, filledSize);
@@ -792,7 +800,7 @@ const createReconcileLoop = ({
         );
         return 'unknown';
       }
-      if (body.tpOrderId !== orderId) return 'unknown';
+      if (!isCurrentTp()) return 'unknown';
       if (direct === ORDER_NOT_FOUND) {
         if (!fullTp) recordPartialTpDirectNotFound(orderId, Date.now());
       } else {
@@ -808,6 +816,7 @@ const createReconcileLoop = ({
           );
           return 'unknown';
         }
+        stampKnownTpFilledSize(directMerged.filledSize);
         forgetNotFound(orderId);
         ({ fills, ledgerFills, filledSize } = directMerged);
         fullTp = isFullTpExecution(body, filledSize);
@@ -815,11 +824,12 @@ const createReconcileLoop = ({
       }
     }
     if (fullTp && bookingFromHistory) {
-      if (!await confirmTpAbsent(orderId, 'not found', 'TP', passCache, { freshForNegative: true }) || body.tpOrderId !== orderId) {
+      if (!await confirmTpAbsent(orderId, 'not found', 'TP', passCache, { freshForNegative: true }) || !isCurrentTp()) {
         return 'unknown';
       }
+      // Other paths may have observed more execution during the open-order read.
+      if (filledSize < readKnownTpFilledSize() - 1e-8) return 'unknown';
     }
-    stampKnownTpFilledSize(filledSize);
     logger.warn(
       `⚠️ [${exchange}] Body ${body.id.slice(-8)} TP ${orderId.slice(0, 8)} not found on exchange but has ${filledSize} filled — booking it instead of re-placing`,
       { bodyId: body.id, orderId, orderType: 'body_tp', filledSize, source: fills === ledgerFills ? 'ledger' : 'merged trades' }
@@ -957,7 +967,9 @@ const createReconcileLoop = ({
           // An exchange can age out a filled order or 404 one briefly after
           // it fills. Re-place only once no fills exist for it (#2992).
           if (await routeAbsentTpFills(body, orderId, passCache) !== 'none' || body.tpOrderId !== orderId) return;
-          if (!await confirmTpAbsent(orderId, 'not found', 'TP', passCache, { freshForNegative: true }) || body.tpOrderId !== orderId) return;
+          if (!await confirmTpAbsent(orderId, 'not found', 'TP', passCache, { freshForNegative: true })
+            || body.tpOrderId !== orderId || !(positionState.celestialBodies || []).includes(body)) return;
+          if (body.knownTpFilled?.orderId === orderId && Number(body.knownTpFilled.filledSize) > 0) return;
           logger.warn(
             `⚠️ [${exchange}] Body ${body.id.slice(-8)} TP ${orderId.slice(0, 8)} not found on exchange — clearing for re-placement`,
             { bodyId: body.id, orderId, orderType: 'body_tp', error: err.message }

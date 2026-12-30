@@ -989,6 +989,106 @@ for (const name of /** @type {Array<keyof typeof EXCHANGES>} */ (['gemini', 'cry
       assert.equal(sells.length, 0, 'places no replacement TP');
     });
 
+    it('persists positive entry history before an intervening OPEN response can forget it, including after restart', async () => {
+      const { engine, adapter, exchange, position, passAt, restart } = makeFund(name);
+      const placedAt = Date.now();
+      const orderId = 'entry-open-contradiction';
+      position.pendingEntryOrders = [
+        { orderId, price: 100, assetQty: 1, sizeUsdc: 100, placedAt },
+      ];
+      await passAt(0);
+      exchange.trades = [
+        { orderId, tradeId: 'entry-history', side: 'Buy', price: 100, size: 0.4, fee: 0, time: placedAt + MINUTE },
+      ];
+      let openReads = 0;
+      adapter.getOpenOrders = async () => ++openReads === 1 ? [] : [{
+        orderId, productId: 'BTC-USD', side: 'BUY', status: 'OPEN',
+        price: 100, size: 1, originalSize: 1, filledSize: 0.4,
+        createdTime: new Date(placedAt).toISOString(),
+      }];
+      await passAt(11 * MINUTE);
+      assert.equal(openReads, 2, 'fresh OPEN response prevents auto-booking');
+      assert.equal(position.pendingEntryOrders[0].knownFilledSize, 0.4, 'history is durable before OPEN forgets the cache');
+      assert.equal(engine.getFillLedger().getFillsForOrder(orderId).length, 0);
+
+      // The next complete direct/open/history reads contradict the observed fill.
+      adapter.getOpenOrders = async () => [];
+      adapter.getOrderFills = async () => [];
+      exchange.trades = [];
+      await passAt(12 * MINUTE);
+      assert.equal(position.pendingEntryOrders.length, 1, 'never purge the observed execution');
+      assert.equal(position.pendingEntryOrders[0].knownFilledSize, 0.4);
+
+      const restarted = restart();
+      assert.equal(restarted.position.pendingEntryOrders[0].knownFilledSize, 0.4);
+      await passAt(13 * MINUTE);
+      assert.equal(restarted.position.pendingEntryOrders.length, 1);
+      assert.equal(restarted.position.pendingEntryOrders[0].knownFilledSize, 0.4);
+      assert.equal(restarted.engine.getFillLedger().getFillsForOrder(orderId).length, 0);
+    });
+
+    it('persists positive TP history before an intervening OPEN response can forget it, including after restart', async () => {
+      const { engine, adapter, exchange, position, sells, addBody, passAt, restart } = makeFund(name);
+      const body = addBody();
+      const fillTime = Date.now() - 30 * MINUTE;
+      const orderId = 'tp-old';
+      await passAt(0);
+      exchange.trades = [
+        { orderId, tradeId: 'tp-history', side: 'Sell', price: 110, size: 1, fee: 0, time: fillTime },
+      ];
+      let openReads = 0;
+      adapter.getOpenOrders = async () => ++openReads === 1 ? [] : [{
+        orderId, productId: 'BTC-USD', side: 'SELL', status: 'OPEN',
+        price: 110, size: 1, originalSize: 1, filledSize: 0,
+        createdTime: new Date(body.createdAt).toISOString(),
+      }];
+      await passAt(11 * MINUTE);
+      assert.equal(openReads, 2, 'fresh OPEN response prevents auto-booking');
+      assert.deepEqual(body.knownTpFilled, { orderId, filledSize: 1 }, 'history is durable before OPEN forgets the cache');
+      assert.equal(engine.getFillLedger().getFillsForOrder(orderId).length, 0);
+      assert.equal(sells.length, 0);
+
+      // A later empty snapshot cannot authorize a duplicate TP.
+      adapter.getOpenOrders = async () => [];
+      adapter.getOrderFills = async () => [];
+      exchange.trades = [];
+      await passAt(12 * MINUTE);
+      assert.equal(position.celestialBodies[0].tpOrderId, orderId);
+      assert.equal(sells.length, 0);
+
+      const restarted = restart();
+      assert.deepEqual(restarted.position.celestialBodies[0].knownTpFilled, { orderId, filledSize: 1 });
+      await passAt(13 * MINUTE);
+      assert.equal(restarted.position.celestialBodies[0].tpOrderId, orderId);
+      assert.equal(sells.length, 0);
+      assert.equal(restarted.engine.getFillLedger().getFillsForOrder(orderId).length, 0);
+    });
+
+    it('rechecks current TP identity and positive high-water after a fresh negative open-order read', async () => {
+      for (const change of /** @type {const} */ (['positive', 'replaced'])) {
+        const { adapter, position, sells, addBody, passAt } = makeFund(name);
+        const body = addBody();
+        await passAt(0);
+        let openReads = 0;
+        adapter.getOpenOrders = async () => {
+          if (++openReads === 2) {
+            // A separate fill/replacement callback runs while the fresh
+            // negative proof is in flight; never clear its newer state.
+            if (change === 'positive') {
+              body.knownTpFilled = { orderId: 'tp-old', filledSize: 0.4 };
+            } else {
+              position.celestialBodies = [{ ...body, tpOrderId: 'tp-other' }];
+            }
+          }
+          return [];
+        };
+        await passAt(11 * MINUTE);
+        assert.equal(openReads, 2);
+        assert.equal(sells.length, 0, 'stale destructive replacement is forbidden');
+        assert.equal(position.celestialBodies[0].tpOrderId, change === 'positive' ? 'tp-old' : 'tp-other');
+      }
+    });
+
     it('verifies actual second open-order freshness for the same owner after direct/history awaits before purging or auto-booking a single entry', async () => {
       for (const mode of /** @type {const} */ (['purge', 'auto-book'])) {
         const { engine, adapter, exchange, position, passAt, calls, resetCalls } = makeFund(name);
