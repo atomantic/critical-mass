@@ -15,7 +15,8 @@ const path = require('path');
 const fs = require('fs');
 
 const { errorMiddleware } = require('../src/gateway/error-middleware');
-const { asyncRoute } = require('../src/routes/route-utils');
+const { asyncRoute, engineError } = require('../src/routes/route-utils');
+const { IPC_ERROR_CODE } = require('../src/ipc/ipc-protocol');
 const { createOperatorAuth } = require('../src/gateway/operator-auth');
 const { readJSON, writeJSON } = require('../src/shared-utils');
 
@@ -164,6 +165,95 @@ describe('route error handling (issue #530)', () => {
     } finally {
       await close(server);
     }
+  });
+
+  describe('credentials never reach the response body or the error log', () => {
+    const BEARER = 'SYNTHBEARER7f3q';
+    const KEY = 'sk-live_SYNTHKEY9x';
+    // Collects what console.error receives; the logger JSON-stringifies its metadata
+    // (including `stack`) into that one line, so the captured text is the full log output.
+    const captureConsoleError = async (run) => {
+      const logged = [];
+      const original = console.error;
+      console.error = (...args) => { logged.push(args.map(String).join(' ')); };
+      try {
+        await run();
+      } finally {
+        console.error = original;
+      }
+      return logged.join('\n');
+    };
+
+    it('scrubs the message, the logged message and the logged stack for an authenticated 5xx', async () => {
+      const app = buildThrowingApp(() => new Error(`upstream rejected Bearer ${BEARER} and ${KEY}`));
+      const { server, baseUrl } = await listen(app);
+      try {
+        let text = '';
+        const logs = await captureConsoleError(async () => {
+          const res = await fetch(`${baseUrl}/api/boom?key=${KEY}`);
+          assert.equal(res.status, 500);
+          text = await res.text();
+        });
+        assert.deepStrictEqual(JSON.parse(text), { success: false, error: 'upstream rejected Bearer [REDACTED] and [REDACTED]' });
+        assert.match(logs, /\[500\] GET \/api\/boom\?key=\[REDACTED\] → upstream rejected Bearer \[REDACTED\] and \[REDACTED\]/);
+        // The stack is kept (it still names the throw site) with its first line scrubbed.
+        assert.match(logs, /route-error-handling\.test\.js/);
+        assert.doesNotMatch(text + logs, new RegExp(BEARER));
+        assert.doesNotMatch(text + logs, new RegExp(KEY));
+      } finally {
+        await close(server);
+      }
+    });
+
+    it('scrubs the message and logged stack for a 4xx, leaving the rest of the message unchanged', async () => {
+      const app = buildThrowingApp(() => Object.assign(new Error(`bad key ${KEY}`), { status: 400 }));
+      const { server, baseUrl } = await listen(app);
+      try {
+        let text = '';
+        const logs = await captureConsoleError(async () => {
+          const res = await fetch(`${baseUrl}/api/boom`);
+          assert.equal(res.status, 400);
+          text = await res.text();
+        });
+        assert.deepStrictEqual(JSON.parse(text), { success: false, error: 'bad key [REDACTED]' });
+        assert.match(logs, /route-error-handling\.test\.js/);
+        assert.doesNotMatch(text + logs, new RegExp(KEY));
+      } finally {
+        await close(server);
+      }
+    });
+
+    it('returns a multi-line 4xx message unchanged when it carries no stack frame', async () => {
+      const message = 'pick one of:\nat least two items are required';
+      const app = buildThrowingApp(() => Object.assign(new Error(message), { status: 422 }));
+      const { server, baseUrl } = await listen(app);
+      try {
+        const res = await fetch(`${baseUrl}/api/boom`);
+        assert.equal(res.status, 422);
+        assert.deepStrictEqual(await res.json(), { success: false, error: message });
+      } finally {
+        await close(server);
+      }
+    });
+
+    describe('engineError', () => {
+      it('scrubs the handler-failure message in both the response and the log', async () => {
+        const err = Object.assign(new Error(`engine boom Bearer ${BEARER} ${KEY}`), { code: IPC_ERROR_CODE.HANDLER });
+        let result;
+        const logs = await captureConsoleError(() => { result = engineError(err); });
+        assert.equal(result.error, 'Engine error: engine boom Bearer [REDACTED] [REDACTED]');
+        assert.match(logs, /Engine handler failed: engine boom Bearer \[REDACTED\] \[REDACTED\]/);
+        assert.doesNotMatch(logs, new RegExp(BEARER));
+        assert.doesNotMatch(logs, new RegExp(KEY));
+      });
+
+      it('scrubs the transport-failure message returned as "Engine unavailable"', () => {
+        const err = Object.assign(new Error(`socket closed for ${KEY}`), { code: IPC_ERROR_CODE.TRANSPORT });
+        const result = engineError(err);
+        assert.equal(result.error, 'Engine unavailable: socket closed for [REDACTED]');
+        assert.doesNotMatch(result.error, new RegExp(KEY));
+      });
+    });
   });
 
   it('relays the thrown message for a client error (status < 500) instead of masking it', async () => {

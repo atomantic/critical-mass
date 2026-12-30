@@ -38,6 +38,16 @@ const scrubSecretText = (text, secrets = []) => {
 };
 
 /**
+ * Drop V8 stack frames (`\n    at fn (file:line:col)`) from an error message,
+ * keeping the message's own lines. Non-strings yield ''.
+ * @param {unknown} text
+ */
+const stripStackFrames = (text) => {
+  if (typeof text !== 'string') return '';
+  return text.replace(/\r?\n\s*at\s+(?:async\s+)?(?:[^\n]*\()?[^\s()]+:\d+(?::\d+)?\)?[\s\S]*$/, '');
+};
+
+/**
  * Remove complete reasoning blocks, preserving any unmatched opening tag.
  * @param {unknown} text
  */
@@ -143,6 +153,7 @@ module.exports = {
   redactSecrets,
   restoreRedactedValues,
   scrubSecretText,
+  stripStackFrames,
   stripThinkBlocks,
   validateProvider,
 };
