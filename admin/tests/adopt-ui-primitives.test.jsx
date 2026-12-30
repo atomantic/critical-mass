@@ -91,7 +91,8 @@ describe('ClearableFilterInput', () => {
 
   it('resolves a forwarded object ref and a callback ref to the input, and runs callback cleanup on unmount', () => {
     const objectRef = { current: null }
-    const callbackRef = vi.fn(() => () => {})
+    const cleanup = vi.fn()
+    const callbackRef = vi.fn(() => cleanup)
     const { unmount } = render(
       <ClearableFilterInput aria-label="Filter refs" value="" onChange={() => {}} ref={objectRef} />,
     )
@@ -106,7 +107,10 @@ describe('ClearableFilterInput', () => {
     expect(callbackRef).toHaveBeenCalledWith(screen.getByRole('textbox', { name: 'Filter callback' }))
     second.rerender(<ClearableFilterInput aria-label="Filter callback" value="x" onChange={() => {}} ref={callbackRef} />)
     expect(callbackRef).toHaveBeenCalledTimes(1)
+    expect(cleanup).not.toHaveBeenCalled()
     second.unmount()
+    expect(cleanup).toHaveBeenCalledTimes(1)
+    expect(callbackRef).toHaveBeenCalledTimes(1)
   })
 })
 
