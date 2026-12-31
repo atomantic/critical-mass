@@ -562,6 +562,38 @@ describe('IPC bind ownership and exchange startup', () => {
   }
 });
 
+describe('engine stop handover', () => {
+  it('refuses regime actions until the standalone service has taken over', async (t) => {
+    const handover = deferred();
+    let stopping = false;
+    const marketData = {
+      getMarketDataService: () => null,
+      stopMarketDataService: () => {},
+      startMarketDataService: async () => { if (stopping) await handover.promise; return { success: true }; },
+    };
+    const h = createHarness('coinbase', false, false, { marketData });
+    const done = h.run();
+    t.after(() => h.ipc.stop());
+    h.servers[0].emit('listening');
+    h.finishFund({ success: true });
+    await done;
+    await settle();
+
+    stopping = true;
+    const stopFrames = h.send('request', 'regime:stop');
+    await settle();
+    const closeFrames = h.send('request', 'regime:close');
+    await settle();
+    assert.equal(stopFrames.length, 0, 'stop is still handing over');
+    assert.equal(closeFrames[0].payload.statusCode, 409, JSON.stringify(closeFrames[0].payload));
+    assert.match(closeFrames[0].payload.error, /stopping/);
+
+    handover.resolve();
+    for (let i = 0; i < 5 && !stopFrames.length; i++) await settle();
+    assert.equal(stopFrames[0].payload.success, true, JSON.stringify(stopFrames[0].payload));
+  });
+});
+
 describe('engine-main module load', () => {
   it('starts no IPC server, timer or signal handler until runEngine runs', () => {
     const created = [];

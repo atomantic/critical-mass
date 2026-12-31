@@ -68,7 +68,7 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
     LIFECYCLE, saveRegimeRunningFlag, readBooleanFlag, parseFillsQuery,
     createManualTradeImporter,
     stoppedFundWrites, invalidateStandaloneLedger,
-    isStartInFlight, isDcaImportPending = hasPendingDcaImport,
+    isStartInFlight, isStopInFlight = () => false, isDcaImportPending = hasPendingDcaImport,
     hasRestoreForExchange = (exchange) => hasRestoreJournal(DATA_DIR, exchange),
     isDryRunFund = configUtils.isDryRunFund,
     describePlacementIntents = placementIntentStorage.describePlacementIntents,
@@ -76,9 +76,16 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
     resolvePlacementIntent = placementIntentStorage.resolvePlacementIntent,
   } = deps;
 
+  // A stopping engine stays registered while it flushes its final state and
+  // hands the fund to the standalone service: nothing may act on it.
+  const stopRefusal = (exchange, pair, error) => (isStopInFlight(exchange, pair)
+    ? { success: false, retryable: true, statusCode: 409, exchange, pair, error }
+    : null);
+
   /**
    * Register a handler that needs a running regime engine. Resolves the pair,
-   * replies "not running" when no engine is registered, otherwise runs `run`
+   * refuses while a stop is in flight, replies "not running" when no engine is
+   * registered, otherwise runs `run`
    * and merges its result into a reply carrying exchange, pair and status.
    * @param {string} channel
    * @param {(engine: any, payload: any) => any} run
@@ -86,6 +93,8 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
   const onRunningEngine = (channel, run) => {
     ipcServer.onRequest(channel, async (payload, exchange, pair) => {
       const resolvedPair = resolvePair(exchange, pair);
+      const refused = stopRefusal(exchange, resolvedPair, 'Regime engine is stopping — retry once stop completes');
+      if (refused) return refused;
       const engine = regimeEngines.get(fundKey(exchange, resolvedPair));
       if (!engine) return { success: false, error: 'Regime engine not running' };
       const result = await run(engine, payload ?? {});
@@ -196,7 +205,8 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
       return { success: true, exchange, pair: resolvedPair, running: false, status, startup };
     }
 
-    return { success: true, exchange, pair: resolvedPair, running: !startup || startup.state === 'running', status: engine.getStatus(), startup };
+    const running = !isStopInFlight(exchange, resolvedPair) && (!startup || startup.state === 'running');
+    return { success: true, exchange, pair: resolvedPair, running, status: engine.getStatus(), startup };
   });
 
   // Read-only: the buy rows the status frame leaves out, from the same source
@@ -254,6 +264,8 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
       };
     }
     const expectedDryRun = typeof rawExpectedDryRun === 'boolean' ? rawExpectedDryRun : null;
+    const refused = stopRefusal(exchange, resolvedPair, 'Regime engine is stopping — retry reopen once stop completes');
+    if (refused) return refused;
     const engine = regimeEngines.get(fundKey(exchange, resolvedPair));
     if (isStartInFlight?.(exchange, resolvedPair) || engine?.isStateRestored?.() === false) {
       return { success: false, retryable: true, error: 'Regime engine is starting — retry reopen once startup completes' };
@@ -370,6 +382,8 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
     }
 
     const resolvedPair = resolvePair(exchange, pair);
+    const refused = stopRefusal(exchange, resolvedPair, 'Regime engine is stopping — wait for stop to complete before reconciling placement intents');
+    if (refused) return refused;
     // The engine is registered before startup reconciliation finishes.
     if (action === 'discard' && isStartInFlight(exchange, resolvedPair)) {
       return { success: false, statusCode: 409, error: 'Regime engine is starting — wait for startup to complete before discarding placement intents' };
@@ -488,6 +502,8 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
 
   ipcServer.onRequest(IPC_CHANNELS.REGIME_UPDATE_CONFIG, async (payload, exchange, pair) => {
     const resolvedPair = resolvePair(exchange, pair);
+    const refused = stopRefusal(exchange, resolvedPair, 'Regime engine is stopping — retry config update once stop completes');
+    if (refused) return { ...refused, applied: false };
     const engine = regimeEngines.get(fundKey(exchange, resolvedPair));
     if (!engine) {
       if (payload && Object.hasOwn(payload, 'depositedCapital') && payload.depositedCapital !== undefined) {

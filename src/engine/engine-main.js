@@ -380,7 +380,7 @@ const runEngine = ({ proc = process } = {}) => {
     LIFECYCLE, saveRegimeRunningFlag, readBooleanFlag, parseFillsQuery,
     createManualTradeImporter,
     stoppedFundWrites, invalidateStandaloneLedger,
-    isStartInFlight,
+    isStartInFlight, isStopInFlight,
   });
 
   // ============ Startup ============
