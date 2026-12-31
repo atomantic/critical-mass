@@ -3,6 +3,7 @@ import { createRequestOwner } from '../utils/requestOwner.mjs'
 import LoadingState from './ui/LoadingState'
 import Card from './ui/Card'
 import StickySaveBar from './ui/StickySaveBar'
+import StatusAlert from './ui/StatusAlert'
 import StatusBadge from './ui/StatusBadge'
 import { formatDateTime } from '../utils/format.mjs'
 import Button from './ui/Button'
@@ -70,7 +71,9 @@ const EXCHANGE_FIELD_CONFIGS = {
   },
 }
 
-function KeysConfig({ exchange, funds = [], onSave, onDelete }) {
+const UNREADABLE_KEY_CODES = new Set(['KEYS_UNREADABLE', 'KEYS_CORRUPT'])
+
+function KeysConfig({ exchange, funds = [], onSave, onDelete, onStatusRefresh }) {
   // Local edit state — what the operator is typing. The server never echoes back
   // secret values, so this always starts blank regardless of stored state.
   const [keys, setKeys] = useState({})
@@ -78,6 +81,10 @@ function KeysConfig({ exchange, funds = [], onSave, onDelete }) {
   const [writePending, setWritePending] = useState(false)
   const writePendingRef = useRef(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
+  const [confirmOverwrite, setConfirmOverwrite] = useState(false)
+  // Preserved across inconclusive/transient retries (e.g. 503 after KEYS_CORRUPT)
+  // until a definitive successful/recovered read clears it.
+  const [knownUnreadable, setKnownUnreadable] = useState(null)
   // Set only after a confirmed delete; the focus move waits until the dialog has closed and the fields are enabled.
   const focusFirstFieldAfterDeleteRef = useRef(false)
   const notify = useNotify()
@@ -110,23 +117,57 @@ function KeysConfig({ exchange, funds = [], onSave, onDelete }) {
   const { data: stored, loading, error: loadError, reload: reloadKeys } = useOwnedResource(async options => {
     const result = await apiGet(keysUrl, { ...options, allowEmpty: true })
     if (result.ok || result.status === 404) return { ok: true, data: result.ok ? result.data || {} : {} }
+    if (UNREADABLE_KEY_CODES.has(result.data?.code)) {
+      return {
+        ok: false,
+        error: {
+          code: result.data.code,
+          message: typeof result.data.error === 'string' && result.data.error.trim()
+            ? result.data.error.trim()
+            : 'Critical Mass could not read or parse the stored credential file on disk.',
+        },
+      }
+    }
     return { ok: false, error: result.status === 0 ? result.error : 'Failed to load keys' }
-  }, { key: keysUrl })
-  const configured = Boolean(stored?.configured)
-  const statusUnavailable = Boolean(loadError && !stored)
-  const fields = useMemo(() => stored?.fields || {}, [stored?.fields])
-  const createdAt = stored?.createdAt || null
+  }, {
+    key: keysUrl,
+    onData: () => {
+      setKnownUnreadable(prev => (prev?.exchange === exchange ? null : prev))
+    },
+  })
+  const currentKeyFileError = loadError && typeof loadError === 'object' && UNREADABLE_KEY_CODES.has(loadError.code)
+    ? loadError
+    : null
+  const preservedKeyFileError = knownUnreadable?.exchange === exchange ? knownUnreadable.error : null
+  const keyFileError = currentKeyFileError || preservedKeyFileError
+  const isUnreadableFile = Boolean(keyFileError)
+  const genericLoadError = loadError && !currentKeyFileError ? String(loadError) : null
+  const configured = Boolean(stored?.configured) && !isUnreadableFile
+  const statusUnavailable = Boolean(genericLoadError && !stored && !isUnreadableFile)
+  const fields = useMemo(
+    () => (isUnreadableFile ? {} : (stored?.fields || {})),
+    [isUnreadableFile, stored?.fields],
+  )
+  const createdAt = isUnreadableFile ? null : (stored?.createdAt || null)
+
+  useEffect(() => {
+    if (currentKeyFileError) {
+      setKnownUnreadable({ exchange, error: currentKeyFileError })
+    }
+  }, [exchange, currentKeyFileError])
 
   const fetchKeys = () => {
     testRequest.invalidate()
     setTesting(false)
     setTestResult(null)
+    onStatusRefresh?.()
     return reloadKeys()
   }
 
   useEffect(() => {
     setKeys({})
     setTestResult(null)
+    setConfirmOverwrite(false)
     return () => testRequest.invalidate()
   }, [exchange, testRequest])
 
@@ -167,7 +208,7 @@ function KeysConfig({ exchange, funds = [], onSave, onDelete }) {
     setTestResult(null)
   }
 
-  const handleSave = async () => {
+  const performSave = async ({ throwOnError = false, confirmOverwrite: explicitOverwrite = false } = {}) => {
     if (writePendingRef.current) return
     writePendingRef.current = true
     setWritePending(true)
@@ -175,22 +216,49 @@ function KeysConfig({ exchange, funds = [], onSave, onDelete }) {
     setTesting(false)
     setTestResult(null)
     const submittedKeys = { ...keys }
+    const payload = explicitOverwrite ? { ...submittedKeys, confirmOverwrite: true } : submittedKeys
     setSaving(true)
     try {
-      const result = await apiPut(`/api/${exchange}/keys`, submittedKeys, { allowEmpty: true })
+      const result = await apiPut(`/api/${exchange}/keys`, payload, { allowEmpty: true })
       if (result.ok) {
         notify('success', 'API keys saved successfully!')
         await fetchKeys()
         setKeys(current => Object.keys(submittedKeys).every(key => current[key] === submittedKeys[key]) ? {} : current)
         onSave?.()
+      } else if (
+        !explicitOverwrite
+        && result.status === 409
+        && (UNREADABLE_KEY_CODES.has(result.data?.code) || result.data?.requiresOverwriteConfirmation)
+      ) {
+        setKnownUnreadable({
+          exchange,
+          error: {
+            code: UNREADABLE_KEY_CODES.has(result.data?.code) ? result.data.code : 'KEYS_UNREADABLE',
+            message: typeof result.data?.error === 'string' && result.data.error.trim()
+              ? result.data.error.trim()
+              : 'Critical Mass could not read or parse the stored credential file on disk.',
+          },
+        })
+        setConfirmOverwrite(true)
       } else {
-        notify('error', describeMutationFailure(result, 'Failed to save keys'))
+        const message = describeMutationFailure(result, 'Failed to save keys')
+        if (throwOnError) throw new Error(message)
+        notify('error', message)
       }
     } finally {
       writePendingRef.current = false
       setWritePending(false)
       setSaving(false)
     }
+  }
+
+  const handleSave = () => {
+    if (writePendingRef.current) return
+    if (isUnreadableFile) {
+      setConfirmOverwrite(true)
+      return
+    }
+    return performSave()
   }
 
   const handleTest = async () => {
@@ -271,9 +339,9 @@ function KeysConfig({ exchange, funds = [], onSave, onDelete }) {
 
   return (
     <div className="w-full space-y-6">
-      {loadError && (
+      {genericLoadError && (
         <RetryBanner
-          message={loadError}
+          message={genericLoadError}
           onRetry={fetchKeys}
           retrying={loading}
           disabled={writePending}
@@ -312,10 +380,10 @@ function KeysConfig({ exchange, funds = [], onSave, onDelete }) {
           </div>
           <div className="flex items-center gap-4">
             <StatusBadge
-              tone={statusUnavailable ? 'warning' : configured ? 'running' : 'muted'}
+              tone={isUnreadableFile ? 'closed' : statusUnavailable ? 'warning' : configured ? 'running' : 'muted'}
               appearance="soft"
             >
-              {statusUnavailable ? 'Status unavailable' : configured ? 'Configured' : 'Not configured'}
+              {isUnreadableFile ? 'Unreadable file' : statusUnavailable ? 'Status unavailable' : configured ? 'Configured' : 'Not configured'}
             </StatusBadge>
             <Button
               onClick={() => setShowSecrets(!showSecrets)}
@@ -342,6 +410,41 @@ function KeysConfig({ exchange, funds = [], onSave, onDelete }) {
         </div>
 
         <div className="p-6">
+
+        {isUnreadableFile && (
+          <StatusAlert
+            tone="error"
+            variant="banner"
+            className="mb-4 p-4 bg-red-950/40 border-red-700/60 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+          >
+            <div className="flex items-start gap-3">
+              <svg aria-hidden="true" className="w-5 h-5 text-red-400 shrink-0 mt-0.5" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v3.75m9-.75a9 9 0 11-18 0 9 9 0 0118 0zm-9 3.75h.008v.008H12v-.008z" />
+              </svg>
+              <div className="space-y-1">
+                <h3 className="text-sm font-semibold text-red-100">
+                  Saved {exchangeName} key file is unreadable
+                </h3>
+                <p className="text-xs text-red-200 leading-relaxed max-w-4xl">
+                  Critical Mass could not read or parse the stored credential file on disk. Check file permissions or inspect the saved file on the host, then retry. Saving new credentials below will ask for confirmation before overwriting the unreadable file.
+                </p>
+              </div>
+            </div>
+            <div className="shrink-0 self-end sm:self-center">
+              <Button
+                variant="danger"
+                size="compact-xs"
+                touchTarget="always"
+                onClick={fetchKeys}
+                loading={loading}
+                loadingLabel="Checking…"
+                disabled={writePending}
+              >
+                Retry Check
+              </Button>
+            </div>
+          </StatusAlert>
+        )}
 
         {config.notice && (
           <div className="mb-4 p-3.5 rounded-lg bg-amber-950/40 border border-amber-500/40 text-amber-200 text-xs leading-relaxed">
@@ -478,14 +581,31 @@ function KeysConfig({ exchange, funds = [], onSave, onDelete }) {
             <p id="keys-test-hint" className="basis-full text-xs text-gray-400">
               {hasTypedKeys
                 ? 'Enter all required credential fields to test new keys.'
-                : statusUnavailable
-                  ? 'Reload key status or enter credentials above to test connection.'
-                  : 'Enter API credentials above to test connection.'}
+                : isUnreadableFile
+                  ? 'Fix the unreadable key file or enter credentials above to test connection.'
+                  : statusUnavailable
+                    ? 'Reload key status or enter credentials above to test connection.'
+                    : 'Enter API credentials above to test connection.'}
             </p>
           ) : hasTypedKeys ? (
             <p className="basis-full text-xs text-gray-400">Tests the entered keys without saving.</p>
           ) : null}
         </div>
+
+        {/* Overwrite Unreadable File Confirmation Modal */}
+        {confirmOverwrite && (
+          <DestructiveConfirmation
+            id="overwrite-unreadable-keys"
+            title={`Overwrite unreadable ${exchangeName} key file?`}
+            cancelLabel="Cancel"
+            confirmLabel={`Overwrite ${exchangeName} keys`}
+            busyLabel="Saving…"
+            onClose={() => setConfirmOverwrite(false)}
+            onConfirm={() => performSave({ throwOnError: true, confirmOverwrite: true })}
+          >
+            An unreadable or corrupt {exchangeName} credential file currently exists on disk. Saving these new credentials will replace that file and cannot be undone. If you need to recover anything from the existing file, inspect or back it up on the host before continuing.
+          </DestructiveConfirmation>
+        )}
 
         {/* Delete Confirmation Modal */}
         {confirmDelete && (

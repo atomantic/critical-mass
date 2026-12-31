@@ -222,19 +222,40 @@ export default function AIProviders() {
     })
   }
 
+  const isCurrentTestOwner = (id, owner, generation) => (
+    testOwnersRef.current.get(id) === owner && owner.owns(generation)
+  )
+
   const handleTest = async (id) => {
     const owner = getTestOwner(id)
     const generation = owner.claim()
     const signal = owner.getSignal()
     setTestResults(prev => ({ ...prev, [id]: { testing: true } }))
-    const result = await apiPost(`/api/providers/${id}/test`, undefined, { signal })
-    if (!owner.owns(generation)) return
-    setTestResults(prev => ({
-      ...prev,
-      [id]: result.data && typeof result.data === 'object'
-        ? { ...result.data, ...(result.data.error ? { error: formatOperatorErrorText(result.data.error) } : {}) }
-        : { success: false, error: describeMutationFailure(result, 'Provider test failed') },
-    }))
+    try {
+      const result = await apiPost(`/api/providers/${id}/test`, undefined, { signal })
+      if (!isCurrentTestOwner(id, owner, generation)) return
+      setTestResults(prev => ({
+        ...prev,
+        [id]: result.data && typeof result.data === 'object'
+          ? { ...result.data, ...(result.data.error ? { error: formatOperatorErrorText(result.data.error) } : {}) }
+          : { success: false, error: describeMutationFailure(result, 'Provider test failed') },
+      }))
+    } catch (err) {
+      if (err?.name === 'AbortError' || signal?.aborted || !isCurrentTestOwner(id, owner, generation)) return
+      setTestResults(prev => ({
+        ...prev,
+        [id]: { success: false, error: formatOperatorErrorText(err?.message || 'Provider test failed') },
+      }))
+    } finally {
+      if (isCurrentTestOwner(id, owner, generation)) {
+        setTestResults(prev => {
+          if (!prev[id]?.testing) return prev
+          const next = { ...prev }
+          delete next[id]
+          return next
+        })
+      }
+    }
   }
 
   const handleDelete = async (provider) => {
@@ -669,27 +690,38 @@ function ProviderForm({ provider, onClose, onBeforeSave, onSave }) {
       apiKey: formData.apiKey,
       ...(provider?.id ? { providerId: provider.id } : {}),
     }
-    const result = await apiPost('/api/providers/probe', payload, { signal })
-    if (!owner.owns(generation)) return
-    setProbing(false)
-    if (result.ok && result.data?.success) {
-      const models = Array.isArray(result.data.models) ? result.data.models : []
-      if (models.length > 0) {
-        setModelsText(models.join(', '))
-        setFormData(prev => ({
-          ...prev,
-          models,
-          defaultModel: prev.defaultModel || models[0],
-        }))
+    try {
+      const result = await apiPost('/api/providers/probe', payload, { signal })
+      if (probeOwnerRef.current !== owner || !owner.owns(generation)) return
+      if (result.ok && result.data?.success) {
+        const models = Array.isArray(result.data.models) ? result.data.models : []
+        if (models.length > 0) {
+          setModelsText(models.join(', '))
+          setFormData(prev => ({
+            ...prev,
+            models,
+            defaultModel: prev.defaultModel || models[0],
+          }))
+        }
+        setProbeResult({ success: true, count: models.length })
+        return
       }
-      setProbeResult({ success: true, count: models.length })
-      return
+      const rawError = result.data?.error
+      const message = typeof rawError === 'string' && rawError.trim()
+        ? formatOperatorErrorText(rawError)
+        : describeMutationFailure(result, 'Connection test failed')
+      setProbeResult({ success: false, error: message })
+    } catch (err) {
+      if (err?.name === 'AbortError' || signal?.aborted || probeOwnerRef.current !== owner || !owner.owns(generation)) return
+      setProbeResult({
+        success: false,
+        error: formatOperatorErrorText(err?.message || 'Connection test failed'),
+      })
+    } finally {
+      if (probeOwnerRef.current === owner && owner.owns(generation)) {
+        setProbing(false)
+      }
     }
-    const rawError = result.data?.error
-    const message = typeof rawError === 'string' && rawError.trim()
-      ? formatOperatorErrorText(rawError)
-      : describeMutationFailure(result, 'Connection test failed')
-    setProbeResult({ success: false, error: message })
   }
 
   const timeoutError = validateNumericField(formData.timeout, TIMEOUT_RULE)

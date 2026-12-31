@@ -499,3 +499,76 @@ it('runs the page onSave prop after saving and after deleting keys (#3665)', asy
   fireEvent.click(await screen.findByRole('button', { name: 'Delete Coinbase keys' }))
   await waitFor(() => expect(onSave).toHaveBeenCalledTimes(2))
 })
+
+it('shows Unreadable file badge on exchange tab and card when backend reports KEYS_UNREADABLE', async () => {
+  mockApi([
+    'GET /api/coinbase/keys',
+    'GET /api/gemini/keys',
+    'GET /api/cryptocom/keys',
+  ], async (url) => {
+    if (url === '/api/coinbase/keys') {
+      return jsonReply({ configured: false, code: 'KEYS_UNREADABLE', error: 'Saved exchange key file could not be read.' }, 500)
+    }
+    return jsonReply({ configured: false, fields: {} })
+  })
+
+  window.history.replaceState({}, '', '/keys/coinbase')
+  renderWithToasts(
+    <BrowserRouter>
+      <ExchangeKeysPage funds={[]} />
+    </BrowserRouter>,
+  )
+
+  const switcher = screen.getByRole('navigation', { name: 'Exchanges' })
+  await waitFor(() => {
+    expect(within(switcher).getByRole('link', { name: /Coinbase/ }).textContent).toContain('Unreadable file')
+    expect(within(switcher).getByRole('link', { name: /Gemini/ }).textContent).toContain('Not configured')
+  })
+  expect(await screen.findByRole('heading', { name: 'Saved Coinbase key file is unreadable' })).toBeTruthy()
+})
+
+it('preserves Unreadable file tab badge across a transient 503 Retry Check until a definitive recovered read', async () => {
+  let phase = 'corrupt'
+  mockApi([
+    'GET /api/coinbase/keys',
+    'GET /api/gemini/keys',
+    'GET /api/cryptocom/keys',
+  ], async (url) => {
+    if (url === '/api/coinbase/keys') {
+      if (phase === 'corrupt') {
+        return jsonReply({ configured: false, code: 'KEYS_CORRUPT', error: 'Saved exchange key file is corrupt.' }, 500)
+      }
+      if (phase === 'transient') {
+        return jsonReply({ error: 'Service temporarily unavailable' }, 503)
+      }
+      return jsonReply({ configured: true, fields: { name: true, privateKey: true } })
+    }
+    return jsonReply({ configured: false, fields: {} })
+  })
+
+  window.history.replaceState({}, '', '/keys/coinbase')
+  renderWithToasts(
+    <BrowserRouter>
+      <ExchangeKeysPage funds={[]} />
+    </BrowserRouter>,
+  )
+
+  const switcher = screen.getByRole('navigation', { name: 'Exchanges' })
+  await waitFor(() => {
+    expect(within(switcher).getByRole('link', { name: /Coinbase/ }).textContent).toContain('Unreadable file')
+  })
+
+  // Retry Check hits transient 503 -> tab badge stays Unreadable file
+  phase = 'transient'
+  fireEvent.click(screen.getByRole('button', { name: 'Retry Check' }))
+  await screen.findByText('Failed to load keys')
+  expect(within(switcher).getByRole('link', { name: /Coinbase/ }).textContent).toContain('Unreadable file')
+
+  // Retry Check succeeds -> tab badge updates to Configured
+  phase = 'recovered'
+  fireEvent.click(screen.getByRole('button', { name: 'Retry Check' }))
+  await waitFor(() => {
+    expect(within(switcher).getByRole('link', { name: /Coinbase/ }).textContent).toContain('Configured')
+  })
+})
+

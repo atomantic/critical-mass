@@ -537,11 +537,13 @@ describe('gateway async cached reads', () => {
         assert.equal(updated.body.createdAt, '2026-02-01T00:00:00Z');
         assert.equal(readSpy.mock.callCount(), 2);
 
-        // Corrupt JSON clears cache and returns configured: false.
+        // Corrupt JSON clears cache and returns HTTP 500 with KEYS_CORRUPT.
         fs.writeFileSync(keysPath, '{bad');
         bumpMtime(keysPath, 4_000);
         const corrupt = await invoke(app, 'GET /api/:exchange/keys', { params: { exchange: 'gemini' } });
-        assert.deepEqual(corrupt.body, { configured: false, keys: null });
+        assert.equal(corrupt.statusCode, 500);
+        assert.equal(corrupt.body.configured, false);
+        assert.equal(corrupt.body.code, 'KEYS_CORRUPT');
 
         // ENOENT returns configured: false.
         fs.rmSync(keysPath);
