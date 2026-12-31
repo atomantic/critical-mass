@@ -226,6 +226,12 @@ const tradeOwnsBuy = (trade, orderId) => trade.buyOrderId === orderId
   || (trade.recoveryAttempts || []).some((a) => a.orderId === orderId);
 
 /**
+ * @param {ManualTrade} trade
+ * @param {string} buyOrderId
+ */
+const describeBuyOwner = (trade, buyOrderId) => `Buy order ${buyOrderId} already belongs to manual trade ${trade.id} (${trade.tradeType}, sell ${trade.sellOrderId || 'none'})`;
+
+/**
  * Create manual trade store instance
  * @param {string} exchange
  * @param {string} [pair]
@@ -531,8 +537,25 @@ const createManualTradeStore = (exchange, pair) => {
         continue;
       }
       if (t.status === STATUS.DISMISSED) continue;
-      if (tradeOwnsBuy(t, buyOrderId)) return `Buy order ${buyOrderId} already belongs to manual trade ${t.id} (${t.tradeType}, sell ${t.sellOrderId || 'none'})`;
+      if (tradeOwnsBuy(t, buyOrderId)) return describeBuyOwner(t, buyOrderId);
       if (t.sellOrderId === sellOrderId) return `Sell order ${sellOrderId} already belongs to manual trade ${t.id} (${t.tradeType}, buy ${t.buyOrderId || 'none'})`;
+    }
+    return null;
+  };
+
+  /**
+   * Why a buy-first import of this buy would give a body to asset another
+   * record accounts for, or null (issue #3650). Only the buy's own buy_first
+   * record may be retried. Dismissed records count too: dismissing clears no
+   * ledger link, and addManualBuy would still return the dismissed record.
+   * @param {string} buyOrderId
+   * @returns {string|null}
+   */
+  const findBuyImportConflict = (buyOrderId) => {
+    for (const t of trades.values()) {
+      if (t.tradeType !== 'buy_first' && tradeOwnsBuy(t, buyOrderId)) {
+        return `${describeBuyOwner(t, buyOrderId)}; it cannot be imported as a buy`;
+      }
     }
     return null;
   };
@@ -1153,6 +1176,7 @@ const createManualTradeStore = (exchange, pair) => {
     addManualBuy,
     addPairedTrade,
     findPairConflict,
+    findBuyImportConflict,
     recordRecoveryIntent,
     releaseRecoveryIntent,
     recordRecoveryBuy,

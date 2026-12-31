@@ -872,6 +872,112 @@ describe('Manual Trade Import', () => {
   });
 
   // -----------------------------------------------------------------------
+  // importBuy — a buy another record owns is never given a body (#3650)
+  // -----------------------------------------------------------------------
+  describe('importBuy of a buy another manual record owns (#3650)', () => {
+    const fillsByOrder = Object.fromEntries(['buy-1', 'recovery-1', 'recovery-2']
+      .map((id) => [id, [makeFill({ tradeId: `${id}-fill`, side: 'buy', price: 90000, size: 0.004 })]]));
+    fillsByOrder['sell-1'] = [makeFill({ tradeId: 'sell-1-fill', side: 'sell', price: 100000, size: 0.004 })];
+    const orders = { 'sell-1': { status: 'FILLED', side: 'sell' } };
+
+    const readLedgerBytes = () => fs.readFileSync(path.join(fundPaths.resolveFundDataDir(EXCHANGE, PAIR), 'fill-ledger.json'), 'utf8');
+
+    const importPaired = async () => {
+      const result = await createImporter({ adapter: createFakeAdapter({ fillsByOrder, orders }) })
+        .importPair({ buyOrderId: 'buy-1', sellOrderId: 'sell-1' });
+      assert.equal(result.success, true, result.error);
+      return result.trade;
+    };
+
+    /** A sell-first trade whose first recovery buy was cancelled and replaced. */
+    const seedReplacedRecovery = () => {
+      const { id } = store.addManualSell({ sellOrderId: 'sell-1', sellPrice: 100000, sellSize: 0.004, sellQuoteAmount: 400, sellTimestamp: 1, sellFillTradeIds: ['sell-1-fill'] });
+      store.recordRecoveryBuy(id, 'recovery-1', 90000, 0.004);
+      store.settleRecoveryAttempt(id, { outcome: 'cancelled', exchangeStatus: 'CANCELLED', filledSize: 0, filledQuote: 0, fillTradeIds: [] });
+      store.recordRecoveryBuy(id, 'recovery-2', 90000, 0.004);
+      fillLedger.persist();
+      return store.getById(id);
+    };
+
+    const assertRefused = async (buyOrderId, owner) => {
+      const before = { ledger: readLedgerBytes(), trades: readManualTradesFile() };
+      const adapter = createFakeAdapter({ fillsByOrder, orders });
+      const injected = [];
+      const injectBody = async (body) => { injected.push(body); return { success: true }; };
+
+      const result = await createImporter({ adapter, injectBody }).importBuy({ buyOrderId });
+
+      assert.equal(result.success, false);
+      assert.equal(result.error, `Buy order ${buyOrderId} already belongs to manual trade ${owner.id} (${owner.tradeType}, sell sell-1); it cannot be imported as a buy`);
+      assert.deepEqual(injected, []);
+      assert.deepEqual(adapter.calls.getOrderFills, [], 'refused before the exchange fetch');
+      assert.equal(store.getById(owner.id).bodyIntent, null);
+      assert.deepEqual(readManualTradesFile(), before.trades);
+      assert.equal(readLedgerBytes(), before.ledger);
+    };
+
+    it('refuses the buy of a completed paired trade', async () => {
+      await assertRefused('buy-1', await importPaired());
+    });
+
+    it('refuses the current recovery buy of a sell-first trade', async () => {
+      await assertRefused('recovery-2', seedReplacedRecovery());
+    });
+
+    it('refuses a superseded recovery attempt of a sell-first trade', async () => {
+      await assertRefused('recovery-1', seedReplacedRecovery());
+    });
+
+    it('refuses the buy of a dismissed paired trade, whose ledger link still says it was sold', async () => {
+      const trade = await importPaired();
+      // DISMISSED survives only as legacy persisted state; seed it on the live record.
+      store.getById(trade.id).status = STATUS.DISMISSED;
+      store.persist();
+      await assertRefused('buy-1', trade);
+    });
+
+    it('refuses the recovery buy of a dismissed sell-first trade', async () => {
+      const trade = seedReplacedRecovery();
+      trade.status = STATUS.DISMISSED;
+      store.persist();
+      await assertRefused('recovery-2', trade);
+    });
+
+    it('refuses a buy a recovery claimed while its fills were being fetched', async () => {
+      const { id } = store.addManualSell({ sellOrderId: 'sell-1', sellPrice: 100000, sellSize: 0.004, sellQuoteAmount: 400, sellTimestamp: 1, sellFillTradeIds: ['sell-1-fill'] });
+      const base = createFakeAdapter({ fillsByOrder, orders });
+      // A placement resolving under the sell's lock records its buy id mid-fetch.
+      const adapter = {
+        ...base,
+        getOrderFills: async (orderId) => {
+          store.recordRecoveryBuy(id, orderId, 90000, 0.004);
+          return base.getOrderFills(orderId);
+        },
+      };
+      const result = await createImporter({ adapter }).importBuy({ buyOrderId: 'buy-1' });
+
+      assert.equal(result.success, false);
+      assert.match(result.error, /already belongs to manual trade/);
+      assert.equal(fillLedger.getFillCount(), 0);
+      assert.equal(store.getById(id).bodyIntent, null);
+    });
+
+    it('does not publish a body intent left on a paired trade', async () => {
+      const { id } = await importPaired();
+      store.recordBodyIntent(id, { id: 'body-on-sold-asset', sourceOrderIds: ['buy-1'] });
+      const injected = [];
+      const injectBody = async (body) => { injected.push(body); return { success: true }; };
+
+      const results = await createImporter({ injectBody }).recoverPendingBodyIntents();
+
+      assert.equal(results[0].success, false);
+      assert.match(results[0].error, /is a paired trade, not a buy import/);
+      assert.deepEqual(injected, []);
+      assert.ok(!fillLedger.getFillsForOrder('buy-1')[0].bodyId);
+    });
+  });
+
+  // -----------------------------------------------------------------------
   // importPair — fetch both legs before ingesting either
   // -----------------------------------------------------------------------
   describe('importPair', () => {
