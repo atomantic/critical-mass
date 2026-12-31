@@ -128,10 +128,10 @@ describe('TransactionsRegime async state & empty handling', () => {
     expect(screen.getByText('SELL')).toBeTruthy()
 
     await act(async () => { resolveBuys() })
-    expect(await screen.findByText('No transactions match this filter.')).toBeTruthy()
+    const emptyState = (await screen.findByText('No transactions match this filter.')).parentElement
 
-    // Reset filters button returns to All and reloads.
-    fireEvent.click(screen.getByRole('button', { name: 'Reset filters' }))
+    // The empty state's own Reset filters button (the toolbar has one too) returns to All and reloads.
+    fireEvent.click(within(emptyState).getByRole('button', { name: 'Reset filters' }))
     await screen.findByText('SELL')
     expect(requestCount).toBeGreaterThanOrEqual(3)
   })
