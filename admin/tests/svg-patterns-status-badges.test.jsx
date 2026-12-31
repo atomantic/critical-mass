@@ -91,19 +91,45 @@ describe('HeikinAshiRenderer hollow vs solid candles (Requirement 2)', () => {
         underlay={<HeikinAshiRenderer data={data} />}
       />,
     )
-    const rects = [...container.querySelectorAll('.candle rect')]
-    expect(rects).toHaveLength(2)
+    expect(container.querySelectorAll('path.candle-bodies')).toHaveLength(2)
+    expect(container.querySelectorAll('path.candle-wicks')).toHaveLength(2)
 
     // Bullish: hollow outline
-    expect(rects[0].getAttribute('data-direction')).toBe('bullish')
-    expect(rects[0].getAttribute('fill')).toBe('transparent')
-    expect(rects[0].getAttribute('stroke')).toBe('#10b981')
-    expect(rects[0].getAttribute('stroke-width')).toBe('1.5')
+    const bullishBody = container.querySelector('path.candle-bodies[data-direction="bullish"]')
+    const bullishWicks = container.querySelector('path.candle-wicks[data-direction="bullish"]')
+    expect(bullishBody.getAttribute('fill')).toBe('transparent')
+    expect(bullishBody.getAttribute('stroke')).toBe('#10b981')
+    expect(bullishBody.getAttribute('stroke-width')).toBe('1.5')
+    expect(bullishBody.getAttribute('d').match(/M[^ ]+ [^ ]+h[^ ]+v[^ ]+h[^ ]+Z/g)).toHaveLength(1)
+    expect(bullishWicks.getAttribute('stroke')).toBe('#10b981')
+    expect(bullishWicks.getAttribute('stroke-width')).toBe('1')
 
     // Bearish: solid fill
-    expect(rects[1].getAttribute('data-direction')).toBe('bearish')
-    expect(rects[1].getAttribute('fill')).toBe('#ef4444')
-    expect(rects[1].getAttribute('stroke')).toBe('#ef4444')
+    const bearishBody = container.querySelector('path.candle-bodies[data-direction="bearish"]')
+    const bearishWicks = container.querySelector('path.candle-wicks[data-direction="bearish"]')
+    expect(bearishBody.getAttribute('fill')).toBe('#ef4444')
+    expect(bearishBody.getAttribute('stroke')).toBe('#ef4444')
+    expect(bearishBody.getAttribute('stroke-width')).toBe('1')
+    expect(bearishBody.getAttribute('d').match(/M[^ ]+ [^ ]+h[^ ]+v[^ ]+h[^ ]+Z/g)).toHaveLength(1)
+    expect(bearishWicks.getAttribute('stroke')).toBe('#ef4444')
+    expect(bearishWicks.getAttribute('stroke-width')).toBe('1')
+  })
+
+  it('omits empty candle paths when OHLC values are missing or non-finite', () => {
+    const data = [
+      { chartIndex: 0, haOpen: null, haHigh: 115, haLow: 95, haClose: 110 },
+      { chartIndex: 1, haOpen: 100, haHigh: Number.NaN, haLow: 95, haClose: 110 },
+    ]
+    const { container } = render(
+      <CartesianChart
+        data={data}
+        height={240}
+        xAxis={{ dataKey: 'chartIndex' }}
+        yAxes={[{ domain: [90, 120] }]}
+        underlay={<HeikinAshiRenderer data={data} />}
+      />,
+    )
+    expect(container.querySelectorAll('path.candle-bodies, path.candle-wicks')).toHaveLength(0)
   })
 })
 
@@ -125,13 +151,19 @@ describe('VolumeRenderer hatch pattern, divider, and SecondChart tooltip (Requir
     )
     const pattern = container.querySelector('defs pattern')
     expect(pattern).toBeTruthy()
-    const sellBars = [...container.querySelectorAll('.volume-sell')]
-    expect(sellBars).toHaveLength(3)
-    expect(sellBars[0].getAttribute('fill')).toBe(`url(#${pattern.getAttribute('id')})`)
+    const buyPaths = [...container.querySelectorAll('path.volume-buy')]
+    const sellPaths = [...container.querySelectorAll('path.volume-sell')]
+    const dividerPaths = [...container.querySelectorAll('path.volume-divider')]
+    expect(buyPaths).toHaveLength(1)
+    expect(sellPaths).toHaveLength(1)
+    expect(dividerPaths).toHaveLength(1)
+    expect(buyPaths[0].getAttribute('d').match(/M[^ ]+ [^ ]+h[^ ]+v[^ ]+h[^ ]+Z/g)).toHaveLength(3)
+    expect(sellPaths[0].getAttribute('d').match(/M[^ ]+ [^ ]+h[^ ]+v[^ ]+h[^ ]+Z/g)).toHaveLength(2)
+    expect(sellPaths[0].getAttribute('fill')).toBe(`url(#${pattern.getAttribute('id')})`)
     // Only bars with both buy and sell volume get a 1px horizontal divider
-    const dividers = [...container.querySelectorAll('.volume-divider')]
-    expect(dividers).toHaveLength(2)
-    expect(dividers[0].getAttribute('stroke-width')).toBe('1')
+    expect(dividerPaths[0].getAttribute('d').match(/M[^ ]+ [^ ]+h[^ ]+/g)).toHaveLength(2)
+    expect(dividerPaths[0].getAttribute('stroke')).toBe('#1f2937')
+    expect(dividerPaths[0].getAttribute('stroke-width')).toBe('1')
   })
 
   it('falls back to solid red fill when bar width drops below 3px', () => {
@@ -148,8 +180,9 @@ describe('VolumeRenderer hatch pattern, divider, and SecondChart tooltip (Requir
         underlay={<VolumeRenderer data={data} />}
       />,
     )
-    const sellBar = container.querySelector('.volume-sell')
-    expect(Number(sellBar.getAttribute('width'))).toBeLessThan(3)
+    const sellBar = container.querySelector('path.volume-sell')
+    const widthMatch = sellBar.getAttribute('d').match(/h([0-9.eE+-]+)/)
+    expect(Number(widthMatch[1])).toBeLessThan(3)
     expect(sellBar.getAttribute('fill')).toBe('#ef4444')
   })
 
