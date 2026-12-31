@@ -406,6 +406,12 @@ module.exports = (app, deps) => {
     }
 
     const result = await persistConfigUpdate(exchange, pair, prepared, getIPC(exchange));
+    if (result.status === 409) {
+      logger.warn(`⚠️ 🛑 [${exchange}/${pair}] Engine refused a Dry Run change, nothing was saved: ${result.error}`, {
+        action: 'update-config', dryRun: updates.dryRun, error: result.error,
+      });
+      return res.status(409).json({ success: false, error: result.error });
+    }
     if (!result.applied) {
       const { persisted } = result;
       const outcome = persisted
