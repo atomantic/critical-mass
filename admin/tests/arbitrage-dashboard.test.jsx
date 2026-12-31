@@ -267,6 +267,23 @@ it('shows every validation issue when a settings save fails', async () => {
   expect(input.value).toBe('75')
 })
 
+it('names each Dismiss button by venue, pair and opening time', async () => {
+  const alerts = [
+    opportunity,
+    { ...opportunity, id: 'opp-2', venueLabel: 'Coinbase' },
+    { ...opportunity, id: 'opp-3', status: 'closed', openedAt: '2026-12-01T08:00:00.000Z', closedAt: '2026-12-01T09:00:00.000Z' },
+  ]
+  replyToApi.mockImplementation(async (url) => {
+    if (url === '/api/arbitrage/status') return ok(status)
+    if (url === '/api/arbitrage/snapshot') return ok(snapshot)
+    return ok({ success: true, items: alerts })
+  })
+  render(<ArbitrageDashboard />)
+  const names = (await screen.findAllByRole('button', { name: /^Dismiss .* BTC\/CAD alert opened / })).map(button => button.getAttribute('aria-label'))
+  expect(names).toHaveLength(3)
+  expect(new Set(names).size).toBe(3)
+})
+
 it('hides dismissed alerts behind a collapsed toggle', async () => {
   const dismissed = { ...opportunity, id: 'opp-2', pair: 'BTC/EUR', dismissed: true, status: 'closed', closedAt: new Date().toISOString() }
   replyToApi.mockImplementation(async (url) => {
@@ -450,7 +467,7 @@ it('disables Dismiss with aria-busy while pending and re-enables it on failure',
     return ok({ success: true, items: [opportunity, secondOpp] })
   })
   render(<ArbitrageDashboard />)
-  const dismissButtons = await screen.findAllByRole('button', { name: /^Dismiss .* alert$/ })
+  const dismissButtons = await screen.findAllByRole('button', { name: /^Dismiss .* alert/ })
   expect(dismissButtons).toHaveLength(2)
 
   fireEvent.click(dismissButtons[0])
@@ -1006,7 +1023,7 @@ it('dispatches only one dismiss POST on rapid pre-render double clicks and re-en
 
   render(<ArbitrageDashboard />)
   expect(await screen.findByText('Opportunity')).toBeTruthy()
-  const dismissBtn = screen.getByRole('button', { name: /^Dismiss .* alert$/ })
+  const dismissBtn = screen.getByRole('button', { name: /^Dismiss .* alert/ })
 
   act(() => {
     fireEvent.click(dismissBtn)

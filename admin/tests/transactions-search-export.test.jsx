@@ -295,6 +295,8 @@ it('disables Export while ID search debounce is pending so displayed count and e
   expect(exportBtn.disabled).toBe(true)
   expect(screen.queryByRole('menu', { name: 'Export transactions' })).toBeNull()
   expect(exportUrls).toHaveLength(0)
+  // The unfiltered count is still on screen; it must not be announced as the result.
+  expect(screen.queryByText(/match(es)? the filters$/)).toBeNull()
 
   // After the 300ms debounce fires and the filtered query settles, Export re-enables with the matching count (1 row).
   await act(async () => {

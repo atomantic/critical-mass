@@ -233,10 +233,12 @@ describe('Fleet triage toolbar and card/table view switcher', () => {
     expect(within(filtersGroup).getByRole('button', { name: /All\s*\(2\)/ })).toBeTruthy()
     expect(within(filtersGroup).getByRole('button', { name: /Ledger gaps\s*\(0\)/ })).toBeTruthy()
     expect(screen.getByText('No funds match the active filters')).toBeTruthy()
+    expect(screen.getByText('No active funds match the filters').getAttribute('role')).toBe('status')
 
     // Clicking Reset filters restores all 5 active funds
     fireEvent.click(screen.getByRole('button', { name: 'Reset filters' }))
     expect(screen.queryByText('No funds match the active filters')).toBeNull()
+    expect(screen.queryByText(/active funds (match|shown)/)).toBeNull()
     expect(within(filtersGroup).getByRole('button', { name: /All\s*\(5\)/ })).toBeTruthy()
     expect(screen.getByRole('link', { name: /Coinbase.*BTC-USDC/i })).toBeTruthy()
     expect(screen.getByRole('link', { name: /Crypto\.com.*CRO_USD/i })).toBeTruthy()

@@ -197,7 +197,6 @@ function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, e
     }
   }, [filteredFills, fillAggregates, showAllCycles, asset])
   const searchedFillGroups = useMemo(() => searchRegimeFillGroups(historicalFillGroups, fillSearchId), [historicalFillGroups, fillSearchId])
-  const fillFilterStatus = !fillSearchId.trim() ? '' : searchedFillGroups.sellGroups.length === 0 ? 'No sells match this filter' : `${plural(searchedFillGroups.sellGroups.length, 'sell')} shown`
 
   // Derive the most recent cycle ID from filtered fills
   const mostRecentCycleId = useMemo(() => {
@@ -225,6 +224,10 @@ function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, e
     () => (isDryRun ? searchDryRunFillGroups(deriveDryRunFillGroups(dryRunFilled), fillSearchId) : null),
     [isDryRun, dryRunFilled, fillSearchId],
   )
+  const shownGroups = isDryRun ? searchedDryRunFillGroups : searchedFillGroups
+  const orphanedBuys = isDryRun ? [] : visibleOrphanBuys(searchedFillGroups.orphanCandidates, pendingOrdersList)
+  const matchingOrders = shownGroups.sellGroups.length + orphanedBuys.length
+  const fillFilterStatus = !fillSearchId.trim() ? '' : matchingOrders === 0 ? 'No filled orders match' : plural(matchingOrders, 'matching order')
   const selectedCycle = fillAggregates?.cycles?.find(cycle => cycle.cycleId === fillAggregates.latestCycleId)
   // The server's per-cycle fill totals (all of the cycle's own buys and sells),
   // keyed by the cycle group IDs below, where fills with no cycle are 'unknown'.
@@ -345,9 +348,7 @@ function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, e
             }
 
             // Build sell groups: each = { sell, buys[], key }
-            const shownGroups = isDryRun ? searchedDryRunFillGroups : searchedFillGroups
             const sellGroups = shownGroups.sellGroups
-            const orphanedBuys = isDryRun ? [] : visibleOrphanBuys(searchedFillGroups.orphanCandidates, pendingOrdersList)
 
             if (sellGroups.length === 0 && orphanedBuys.length === 0 && (isDryRun || searchedFillGroups.cycleGroups.length === 0)) {
               return <div className="text-gray-400 text-sm text-center py-4">{fillSearchId ? 'No matching orders' : 'No filled sells yet'}</div>

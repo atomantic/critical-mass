@@ -28,9 +28,19 @@ test('filtering filled orders by ID announces the result, and announces nothing 
   render(<FilledOrdersSection {...baseFilled} />)
   expect(screen.getByRole('status').textContent).toBe('')
   fireEvent.change(screen.getByLabelText('Filter fills by ID'), { target: { value: 'no-such-order' } })
-  expect(screen.getByText('No sells match this filter').getAttribute('role')).toBe('status')
+  expect(screen.getByRole('status').textContent).toBe('No filled orders match')
   fireEvent.change(screen.getByLabelText('Filter fills by ID'), { target: { value: 'sell-one' } })
-  expect(screen.getByText('1 sell shown').getAttribute('role')).toBe('status')
+  expect(screen.getByRole('status').textContent).toBe('1 matching order')
+  // A match that is only an unlinked buy is listed, so it must not be announced as no match.
+  fireEvent.change(screen.getByLabelText('Filter fills by ID'), { target: { value: 'orphan' } })
+  expect(screen.getByRole('status').textContent).toBe('1 matching order')
+})
+
+test('the filled-order filter announces simulated orders in dry-run mode', () => {
+  const dryRunFilled = [{ ...buy, orderId: 'sim-buy', filledAt: 1000 }, { ...sell, orderId: 'sim-sell', filledAt: 2000 }]
+  render(<FilledOrdersSection {...baseFilled} liveFills={[]} isDryRun dryRunFilled={dryRunFilled} />)
+  fireEvent.change(screen.getByLabelText('Filter fills by ID'), { target: { value: 'sim-sell' } })
+  expect(screen.getByRole('status').textContent).toBe('1 matching order')
 })
 
 test('live cycles, sell buys and orphan groups expose independent persistent disclosures', () => {

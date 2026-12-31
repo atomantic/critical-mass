@@ -711,10 +711,10 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
     sortField,
     sortDir,
   ), [scopedCards, triageFilter, sortField, sortDir])
-  const activeFundsStatus = useMemo(() => {
-    if (visibleActiveCards.length === 0) return activeCards.length > 0 ? 'No active funds match the filters' : ''
-    return visibleActiveCards.length < activeCards.length ? `${visibleActiveCards.length} of ${activeCards.length} active funds shown` : ''
-  }, [activeCards.length, visibleActiveCards.length])
+  const fundsFiltered = triageFilter !== 'all' || exchangeFilter !== 'all' || Boolean(searchQuery.trim())
+  const activeFundsStatus = !fundsFiltered || activeCards.length === 0 ? ''
+    : visibleActiveCards.length === 0 ? 'No active funds match the filters'
+      : `${visibleActiveCards.length} of ${activeCards.length} active funds shown`
 
   const selectableVisibleCards = useMemo(
     () => visibleActiveCards.filter((card) => isFundSelectable(card)),
