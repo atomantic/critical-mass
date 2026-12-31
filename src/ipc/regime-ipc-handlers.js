@@ -5,8 +5,7 @@
  * Registers the gateway -> engine `regime:*` request channels (status, pause,
  * resume, close, reopen, ladder, rollup, body TP, config, fills,
  * dry-run, unaccounted fills, manual trades, dismiss fills, convert DCA, fund
- * removed) on an
- * engine process's IPC server. Extracted verbatim from
+ * removed) on an engine process's IPC server. Extracted verbatim from
  * engines/exchange-engine.js (issue #1325), following the same pattern as
  * registerEngineLifecycleHandlers / registerEngineRecalculateHandler /
  * registerEngineBackupHandlers. The channel names come from IPC_CHANNELS

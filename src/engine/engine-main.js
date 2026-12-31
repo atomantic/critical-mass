@@ -324,6 +324,7 @@ const runEngine = ({ proc = process } = {}) => {
     createEngineCallbacks,
     startMarketDataService: startMarketDataServiceWithCallbacks,
     stopMarketDataService,
+    cleanupClosedFund,
     invalidateStandaloneLedger,
     saveRegimeRunningFlag,
     recoverPendingImport: recoverDcaImport,

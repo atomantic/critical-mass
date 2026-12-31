@@ -288,7 +288,8 @@ describe('engine-lifecycle-handlers', () => {
     });
 
     it('does not claim a running fund when the start auto-closes a drained fund', async () => {
-      const h = createHarness();
+      const cleaned = [];
+      const h = createHarness({ cleanupClosedFund: async (...args) => { cleaned.push(args); } });
       h.engineFactories.set(fundKey(EXCHANGE, PAIR_A), () =>
         createFakeEngine(h.calls, EXCHANGE, PAIR_A, { startResult: { success: true, autoClosed: true } }));
 
@@ -298,6 +299,7 @@ describe('engine-lifecycle-handlers', () => {
       assert.equal(h.regimeEngines.has(fundKey(EXCHANGE, PAIR_A)), false);
       assert.equal(h.runningFlags.get(fundKey(EXCHANGE, PAIR_A)), false);
       assert.equal(countOf(h.calls, 'startMarketDataService', PAIR_A), 0, 'a closed fund gets no passive consumer');
+      assert.deepEqual(cleaned, [[EXCHANGE, PAIR_A]]);
     });
 
     it('on success, transfers the fund from the standalone service to the engine and persists the running flag', async () => {
