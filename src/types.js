@@ -214,6 +214,15 @@
  * @typedef {Object} CancelResult
  * @property {boolean} success - Whether cancellation was successful
  * @property {string} [errorMessage]
+ * @property {OrderDetails} [order] - Authoritative terminal order details when returned directly by the cancel endpoint (e.g., Gemini)
+ */
+
+/**
+ * @typedef {Object} BatchCancelItemResult
+ * @property {string} orderId - Order ID submitted for cancellation
+ * @property {boolean} success - Whether cancellation was acknowledged for this order
+ * @property {string} [errorMessage] - Failure reason reported by the exchange
+ * @property {OrderDetails} [order] - Authoritative terminal order details when returned directly by the cancel endpoint
  */
 
 // ============================================================================
@@ -606,9 +615,11 @@
  * @property {(productId: string, baseAmount: number, price: number, options?: {postOnly?: boolean, clientOrderId?: string}) => Promise<LimitBuyResult>} placeLimitBuy - Place limit buy
  * @property {(productId: string, baseAmount: number, price: number, options?: {postOnly?: boolean, clientOrderId?: string}) => Promise<LimitSellResult>} placeLimitSell - Place limit sell
  * @property {(orderId: string) => Promise<OrderDetails>} getOrder - Get order details
+ * @property {(orderIds: string[]) => Promise<OrderDetails[] & {incomplete?: boolean}>} [getOrders] - Optional batch order lookup by ID (Coinbase)
  * @property {(clientOrderId: string, productId?: string|null, options?: {placedAt?: number}) => Promise<OrderDetails|null>} findOrderByClientOrderId - Resolve an ambiguous placement by the client order id we sent (placedAt: dispatch time in ms, lets history-scanning adapters bound the search); null only when the exchange positively has no such order
  * @property {(productId: string) => Promise<OpenOrder[] & {incomplete?: boolean}>} getOpenOrders - Get open orders
  * @property {(orderId: string) => Promise<CancelResult>} cancelOrder - Cancel an order
+ * @property {(orderIds: string[]) => Promise<BatchCancelItemResult[]>} [cancelOrders] - Optional batch cancel (Coinbase)
  * @property {(orderId: string) => Promise<OrderFill[]>} getOrderFills - Get order fills
  * @property {(productId: string|undefined, startTimestampMs: number, options?: ReconciliationScanOptions) => Promise<ReconciliationFill[] & {incomplete?: boolean, coveredThrough?: number}>} getReconciliationFills - Get normalized historical fills for ledger reconciliation; resolves only with the complete requested range. The array may carry non-enumerable `incomplete` (the history may be truncated) and `coveredThrough` (optional ms upper bound of the requested scan range, independent of fill indexing)
  * @property {(productId: string, start: number, end: number, granularity: string) => Promise<Candle[]>} getCandles - Get candles
