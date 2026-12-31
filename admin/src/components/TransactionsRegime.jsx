@@ -362,6 +362,11 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
     setExportError(null)
     setPage(0)
   }
+  // Both Reset filters buttons unmount once the filters clear, so move focus to a field that stays.
+  const resetFiltersAndFocus = () => {
+    resetFilters()
+    idSearchRef.current?.focus()
+  }
 
   const pageBanners = useMemo(() => {
     const banners = []
@@ -594,11 +599,7 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
           <Button
             variant="secondary"
             size="compact-xs"
-            onClick={() => {
-              resetFilters()
-              // This button unmounts once the filters clear, so move focus to a field that stays.
-              idSearchRef.current?.focus()
-            }}
+            onClick={resetFiltersAndFocus}
           >
             Reset filters
           </Button>
@@ -816,7 +817,7 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
               <EmptyState
                 title="No transactions match this filter."
                 actionLabel="Reset filters"
-                onAction={resetFilters}
+                onAction={resetFiltersAndFocus}
               />
             ) : (
               <EmptyState

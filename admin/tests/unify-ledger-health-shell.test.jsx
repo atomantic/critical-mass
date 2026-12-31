@@ -379,7 +379,7 @@ describe('Unified ledger health and reconciliation shell', () => {
 
     await waitFor(() => {
       expect(importDispatches).toBe(1)
-      expect(within(dialog).getByRole('button', { name: 'Importing...' }).disabled).toBe(true)
+      expect(within(dialog).getByRole('button', { name: 'Importing...' }).getAttribute('aria-disabled')).toBe('true')
       expect(within(dialog).getByRole('button', { name: 'Recalculate from Fills' }).disabled).toBe(true)
       expect(within(dialog).getByRole('button', { name: 'Close' }).disabled).toBe(true)
     })
@@ -392,7 +392,7 @@ describe('Unified ledger health and reconciliation shell', () => {
     // Drawer must stay mounted with its busy lock intact and show the offline warning
     expect(screen.getByRole('dialog', { name: 'Reconcile Ledger' })).toBe(dialog)
     expect(within(dialog).getByTestId('reconcile-drawer-offline-notice')).toBeTruthy()
-    expect(within(dialog).getByRole('button', { name: 'Importing...' }).disabled).toBe(true)
+    expect(within(dialog).getByRole('button', { name: 'Importing...' }).getAttribute('aria-disabled')).toBe('true')
     expect(within(dialog).getByRole('button', { name: 'Recalculate from Fills' }).disabled).toBe(true)
     expect(within(dialog).getByRole('button', { name: 'Close' }).disabled).toBe(true)
 
@@ -406,7 +406,7 @@ describe('Unified ledger health and reconciliation shell', () => {
     })
     // Same mounted drawer instance and lock remain active; competing recalc is still blocked
     expect(screen.getByRole('dialog', { name: 'Reconcile Ledger' })).toBe(dialog)
-    expect(within(dialog).getByRole('button', { name: 'Importing...' }).disabled).toBe(true)
+    expect(within(dialog).getByRole('button', { name: 'Importing...' }).getAttribute('aria-disabled')).toBe('true')
     expect(within(dialog).getByRole('button', { name: 'Recalculate from Fills' }).disabled).toBe(true)
     fireEvent.click(within(dialog).getByRole('button', { name: 'Recalculate from Fills' }))
     expect(recalcDispatches).toBe(0)

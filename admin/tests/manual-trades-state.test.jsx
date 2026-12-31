@@ -1,6 +1,6 @@
 import React from 'react'
 import { expect, it } from 'vitest'
-import { fireEvent, screen } from '@testing-library/react'
+import { act, fireEvent, screen } from '@testing-library/react'
 import { renderWithToasts as render } from './renderWithToasts'
 import ManualTrades from '../src/components/manual-trades/ManualTrades'
 import { mockApi } from './fixtures/vitestApi'
@@ -114,4 +114,53 @@ it('shows a zero-result confirmation naming the scanned start date, clears stale
   fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
   expect(await screen.findByText('No unaccounted fills found since 2026-07-01.')).toBeTruthy()
   expect(scanCalls).toBe(4)
+})
+
+it('keeps Fetch focused and starts one scan while it runs (#3727)', async () => {
+  const scan = Promise.withResolvers()
+  let scans = 0
+  mockApi([
+    'GET /api/coinbase/regime/manual-trades?pair=BTC-USDC',
+    'POST /api/coinbase/regime/unaccounted-fills?pair=BTC-USDC',
+  ], async url => {
+    if (url.includes('/manual-trades')) return ok({ success: true, trades: [] })
+    scans += 1
+    return scan.promise
+  })
+  render(<ManualTrades exchange="coinbase" pair="BTC-USDC" />)
+  fireEvent.click(screen.getByRole('button', { name: /Manual Trades/ }))
+  const fetchButton = screen.getByRole('button', { name: 'Fetch' })
+  expect(fetchButton.disabled).toBe(true)
+  fireEvent.change(screen.getByLabelText('Start Date'), { target: { value: '2026-09-01' } })
+  fetchButton.focus()
+  fireEvent.click(fetchButton)
+  fireEvent.click(fetchButton)
+  expect(fetchButton.textContent).toBe('Fetching...')
+  expect(fetchButton.disabled).toBe(false)
+  expect(fetchButton.getAttribute('aria-disabled')).toBe('true')
+  await act(async () => { scan.resolve(Response.json({ success: false, error: 'Exchange history unavailable' }, { status: 503 })) })
+  expect(scans).toBe(1)
+  expect(fetchButton.textContent).toBe('Fetch')
+  expect(document.activeElement).toBe(fetchButton)
+})
+
+it('moves focus from a failed scan\'s Retry to Fetch, which stays on the page (#3727)', async () => {
+  let scans = 0
+  mockApi([
+    'GET /api/coinbase/regime/manual-trades?pair=BTC-USDC',
+    'POST /api/coinbase/regime/unaccounted-fills?pair=BTC-USDC',
+  ], async url => {
+    if (url.includes('/manual-trades')) return ok({ success: true, trades: [] })
+    scans += 1
+    return Response.json({ success: false, error: 'Exchange history unavailable' }, { status: 503 })
+  })
+  render(<ManualTrades exchange="coinbase" pair="BTC-USDC" />)
+  fireEvent.click(screen.getByRole('button', { name: /Manual Trades/ }))
+  fireEvent.change(screen.getByLabelText('Start Date'), { target: { value: '2026-09-01' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Fetch' }))
+  const retry = await screen.findByRole('button', { name: 'Retry' })
+  retry.focus()
+  await act(async () => { fireEvent.click(retry) })
+  expect(scans).toBe(2)
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Fetch' }))
 })

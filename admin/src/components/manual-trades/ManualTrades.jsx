@@ -13,6 +13,7 @@ import { plural } from '../../utils/plural.mjs'
 import { apiGet, apiPost, describeMutationFailure as mutationError } from '../../utils/apiClient'
 import { getBaseCurrency, getQuoteCurrency } from '../../utils/productId.mjs'
 import { runUnaccountedFillsScan, describeScanProgress } from '../../utils/unaccountedFillsScan.mjs'
+import { focusIsWithin } from '../../utils/focus.mjs'
 import { useNotify } from '../useToast'
 import { useOwnedResource } from '../../hooks/useOwnedResource'
 import { useOperationLock } from '../../hooks/useOperationLock'
@@ -62,6 +63,41 @@ function ManualTrades({
     }
   }, [notify])
   const { shellBannerActive } = useFundConnectivity()
+
+  // Keyboard focus after the operator's own action: to the import form, to one
+  // order's Import button, or to whichever row now sits at `index`.
+  const contentRef = useRef(null)
+  const unaccountedHeadingRef = useRef(null)
+  const fetchButtonRef = useRef(null)
+  const [focusRequest, setFocusRequest] = useState(null)
+  const importButtons = () => [...(contentRef.current?.querySelectorAll('button[data-import-order]') ?? [])]
+  const importForm = () => contentRef.current?.querySelector('form[data-import-order-form]')
+
+  useEffect(() => {
+    if (!focusRequest) return
+    if (focusRequest.form) {
+      importForm()?.querySelector('h3').focus()
+      return
+    }
+    const buttons = importButtons()
+    const target = focusRequest.orderId
+      ? buttons.find(button => button.dataset.importOrder === focusRequest.orderId)
+      : buttons[Math.min(focusRequest.index, buttons.length - 1)]
+    ;(target && !target.disabled ? target : unaccountedHeadingRef.current)?.focus()
+  }, [focusRequest])
+
+  // Call before the rows for `orderIds` (and an open form for one of them) are
+  // removed. Does nothing if the operator has moved focus elsewhere.
+  const moveFocusPastRemoved = (orderIds) => {
+    const buttons = importButtons()
+    const openForm = importForm()
+    const closingForm = orderIds.includes(openForm?.dataset.importOrderForm) ? openForm : null
+    const actedOn = closingForm?.dataset.importOrderForm ?? orderIds[0]
+    const at = buttons.findIndex(button => button.dataset.importOrder === actedOn)
+    const isRemoved = button => orderIds.includes(button.dataset.importOrder)
+    if (at < 0 || !focusIsWithin(closingForm, ...buttons.filter(isRemoved).map(button => button.closest('tr')))) return
+    setFocusRequest({ index: buttons.slice(0, at).filter(button => !isRemoved(button)).length })
+  }
 
   const [dismissing, setDismissing] = useState({})
   const dismissingRef = useRef(new Set())
@@ -194,6 +230,7 @@ function ManualTrades({
     operationLock,
     onFeedback,
     onImported: (orderIds) => {
+      moveFocusPastRemoved(orderIds)
       fetchManualTrades()
       setUnaccountedOrders(prev => prev.filter(o => !orderIds.includes(o.orderId)))
       onReconciledRef.current?.()
@@ -241,6 +278,7 @@ function ManualTrades({
     try {
       const result = await apiPost(`/api/${exchange}/regime/dismiss-fills${pairQuery}`, { orderIds: [orderId] })
       if (result.ok) {
+        moveFocusPastRemoved([orderId])
         setUnaccountedOrders(prev => prev.filter(o => o.orderId !== orderId))
         fetchManualTrades()
       } else {
@@ -290,11 +328,27 @@ function ManualTrades({
     if (shouldRefetch) void fetchUnaccounted()
   }
 
+  // The error banner holding Retry goes away as the scan starts, so focus Fetch.
+  const handleRetryFetch = () => {
+    fetchButtonRef.current?.focus()
+    void fetchUnaccounted()
+  }
+
+  const handleOpenImport = (order) => {
+    importPanel.open(order)
+    setFocusRequest({ form: true })
+  }
+
+  const handleCancelImport = () => {
+    if (focusIsWithin(importForm())) setFocusRequest({ orderId: importPanel.draft.order.orderId })
+    importPanel.close()
+  }
+
   const content = (
-    <div id="manual-trades-content" className="space-y-4">
+    <div id="manual-trades-content" ref={contentRef} className="space-y-4">
       {/* Unaccounted Fills Section */}
       <div className="bg-gray-900/40 rounded-lg p-3">
-        <h3 id={unaccountedHeadingId} className="text-xs font-medium text-purple-400 mb-2">Unaccounted Exchange Fills</h3>
+        <h3 id={unaccountedHeadingId} ref={unaccountedHeadingRef} tabIndex={-1} className="text-xs font-medium text-purple-400 mb-2">Unaccounted Exchange Fills</h3>
         <div className="flex flex-wrap items-end gap-2 mb-3">
           <FormInput
             label="Start Date"
@@ -303,11 +357,14 @@ function ManualTrades({
             onChange={(value) => setTypedDate({ fund: tradesUrl, value })}
           />
           <Button
+            ref={fetchButtonRef}
             onClick={fetchUnaccounted}
-            disabled={disabled || loading || !startDate}
+            loading={loading}
+            loadingLabel="Fetching..."
+            disabled={disabled || !startDate}
             variant="soft-purple" size="xs" className="font-medium"
           >
-            {loading ? 'Fetching...' : 'Fetch'}
+            Fetch
           </Button>
           {loading && (
             <span className="text-xs text-gray-400" role="status" aria-live="polite">{describeScanProgress(scanProgress)}</span>
@@ -326,7 +383,7 @@ function ManualTrades({
               <div className="flex items-center gap-2 shrink-0">
                 <Button
                   type="button"
-                  onClick={fetchUnaccounted}
+                  onClick={handleRetryFetch}
                   disabled={disabled || loading || !startDate}
                   variant="secondary"
                   size="micro"
@@ -359,10 +416,12 @@ function ManualTrades({
                     <span className="font-mono text-gray-400" title={orderId}>{truncId(orderId)}</span>
                     <Button
                       onClick={() => handleRestore(orderId)}
-                      disabled={disabled || restoring !== null}
+                      loading={restoring === orderId}
+                      loadingLabel="..."
+                      disabled={disabled || (restoring !== null && restoring !== orderId)}
                       variant="soft-secondary" size="micro" aria-label={`Restore order ${orderId}`}
                     >
-                      {restoring === orderId ? '...' : 'Restore'}
+                      Restore
                     </Button>
                   </li>
                 ))}
@@ -404,7 +463,8 @@ function ManualTrades({
                     <td className="px-2 py-1 text-gray-400 whitespace-nowrap">{order.time ? formatDateTime(order.time, 'localStamp') : '-'}</td>
                     <td className="px-2 py-1 flex flex-wrap gap-2">
                       <Button
-                        onClick={() => importPanel.open(order)}
+                        onClick={() => handleOpenImport(order)}
+                        data-import-order={order.orderId}
                         disabled={disabled}
                         variant="soft-primary" size="xs" touchTarget="always" className="trade-history-touch-target"
                       >
@@ -412,10 +472,12 @@ function ManualTrades({
                       </Button>
                       <Button
                         onClick={() => handleDismiss(order.orderId)}
-                        disabled={disabled || Boolean(dismissing[order.orderId])}
+                        disabled={disabled}
+                        loading={Boolean(dismissing[order.orderId])}
+                        loadingLabel="..."
                         variant="soft-secondary" size="xs" touchTarget="always" className="trade-history-touch-target"
                       >
-                        {dismissing[order.orderId] ? '...' : 'Dismiss'}
+                        Dismiss
                       </Button>
                     </td>
                   </tr>
@@ -428,7 +490,7 @@ function ManualTrades({
       </div>
 
       {importPanel.draft && (
-        <ImportPanel panel={importPanel} baseCurrency={baseCurrency} quoteCurrency={quoteCurrency} />
+        <ImportPanel panel={importPanel} onCancel={handleCancelImport} baseCurrency={baseCurrency} quoteCurrency={quoteCurrency} />
       )}
 
       <TrackedTradesTable

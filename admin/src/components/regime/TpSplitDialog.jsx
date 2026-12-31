@@ -58,7 +58,7 @@ function TpSplitBody({ split, exchange, pairQuery, busy, error, onClose, onConfi
   const cuts = data?.cuts ?? []
   const cut = pickedCut ?? data?.suggestions?.value ?? 1
   const plan = cuts.find(c => c.cut === cut)
-  const canSplit = Boolean(plan && !plan.error && !busy)
+  const canSplit = Boolean(plan && !plan.error)
 
   return (
     <>
@@ -170,8 +170,8 @@ function TpSplitBody({ split, exchange, pairQuery, busy, error, onClose, onConfi
       {error && <StatusAlert tone="error" variant="inline" className="mt-3 text-sm">{error}</StatusAlert>}
       <div className="flex justify-end gap-3 mt-4">
         <Button variant="cancel" onClick={onClose} disabled={busy}>Cancel</Button>
-        <Button variant="accent" disabled={!canSplit} onClick={() => onConfirm(units.slice(0, cut).map(u => u.orderId))}>
-          {busy ? 'Splitting...' : 'Split TP'}
+        <Button variant="accent" loading={busy} loadingLabel="Splitting..." disabled={!canSplit} onClick={() => onConfirm(units.slice(0, cut).map(u => u.orderId))}>
+          Split TP
         </Button>
       </div>
     </>

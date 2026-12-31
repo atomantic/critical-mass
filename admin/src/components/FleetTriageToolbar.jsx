@@ -16,6 +16,7 @@ const FleetTriageToolbar = memo(function FleetTriageToolbar({
   onTriageFilterChange,
   triageCounts,
   searchQuery = '',
+  searchInputRef,
   onSearchQueryChange,
   exchangeFilter,
   onExchangeFilterChange,
@@ -71,6 +72,7 @@ const FleetTriageToolbar = memo(function FleetTriageToolbar({
       <div className="flex flex-wrap items-center gap-2">
         {onSearchQueryChange && (
           <ClearableFilterInput
+            ref={searchInputRef}
             aria-label="Search funds by pair or asset"
             value={searchQuery}
             onChange={onSearchQueryChange}

@@ -275,3 +275,37 @@ it('does not dismiss stale source results while the new query is pending', async
   fireEvent.click(screen.getByRole('button', { name: 'Dismiss matching active (1)' }))
   await waitFor(() => expect(submissions).toEqual([{ ids: ['alert-2'] }]))
 })
+
+describe('Sentinel filter resets keep keyboard focus (#3728)', () => {
+  const press = button => { button.focus(); fireEvent.click(button) }
+  const search = () => screen.getByLabelText('Search alerts')
+
+  beforeEach(() => {
+    // The only info alert is dismissed, so the Info severity leaves no active alerts.
+    const alerts = makeAlerts()
+    mockApi(['GET /api/sentinel/status', 'GET /api/sentinel/alerts?limit=50'], async url => (
+      url === '/api/sentinel/status'
+        ? Response.json(makeStatus())
+        : Response.json(filterAlertsLikeServer(alerts, url))
+    ))
+  })
+
+  const emptyBySeverity = async () => {
+    render(<SentinelDashboard />)
+    await screen.findByText('SEC delays ETF decision')
+    fireEvent.change(screen.getByLabelText('Alert filter'), { target: { value: 'info' } })
+    return screen.findByRole('button', { name: 'Show all alerts' })
+  }
+
+  it('focuses the search field after the toolbar Reset filters', async () => {
+    await emptyBySeverity()
+    press(screen.getByRole('button', { name: 'Reset filters' }))
+    expect(document.activeElement).toBe(search())
+  })
+
+  it('focuses the search field after Show all alerts', async () => {
+    press(await emptyBySeverity())
+    expect(document.activeElement).toBe(search())
+    await screen.findByText('SEC delays ETF decision')
+  })
+})

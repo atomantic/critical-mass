@@ -137,6 +137,25 @@ it('restores a dismissed order from the Dismissed list (#3089)', async () => {
   expect(await posts(api, 'undismiss-fills')[0].json()).toEqual({ orderIds: ['order-abc'] })
 })
 
+it('keeps Restore focused and sends one request when it fails (#3727)', async () => {
+  const reply = Promise.withResolvers()
+  const api = await mount({
+    [tradesRead]: { ...trades(), dismissedOrderIds: ['order-abc'] },
+    [`POST ${base}/undismiss-fills${pair}`]: () => reply.promise,
+  })
+  await act(async () => { click(/Manual Trades/) })
+  click('Dismissed (1)')
+  const restore = screen.getByRole('button', { name: 'Restore order order-abc' })
+  restore.focus()
+  await act(async () => { fireEvent.click(restore) })
+  fireEvent.click(restore)
+  expect(restore.disabled).toBe(false)
+  expect(restore.getAttribute('aria-disabled')).toBe('true')
+  await act(async () => { reply.resolve({ success: false, error: 'request failed' }) })
+  expect(posts(api, 'undismiss-fills')).toHaveLength(1)
+  expect(document.activeElement).toBe(restore)
+})
+
 it('deletes a tracked pair only after its confirmation (#3089)', async () => {
   const path = `DELETE ${base}/manual-trade/trade-1${pair}`
   const api = await mount({ [tradesRead]: trades(completedTrade), [path]: { success: true } })
@@ -227,7 +246,7 @@ it('keeps an import in flight from being submitted again when its order is reope
   click('Place Recovery Buy')
   click('Import & Place Buy')
   click('Import')
-  expect(screen.getByRole('button', { name: 'Importing...' }).disabled).toBe(true)
+  expect(screen.getByRole('button', { name: 'Importing...' }).getAttribute('aria-disabled')).toBe('true')
   fireEvent.click(screen.getByRole('button', { name: 'Importing...' }))
   expect(posts(api, 'manual-trade')).toHaveLength(1)
   await act(async () => { pending.resolve({ success: true }) })

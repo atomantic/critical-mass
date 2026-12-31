@@ -165,9 +165,9 @@ it('Cancel Ladder uses operator wording and distinct dismiss/confirm labels (#12
   expect(within(dialog).getByRole('button', { name: 'Keep ladder' })).toBeTruthy()
 })
 
-function TpHarness({ initial, busy = false, onSubmit = vi.fn() }) {
+function TpHarness({ initial, busy = false, onSubmit = vi.fn(), onClearManual }) {
   const [tp, setTp] = useState(initial)
-  return <TpEditDialog tp={tp} setTp={setTp} busy={busy} onSubmit={onSubmit} />
+  return <TpEditDialog tp={tp} setTp={setTp} busy={busy} onSubmit={onSubmit} onClearManual={onClearManual} />
 }
 const tpState = (mode) => ({ bodyLabel: 'abcd', mode, inputValue: '2', priceValue: '102', avgPrice: 100 })
 
@@ -189,7 +189,9 @@ it('TP editor switches modes, submits with Enter and the confirm button, and gat
   rerender(<TpHarness initial={tpState('pct')} busy onSubmit={onSubmit} />)
   const dialog = screen.getByRole('dialog')
   expect(within(dialog).getByRole('button', { name: 'Cancel' }).disabled).toBe(true)
-  expect(within(dialog).getByRole('button', { name: /Placing/ }).disabled).toBe(true)
+  const placing = within(dialog).getByRole('button', { name: /Placing/ })
+  expect(placing.disabled).toBe(false)
+  expect(placing.getAttribute('aria-disabled')).toBe('true')
 })
 
 it('TP editor Cancel closes the dialog by clearing its state', () => {
@@ -233,4 +235,46 @@ it('TP editor shows a failure as an inline alert inside the dialog', () => {
   expect(screen.queryByRole('alert')).toBeNull()
   rerender(<TpEditDialog tp={tpState('pct')} setTp={() => {}} busy={false} error="Exchange rejected TP" onSubmit={() => {}} />)
   expect(within(screen.getByRole('dialog', { name: 'Set TP Target' })).getByRole('alert').textContent).toBe('Exchange rejected TP')
+})
+
+// Holds the dialog busy after the first submit, as the dashboard does while the request runs.
+function PendingTpHarness({ mode, onSubmit }) {
+  const [busy, setBusy] = useState(false)
+  return (
+    <>
+      <button type="button" onClick={() => setBusy(false)}>Fail request</button>
+      <TpHarness initial={tpState(mode)} busy={busy} onSubmit={(value) => { onSubmit(value); setBusy(true) }} />
+    </>
+  )
+}
+
+it.each([['pct', 'Take-profit % above avg cost', 'Set TP%'], ['price', 'Limit sell price (USD)', 'Set Price']])('TP editor (%s mode) keeps focus while placing and sends one request (#3727)', (mode, label, submit) => {
+  const onSubmit = vi.fn()
+  render(<PendingTpHarness mode={mode} onSubmit={onSubmit} />)
+  const input = screen.getByLabelText(label)
+  fireEvent.keyDown(input, { key: 'Enter' })
+  fireEvent.keyDown(input, { key: 'Enter' })
+  expect(onSubmit).toHaveBeenCalledTimes(1)
+  expect(input.disabled).toBe(false)
+  expect(input.readOnly).toBe(true)
+  expect(document.activeElement).toBe(input)
+  const placing = screen.getByRole('button', { name: 'Placing...' })
+  expect(placing.disabled).toBe(false)
+  fireEvent.click(placing)
+  expect(onSubmit).toHaveBeenCalledTimes(1)
+  fireEvent.click(screen.getByRole('button', { name: 'Fail request' }))
+  expect(input.readOnly).toBe(false)
+  expect(document.activeElement).toBe(input)
+  fireEvent.change(input, { target: { value: '' } })
+  expect(screen.getByRole('button', { name: submit }).disabled).toBe(true)
+})
+
+it('TP editor keeps Use automatic target focusable and inert while a request runs (#3727)', () => {
+  const onClearManual = vi.fn()
+  render(<TpHarness initial={{ ...tpState('pct'), targetMode: 'manual' }} busy onClearManual={onClearManual} />)
+  const clear = screen.getByRole('button', { name: 'Use automatic target' })
+  expect(clear.disabled).toBe(false)
+  expect(clear.getAttribute('aria-disabled')).toBe('true')
+  fireEvent.click(clear)
+  expect(onClearManual).not.toHaveBeenCalled()
 })

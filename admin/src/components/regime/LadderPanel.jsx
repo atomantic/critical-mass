@@ -397,7 +397,7 @@ function LadderPanel({
             </div>
           </FormFieldset>
           <div className="flex flex-wrap items-center gap-3">
-            <Button onClick={refreshPreview} disabled={!running || !inputsValid || previewLoading || saving || placingLadder}
+            <Button onClick={refreshPreview} loading={previewLoading} disabled={!running || !inputsValid || saving || placingLadder}
               variant="secondary" size="compact-xs">{dirty ? 'Preview Draft' : 'Refresh Preview'}</Button>
             <SaveBar dirty={dirty} saving={saving} disabled={!settings || placingLadder}
               discardDisabled={placingLadder} onSave={handleSave} onDiscard={discard} size="compact-xs" />

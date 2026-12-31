@@ -100,10 +100,11 @@ function TrackedTradesTable({ baseCurrency, quoteCurrency, trades, loaded, loadi
           )}
           <Button
             onClick={onRefresh}
-            disabled={loading}
+            loading={loading}
+            loadingLabel="..."
             variant="secondary" size="micro"
           >
-            {loading ? '...' : 'Refresh'}
+            Refresh
           </Button>
         </div>
       </div>
@@ -194,19 +195,23 @@ function TrackedTradesTable({ baseCurrency, quoteCurrency, trades, loaded, loadi
                         <div className="flex items-center gap-1 whitespace-nowrap">
                           {pendingImport && (
                             <Button type="button" onClick={() => handleResumeImport(trade.id)}
-                              disabled={disabled || Boolean(resumingImport)}
+                              loading={resumingImport === trade.id}
+                              loadingLabel="Resuming import..."
+                              disabled={disabled || Boolean(resumingImport && resumingImport !== trade.id)}
                               title={resumingImport && resumingImport !== trade.id ? 'Another import is being resumed' : 'Finish creating the body for this recorded buy'}
                               variant="soft-purple" size="xs" touchTarget="always">
-                              {resumingImport === trade.id ? 'Resuming import...' : 'Resume import'}
+                              Resume import
                             </Button>
                           )}
                           {(pendingRecovery || trade.status === 'buy_pending' || trade.status === 'tp_pending') && (
                             <Button
                               onClick={() => handleCheckStatus(trade.id)}
-                              disabled={disabled || Boolean(checking[trade.id])}
+                              loading={Boolean(checking[trade.id])}
+                              loadingLabel="Checking..."
+                              disabled={disabled}
                               variant="soft-warning" size="micro"
                             >
-                              {checking[trade.id] ? 'Checking...' : 'Check Status'}
+                              Check Status
                             </Button>
                           )}
                           {canContinue && (
@@ -287,10 +292,12 @@ function TrackedTradesTable({ baseCurrency, quoteCurrency, trades, loaded, loadi
                                 />
                                 <Button
                                   type="submit"
-                                  disabled={disabled || recovering[trade.id] || !recoveryForm.value.trim()}
+                                  loading={Boolean(recovering[trade.id])}
+                                  loadingLabel="Submitting..."
+                                  disabled={disabled || !recoveryForm.value.trim()}
                                   variant="soft-purple" size="xs" className="font-medium"
                                 >
-                                  {recovering[trade.id] ? 'Submitting...' : recoveryForm.mode === 'retry' ? 'Place Recovery Buy' : 'Link Buy'}
+                                  {recoveryForm.mode === 'retry' ? 'Place Recovery Buy' : 'Link Buy'}
                                 </Button>
                                 <Button
                                   type="button"
