@@ -82,13 +82,16 @@ const getUnaccountedFills = async (exchange, fillLedger, manualTradeStore, optio
   }
 
   const exchangeFills = indexFillsByTradeId(normalizedFills);
+  const rawCoveredThrough = /** @type {any} */ (normalizedFills).coveredThrough;
+  const coveredThrough = Number.isFinite(rawCoveredThrough) ? rawCoveredThrough : undefined;
 
   // Convert DCA books whole orders under stand-in trade IDs. Ledger and
-  // exchange sizes are summed per order within the scan window so a later
-  // check can drop an order whose recorded base size already covers the
-  // exchange, even when the trade ids differ (synthetic coverage, fill-prefix
-  // rows, a doubled book), without letting an earlier pre-startDate ledger
-  // fill mask a missing fill inside the window.
+  // exchange sizes are summed per order within the observed scan window
+  // [startTimestampMs, coveredThrough] so a later check can drop an order
+  // whose recorded base size already covers the exchange, even when the trade
+  // ids differ (synthetic coverage, fill-prefix rows, a doubled book), without
+  // letting an earlier pre-startDate or post-coveredThrough ledger fill mask a
+  // missing fill inside the observed window.
   const convertedOrderIds = new Set();
   /** @type {Map<string, number>} */
   const ledgerSizeByOrder = new Map();
@@ -97,7 +100,14 @@ const getUnaccountedFills = async (exchange, fillLedger, manualTradeStore, optio
     if (
       fill?.orderId
       && Number.isFinite(fill.size)
-      && (exchangeFills.has(fill.tradeId) || !Number.isFinite(fill.timestamp) || fill.timestamp >= startTimestampMs)
+      && (
+        exchangeFills.has(fill.tradeId)
+        || !Number.isFinite(fill.timestamp)
+        || (
+          fill.timestamp >= startTimestampMs
+          && (coveredThrough === undefined || fill.timestamp <= coveredThrough)
+        )
+      )
     ) {
       ledgerSizeByOrder.set(fill.orderId, (ledgerSizeByOrder.get(fill.orderId) || 0) + fill.size);
     }
@@ -174,9 +184,6 @@ const getUnaccountedFills = async (exchange, fillLedger, manualTradeStore, optio
     }
     return order;
   }).sort((a, b) => b.time < a.time ? -1 : b.time > a.time ? 1 : 0);
-
-  const rawCoveredThrough = /** @type {any} */ (normalizedFills).coveredThrough;
-  const coveredThrough = Number.isFinite(rawCoveredThrough) ? rawCoveredThrough : undefined;
 
   const result = {
     success: true,

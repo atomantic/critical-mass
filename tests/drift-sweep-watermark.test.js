@@ -795,6 +795,131 @@ describe('incremental drift-sweep watermark and daily full backstop', () => {
     });
   });
 
+  it('does not falsely clear cached drift when a newer same-order fill is booked after a fixed coveredThrough cutoff while a scan is in flight', async (t) => {
+    const t0 = Date.parse('2026-04-01T12:00:00.000Z');
+    const engineStart = t0 - 30 * DAY_MS;
+    const oldMissingTs = t0 - 2 * 60 * 60 * 1000; // 2h before t0 (outside incremental window)
+    const t1 = t0 + TICK_MS; // fixed snapshot cutoff for sweep 2
+    const t2 = t1 + TICK_MS; // sweep 3 cutoff
+
+    const alerts = [];
+    const listener = (/** @type {any} */ ev) => { if (ev.type === 'ledger_drift') alerts.push(ev); };
+    tradeEvents.on('trade', listener);
+    t.after(() => tradeEvents.removeListener('trade', listener));
+
+    await withFakeNow(t0, async (clock) => {
+      const ownTag = createEngineClientOrderId('cryptocom', 'BTC-USDC');
+      const oldMissingFill = makeFill('t-old-missing', 'o-fixed-cutoff', oldMissingTs, { size: 0.5 });
+      const exchangeFills = [oldMissingFill];
+      const fillLedger = makeFillLedger();
+      /** @type {number[]} */
+      const requestedSince = [];
+
+      /** @type {null | (() => void)} */
+      let releasePendingScan = null;
+      /** @type {null | (() => void)} */
+      let notifyScanStarted = null;
+      let pauseNextScan = false;
+      let nextCoveredThrough = t0;
+
+      const adapter = {
+        getOrder: async () => ({ clientOrderId: ownTag }),
+        getAccountBalance: async () => ({ total: 0, available: 0, hold: 0 }),
+        getReconciliationFills: async (_pair, since) => {
+          requestedSince.push(since);
+          const cutoff = nextCoveredThrough;
+          // Snapshot exchange fills through the fixed cutoff before any async delay.
+          const snapshot = exchangeFills.filter(f => f.timestamp >= since && f.timestamp <= cutoff);
+          if (pauseNextScan) {
+            pauseNextScan = false;
+            await new Promise((resolve) => {
+              releasePendingScan = () => resolve(undefined);
+              if (notifyScanStarted) notifyScanStarted();
+            });
+          }
+          const out = [...snapshot];
+          Object.defineProperty(out, 'coveredThrough', { value: cutoff });
+          return out;
+        },
+      };
+
+      const { monitor, positionState } = makeHarness({
+        exchange: 'cryptocom',
+        pair: 'BTC-USDC',
+        engineStartTime: engineStart,
+        fillLedger,
+        adapter,
+      });
+
+      // Sweep 1 (full through t0): detects older missing 0.5 fill on o-fixed-cutoff.
+      await monitor.sweepLedgerDrift();
+      assert.equal(monitor.getFillDrift()?.own.orders, 1);
+      assert.equal(monitor.getFillDrift()?.own.fills, 1);
+      assert.equal(monitor.getFillDrift()?.own.netAsset, 0.5);
+      assert.equal(positionState.ledgerDriftAlerted, true);
+      assert.equal(positionState.fillDriftSweep?.oldestUnresolvedOwnMs, oldMissingTs);
+      assert.equal(positionState.fillDriftSweep?.watermarkMs, t0);
+      assert.equal(alerts.length, 1);
+
+      // Sweep 2 (incremental at t1 with fixed coveredThrough = t1):
+      // Pause while the async scan is in flight; concurrently execute and ledger
+      // a newer 0.5 fill on the SAME order at t1 + 1s (strictly after coveredThrough).
+      clock.set(t1);
+      nextCoveredThrough = t1;
+      pauseNextScan = true;
+      const scanStarted = new Promise((resolve) => { notifyScanStarted = () => resolve(undefined); });
+      const sweep2Promise = monitor.sweepLedgerDrift();
+      await scanStarted;
+
+      const concurrentFill = makeFill('t-concurrent-new', 'o-fixed-cutoff', t1 + 1000, { size: 0.5 });
+      exchangeFills.push(concurrentFill);
+      fillLedger.ingest(concurrentFill);
+
+      /** @type {() => void} */ (releasePendingScan)();
+      await sweep2Promise;
+
+      // Scan returned no fresh fills through t1; merge MUST NOT sum the t1+1s ledger
+      // row against the cached older 0.5 missing fill or clear the alert/cache.
+      assert.equal(requestedSince[1], t0 - OVERLAP_MS);
+      assert.equal(monitor.getFillDrift()?.own.orders, 1);
+      assert.equal(monitor.getFillDrift()?.own.fills, 1);
+      assert.equal(monitor.getFillDrift()?.own.netAsset, 0.5);
+      assert.equal(positionState.ledgerDriftAlerted, true);
+      assert.equal(positionState.fillDriftSweep?.oldestUnresolvedOwnMs, oldMissingTs);
+      assert.equal(positionState.fillDriftSweep?.watermarkMs, t1);
+      assert.equal(alerts.length, 1, 'concurrent post-cutoff ledger booking must not emit a false cleared alert');
+
+      // Sweep 3 (incremental at t2 with coveredThrough = t2):
+      // Sees the t1+1s fill already accounted in the fresh window, adds it to combined
+      // exchange size (0.5 + 0.5 = 1.0 vs ledger 0.5), and STILL retains the older missing fill.
+      clock.set(t2);
+      nextCoveredThrough = t2;
+      await monitor.sweepLedgerDrift();
+      assert.equal(requestedSince[2], t1 - OVERLAP_MS);
+      assert.equal(monitor.getFillDrift()?.own.orders, 1);
+      assert.equal(monitor.getFillDrift()?.own.fills, 1);
+      assert.equal(monitor.getFillDrift()?.own.netAsset, 0.5);
+      assert.equal(positionState.ledgerDriftAlerted, true);
+      assert.equal(positionState.fillDriftSweep?.oldestUnresolvedOwnMs, oldMissingTs);
+      assert.equal(positionState.fillDriftSweep?.watermarkMs, t2);
+      assert.equal(alerts.length, 1);
+
+      // Exact known tradeId import for the historical missing fill clears drift cleanly
+      // even if booked right after a fixed cutoff.
+      const t3 = t2 + TICK_MS;
+      clock.set(t3);
+      nextCoveredThrough = t3;
+      fillLedger.ingest(makeFill('t-old-missing', 'o-fixed-cutoff', t3 + 1000, { size: 0.5 }));
+      await monitor.sweepLedgerDrift();
+      assert.equal(monitor.getFillDrift()?.own.orders, 0);
+      assert.equal(monitor.getFillDrift()?.own.fills, 0);
+      assert.equal(positionState.ledgerDriftAlerted, false);
+      assert.equal(positionState.fillDriftSweep?.oldestUnresolvedOwnMs, null);
+      assert.equal(alerts.length, 2);
+      assert.match(alerts[1].message, /cleared/);
+    });
+  });
+
   it('reduces steady-state REST calls by 90%-99.7% (to 1 call/tick) across 30d-180d histories on Crypto.com, Coinbase, and Gemini', async () => {
     const t0 = Date.parse('2026-06-01T12:00:00.000Z');
     const scenarios = [

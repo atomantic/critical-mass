@@ -268,4 +268,24 @@ describe('getUnaccountedFills size coverage and external orders', () => {
     assert.equal(withoutCovered.success, true);
     assert.equal('coveredThrough' in withoutCovered, false);
   });
+
+  it('does not let a post-coveredThrough ledger fill mask a missing fill inside the snapshot window', async ({ mock }) => {
+    const t0 = Date.parse('2026-05-03T12:00:00.000Z');
+    const coveredThrough = t0 + 60_000;
+    const missingInSnapshot = fill('t-missing-in-snapshot', 'ord-cutoff', 0.5, { timestamp: t0 });
+    const laterBookedFill = fill('t-later-booked', 'ord-cutoff', 0.5, { timestamp: coveredThrough + 1000 });
+    const exchangeFills = [missingInSnapshot];
+    Object.defineProperty(exchangeFills, 'coveredThrough', { value: coveredThrough });
+    mock.method(fakeCoinbaseAdapter, 'getReconciliationFills', async () => exchangeFills);
+
+    const result = await getUnaccountedFills('coinbase', ledgerOf([laterBookedFill]), null, {
+      startDate: new Date(t0 - 60_000).toISOString(),
+      pair: 'BTC-USDC',
+    });
+
+    assert.equal(result.success, true);
+    assert.equal(result.unaccountedCount, 1);
+    assert.equal(result.unaccountedOrders[0].orderId, 'ord-cutoff');
+    assert.deepEqual(result.unaccountedOrders[0].fills.map(row => row.tradeId), ['t-missing-in-snapshot']);
+  });
 });
