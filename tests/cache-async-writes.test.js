@@ -29,7 +29,6 @@ const {
   saveFundRegimeState, getRegimeStateFile, loadRegimeStateReadOnly,
 } = require('../src/storage/fund-state-storage');
 const em = require('../src/engine/engine-maintenance');
-const { deferred } = require('./helpers/deferred');
 
 const silentLogger = { info() {}, warn() {}, error() {} };
 
@@ -179,7 +178,8 @@ describe('async chart and candle cache writes', () => {
     });
 
     // 1. ENGINE_BACKUP_PAUSE awaits pauseBuffers() before returning quiesced.
-    const backupGate = deferred();
+    /** @type {PromiseWithResolvers<void>} */
+    const backupGate = Promise.withResolvers();
     const backupEvents = /** @type {string[]} */ ([]);
     const handlers = new Map();
     registerEngineBackupHandlers(
@@ -216,7 +216,8 @@ describe('async chart and candle cache writes', () => {
     em.setEngineBackupPaused(false);
 
     // 2. REGIME_STOP_ALL awaits clearCaches() before acknowledging restore quiescence.
-    const stopAllGate = deferred();
+    /** @type {PromiseWithResolvers<void>} */
+    const stopAllGate = Promise.withResolvers();
     const stopAllEvents = /** @type {string[]} */ ([]);
     const stopAll = createEngineStopAllHandler({
       regimeEngines: new Map(),
@@ -249,7 +250,8 @@ describe('async chart and candle cache writes', () => {
     assert.deepEqual(stopAllEvents, ['clear-start', 'clear-done']);
 
     // 3. Graceful shutdown awaits shutdownAllBuffers() before flushing IPC and exiting.
-    const shutdownGate = deferred();
+    /** @type {PromiseWithResolvers<void>} */
+    const shutdownGate = Promise.withResolvers();
     const shutdownEvents = /** @type {string[]} */ ([]);
     let exitCode = null;
     const coordinator = createEngineShutdown({

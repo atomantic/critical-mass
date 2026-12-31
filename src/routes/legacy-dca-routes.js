@@ -6,15 +6,17 @@
  * inert `global.simpleDcaEnabled` flag is still set to true.
  */
 
-const { inventoryLegacyDca, isSimpleDcaFlagSet } = require('../dca-legacy/dca-deprecation');
+const { inventoryLegacyDcaAsync, isSimpleDcaFlagSet } = require('../dca-legacy/dca-deprecation');
+const { asyncRoute } = require('./route-utils');
 
 /**
  * @param {Pick<import('./route-utils').RouteRegistrar, 'get'>} app
- * @param {{inventory?: typeof inventoryLegacyDca, flagSet?: typeof isSimpleDcaFlagSet}} [deps]
+ * @param {{inventory?: () => import('../dca-legacy/dca-deprecation').LegacyDcaEntry[] | Promise<import('../dca-legacy/dca-deprecation').LegacyDcaEntry[]>, flagSet?: typeof isSimpleDcaFlagSet}} [deps]
  */
-module.exports = (app, { inventory = inventoryLegacyDca, flagSet = isSimpleDcaFlagSet } = {}) => {
-  app.get('/api/legacy-dca', (req, res) => {
-    const funds = inventory().map(({ label: _label, ...fund }) => fund);
+module.exports = (app, { inventory = inventoryLegacyDcaAsync, flagSet = isSimpleDcaFlagSet } = {}) => {
+  app.get('/api/legacy-dca', asyncRoute(async (req, res) => {
+    const entries = await inventory();
+    const funds = entries.map(({ label: _label, ...fund }) => fund);
     res.json({ success: true, funds, simpleDcaEnabled: flagSet() });
-  });
+  }));
 };

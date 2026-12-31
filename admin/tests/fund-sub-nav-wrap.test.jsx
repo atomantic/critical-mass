@@ -38,7 +38,11 @@ it('renders fund tabs on a single horizontally scrollable row with flush underli
 
   const nav = screen.getByRole('navigation', { name: 'Fund views' })
   const links = within(nav).getAllByRole('link')
-  expect(links.map((link) => link.textContent)).toEqual(['Dashboard', 'Transactions', 'Config', 'API Keys', 'Logs'])
+  expect(links.map((link) => link.textContent)).toEqual(['Dashboard', 'Transactions', 'Config', 'API Keys', 'Logs', 'Backups'])
+
+  const backupsLink = within(nav).getByRole('link', { name: 'Backups' })
+  expect(backupsLink.getAttribute('href')).toBe('/backups?tab=snapshots&fund=coinbase/BTC-USDC')
+  expect(backupsLink.getAttribute('aria-current')).toBeNull()
 
   const tabStrip = links[0].parentElement
   expect(tabStrip.className).toContain('flex-nowrap')

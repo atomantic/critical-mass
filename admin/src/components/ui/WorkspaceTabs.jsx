@@ -167,7 +167,7 @@ export default function WorkspaceTabs({
           <div
             aria-hidden="true"
             data-testid="workspace-tabs-scroll-fade"
-            className={`pointer-events-none absolute top-0 right-0 bottom-px w-10 bg-gradient-to-l ${fadeFrom} to-transparent sm:hidden`}
+            className={`pointer-events-none absolute top-0 right-0 bottom-px w-10 bg-linear-to-l ${fadeFrom} to-transparent sm:hidden`}
           />
         )}
       </div>

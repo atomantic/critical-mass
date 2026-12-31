@@ -162,10 +162,18 @@ export default function FundSubNav({
                     {tab.name}
                   </Link>
                 ))}
+                {currentExchange && currentPair && (
+                  <Link
+                    to={`/backups?tab=snapshots&fund=${encodeURIComponent(currentExchange)}/${encodeURIComponent(currentPair)}`}
+                    className="min-h-11 shrink-0 inline-flex items-center px-3 sm:px-4 py-2.5 sm:py-3 text-xs sm:text-sm font-medium transition-colors whitespace-nowrap border-b-2 text-gray-400 hover:text-white border-transparent forced-colors:border-b-0 forced-colors:pb-[calc(0.625rem+2px)] sm:forced-colors:pb-[calc(0.75rem+2px)]"
+                  >
+                    Backups
+                  </Link>
+                )}
               </div>
               <div
                 aria-hidden="true"
-                className="pointer-events-none absolute top-0 right-0 bottom-px w-8 bg-gradient-to-l from-gray-800 via-gray-800/75 to-transparent sm:hidden"
+                className="pointer-events-none absolute top-0 right-0 bottom-px w-8 bg-linear-to-l from-gray-800 via-gray-800/75 to-transparent sm:hidden"
               />
             </div>
           )}

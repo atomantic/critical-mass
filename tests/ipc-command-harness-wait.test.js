@@ -1,6 +1,5 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { performance } = require('node:perf_hooks');
 const { until } = require('./helpers/ipc-command-harness');
 
 test('real-I/O wait allows delayed reconnect timers to fire', { timeout: 2000 }, async () => {

@@ -93,6 +93,27 @@ describe('buildSlots', () => {
     expect(slots.filter(s => s.close !== null)).toHaveLength(1)
     expect(slots.some(s => s.indexValue !== null)).toBe(false)
   })
+
+  it('handles unsorted bars and index points and preserves zero or negative OHLCV values', () => {
+    const bars = [
+      bar(6, { open: 20, high: 25, low: 18, close: 22, buyVolume: 2, sellVolume: 1 }),
+      bar(1, { open: 0, high: 0, low: -5, close: 0, buyVolume: 1, sellVolume: 2 }),
+      bar(5, { open: 19, high: 21, low: 17, close: 20, buyVolume: 3, sellVolume: 4 }),
+      bar(3, { open: 2, high: 4, low: -2, close: 1, buyVolume: 5, sellVolume: 6 }),
+    ]
+    const index = [
+      { t: at(7), value: 22.5 },
+      { t: at(2), value: 0.5 },
+      { t: at(5), value: 20.5 },
+    ]
+    const slots = buildSlots({ bars, index, interval: 5, range: 300, nowMs: at(9) })
+    expect(slots.at(-2)).toMatchObject({
+      t: at(0), open: 0, high: 4, low: -5, close: 1, buyVolume: 6, sellVolume: 8, indexValue: 0.5,
+    })
+    expect(slots.at(-1)).toMatchObject({
+      t: at(5), open: 20, high: 25, low: 17, close: 20, buyVolume: 5, sellVolume: 5, indexValue: 20.5,
+    })
+  })
 })
 
 describe('updateSlots', () => {

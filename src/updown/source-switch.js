@@ -312,4 +312,4 @@ const readLastArchiveAsync = async (DATA_DIR) => {
   return newest
 }
 
-module.exports = { archiveAndReset, readLastArchive, readLastArchiveAsync, invalidateLastArchiveCache }
+module.exports = { archiveAndReset, readLastArchive, readLastArchiveAsync }

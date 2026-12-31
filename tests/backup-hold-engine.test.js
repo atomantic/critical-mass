@@ -36,7 +36,6 @@ const { drainPendingWrites, isParkedWrite, getPendingWrites } = require('../src/
 const { getAdapter } = require('../src/adapters');
 const { useVirtualClock } = require('./virtual-clock');
 const { setEngineMaintenance, setEngineBackupPaused } = require('../src/engine/engine-maintenance');
-const { deferred } = require('./helpers/deferred');
 
 const engines = [];
 after(() => {
@@ -128,7 +127,8 @@ describe('in-place backup hold with a real regime engine (#1945)', () => {
     ['poll', (eng, orderId) => eng._test.handlePolledFill(orderId, fillEvent(orderId))],
   ])) {
     it(`a ${route} fill that arrives mid-pause parks, the pause confirms without waiting out the drain, and books once after resume`, async () => {
-      const firstTp = deferred();
+      /** @type {PromiseWithResolvers<void>} */
+      const firstTp = Promise.withResolvers();
       const first = `${route}-inflight`;
       const late = `${route}-late`;
       let placements = 0;
@@ -225,7 +225,8 @@ describe('in-place backup hold with a real regime engine (#1945)', () => {
     assert.equal((await h.resume()).success, true);
   });
   it('a recovered-row growth chain pending when a backup starts parks at the fence instead of stalling the drain (#1959)', async () => {
-    const firstCancel = deferred();
+    /** @type {PromiseWithResolvers<void>} */
+    const firstCancel = Promise.withResolvers();
     const cancelled = [];
     const h = setup('__testbackupholdgrowth__', { executor: {
       cancelBodyTpOrder: async (bodyId) => {

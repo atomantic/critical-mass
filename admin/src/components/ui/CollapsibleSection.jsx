@@ -24,6 +24,8 @@ export function Chevron({ open, className = '' }) {
 export default function CollapsibleSection({
   as = 'details',
   title,
+  leading,
+  toggleLabel,
   badge,
   open: controlledOpen,
   defaultOpen = false,
@@ -62,11 +64,35 @@ export default function CollapsibleSection({
       if (!isControlled) setUncontrolledOpen(next)
       onToggle?.(next)
     }
+    if (leading) {
+      return (
+        <div className={className}>
+          <div className={`flex items-center gap-2 transition-colors ${summaryClassName}`}>
+            <span className="shrink-0">{leading}</span>
+            <button
+              type="button"
+              aria-expanded={isOpen}
+              aria-label={toggleLabel}
+              onClick={toggle}
+              className="flex-1 min-w-0 flex items-center justify-between gap-2 text-left cursor-pointer select-none focus-visible:outline-2 focus-visible:outline-blue-500"
+            >
+              <span className="flex flex-wrap items-center gap-2 min-w-0">
+                {title}
+                {badge}
+              </span>
+              <Chevron open={isOpen} />
+            </button>
+          </div>
+          {isOpen && <div className={contentClassName}>{children}</div>}
+        </div>
+      )
+    }
     return (
       <div className={className}>
         <button
           type="button"
           aria-expanded={isOpen}
+          aria-label={toggleLabel}
           onClick={toggle}
           className={`w-full flex items-center justify-between gap-2 text-left cursor-pointer select-none transition-colors focus-visible:outline-2 focus-visible:outline-blue-500 ${summaryClassName}`}
         >

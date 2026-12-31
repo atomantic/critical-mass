@@ -141,6 +141,11 @@ const createInitialRegimePositionState = () => ({
   // Last complete all-time high read {ath, athLastUpdate, productId}, so a
   // restart reads only the daily candles since. Null = read the full history.
   athCache: null,
+  // Persisted incremental drift-sweep cursor {engineStartMs, watermarkMs,
+  // lastFullSweepAt, oldestUnresolvedOwnMs}, so restarts resume incrementally
+  // instead of rescanning full history unless engineStartTime changes. Null
+  // until the first complete sweep.
+  fillDriftSweep: null,
   // Fund lifecycle — see LIFECYCLE constant exported from this module
   lifecycle: LIFECYCLE.ACTIVE,
   lifecycleChangedAt: null,
@@ -335,6 +340,29 @@ const loadFundRegimeStateReadOnlySafe = (exchange, pair) => {
   }
 };
 
+/**
+ * Async, non-throwing, cached read-only variant for status listings (GET /api/exchanges).
+ * One corrupt or unreadable fund must not fail the whole listing, so the error
+ * is returned as an operator-facing message instead of thrown. Healthy funds use
+ * the stat-keyed read-only cache. Error results are not cached, so a repaired
+ * file is picked up on the next call.
+ * @param {string} exchange
+ * @param {string} pair
+ * @returns {Promise<{state: Object|null, error: string|null}>}
+ */
+const loadFundRegimeStateReadOnlySafeAsync = async (exchange, pair) => {
+  try {
+    if (!pair) throw new Error('loadFundRegimeStateReadOnlySafeAsync requires an explicit pair');
+    const state = await fundStateStorage.loadRegimeStateReadOnlyAsync(exchange, pair, {
+      createInitialRegimePositionState, createInitialRegimeState,
+      migrateLegacyPositionFields, migrateRegimePosition,
+    });
+    return { state, error: null };
+  } catch (err) {
+    return { state: null, error: err.message };
+  }
+};
+
 /** Drop a fund's read-only cache entry (fund started running or was removed). */
 const evictFundRegimeStateReadOnly = (exchange, pair) =>
   fundStateStorage.evictReadOnlyRegimeState(exchange, pair);
@@ -374,6 +402,7 @@ module.exports = {
   loadFundRegimeState,
   loadFundRegimeStateReadOnly,
   loadFundRegimeStateReadOnlySafe,
+  loadFundRegimeStateReadOnlySafeAsync,
   evictFundRegimeStateReadOnly,
   loadRegimeStateSafe,
   saveFundRegimeState,

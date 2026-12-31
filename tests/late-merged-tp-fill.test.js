@@ -17,7 +17,6 @@ configUtils.updateRegimeConfig = () => configUtils.loadConfig();
 
 const { createRegimeEngine } = require('../src/regime/regime-engine');
 const celestialHierarchy = require('../src/regime/celestial-hierarchy');
-const { deferred } = require('./helpers/deferred');
 
 /** @type {any[]} */
 const engines = [];
@@ -361,7 +360,8 @@ describe('advancing execution after an aborted body operation (#3192)', () => {
       near(t.assertIdentities().inBodies, 0.016, 'first reported execution');
 
       t.fills[orderId].push(rawFill('sell', orderId, 'later', 0.002, 53000));
-      const acknowledged = deferred();
+      /** @type {PromiseWithResolvers<void>} */
+      const acknowledged = Promise.withResolvers();
       t.executor.handleOrderFill = id => {
         if (id === orderId) acknowledged.resolve();
       };
@@ -480,8 +480,10 @@ describe('roll-up while a fill is in flight (#3166)', () => {
   /** A buy fill merging into `src`, parked while its new take-profit is being placed. */
   const parkedFill = async () => {
     const t = setup([['src', 0.01, 50000], ['tgt', 0.01, 51500], ['top', 0.02, 53000]]);
-    const gate = deferred();
-    const entered = deferred();
+    /** @type {PromiseWithResolvers<void>} */
+    const gate = Promise.withResolvers();
+    /** @type {PromiseWithResolvers<void>} */
+    const entered = Promise.withResolvers();
     const cancel = t.executor.cancelBodyTpOrder;
     t.executor.cancelBodyTpOrder = async (bodyId, id) => { entered.resolve(); await gate.promise; return cancel(bodyId, id); };
     t.executor.getPendingCounts = () => ({ total: 1_000_000 }); // force a merge into the nearest body

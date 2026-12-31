@@ -28,6 +28,24 @@ const readStateObject = (file, kind) => {
   return data;
 };
 
+/** Async counterpart of `readStateObject` for gateway GET routes.
+ * @param {string} file
+ * @param {string} kind
+ * @returns {Promise<Record<string, any>>}
+ */
+const readStateObjectAsync = async (file, kind) => {
+  let data;
+  try {
+    data = JSON.parse(await fs.promises.readFile(file, 'utf8'));
+  } catch (err) {
+    throw new Error(`${kind} file at ${file} is corrupted or unreadable: ${err.message}. Repair or move the file aside before starting.`, { cause: err });
+  }
+  if (!data || typeof data !== 'object' || Array.isArray(data)) {
+    throw new Error(`${kind} file at ${file} did not parse to an object (got ${data === null ? 'null' : Array.isArray(data) ? 'array' : typeof data}). Repair or move the file aside before starting.`);
+  }
+  return data;
+};
+
 /**
  * Get state file path for a fund (exchange + pair).
  * Read-only path resolution — does NOT create the directory. Callers that
@@ -71,6 +89,60 @@ const loadState = (config, exchange, pair, { createInitialState, migrateState })
   return migrateState(readStateObject(stateFile, 'state'));
 };
 
+const MAX_READ_ONLY_DCA_CACHE_ENTRIES = 256;
+
+/**
+ * Bounded stat-keyed cache for async read-only DCA `state.json` loads.
+ * @type {Map<string, {signature: string, state: Object}>}
+ */
+const readOnlyDcaStateCache = new Map();
+
+/**
+ * Read DCA state asynchronously with stat-keyed caching. Checks stat metadata
+ * before reading so concurrent writes never pin stale content under a newer
+ * signature. Missing and corrupt files are never cached.
+ * Callers must not mutate the returned deeply-frozen state object.
+ * @param {Object} config
+ * @param {string} exchange
+ * @param {string|undefined} pair
+ * @param {{createInitialState: Function, migrateState: Function}} domain
+ * @returns {Promise<Object>}
+ */
+const loadStateAsync = async (config, exchange, pair, { createInitialState, migrateState }) => {
+  const stateFile = getStateFile(exchange, pair);
+
+  const signature = await statSignatureAsync(stateFile);
+  if (signature === null) {
+    readOnlyDcaStateCache.delete(stateFile);
+    return createInitialState(config);
+  }
+
+  const cached = readOnlyDcaStateCache.get(stateFile);
+  if (cached && cached.signature === signature) {
+    readOnlyDcaStateCache.delete(stateFile);
+    readOnlyDcaStateCache.set(stateFile, cached);
+    return cached.state;
+  }
+
+  readOnlyDcaStateCache.delete(stateFile);
+  let data;
+  try {
+    data = await readStateObjectAsync(stateFile, 'state');
+  } catch (err) {
+    if (/** @type {any} */ (err?.cause)?.code === 'ENOENT') {
+      return createInitialState(config);
+    }
+    throw err;
+  }
+  const state = deepFreeze(migrateState(data));
+  if (readOnlyDcaStateCache.size >= MAX_READ_ONLY_DCA_CACHE_ENTRIES) {
+    const oldest = readOnlyDcaStateCache.keys().next().value;
+    if (oldest !== undefined) readOnlyDcaStateCache.delete(oldest);
+  }
+  readOnlyDcaStateCache.set(stateFile, { signature, state });
+  return state;
+};
+
 /**
  * Save state to file
  * @param {BotState} state - State to save
@@ -83,6 +155,7 @@ const saveState = (state, exchange = 'coinbase', pair) => {
   const dir = path.dirname(stateFile);
   fs.mkdirSync(dir, { recursive: true });
   atomicWriteSync(stateFile, JSON.stringify(state, null, 2));
+  readOnlyDcaStateCache.delete(stateFile);
 };
 
 /**
@@ -107,6 +180,34 @@ const rememberGoodSignature = (file, signature) => {
 };
 
 /**
+ * Build and migrate a regime state bundle from parsed JSON data.
+ * @param {string} exchange
+ * @param {string|undefined} pair
+ * @param {string} stateFile
+ * @param {Record<string, any>} data
+ * @param {{createInitialRegimePositionState: Function, createInitialRegimeState: Function, migrateLegacyPositionFields: Function, migrateRegimePosition: Function}} domain
+ */
+const buildRegimeStateFromData = (exchange, pair, stateFile, data, {
+  createInitialRegimePositionState, createInitialRegimeState,
+  migrateLegacyPositionFields, migrateRegimePosition,
+}) => {
+  const logger = createContextLogger({ exchange, pair });
+  const legacyMissingDeposited = data.position?.depositedCapital == null;
+  migrateLegacyPositionFields(data);
+
+  const position = { ...createInitialRegimePositionState(), ...data.position };
+
+  migrateRegimePosition(position, { exchange, pair, stateFile, logger, legacyMissingDeposited });
+
+  return {
+    position,
+    regime: { ...createInitialRegimeState(), ...data.regime },
+    tpOptimizer: data.tpOptimizer || null,
+    sizeOptimizer: data.sizeOptimizer || null,
+  };
+};
+
+/**
  * Load a regime bundle using the supplied defaults and migrations.
  * @param {string} exchange
  * @param {string|undefined} pair
@@ -114,12 +215,9 @@ const rememberGoodSignature = (file, signature) => {
  * @param {boolean} [fileExists] - Existence already checked by the cached reader.
  * @returns {Object}
  */
-const loadRegimeState = (exchange, pair, {
-  createInitialRegimePositionState, createInitialRegimeState,
-  migrateLegacyPositionFields, migrateRegimePosition,
-}, fileExists) => {
+const loadRegimeState = (exchange, pair, domain, fileExists) => {
+  const { createInitialRegimePositionState, createInitialRegimeState } = domain;
   const stateFile = getRegimeStateFile(exchange, pair);
-  const logger = createContextLogger({ exchange, pair });
 
   if (!(fileExists ?? fs.existsSync(stateFile))) {
     return {
@@ -135,19 +233,7 @@ const loadRegimeState = (exchange, pair, {
   const signature = statSignature(stateFile);
   const data = readStateObject(stateFile, 'regime-state');
   rememberGoodSignature(stateFile, signature);
-  const legacyMissingDeposited = data.position?.depositedCapital == null;
-  migrateLegacyPositionFields(data);
-
-  const position = { ...createInitialRegimePositionState(), ...data.position };
-
-  migrateRegimePosition(position, { exchange, pair, stateFile, logger, legacyMissingDeposited });
-
-  return {
-    position,
-    regime: { ...createInitialRegimeState(), ...data.regime },
-    tpOptimizer: data.tpOptimizer || null,
-    sizeOptimizer: data.sizeOptimizer || null,
-  };
+  return buildRegimeStateFromData(exchange, pair, stateFile, data, domain);
 };
 
 /**
@@ -236,6 +322,16 @@ const statSignature = (file) => {
   }
 };
 
+/** @param {string} file @returns {Promise<string|null>} async stat signature, or null when the file is missing/unreadable */
+const statSignatureAsync = async (file) => {
+  try {
+    const st = await fs.promises.stat(file, { bigint: true });
+    return `${st.mtimeNs}:${st.ctimeNs}:${st.size}:${st.ino}`;
+  } catch {
+    return null;
+  }
+};
+
 /**
  * Read-only counterpart of loadRegimeState for status builders. Returns a
  * deeply frozen cached reference without cloning; callers MUST NOT mutate the
@@ -277,6 +373,59 @@ const loadRegimeStateReadOnly = (exchange, pair, domain, { now = Date.now() } = 
 };
 
 /**
+ * Async, read-only counterpart of `loadRegimeStateReadOnly` for gateway GET routes.
+ * Shares `readOnlyRegimeCache`, checks stat metadata before reading content,
+ * and never caches missing or corrupt files.
+ * @param {string} exchange
+ * @param {string|undefined} pair
+ * @param {{createInitialRegimePositionState: Function, createInitialRegimeState: Function, migrateLegacyPositionFields: Function, migrateRegimePosition: Function}} domain
+ * @param {{now?: number}} [options]
+ * @returns {Promise<Object>}
+ */
+const loadRegimeStateReadOnlyAsync = async (exchange, pair, domain, { now = Date.now() } = {}) => {
+  const stateFile = getRegimeStateFile(exchange, pair);
+
+  const signature = await statSignatureAsync(stateFile);
+  if (signature === null) {
+    readOnlyRegimeCache.delete(stateFile);
+    return deepFreeze({
+      position: domain.createInitialRegimePositionState(),
+      regime: domain.createInitialRegimeState(),
+      tpOptimizer: null,
+      sizeOptimizer: null,
+    });
+  }
+
+  const cached = readOnlyRegimeCache.get(stateFile);
+  if (cached && cached.signature === signature && now - cached.loadedAt < READ_ONLY_REGIME_MAX_AGE_MS) {
+    return cached.state;
+  }
+
+  readOnlyRegimeCache.delete(stateFile);
+  let data;
+  try {
+    data = await readStateObjectAsync(stateFile, 'regime-state');
+  } catch (err) {
+    if (/** @type {any} */ (err?.cause)?.code === 'ENOENT') {
+      return deepFreeze({
+        position: domain.createInitialRegimePositionState(),
+        regime: domain.createInitialRegimeState(),
+        tpOptimizer: null,
+        sizeOptimizer: null,
+      });
+    }
+    throw err;
+  }
+  rememberGoodSignature(stateFile, signature);
+  const state = deepFreeze(buildRegimeStateFromData(exchange, pair, stateFile, data, domain));
+  for (const [file, entry] of readOnlyRegimeCache) {
+    if (now - entry.loadedAt >= READ_ONLY_REGIME_ABANDONED_MS) readOnlyRegimeCache.delete(file);
+  }
+  readOnlyRegimeCache.set(stateFile, { signature, loadedAt: now, state });
+  return state;
+};
+
+/**
  * Drop the read-only cache entry for a fund (it started running, or was
  * removed). Safe to call for a fund that has no entry.
  * @param {string} exchange
@@ -290,6 +439,6 @@ const evictReadOnlyRegimeState = (exchange, pair) =>
 const readOnlyRegimeCacheSize = () => readOnlyRegimeCache.size;
 
 module.exports = {
-  getStateFile, loadState, saveState, getRegimeStateFile, loadRegimeState, saveFundRegimeState,
-  loadRegimeStateReadOnly, evictReadOnlyRegimeState, readOnlyRegimeCacheSize, statSignature,
+  getStateFile, loadState, loadStateAsync, saveState, getRegimeStateFile, loadRegimeState, saveFundRegimeState,
+  loadRegimeStateReadOnly, loadRegimeStateReadOnlyAsync, evictReadOnlyRegimeState, readOnlyRegimeCacheSize, statSignature, statSignatureAsync,
 };

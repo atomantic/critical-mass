@@ -4,7 +4,6 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import ContractScreenshot from '../src/components/updown/ContractScreenshot.jsx'
 import { BrowserRouter } from '../src/lib/router'
 import { mockApi } from './fixtures/vitestApi'
-import { deferred } from './fixtures/deferred'
 
 afterEach(() => {
   localStorage.clear()
@@ -81,7 +80,7 @@ describe('ContractScreenshot readiness guards', () => {
   it('blocks stored selection while providers are loading and invalidates stale selection once loaded', async () => {
     localStorage.setItem('updown-screenshot-provider', 'stale-provider')
     localStorage.setItem('updown-screenshot-model', 'stale-model')
-    const providersPending = deferred()
+    const providersPending = Promise.withResolvers()
     const postCalls = []
     mockApi(['GET /api/updown/providers', 'POST /api/updown/screenshot?providerId=stale-provider&model=stale-model'], (url, options) => {
       if (url === '/api/updown/providers') return providersPending.promise

@@ -13,7 +13,6 @@ const {
 } = require('../src/regime/aggressiveness-controller');
 const { DEFAULT_AGGRESSIVENESS_PRESETS, PRESET_KEYS } = require('../src/config/regime-preset-contract');
 const { pacedMultiplier } = require('../src/regime/cash-pacing');
-const { deferred } = require('./helpers/deferred');
 
 const DAY = 86_400_000;
 const NOW = Date.UTC(2026, 11, 17, 12);
@@ -546,7 +545,7 @@ describe('auto-follow', () => {
 
   it('does nothing once the engine has stopped, even mid-refresh', async () => {
     const { controller, config, saves, events, state } = setup({ candles: CANDLES.rising });
-    const wallet = deferred();
+    const wallet = Promise.withResolvers();
     state.spendable = wallet.promise;
     const before = { ...config };
     const refreshing = controller.refresh(true);
@@ -563,7 +562,7 @@ describe('auto-follow', () => {
 
   it('never runs two refreshes at once', async () => {
     const { controller, state, saves } = setup({ candles: CANDLES.rising });
-    const wallet = deferred();
+    const wallet = Promise.withResolvers();
     state.spendable = wallet.promise;
     const first = controller.refresh(true);
     const second = controller.refresh(true);
@@ -777,7 +776,7 @@ describe('engine wiring (real config file)', () => {
     });
     const engine = createRegimeEngine(EX, fundPair, { productId: fundPair, dryRun });
     engines.push(engine);
-    const wallet = deferred();
+    const wallet = Promise.withResolvers();
     engine._test.setAdapter({ getAccountBalance: () => wallet.promise });
     engine._test.setMacroRegime({
       getDailyCandles: () => candles, getState: () => ({}), getRecoveryLevels: () => null,

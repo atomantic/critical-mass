@@ -26,7 +26,7 @@ const {
   isAggressivenessAutoFollowConfigured,
 } = require('../config/regime-preset-contract');
 const { createContextLogger } = require('../logger');
-const { shouldAutoResumeRegime } = require('../shared-utils');
+const { shouldAutoResumeRegime, shouldAutoResumeRegimeAsync } = require('../shared-utils');
 const { isPlainObject, isFiniteNumber } = require('../value-guards');
 const { validateConfigUpdate } = require('../schema-validate');
 const { validateAndSanitizeRegimeConfig } = require('../config/config-validator');
@@ -122,6 +122,31 @@ const readCachedCandles = (candleCache, exchange, productId, granularity, limitP
   return inWindow;
 };
 
+const EXCHANGES_READ_CONCURRENCY = 6;
+
+/**
+ * Map over `items` with bounded concurrency while preserving input order.
+ * @template T, R
+ * @param {T[]} items
+ * @param {number} limit
+ * @param {(item: T, index: number) => Promise<R>} fn
+ * @returns {Promise<R[]>}
+ */
+const mapWithConcurrency = async (items, limit, fn) => {
+  if (items.length === 0) return [];
+  /** @type {R[]} */
+  const results = new Array(items.length);
+  let nextIndex = 0;
+  const workerCount = Math.min(Math.max(1, limit), items.length);
+  await Promise.all(Array.from({ length: workerCount }, async () => {
+    while (nextIndex < items.length) {
+      const index = nextIndex++;
+      results[index] = await fn(items[index], index);
+    }
+  }));
+  return results;
+};
+
 /**
  * @param {import('./route-utils').RouteRegistrar} app
  * @param {{exchangeIPCMap: Object, candleCache?: Object}} deps
@@ -138,11 +163,11 @@ module.exports = (app, deps) => {
   // Returns one entry per (exchange, pair) — the legacy `name` field is the
   // exchange name, and `pair`/`productId` identify the specific fund. The UI
   // groups by exchange when needed but iterates funds 1:1 with this array.
-  app.get('/api/exchanges', (req, res) => {
+  app.get('/api/exchanges', asyncRoute(async (req, res) => {
     const funds = getConfiguredFunds();
     const presets = getAggressivenessPresets();
 
-    const exchanges = funds.map(({ exchange, pair }) => {
+    const exchanges = await mapWithConcurrency(funds, EXCHANGES_READ_CONCURRENCY, async ({ exchange, pair }) => {
       const config = getFundConfig(exchange, pair);
       const hasRegimeConfig = !!(config.regime && Object.keys(config.regime).length > 0);
       const aggressivenessLevel = hasRegimeConfig ? resolveFundAggressivenessLevel(config.regime, presets) : null;
@@ -155,15 +180,18 @@ module.exports = (app, deps) => {
       // Dry-run funds keep their paper state in dry-run-state, not the live
       // regime-state file, so read the same store regime:status uses for them.
       // Same isolation as the live branch: one unreadable fund lists as 'unknown'.
-      const readFundState = () => {
-        if (config.dryRun !== true) return regimeStateStore.loadFundRegimeStateReadOnlySafe(exchange, pair);
+      const readFundState = async () => {
+        if (config.dryRun !== true) return regimeStateStore.loadFundRegimeStateReadOnlySafeAsync(exchange, pair);
         try {
-          return { state: dryRunState.peekState(exchange, pair), error: null };
+          return { state: await dryRunState.peekStateAsync(exchange, pair), error: null };
         } catch (err) {
           return { state: null, error: err.message };
         }
       };
-      const { state: regimeState, error: stateError } = readFundState();
+      const [{ state: regimeState, error: stateError }, autoResume] = await Promise.all([
+        readFundState(),
+        engineDown ? false : shouldAutoResumeRegimeAsync(exchange, pair),
+      ]);
       const lifecycle = stateError ? 'unknown' : (regimeState?.position?.lifecycle || 'active');
       return {
         name: exchange,
@@ -171,7 +199,7 @@ module.exports = (app, deps) => {
         pair,
         dryRun: config.dryRun,
         productId: config.productId,
-        regimeRunning: !engineDown && shouldAutoResumeRegime(exchange, pair),
+        regimeRunning: !engineDown && autoResume,
         engineDown,
         hasRegimeConfig,
         aggressivenessLevel,
@@ -185,7 +213,7 @@ module.exports = (app, deps) => {
     });
 
     res.json({ exchanges });
-  });
+  }));
 
   // ========= Fund Management =========
 
@@ -443,10 +471,10 @@ module.exports = (app, deps) => {
   }));
 
   // Get state for an exchange/fund
-  app.get('/api/:exchange/state', fundRoute((req, res) => {
+  app.get('/api/:exchange/state', fundRoute(async (req, res) => {
     const { exchange, pair } = req.fund;
     const config = getFundConfig(exchange, pair);
-    const state = dcaLegacyState.loadState(config, exchange, pair);
+    const state = await dcaLegacyState.loadStateAsync(config, exchange, pair);
     res.json(state);
   }));
 
