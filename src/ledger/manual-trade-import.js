@@ -195,16 +195,15 @@ const recoveryRefusal = (trade) => {
  * @param {Object} [deps.fundConfig] - Fund config, read for productId
  * @param {Object} [deps.logger] - Context logger
  * @param {((body: Object) => Promise<Object>)|null} [deps.injectBody] - Injects a
- *   new celestial body into the running engine; null when no engine is up, in
- *   which case the body is persisted to regime-state.json instead.
+ *   new celestial body into the running live engine. With no live engine, the
+ *   body is persisted to regime-state.json.
  * @param {((bodyId: string, totals: Object, buyOrderId: string) => Promise<Object>)|null} [deps.extendBody] -
  *   Grows an already-live body with fills that arrived after it was created
  *   (issue #726 — a retried import of a still-filling buy order) and
  *   re-places its TP sized to the grown assetQty; takes the buy order's
- *   FULL current totals, not a delta. Null when no engine is up, in which
- *   case the persisted body on regime-state.json is extended directly
- *   instead (synchronously, and flagged `needsTpReprice` rather than
- *   touched if it already carries a live TP from before the engine stopped).
+ *   FULL current totals, not a delta. With no live engine, the persisted body
+ *   is extended synchronously and flagged `needsTpReprice` if it carries
+ *   a live TP from an earlier run.
  * @param {number[]} [deps.recoveryLookupRetryDelaysMs] - Backoff between
  *   client-id lookups after an ambiguous recovery-buy placement (tests pass [])
  * @returns {Object} importSell / importBuy / importPair / checkPendingBuy / retryRecovery / resumeBodyImport / recoverPendingBodyIntents / recoverPendingRecoveryIntents
@@ -881,8 +880,8 @@ const createManualTradeImporter = ({
     .position?.celestialBodies?.find((body) => bodyOwnsOrder(body, bodyId, buyOrderId));
 
   /**
-   * Persist a freshly created body when no engine is running. The engine picks
-   * it up on next start and places its take-profit order. Idempotent for a
+   * Persist a freshly created body when no live engine is running. The next
+   * live start picks it up and places its take-profit order. Idempotent for a
    * resumed intent (issue #1022): a body already on disk for this buy — same
    * id, or a survivor that absorbed it — is returned instead of pushed again.
    * @returns {{bodyId: string, tier: string}|null} The body on disk, or null
@@ -984,8 +983,8 @@ const createManualTradeImporter = ({
   };
 
   /**
-   * Extend a body already persisted to regime-state.json (engine not
-   * running) with fills that arrived after it was first written (issue
+   * Extend a body already persisted to regime-state.json when no live engine
+   * is running, with fills that arrived after it was first written (issue
    * #726 — mirrors regime-engine's own extendBody for the running-engine
    * case). Unlike that case, this path has no adapter/executor to safely
    * cancel a resting TP with — a persisted body CAN already carry a real
@@ -1030,8 +1029,7 @@ const createManualTradeImporter = ({
     // maxUsdcDeployed lives in the regime config (adjusted at cycle-completion
     // time), not fundConfig — fetch it fresh rather than trusting a
     // constructor-time snapshot, since the engine (persisting its own
-    // adjustments via updateRegimeConfig) is, by definition, not running on
-    // this path.
+    // adjustments via updateRegimeConfig) is not running in live mode on this path.
     const { maxUsdcDeployed } = getRegimeConfig(exchange, pair);
     mergeIntoBody(body, shortfall, maxUsdcDeployed, buyOrderId, log);
     markReshaped(body, Date.now());
@@ -1371,8 +1369,8 @@ const createManualTradeImporter = ({
   };
 
   /**
-   * Publish a pending intent's body — into the running engine, or onto
-   * regime-state.json when none is up — and commit it.
+   * Publish a pending intent's body into the running live engine or persist
+   * it to regime-state.json, then commit the intent.
    * @param {Object} trade - Trade carrying a pending bodyIntent
    * @returns {Promise<{success: boolean, bodyId?: string, duplicate?: boolean, error?: string}>}
    */
@@ -1426,7 +1424,7 @@ const createManualTradeImporter = ({
       });
       return { success: false, error: `Failed to persist body: no position state for ${exchange}/${pair}` };
     }
-    log.info(`ℹ️ 📦 [${exchange}] Manual buy import: saved body ${persisted.bodyId} to disk (engine not running, TP will be placed on start)`, {
+    log.info(`ℹ️ 📦 [${exchange}] Manual buy import: saved body ${persisted.bodyId} to disk (TP will be placed on the next live start)`, {
       bodyId: persisted.bodyId,
       buyOrderId,
     });
