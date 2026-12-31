@@ -10,6 +10,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 
 const { registerFeatureRoutes } = require('../src/updown');
+const registerUpdownRoutes = require('../src/routes/updown-routes');
 const { createFakeApp, createRes, invoke } = require('./helpers/route-harness');
 
 /** Minimal express-like app that captures route handlers. */
@@ -95,6 +96,30 @@ describe('operator buy time ("Bought at")', () => {
     assert.equal(res.statusCode, 200);
     assert.equal(getWritten().trades[0].btcPriceAtEntry, 100_000);
     assert.equal(getWritten().trades[0].entryTimeSource, 'operator');
+  });
+});
+
+describe('PUT /api/updown/trades/:id concurrent deletion (issue #3710)', () => {
+  it('returns 404 when the trade disappears before update completes', async () => {
+    const app = createFakeApp();
+    registerUpdownRoutes(app, {
+      updownService: { getTradeContext: () => ({}) },
+      tradeLog: /** @type {any} */ ({
+        getAsync: async () => ({ id: 1, cost: 50, returnAmount: 80, pnl: 30 }),
+        update: async () => null,
+      }),
+      visionClient: /** @type {any} */ ({}),
+      readScorecardAnalysis: /** @type {any} */ (() => null),
+      DATA_DIR: '/tmp/updown-test',
+      providers: /** @type {any} */ ({}),
+    });
+
+    const res = await invoke(app, 'PUT /api/updown/trades/:id', {
+      params: { id: '1' },
+      body: { note: 'edited from another tab' },
+    });
+    assert.equal(res.statusCode, 404);
+    assert.deepEqual(res.body, { success: false, error: 'Trade not found' });
   });
 });
 
