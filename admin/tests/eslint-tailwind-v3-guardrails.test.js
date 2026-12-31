@@ -39,13 +39,78 @@ describe('ESLint Tailwind v3 deprecation guardrails', () => {
       expectedMessage: 'rounded-sm',
     },
     {
+      name: 'bare rounded in className variable literal',
+      snippet: 'export default function Demo() { const className = "inline-flex items-center rounded text-xs"; return <div className={className} /> }\n',
+      expectedMessage: 'rounded-sm',
+    },
+    {
+      name: 'bare rounded in *Class variable template literal',
+      snippet: 'export default function Demo({ extra }) { const chipClass = `inline-flex rounded ${extra}`; return <span className={chipClass} /> }\n',
+      expectedMessage: 'rounded-sm',
+    },
+    {
+      name: 'bare rounded in classes array variable',
+      snippet: 'export default function Demo() { const classes = ["p-2", "rounded", "text-xs"]; return <div className={classes.join(" ")} /> }\n',
+      expectedMessage: 'rounded-sm',
+    },
+    {
+      name: 'bare rounded in className object property',
+      snippet: 'export default function Demo() { const badge = { label: "OK", className: "rounded bg-gray-800" }; return <span className={badge.className}>{badge.label}</span> }\n',
+      expectedMessage: 'rounded-sm',
+    },
+    {
+      name: 'bare rounded in className default parameter',
+      snippet: 'export default function Demo({ className = "rounded p-2" }) { return <div className={className} /> }\n',
+      expectedMessage: 'rounded-sm',
+    },
+    {
+      name: 'bare rounded in class variable reassignment',
+      snippet: 'export default function Demo({ active }) { let chipClass = "p-2"; if (active) chipClass = "rounded p-2"; return <div className={chipClass} /> }\n',
+      expectedMessage: 'rounded-sm',
+    },
+    {
+      name: 'bare rounded with v4 important suffix (rounded!)',
+      snippet: 'export default function Demo() { return <div className="p-2 rounded! bg-gray-800" /> }\n',
+      expectedMessage: 'rounded-sm',
+    },
+    {
+      name: 'bare rounded with legacy important prefix (!rounded)',
+      snippet: 'export default function Demo() { return <div className="p-2 !rounded bg-gray-800" /> }\n',
+      expectedMessage: 'rounded-sm',
+    },
+    {
+      name: 'bare rounded with variant and important prefix/suffix in class variable',
+      snippet: 'export default function Demo() { const chipClass = "hover:!rounded"; return <div className={chipClass} /> }\n',
+      expectedMessage: 'rounded-sm',
+    },
+    {
       name: 'bare directional rounded-r',
       snippet: 'export default function Demo() { return <div className="border-l-2 rounded-r p-3" /> }\n',
       expectedMessage: 'rounded-*-sm',
     },
     {
+      name: 'bare directional rounded-r with v4 important suffix (rounded-r!)',
+      snippet: 'export default function Demo() { return <div className="border-l-2 rounded-r! p-3" /> }\n',
+      expectedMessage: 'rounded-*-sm',
+    },
+    {
+      name: 'bare directional rounded-r with legacy important prefix (!rounded-r)',
+      snippet: 'export default function Demo() { return <div className="border-l-2 !rounded-r p-3" /> }\n',
+      expectedMessage: 'rounded-*-sm',
+    },
+    {
       name: 'deprecated break-words in className literal',
       snippet: 'export default function Demo() { return <span className="text-xs break-words" /> }\n',
+      expectedMessage: 'wrap-break-word',
+    },
+    {
+      name: 'deprecated break-words with variant and v4 important suffix (hover:break-words!)',
+      snippet: 'export default function Demo() { return <span className="text-xs hover:break-words!" /> }\n',
+      expectedMessage: 'wrap-break-word',
+    },
+    {
+      name: 'deprecated break-words with legacy important prefix (!break-words)',
+      snippet: 'export default function Demo() { return <span className="text-xs !break-words" /> }\n',
       expectedMessage: 'wrap-break-word',
     },
     {
@@ -56,6 +121,16 @@ describe('ESLint Tailwind v3 deprecation guardrails', () => {
     {
       name: 'deprecated bg-gradient-to-l',
       snippet: 'export default function Demo() { return <div className="bg-gradient-to-l from-gray-900 to-transparent" /> }\n',
+      expectedMessage: 'bg-linear-to-*',
+    },
+    {
+      name: 'deprecated bg-gradient-to-l with v4 important suffix (bg-gradient-to-l!)',
+      snippet: 'export default function Demo() { return <div className="bg-gradient-to-l! from-gray-900 to-transparent" /> }\n',
+      expectedMessage: 'bg-linear-to-*',
+    },
+    {
+      name: 'deprecated bg-gradient-to-l with legacy important prefix (!bg-gradient-to-l)',
+      snippet: 'export default function Demo() { return <div className="!bg-gradient-to-l from-gray-900 to-transparent" /> }\n',
       expectedMessage: 'bg-linear-to-*',
     },
     {
@@ -85,6 +160,10 @@ describe('ESLint Tailwind v3 deprecation guardrails', () => {
       snippet: 'export default function Demo({ extra }) { return <div className={`rounded-sm rounded-r-sm wrap-break-word bg-linear-to-l ${extra}`} /> }\n',
     },
     {
+      name: 'Tailwind v4 utilities with important suffix/prefix (rounded-sm!, rounded-r-sm!, rounded-full!, wrap-break-word!, bg-linear-to-l!)',
+      snippet: 'export default function Demo() { const className = "rounded-sm! rounded-r-sm! rounded-full! hover:wrap-break-word! bg-linear-to-l! !rounded-sm"; return <div className={className} /> }\n',
+    },
+    {
       name: 'other valid rounded utilities (rounded-md, rounded-lg, rounded-full, rounded-none, rounded-[4px])',
       snippet: 'export default function Demo() { return <div className="rounded-md rounded-lg rounded-full rounded-none rounded-[4px]" /> }\n',
     },
@@ -101,8 +180,8 @@ describe('ESLint Tailwind v3 deprecation guardrails', () => {
       snippet: 'export default function Demo() { return <span title="Prices are rounded to the nearest cent" aria-label="Amount rounded down">$1.00</span> }\n',
     },
     {
-      name: 'English prose containing "rounded" in a string constant and template literal',
-      snippet: 'const note = "Prices are rounded to 2 decimals";\nexport default function Demo({ n }) { const msg = `Value rounded to ${n} places`; return <p title={note}>{msg}</p> }\n',
+      name: 'English prose containing "rounded" or "rounded!" in non-class variables and object labels',
+      snippet: 'const note = "Prices are rounded to 2 decimals";\nconst badge = { label: "Values are rounded!", className: "rounded-sm" };\nexport default function Demo({ n }) { const msg = `Value rounded to ${n} places`; return <p title={note} className={badge.className}>{badge.label} {msg}</p> }\n',
     },
   ]
 

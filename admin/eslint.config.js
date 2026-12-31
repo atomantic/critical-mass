@@ -58,30 +58,43 @@ const CONTRAST_SELECTORS = CONTRAST_PATTERNS.flatMap((pattern) => [
   { selector: `TemplateElement[value.raw=/${pattern}/]`, message: CONTRAST_MESSAGE },
 ]);
 
-// Tailwind CSS v4 renamed these v3 utilities. Bare `rounded` is scoped to class
-// JSX attributes so English prose containing the word "rounded" (e.g. in titles,
-// labels, or copy strings) does not trigger false positives.
+// Tailwind CSS v4 renamed these v3 utilities. Optional prefix (`!rounded`, legacy v3)
+// and suffix (`rounded!`, v4) important modifiers are matched on every rule. Bare
+// `rounded` is scoped to class-valued JSX attributes, variables, assignments,
+// defaults, and object properties so English prose containing the word "rounded"
+// (e.g. in titles, labels, or copy strings) does not trigger false positives.
+const TAILWIND_V3_PREFIX = '(^|[\\s:])!?';
+const TAILWIND_V3_SUFFIX = '!?($|\\s)';
+const TAILWIND_V3_CLASS_CONTEXT = ':matches('
+  + 'JSXAttribute[name.name=/class/i], '
+  + 'VariableDeclarator[id.name=/class/i], '
+  + 'AssignmentExpression[left.name=/class/i], '
+  + 'AssignmentExpression[left.property.name=/class/i], '
+  + 'AssignmentPattern[left.name=/class/i], '
+  + 'Property[key.name=/class/i], '
+  + 'Property[key.value=/class/i]'
+  + ')';
 const TAILWIND_V3_CLASS_RULES = [
   {
-    pattern: '(^|[\\s:])rounded($|\\s)',
+    pattern: `${TAILWIND_V3_PREFIX}rounded${TAILWIND_V3_SUFFIX}`,
     message: 'Use Tailwind v4 `rounded-sm` instead of deprecated v3 `rounded`',
-    classAttributeOnly: true,
+    classContextOnly: true,
   },
   {
-    pattern: '(^|[\\s:])rounded-(t|r|b|l|tl|tr|bl|br|s|e|ss|se|es|ee)($|\\s)',
+    pattern: `${TAILWIND_V3_PREFIX}rounded-(t|r|b|l|tl|tr|bl|br|s|e|ss|se|es|ee)${TAILWIND_V3_SUFFIX}`,
     message: 'Use Tailwind v4 `rounded-*-sm` (e.g. `rounded-r-sm`) instead of deprecated bare directional `rounded-*`',
   },
   {
-    pattern: '(^|[\\s:])break-words($|\\s)',
+    pattern: `${TAILWIND_V3_PREFIX}break-words${TAILWIND_V3_SUFFIX}`,
     message: 'Use Tailwind v4 `wrap-break-word` instead of deprecated v3 `break-words`',
   },
   {
-    pattern: '(^|[\\s:])bg-gradient-to-(t|tr|r|br|b|bl|l|tl)($|\\s)',
+    pattern: `${TAILWIND_V3_PREFIX}bg-gradient-to-(t|tr|r|br|b|bl|l|tl)${TAILWIND_V3_SUFFIX}`,
     message: 'Use Tailwind v4 `bg-linear-to-*` instead of deprecated v3 `bg-gradient-to-*`',
   },
 ];
-const TAILWIND_V3_SELECTORS = TAILWIND_V3_CLASS_RULES.flatMap(({ pattern, message, classAttributeOnly }) => {
-  const prefix = classAttributeOnly ? 'JSXAttribute[name.name=/class/i] ' : '';
+const TAILWIND_V3_SELECTORS = TAILWIND_V3_CLASS_RULES.flatMap(({ pattern, message, classContextOnly }) => {
+  const prefix = classContextOnly ? `${TAILWIND_V3_CLASS_CONTEXT} ` : '';
   return [
     { selector: `${prefix}Literal[value=/${pattern}/]`, message },
     { selector: `${prefix}TemplateElement[value.raw=/${pattern}/]`, message },
