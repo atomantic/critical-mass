@@ -56,3 +56,53 @@ it('renders fund tabs on a single horizontally scrollable row with flush underli
   expect(activeLink.getAttribute('aria-current')).toBe('page')
   expect(within(nav).getByRole('link', { name: 'Logs' }).getAttribute('aria-current')).toBeNull()
 })
+
+it('scrolls the active aria-current="page" tab into view on mount and when the active tab changes', () => {
+  const scrollIntoView = vi.fn()
+  const originalScrollIntoView = Element.prototype.scrollIntoView
+  Element.prototype.scrollIntoView = scrollIntoView
+
+  try {
+    const props = {
+      tabs: TABS,
+      buildPath: (path) => `/coinbase/BTC-USDC${path}`,
+      fundsUnavailable: false,
+      exchangesError: null,
+      retryExchanges: vi.fn(),
+      currentExchange: 'coinbase',
+      currentPair: 'BTC-USDC',
+      exchanges: [{ name: 'coinbase', pair: 'BTC-USDC', productId: 'BTC-USDC' }],
+      onExchangeChange: vi.fn(),
+      onAddFund: vi.fn(),
+      regimeRunning: false,
+      regimeDryRun: false,
+      regimeLifecycle: 'active',
+      wsConnected: true,
+      fundActions: { pendingAction: null, start: vi.fn(), stop: vi.fn() },
+    }
+
+    const { rerender } = render(
+      <BrowserRouter>
+        <FundSubNav {...props} isActiveTab={(path) => path === '/logs'} />
+      </BrowserRouter>,
+    )
+
+    const logsLink = screen.getByRole('link', { name: 'Logs' })
+    expect(scrollIntoView).toHaveBeenCalledTimes(1)
+    expect(scrollIntoView.mock.instances[0]).toBe(logsLink)
+    expect(scrollIntoView).toHaveBeenCalledWith({ block: 'nearest', inline: 'nearest' })
+
+    rerender(
+      <BrowserRouter>
+        <FundSubNav {...props} isActiveTab={(path) => path === '/transactions'} />
+      </BrowserRouter>,
+    )
+
+    const txLink = screen.getByRole('link', { name: 'Transactions' })
+    expect(scrollIntoView).toHaveBeenCalledTimes(2)
+    expect(scrollIntoView.mock.instances[1]).toBe(txLink)
+    expect(scrollIntoView).toHaveBeenLastCalledWith({ block: 'nearest', inline: 'nearest' })
+  } finally {
+    Element.prototype.scrollIntoView = originalScrollIntoView
+  }
+})

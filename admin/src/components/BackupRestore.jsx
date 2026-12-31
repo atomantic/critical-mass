@@ -137,6 +137,7 @@ function SchedulerFailuresAlert({ failures }) {
           type="button"
           variant="quiet-muted"
           size="xs"
+          className="whitespace-nowrap shrink-0"
           aria-expanded={showDetails}
           aria-controls={detailsId}
           onClick={() => setShowDetails(open => !open)}

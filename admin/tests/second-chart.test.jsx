@@ -234,14 +234,27 @@ describe('chart', () => {
     expect(container.querySelectorAll('.volume-buy')).toHaveLength(1)
   })
 
-  it('reports an error with nothing to show', async () => {
-    await show({ bars: [], index: [], nowMs: null, ages: { coinbase: null, index: null }, error: 'gateway down' })
+  it('reports an error with a manual Retry button when nothing is loaded', async () => {
+    const retry = vi.fn()
+    await show({ bars: [], index: [], nowMs: null, ages: { coinbase: null, index: null }, error: 'gateway down', retry })
     expect(screen.getByRole('alert').textContent).toContain('gateway down')
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(retry).toHaveBeenCalledTimes(1)
+    expect(screen.getByTestId('second-chart-placeholder').style.minHeight).toBe('344px')
   })
 
-  it('waits quietly before the first trade', async () => {
+  it('shows an inline Retry button on feed error when bars are already visible', async () => {
+    const retry = vi.fn()
+    await show({ error: 'gateway down', retry })
+    expect(screen.getByRole('alert').textContent).toContain('gateway down')
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(retry).toHaveBeenCalledTimes(1)
+  })
+
+  it('waits quietly before the first trade while reserving full plot height', async () => {
     await show({ bars: [], index: [], nowMs: T0, ages: { coinbase: null, index: null } })
     expect(screen.getByText(/waiting for trades/i)).toBeTruthy()
+    expect(screen.getByTestId('second-chart-placeholder').style.minHeight).toBe('344px')
   })
 })
 
