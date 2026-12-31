@@ -90,7 +90,7 @@ function searchFieldForDisplay(field) {
   return field
 }
 
-function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = null }) {
+function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = null, engineStarting = false }) {
   const router = useContext(RouterContext)
   const returnContext = parseSetupReturn(router?.location?.search)
   const [hasSaved, setHasSaved] = useState(false)
@@ -187,7 +187,12 @@ function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = nul
 
   // The engine picks its paper or live executor when it starts, so a running
   // fund's Dry Run is fixed until it is stopped (the server refuses it too).
-  const dryRunLocked = engineRunning === true
+  // The server does not see a fund as running until its start returns, so an
+  // in-flight start locks the switch here.
+  const dryRunLocked = engineRunning === true || engineStarting
+  const dryRunHint = engineStarting
+    ? 'Wait for the fund to finish starting before changing Dry Run.'
+    : 'Stop the fund to change Dry Run.'
   // Both fund writes lock the fund controls.
   const locked = saving || optimisticDryRun !== null
   const configRetry = loadError && (
@@ -343,7 +348,7 @@ function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = nul
               disabled={saving || dryRunLocked}
               busy={optimisticDryRun !== null}
               colorOn="bg-yellow-500"
-              hint={dryRunLocked ? 'Stop the fund to change Dry Run.' : undefined}
+              hint={dryRunLocked ? dryRunHint : undefined}
             />
             {!dryRunLocked && (
               <span className="text-xs text-gray-400">Saves immediately</span>

@@ -704,6 +704,57 @@ it.each([
   expect(JSON.parse(options.body)).toEqual(body)
 })
 
+it.each([
+  ['succeeds', true],
+  ['fails', false],
+])('locks Dry Run on the Config tab while a Start that %s is in flight', async (_label, succeeds) => {
+  const request = replyToApi.getMockImplementation()
+  const start = deferred()
+  replyToApi.mockImplementation((url, options) => url.includes('/regime/start') && options?.method === 'POST'
+    ? start.promise
+    : request(url, options))
+  read.mockImplementation(url => url.includes('/regime/status')
+    ? response(status(false))
+    : response(config(111)))
+  mount()
+  const dryRun = () => screen.getByRole('switch', { name: 'Dry Run' })
+  const startingHint = () => screen.queryByText('Wait for the fund to finish starting before changing Dry Run.')
+  await screen.findByRole('switch', { name: 'Dry Run' })
+  fireEvent.click(await screen.findByRole('button', { name: 'Start', exact: true }))
+
+  expect(dryRun().disabled).toBe(true)
+  expect(startingHint()).toBeTruthy()
+  fireEvent.click(dryRun())
+  expect(fetch.mock.calls.some(([, options]) => options?.method === 'PUT')).toBe(false)
+
+  // The pending start belongs to this fund only.
+  if (!succeeds) {
+    await switchFund('gemini')
+    await waitFor(() => expect(dryRun().disabled).toBe(false))
+    expect(startingHint()).toBeNull()
+  }
+
+  // Hold the follow-up status read, so the Start response alone keeps the lock.
+  const followup = deferred()
+  if (succeeds) read.mockReturnValue(followup.promise)
+  const unlocks = new MutationObserver(() => {})
+  unlocks.observe(dryRun(), { attributeFilter: ['disabled'] })
+  await act(async () => start.resolve(succeeds
+    ? response({ success: true, ...status(true) })
+    : response({ error: 'Start failed' }, false)))
+  expect(startingHint()).toBeNull()
+  // A started fund stays locked, now as a running one.
+  expect(dryRun().disabled).toBe(succeeds)
+  expect(Boolean(screen.queryByText('Stop the fund to change Dry Run.'))).toBe(succeeds)
+  if (succeeds) {
+    // It never unlocked between the pending Start and the running status.
+    expect(unlocks.takeRecords()).toHaveLength(0)
+    await act(async () => followup.resolve(response(status(true))))
+    expect(dryRun().disabled).toBe(true)
+  }
+  unlocks.disconnect()
+})
+
 it('starts with the mode just saved on the Config tab', async () => {
   let dryRun = true
   const request = replyToApi.getMockImplementation()
