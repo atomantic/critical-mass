@@ -1,6 +1,6 @@
 import React, { useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { act, fireEvent, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { renderWithToasts as render } from './renderWithToasts'
 import ArbitrageDashboard, { OpportunityCard, VenueCard } from '../src/components/arbitrage/Dashboard.jsx'
 import SentinelDashboard, { SentinelAlertCard } from '../src/components/sentinel/Dashboard.jsx'
@@ -253,7 +253,7 @@ describe('Alert list virtualization in ArbitrageDashboard and SentinelDashboard'
     await screen.findByText('Sentinel Alert #100')
     const item100 = virtualRegion.querySelector('[data-virtual-id="sent-100"]')
     expect(item100).toBeTruthy()
-    const dismissButton = item100.querySelector('button')
+    const dismissButton = within(item100).getByRole('button', { name: 'Dismiss' })
     dismissButton.focus()
     expect(document.activeElement).toBe(dismissButton)
 

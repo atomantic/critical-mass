@@ -50,10 +50,10 @@ const firstQueryString = (value) => {
 /**
  * Parse optional Sentinel alert query filters while ignoring malformed inputs cleanly.
  * @param {import('express').Request['query']} [query]
- * @returns {{severity?: string, severities?: string[], activeOnly?: boolean, dismissed?: boolean}}
+ * @returns {{severity?: string, severities?: string[], activeOnly?: boolean, dismissed?: boolean, q?: string, source?: string, category?: string}}
  */
 const parseAlertFilter = (query = {}) => {
-  /** @type {{severity?: string, severities?: string[], activeOnly?: boolean, dismissed?: boolean}} */
+  /** @type {{severity?: string, severities?: string[], activeOnly?: boolean, dismissed?: boolean, q?: string, source?: string, category?: string}} */
   const filter = {};
   if (typeof query?.severity === 'string' && query.severity) {
     filter.severity = query.severity;
@@ -77,6 +77,15 @@ const parseAlertFilter = (query = {}) => {
   const dismissed = firstQueryString(query?.dismissed).toLowerCase();
   if (dismissed === 'false') filter.dismissed = false;
   else if (dismissed === 'true') filter.dismissed = true;
+
+  const q = firstQueryString(query?.q);
+  if (q) filter.q = q;
+
+  const source = firstQueryString(query?.source);
+  if (source) filter.source = source;
+
+  const category = firstQueryString(query?.category);
+  if (category) filter.category = category;
 
   return filter;
 };

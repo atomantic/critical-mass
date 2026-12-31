@@ -4,7 +4,7 @@ import EmptyState from '../ui/EmptyState'
 import { plural } from '../../utils/plural.mjs'
 import { formatDateTime, formatUsd, formatDuration } from '../../utils/format.mjs'
 import ConfirmDialog from '../ui/ConfirmDialog'
-import { DurationInput, FormCheckbox, FormFieldset, FormInput } from '../ui/FormControls'
+import { DurationInput, FormCheckbox, FormFieldset, FormInput, FormSelect } from '../ui/FormControls'
 import StickySaveBar from '../ui/StickySaveBar'
 import Button from '../ui/Button'
 import StatusAlert from '../ui/StatusAlert'
@@ -20,7 +20,8 @@ import ScrollableTableRegion from '../ui/ScrollableTableRegion'
 import InfoTooltip from '../ui/InfoTooltip'
 import VirtualizedList from '../ui/VirtualizedList'
 import useServiceAction from '../../hooks/useServiceAction'
-import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useQueryTab } from '../../hooks/useQueryTab'
+import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useOwnedResource } from '../../hooks/useOwnedResource'
 import { useRealtimeConnection } from '../../hooks/useRealtimeConnection'
 import { useDraftConfig } from '../../hooks/useDraftConfig'
@@ -29,10 +30,26 @@ import { apiGet, apiPost, apiPut, apiDelete, describeMutationFailure } from '../
 import { loadAlertPages } from '../../utils/pagedAlerts'
 import { formatOperatorErrorText, formatOperatorReason } from '../../utils/formatOperatorError.mjs'
 import { useNotify } from '../useToast'
+import { Link } from '../../lib/router'
 import { arbitrage as arbitrageSection } from '../../../../shared/settings-sections.mjs'
 import { formatDurationBound, parseStrictNumber, validateFields, validateNumericField } from '../../utils/formValidation.mjs'
 
 const ROOM = 'arbitrage'
+const ARBITRAGE_TAB_IDS = Object.freeze(['monitor', 'settings'])
+const normalizePairKey = (pair) => String(pair || '').trim().toUpperCase().replace(/\//g, '-')
+const fundDashboardPath = (fund) => `/${fund.name}/${fund.pair ?? fund.productId}`
+const findActiveMatchingFund = (funds, venueId, pair) => {
+  if (!Array.isArray(funds) || !venueId || !pair) return null
+  const exchangeKey = String(venueId).trim().toLowerCase()
+  const pairKey = normalizePairKey(pair)
+  if (!exchangeKey || !pairKey) return null
+  return funds.find(fund => (
+    fund
+    && fund.lifecycle !== 'closed'
+    && String(fund.name || '').trim().toLowerCase() === exchangeKey
+    && normalizePairKey(fund.pair ?? fund.productId) === pairKey
+  )) || null
+}
 // Bumped with the gateway's ARBITRAGE_DASHBOARD_VERSION whenever the page and
 // the API change together, so a stale admin build says so instead of quietly
 // rendering the old table.
@@ -138,7 +155,14 @@ async function readMonitor(options) {
   }
 }
 
-export const OpportunityCard = memo(function OpportunityCard({ alert, onDismiss, dismissing = false }) {
+export const OpportunityCard = memo(function OpportunityCard({
+  alert,
+  onDismiss,
+  dismissing = false,
+  dismissingBulk = false,
+  matchingFund = null,
+  onOpenVenueSettings,
+}) {
   const m = alert.current || {}
   const home = m.home ?? DEFAULT_HOME_CURRENCY
   const isOpportunity = alert.type === 'opportunity'
@@ -155,7 +179,17 @@ export const OpportunityCard = memo(function OpportunityCard({ alert, onDismiss,
               {isOpportunity ? 'Opportunity' : 'Dislocation'}
             </StatusBadge>
             <span className="text-white font-semibold">{alert.venueLabel}</span>
-            <span className="text-gray-300">{alert.pair}</span>
+            {matchingFund ? (
+              <Link
+                to={fundDashboardPath(matchingFund)}
+                className="text-blue-300 hover:text-blue-200 underline underline-offset-2 font-medium"
+                title={`Open ${matchingFund.name}/${matchingFund.pair ?? matchingFund.productId} fund dashboard`}
+              >
+                {alert.pair}
+              </Link>
+            ) : (
+              <span className="text-gray-300">{alert.pair}</span>
+            )}
             {!open && <span className="text-xs text-gray-400">closed{alert.closeReason ? `: ${formatOperatorReason(alert.closeReason)}` : ''}</span>}
           </div>
           {isOpportunity ? (
@@ -169,9 +203,23 @@ export const OpportunityCard = memo(function OpportunityCard({ alert, onDismiss,
             </p>
           )}
         </div>
-        {!alert.dismissed && (
-          <Button onClick={() => onDismiss(alert.id)} loading={dismissing} variant="quiet" size="xs" touchTarget="always" className="shrink-0">Dismiss</Button>
-        )}
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {onOpenVenueSettings && alert.venue && (
+            <Button
+              onClick={() => onOpenVenueSettings(alert.venue)}
+              variant="quiet-blue"
+              size="xs"
+              touchTarget="always"
+              className="shrink-0"
+              title={`Open venue settings for ${alert.venueLabel || alert.venue}`}
+            >
+              Venue settings
+            </Button>
+          )}
+          {!alert.dismissed && (
+            <Button onClick={() => onDismiss(alert.id)} loading={dismissing} disabled={dismissingBulk} variant="quiet" size="xs" touchTarget="always" className="shrink-0">Dismiss</Button>
+          )}
+        </div>
       </div>
       <div className="mt-2 grid grid-cols-2 sm:grid-cols-4 gap-x-4 gap-y-1 text-sm">
         {isOpportunity ? (
@@ -197,7 +245,7 @@ export const OpportunityCard = memo(function OpportunityCard({ alert, onDismiss,
   )
 })
 
-export const VenueCard = memo(function VenueCard({ venue, status, alertBps, monitorEnabled = true }) {
+export const VenueCard = memo(function VenueCard({ venue, status, alertBps, monitorEnabled = true, findMatchingFund, onOpenVenueSettings }) {
   const headingId = useId()
   const analysis = venue?.analysis
   const home = analysis?.home ?? DEFAULT_HOME_CURRENCY
@@ -206,10 +254,22 @@ export const VenueCard = memo(function VenueCard({ venue, status, alertBps, moni
     <Card className="min-w-0">
       <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
         <h3 id={headingId} className="text-white font-semibold">{status.label}</h3>
-        <div className="text-xs text-gray-400 flex flex-wrap gap-x-3">
+        <div className="text-xs text-gray-400 flex flex-wrap items-center gap-x-3 gap-y-1">
           <span>Fee {status.takerFeeBps} bps/leg</span>
           {analysis && <span>Reference {formatHome(analysis.medianImplied, home, { decimals: 0 })}</span>}
           {status.at && <span>{formatDateTime(status.at, 'local')}</span>}
+          {onOpenVenueSettings && (
+            <Button
+              onClick={() => onOpenVenueSettings(status.id)}
+              variant="quiet-blue"
+              size="xs"
+              touchTarget="always"
+              className="shrink-0"
+              title={`Open venue settings for ${status.label}`}
+            >
+              Venue settings
+            </Button>
+          )}
         </div>
       </div>
       {!status.enabled && <p className="text-sm text-gray-400">Not monitored.</p>}
@@ -290,10 +350,19 @@ export const VenueCard = memo(function VenueCard({ venue, status, alertBps, moni
               <tbody>
                 {analysis.pairs.map(p => {
                   const indicative = p.priceBasis !== 'executable'
+                  const matchingFund = findMatchingFund?.(status.id, p.pair) || null
                   return (
                     <tr key={p.symbol} className={`border-b border-gray-800 ${indicative ? DARK_SURFACE_TOKENS.mutedRowSurface : ''}`}>
                       <td className="py-1 pr-3 text-white whitespace-nowrap">
-                        {p.pair}
+                        {matchingFund ? (
+                          <Link
+                            to={fundDashboardPath(matchingFund)}
+                            className="text-blue-300 hover:text-blue-200 underline underline-offset-2"
+                            title={`Open ${matchingFund.name}/${matchingFund.pair ?? matchingFund.productId} fund dashboard`}
+                          >
+                            {p.pair}
+                          </Link>
+                        ) : p.pair}
                         {indicative && (
                           <span className="inline-flex items-center gap-0.5 ml-1.5">
                             <StatusBadge tone="muted" size="compact">
@@ -408,14 +477,27 @@ function settingsDraft(config) {
   }
 }
 
-export default function ArbitrageDashboard() {
+export default function ArbitrageDashboard({ funds = [] } = {}) {
   const connected = useRealtimeConnection()
   const notify = useNotify()
-  const [activeTab, setActiveTab] = useState('monitor')
+  const [activeTab, setActiveTab] = useQueryTab(ARBITRAGE_TAB_IDS, 'monitor')
+  const [focusedVenueId, setFocusedVenueId] = useState(null)
+  const venueFieldsetRefs = useRef(new Map())
+  const [historyStatusFilter, setHistoryStatusFilter] = useState('closed')
+  const [historyTypeFilter, setHistoryTypeFilter] = useState('all')
+  const [historySearch, setHistorySearch] = useState('')
+  const [historyServerAlerts, setHistoryServerAlerts] = useState(null)
+  const [historyServerSnapshot, setHistoryServerSnapshot] = useState(null)
+  const [historyServerTotal, setHistoryServerTotal] = useState(0)
+  const [historyServerLoading, setHistoryServerLoading] = useState(false)
+  const [historyServerLoadingMore, setHistoryServerLoadingMore] = useState(false)
+  const [historyServerError, setHistoryServerError] = useState(null)
+  const historyFetchControllerRef = useRef(null)
+  const historyLoadMoreControllerRef = useRef(null)
   const [polling, setPolling] = useState(false)
   const [clearHistoryOpen, setClearHistoryOpen] = useState(false)
   const [clearHistoryError, setClearHistoryError] = useState('')
-  const { isLocked, isBusy, runLocked } = useMutationLocks()
+  const { isLocked, hasLock, isBusy, hasBusy, runLocked } = useMutationLocks()
   const confirmedConfig = useRef(null)
   const [configWarning, setConfigWarning] = useState(null)
   const [showDismissed, setShowDismissed] = useState(false)
@@ -487,20 +569,150 @@ export default function ArbitrageDashboard() {
   )
   const { alerts, alertTotal } = alertsData ?? {}
 
+  const hasServerHistoryFilter = historyStatusFilter !== 'closed' || historyTypeFilter !== 'all'
+  const hasAnyHistoryFilter = hasServerHistoryFilter || Boolean(historySearch.trim())
+
+  const buildHistoryAlertsUrl = useCallback((offset = 0) => {
+    const params = new URLSearchParams({ limit: String(ALERT_PAGE_LIMIT) })
+    if (offset > 0) params.set('offset', String(offset))
+    if (historyStatusFilter !== 'all') params.set('status', historyStatusFilter)
+    if (historyTypeFilter !== 'all') params.set('type', historyTypeFilter)
+    return `/api/arbitrage/alerts?${params.toString()}`
+  }, [historyStatusFilter, historyTypeFilter])
+
+  const historyFilterKey = hasServerHistoryFilter && activeTab === 'monitor' ? buildHistoryAlertsUrl(0) : ''
+  const currentHistoryFilterRef = useRef(historyFilterKey)
+  useLayoutEffect(() => { currentHistoryFilterRef.current = historyFilterKey }, [historyFilterKey])
+  const fetchFilteredHistory = useCallback(async () => {
+    if (!historyFilterKey || currentHistoryFilterRef.current !== historyFilterKey) return null
+    historyFetchControllerRef.current?.abort()
+    historyLoadMoreControllerRef.current?.abort()
+    historyLoadMoreControllerRef.current = null
+    setHistoryServerLoadingMore(false)
+    const controller = new AbortController()
+    historyFetchControllerRef.current = controller
+    setHistoryServerLoading(true)
+    setHistoryServerError(null)
+    try {
+      const result = await apiGet(buildHistoryAlertsUrl(0), { signal: controller.signal })
+      if (controller.signal.aborted || historyFetchControllerRef.current !== controller) return null
+      if (!result.ok || !Array.isArray(result.data?.items)) {
+        setHistoryServerError(result.error || 'Could not load filtered alerts.')
+        return null
+      }
+      const items = result.data.items
+      setHistoryServerAlerts(items)
+      setHistoryServerSnapshot({ key: historyFilterKey, revision: result.data.alertRevision })
+      setHistoryServerTotal(result.data.total ?? items.length)
+      setHistoryServerError(null)
+      return result.data
+    } catch (error) {
+      if (error?.name !== 'AbortError' && !controller.signal.aborted && historyFetchControllerRef.current === controller) {
+        setHistoryServerError(error?.message || 'Could not load filtered alerts.')
+      }
+      return null
+    } finally {
+      if (historyFetchControllerRef.current === controller) {
+        historyFetchControllerRef.current = null
+        setHistoryServerLoading(false)
+      }
+    }
+  }, [historyFilterKey, buildHistoryAlertsUrl])
+
+  useEffect(() => {
+    if (!hasServerHistoryFilter || activeTab !== 'monitor') {
+      historyFetchControllerRef.current?.abort()
+      historyFetchControllerRef.current = null
+      historyLoadMoreControllerRef.current?.abort()
+      historyLoadMoreControllerRef.current = null
+      if (!hasServerHistoryFilter) {
+        setHistoryServerAlerts(null)
+        setHistoryServerSnapshot(null)
+        setHistoryServerTotal(0)
+        setHistoryServerError(null)
+      }
+      setHistoryServerLoading(false)
+      setHistoryServerLoadingMore(false)
+      return undefined
+    }
+    fetchFilteredHistory()
+    return () => {
+      historyFetchControllerRef.current?.abort()
+      historyLoadMoreControllerRef.current?.abort()
+    }
+  }, [hasServerHistoryFilter, activeTab, fetchFilteredHistory])
+
+  useEffect(() => {
+    if (activeTab !== 'settings' || !focusedVenueId) return
+    const node = venueFieldsetRefs.current.get(focusedVenueId)
+    if (!node) return
+    node.scrollIntoView?.({ block: 'center', behavior: 'smooth' })
+    const focusTarget = node.querySelector('input[type="text"], input[type="checkbox"]') || node
+    focusTarget.focus?.()
+  }, [activeTab, focusedVenueId, status?.config?.venues])
+
   useEffect(() => {
     if (activeTab !== 'monitor') cancelLoadMore()
   }, [activeTab])
   useEffect(() => () => {
     loadMoreControllerRef.current?.abort()
     loadMoreControllerRef.current = null
+    historyFetchControllerRef.current?.abort()
+    historyLoadMoreControllerRef.current?.abort()
   }, [])
 
   const loadError = monitorError || (activeTab === 'monitor' ? alertsError : null)
-  const refreshAll = useCallback(() => Promise.all([reloadMonitor(), reloadAlerts()]), [reloadMonitor, reloadAlerts])
+  const refreshFilteredRef = useRef(fetchFilteredHistory)
+  useLayoutEffect(() => { refreshFilteredRef.current = fetchFilteredHistory }, [fetchFilteredHistory])
+  const refreshAll = useCallback(() => Promise.all([
+    reloadMonitor(),
+    reloadAlerts(),
+    refreshFilteredRef.current(),
+  ]), [reloadMonitor, reloadAlerts])
+  const historyFilterCurrent = historyServerSnapshot?.key === historyFilterKey
+  const historyMutationBlocked = hasServerHistoryFilter && (!historyFilterCurrent || historyServerLoading || historyServerLoadingMore || Boolean(historyServerError))
   const retryLoad = () => Promise.all([
     monitorError ? reloadMonitor() : Promise.resolve(null),
     alertsError && activeTab === 'monitor' ? reloadAlerts() : Promise.resolve(null),
   ])
+
+  const loadMoreFilteredHistory = async () => {
+    if (historyMutationBlocked || historyLoadMoreControllerRef.current || !historyServerAlerts) return
+    const controller = new AbortController()
+    historyLoadMoreControllerRef.current = controller
+    setHistoryServerLoadingMore(true)
+    try {
+      const result = await apiGet(buildHistoryAlertsUrl(historyServerAlerts.length), { signal: controller.signal })
+      if (controller.signal.aborted || historyLoadMoreControllerRef.current !== controller) return
+      if (!result.ok || !Array.isArray(result.data?.items)) {
+        notify('error', describeMutationFailure(result, 'Could not load more alerts'))
+        return
+      }
+      if ((Number.isInteger(historyServerSnapshot?.revision) || Number.isInteger(result.data.alertRevision))
+        && historyServerSnapshot?.revision !== result.data.alertRevision) {
+        await fetchFilteredHistory()
+        return
+      }
+      const items = result.data.items
+      setHistoryServerAlerts(prev => {
+        const merged = new Map()
+        for (const alert of (prev || [])) merged.set(alert.id, alert)
+        for (const alert of items) merged.set(alert.id, alert)
+        const next = [...merged.values()]
+        setHistoryServerTotal(result.data?.total ?? next.length)
+        return next
+      })
+    } catch (error) {
+      if (error?.name !== 'AbortError' && !controller.signal.aborted && historyLoadMoreControllerRef.current === controller) {
+        notify('error', formatOperatorErrorText(error?.message || 'Could not load more alerts'))
+      }
+    } finally {
+      if (historyLoadMoreControllerRef.current === controller) {
+        historyLoadMoreControllerRef.current = null
+        setHistoryServerLoadingMore(false)
+      }
+    }
+  }
 
   const loadMoreAlerts = async () => {
     if (loadMoreControllerRef.current || !alerts) return
@@ -574,11 +786,58 @@ export default function ArbitrageDashboard() {
     }
   }
 
-  const handleDismiss = useCallback((id) => runLocked(`dismiss:${id}`, async () => {
+  const handleDismiss = useCallback((id) => {
+    if (isLocked('dismiss-watch-only') || isLocked('dismiss-filtered')) return
+    return runLocked(`dismiss:${id}`, async () => {
     const result = await apiPost(`/api/arbitrage/dismiss/${encodeURIComponent(id)}`)
     if (!result.ok) notify('error', describeMutationFailure(result, 'Could not dismiss'))
     await refreshAll()
-  }), [runLocked, notify, refreshAll])
+  })
+  }, [runLocked, notify, refreshAll, isLocked])
+
+  const handleDismissAllWatchOnly = () => {
+    if (hasLock(key => key.startsWith('dismiss:') || key === 'dismiss-filtered')) return
+    return runLocked('dismiss-watch-only', async () => {
+    const ids = openDislocations.map(a => a.id)
+    if (ids.length === 0) return
+    const result = await apiPost('/api/arbitrage/dismiss-all', { ids })
+    if (!result.ok) {
+      notify('error', describeMutationFailure(result, 'Could not dismiss watch-only alerts'))
+      return
+    }
+    await refreshAll()
+    })
+  }
+
+  const handleDismissFilteredHistory = () => {
+    if (historyMutationBlocked || hasLock(key => key.startsWith('dismiss:') || key === 'dismiss-watch-only')) return
+    return runLocked('dismiss-filtered', async () => {
+    const ids = filteredHistory.filter(a => !a.dismissed).map(a => a.id)
+    if (ids.length === 0) return
+    const result = await apiPost('/api/arbitrage/dismiss-all', { ids })
+    if (!result.ok) {
+      notify('error', describeMutationFailure(result, 'Could not dismiss filtered alerts'))
+      return
+    }
+    await refreshAll()
+    })
+  }
+
+  const handleOpenVenueSettings = useCallback((venueId) => {
+    setFocusedVenueId(venueId || null)
+    setActiveTab('settings')
+  }, [setActiveTab])
+
+  const handleResetHistoryFilters = () => {
+    setHistoryStatusFilter('closed')
+    setHistoryTypeFilter('all')
+    setHistorySearch('')
+  }
+
+  const findMatchingFund = useCallback(
+    (venueId, pair) => findActiveMatchingFund(funds, venueId, pair),
+    [funds],
+  )
 
   const handleClearHistory = () => runLocked('clear-history', async () => {
     setClearHistoryError('')
@@ -688,48 +947,43 @@ export default function ArbitrageDashboard() {
   }
 
   // Dismissed alerts drop out of both lists; one collapsed toggle brings them back.
-  const {
-    openOpportunities,
-    openDislocations,
-    history,
-    dismissed,
-    hasClearableHistory,
-  } = useMemo(() => {
-    const nextOpenOpportunities = []
-    const nextOpenDislocations = []
-    const nextHistory = []
-    const nextDismissed = []
+  const { openOpportunities, openDislocations, history, dismissed, hasClearableHistory } = useMemo(() => {
+    const openOpportunities = [], openDislocations = [], history = [], dismissed = []
     let dismissedClosedCount = 0
-    if (Array.isArray(alerts)) {
-      for (let i = 0; i < alerts.length; i += 1) {
-        const alert = alerts[i]
-        if (alert.dismissed) {
-          nextDismissed.push(alert)
-          if (alert.status !== 'open') dismissedClosedCount += 1
-        } else if (alert.status === 'open') {
-          if (alert.type === 'opportunity') nextOpenOpportunities.push(alert)
-          else if (alert.type === 'dislocation') nextOpenDislocations.push(alert)
-        } else {
-          nextHistory.push(alert)
-        }
-      }
+    for (const alert of alerts || []) {
+      if (alert.dismissed) {
+        dismissed.push(alert)
+        if (alert.status !== 'open') dismissedClosedCount += 1
+      } else if (alert.status === 'open') {
+        if (alert.type === 'opportunity') openOpportunities.push(alert)
+        else if (alert.type === 'dislocation') openDislocations.push(alert)
+      } else history.push(alert)
     }
-    return {
-      openOpportunities: nextOpenOpportunities,
-      openDislocations: nextOpenDislocations,
-      history: nextHistory,
-      dismissed: nextDismissed,
-      hasClearableHistory: nextHistory.length + dismissedClosedCount > 0,
-    }
+    return { openOpportunities, openDislocations, history, dismissed, hasClearableHistory: history.length + dismissedClosedCount > 0 }
   }, [alerts])
-
-  const renderOpportunityCard = useCallback((alert) => (
-    <OpportunityCard alert={alert} onDismiss={handleDismiss} dismissing={isBusy(`dismiss:${alert.id}`)} />
-  ), [handleDismiss, isBusy])
-
-  const renderDismissedCard = useCallback((alert) => (
-    <OpportunityCard alert={alert} onDismiss={handleDismiss} />
-  ), [handleDismiss])
+  const historyBase = useMemo(() => hasServerHistoryFilter
+    ? (historyFilterCurrent ? (historyServerAlerts || []).filter(a => !a.dismissed) : [])
+    : history, [hasServerHistoryFilter, historyFilterCurrent, historyServerAlerts, history])
+  const normalizedHistorySearch = historySearch.trim().toLowerCase()
+  const filteredHistory = useMemo(() => {
+    if (!normalizedHistorySearch) return historyBase
+    return historyBase.filter(alert => [
+      alert.venue,
+      alert.venueLabel,
+      alert.pair,
+      alert.current?.buyPair,
+      alert.current?.sellPair,
+    ].some(value => typeof value === 'string' && value.toLowerCase().includes(normalizedHistorySearch)))
+  }, [historyBase, normalizedHistorySearch])
+  const historyListLoaded = hasServerHistoryFilter ? historyFilterCurrent && historyServerAlerts !== null : Boolean(alerts)
+  const historyListTotal = hasServerHistoryFilter ? historyServerTotal : (alertTotal ?? 0)
+  const historyListRawCount = hasServerHistoryFilter ? (historyServerAlerts?.length ?? 0) : (alerts?.length ?? 0)
+  const renderOpportunityCard = useCallback(a => (
+    <OpportunityCard alert={a} onDismiss={handleDismiss} dismissing={isBusy(`dismiss:${a.id}`)} dismissingBulk={isBusy('dismiss-filtered') || isBusy('dismiss-watch-only')} matchingFund={findMatchingFund(a.venue, a.pair)} onOpenVenueSettings={handleOpenVenueSettings} />
+  ), [handleDismiss, isBusy, findMatchingFund, handleOpenVenueSettings])
+  const renderHistoryCard = useCallback(a => (
+    <OpportunityCard alert={a} onDismiss={handleDismiss} dismissing={isBusy(`dismiss:${a.id}`)} dismissingBulk={isBusy('dismiss-filtered') || isBusy('dismiss-watch-only') || historyMutationBlocked} matchingFund={findMatchingFund(a.venue, a.pair)} onOpenVenueSettings={handleOpenVenueSettings} />
+  ), [handleDismiss, isBusy, historyMutationBlocked, findMatchingFund, handleOpenVenueSettings])
   const enabled = Boolean(config?.enabled)
   const openOpportunityCount = activeTab === 'monitor' && alerts
     ? openOpportunities.length
@@ -860,11 +1114,7 @@ export default function ArbitrageDashboard() {
                   <p className="text-sm text-gray-400">No executable cross-pair opportunities right now.</p>
                 )
               )}
-              <VirtualizedList
-                items={openOpportunities}
-                renderItem={renderOpportunityCard}
-                ariaLabel="Open opportunities"
-              />
+              <VirtualizedList items={openOpportunities} renderItem={renderOpportunityCard} ariaLabel="Open opportunities" />
             </section>
           </PanelErrorBoundary>
 
@@ -896,7 +1146,14 @@ export default function ArbitrageDashboard() {
                     resetKeys={[v.id, activeTab]}
                     onRetry={reloadMonitor}
                   >
-                    <VenueCard status={v} venue={snapshot?.venues?.[v.id]} alertBps={config?.alertMinNetBps ?? 50} monitorEnabled={enabled} />
+                    <VenueCard
+                      status={v}
+                      venue={snapshot?.venues?.[v.id]}
+                      alertBps={config?.alertMinNetBps ?? 50}
+                      monitorEnabled={enabled}
+                      findMatchingFund={findMatchingFund}
+                      onOpenVenueSettings={handleOpenVenueSettings}
+                    />
                   </PanelErrorBoundary>
                 ))}
               </div>
@@ -906,13 +1163,22 @@ export default function ArbitrageDashboard() {
           {openDislocations.length > 0 && (
             <PanelErrorBoundary title="Watch-only dislocations" resetKeys={[activeTab]} onRetry={reloadAlerts}>
               <section className="space-y-3">
-                <h2 className="text-sm font-semibold text-gray-300">Watch only ({openDislocations.length})</h2>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="text-sm font-semibold text-gray-300">Watch only ({openDislocations.length})</h2>
+                  <Button
+                    onClick={handleDismissAllWatchOnly}
+                    loading={isBusy('dismiss-watch-only')}
+                    disabled={hasBusy(key => key.startsWith('dismiss:') || key === 'dismiss-filtered')}
+                    variant="quiet"
+                    size="xs"
+                    touchTarget="always"
+                    className="shrink-0"
+                  >
+                    Dismiss all watch-only
+                  </Button>
+                </div>
                 <p className="text-xs text-gray-400">Pairs with no round trip on their exchange whose book is still tight. Informational, not actionable.</p>
-                <VirtualizedList
-                  items={openDislocations}
-                  renderItem={renderOpportunityCard}
-                  ariaLabel="Watch-only dislocations"
-                />
+                <VirtualizedList items={openDislocations} renderItem={renderOpportunityCard} ariaLabel="Watch-only dislocations" />
               </section>
             </PanelErrorBoundary>
           )}
@@ -930,24 +1196,118 @@ export default function ArbitrageDashboard() {
               onClose={() => setClearHistoryOpen(false)}
             />
           )}
-          <PanelErrorBoundary title="Alert history" resetKeys={[activeTab]} onRetry={reloadAlerts}>
+          <PanelErrorBoundary title="Alert history" resetKeys={[activeTab, historyStatusFilter, historyTypeFilter]} onRetry={hasServerHistoryFilter ? fetchFilteredHistory : reloadAlerts}>
             <section className="space-y-3">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="text-lg font-semibold text-white">History</h2>
-                {hasClearableHistory && <Button onClick={() => { setClearHistoryError(''); setClearHistoryOpen(true) }} disabled={isBusy('clear-history')} variant="quiet-danger" size="xs" touchTarget="always">Clear history</Button>}
+                <div className="flex flex-wrap items-center gap-2">
+                  <FormInput
+                    label="Filter history by venue or pair"
+                    labelClassName="sr-only"
+                    type="text"
+                    value={historySearch}
+                    onChange={setHistorySearch}
+                    placeholder="Filter venue or pair..."
+                    className="w-full sm:w-48"
+                  />
+                  <FormSelect
+                    label="History type filter"
+                    labelClassName="sr-only"
+                    layout="inline"
+                    value={historyTypeFilter}
+                    onChange={setHistoryTypeFilter}
+                    options={[
+                      { value: 'all', label: 'All types' },
+                      { value: 'opportunity', label: 'Opportunities' },
+                      { value: 'dislocation', label: 'Watch-only' },
+                    ]}
+                  />
+                  <FormSelect
+                    label="History status filter"
+                    labelClassName="sr-only"
+                    layout="inline"
+                    value={historyStatusFilter}
+                    onChange={setHistoryStatusFilter}
+                    options={[
+                      { value: 'closed', label: 'Closed' },
+                      { value: 'all', label: 'All statuses' },
+                      { value: 'open', label: 'Open' },
+                    ]}
+                  />
+                  {hasAnyHistoryFilter && (
+                    <Button
+                      onClick={handleResetHistoryFilters}
+                      variant="quiet"
+                      size="xs"
+                      touchTarget="always"
+                      className="shrink-0"
+                    >
+                      Reset filters
+                    </Button>
+                  )}
+                  {filteredHistory.length > 0 && (
+                    <Button
+                      onClick={handleDismissFilteredHistory}
+                      loading={isBusy('dismiss-filtered')}
+                      disabled={historyMutationBlocked || hasBusy(key => key.startsWith('dismiss:') || key === 'dismiss-watch-only')}
+                      variant="quiet"
+                      size="xs"
+                      touchTarget="always"
+                      className="shrink-0"
+                    >
+                      Dismiss filtered ({filteredHistory.length})
+                    </Button>
+                  )}
+                  {hasClearableHistory && (
+                    <Button onClick={() => { setClearHistoryError(''); setClearHistoryOpen(true) }} disabled={isBusy('clear-history')} variant="quiet-danger" size="xs" touchTarget="always">Clear history</Button>
+                  )}
+                </div>
               </div>
-              {!alerts && !alertsError && <LoadingState variant="list" rows={2} message="Loading alert history..." />}
-              {alerts && history.length === 0 && <p className="text-sm text-gray-400">No closed alerts yet.</p>}
-              <VirtualizedList
-                items={history}
-                renderItem={renderOpportunityCard}
-                ariaLabel="Alert history"
-              />
-              {alerts && alertTotal > alerts.length && (
+              {hasServerHistoryFilter && historyServerError && (
+                <RetryBanner
+                  variant="inline"
+                  className="justify-between"
+                  message={historyServerError}
+                  onRetry={fetchFilteredHistory}
+                  retrying={historyServerLoading}
+                  touchTarget="always"
+                  size="compact"
+                />
+              )}
+              {!historyListLoaded && !(hasServerHistoryFilter ? historyServerError : alertsError) && (
+                <LoadingState variant="list" rows={2} message="Loading alert history..." />
+              )}
+              {historyListLoaded && filteredHistory.length === 0 && (
+                hasAnyHistoryFilter ? (
+                  <div className="flex flex-wrap items-center gap-3 text-sm text-gray-400">
+                    <span>No matching alerts.</span>
+                    <Button onClick={handleResetHistoryFilters} variant="quiet" size="xs" touchTarget="always">
+                      Reset filters
+                    </Button>
+                  </div>
+                ) : (
+                  <p className="text-sm text-gray-400">No closed alerts yet.</p>
+                )
+              )}
+              <VirtualizedList items={filteredHistory} renderItem={renderHistoryCard} ariaLabel="Alert history" />
+              {historyListLoaded && historyListTotal > historyListRawCount && (
                 <div className="flex flex-wrap items-center gap-3">
-                  <span className="text-sm text-gray-400">Showing {alerts.length} of {alertTotal} alerts</span>
-                  <Button variant="quiet" size="xs" touchTarget="always" loading={loadingMore || alertsLoading}
-                    onClick={() => alertsError ? reloadAlerts() : loadMoreAlerts()}>
+                  <span className="text-sm text-gray-400">Showing {historyListRawCount} of {historyListTotal} alerts</span>
+                  <Button
+                    variant="quiet"
+                    size="xs"
+                    touchTarget="always"
+                    loading={hasServerHistoryFilter ? (historyServerLoadingMore || historyServerLoading) : (loadingMore || alertsLoading)}
+                    onClick={() => {
+                      if (hasServerHistoryFilter) {
+                        if (historyServerError) fetchFilteredHistory()
+                        else loadMoreFilteredHistory()
+                      } else {
+                        if (alertsError) reloadAlerts()
+                        else loadMoreAlerts()
+                      }
+                    }}
+                  >
                     Load more
                   </Button>
                 </div>
@@ -961,13 +1321,7 @@ export default function ArbitrageDashboard() {
                 <Button onClick={() => setShowDismissed(v => !v)} aria-expanded={showDismissed} variant="quiet" size="xs" touchTarget="always">
                   {showDismissed ? 'Hide' : 'Show'} {plural(dismissed.length, 'dismissed alert')}
                 </Button>
-                {showDismissed && (
-                  <VirtualizedList
-                    items={dismissed}
-                    renderItem={renderDismissedCard}
-                    ariaLabel="Dismissed alerts"
-                  />
-                )}
+                {showDismissed && <VirtualizedList items={dismissed} renderItem={renderOpportunityCard} ariaLabel="Dismissed alerts" />}
               </section>
             </PanelErrorBoundary>
           )}
@@ -1031,27 +1385,38 @@ export default function ArbitrageDashboard() {
                       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                         {Object.entries(draft.venues || {}).map(([id, v]) => {
                           const venueLabel = status?.venues?.find(s => s.id === id)?.label || id
+                          const isFocused = focusedVenueId === id
                           return (
-                            <FormFieldset
+                            <div
                               key={id}
-                              variant="card"
-                              padding="p-2"
-                              legend={venueLabel}
-                              className="bg-gray-900/50 border-gray-700/60 text-sm text-gray-300 space-y-1"
-                              legendClassName="text-white"
+                              ref={node => {
+                                if (node) venueFieldsetRefs.current.set(id, node)
+                                else venueFieldsetRefs.current.delete(id)
+                              }}
+                              tabIndex={-1}
+                              data-venue-settings={id}
+                              className={isFocused ? 'rounded-sm ring-2 ring-blue-500/70' : ''}
                             >
-                              <FormCheckbox
-                                label="Enabled"
-                                labelClassName="text-white"
-                                checked={Boolean(v.enabled)}
-                                onChange={checked => editVenue(id, 'enabled', checked)}
-                              />
-                              <FormInput label="Taker fee (bps)" type="text" inputMode="decimal" value={v.takerFeeBps}
-                                error={validationErrors[`venues.${id}.takerFeeBps`]}
-                                onChange={value => editVenue(id, 'takerFeeBps', value)}
-                                onBlur={() => markTouched(`venues.${id}.takerFeeBps`)}
-                                className="grid grid-cols-[1fr_5rem] items-center gap-x-2 gap-y-1 [&>div]:col-span-2" />
-                            </FormFieldset>
+                              <FormFieldset
+                                variant="card"
+                                padding="p-2"
+                                legend={venueLabel}
+                                className="bg-gray-900/50 border-gray-700/60 text-sm text-gray-300 space-y-1"
+                                legendClassName="text-white"
+                              >
+                                <FormCheckbox
+                                  label="Enabled"
+                                  labelClassName="text-white"
+                                  checked={Boolean(v.enabled)}
+                                  onChange={checked => editVenue(id, 'enabled', checked)}
+                                />
+                                <FormInput label="Taker fee (bps)" type="text" inputMode="decimal" value={v.takerFeeBps}
+                                  error={validationErrors[`venues.${id}.takerFeeBps`]}
+                                  onChange={value => editVenue(id, 'takerFeeBps', value)}
+                                  onBlur={() => markTouched(`venues.${id}.takerFeeBps`)}
+                                  className="grid grid-cols-[1fr_5rem] items-center gap-x-2 gap-y-1 [&>div]:col-span-2" />
+                              </FormFieldset>
+                            </div>
                           )
                         })}
                       </div>
