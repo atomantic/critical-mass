@@ -430,7 +430,7 @@ describe('Dirty section feedback and redacted SaveBar diffs', () => {
     expect(diffTray.textContent).toContain('7 → 14')
   })
 
-  it('shows amber border, Modified badge, and SaveBar diff in ConfigEditor', async () => {
+  it('shows amber border, Modified badge, and canonical SaveBar diff (including persisted-unapplied retries) in ConfigEditor', async () => {
     mockApi({
       'GET /api/coinbase/config?pair=BTC-USDC': {
         pair: 'BTC-USDC',
@@ -448,6 +448,10 @@ describe('Dirty section feedback and redacted SaveBar diffs', () => {
           maximum: { kFactor: 1.4 },
         },
       },
+      'PUT /api/coinbase/config?pair=BTC-USDC': () => jsonReply(
+        { persisted: true, applied: false, error: 'engine starting' },
+        503,
+      ),
     })
 
     const { container } = renderWithToasts(
@@ -465,7 +469,18 @@ describe('Dirty section feedback and redacted SaveBar diffs', () => {
     fireEvent.click(screen.getByRole('button', { name: 'View diff' }))
     const diffTray = container.querySelector('[data-save-bar-diff]')
     expect(diffTray).toBeTruthy()
-    expect(diffTray.textContent).toContain('Volatility Clock · k Factor')
+    expect(diffTray.textContent).toContain('Core Strategy · k Factor')
     expect(diffTray.textContent).toContain('0.65 → 1.25')
+
+    // Persisted-unapplied save retains the canonical saveSummary diff preview even
+    // when the field is edited back to baseline.
+    fireEvent.click(screen.getByRole('button', { name: 'Save Configuration' }))
+    await screen.findByText(/Save again to retry/)
+
+    fireEvent.change(kFactorInput, { target: { value: '0.65' } })
+    const retryDiffTray = container.querySelector('[data-save-bar-diff]')
+    expect(retryDiffTray).toBeTruthy()
+    expect(retryDiffTray.textContent).toContain('Core Strategy · k Factor')
+    expect(retryDiffTray.textContent).toContain('0.65 → 0.65')
   })
 })

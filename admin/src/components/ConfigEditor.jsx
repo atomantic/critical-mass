@@ -157,7 +157,7 @@ function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = nul
   const errorKeys = useMemo(() => Object.keys(activeFieldErrors), [activeFieldErrors])
   const quoteCurrency = getQuoteCurrency(config?.productId)
   const baseCurrency = getBaseCurrency(config?.productId)
-  const { diffItems, dirtyCards } = useMemo(
+  const { dirtyCards } = useMemo(
     () => computeConfigEditorDiff({ draft: config, baseline, baseCurrency, quoteCurrency }),
     [config, baseline, baseCurrency, quoteCurrency],
   )
@@ -610,7 +610,6 @@ function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = nul
         diffItems={saveSummary.diffItems}
         diffNote={saveSummary.diffNote}
         hint={presetStaged ? `${presetLabel} preset staged` : undefined}
-        diffItems={diffItems}
         // Tight below sm so the two buttons share a row and the bar stays under 100px.
         containerClassName="mt-4 max-sm:px-2 max-sm:py-2"
         className="max-sm:gap-1"
