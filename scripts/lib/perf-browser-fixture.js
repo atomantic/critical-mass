@@ -50,13 +50,20 @@ async function stopChild(child) {
   await done;
   clearTimeout(timer);
 }
-async function startBrowserFixture({ fills = 30000, buildUi = true } = {}) {
+/**
+ * @param {{ fills?: number, buildUi?: boolean, signal?: AbortSignal, viteBin?: string }} [options]
+ *   viteBin replaces the installed Vite CLI, so tests need no admin dependencies.
+ */
+async function startBrowserFixture({ fills = 30000, buildUi = true, signal = undefined, viteBin = undefined } = {}) {
+  signal?.throwIfAborted();
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-browser-perf-'));
   const engines = [];
+  let build;
   let gateway;
   let feed;
   const stop = async () => {
     clearInterval(feed);
+    await stopChild(build);
     await stopChild(gateway);
     await Promise.all(engines.map(engine => engine.stop()));
     fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
@@ -71,11 +78,11 @@ async function startBrowserFixture({ fills = 30000, buildUi = true } = {}) {
       for (const file of ['src', 'public', 'index.html', 'package.json', 'vite.config.js', 'tailwind.config.js', 'postcss.config.js']) {
         if (fs.existsSync(path.join(ROOT, 'admin', file))) fs.cpSync(path.join(ROOT, 'admin', file), path.join(dir, 'admin', file), { recursive: true });
       }
-      fs.symlinkSync(fs.realpathSync(path.join(ROOT, 'admin/node_modules')), path.join(dir, 'admin/node_modules'), 'dir');
+      if (!viteBin) fs.symlinkSync(fs.realpathSync(path.join(ROOT, 'admin/node_modules')), path.join(dir, 'admin/node_modules'), 'dir');
       // Fixture-only introspection; production bundles never expose this handle.
       fs.appendFileSync(path.join(dir, 'admin/src/main.jsx'), '\nimport { getRealtimeClient } from "./lib/realtime"; window.__perfSocket = getRealtimeClient;\n');
-      const build = spawn(process.execPath, [path.join(dir, 'admin/node_modules/vite/bin/vite.js'), 'build'], { cwd: path.join(dir, 'admin'), env: childEnv(), stdio: 'ignore' });
-      if ((await once(build, 'exit'))[0] !== 0) throw new Error('fixture UI build failed');
+      build = spawn(process.execPath, [viteBin || path.join(dir, 'admin/node_modules/vite/bin/vite.js'), 'build'], { cwd: path.join(dir, 'admin'), env: childEnv(), stdio: 'ignore' });
+      if ((await once(build, 'exit', { signal }))[0] !== 0) throw new Error('fixture UI build failed');
     } else {
       fs.mkdirSync(path.join(dir, 'admin/dist'), { recursive: true });
       fs.writeFileSync(path.join(dir, 'admin/dist/index.html'), '<!doctype html><title>Synthetic audit fixture</title>');
@@ -185,15 +192,15 @@ async function startBrowserFixture({ fills = 30000, buildUi = true } = {}) {
     let ready = false;
     for (let i = 0; i < 200; i++) {
       if (gateway.exitCode !== null) throw new Error('isolated gateway exited');
-      try { ready = (await fetch(`${baseUrl}/api/auth/session`)).ok; } catch { /* still starting */ }
+      try { ready = (await fetch(`${baseUrl}/api/auth/session`, { signal })).ok; } catch { /* still starting */ }
       if (ready) break;
-      await pause(50);
+      await pause(50, undefined, { signal });
     }
     if (!ready) throw new Error('isolated gateway startup timed out');
     // Enroll only in the disposable fixture. The browser subsequently uses the
     // ordinary sign-in form, rather than a bearer or authentication bypass.
     const password = require('node:crypto').randomBytes(24).toString('hex');
-    const enrolled = await fetch(`${baseUrl}/api/auth/password`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password }) });
+    const enrolled = await fetch(`${baseUrl}/api/auth/password`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password }), signal });
     if (!enrolled.ok) throw new Error('fixture enrollment failed');
     feed = setInterval(publishStatus, 1000);
     return { dir, baseUrl, password, stop, funds: FUNDS }; 

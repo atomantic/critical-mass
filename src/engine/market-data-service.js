@@ -23,6 +23,7 @@ const { trackPendingWrite } = require('../storage/pending-writes');
 const { createWebSocketFeed } = require('../websocket-feed');
 const { createRegimeDetector } = require('../regime/regime-detector');
 const { applyMarketMetrics } = require('../regime/volatility-utils');
+const { createRollingCandleWindow } = require('../storage/candle-aggregator');
 const { getAdapter, isSupported } = require('../adapters');
 const { createHealthMonitor, instrumentAdapterForHealth } = require('./health-monitor');
 const { getRegimeConfig, getFundConfig, getDefaultPair } = require('../config/config-utils');
@@ -58,6 +59,7 @@ const createMarketDataService = (exchange, pair) => {
   let healthMonitor = null;
   let isConnected = false;
   let metricsUpdateInterval = null;
+  const candleWindow = createRollingCandleWindow();
   /** @type {Promise<void> | null} */
   let metricsInFlight = null;
   let productId = null;
@@ -381,25 +383,9 @@ const createMarketDataService = (exchange, pair) => {
    * Update volatility metrics via REST API
    */
   const updateMetrics = async (adapter, productId) => {
-    const now = Math.floor(Date.now() / 1000);
-    const fourHoursAgo = now - 14400;
-
-    let candles1m, candles5m;
-
-    // 4 h of 1-minute candles: the volatility baseline's window (#2913).
-    const [result1m, result5m] = await Promise.allSettled([
-      adapter.getCandles(productId, fourHoursAgo, now, 'ONE_MINUTE'),
-      adapter.getCandles(productId, fourHoursAgo, now, 'FIVE_MINUTE'),
-    ]);
-
-    // Adapters return a bare Candle[] array (coinbase/gemini/cryptocom),
-    // not a { candles } wrapper.
-    if (result1m.status === 'fulfilled' && Array.isArray(result1m.value)) {
-      candles1m = result1m.value;
-    }
-    if (result5m.status === 'fulfilled' && Array.isArray(result5m.value)) {
-      candles5m = result5m.value;
-    }
+    // A failed fetch keeps the prior metrics; the health monitor records the error.
+    const { candles1m, candles5m } = await candleWindow.refresh(adapter, productId)
+      .catch(() => ({ candles1m: [], candles5m: [] }));
 
     const config = getRegimeConfig(exchange, resolvedPair);
     applyMarketMetrics(marketState, candles1m, candles5m, config);
@@ -429,6 +415,7 @@ const createMarketDataService = (exchange, pair) => {
     }
     // A later start() must fetch with its own adapter, not join this run.
     metricsInFlight = null;
+    candleWindow.reset();
 
     if (wsFeed) {
       wsFeed.disconnect();

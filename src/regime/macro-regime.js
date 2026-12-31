@@ -15,6 +15,7 @@
 
 const { calculateEMA, clamp } = require('./volatility-utils');
 const { createLongTermCandleStore } = require('../storage/long-term-candle-store');
+const { upsertCandles, joinTail, isUnbroken, floorTimestamp } = require('../storage/candle-aggregator');
 const { computeDailyRecoveryEmas } = require('./recovery-targets');
 const { computeDepressionScore } = require('./depression-score');
 
@@ -22,6 +23,19 @@ const { computeDepressionScore } = require('./depression-score');
 const LONG_TERM_MAX_AGE_MS = 3 * 24 * 60 * 60 * 1000;
 /** The trend signal needs a year of daily closes, whatever window the other readers use. */
 const MIN_STORE_DAYS = 365;
+const DAY_MS = 24 * 60 * 60 * 1000;
+/** 250 hours warm EMA(200) despite incomplete or missing bars. */
+const HOURLY_SERIES = { granularity: 'ONE_HOUR', barSec: 3600, windowBars: 250 };
+const DAILY_SERIES = { granularity: 'ONE_DAY', barSec: 86400, windowBars: 30 };
+/**
+ * Only bars that reach back to the window start without a hole may stand in for a fetch,
+ * so missing history is asked for again. The caller checks that the newest bar is recent.
+ * @param {{timestamp: number}[]} bars - Oldest first
+ * @param {number} startMs - Window start
+ * @param {{barSec: number}} series
+ */
+const coversWindow = (bars, startMs, { barSec }) => bars.length > 0
+  && bars[0].timestamp < startMs + barSec * 1000 && isUnbroken(bars, barSec * 1000);
 const { createContextLogger } = require('../logger');
 
 /**
@@ -178,7 +192,7 @@ const MACRO_STALE_MIN_MS = 6 * 3600 * 1000;
  * Create macro regime instance
  * @param {string} exchange - Exchange name
  * @param {Partial<RegimeStrategyConfig>} config - Mutable regime configuration; omitted macro settings use their defaults
- * @param {Pick<ExchangeAdapter, 'getCandles'>} adapter - Exchange candle reader
+ * @param {Pick<ExchangeAdapter, 'getCandles' | 'closedCandlesOnly' | 'ignoresCandleRange'>} adapter - Exchange candle reader
  * @param {string} productId - Trading pair ID (e.g., 'BTC-USDC')
  * @param {() => number} [getLivePrice] - Current market price, or 0 when none is fresh (falls back to the last hourly close)
  * @param {{onUpdated?: (ok: boolean) => void}} [hooks] - `onUpdated` runs after each update that
@@ -220,24 +234,66 @@ const createMacroRegime = (exchange, config, adapter, productId, getLivePrice = 
    */
   const computeBias = (price, store) => computeDepressionScore(price, store.getWindowCandles());
 
+  // Window bars from the last fetches, so later polls only re-request the newest two.
+  /** @type {import('../types').Candle[]} */
+  let cachedHourly = [];
+  /** @type {import('../types').Candle[]} */
+  let cachedDaily = [];
+
   /**
-   * Fetch 250 hours of candles to warm EMA(200) despite incomplete or missing bars.
-   * @returns {Promise<Array>}
+   * Candles for a trailing window, oldest first. A warm buffer re-requests only its
+   * newest two bars; a cold, incomplete, old or disconnected one requests the whole window.
+   * `bars` keeps everything the exchange returned (Gemini ignores the range and sends
+   * its full history, which the EMAs have always used); `buffer` is cut to the window.
+   * @param {import('../types').Candle[]} cached
+   * @param {typeof HOURLY_SERIES} series
+   * @returns {Promise<{bars: import('../types').Candle[], buffer: import('../types').Candle[]}>}
    */
-  const fetchHourlyCandles = async () => {
+  const fetchSeries = async (cached, series) => {
+    const { granularity, barSec, windowBars } = series;
     const now = Math.floor(Date.now() / 1000);
-    const start = now - (250 * 3600);
-    return adapter.getCandles(productId, start, now, 'ONE_HOUR');
+    const start = now - windowBars * barSec;
+    const inWindow = (/** @type {import('../types').Candle} */ c) => c.timestamp >= start * 1000;
+    const request = async (/** @type {number} */ from) => (await adapter.getCandles(productId, from, now, granularity)) || [];
+    const result = (/** @type {import('../types').Candle[]} */ bars) => ({ bars, buffer: bars.filter(inWindow) });
+
+    const newest = cached[cached.length - 1]?.timestamp ?? 0;
+    if (coversWindow(cached, start * 1000, series) && now * 1000 - newest <= 2 * barSec * 1000) {
+      const tail = await request(Math.max(start, Math.floor(newest / 1000) - barSec));
+      const bars = joinTail(cached.filter(inWindow), tail, barSec * 1000);
+      if (bars) return result(bars);
+    }
+    return result(upsertCandles([], await request(start)));
   };
 
   /**
-   * Fetch daily candles (30 most recent)
-   * @returns {Promise<Array>}
+   * The daily series the long-term store can stand in for, or null. Its newest bar must be
+   * the newest the exchange publishes: today's, or yesterday's on a closed-bars-only feed.
+   * A store refreshed before UTC midnight may still hold yesterday's unfinished close.
+   * @param {NonNullable<typeof longTermStore>} store
+   * @returns {import('../types').Candle[]|null}
    */
-  const fetchDailyCandles = async () => {
-    const now = Math.floor(Date.now() / 1000);
-    const start = now - (30 * 86400); // 30 days ago
-    return adapter.getCandles(productId, start, now, 'ONE_DAY');
+  const storedDailyCandles = (store) => {
+    const all = store.getCandles();
+    const now = Date.now();
+    const newestPublished = floorTimestamp(now, DAY_MS) - (adapter.closedCandlesOnly ? DAY_MS : 0);
+    if ((all[all.length - 1]?.timestamp ?? 0) < newestPublished) return null;
+    // Match what a direct fetch returns, since EMA(20) depends on the series length: a
+    // range-ignoring exchange sends its whole history, so a part-filled store will not do.
+    if (adapter.ignoresCandleRange && store.getStats().health !== 'full') return null;
+    const start = now - DAILY_SERIES.windowBars * DAY_MS;
+    const bars = adapter.ignoresCandleRange ? all : all.filter(c => c.timestamp >= start);
+    return coversWindow(bars, start, DAILY_SERIES) ? bars : null;
+  };
+
+  /**
+   * Daily candles from the long-term store when it can serve them, else the exchange.
+   * It never waits for the store to fill: a cold store costs one direct fetch, and the
+   * score does not depend on a multi-page history refresh.
+   */
+  const loadDaily = async () => {
+    const stored = longTermStore && storedDailyCandles(longTermStore);
+    return stored ? { bars: stored, buffer: null } : fetchSeries(cachedDaily, DAILY_SERIES);
   };
 
   /**
@@ -247,26 +303,26 @@ const createMacroRegime = (exchange, config, adapter, productId, getLivePrice = 
    * @returns {Promise<boolean|undefined>}
    */
   const updateObserved = async (isCurrent, currentPrice) => {
-    const [rawHourly, rawDaily] = await Promise.all([
-      fetchHourlyCandles(),
-      fetchDailyCandles(),
+    const [hourly, daily] = await Promise.all([
+      fetchSeries(cachedHourly, HOURLY_SERIES),
+      loadDaily(),
     ]);
 
     if (!isCurrent()) return;
 
-    // Sort candles oldest-first (Coinbase may return newest-first)
-    const hourlyCandles = (rawHourly || []).sort((a, b) => a.timestamp - b.timestamp);
-    const dailyCandles = (rawDaily || []).sort((a, b) => a.timestamp - b.timestamp);
-
-    if (!hourlyCandles || hourlyCandles.length < 50) {
-      const candleCount = hourlyCandles?.length || 0;
+    cachedHourly = hourly.buffer;
+    if (daily.buffer) cachedDaily = daily.buffer;
+    const hourlyCandles = hourly.bars;
+    let dailyCandles = daily.bars;
+    if (hourlyCandles.length < 50) {
+      const candleCount = hourlyCandles.length;
       logger.info(`⏳ [${exchange}] Macro: insufficient hourly candles (${candleCount}/50 min)`, {
         timeframe: 'hourly', candleCount, minimumCandleCount: 50,
       });
       return;
     }
-    if (!dailyCandles || dailyCandles.length < 20) {
-      const candleCount = dailyCandles?.length || 0;
+    if (dailyCandles.length < 20) {
+      const candleCount = dailyCandles.length;
       logger.info(`⏳ [${exchange}] Macro: insufficient daily candles (${candleCount}/20 min)`, {
         timeframe: 'daily', candleCount, minimumCandleCount: 20,
       });
@@ -274,6 +330,16 @@ const createMacroRegime = (exchange, config, adapter, productId, getLivePrice = 
     }
 
     candleCounts = { hourly: hourlyCandles.length, daily: dailyCandles.length };
+
+    // Hourly closes can trail the market by up to an hour; prefer a live price.
+    const price = currentPrice || getLivePrice() || hourlyCandles[hourlyCandles.length - 1].close;
+
+    // The store refreshes hourly, so bring its forming day up to the price (on a copy).
+    // A closed-bars-only feed has no forming day; its newest close is final.
+    if (!daily.buffer && !adapter.closedCandlesOnly) {
+      const forming = dailyCandles[dailyCandles.length - 1];
+      dailyCandles = [...dailyCandles.slice(0, -1), { ...forming, close: price }];
+    }
 
     // Compute EMAs
     const h21 = calculateEMA(hourlyCandles, 21);
@@ -295,8 +361,6 @@ const createMacroRegime = (exchange, config, adapter, productId, getLivePrice = 
 
     emas = { h21, h50, h200, d20 };
 
-    // Hourly closes can trail the market by up to an hour; prefer a live price.
-    const price = currentPrice || getLivePrice() || hourlyCandles[hourlyCandles.length - 1].close;
     lastObservedPrice = price;
 
     // Compute component scores
@@ -620,6 +684,8 @@ const createMacroRegime = (exchange, config, adapter, productId, getLivePrice = 
   const stop = () => {
     lifecycle += 1;
     lastObservedPrice = 0;
+    cachedHourly = [];
+    cachedDaily = [];
     if (updateTimer) {
       if (updateTimer) clearInterval(updateTimer);
       updateTimer = null;

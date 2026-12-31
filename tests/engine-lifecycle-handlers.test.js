@@ -364,9 +364,82 @@ describe('engine-lifecycle-handlers', () => {
       assert.equal(h.runningFlags.get(fundKey(EXCHANGE, PAIR_B)), true);
       assert.equal(callsFor(h.calls, PAIR_B).length, 0);
     });
+
+    it('refuses to start while a stopped-fund ledger write owns the files, retryably and with no side effects', async () => {
+      let writing = true;
+      const h = createHarness({ isFundWriting: (exchange, pair) => writing && exchange === EXCHANGE && pair === PAIR_A });
+      h.engineFactories.set(fundKey(EXCHANGE, PAIR_A), () => createFakeEngine(h.calls, EXCHANGE, PAIR_A));
+
+      const refused = await h.start({}, EXCHANGE, PAIR_A);
+
+      assert.deepEqual(refused, {
+        success: false,
+        error: 'A ledger write is in progress for this fund — click Start again once it finishes',
+        retryable: true,
+      });
+      assert.equal(h.regimeEngines.has(fundKey(EXCHANGE, PAIR_A)), false);
+      assert.equal(h.calls.length, 0, 'no engine, market-data, ledger or flag side effects while the write owns the files');
+
+      writing = false;
+      const admitted = await h.start({}, EXCHANGE, PAIR_A);
+      assert.equal(admitted.success, true, 'the same start succeeds once the write finishes');
+    });
+
+    it('unwinds a start whose running-flag handover throws after engine.start() succeeded', async () => {
+      const flagWrites = [];
+      const h = createHarness({
+        saveRegimeRunningFlag: (_exchange, _pair, isRunning) => {
+          flagWrites.push(isRunning);
+          if (isRunning) throw new Error('EACCES: regime-running flag not writable');
+        },
+      });
+      h.engineFactories.set(fundKey(EXCHANGE, PAIR_A), () => createFakeEngine(h.calls, EXCHANGE, PAIR_A));
+
+      const result = await h.start({}, EXCHANGE, PAIR_A);
+
+      assert.deepEqual(result, {
+        success: false,
+        error: 'Engine startup handover failed — operator action required',
+        needsOperator: true,
+      });
+      assert.ok(firstIndex(h.calls, 'engine.start', PAIR_A) > -1, 'engine.start() succeeded before the handover failed');
+      assert.equal(h.regimeEngines.has(fundKey(EXCHANGE, PAIR_A)), false, 'the failed engine is released from the registry');
+      assert.ok(firstIndex(h.calls, 'engine.stop', PAIR_A) > firstIndex(h.calls, 'engine.start', PAIR_A), 'the engine is stopped during unwind');
+      const restore = h.calls.filter((c) => c.op === 'startMarketDataService' && c.pair === PAIR_A);
+      assert.equal(restore.length, 1, 'passive monitoring restored once');
+      assert.equal(restore[0].engineRegistered, false, 'monitoring restarts only after the engine is released');
+      // The failed handover is the only flag write: unwinding writes no flag of its own.
+      assert.deepEqual(flagWrites, [true]);
+    });
   });
 
   describe('regime:stop', () => {
+    it('coalesces concurrent stops onto one teardown that waits for beforeStop before stopping the engine', async () => {
+      const backupRecovery = deferred();
+      let beforeStopCalls = 0;
+      const h = createHarness({
+        beforeStop: () => { beforeStopCalls++; return backupRecovery.promise; },
+      });
+      h.regimeEngines.set(fundKey(EXCHANGE, PAIR_A), createFakeEngine(h.calls, EXCHANGE, PAIR_A));
+
+      const first = h.stop({}, EXCHANGE, PAIR_A);
+      const second = h.stop({}, EXCHANGE, PAIR_A);
+
+      // Let any premature continuation run before asserting the engine was held back.
+      await settle();
+      assert.equal(beforeStopCalls, 1, 'beforeStop runs once for the coalesced stops');
+      assert.equal(countOf(h.calls, 'engine.stop', PAIR_A), 0, 'the engine is not stopped before beforeStop settles');
+
+      backupRecovery.resolve();
+      const [a, b] = await Promise.all([first, second]);
+
+      assert.equal(a, b);
+      assert.equal(a.success, true);
+      assert.equal(countOf(h.calls, 'engine.stop', PAIR_A), 1, 'the engine is stopped exactly once');
+      assert.ok(firstIndex(h.calls, 'engine.stop', PAIR_A) > -1);
+      assert.equal(h.regimeEngines.has(fundKey(EXCHANGE, PAIR_A)), false);
+    });
+
     it('returns failure when no engine is registered for the fund', async () => {
       const h = createHarness();
 

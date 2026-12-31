@@ -1,7 +1,10 @@
 'use strict';
 // Actual protected shell navigation; no browser-local network mocks.
 const { aggregate } = require('../scripts/lib/perf-metrics');
-const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+const { setTimeout: delay } = require('node:timers/promises');
+// Long waits take the harness's abort signal; short polls end at the next
+// browser call, which rejects once aborted.
+const pause = (ms, signal) => delay(ms, undefined, { signal });
 async function waitFor(browser, expression) {
   for (let i = 0; i < 300; i++) {
     if (await browser.evaluate(expression)) return;
@@ -19,7 +22,7 @@ const state = `(() => {
 const pagination = `document.querySelector('main nav[aria-label="Transactions pages"]')`;
 const rowCount = `${pagination} && document.querySelectorAll('main table tbody tr').length`;
 const configReady = `location.pathname.endsWith('/config') && !!document.querySelector('main input')`;
-async function runBrowserScenario({ browser, fixture, metrics, idleMs = 60000 }) {
+async function runBrowserScenario({ browser, fixture, metrics, idleMs = 60000, signal = undefined }) {
   const checks = [];
   const check = (name, ok) => checks.push({ name, ok: Boolean(ok) });
   const route = '/coinbase/BTC-USDC/transactions';
@@ -54,7 +57,7 @@ async function runBrowserScenario({ browser, fixture, metrics, idleMs = 60000 })
   await browser.evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
   const timeToUsefulMs = Math.round(performance.now() - coldStart);
   check('bounded rendered Transactions rows', await browser.evaluate(rowCount) === 100);
-  await pause(500); // settle cold navigation reads before measuring idle activity
+  await pause(500, signal); // settle cold navigation reads before measuring idle activity
   await metrics.flush();
   const transactions = aggregate(metrics.collector, metrics.phase, performance.now() - coldStart);
   const txState = await browser.evaluate(state);
@@ -63,7 +66,7 @@ async function runBrowserScenario({ browser, fixture, metrics, idleMs = 60000 })
   const rootCommitsBeforeStatusWindow = await browser.evaluate('window.__perfRootCommits');
   metrics.phase = 'transactions-idle';
   const statusWindowStarted = performance.now();
-  await pause(10500); // covers the former 10-second polling cadence
+  await pause(10500, signal); // covers the former 10-second polling cadence
   await metrics.flush();
   const transactionsIdle = aggregate(metrics.collector, metrics.phase, performance.now() - statusWindowStarted);
   const rootCommitsAfterStatusWindow = await browser.evaluate('window.__perfRootCommits');
@@ -90,14 +93,14 @@ async function runBrowserScenario({ browser, fixture, metrics, idleMs = 60000 })
   const configStart = performance.now();
   await browser.evaluate(`document.querySelector('a[href="/coinbase/BTC-USDC/config"]').click()`);
   await waitFor(browser, configReady);
-  await pause(500); // settle navigation reads before starting the idle window
+  await pause(500, signal); // settle navigation reads before starting the idle window
   await metrics.flush();
   const configLoad = aggregate(metrics.collector, metrics.phase, performance.now() - configStart);
   const configState = await browser.evaluate(state);
   check('Config has no regime status listener', configState.statusListeners === 0);
   metrics.phase = 'config-idle';
   const idleStart = performance.now();
-  await pause(idleMs);
+  await pause(idleMs, signal);
   await metrics.flush();
   const config = aggregate(metrics.collector, metrics.phase, performance.now() - idleStart);
   check('Config receives no unneeded regime status frames', !config.ws['in regime:status']);
@@ -149,7 +152,7 @@ async function runBrowserScenario({ browser, fixture, metrics, idleMs = 60000 })
   await browser.evaluate(`document.querySelector('a[href="/coinbase/BTC-USDC/config"]').click()`);
   await waitFor(browser, `location.pathname.endsWith('/config') && window.__perfSocket().listeners('regime:status').length === ${configState.statusListeners}`);
   check('Overview unmount removes the shared dispatcher', true);
-  await pause(500);
+  await pause(500, signal);
   await metrics.flush();
   check('completed HTTP reads succeeded', metrics.collector.http.every(row => row.status >= 200 && row.status < 400));
   check('no browser runtime exceptions', metrics.runtimeErrors === 0);

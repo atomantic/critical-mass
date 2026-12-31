@@ -64,6 +64,13 @@ describe('coinbase engine graceful shutdown', () => {
     assert.ok(callLog.includes('shutdownAllBuffers'), 'shutdownAllBuffers must be called even when an engine.stop() rejects');
     assert.ok(callLog.includes('ipcServer.stop'), 'ipcServer.stop must be called even when an engine.stop() rejects');
     assert.deepEqual(exitCodes, [0], 'shutdown exits with code 0 after completing teardown');
+
+    const at = (entry) => callLog.indexOf(entry);
+    assert.ok(at('ipcServer.setShuttingDown') >= 0, 'intake is closed during shutdown');
+    assert.ok(at('ipcServer.setShuttingDown') < at('cancelStarts'), 'intake closes before starts are cancelled');
+    assert.ok(at('ipcServer.setShuttingDown') < at('eth-stop'), 'intake closes before engines stop');
+    assert.ok(at('ipcServer.flush') >= 0, 'IPC frames are flushed');
+    assert.ok(at('ipcServer.flush') < at('ipcServer.stop'), 'IPC frames flush before the server closes');
   });
 
   it('shuts down idempotently when duplicate signals arrive', async () => {
@@ -99,7 +106,7 @@ describe('coinbase engine graceful shutdown', () => {
     assert.deepEqual(exitCodes, [0]);
   });
 
-  it('closes IPC server intake immediately, refusing subsequent requests', async (t) => {
+  it('closes IPC server intake immediately, refusing subsequent requests', { timeout: 5000 }, async (t) => {
     const net = require('node:net');
     const reservation = net.createServer();
     await new Promise((resolve) => reservation.listen(0, '127.0.0.1', resolve));
@@ -120,23 +127,34 @@ describe('coinbase engine graceful shutdown', () => {
     const first = await client.request('regime:status', {}, 'test', 'BTC-USD', 1000);
     assert.equal(first.status, 'ok');
 
+    // Hold shutdown inside its first bounded step, so the request below lands mid-shutdown.
+    const startsEntered = deferred();
+    const releaseStarts = deferred();
     const exitCodes = [];
     const coordinator = createEngineShutdown({
       ipcServer: server,
       regimeEngines: new Map(),
+      cancelStarts: async () => {
+        startsEntered.resolve();
+        await releaseStarts.promise;
+      },
       logger: { info: () => {}, error: () => {}, warn: () => {} },
       exit: (code) => exitCodes.push(code),
     });
 
-    // Mark intake closed through coordinator
-    server.setShuttingDown(true);
+    const shutdownPromise = coordinator.shutdown('SIGTERM');
+    try {
+      await startsEntered.promise;
 
-    const refused = await client.request('regime:status', {}, 'test', 'BTC-USD', 1000);
-    assert.equal(refused.success, false);
-    assert.equal(refused.code, 'engine-shutting-down');
-    assert.match(refused.error, /shutting down/i);
+      const refused = await client.request('regime:status', {}, 'test', 'BTC-USD', 1000);
+      assert.equal(refused.success, false);
+      assert.equal(refused.code, 'engine-shutting-down');
+      assert.match(refused.error, /shutting down/i);
+    } finally {
+      releaseStarts.resolve();
+    }
 
-    await coordinator.shutdown('SIGTERM');
+    await shutdownPromise;
     assert.deepEqual(exitCodes, [0]);
   });
 
