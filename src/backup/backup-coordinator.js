@@ -109,7 +109,7 @@ const performBackup = async ({
           return create();
         },
       });
-      if (result?.success !== true) result = { success: false, code: 'backup-failed', error: result?.error || 'Backup returned no success acknowledgement' };
+      if (result?.success !== true) result = { success: false, code: result?.code || 'backup-failed', error: result?.error || 'Backup returned no success acknowledgement' };
     } catch (err) {
       result = { success: false, code: copying ? 'backup-failed' : 'writers-not-quiesced', error: err.message };
       logger.error(`Backup ${kind} failed: ${err.message}`, { action: 'create-backup', kind });
@@ -122,7 +122,7 @@ const performBackup = async ({
       releaseWriteFence();
       try {
         result = await finalize(result);
-        if (result?.success !== true) result = { success: false, code: 'backup-failed', error: result?.error || 'Backup finalization returned no success acknowledgement' };
+        if (result?.success !== true) result = { success: false, code: result?.code || 'backup-failed', error: result?.error || 'Backup finalization returned no success acknowledgement' };
       } catch (err) {
         result = { success: false, code: 'backup-failed', error: err.message };
         logger.error(`Backup ${kind} finalization failed: ${err.message}`, { action: 'create-backup', kind });
@@ -144,9 +144,9 @@ const performBackup = async ({
 const createGatewayBackupRunner = ({
   exchangeIPCMap, featureWriters, configuredExchanges = getConfiguredExchanges,
   drainWrites = drainPendingWrites, logger = createContextLogger({ module: 'backup-coordinator' }),
-}) => (kind, create, { stopGatewayWriters = true, finalize = undefined } = {}) => performBackup({
+}) => (kind, create, { stopGatewayWriters = true, finalize = undefined, exchanges = undefined } = {}) => performBackup({
   kind, create, finalize, exchangeIPCMap,
-  configuredExchanges: configuredExchanges().filter((name) => exchangeIPCMap[name]),
+  configuredExchanges: (exchanges ?? configuredExchanges()).filter((name) => exchangeIPCMap[name]),
   drainPendingWrites: stopGatewayWriters ? drainWrites
     : (timeoutMs) => drainWrites(timeoutMs, (entry) => entry.label !== JOURNAL_WRITE_LABEL),
   gatewayWriters: stopGatewayWriters ? createGatewayWriters(featureWriters(), { reloadOnResume: false }) : [],

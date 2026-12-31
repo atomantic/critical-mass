@@ -567,7 +567,9 @@ describe('BTCPriceChart', () => {
     expect(Number(rule.getAttribute('y1'))).toBeCloseTo(5 + 225 * (264 / 528), 6)
     expect(within(container.querySelector('.reference-line')).getByText('Target $50,200')).toBeTruthy()
 
-    const candlesX = [...container.querySelectorAll('rect[stroke]')].map((r) => Number(r.getAttribute('x')))
+    const candlesX = [...container.querySelectorAll('path.candle-bodies')]
+      .flatMap((p) => [...p.getAttribute('d').matchAll(/M([^ ]+) /g)].map((m) => Number(m[1])))
+      .sort((a, b) => a - b)
     expect(candlesX).toHaveLength(5)
     expect(candlesX.every((x, i) => !i || x > candlesX[i - 1])).toBe(true)
 

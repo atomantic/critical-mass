@@ -18,6 +18,7 @@ import {
 } from '../utils/regimeCardState.mjs'
 import { fieldValue } from '../utils/regimeFieldValue.mjs'
 import { buildSavePayload } from '../utils/configSavePayload.mjs'
+import { buildConfigSaveSummary } from '../utils/configSaveDiff.mjs'
 import { useContext, useState, useRef, useMemo } from 'react'
 import { RouterContext } from '../lib/routerContext'
 import { parseSetupReturn } from '../utils/setupReturn.mjs'
@@ -37,6 +38,7 @@ import { getBaseCurrency, getQuoteCurrency } from '../utils/productId.mjs'
 import { AGGRESSIVENESS_LEVEL_META, detectAggressivenessLevel } from './regime/aggressiveness'
 import { PRESET_FIELDS, REGIME_FIELDS } from '../../../shared/regime-fields.mjs'
 import { formatDurationBound, validateNumericField } from '../utils/formValidation.mjs'
+import { computeConfigEditorDiff } from '../utils/settingsDiff.mjs'
 
 const EDITABLE_NUMERIC_REGIME_FIELDS_BY_KEY = new Map(
   REGIME_FIELDS
@@ -155,6 +157,10 @@ function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = nul
   const errorKeys = useMemo(() => Object.keys(activeFieldErrors), [activeFieldErrors])
   const quoteCurrency = getQuoteCurrency(config?.productId)
   const baseCurrency = getBaseCurrency(config?.productId)
+  const { dirtyCards } = useMemo(
+    () => computeConfigEditorDiff({ draft: config, baseline, baseCurrency, quoteCurrency }),
+    [config, baseline, baseCurrency, quoteCurrency],
+  )
 
   const trimmedSearch = searchQuery.trim()
   const searchGroups = useMemo(
@@ -184,6 +190,17 @@ function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = nul
     }
     return { id: tab.id, label: tab.label, badge }
   }), [config, baseline, errorKeys])
+
+  const saveSummary = useMemo(
+    () => buildConfigSaveSummary({
+      draft,
+      baseline,
+      unappliedPayload,
+      baseCurrency,
+      quoteCurrency,
+    }),
+    [draft, baseline, unappliedPayload, baseCurrency, quoteCurrency],
+  )
 
   // The engine picks its paper or live executor when it starts, so a running
   // fund's Dry Run is fixed until it is stopped (the server refuses it too).
@@ -350,9 +367,7 @@ function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = nul
               colorOn="bg-yellow-500"
               hint={dryRunLocked ? dryRunHint : undefined}
             />
-            {!dryRunLocked && (
-              <span className="text-xs text-gray-400">Saves immediately</span>
-            )}
+            <span className="text-xs text-gray-400">Saves immediately</span>
           </div>
           <ClearableFilterInput
             ref={settingsFilterRef}
@@ -368,7 +383,10 @@ function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = nul
       </div>
 
       <Card>
-        <h2 className="text-lg font-semibold mb-3">Bot Configuration</h2>
+        <div className="flex flex-wrap items-baseline justify-between gap-2 mb-3">
+          <h2 className="text-lg font-semibold">Bot Configuration</h2>
+          <span className="text-xs text-gray-400">Staged until saved</span>
+        </div>
 
         {/* Compact Preset selector and Auto-follow bar */}
         <div className="bg-gray-900/50 border border-gray-700 rounded-md px-3.5 py-3 mb-4 space-y-3 text-xs">
@@ -489,7 +507,7 @@ function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = nul
                 </Button>
               </div>
               {productIdMatchesSearch && (
-                <SectionCard as="h3" title="Core Strategy · Volatility Clock">
+                <SectionCard as="h3" title="Core Strategy · Volatility Clock" dirty={dirtyCards.has('volatilityClock')}>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <FormInput
                       label="Product ID"
@@ -502,7 +520,7 @@ function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = nul
                 </SectionCard>
               )}
               {searchGroups.map(group => (
-                <SectionCard as="h3" key={`${group.tabId}-${group.cardId}`} title={`${group.tabLabel} · ${group.cardTitle}`}>
+                <SectionCard as="h3" key={`${group.tabId}-${group.cardId}`} title={`${group.tabLabel} · ${group.cardTitle}`} dirty={dirtyCards.has(group.cardId)}>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     {group.fields.map(field => (
                       <RegimeField
@@ -528,10 +546,10 @@ function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = nul
                 hidden={activeTab !== 'core'}
                 className="grid grid-cols-1 lg:grid-cols-2 gap-4"
               >
-                <VolatilityClockCard config={config} regimeConfig={regimeConfig} quoteCurrency={quoteCurrency} handleChange={handleChange} handleRegimeChange={handleRegimeChange} fieldErrors={activeFieldErrors} productIdLocked={productIdLocked} />
-                <RegimeScalingCard regimeConfig={regimeConfig} quoteCurrency={quoteCurrency} handleRegimeChange={handleRegimeChange} fieldErrors={activeFieldErrors} />
-                <EntryModeLadderCard regimeConfig={regimeConfig} quoteCurrency={quoteCurrency} handleRegimeChange={handleRegimeChange} fieldErrors={activeFieldErrors} />
-                <TakeProfitCard regimeConfig={regimeConfig} baseCurrency={baseCurrency} handleRegimeChange={handleRegimeChange} fieldErrors={activeFieldErrors} />
+                <VolatilityClockCard config={config} regimeConfig={regimeConfig} quoteCurrency={quoteCurrency} handleChange={handleChange} handleRegimeChange={handleRegimeChange} fieldErrors={activeFieldErrors} productIdLocked={productIdLocked} dirty={dirtyCards.has('volatilityClock')} />
+                <RegimeScalingCard regimeConfig={regimeConfig} quoteCurrency={quoteCurrency} handleRegimeChange={handleRegimeChange} fieldErrors={activeFieldErrors} dirty={dirtyCards.has('regimeScaling')} />
+                <EntryModeLadderCard regimeConfig={regimeConfig} quoteCurrency={quoteCurrency} handleRegimeChange={handleRegimeChange} fieldErrors={activeFieldErrors} dirty={dirtyCards.has('entryModeLadder')} />
+                <TakeProfitCard regimeConfig={regimeConfig} baseCurrency={baseCurrency} handleRegimeChange={handleRegimeChange} fieldErrors={activeFieldErrors} dirty={dirtyCards.has('takeProfit')} />
               </div>
 
               <div
@@ -541,8 +559,8 @@ function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = nul
                 hidden={activeTab !== 'automation'}
                 className="grid grid-cols-1 lg:grid-cols-2 gap-4"
               >
-                <TpAutoManagementCard regimeConfig={regimeConfig} handleRegimeChange={handleRegimeChange} fieldErrors={activeFieldErrors} />
-                <SizeAutoManagementCard regimeConfig={regimeConfig} quoteCurrency={quoteCurrency} handleRegimeChange={handleRegimeChange} fieldErrors={activeFieldErrors} />
+                <TpAutoManagementCard regimeConfig={regimeConfig} handleRegimeChange={handleRegimeChange} fieldErrors={activeFieldErrors} dirty={dirtyCards.has('tpAutoManagement')} />
+                <SizeAutoManagementCard regimeConfig={regimeConfig} quoteCurrency={quoteCurrency} handleRegimeChange={handleRegimeChange} fieldErrors={activeFieldErrors} dirty={dirtyCards.has('sizeAutoManagement')} />
                 <MacroRegimeCard regimeConfig={regimeConfig} handleRegimeChange={handleRegimeChange} fieldErrors={activeFieldErrors} disclosure={disclosure} />
               </div>
 
@@ -553,7 +571,7 @@ function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = nul
                 hidden={activeTab !== 'risk'}
                 className="grid grid-cols-1 lg:grid-cols-2 gap-4"
               >
-                <RiskCapsCard regimeConfig={regimeConfig} baseCurrency={baseCurrency} quoteCurrency={quoteCurrency} handleRegimeChange={handleRegimeChange} fieldErrors={activeFieldErrors} />
+                <RiskCapsCard regimeConfig={regimeConfig} baseCurrency={baseCurrency} quoteCurrency={quoteCurrency} handleRegimeChange={handleRegimeChange} fieldErrors={activeFieldErrors} dirty={dirtyCards.has('riskCaps')} />
                 <SafetyTailEventsCard regimeConfig={regimeConfig} handleRegimeChange={handleRegimeChange} fieldErrors={activeFieldErrors} disclosure={disclosure} />
               </div>
 
@@ -565,7 +583,7 @@ function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = nul
                 className="grid grid-cols-1 lg:grid-cols-2 gap-4"
               >
                 <RegimeDetectionCard regimeConfig={regimeConfig} handleRegimeChange={handleRegimeChange} fieldErrors={activeFieldErrors} disclosure={disclosure} />
-                <CelestialHierarchyCard regimeConfig={regimeConfig} baseCurrency={baseCurrency} handleRegimeChange={handleRegimeChange} fieldErrors={activeFieldErrors} />
+                <CelestialHierarchyCard regimeConfig={regimeConfig} baseCurrency={baseCurrency} handleRegimeChange={handleRegimeChange} fieldErrors={activeFieldErrors} dirty={dirtyCards.has('celestialHierarchy')} />
                 <OrderExecutionCard regimeConfig={regimeConfig} handleRegimeChange={handleRegimeChange} fieldErrors={activeFieldErrors} disclosure={disclosure} />
                 <SystemHealthCard regimeConfig={regimeConfig} handleRegimeChange={handleRegimeChange} fieldErrors={activeFieldErrors} disclosure={disclosure} />
               </div>
@@ -588,6 +606,9 @@ function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = nul
         onSave={handleSave}
         onDiscard={handleReset}
         saveLabel="Save Configuration"
+        statusMessage={saveSummary.statusMessage}
+        diffItems={saveSummary.diffItems}
+        diffNote={saveSummary.diffNote}
         hint={presetStaged ? `${presetLabel} preset staged` : undefined}
         // Tight below sm so the two buttons share a row and the bar stays under 100px.
         containerClassName="mt-4 max-sm:px-2 max-sm:py-2"

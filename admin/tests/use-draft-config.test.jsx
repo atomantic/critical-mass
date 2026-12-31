@@ -2,7 +2,6 @@ import { act, renderHook, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { ToastProvider } from '../src/components/ui/Toast'
 import { useDraftConfig } from '../src/hooks/useDraftConfig'
-import { deferred } from './fixtures/deferred'
 
 const beforeUnload = () => !window.dispatchEvent(new Event('beforeunload', { cancelable: true }))
 
@@ -41,7 +40,7 @@ describe('useDraftConfig', () => {
   })
 
   it('serializes same-turn submissions and retains the confirmed value across an overlapping read', async () => {
-    const write = deferred()
+    const write = Promise.withResolvers()
     const save = vi.fn(() => write.promise)
     const { result, rerender } = renderHook(useDraftConfig, {
       initialProps: { saved: { limit: 7 }, save },
@@ -75,7 +74,7 @@ describe('useDraftConfig', () => {
   })
 
   it('keeps all unsubmitted values and newer edits after a partial acknowledgement', async () => {
-    const write = deferred()
+    const write = Promise.withResolvers()
     const save = vi.fn(() => write.promise)
     const { result } = renderHook(useDraftConfig, {
       initialProps: { saved: { spacing: 5, size: 20 }, save, allowEditsDuringSave: true },
@@ -97,7 +96,7 @@ describe('useDraftConfig', () => {
   })
 
   it('does not apply an old write after the settings scope changes and returns', async () => {
-    const write = deferred()
+    const write = Promise.withResolvers()
     const save = vi.fn(() => write.promise)
     const { result, rerender } = renderHook(useDraftConfig, {
       initialProps: { saved: { limit: 7 }, save, scope: 'available' },
@@ -118,7 +117,7 @@ describe('useDraftConfig', () => {
   })
 
   it('keeps a failed draft and uses the server reason while a later retry remains available', async () => {
-    const write = deferred()
+    const write = Promise.withResolvers()
     const save = vi.fn().mockReturnValueOnce(write.promise).mockResolvedValueOnce({ limit: 9 })
     const { result, rerender } = renderHook(useDraftConfig, {
       initialProps: { saved: { limit: 7 }, save },

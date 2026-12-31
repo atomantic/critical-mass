@@ -42,14 +42,14 @@ describe('flush result handling (issue #451)', () => {
 
     const gatewayToast = flushResultToast({ success: true }, 'critical-mass')
     assert.equal(gatewayToast.type, 'success')
-    assert.equal(gatewayToast.title, 'Logs Flushed')
-    assert.match(gatewayToast.message, /saved service logs for Gateway/)
-    assert.doesNotMatch(gatewayToast.message, /critical-mass|PM2/i)
+    assert.equal(gatewayToast.title, 'Saved Logs Deleted')
+    assert.match(gatewayToast.message, /Deleted saved logs for Gateway/)
+    assert.doesNotMatch(gatewayToast.message, /critical-mass|PM2|\.gz|logs folder|clear/i)
 
     const exchangeToast = flushResultToast({ success: true }, 'critical-mass-coinbase', 'coinbase')
     assert.equal(exchangeToast.type, 'success')
-    assert.match(exchangeToast.message, /saved service logs for Coinbase exchange engine/)
-    assert.doesNotMatch(exchangeToast.message, /critical-mass|PM2/i)
+    assert.match(exchangeToast.message, /Deleted saved logs for Coinbase exchange engine/)
+    assert.doesNotMatch(exchangeToast.message, /critical-mass|PM2|\.gz|logs folder|clear/i)
   })
 
   it('builds an error toast for success:false, naming the reason when present', async () => {
@@ -57,14 +57,14 @@ describe('flush result handling (issue #451)', () => {
 
     const withReason = flushResultToast({ success: false, reason: 'exit code 1' }, 'critical-mass')
     assert.equal(withReason.type, 'error')
-    assert.equal(withReason.title, 'Flush Failed')
-    assert.match(withReason.message, /saved service logs for Gateway/)
+    assert.equal(withReason.title, 'Delete Failed')
+    assert.match(withReason.message, /Failed to delete saved logs for Gateway/)
     assert.match(withReason.message, /exit code 1/)
-    assert.doesNotMatch(withReason.message, /critical-mass|PM2/i)
+    assert.doesNotMatch(withReason.message, /critical-mass|PM2|\.gz|logs folder|clear/i)
 
     const withoutReason = flushResultToast({ success: false }, 'critical-mass')
     assert.equal(withoutReason.type, 'error')
-    assert.match(withoutReason.message, /saved service logs for Gateway/)
-    assert.doesNotMatch(withoutReason.message, /undefined|critical-mass|PM2/i)
+    assert.match(withoutReason.message, /Failed to delete saved logs for Gateway/)
+    assert.doesNotMatch(withoutReason.message, /undefined|critical-mass|PM2|\.gz|logs folder|clear/i)
   })
 })

@@ -110,7 +110,9 @@ it('submits once and keeps the form busy until the created-fund refresh finishes
 
   const submitButton = screen.getByRole('button', { name: 'Create Fund' })
   await waitFor(() => expect(submitButton.disabled).toBe(false))
-  const form = submitButton.closest('form')
+  const form = submitButton.form
+  expect(form).toBeTruthy()
+  expect(submitButton.getAttribute('form')).toBe('add-fund-form')
   act(() => {
     fireEvent.submit(form)
     fireEvent.submit(form)
@@ -269,26 +271,28 @@ it('shows exchange key readiness, warns in dry-run and live mode without keys, a
   const onCreated = vi.fn()
   render(<AddFundModal open exchanges={[]} onCreated={onCreated} />)
 
-  // Coinbase starts unconfigured with direct link to /keys/coinbase
+  // Coinbase starts unconfigured with one contextual status callout and one Configure keys link
   expect(await screen.findByText('Not configured')).toBeTruthy()
-  expect(screen.getByRole('link', { name: 'Configure keys' }).getAttribute('href')).toBe('/keys/coinbase')
+  const configureLinks = screen.getAllByRole('link', { name: /Configure.*keys/i })
+  expect(configureLinks).toHaveLength(1)
+  expect(configureLinks[0].textContent).toBe('Configure keys')
+  expect(configureLinks[0].getAttribute('href')).toBe('/keys/coinbase')
 
-  // The missing-keys warning shows in dry-run mode (checked by default), since the engine refuses to start either mode without keys
+  // The missing-keys explanation shows in dry-run mode (checked by default), since the engine refuses to start either mode without keys
   const missingKeysCopy = 'Starting a Coinbase fund requires configured Coinbase API keys, including in dry-run mode.'
-  expect((await screen.findByRole('alert')).textContent).toContain(missingKeysCopy)
-  expect(screen.getByRole('link', { name: 'Configure Coinbase keys' })).toBeTruthy()
+  expect(screen.getByText(missingKeysCopy)).toBeTruthy()
 
-  // Unchecking dry-run keeps the same warning in live mode
+  // Unchecking dry-run keeps the same explanation in live mode
   const dryRunCheckbox = screen.getByLabelText(/Start in dry-run mode/)
   fireEvent.click(dryRunCheckbox)
   expect(dryRunCheckbox.checked).toBe(false)
-  expect((await screen.findByRole('alert')).textContent).toContain(missingKeysCopy)
+  expect(screen.getByText(missingKeysCopy)).toBeTruthy()
 
-  // Switching to Gemini updates key readiness to Configured and clears the warning
+  // Switching to Gemini updates key readiness to Configured and clears the missing-keys explanation
   fireEvent.change(screen.getByLabelText('Exchange'), { target: { value: 'gemini' } })
   expect(await screen.findByText('Configured')).toBeTruthy()
   expect(screen.getByRole('link', { name: 'Manage keys' }).getAttribute('href')).toBe('/keys/gemini')
-  expect(screen.queryByRole('alert')).toBeNull()
+  expect(screen.queryByText(/requires configured .* API keys/)).toBeNull()
 
   // Selecting Aggressive preset sends its parameters in regime
   fireEvent.click(screen.getByRole('button', { name: 'Aggressive' }))
@@ -327,7 +331,7 @@ it('blocks fund creation while aggressiveness presets are pending and submits on
   expect(screen.getByText(/Loading global preset parameters/)).toBeTruthy()
 
   // Even a direct form submit must not fall back to server defaults while presets are pending.
-  fireEvent.submit(submitButton.closest('form'))
+  fireEvent.submit(submitButton.form)
   expect(postMock).not.toHaveBeenCalled()
 
   await act(async () => {
@@ -365,7 +369,7 @@ it('exposes retry on preset fetch failure and blocks Create until retry succeeds
   const submitButton = screen.getByRole('button', { name: 'Create Fund' })
   expect(submitButton.disabled).toBe(true)
 
-  fireEvent.submit(submitButton.closest('form'))
+  fireEvent.submit(submitButton.form)
   expect(postMock).not.toHaveBeenCalled()
 
   fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
@@ -401,7 +405,7 @@ it('blocks Create when the selected aggressiveness preset is missing from the se
   expect(submitButton.disabled).toBe(true)
   expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy()
 
-  fireEvent.submit(submitButton.closest('form'))
+  fireEvent.submit(submitButton.form)
   expect(postMock).not.toHaveBeenCalled()
 
   // Selecting an available preset (Conservative) enables creation and submits its parameters.
@@ -444,8 +448,8 @@ it('saves edited draft fields to sessionStorage and navigates directly to Exchan
   fireEvent.click(screen.getByRole('button', { name: 'Aggressive' }))
   fireEvent.click(screen.getByLabelText(/Start in dry-run mode/))
 
-  // Clicking Configure Coinbase keys in the missing-keys warning saves the draft and navigates directly.
-  const configureExchangeLink = screen.getByRole('link', { name: 'Configure Coinbase keys' })
+  // Clicking Configure keys in the consolidated status callout saves the draft and navigates directly.
+  const configureExchangeLink = screen.getByRole('link', { name: 'Configure keys' })
   expect(configureExchangeLink.getAttribute('href')).toBe('/keys/coinbase?returnTo=%2Fcoinbase%2FBTC-USDC&resume=add-fund')
   fireEvent.click(configureExchangeLink)
 
@@ -553,7 +557,7 @@ it('blocks Configure keys navigation synchronously and while fund creation POST 
 
   const submitButton = screen.getByRole('button', { name: 'Create Fund' })
   await waitFor(() => expect(submitButton.disabled).toBe(false))
-  const form = submitButton.closest('form')
+  const form = submitButton.form
   const keysLink = screen.getByRole('link', { name: 'Configure keys' })
 
   // Same-tick synchronous submit + Configure keys click must be blocked by submittingRef.

@@ -634,8 +634,7 @@ describe('reconcileTick orphaned entry/ladder sweep (issue #673)', () => {
   });
 
   it('batches orphaned getOrder lookups up to 8 concurrent calls without exceeding the batch bound', async () => {
-    const { deferred } = require('./helpers/deferred');
-    /** @type {Map<string, ReturnType<typeof deferred>>} */
+    /** @type {Map<string, PromiseWithResolvers<any>>} */
     const gates = new Map();
     const started = [];
     const restoreCalls = [];
@@ -648,7 +647,7 @@ describe('reconcileTick orphaned entry/ladder sweep (issue #673)', () => {
         started.push(orderId);
         inFlight++;
         if (inFlight > peakInFlight) peakInFlight = inFlight;
-        const gate = deferred();
+        const gate = Promise.withResolvers();
         gates.set(orderId, gate);
         try {
           return await gate.promise;
@@ -694,8 +693,7 @@ describe('reconcileTick orphaned entry/ladder sweep (issue #673)', () => {
   });
 
   it('processes mixed failures and out-of-order fills deterministically and skips orders claimed during the batch await', async () => {
-    const { deferred } = require('./helpers/deferred');
-    /** @type {Map<string, ReturnType<typeof deferred>>} */
+    /** @type {Map<string, PromiseWithResolvers<any>>} */
     const gates = new Map();
     const booked = [];
 
@@ -716,7 +714,7 @@ describe('reconcileTick orphaned entry/ladder sweep (issue #673)', () => {
         if (!orderId.startsWith('mix-')) {
           return { orderId, side: 'SELL', status: 'OPEN', filledSize: 0 };
         }
-        const gate = deferred();
+        const gate = Promise.withResolvers();
         gates.set(orderId, gate);
         return gate.promise;
       },

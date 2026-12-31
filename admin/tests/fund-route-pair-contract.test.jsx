@@ -164,7 +164,7 @@ it.each([
   [regimePair, '/charts', 'Regime Engine is not running', '/candles', undefined, `/coinbase/${regimePair}`],
   [regimePair, '/cost-basis', 'Regime Engine is not running', '/regime/fills/cycles', undefined, `/coinbase/${regimePair}`],
   [regimePair, '/keys', 'Coinbase Advanced Trade API', '/keys', undefined, '/keys/coinbase'],
-  [regimePair, '/logs', 'Tail:'],
+  [regimePair, '/logs', 'Lines:'],
 ])('opens %s%s with the selected fund', async (pair, tab, visible, endpoint, action, landsAt) => {
   selectedPair = pair
   await mount(`/coinbase/${pair}${tab}`)

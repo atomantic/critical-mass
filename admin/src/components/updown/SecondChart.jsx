@@ -1,6 +1,6 @@
 import { memo, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import SegmentedControl from '../ui/SegmentedControl'
-import StatusAlert from '../ui/StatusAlert'
+import RetryBanner from '../ui/RetryBanner'
 import Card from '../ui/Card'
 import { AlertTriangle } from '../icons'
 import { CartesianChart } from '../charts/primitives/CartesianChart'
@@ -30,6 +30,13 @@ const MAIN_MARGIN = { top: 5, right: 5, bottom: 0, left: 5 }
 const VOLUME_MARGIN = { top: 2, right: 5, bottom: 0, left: 5 }
 const VOLUME_X_AXIS = { dataKey: 'chartIndex', hide: true }
 const Y_WIDTH = 70
+const PRICE_PLOT_HEIGHT = 240
+const VOLUME_PLOT_HEIGHT = 60
+// Reserve both plot heights plus their collapsed "View ... data" footer rows
+// (matching BTCPriceChart's CHART_FOOTER_HEIGHT = 22) so loading/error states
+// do not jump when SecondPricePlots mounts.
+const CHART_FOOTER_HEIGHT = 22
+const PLOT_SHELL_MIN_HEIGHT = PRICE_PLOT_HEIGHT + VOLUME_PLOT_HEIGHT + CHART_FOOTER_HEIGHT * 2
 
 const usd0 = (value) => formatUsd(value, { decimals: 0 })
 const signed = (value) => formatUsd(value, { decimals: 0, signed: true })
@@ -163,8 +170,7 @@ function buildVolumeSummary(slots, interval) {
     : [`No trading volume recorded across ${slots.length} ${interval}s slots from ${formatSlotTime(start)} to ${formatSlotTime(end)}.`]
 }
 
-const SecondPricePlots = memo(function SecondPricePlots({ slots, floor, ceiling, interval, range }) {
-  const domain = useMemo(() => priceDomain(slots), [slots])
+const SecondPricePlots = memo(function SecondPricePlots({ slots, domain, floor, ceiling, interval, range }) {
   const peakVolume = useMemo(() => peakSlotVolume(slots), [slots])
   const xAxis = useMemo(() => ({
     dataKey: 'chartIndex', tickFormatter: i => (slots[i] ? formatDateTime(slots[i].t, 'clock24') : ''), tick: AXIS_TICK, interval: 'preserveStartEnd',
@@ -261,13 +267,13 @@ const SecondPricePlots = memo(function SecondPricePlots({ slots, floor, ceiling,
     <>
       <CartesianChart
         ariaLabel={`BTC ${interval}s price chart`}
-        data={slots} height={240} margin={MAIN_MARGIN} grid={GRID} xAxis={xAxis} yAxes={yAxes} tooltip={tooltip}
+        data={slots} height={PRICE_PLOT_HEIGHT} margin={MAIN_MARGIN} grid={GRID} xAxis={xAxis} yAxes={yAxes} tooltip={tooltip}
         series={SERIES} referenceLines={referenceLines} underlay={<HeikinAshiRenderer data={slots} fields={OHLC} />}
         dataAlternative={priceDataAlternative}
       />
       <CartesianChart
         ariaLabel={`BTC ${interval}s volume chart`}
-        data={slots} height={60} margin={VOLUME_MARGIN} xAxis={VOLUME_X_AXIS} yAxes={volumeYAxes}
+        data={slots} height={VOLUME_PLOT_HEIGHT} margin={VOLUME_MARGIN} xAxis={VOLUME_X_AXIS} yAxes={volumeYAxes}
         tooltip={volumeTooltip} series={VOLUME_SERIES} underlay={<VolumeRenderer data={slots} />}
         dataAlternative={volumeDataAlternative}
       />
@@ -280,7 +286,7 @@ function SecondChart({ contract, held }) {
   const [interval, setIntervalSeconds] = useState(1)
   const [range, setRange] = useState(300)
   const slotMs = interval * 1000
-  const { bars, index, nowMs, ages, error, clock, dirty } = useBtcSeconds(range, { slotMs })
+  const { bars, index, nowMs, ages, error, retry, clock, dirty } = useBtcSeconds(range, { slotMs })
 
   const chooseInterval = (next) => {
     setIntervalSeconds(next)
@@ -319,6 +325,8 @@ function SecondChart({ contract, held }) {
     slotsCacheRef.current = { slots: nextSlots, bars, index }
     return nextSlots
   }, [bars, index, interval, range, slotNow, dirty])
+  const domain = useMemo(() => priceDomain(slots), [slots])
+  const hasPlotData = domain !== null
   const { floor, ceiling } = bounds ?? {}
 
   const rangeOptions = useMemo(
@@ -369,10 +377,40 @@ function SecondChart({ contract, held }) {
         </span>
       </div>
 
-      {error && <StatusAlert tone="error" variant="inline" className="text-xs mb-2">1-second feed: {error}</StatusAlert>}
-      {!error && !bars.length && <div className="text-gray-400 text-sm text-center py-12">Waiting for trades…</div>}
+      {error && hasPlotData && (
+        <RetryBanner
+          variant="inline"
+          tone="error"
+          size="xs"
+          className="text-xs mb-2"
+          message={<>1-second feed: {error}</>}
+          onRetry={retry}
+        />
+      )}
 
-      <SecondPricePlots slots={slots} floor={floor} ceiling={ceiling} interval={interval} range={range} />
+      {!hasPlotData ? (
+        <div
+          data-testid="second-chart-placeholder"
+          className="flex items-center justify-center"
+          style={{ minHeight: PLOT_SHELL_MIN_HEIGHT }}
+        >
+          {error ? (
+            <RetryBanner
+              variant="page"
+              className="py-6"
+              message={<>1-second feed: {error}</>}
+              onRetry={retry}
+              size="compact"
+            />
+          ) : (
+            <div className="text-gray-400 text-sm text-center">Waiting for trades…</div>
+          )}
+        </div>
+      ) : (
+        <div style={{ minHeight: PLOT_SHELL_MIN_HEIGHT }}>
+          <SecondPricePlots slots={slots} domain={domain} floor={floor} ceiling={ceiling} interval={interval} range={range} />
+        </div>
+      )}
 
       {bounds && (
         <div data-testid="second-bounds" className="mt-2 text-xs font-mono text-gray-300">

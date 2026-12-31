@@ -5,7 +5,7 @@
  * on string ID/text fields.
  */
 
-const { parseFillsQuery } = require('./transactions-regime-query');
+const { EXPORT_PAGE_SIZE, parseFillsQuery } = require('./transactions-regime-query');
 
 const EXPORT_FORMATS = new Set(['csv', 'json']);
 const FORMULA_PREFIX_RE = /^(?:[\t\r\n]|[\s]*[=+\-@])/;
@@ -137,7 +137,8 @@ function parseExportQuery(input = {}) {
   const parsed = parseFillsQuery({
     paged: true,
     page: 0,
-    pageSize: 100,
+    pageSize: EXPORT_PAGE_SIZE,
+    exportMode: true,
     side: input.side,
     cycle: input.cycle,
     search: input.search,
@@ -145,19 +146,16 @@ function parseExportQuery(input = {}) {
     to: input.to,
     sortField: input.sortField,
     sortDir: input.sortDir,
-    cycleOptionsPaged: true,
-    cycleLimit: 1,
-  });
+  }, { maxPageSize: EXPORT_PAGE_SIZE, allowExportMode: true });
   if (parsed.success === false) return parsed;
   const baseQuery = {
     paged: true,
-    pageSize: 100,
+    pageSize: EXPORT_PAGE_SIZE,
+    exportMode: true,
     side: parsed.side,
     cycle: parsed.cycle,
     sortField: parsed.sortField,
     sortDir: parsed.sortDir,
-    cycleOptionsPaged: true,
-    cycleLimit: 1,
     ...(parsed.search ? { search: parsed.search } : {}),
     ...(parsed.from !== undefined ? { from: parsed.from } : {}),
     ...(parsed.to !== undefined ? { to: parsed.to } : {}),
@@ -194,12 +192,12 @@ function buildExportFilename(exchange, pair, format, now = new Date()) {
  * never mix live holdback prices across pages or diverge from page 0's summary.
  * Returns a positive number when a live price was active, `null` when no live
  * price was available, or `undefined` when no valuation price could be inferred.
- * @param {Array<Array<Record<string, unknown>>>} pages
+ * @param {Array<Record<string, unknown>>} firstPageRows
  * @param {Record<string, unknown> | null} summary
  * @param {unknown} valuationPrice
  * @returns {number | null | undefined}
  */
-function resolveExportValuationPrice(pages, summary, valuationPrice) {
+function resolveExportValuationPrice(firstPageRows, summary, valuationPrice) {
   if (typeof valuationPrice === 'number' && Number.isFinite(valuationPrice) && valuationPrice > 0) {
     return valuationPrice;
   }
@@ -213,7 +211,7 @@ function resolveExportValuationPrice(pages, summary, valuationPrice) {
     }
     if (totalVal === null) return null;
   }
-  for (const row of pages[0] || []) {
+  for (const row of firstPageRows || []) {
     const qty = typeof row.holdbackAsset === 'number' ? row.holdbackAsset : NaN;
     if (!Number.isFinite(qty) || qty === 0) continue;
     if (typeof row.holdbackValue === 'number' && Number.isFinite(row.holdbackValue)) {
@@ -226,6 +224,45 @@ function resolveExportValuationPrice(pages, summary, valuationPrice) {
 }
 
 /**
+ * Compute holdback quote value for one quantity at a pinned valuation price.
+ * @param {unknown} qty
+ * @param {number | null} pinnedPrice
+ * @returns {number | null}
+ */
+function computePinnedHoldbackValue(qty, pinnedPrice) {
+  if (qty === null || qty === undefined) return null;
+  if (qty === 0) return 0;
+  return typeof pinnedPrice === 'number' && typeof qty === 'number' && Number.isFinite(qty)
+    ? qty * pinnedPrice
+    : null;
+}
+
+/**
+ * Apply page 0's pinned valuation price to a single row from pages 1..N-1.
+ * Avoids cloning rows whose `holdbackValue` already matches the pinned value.
+ * @param {Record<string, unknown>} row
+ * @param {number | null | undefined} pinnedPrice
+ * @returns {Record<string, unknown>}
+ */
+function applyPinnedHoldbackToRow(row, pinnedPrice) {
+  if (pinnedPrice === undefined || !Object.hasOwn(row, 'holdbackAsset')) return row;
+  const nextValue = computePinnedHoldbackValue(row.holdbackAsset, pinnedPrice);
+  if (row.holdbackValue === nextValue) return row;
+  return { ...row, holdbackValue: nextValue };
+}
+
+/**
+ * Apply page 0's pinned valuation price to all rows in one page.
+ * @param {Array<Record<string, unknown>>} rows
+ * @param {number | null | undefined} pinnedPrice
+ * @returns {Array<Record<string, unknown>>}
+ */
+function pinExportPageHoldbackValuation(rows, pinnedPrice) {
+  if (pinnedPrice === undefined) return rows;
+  return rows.map(row => applyPinnedHoldbackToRow(row, pinnedPrice));
+}
+
+/**
  * Revalue holdback values on pages 1..N-1 using page 0's pinned valuation price
  * so every exported row matches page 0 and `summary.totalHoldbackValue`.
  * @param {Array<Array<Record<string, unknown>>>} pages
@@ -235,27 +272,15 @@ function resolveExportValuationPrice(pages, summary, valuationPrice) {
  */
 function pinExportHoldbackValuation(pages, summary, valuationPrice) {
   if (pages.length <= 1) return pages;
-  const pinnedPrice = resolveExportValuationPrice(pages, summary, valuationPrice);
+  const pinnedPrice = resolveExportValuationPrice(pages[0] || [], summary, valuationPrice);
   if (pinnedPrice === undefined) return pages;
-  const valueOf = (qty) => {
-    if (qty === null || qty === undefined) return null;
-    if (qty === 0) return 0;
-    return typeof pinnedPrice === 'number' && typeof qty === 'number' && Number.isFinite(qty)
-      ? qty * pinnedPrice
-      : null;
-  };
   return pages.map((rows, pageIndex) => (
-    pageIndex === 0
-      ? rows
-      : rows.map(row => (
-        Object.hasOwn(row, 'holdbackAsset')
-          ? { ...row, holdbackValue: valueOf(row.holdbackAsset) }
-          : row
-      ))
+    pageIndex === 0 ? rows : pinExportPageHoldbackValuation(rows, pinnedPrice)
   ));
 }
 
 module.exports = {
+  EXPORT_PAGE_SIZE,
   CSV_COLUMNS,
   CSV_HEADER_LINE,
   neutralizeCsvFormula,
@@ -263,5 +288,8 @@ module.exports = {
   formatFillCsvRow,
   parseExportQuery,
   buildExportFilename,
+  resolveExportValuationPrice,
+  applyPinnedHoldbackToRow,
+  pinExportPageHoldbackValuation,
   pinExportHoldbackValuation,
 };

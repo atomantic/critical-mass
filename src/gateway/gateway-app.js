@@ -290,6 +290,7 @@ const createGateway = () => {
     getGatewayWriters: () => createGatewayWriters(features.writers(), { reloadOnResume: true }),
     getBackupSchedulerStatus: () => backupScheduler.getStatus(),
     clearBackupFailure: () => backupScheduler.clearFailure('archive'),
+    clearFundStateBackupFailure: () => backupScheduler.clearFailure('fundState'),
   });
   require('../routes/exchange-routes')(routes, { ...sharedDeps, candleCache });
   require('../routes/regime-routes')(routes, sharedDeps);

@@ -193,18 +193,18 @@ describe('backup list refreshes', () => {
   it('keeps backup success and writer restart warnings visible together', async () => {
     const { routes } = await mount(BackupRestore)
     routes[createBackup] = { success: true, ...backup, warnings: [warning] }
-    await act(async () => { click('Create Backup Now') })
+    await act(async () => { click('Create Full Archive') })
     const notice = toast(/Backup created:/)
     expect(notice.className).toMatch(/yellow/)
     expect(notice.textContent).toContain(warning)
     expect(notice.textContent).toContain('Check engine status')
-    expect(button('Create Backup Now').disabled).toBe(false)
+    expect(button('Create Full Archive').disabled).toBe(false)
   })
 
   it('shows writer restart warnings when backup creation also fails', async () => {
     const { routes } = await mount(BackupRestore)
     routes[createBackup] = Response.json({ success: false, error: 'Synthetic archive failure', warnings: [warning] }, { status: 500 })
-    await act(async () => { click('Create Backup Now') })
+    await act(async () => { click('Create Full Archive') })
     const notice = toast(/Backup failed: Synthetic archive failure/)
     expect(notice.textContent).toContain(warning)
     expect(notice.textContent).toContain('Check engine status')
@@ -216,7 +216,7 @@ describe('backup list refreshes', () => {
     routes[createBackup] = backup
     const read = Promise.withResolvers()
     routes[readBackups] = () => read.promise
-    await act(async () => { click('Create Backup Now') })
+    await act(async () => { click('Create Full Archive') })
     await act(async () => { read.resolve(backupList([backup])) })
     expect(input('Max Backups').value).toBe('9')
     fireEvent.click(screen.getByRole('tab', { name: /Full Archives/ }))
@@ -229,7 +229,7 @@ describe('backup list refreshes', () => {
     routes[createBackup] = backup
     const read = Promise.withResolvers()
     routes[readBackups] = () => read.promise
-    await act(async () => { click('Create Backup Now') })
+    await act(async () => { click('Create Full Archive') })
     expect(calls.filter(request => request.method === 'GET')).toHaveLength(2)
     change('Max Backups', '9')
     routes[writeBackups] = { success: true, config: { ...backupConfig, maxBackups: 9 } }
@@ -246,7 +246,7 @@ describe('backup list refreshes', () => {
     routes[createBackup] = backup
     const stale = Promise.withResolvers()
     routes[readBackups] = () => stale.promise
-    await act(async () => { click('Create Backup Now') })
+    await act(async () => { click('Create Full Archive') })
     change('Max Backups', '9')
     fireEvent.blur(input('Max Backups'))
     const savedConfig = { ...backupConfig, maxBackups: 9 }
@@ -307,7 +307,7 @@ describe('backup list refreshes', () => {
     change('Max Backups', '9')
     routes[createBackup] = backup
     routes[readBackups] = new Response(null, { status: 503 })
-    await act(async () => { click('Create Backup Now') })
+    await act(async () => { click('Create Full Archive') })
     expect(input('Max Backups').value).toBe('9')
     expect(toast(/Backup created:/)).toBeTruthy()
     expect(screen.getByText(/Backup list may be out of date: Failed to load backups: the server is temporarily unavailable/)).toBeTruthy()

@@ -5,7 +5,6 @@ import { renderWithToasts as render } from './renderWithToasts'
 import BackupRestore from '../src/components/BackupRestore'
 import { jsonReply, mockApi } from './fixtures/vitestApi'
 import { formatDateTime } from '../src/utils/format.mjs'
-import { deferred } from './fixtures/deferred'
 
 
 const FILENAME = 'backup-2026-10-20.zip'
@@ -254,7 +253,7 @@ it('full archive Restore needs Confirm Restore; Cancel sends nothing; a 409 offe
 })
 
 it('Force Restore Anyway keeps focus and ignores repeat activation while the request is in flight', async () => {
-  const forced = deferred()
+  const forced = Promise.withResolvers()
   writeResponse = (url, options) => JSON.parse(options.body).force
     ? forced.promise
     : json(409, { code: 'writers-not-quiesced', unconfirmed: [{ exchange: 'coinbase', reason: 'ipc-timeout' }] })
@@ -280,7 +279,7 @@ it('Force Restore Anyway keeps focus and ignores repeat activation while the req
 it('announces the compatibility result politely and the fund removals as an alert', async () => {
   compatibility.funds = []
   compatibility.removedFunds = [{ exchange: 'gemini', pair: 'BTC-USD' }]
-  const held = deferred()
+  const held = Promise.withResolvers()
   mockApi(['GET /api/backups', `GET /api/backups/${FILENAME}/compatibility`], async url =>
     String(url).endsWith('/compatibility') ? held.promise : json(200, listing))
   render(<BackupRestore />)
@@ -427,7 +426,7 @@ it('a later clean backup dismisses the earlier sticky engine-status warning', as
   ]
   writeResponse = () => backupResponses.shift()
   render(<BackupRestore />)
-  const create = await screen.findByRole('button', { name: /Create Backup Now/ })
+  const create = await screen.findByRole('button', { name: /Create Full Archive/ })
   fireEvent.click(create)
   expect(await screen.findByText(/Check engine status before resuming trading/)).toBeTruthy()
   fireEvent.click(create)

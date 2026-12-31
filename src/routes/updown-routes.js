@@ -511,9 +511,9 @@ const registerUpdownRoutes = (app, deps) => {
   });
 
   // --- Trade History ---
-  app.get('/api/updown/trades', (req, res, next) => {
+  app.get('/api/updown/trades', async (req, res, next) => {
     try {
-      const { trades, summary, revision } = tradeLog.snapshot();
+      const { trades, summary, revision } = await tradeLog.snapshotAsync();
       const paging = parsePaging(req.query);
       const expectedRevision = typeof req.query?.revision === 'string' && req.query.revision.length > 0
         ? req.query.revision
@@ -580,7 +580,7 @@ const registerUpdownRoutes = (app, deps) => {
     const id = parseInt(req.params.id, 10);
     const body = req.body || {};
     try {
-      const existing = tradeLog.get(id);
+      const existing = await tradeLog.getAsync(id);
       if (!existing) return res.status(404).json({ success: false, error: 'Trade not found' });
       // Imported amounts are the app's fills; editing them would desync fills from pnl.
       if (existing.source === 'app-order-history' && (body.cost != null || body.returnAmount != null)

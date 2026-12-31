@@ -380,3 +380,229 @@ describe('coinbase getOrder response validation', () => {
     }
   });
 });
+
+describe('coinbase cancelOrders batch cancel', () => {
+  it('sends one batch_cancel request for a 30-rung ladder and preserves input order', async () => {
+    const adapter = createCoinbaseAdapter(keysPath);
+    const orderIds = Array.from({ length: 30 }, (_, i) => `rung-${i + 1}`);
+    const sentBodies = [];
+    global.fetch = fetchFixture(async (url, options) => {
+      assert.equal(new URL(url).pathname, '/api/v3/brokerage/orders/batch_cancel');
+      assert.equal(options.method, 'POST');
+      const body = parseFixtureJson(options.body);
+      sentBodies.push(body);
+      return {
+        ok: true,
+        status: 200,
+        statusText: 'OK',
+        json: async () => ({
+          // Return reversed order to verify mapping by order_id preserves input order.
+          results: [...body.order_ids].reverse().map((id) => ({ order_id: id, success: true })),
+        }),
+      };
+    });
+
+    const results = await adapter.cancelOrders(orderIds);
+    assert.equal(sentBodies.length, 1, '30 orders must fit in one batch_cancel POST');
+    assert.deepEqual(sentBodies[0].order_ids, orderIds);
+    assert.deepEqual(results, orderIds.map((orderId) => ({ orderId, success: true })));
+  });
+
+  it('chunks calls exceeding 100 order IDs and reports per-order failures or missing results', async () => {
+    const adapter = createCoinbaseAdapter(keysPath);
+    const orderIds = Array.from({ length: 105 }, (_, i) => `ord-${i + 1}`);
+    const chunkSizes = [];
+    global.fetch = fetchFixture(async (_url, options) => {
+      const body = parseFixtureJson(options.body);
+      chunkSizes.push(body.order_ids.length);
+      return {
+        ok: true,
+        status: 200,
+        statusText: 'OK',
+        json: async () => ({
+          results: body.order_ids
+            .filter((id) => id !== 'ord-104') // simulate omitted result entry
+            .map((id) => (
+              id === 'ord-2'
+                ? { order_id: id, success: false, failure_reason: 'ORDER_ALREADY_FILLED' }
+                : { order_id: id, success: true }
+            )),
+        }),
+      };
+    });
+
+    const results = await adapter.cancelOrders(orderIds);
+    assert.deepEqual(chunkSizes, [100, 5]);
+    assert.equal(results.length, 105);
+    assert.deepEqual(results[1], { orderId: 'ord-2', success: false, errorMessage: 'ORDER_ALREADY_FILLED' });
+    assert.deepEqual(results[103], { orderId: 'ord-104', success: false });
+    assert.deepEqual(results[104], { orderId: 'ord-105', success: true });
+  });
+
+  it('returns an empty array without calling fetch when orderIds is empty', async () => {
+    const adapter = createCoinbaseAdapter(keysPath);
+    let fetchCalls = 0;
+    global.fetch = fetchFixture(async () => {
+      fetchCalls++;
+      return { ok: true, status: 200, statusText: 'OK', json: async () => ({ results: [] }) };
+    });
+
+    assert.deepEqual(await adapter.cancelOrders([]), []);
+    assert.equal(fetchCalls, 0);
+  });
+
+  it('propagates auth denial errors from batch_cancel', async () => {
+    const adapter = createCoinbaseAdapter(keysPath);
+    global.fetch = fetchFixture(async () => ({
+      ok: false,
+      status: 401,
+      statusText: 'Unauthorized',
+      text: async () => 'Unauthorized',
+      json: async () => ({ message: 'Unauthorized' }),
+    }));
+
+    await assert.rejects(() => adapter.cancelOrders(['ord-1', 'ord-2']), { status: 401 });
+  });
+});
+
+describe('coinbase getOrders batch lookup', () => {
+  const { isIncomplete } = require('../src/adapters/base-adapter');
+
+  it('fetches 30 orders in one historical/batch GET and normalizes terminal details', async () => {
+    const adapter = createCoinbaseAdapter(keysPath);
+    const orderIds = Array.from({ length: 30 }, (_, i) => `rung-${i + 1}`);
+    const seenUrls = [];
+    global.fetch = fetchFixture(async (url, options) => {
+      assert.equal(options.method, 'GET');
+      const parsed = new URL(url);
+      assert.equal(parsed.pathname, '/api/v3/brokerage/orders/historical/batch');
+      seenUrls.push(parsed);
+      const requested = parsed.searchParams.getAll('order_ids');
+      return {
+        ok: true,
+        status: 200,
+        statusText: 'OK',
+        json: async () => ({
+          has_next: false,
+          orders: requested.map((id) => ({
+            order_id: id,
+            product_id: 'BTC-USDC',
+            side: 'BUY',
+            status: id === 'rung-2' ? 'FILLED' : 'CANCELLED',
+            filled_size: id === 'rung-2' ? '0.01' : (id === 'rung-3' ? '0.004' : '0'),
+            filled_value: id === 'rung-2' ? '500' : (id === 'rung-3' ? '200' : '0'),
+            average_filled_price: id === 'rung-2' || id === 'rung-3' ? '50000' : '0',
+            completion_percentage: id === 'rung-2' ? '100' : (id === 'rung-3' ? '40' : '0'),
+            total_fees: id === 'rung-2' ? '0.5' : (id === 'rung-3' ? '0.2' : '0'),
+            created_time: '2026-01-01T00:00:00.000Z',
+            client_order_id: `cid-${id}`,
+          })),
+        }),
+      };
+    });
+
+    const orders = await adapter.getOrders(orderIds);
+    assert.equal(seenUrls.length, 1, '30 IDs must fit in a single GET request');
+    assert.deepEqual(seenUrls[0].searchParams.getAll('order_ids'), orderIds);
+    assert.equal(isIncomplete(orders), false);
+    assert.equal(orders.length, 30);
+    const byId = new Map(orders.map((o) => [o.orderId, o]));
+    assert.equal(byId.get('rung-1').status, 'CANCELLED');
+    assert.equal(byId.get('rung-1').filledSize, 0);
+    assert.equal(byId.get('rung-2').status, 'FILLED');
+    assert.equal(byId.get('rung-2').filledSize, 0.01);
+    assert.equal(byId.get('rung-2').totalFees, 0.5);
+    assert.equal(byId.get('rung-3').status, 'CANCELLED');
+    assert.equal(byId.get('rung-3').filledSize, 0.004);
+    assert.equal(byId.get('rung-3').filledValue, 200);
+  });
+
+  it('chunks calls exceeding 50 order IDs, skips malformed filled_size rows, and ignores unrequested IDs', async () => {
+    const adapter = createCoinbaseAdapter(keysPath);
+    const orderIds = Array.from({ length: 55 }, (_, i) => `ord-${i + 1}`);
+    const chunkSizes = [];
+    global.fetch = fetchFixture(async (url) => {
+      const requested = new URL(url).searchParams.getAll('order_ids');
+      chunkSizes.push(requested.length);
+      return {
+        ok: true,
+        status: 200,
+        statusText: 'OK',
+        json: async () => ({
+          has_next: false,
+          orders: [
+            ...requested.map((id) => ({
+              order_id: id,
+              product_id: 'BTC-USDC',
+              side: 'BUY',
+              status: 'CANCELLED',
+              filled_size: id === 'ord-3' ? 'N/A' : '0',
+              filled_value: '0',
+              average_filled_price: '0',
+              completion_percentage: '0',
+              total_fees: '0',
+              created_time: '2026-01-01T00:00:00.000Z',
+            })),
+            {
+              order_id: 'stray-unrequested',
+              product_id: 'BTC-USDC',
+              side: 'BUY',
+              status: 'CANCELLED',
+              filled_size: '0',
+              created_time: '2026-01-01T00:00:00.000Z',
+            },
+          ],
+        }),
+      };
+    });
+
+    const orders = await adapter.getOrders(orderIds);
+    assert.deepEqual(chunkSizes, [50, 5]);
+    assert.equal(orders.length, 54, 'malformed ord-3 and stray-unrequested must be omitted');
+    assert.ok(!orders.some((o) => o.orderId === 'ord-3'));
+    assert.ok(!orders.some((o) => o.orderId === 'stray-unrequested'));
+  });
+
+  it('marks returned array incomplete when pagination stops early', async () => {
+    const adapter = createCoinbaseAdapter(keysPath);
+    global.fetch = fetchFixture(async () => ({
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      json: async () => ({
+        has_next: true,
+        cursor: '',
+        orders: [{
+          order_id: 'ord-1',
+          product_id: 'BTC-USDC',
+          side: 'BUY',
+          status: 'CANCELLED',
+          filled_size: '0',
+          created_time: '2026-01-01T00:00:00.000Z',
+        }],
+      }),
+    }));
+
+    const orders = await adapter.getOrders(['ord-1', 'ord-2']);
+    assert.equal(isIncomplete(orders), true);
+  });
+
+  it('returns empty array without calling fetch when orderIds is empty and propagates 401 auth denial', async () => {
+    const adapter = createCoinbaseAdapter(keysPath);
+    let fetchCalls = 0;
+    global.fetch = fetchFixture(async () => {
+      fetchCalls++;
+      return {
+        ok: false,
+        status: 401,
+        statusText: 'Unauthorized',
+        text: async () => 'Unauthorized',
+        json: async () => ({ message: 'Unauthorized' }),
+      };
+    });
+
+    assert.deepEqual(await adapter.getOrders([]), []);
+    assert.equal(fetchCalls, 0);
+    await assert.rejects(() => adapter.getOrders(['ord-1']), { status: 401 });
+  });
+});

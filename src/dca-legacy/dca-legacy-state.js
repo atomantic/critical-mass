@@ -136,8 +136,38 @@ const loadState = (config = null, exchange = 'coinbase', pair) => {
   return state;
 };
 
+/**
+ * Async, stat-cached counterpart of `loadState` for gateway GET routes.
+ * Applies `config.totalAllocation` adjustments on a fresh shallow copy so
+ * cached state objects are never mutated.
+ * @param {Pick<ExchangeConfig, 'totalAllocation'>|null} [config] - Configuration for initial state if file doesn't exist
+ * @param {string} [exchange] - Exchange name (default: coinbase)
+ * @param {string} [pair] - Fund pair (default: the exchange's default fund)
+ * @returns {Promise<BotState>} Current state
+ */
+const loadStateAsync = async (config = null, exchange = 'coinbase', pair) => {
+  if (!config) {
+    const raw = loadRawConfig();
+    config = /** @type {ExchangeConfig} */ (raw.exchanges?.[exchange]
+      ? { ...raw.global, ...raw.exchanges[exchange] }
+      : raw);
+  }
+
+  const cachedState = await fundStateStorage.loadStateAsync(config, exchange, pair, { createInitialState, migrateState });
+  const state = /** @type {BotState} */ ({ ...cachedState });
+
+  if (config.totalAllocation !== state.initialAllocation) {
+    const delta = config.totalAllocation - state.initialAllocation;
+    state.usdcFundSize += delta;
+    state.initialAllocation = config.totalAllocation;
+  }
+
+  return state;
+};
+
 module.exports = {
   loadState,
+  loadStateAsync,
   saveState,
   getStateFile,
   createInitialState,

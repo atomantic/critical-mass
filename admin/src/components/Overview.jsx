@@ -289,9 +289,9 @@ function SummaryBarSkeleton() {
     <div aria-hidden="true" className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-6">
       {Array.from({ length: 4 }, (_, index) => (
         <div key={index} className="bg-gray-800 border border-gray-700 rounded-lg p-3 sm:p-4 min-h-24 space-y-2.5">
-          <div className="h-3 w-20 rounded bg-gray-700/80 motion-safe:animate-pulse" />
-          <div className="h-5 w-28 rounded bg-gray-700/70 motion-safe:animate-pulse" />
-          <div className="h-3 w-16 rounded bg-gray-700/60 motion-safe:animate-pulse" />
+          <div className="h-3 w-20 rounded-sm bg-gray-700/80 motion-safe:animate-pulse" />
+          <div className="h-5 w-28 rounded-sm bg-gray-700/70 motion-safe:animate-pulse" />
+          <div className="h-3 w-16 rounded-sm bg-gray-700/60 motion-safe:animate-pulse" />
         </div>
       ))}
     </div>
@@ -306,20 +306,20 @@ function FundCardSkeletonBody({ className = '' }) {
         <div className="h-5 w-20 rounded-sm bg-gray-700/60 motion-safe:animate-pulse" />
       </div>
       <div className="space-y-1.5">
-        <div className="h-3 w-12 rounded bg-gray-700/60 motion-safe:animate-pulse" />
-        <div className="h-6 w-28 rounded bg-gray-700/80 motion-safe:animate-pulse" />
+        <div className="h-3 w-12 rounded-sm bg-gray-700/60 motion-safe:animate-pulse" />
+        <div className="h-6 w-28 rounded-sm bg-gray-700/80 motion-safe:animate-pulse" />
       </div>
       <div className="grid grid-cols-2 gap-3">
         {Array.from({ length: 4 }, (_, cell) => (
           <div key={cell} className="space-y-1.5">
-            <div className="h-3 w-20 rounded bg-gray-700/60 motion-safe:animate-pulse" />
-            <div className="h-4 w-24 rounded bg-gray-700/80 motion-safe:animate-pulse" />
+            <div className="h-3 w-20 rounded-sm bg-gray-700/60 motion-safe:animate-pulse" />
+            <div className="h-4 w-24 rounded-sm bg-gray-700/80 motion-safe:animate-pulse" />
           </div>
         ))}
       </div>
       <div className="border-t border-gray-700 pt-2 flex items-center justify-between">
-        <div className="h-3 w-16 rounded bg-gray-700/60 motion-safe:animate-pulse" />
-        <div className="h-3 w-20 rounded bg-gray-700/60 motion-safe:animate-pulse" />
+        <div className="h-3 w-16 rounded-sm bg-gray-700/60 motion-safe:animate-pulse" />
+        <div className="h-3 w-20 rounded-sm bg-gray-700/60 motion-safe:animate-pulse" />
       </div>
     </div>
   )
@@ -1024,7 +1024,7 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
               <div className="flex items-center justify-between gap-3">
                 <div className="flex items-center gap-2">
                   <div className="size-7 rounded-sm bg-gray-700/80 motion-safe:animate-pulse" />
-                  <div className="h-4 w-32 rounded bg-gray-700/80 motion-safe:animate-pulse" />
+                  <div className="h-4 w-32 rounded-sm bg-gray-700/80 motion-safe:animate-pulse" />
                 </div>
                 <div className="h-5 w-16 rounded-sm bg-gray-700/70 motion-safe:animate-pulse" />
               </div>
@@ -1299,8 +1299,8 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
               className={card.statusUnavailable ? 'flex flex-col justify-between' : 'min-h-80 flex flex-col justify-between'}
             >
               <div>
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 min-w-0">
+                <div className="flex flex-nowrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0 flex-1">
                     <FormCheckbox
                       label={`Select ${formatExchangeName(card.exchange)} ${card.pair}`}
                       labelClassName="sr-only"
@@ -1316,10 +1316,11 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
                     </span>
                     <Link
                       to={`/${card.exchange}/${card.pair}`}
+                      title={`${formatExchangeName(card.exchange)} / ${card.pair}`}
                       className="flex items-center gap-1.5 min-w-0 text-white hover:text-blue-400 transition-colors"
                     >
                       <span className="font-medium truncate">{formatExchangeName(card.exchange)}</span>
-                      <span className="text-gray-400">/</span>
+                      <span className="text-gray-400 shrink-0">/</span>
                       <span className="text-sm text-gray-300 truncate">{card.pair}</span>
                       <ExternalLink className="w-3.5 h-3.5 text-gray-400 shrink-0" />
                     </Link>

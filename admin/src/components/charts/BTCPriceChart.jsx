@@ -334,7 +334,7 @@ function BTCPriceChart({
           tone="warning"
           size="xs"
           buttonVariant="secondary"
-          className="justify-between mb-2.5 px-3 py-1.5 rounded border border-amber-700/40 bg-amber-950/35 text-xs"
+          className="justify-between mb-2.5 px-3 py-1.5 rounded-sm border border-amber-700/40 bg-amber-950/35 text-xs"
           message={(
             <span className="inline-flex items-center gap-2">
               <AlertTriangle size={14} className="text-amber-400 shrink-0" aria-hidden="true" />
@@ -351,7 +351,7 @@ function BTCPriceChart({
           <RetryBanner variant="page" className="py-6" message={<>Failed to load price history: {error}</>} onRetry={retry} size="compact" />
         </div>
       ) : isLoading ? (
-        <div className="flex items-center justify-center bg-gray-900/40 rounded" style={shellStyle}>
+        <div className="flex items-center justify-center bg-gray-900/40 rounded-sm" style={shellStyle}>
           <LoadingState message="Loading chart data..." className="text-sm text-center" />
         </div>
       ) : displayData.length < 2 ? (

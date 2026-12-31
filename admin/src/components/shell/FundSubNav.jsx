@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react'
 import RetryBanner from '../ui/RetryBanner'
 import { Link } from '../../lib/router'
 import ExchangeSelector from '../ExchangeSelector'
@@ -128,19 +129,31 @@ export default function FundSubNav({
   regimeRunning, regimeDryRun, regimeLifecycle, wsConnected, fundActions,
   showReconcile = false, reconcileAttentionCount = 0, manualTradesNeedAttention = false, onOpenReconcile,
 }) {
+  const tabStripRef = useRef(null)
+  const activeTabPath = tabs.find(tab => isActiveTab(tab.path))?.path ?? null
+
+  useEffect(() => {
+    if (fundsUnavailable) return
+    const activeLink = tabStripRef.current?.querySelector('[aria-current="page"]')
+    activeLink?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+  }, [activeTabPath, fundsUnavailable])
+
   return (
     <nav aria-label="Fund views" className="bg-gray-800 border-b border-gray-700">
       <div className="max-w-[95%] xl:max-w-[1400px] 2xl:max-w-[1800px] 3xl:max-w-[2000px] mx-auto px-4 2xl:px-6">
         <div className="flex flex-col xl:flex-row xl:items-center gap-0 xl:gap-2">
           {!fundsUnavailable && (
             <div className="relative w-full xl:w-auto min-w-0 border-b border-gray-700 xl:border-b-0">
-              <div className="flex flex-nowrap items-center gap-x-1 overflow-x-auto no-scrollbar min-w-0 -mb-px pr-6 sm:pr-0">
+              <div
+                ref={tabStripRef}
+                className="flex flex-nowrap items-center gap-x-1 overflow-x-auto no-scrollbar min-w-0 -mb-px pr-8 sm:pr-0"
+              >
                 {tabs.map(tab => (
                   <Link
                     key={tab.path}
                     to={buildPath(tab.path)}
                     aria-current={isActiveTab(tab.path) ? 'page' : undefined}
-                    className={`min-h-11 shrink-0 inline-flex items-center px-3 sm:px-4 py-2.5 sm:py-3 text-xs sm:text-sm font-medium transition-colors whitespace-nowrap border-b-2 ${
+                    className={`min-h-11 shrink-0 scroll-mr-8 sm:scroll-mr-0 inline-flex items-center px-3 sm:px-4 py-2.5 sm:py-3 text-xs sm:text-sm font-medium transition-colors whitespace-nowrap border-b-2 ${
                       isActiveTab(tab.path)
                         ? 'text-white border-blue-500'
                         : 'text-gray-400 hover:text-white border-transparent forced-colors:border-b-0 forced-colors:pb-[calc(0.625rem+2px)] sm:forced-colors:pb-[calc(0.75rem+2px)]'
@@ -149,10 +162,18 @@ export default function FundSubNav({
                     {tab.name}
                   </Link>
                 ))}
+                {currentExchange && currentPair && (
+                  <Link
+                    to={`/backups?tab=snapshots&fund=${encodeURIComponent(currentExchange)}/${encodeURIComponent(currentPair)}`}
+                    className="min-h-11 shrink-0 inline-flex items-center px-3 sm:px-4 py-2.5 sm:py-3 text-xs sm:text-sm font-medium transition-colors whitespace-nowrap border-b-2 text-gray-400 hover:text-white border-transparent forced-colors:border-b-0 forced-colors:pb-[calc(0.625rem+2px)] sm:forced-colors:pb-[calc(0.75rem+2px)]"
+                  >
+                    Backups
+                  </Link>
+                )}
               </div>
               <div
                 aria-hidden="true"
-                className="pointer-events-none absolute top-0 right-0 bottom-px w-8 bg-gradient-to-l from-gray-800 via-gray-800/75 to-transparent sm:hidden"
+                className="pointer-events-none absolute top-0 right-0 bottom-px w-8 bg-linear-to-l from-gray-800 via-gray-800/75 to-transparent sm:hidden"
               />
             </div>
           )}

@@ -6,7 +6,7 @@ import StatusBadge from './ui/StatusBadge'
 import { formatDateTime } from '../utils/format.mjs'
 import { DurationInput, FormCheckbox, FormFieldset, FormInput } from './ui/FormControls'
 import StatusAlert from './ui/StatusAlert'
-import { useDraftConfig } from '../hooks/useDraftConfig'
+import { equalSettings, useDraftConfig } from '../hooks/useDraftConfig'
 import Button from './ui/Button'
 import ToggleSwitch from './ui/ToggleSwitch'
 import { useState, useMemo } from 'react'
@@ -18,6 +18,7 @@ import { useNotify } from './useToast'
 import { LEGACY_NOTIFICATION_EVENT_KEYS, notificationEventGroups } from '../../../shared/notification-events.mjs'
 import { notifications } from '../../../shared/settings-sections.mjs'
 import { formatDurationBound, validateFields, validateNumericField } from '../utils/formValidation.mjs'
+import { computeNotificationsDiff, resolveNotificationTokenDraft } from '../utils/settingsDiff.mjs'
 
 // Groups, labels and the legacy keys all come from the shared event catalog.
 const EVENT_GROUPS = notificationEventGroups()
@@ -53,6 +54,15 @@ function validateNotificationsDraft(config) {
 
 // Fields that exist only in the draft; neither is sent to the server as is.
 const DRAFT_ONLY = { rawToken: '', clearToken: false }
+
+const normalizeNotificationsDraft = draft => {
+  if (!draft) return draft
+  const tokenDraft = resolveNotificationTokenDraft(draft)
+  return { ...draft, rawToken: tokenDraft.token ?? '', clearToken: tokenDraft.cleared }
+}
+
+const equalNotificationsDraft = (a, b) =>
+  equalSettings(normalizeNotificationsDraft(a), normalizeNotificationsDraft(b))
 
 const readConfig = async options => {
   const result = await apiGet('/api/notifications/config', options)
@@ -103,7 +113,10 @@ function NotificationsConfig() {
       }
     }
     // An omitted botToken keeps the stored one; an empty string erases it.
-    if (rawToken || clearToken) telegram.botToken = rawToken
+    // Derive token submission from the same predicate as the diff preview so
+    // whitespace-only drafts never overwrite a stored token without preview.
+    const tokenDraft = resolveNotificationTokenDraft({ rawToken, clearToken })
+    if (tokenDraft.token !== undefined) telegram.botToken = tokenDraft.token
     const payload = { ...config, ...(quietHours ? { quietHours } : {}), events, telegram }
     const result = await apiPut('/api/notifications/config', payload)
     if (!result.ok) throw new Error(describeMutationFailure(result, 'Failed to save settings'))
@@ -113,8 +126,17 @@ function NotificationsConfig() {
     return { ...result.data.config, ...DRAFT_ONLY }
   }
 
-  const { draft: config, setField, dirty, saving, reset, submit } = useDraftConfig({ saved: savedConfig, save: saveConfig })
+  const { draft: config, baseline, setField, dirty, saving, reset, submit } = useDraftConfig({
+    saved: savedConfig,
+    save: saveConfig,
+    equals: equalNotificationsDraft,
+  })
   const rawToken = config?.rawToken || ''
+  const tokenDraft = resolveNotificationTokenDraft(config)
+  const { diffItems, dirtySections } = useMemo(
+    () => computeNotificationsDiff({ draft: config, baseline, eventGroups: EVENT_GROUPS }),
+    [config, baseline],
+  )
   const validationErrors = validateNotificationsDraft(config)
   const hasValidationErrors = Object.keys(validationErrors).length > 0
   const handleSave = () => {
@@ -125,7 +147,7 @@ function NotificationsConfig() {
     setTesting(true)
     try {
       const result = await apiPost('/api/notifications/test', dirty ? {
-        telegram: { chatId: config.telegram.chatId, ...(rawToken && { botToken: rawToken }) },
+        telegram: { chatId: config.telegram.chatId, ...(tokenDraft.mode === 'update' && { botToken: tokenDraft.token }) },
       } : undefined)
       if (result.ok && result.data?.success) {
         notify('success', 'Test message sent to Telegram!')
@@ -140,7 +162,7 @@ function NotificationsConfig() {
 
   const setRawToken = value => {
     setField('rawToken', value)
-    if (value) setField('clearToken', false)
+    if (value.trim()) setField('clearToken', false)
   }
   const stageTokenRemoval = () => {
     setField('rawToken', '')
@@ -175,8 +197,8 @@ function NotificationsConfig() {
 
   // The saved token as the draft sees it: gone once removal is staged. Send Test
   // is disabled then, because the server would fall back to the stored token.
-  const savedToken = config.clearToken ? '' : config.telegram.botToken
-  const missingCredentials = !config.telegram.chatId || !(rawToken || savedToken)
+  const savedToken = tokenDraft.cleared ? '' : config.telegram.botToken
+  const missingCredentials = !config.telegram.chatId || !(tokenDraft.entered || savedToken)
 
   return (
     <SettingsPageLayout
@@ -227,6 +249,7 @@ function NotificationsConfig() {
         dirty,
         saving,
         saveDisabled: hasValidationErrors,
+        diffItems,
         onSave: handleSave,
         onDiscard: reset,
       }}
@@ -289,8 +312,8 @@ function NotificationsConfig() {
           <span className="sr-only">Loading notification statistics...</span>
           {Array.from({ length: 4 }, (_, index) => (
             <Card key={index} aria-hidden="true" className="min-h-[86px]">
-              <div className="h-3.5 w-24 rounded bg-gray-700/80 motion-safe:animate-pulse mb-2.5" />
-              <div className="h-7 w-16 rounded bg-gray-700/60 motion-safe:animate-pulse" />
+              <div className="h-3.5 w-24 rounded-sm bg-gray-700/80 motion-safe:animate-pulse mb-2.5" />
+              <div className="h-7 w-16 rounded-sm bg-gray-700/60 motion-safe:animate-pulse" />
             </Card>
           ))}
         </div>
@@ -301,9 +324,16 @@ function NotificationsConfig() {
         {/* Left column: Connection setup + Timing */}
         <div className="space-y-6">
           {/* Telegram Setup */}
-          <Card padding="p-6">
+          <Card padding="p-6" border={dirtySections.connection ? 'border-amber-500/60' : 'border-gray-700'}>
             <div className="flex items-center justify-between mb-4">
-              <h2 className="text-lg font-semibold">Connection</h2>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-lg font-semibold">Connection</h2>
+                {dirtySections.connection && (
+                  <StatusBadge tone="warning" appearance="soft" size="pill">
+                    Modified
+                  </StatusBadge>
+                )}
+              </div>
               <ToggleSwitch
                 name="enable-notifications"
                 label="Enable notifications"
@@ -330,9 +360,9 @@ function NotificationsConfig() {
                   value={rawToken}
                   onChange={setRawToken}
                   placeholder={savedToken || 'Enter bot token from @BotFather'}
-                  hint={config.clearToken
+                  hint={tokenDraft.cleared
                     ? 'The saved token will be erased when you save. Discard to keep it.'
-                    : savedToken && !rawToken && 'Token configured (masked). Enter a new value to change.'}
+                    : savedToken && !tokenDraft.entered && 'Token configured (masked). Enter a new value to change.'}
                 />
                 {savedToken && (
                   <Button onClick={stageTokenRemoval} variant="quiet-danger" size="sm" className="mt-1">
@@ -356,8 +386,15 @@ function NotificationsConfig() {
           </Card>
 
           {/* Timing */}
-          <Card padding="p-6">
-            <h2 className="text-lg font-semibold mb-4">Timing</h2>
+          <Card padding="p-6" border={dirtySections.timing ? 'border-amber-500/60' : 'border-gray-700'}>
+            <div className="flex flex-wrap items-center gap-2 mb-4">
+              <h2 className="text-lg font-semibold">Timing</h2>
+              {dirtySections.timing && (
+                <StatusBadge tone="warning" appearance="soft" size="pill">
+                  Modified
+                </StatusBadge>
+              )}
+            </div>
             <div className="space-y-4">
               <div className="grid grid-cols-2 gap-4">
                 <DurationInput
@@ -444,8 +481,15 @@ function NotificationsConfig() {
         </div>
 
         {/* Right column: Event Filters */}
-        <Card padding="p-6">
-          <h2 className="text-lg font-semibold mb-4">Event Filters</h2>
+        <Card padding="p-6" border={dirtySections.events ? 'border-amber-500/60' : 'border-gray-700'}>
+          <div className="flex flex-wrap items-center gap-2 mb-4">
+            <h2 className="text-lg font-semibold">Event Filters</h2>
+            {dirtySections.events && (
+              <StatusBadge tone="warning" appearance="soft" size="pill">
+                Modified
+              </StatusBadge>
+            )}
+          </div>
           <div className="space-y-5">
             {EVENT_GROUPS.map(({ group, events }) => (
               <FormFieldset

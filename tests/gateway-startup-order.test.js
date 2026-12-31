@@ -21,7 +21,6 @@ const { DATA_DIR } = require('../src/config/paths');
 const exchanges = require('../src/config/exchanges');
 const { createTestGateway, featureFakes } = require('./helpers/gateway-features');
 const assert = require('node:assert/strict');
-const { deferred } = require('./helpers/deferred');
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 const ORIGINAL_HOST = process.env.HOST;
 
@@ -30,8 +29,8 @@ const ORIGINAL_HOST = process.env.HOST;
  * @param {{ stopping?: boolean, host?: string, allowRemote?: boolean, seedCache?: boolean }} [options]
  */
 const runStartBlock = (t, { stopping = false, host, allowRemote = true, seedCache = false } = {}) => {
-  const bind = deferred();
-  const cacheSeeded = deferred();
+  const bind = Promise.withResolvers();
+  const cacheSeeded = Promise.withResolvers();
   /** @type {string[]} */
   const started = [];
   /** @type {string[]} */
