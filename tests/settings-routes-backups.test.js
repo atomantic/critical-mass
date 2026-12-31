@@ -428,12 +428,14 @@ describe('POST /api/backups/:filename/restore backup timer rescheduling', () => 
   });
 
   it('keeps the committed restore successful when rescheduling throws', async () => {
-    const res = await restoreWith({
-      applied: { success: true, filesRestored: 3, configRestored: true },
-      reschedule: () => { throw new Error('config unreadable'); },
-    });
-    assert.equal(res.statusCode, 200, JSON.stringify(res.body));
-    assert.equal(res.body.success, true);
-    assert.equal(res.body.configRestored, true);
+    for (const thrown of [new Error('config unreadable'), undefined]) {
+      const res = await restoreWith({
+        applied: { success: true, filesRestored: 3, configRestored: true },
+        reschedule: () => { throw thrown; },
+      });
+      assert.equal(res.statusCode, 200, JSON.stringify(res.body));
+      assert.equal(res.body.success, true);
+      assert.equal(res.body.configRestored, true);
+    }
   });
 });

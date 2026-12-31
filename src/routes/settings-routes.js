@@ -343,8 +343,8 @@ module.exports = (app, deps) => {
       try {
         rescheduleBackupTimer();
       } catch (err) {
-        logger.error(`❌ 💾 Restore applied but backup timers could not be rescheduled: ${err.message}`, {
-          action: 'restore-backup', filename, error: err.message,
+        logger.error(`❌ 💾 Restore applied but backup timers could not be rescheduled: ${err?.message}`, {
+          action: 'restore-backup', filename, error: err?.message,
         });
       }
     }
