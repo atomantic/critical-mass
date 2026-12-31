@@ -307,8 +307,8 @@ const saveState = (exchange, exchangeState, pair) => {
           });
           return;
         }
-        if (fundCount === 0) return;
         lastSaveTime = Date.now();
+        if (fundCount === 0) return;
         dryRunStateLogger.info(`💾 Dry-run state saved for ${fundCount} fund(s)`, {
           fundCount,
           saveMode: 'debounced',
@@ -317,6 +317,8 @@ const saveState = (exchange, exchangeState, pair) => {
     }
     return;
   }
+
+  lastSaveTime = now;
 
   // Cancel any scheduled debounce flush: we're about to write synchronously, so
   // a stale timer would later flush an emptied pendingStates map (a no-op) while
@@ -332,7 +334,6 @@ const saveState = (exchange, exchangeState, pair) => {
   const written = flushPendingStates();
   const fundCount = written.length;
   if (fundCount === 0) return;
-  lastSaveTime = now;
   const subject = written.includes(key) ? `[${key}] Dry-run state saved` : 'Dry-run state saved for';
   logger.info(`💾 ${subject} (${fundCount} fund(s))`, {
     fundKey: key,
