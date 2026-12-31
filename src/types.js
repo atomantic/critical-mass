@@ -615,6 +615,7 @@
  * @property {(productId: string, baseAmount: number, price: number, options?: {postOnly?: boolean, clientOrderId?: string}) => Promise<LimitBuyResult>} placeLimitBuy - Place limit buy
  * @property {(productId: string, baseAmount: number, price: number, options?: {postOnly?: boolean, clientOrderId?: string}) => Promise<LimitSellResult>} placeLimitSell - Place limit sell
  * @property {(orderId: string) => Promise<OrderDetails>} getOrder - Get order details
+ * @property {(orderIds: string[]) => Promise<OrderDetails[] & {incomplete?: boolean}>} [getOrders] - Optional batch order lookup by ID (Coinbase)
  * @property {(clientOrderId: string, productId?: string|null, options?: {placedAt?: number}) => Promise<OrderDetails|null>} findOrderByClientOrderId - Resolve an ambiguous placement by the client order id we sent (placedAt: dispatch time in ms, lets history-scanning adapters bound the search); null only when the exchange positively has no such order
  * @property {(productId: string) => Promise<OpenOrder[] & {incomplete?: boolean}>} getOpenOrders - Get open orders
  * @property {(orderId: string) => Promise<CancelResult>} cancelOrder - Cancel an order

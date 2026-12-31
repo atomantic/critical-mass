@@ -1394,3 +1394,84 @@ describe('ladder sweeps serialise on the ladder lock (#766)', () => {
     assert.equal(pos.ladderActive, true);
   });
 });
+
+describe('resetCycle — late/unobserved partial and full fills at cycle boundary', () => {
+  it('preserves authoritative terminal details when cancel acks succeed and open snapshot is empty (no WS/partial signal yet)', async () => {
+    const pair = nextPair();
+    const fillsByOrder = {
+      'cb-partial': [rawFill('buy', 'cb-partial', 't-cb-partial', 0.002, 49000)],
+      'cb-full': [rawFill('buy', 'cb-full', 't-cb-full', 0.01, 48000)],
+    };
+    const getOrderCalls = [];
+    const adapter = exchangeAdapterFixture({
+      cancelOrders: async (orderIds) => orderIds.map((orderId) => ({ orderId, success: true })),
+      cancelOrder: async () => ({ success: true }),
+      getOpenOrders: async () => [],
+      getOrder: async (orderId) => {
+        getOrderCalls.push(orderId);
+        if (orderId === 'cb-full') {
+          return {
+            orderId,
+            productId: pair,
+            side: 'BUY',
+            status: 'FILLED',
+            filledSize: 0.01,
+            filledValue: 480,
+            averageFilledPrice: 48000,
+            completionPercentage: 100,
+            totalFees: 0,
+            createdTime: '2026-01-01T00:00:00.000Z',
+          };
+        }
+        return {
+          orderId,
+          productId: pair,
+          side: 'BUY',
+          status: 'CANCELLED',
+          filledSize: 0.002,
+          filledValue: 98,
+          averageFilledPrice: 49000,
+          completionPercentage: 20,
+          totalFees: 0,
+          createdTime: '2026-01-01T00:00:00.000Z',
+        };
+      },
+      getOrderFills: async (orderId) => fillsByOrder[orderId] || [],
+      placeLimitSell: async () => ({ success: true, orderId: 'tp-cb-partial', status: 'OPEN', clientOrderId: 'cid-tp', baseSize: 0.002, limitPrice: 51000 }),
+    });
+
+    const eng = createRegimeEngine('coinbase', pair, { dryRun: false, productId: pair }, {});
+    engines.push(eng);
+    eng._test.setRunning(true);
+    eng._test.setProductDetails(PRODUCT_DETAILS);
+    eng._test.setAdapter(adapter);
+
+    const exec = createOrderExecutor('coinbase', {
+      entryOffsetBps: 10,
+      entryMaxRetries: 3,
+      orderStaleMs: 30000,
+    }, adapter, pair, {
+      onFillDetected: async (orderId, status) => eng._test.handleOrderFill({ ...status, orderId }),
+    }, pair);
+    eng._test.setOrderExecutor(exec);
+
+    const ledger = eng.getFillLedger();
+    const closingCycle = ledger.startNewCycle();
+    const pos = eng._getPositionState();
+    pos.activeCycleId = closingCycle;
+    pos.ladderActive = true;
+
+    exec.restorePendingOrder('cb-full', { type: 'ladder_entry', price: 48000, size: 0.01, sizeUsdc: 480, ladderIndex: 0, placedAt: Date.now() });
+    exec.restorePendingOrder('cb-partial', { type: 'ladder_entry', price: 49000, size: 0.01, sizeUsdc: 490, ladderIndex: 1, placedAt: Date.now() });
+
+    await eng._test.resetCycle();
+
+    assert.deepEqual(getOrderCalls.sort(), ['cb-full', 'cb-partial'], 'must fetch authoritative details for both rungs despite empty getOpenOrders');
+    assert.deepEqual(exec.getPendingLadderOrders().map((o) => o.orderId), ['cb-full'], 'full fill must remain tracked for polling/accounting');
+    assert.equal(pos.cycleBuys, 1, 'canceled partial fill must be booked once into the new cycle');
+    const partialRows = ledger.getFillsForOrder('cb-partial');
+    assert.equal(partialRows.length, 1, 'canceled partial fill must be ingested once in the fill ledger');
+    assert.notEqual(partialRows[0].cycleId, closingCycle, 'mid-cancel partial fill must be tagged with the new cycle');
+    exec.clearTimers();
+  });
+});

@@ -42,6 +42,8 @@ const CLIENT_ORDER_LOOKUP_WINDOW_MS = 30 * 60_000;
 // Open-order listing page budget; past it the result is marked incomplete.
 const OPEN_ORDERS_MAX_PAGES = 20;
 const BATCH_CANCEL_MAX_IDS = 100;
+const BATCH_GET_ORDERS_MAX_IDS = 50;
+const BATCH_GET_ORDERS_MAX_PAGES = 10;
 const ORDER_FILLS_PAGE_LIMIT = 250;
 const ORDER_FILLS_MAX_PAGES = 64;
 const RECONCILIATION_MAX_PAGES = 10000;
@@ -583,6 +585,85 @@ const createCoinbaseAdapter = (keysPath = null, { sleep = defaultSleep, random =
       createdTime: order.created_time,
       clientOrderId: order.client_order_id || null,
     };
+  };
+
+  /**
+   * Batch-fetch authoritative order details by order ID via Coinbase's
+   * historical batch endpoint, chunked to stay well within URL length limits.
+   * Rows missing a usable `order_id` or valid `filled_size` are omitted so
+   * callers fall back to `getOrder(orderId)` for those IDs.
+   * When pagination stops early, the returned array carries `incomplete: true`.
+   * @param {string[]} orderIds - Order IDs to fetch
+   * @returns {Promise<OrderDetails[] & {incomplete?: boolean}>}
+   */
+  adapter.getOrders = async (orderIds) => {
+    if (!Array.isArray(orderIds) || orderIds.length === 0) return [];
+
+    /** @type {string[]} */
+    const uniqueIds = [];
+    const seenRequested = new Set();
+    for (const rawId of orderIds) {
+      if (typeof rawId !== 'string' || !rawId.trim()) continue;
+      if (seenRequested.has(rawId)) continue;
+      seenRequested.add(rawId);
+      uniqueIds.push(rawId);
+    }
+    if (uniqueIds.length === 0) return [];
+
+    /** @type {OrderDetails[]} */
+    const orders = [];
+    const seenOrderIds = new Set();
+    /** @type {string|null} */
+    let incompleteReason = null;
+
+    for (let offset = 0; offset < uniqueIds.length; offset += BATCH_GET_ORDERS_MAX_IDS) {
+      const chunk = uniqueIds.slice(offset, offset + BATCH_GET_ORDERS_MAX_IDS);
+      const idQuery = chunk.map(id => `order_ids=${encodeURIComponent(id)}`).join('&');
+      const basePath = `/api/v3/brokerage/orders/historical/batch?${idQuery}&limit=100`;
+      const { items: rawOrders, stoppedAt } = await paginateCursor(
+        cursor => makeRequest('GET', cursorPath(basePath, cursor)).catch(malformedAsNull),
+        {
+          itemsKey: 'orders',
+          maxPages: BATCH_GET_ORDERS_MAX_PAGES,
+          onMissingCursor: 'incomplete',
+          onMissingHasNext: 'incomplete',
+          onBudget: 'incomplete',
+          onMalformedPage: 'incomplete',
+          onRepeatedCursor: 'incomplete',
+          readCursor: trimCursor,
+        },
+      );
+      if (stoppedAt && !incompleteReason) incompleteReason = stoppedAt;
+
+      for (const order of rawOrders) {
+        if (!order || typeof order !== 'object' || !isUsableOrderId(order.order_id)) continue;
+        const id = String(order.order_id);
+        if (!seenRequested.has(id) || seenOrderIds.has(id)) continue;
+        let filledSize;
+        try {
+          filledSize = parseStrictNonNegativeDecimal(order.filled_size);
+        } catch {
+          continue;
+        }
+        seenOrderIds.add(id);
+        orders.push({
+          orderId: id,
+          productId: order.product_id,
+          side: order.side,
+          status: normalizeOrderStatus(order.status),
+          filledSize,
+          filledValue: parseFloat(order.filled_value || 0),
+          averageFilledPrice: parseFloat(order.average_filled_price || 0),
+          completionPercentage: parseFloat(order.completion_percentage || 0),
+          totalFees: parseFloat(order.total_fees || 0),
+          createdTime: order.created_time,
+          clientOrderId: order.client_order_id || null,
+        });
+      }
+    }
+
+    if (incompleteReason) markIncomplete(orders, incompleteReason);
+    return orders;
   };
 
   /**

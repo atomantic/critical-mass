@@ -52,6 +52,10 @@ const restQueueTiming = new AsyncLocalStorage();
  *   @param {string} orderId - Order ID
  *   @returns {Promise<{orderId: string, productId: string, side: string, status: string, filledSize: number, filledValue: number, averageFilledPrice: number, completionPercentage: number, totalFees: number, createdTime: string}>}
  *
+ * getOrders(orderIds) [optional] - Batch-fetch authoritative order details by ID (e.g. Coinbase)
+ *   @param {string[]} orderIds - Order IDs to fetch
+ *   @returns {Promise<Array<{orderId: string, productId: string, side: string, status: string, filledSize: number, filledValue: number, averageFilledPrice: number, completionPercentage: number, totalFees: number, createdTime: string}>>}
+ *
  * getOpenOrders(productId) - Get all open orders for a product
  *   @param {string} productId - Product ID
  *   @returns {Promise<Array<{orderId: string, productId: string, side: string, status: string, filledSize: number, createdTime: string}>>}

@@ -242,6 +242,23 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
   });
 
   /**
+   * Validate that an order payload carries an explicit terminal status
+   * (`FILLED` or `CANCELLED`) with a finite non-negative `filledSize`.
+   * @param {any} order
+   * @returns {import('../types').OrderDetails|null}
+   */
+  const extractTerminalOrder = (order) => {
+    if (!order || typeof order !== 'object') return null;
+    const status = normalizeOrderStatus(order.status);
+    if (status !== ORDER_STATUS.CANCELLED && status !== ORDER_STATUS.FILLED) return null;
+    const filledSize = typeof order.filledSize === 'number'
+      ? order.filledSize
+      : (typeof order.filledSize === 'string' && order.filledSize.trim() !== '' ? Number(order.filledSize) : NaN);
+    if (!Number.isFinite(filledSize) || filledSize < 0) return null;
+    return order;
+  };
+
+  /**
    * Extract authoritative terminal order details returned directly by a cancel
    * response (e.g., Gemini POST /v1/order/cancel). Returns null unless the
    * payload carries an explicit terminal status (`FILLED` or `CANCELLED`) with
@@ -249,26 +266,19 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
    * @param {any} cancelResult
    * @returns {import('../types').OrderDetails|null}
    */
-  const extractTerminalCancelOrder = (cancelResult) => {
-    const order = cancelResult?.order;
-    if (!order || typeof order !== 'object') return null;
-    const status = normalizeOrderStatus(order.status);
-    if (status !== ORDER_STATUS.CANCELLED && status !== ORDER_STATUS.FILLED) return null;
-    const filledSize = typeof order.filledSize === 'number' ? order.filledSize : Number(order.filledSize);
-    if (!Number.isFinite(filledSize) || filledSize < 0) return null;
-    return order;
-  };
+  const extractTerminalCancelOrder = (cancelResult) => extractTerminalOrder(cancelResult?.order);
 
   /**
-   * Convert an authoritative terminal order payload from a cancel response into
-   * the normalized safeCancelOrder result shape.
+   * Convert an authoritative terminal order payload into the normalized
+   * safeCancelOrder result shape.
    * @param {string} orderId
    * @param {any} orderAtCancel
    * @param {import('../types').OrderDetails} terminalOrder
+   * @param {string} [source='cancel response']
    */
-  const settleTerminalCancelOrder = (orderId, orderAtCancel, terminalOrder) => {
+  const settleTerminalCancelOrder = (orderId, orderAtCancel, terminalOrder, source = 'cancel response') => {
     if (isFilledStatus(terminalOrder)) {
-      logger.info(`📋 [${exchange}] Order ${orderId.slice(0, 8)} filled (reported by cancel response)`, {
+      logger.info(`📋 [${exchange}] Order ${orderId.slice(0, 8)} filled (reported by ${source})`, {
         orderId,
         status: terminalOrder.status,
       });
@@ -280,7 +290,7 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
     }
     const filledSize = resolveCancelFilledSize(orderId, orderAtCancel, terminalOrder);
     if (filledSize > 0) {
-      logger.info(`📋 [${exchange}] Order ${orderId.slice(0, 8)} cancelled with ${filledSize} partial fill (reported by cancel response)`, {
+      logger.info(`📋 [${exchange}] Order ${orderId.slice(0, 8)} cancelled with ${filledSize} partial fill (reported by ${source})`, {
         orderId,
         filledSize,
       });
@@ -1963,10 +1973,14 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
       await Promise.all(workers);
     }
 
-    // Phase B: Verify remaining acknowledged rungs with one shared getOpenOrders
-    // snapshot after a single verifyDelayMs wait, and run targeted getOrder
-    // verification for failed/thrown cancels, lagging open-orders entries,
-    // rungs with fill signals, or when the snapshot is unavailable/incomplete.
+    // Phase B: Verify remaining acknowledged rungs with authoritative terminal
+    // order details after a single verifyDelayMs wait. When adapter.getOrders
+    // is available (e.g. Coinbase historical/batch), fetch all acknowledged
+    // rungs in one batch and settle only those carrying explicit terminal
+    // details (CANCELLED or FILLED). Never infer execution-free cancellation
+    // from absence in an open-order snapshot: any rung without authoritative
+    // terminal details falls back to per-order getOrder polling without
+    // re-issuing acknowledged cancels.
     /** @type {number[]} */
     const ackIndices = [];
     /** @type {number[]} */
@@ -1976,54 +1990,46 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
       else if (phaseAState[i] === 'failed') failedIndices.push(i);
     }
 
-    const hasSweepWindowFillSignal = (orderId, order) => {
-      if ((partialFillTracker.get(orderId) || 0) > 0) return true;
-      if (pendingOrders.get(orderId) !== order) return true;
-      if (typeof callbacks.getRecordedSizeForOrder === 'function') {
-        try {
-          if (Number(callbacks.getRecordedSizeForOrder(orderId)) > 0) return true;
-        } catch {
-          return true;
-        }
-      }
-      return false;
-    };
-
     /** @type {number[]} */
     const needsAckPollIndices = [];
-    let snapshotAuthDenied = false;
+    let batchVerifyAuthDenied = false;
 
     if (ackIndices.length > 0) {
       await sleep(CANCEL_VERIFY_DELAY_MS);
-      /** @type {Set<string>|null} */
-      let openOrderIds = null;
-      if (typeof adapter.getOpenOrders === 'function') {
+      /** @type {Map<string, import('../types').OrderDetails>|null} */
+      let batchOrdersById = null;
+      if (typeof adapter.getOrders === 'function') {
+        const ackOrderIds = ackIndices.map((index) => ladderOrders[index][0]);
         try {
-          const openOrders = await adapter.getOpenOrders(productId);
-          if (Array.isArray(openOrders) && !isIncomplete(openOrders)) {
-            openOrderIds = new Set(openOrders.map(o => o?.orderId).filter(Boolean));
-          } else if (Array.isArray(openOrders) && isIncomplete(openOrders)) {
-            logger.warn(`⚠️ [${exchange}] getOpenOrders returned incomplete listing during ladder cancel verify (${productId}) — falling back to per-order checks`);
+          const batchOrders = await adapter.getOrders(ackOrderIds);
+          if (Array.isArray(batchOrders) && !isIncomplete(batchOrders)) {
+            batchOrdersById = new Map();
+            for (const item of batchOrders) {
+              if (item?.orderId != null) batchOrdersById.set(String(item.orderId), item);
+            }
+          } else if (Array.isArray(batchOrders) && isIncomplete(batchOrders)) {
+            logger.warn(`⚠️ [${exchange}] getOrders returned incomplete batch during ladder cancel verify (${productId}) — falling back to per-order checks`);
           } else {
-            logger.warn(`⚠️ [${exchange}] getOpenOrders returned non-array during ladder cancel verify (${productId}) — falling back to per-order checks`);
+            logger.warn(`⚠️ [${exchange}] getOrders returned non-array during ladder cancel verify (${productId}) — falling back to per-order checks`);
           }
         } catch (err) {
           if (isAuthDeniedError(err)) {
             if (!authError) authError = err;
-            snapshotAuthDenied = true;
+            batchVerifyAuthDenied = true;
           } else {
-            logger.warn(`⚠️ [${exchange}] getOpenOrders failed during ladder cancel verify (${productId}): ${err?.message || err} — falling back to per-order checks`, {
+            logger.warn(`⚠️ [${exchange}] getOrders failed during ladder cancel verify (${productId}): ${err?.message || err} — falling back to per-order checks`, {
               error: err?.message || String(err),
             });
           }
         }
       }
 
-      if (!snapshotAuthDenied) {
+      if (!batchVerifyAuthDenied) {
         for (const index of ackIndices) {
           const [orderId, order] = ladderOrders[index];
-          if (openOrderIds !== null && !openOrderIds.has(orderId) && !hasSweepWindowFillSignal(orderId, order)) {
-            cancelResults[index] = { cancelled: true, filled: false, filledSize: 0 };
+          const terminalOrder = batchOrdersById ? extractTerminalOrder(batchOrdersById.get(String(orderId))) : null;
+          if (terminalOrder) {
+            cancelResults[index] = settleTerminalCancelOrder(orderId, order, terminalOrder, 'batch cancel verify');
           } else {
             needsAckPollIndices.push(index);
           }
@@ -2109,7 +2115,7 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
       ...failedIndices.map((index) => ({ index, mode: /** @type {const} */ ('failed') })),
     ];
 
-    if (targetedTasks.length > 0 && !snapshotAuthDenied) {
+    if (targetedTasks.length > 0 && !batchVerifyAuthDenied) {
       let targetedNext = 0;
       let phaseBAuthDenied = false;
       const runVerifyWorker = async () => {
