@@ -1121,12 +1121,38 @@ describe('createMacroRegime: candle reuse', () => {
     assert.equal(source.spans('ONE_DAY').length, 1, 'the refreshed store serves again');
   });
 
-  it('fetches days directly while the store is short', async (t) => {
+  it('fetches days directly while the store holds less than the whole window', async (t) => {
     mockClock(t);
     const source = exchange();
-    const { regime } = await withStore(t, 'coinbase', source.adapter, { candles: daily().slice(-19) });
+    const { regime } = await withStore(t, 'coinbase', source.adapter, { candles: daily().slice(-25) });
     assert.equal(source.spans('ONE_DAY').length, 1);
-    assert.equal(regime.getState().candles.daily, 30);
+    assert.deepEqual(signal(regime.getState()), signal(await fresh('coinbase')));
+  });
+
+  it('asks for the whole window again after a partial first response', async (t) => {
+    mockClock(t);
+    let partial = true;
+    const source = exchange({ edit: (bars) => (partial ? bars.slice(-220) : bars) });
+    const regime = macro('coinbase', source.adapter);
+    await regime.update();
+    partial = false;
+    await regime.update();
+    assert.deepEqual(source.spans('ONE_HOUR'), [250, 250]);
+    assert.deepEqual(signal(regime.getState()), signal(await fresh('coinbase')));
+  });
+
+  it('reports an empty hourly response without waiting for a slow history refresh', async (t) => {
+    mockClock(t);
+    let empty = false;
+    const results = [];
+    const source = exchange({ edit: (bars) => (empty ? [] : bars) });
+    const history = { candles: daily() };
+    const { regime } = await withStore(t, 'coinbase', source.adapter, history, { onUpdated: (ok) => results.push(ok) });
+    empty = true;
+    history.health = 'partial';
+    history.refresh = () => new Promise(() => {});
+    await regime.update();
+    assert.deepEqual(results, [true, false]);
   });
 
   it('polls only the newest two bars once warm and matches a full fetch', async (t) => {

@@ -24,8 +24,15 @@ const LONG_TERM_MAX_AGE_MS = 3 * 24 * 60 * 60 * 1000;
 const MIN_STORE_DAYS = 365;
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** 250 hours warm EMA(200) despite incomplete or missing bars. */
-const HOURLY_SERIES = { granularity: 'ONE_HOUR', barSec: 3600, windowBars: 250, minBars: 200 };
-const DAILY_SERIES = { granularity: 'ONE_DAY', barSec: 86400, windowBars: 30, minBars: 20 };
+const HOURLY_SERIES = { granularity: 'ONE_HOUR', barSec: 3600, windowBars: 250 };
+const DAILY_SERIES = { granularity: 'ONE_DAY', barSec: 86400, windowBars: 30 };
+/**
+ * Only a whole window may stand in for a fetch, so missing history is asked for again.
+ * One bar short is allowed: an exchange may leave out the forming bar.
+ * @param {unknown[]} bars
+ * @param {{windowBars: number}} series
+ */
+const isWholeWindow = (bars, { windowBars }) => bars.length >= windowBars - 1;
 const { createContextLogger } = require('../logger');
 
 /**
@@ -232,14 +239,15 @@ const createMacroRegime = (exchange, config, adapter, productId, getLivePrice = 
 
   /**
    * Candles for a trailing window, oldest first. A warm buffer re-requests only its
-   * newest two bars; a cold, short, old or disconnected one requests the whole window.
+   * newest two bars; a cold, incomplete, old or disconnected one requests the whole window.
    * `bars` keeps everything the exchange returned (Gemini ignores the range and sends
    * its full history, which the EMAs have always used); `buffer` is cut to the window.
    * @param {import('../types').Candle[]} cached
    * @param {typeof HOURLY_SERIES} series
    * @returns {Promise<{bars: import('../types').Candle[], buffer: import('../types').Candle[]}>}
    */
-  const fetchSeries = async (cached, { granularity, barSec, windowBars, minBars }) => {
+  const fetchSeries = async (cached, series) => {
+    const { granularity, barSec, windowBars } = series;
     const now = Math.floor(Date.now() / 1000);
     const start = now - windowBars * barSec;
     const inWindow = (/** @type {import('../types').Candle} */ c) => c.timestamp >= start * 1000;
@@ -247,7 +255,7 @@ const createMacroRegime = (exchange, config, adapter, productId, getLivePrice = 
     const result = (/** @type {import('../types').Candle[]} */ bars) => ({ bars, buffer: bars.filter(inWindow) });
 
     const newest = cached[cached.length - 1]?.timestamp ?? 0;
-    if (cached.length >= minBars && now * 1000 - newest <= 2 * barSec * 1000) {
+    if (isWholeWindow(cached, series) && now * 1000 - newest <= 2 * barSec * 1000) {
       const tail = await request(Math.max(start, Math.floor(newest / 1000) - barSec));
       const bars = upsertCandles(cached.filter(inWindow), tail);
       const added = bars.filter(c => c.timestamp >= newest);
@@ -271,7 +279,7 @@ const createMacroRegime = (exchange, config, adapter, productId, getLivePrice = 
     if (!((all[all.length - 1]?.timestamp ?? 0) >= Math.floor(now / DAY_MS) * DAY_MS)) return null;
     // Match what a direct fetch returns, since EMA(20) depends on the series length.
     const bars = exchange === 'gemini' ? all : all.filter(c => c.timestamp >= now - DAILY_SERIES.windowBars * DAY_MS);
-    return bars.length >= DAILY_SERIES.minBars ? bars : null;
+    return isWholeWindow(bars, DAILY_SERIES) ? bars : null;
   };
 
   /**
@@ -305,19 +313,15 @@ const createMacroRegime = (exchange, config, adapter, productId, getLivePrice = 
    */
   const updateObserved = async (isCurrent, currentPrice) => {
     const store = longTermStore;
-    // In parallel, so a slow history refresh never delays an hourly failure.
-    const [hourly, daily] = await Promise.all([
-      fetchSeries(cachedHourly, HOURLY_SERIES),
-      loadDaily(store, isCurrent),
-    ]);
-
-    if (!isCurrent() || !daily) return;
+    // Both read in parallel, but hourly is judged first: a slow history refresh
+    // must not delay a failed or short hourly read.
+    const dailyRead = loadDaily(store, isCurrent);
+    dailyRead.catch(() => {}); // awaited below; an early exit must not leave it unhandled
+    const hourly = await fetchSeries(cachedHourly, HOURLY_SERIES);
+    if (!isCurrent()) return;
 
     cachedHourly = hourly.buffer;
-    if (daily.buffer) cachedDaily = daily.buffer;
     const hourlyCandles = hourly.bars;
-    let dailyCandles = daily.bars;
-
     if (hourlyCandles.length < 50) {
       const candleCount = hourlyCandles.length;
       logger.info(`⏳ [${exchange}] Macro: insufficient hourly candles (${candleCount}/50 min)`, {
@@ -325,6 +329,10 @@ const createMacroRegime = (exchange, config, adapter, productId, getLivePrice = 
       });
       return;
     }
+    const daily = await dailyRead;
+    if (!isCurrent() || !daily) return;
+    if (daily.buffer) cachedDaily = daily.buffer;
+    let dailyCandles = daily.bars;
     if (dailyCandles.length < 20) {
       const candleCount = dailyCandles.length;
       logger.info(`⏳ [${exchange}] Macro: insufficient daily candles (${candleCount}/20 min)`, {
