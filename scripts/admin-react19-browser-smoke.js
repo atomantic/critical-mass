@@ -105,8 +105,9 @@ async function smoke(signal, buildScript) {
   } finally {
     server?.closeAllConnections();
     const results = await Promise.allSettled([stopChild(builder), browser?.stop(), server && new Promise(resolve => server.close(resolve))]);
-    fs.rmSync(dir, { recursive: true, force: true });
-    if (results.some(result => result.status === 'rejected')) throw new Error(CLEANUP_FAILED);
+    const failures = results.flatMap(result => (result.status === 'rejected' ? [result.reason] : []));
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch (error) { failures.push(error); }
+    if (failures.length) throw new AggregateError(failures, CLEANUP_FAILED);
   }
 }
 

@@ -274,7 +274,7 @@ describe('harness entry scripts on a termination signal', { skip: process.platfo
     });
     return {
       root, marker, release,
-      start(script, args, chromePath = stub) {
+      start(script, args, chromePath = stub, preamble = '') {
         const runner = path.join(root, 'runner.cjs');
         fs.writeFileSync(runner, `const fs = require('node:fs');
 const childProcess = require('node:child_process');
@@ -283,14 +283,15 @@ childProcess.spawn = (...args) => {
   const child = spawn(...args);
   if (child.pid) fs.appendFileSync(${JSON.stringify(pidFile)}, child.pid + '\\n');
   return child;
-};
+};${preamble}
 require(${JSON.stringify(script)}).main(...${JSON.stringify(args)}).then(code => { process.exitCode = code; });
 `);
         child = spawn(process.execPath, [runner], {
           env: { ...process.env, TMPDIR: tmp, CM_PERF_CHROME: chromePath }, stdio: ['ignore', 'pipe', 'pipe'],
         });
         for (const stream of [child.stdout, child.stderr]) stream.on('data', chunk => { output += chunk; });
-        const exit = once(child, 'close');
+        // Bounded, so a script that ignores the signal fails here and the hook below kills it.
+        const exit = once(child, 'close', { signal: AbortSignal.timeout(30000) });
         return {
           child, exit,
           reached: file => waitForFile(file, () => (child.exitCode !== null ? `script exited ${child.exitCode}: ${output}` : null)),
@@ -347,6 +348,20 @@ require(${JSON.stringify(script)}).main(...${JSON.stringify(args)}).then(code =>
     fs.writeFileSync(h.release, '');
     assert.deepEqual(await run.exit, [exitCode('SIGINT'), null], run.output());
     h.assertNothingLeft(3);
+  });
+
+  it('smoke: an interrupted run still reports a temp directory it could not remove', async t => {
+    const h = harness(t, { mode: 'hang' });
+    const run = h.start(SMOKE, [{ buildScript: hangingBuild(h.root, h.marker) }], undefined, `
+const rmSync = fs.rmSync;
+fs.rmSync = (target, options) => {
+  if (String(target).includes('cm-react19-smoke-')) throw new Error('synthetic removal failure');
+  return rmSync(target, options);
+};`);
+    await run.reached(h.marker);
+    run.child.kill('SIGINT');
+    assert.deepEqual(await run.exit, [exitCode('SIGINT'), null], run.output());
+    assert.match(run.output(), /Smoke fixture cleanup failed[\s\S]*synthetic removal failure/);
   });
 
   it('smoke: an ordinary failure still exits 1 with its message', async t => {

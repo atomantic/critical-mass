@@ -139,11 +139,13 @@ async function launchChromeAttempt(executable, { startupTimeoutMs, pollIntervalM
     const target = await (await fetch(`http://127.0.0.1:${port}/json/new?about:blank`, { method: 'PUT', signal })).json();
     signal?.throwIfAborted();
     socket = new WebSocket(target.webSocketDebuggerUrl);
+    let abortConnect;
     await new Promise((resolve, reject) => {
-      signal?.addEventListener('abort', () => reject(signal.reason), { once: true });
+      abortConnect = () => reject(signal.reason);
+      signal?.addEventListener('abort', abortConnect, { once: true });
       socket.addEventListener('open', resolve, { once: true });
       socket.addEventListener('error', () => reject(new Error('DevTools socket failed to connect')), { once: true });
-    });
+    }).finally(() => signal?.removeEventListener('abort', abortConnect));
     const listeners = new Map();
     let id = 0;
     socket.addEventListener('message', ({ data }) => {
