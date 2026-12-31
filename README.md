@@ -149,7 +149,7 @@ run it against an Umbrel-managed `APP_DATA_DIR`; Umbrel owns those host paths.
 
 ### API Keys
 
-> **Tip:** You can configure exchange API keys directly in the admin dashboard (the **API Keys** tab) instead of editing files by hand. The UI writes the same `data/<exchange>-keys.json` files described below.
+> **Tip:** You can configure exchange API keys directly in the admin dashboard (the **Exchange Keys** page in the top navigation) instead of editing files by hand. The UI writes the same `data/<exchange>-keys.json` files described below.
 
 Create exchange-specific key files in the `data/` directory:
 
@@ -475,7 +475,7 @@ drawdown, and capital checks still apply to new ladders.
    - **API Key Name**: Formatted as `organizations/{org-id}/apiKeys/{key-id}`
    - **Private Key**: The ECDSA private key in PEM format (`-----BEGIN EC PRIVATE KEY-----\n...\n-----END EC PRIVATE KEY-----\n`)
    - Ed25519 keys and standard API secrets are not supported.
-5. Save the credentials via the admin UI (**API Keys** tab) or copy them to `data/coinbase-keys.json`:
+5. Save the credentials via the admin UI (**Exchange Keys** page) or copy them to `data/coinbase-keys.json`:
    ```json
    {
      "name": "organizations/{org-id}/apiKeys/{key-id}",
@@ -488,13 +488,13 @@ drawdown, and capital checks still apply to new ladders.
 1. Go to [Gemini API Settings](https://exchange.gemini.com/settings/api)
 2. Create an account-level (**Primary**) API key with the **Trading** role. The key starts with `account-`; master keys are not supported.
 3. If you enable **Requires Heartbeat**, Gemini cancels this key's open orders about 5 minutes after the last Gemini fund stops.
-4. Save the API key and secret via the admin UI (**API Keys** tab) or copy them to `data/gemini-keys.json`
+4. Save the API key and secret via the admin UI (**Exchange Keys** page) or copy them to `data/gemini-keys.json`
 
 ### Crypto.com
 
 1. Go to [Crypto.com Exchange](https://crypto.com/exchange), then open **Profile**, **Manage Account**, **API Management**
 2. Create new API key with **Trade** permissions (leave withdrawals off)
-3. Save the API key and secret via the admin UI (**API Keys** tab) or copy them to `data/cryptocom-keys.json`
+3. Save the API key and secret via the admin UI (**Exchange Keys** page) or copy them to `data/cryptocom-keys.json`
 
 ## License
 
