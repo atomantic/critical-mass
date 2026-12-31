@@ -18,7 +18,7 @@ import { formatBytes, formatDateTime } from '../utils/format.mjs'
 import { plural } from '../utils/plural.mjs'
 import { apiGet, apiPost, apiPut, apiDelete, describeMutationFailure } from '../utils/apiClient'
 import { formatExchangeName } from './exchangeStyles'
-import { formatHttpStatusError, formatOperatorErrorText, formatOperatorReason } from '../utils/formatOperatorError.mjs'
+import { formatHttpStatusError, formatOperatorErrorText, formatOperatorReason, scrubOperatorErrorText } from '../utils/formatOperatorError.mjs'
 import ConfirmDialog from './ui/ConfirmDialog'
 import DestructiveConfirmation from './ui/DestructiveConfirmation'
 import Button from './ui/Button'
@@ -522,9 +522,11 @@ function BackupRestore() {
           const fallback = formatHttpStatusError(result.status, { mutation: true })
           const formatted = describeMutationFailure(result, fallback)
           const err = new Error(`Could not delete ${filename}: ${formatted}`)
-          const rawDetail = typeof result.data?.error === 'string' && result.data.error.trim()
-            ? result.data.error.trim()
-            : (typeof result.error === 'string' ? result.error.trim() : '')
+          const rawDetail = scrubOperatorErrorText(
+            typeof result.data?.error === 'string' && result.data.error.trim()
+              ? result.data.error
+              : result.error,
+          )
           if (rawDetail && formatOperatorErrorText(rawDetail) !== rawDetail) {
             err.technicalDetail = rawDetail
           }

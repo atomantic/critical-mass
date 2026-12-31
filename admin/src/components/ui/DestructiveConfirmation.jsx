@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { formatOperatorErrorText } from '../../utils/formatOperatorError.mjs'
+import { formatOperatorErrorText, scrubOperatorErrorText } from '../../utils/formatOperatorError.mjs'
 import ConfirmDialog from './ConfirmDialog'
 
 const FALLBACK_ERROR = 'Unable to complete this action. Please try again.'
@@ -31,12 +31,12 @@ export default function DestructiveConfirmation({
       await onConfirm()
       onClose()
     } catch (err) {
-      const rawMessage = typeof err?.message === 'string' ? err.message.trim() : ''
-      const formatted = formatOperatorErrorText(rawMessage) || FALLBACK_ERROR
-      const explicitDetail = typeof err?.technicalDetail === 'string' ? err.technicalDetail.trim() : ''
+      const scrubbedRaw = scrubOperatorErrorText(err?.message)
+      const formatted = formatOperatorErrorText(scrubbedRaw) || FALLBACK_ERROR
+      const explicitDetail = scrubOperatorErrorText(err?.technicalDetail)
       const detail = explicitDetail && explicitDetail !== formatted
         ? explicitDetail
-        : (rawMessage && rawMessage !== formatted ? rawMessage : '')
+        : (scrubbedRaw && scrubbedRaw !== formatted ? scrubbedRaw : '')
       setError(formatted)
       setTechnicalDetail(detail)
     } finally {

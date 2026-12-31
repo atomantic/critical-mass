@@ -6,12 +6,41 @@ import TechnicalDetails from './ui/TechnicalDetails'
 import { FormInput } from './ui/FormControls'
 import { useEffect, useRef, useState } from 'react'
 import { apiGet, apiPost, apiPut, onUnauthorized } from '../utils/apiClient'
-import { formatHttpStatusError, formatOperatorErrorText } from '../utils/formatOperatorError.mjs'
+import { formatHttpStatusError, scrubOperatorErrorText } from '../utils/formatOperatorError.mjs'
 import { pauseRealtimeClient, reconnectRealtimeClient } from '../lib/realtime'
 
 const UNREACHABLE_TITLE = "Can't reach the gateway"
 const UNREACHABLE_MESSAGE = 'critical-mass did not respond. Check that it is running, then try again.'
 const INVALID_SESSION_MESSAGE = 'Session probe returned an invalid response. Check the gateway logs and try again.'
+
+const PRE_AUTH_STATUS_REASONS = {
+  400: 'Bad Request',
+  401: 'Unauthorized',
+  403: 'Forbidden',
+  404: 'Not Found',
+  408: 'Request Timeout',
+  429: 'Too Many Requests',
+  500: 'Internal Server Error',
+  502: 'Bad Gateway',
+  503: 'Service Unavailable',
+  504: 'Gateway Timeout',
+}
+
+function formatPreAuthHttpDetail(status) {
+  const code = Number(status)
+  if (!Number.isFinite(code) || code <= 0) return 'Gateway unreachable (no response)'
+  const reason = Object.hasOwn(PRE_AUTH_STATUS_REASONS, code) ? PRE_AUTH_STATUS_REASONS[code] : ''
+  return reason ? `HTTP ${code} — ${reason}` : `HTTP ${code}`
+}
+
+function formatPreAuthNetworkDetail(rawError) {
+  const text = typeof rawError === 'string' ? rawError.trim() : ''
+  if (/connection refused|econnrefused/i.test(text)) return 'Connection refused'
+  if (/connection reset|econnreset/i.test(text)) return 'Connection reset'
+  if (/timed?\s*out|timeout|etimedout/i.test(text)) return 'Request timed out'
+  if (/failed to fetch|load failed|networkerror|network error/i.test(text)) return 'Network request failed'
+  return 'Gateway unreachable (no response)'
+}
 
 function RecoveryCard({ title, message, technicalDetail, onRetry }) {
   return (
@@ -86,7 +115,7 @@ export default function OperatorLogin({ children }) {
           setProbeError({
             title: UNREACHABLE_TITLE,
             message: UNREACHABLE_MESSAGE,
-            technicalDetail: typeof probe.error === 'string' && probe.error.trim() ? probe.error.trim() : '',
+            technicalDetail: formatPreAuthNetworkDetail(probe.error),
           })
           setStatus('unreachable')
           return
@@ -100,13 +129,10 @@ export default function OperatorLogin({ children }) {
           setStatus('unreachable')
           return
         }
-        const rawBodyError = typeof probe.data?.error === 'string' ? probe.data.error.trim() : ''
         setProbeError({
           title: 'Session check failed',
           message: formatHttpStatusError(probe.status, { prefix: 'Session check failed' }),
-          technicalDetail: probe.status > 0
-            ? `HTTP ${probe.status}${rawBodyError ? ` — ${rawBodyError}` : ''}`
-            : rawBodyError,
+          technicalDetail: formatPreAuthHttpDetail(probe.status),
         })
         setStatus('unreachable')
         return
@@ -136,12 +162,10 @@ export default function OperatorLogin({ children }) {
         setStatus('authenticated')
       }
     } catch (err) {
-      const rawMessage = typeof err?.message === 'string' ? err.message.trim() : ''
-      const formatted = formatOperatorErrorText(rawMessage)
       setProbeError({
         title: UNREACHABLE_TITLE,
-        message: formatted || UNREACHABLE_MESSAGE,
-        technicalDetail: rawMessage && rawMessage !== formatted ? rawMessage : '',
+        message: UNREACHABLE_MESSAGE,
+        technicalDetail: formatPreAuthNetworkDetail(err?.message),
       })
       setStatus('unreachable')
     } finally {
@@ -208,7 +232,8 @@ export default function OperatorLogin({ children }) {
         : result.status === 401
           ? 'That password was not accepted.'
           : formatHttpStatusError(result.status, { prefix: 'Sign-in failed' })
-      const message = result.data?.error || fallback
+      // Pre-auth: never reflect arbitrary 5xx/proxy bodies; scrub 4xx gateway validation messages.
+      const message = (result.status >= 400 && result.status < 500 ? scrubOperatorErrorText(result.data?.error) : '') || fallback
       const rejectField = (field, id) => {
         rejectedFieldRef.current = id
         setFieldErrors({ [field]: message })

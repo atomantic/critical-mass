@@ -102,9 +102,9 @@ describe('OperatorLogin recovery', () => {
   })
 
   it.each([
-    [502, { error: 'proxy error' }, 'Session check failed: the server is temporarily unavailable. Wait a moment and try again.', 'HTTP 502 — proxy error'],
-    [403, { error: 'Origin rejected' }, 'Session check failed: this action is not permitted. Check your access settings and try again.', 'HTTP 403 — Origin rejected'],
-  ])('displays the formatted HTTP %s reason in RecoveryCard with collapsed Technical details', async (status, body, expectedMessage, expectedDetail) => {
+    [502, { error: 'proxy error' }, 'Session check failed: the server is temporarily unavailable. Wait a moment and try again.', 'HTTP 502 — Bad Gateway', 'proxy error'],
+    [403, { error: 'Origin rejected' }, 'Session check failed: this action is not permitted. Check your access settings and try again.', 'HTTP 403 — Forbidden', 'Origin rejected'],
+  ])('displays the formatted HTTP %s reason in RecoveryCard with allowlisted Technical details', async (status, body, expectedMessage, expectedDetail, rawBody) => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(Response.json(body, { status }))
       .mockResolvedValueOnce(sessionResponse())
@@ -120,9 +120,30 @@ describe('OperatorLogin recovery', () => {
     fireEvent.click(toggle)
     expect(toggle.getAttribute('aria-expanded')).toBe('true')
     expect(screen.getByText(expectedDetail)).toBeTruthy()
+    expect(document.body.textContent).not.toContain(rawBody)
 
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
     await screen.findByLabelText('Password')
+  })
+
+  it('never exposes arbitrary reverse-proxy 502 bodies or fabricated secrets in pre-auth Technical details', async () => {
+    const fabricatedBearer = 'fab-bearer-token-998877'
+    const fabricatedSecret = 'fab-proxy-secret-445566'
+    const fabricatedPassword = 'fab-upstream-pass-112233'
+    mockApi(['GET /api/auth/session'], async () => Response.json({
+      error: `Upstream proxy 502: Authorization: Bearer ${fabricatedBearer}; api_secret=${fabricatedSecret}; password="${fabricatedPassword}"`,
+    }, { status: 502 }))
+    render(<OperatorLogin><p>Private controls</p></OperatorLogin>)
+
+    expect(await screen.findByRole('heading', { name: 'Session check failed' })).toBeTruthy()
+    const toggle = screen.getByRole('button', { name: 'Technical details' })
+    fireEvent.click(toggle)
+
+    expect(screen.getByText('HTTP 502 — Bad Gateway')).toBeTruthy()
+    expect(document.body.textContent).not.toContain(fabricatedBearer)
+    expect(document.body.textContent).not.toContain(fabricatedSecret)
+    expect(document.body.textContent).not.toContain(fabricatedPassword)
+    expect(document.body.textContent).not.toContain('Upstream proxy 502')
   })
 
   it('distinguishes malformed session responses from network unreachability with Technical details', async () => {
@@ -139,17 +160,43 @@ describe('OperatorLogin recovery', () => {
     expect(screen.getByText(/unexpected session payload/)).toBeTruthy()
   })
 
-  it('tucks network rejection detail behind collapsed Technical details on the unreachable card', async () => {
-    mockApi(['GET /api/auth/session'], async () => { throw new Error('connection refused') })
+  it('tucks allowlisted network rejection detail behind collapsed Technical details without leaking raw error text', async () => {
+    const fabricatedToken = 'fab-net-token-776655'
+    mockApi(['GET /api/auth/session'], async () => {
+      throw new Error(`connection refused to https://ops:fab-pass-123@proxy.internal/api?token=${fabricatedToken}`)
+    })
     render(<OperatorLogin><p>Private controls</p></OperatorLogin>)
 
     expect(await screen.findByRole('heading', { name: "Can't reach the gateway" })).toBeTruthy()
-    expect(screen.queryByText('connection refused')).toBeNull()
+    expect(screen.queryByText('Connection refused')).toBeNull()
 
     const toggle = screen.getByRole('button', { name: 'Technical details' })
     expect(toggle.getAttribute('aria-expanded')).toBe('false')
     fireEvent.click(toggle)
-    expect(screen.getByText('connection refused')).toBeTruthy()
+    expect(screen.getByText('Connection refused')).toBeTruthy()
+    expect(document.body.textContent).not.toContain(fabricatedToken)
+    expect(document.body.textContent).not.toContain('fab-pass-123')
+    expect(document.body.textContent).not.toContain('proxy.internal')
+  })
+
+  it('does not reflect raw 502 proxy error bodies with fabricated tokens during pre-auth sign-in', async () => {
+    const fabricatedBearer = 'fab-signin-bearer-123456'
+    const fabricatedSecret = 'fab-signin-secret-654321'
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(sessionResponse())
+      .mockResolvedValueOnce(Response.json({
+        error: `Proxy error: Authorization: Bearer ${fabricatedBearer} secret=${fabricatedSecret}`,
+      }, { status: 502 }))
+    mockApi(['GET /api/auth/session', 'POST /api/auth/session'], fetchMock)
+    render(<OperatorLogin><p>Private controls</p></OperatorLogin>)
+
+    fireEvent.change(await screen.findByLabelText('Password'), { target: { value: 'test-pass' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in' }))
+
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toBe('Sign-in failed: the server is temporarily unavailable. Wait a moment and try again.')
+    expect(document.body.textContent).not.toContain(fabricatedBearer)
+    expect(document.body.textContent).not.toContain(fabricatedSecret)
   })
 })
 

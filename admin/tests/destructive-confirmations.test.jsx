@@ -198,3 +198,35 @@ it('DestructiveConfirmation omits Technical details when the error message is al
   expect(alert.textContent).toContain('Archive is currently locked by another backup')
   expect(screen.queryByRole('button', { name: 'Technical details' })).toBeNull()
 })
+
+it('DestructiveConfirmation scrubs fabricated authorization, secret, and password fields from summary and Technical details', async () => {
+  const err = new Error('Proxy 502: Authorization: Bearer fab-tok-111; password="fab-password-222"')
+  err.technicalDetail = 'Upstream proxy error: api_secret=fab-secret-333; Cookie: cm_session=fab-cookie-444; sk-fabtoken555666777'
+
+  render(
+    <DestructiveConfirmation
+      title="Delete Archive"
+      confirmLabel="Delete Archive"
+      onConfirm={async () => { throw err }}
+      onClose={() => {}}
+    >
+      <p>Delete this archive?</p>
+    </DestructiveConfirmation>,
+  )
+
+  fireEvent.click(screen.getByRole('button', { name: 'Delete Archive' }))
+  const alert = await screen.findByRole('alert')
+  expect(alert.textContent).toContain('Bearer [REDACTED]')
+  expect(alert.textContent).toContain('password="[REDACTED]"')
+  expect(alert.textContent).not.toContain('fab-tok-111')
+  expect(alert.textContent).not.toContain('fab-password-222')
+
+  const toggle = screen.getByRole('button', { name: 'Technical details' })
+  fireEvent.click(toggle)
+  const dialogText = screen.getByRole('dialog').textContent
+  expect(dialogText).toContain('api_secret=[REDACTED]')
+  expect(dialogText).toContain('Cookie: [REDACTED]')
+  expect(dialogText).not.toContain('fab-secret-333')
+  expect(dialogText).not.toContain('fab-cookie-444')
+  expect(dialogText).not.toContain('sk-fabtoken555666777')
+})

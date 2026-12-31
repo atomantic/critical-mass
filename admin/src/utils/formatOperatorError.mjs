@@ -77,6 +77,40 @@ const REGIME_HEALTH_TOASTS = {
 const UNDERSCORE_TOKEN_RE = /^[a-z0-9]+(?:_[a-z0-9]+)+$/i
 const KEBAB_TOKEN_RE = /^[a-z0-9]+(?:-[a-z0-9]+)+$/
 
+export const REDACTED_VALUE = '[REDACTED]'
+
+// Matches V8 stack frames so raw paths/frames never surface in operator copy.
+const STACK_FRAMES_RE = /\r?\n[ \t]*at [^\n]*(?:\D:\d+:\d+|\.[cm]?[jt]sx?:\d+|<anonymous>|\(native|\(index \d+)\)?[ \t\r]*(?:\n[\s\S]*)?$/
+const URL_USERINFO_RE = /(\bhttps?:\/\/)([^\s/@"'<>]+)@/gi
+const AUTH_SCHEME_RE = /\b(Bearer|Basic)((?:\s|\\[tnr])+)[^\s"'<>\\,;}\]]+/gi
+const AUTH_HEADER_SCHEME_RE = /(\b(?:proxy[-_]?)?authorization\s*[:=]\s*(?:token|apikey|digest|hmac)\s+)[^\s&,;}\])"'<>]+/gi
+const KNOWN_TOKEN_RE = /\b(?:sk-[A-Za-z0-9_-]{8,}|gh[pous]_[A-Za-z0-9]{12,}|github_pat_[A-Za-z0-9_]{16,}|AKIA[0-9A-Z]{16}|eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,})\b/g
+const SECRET_FIELD_NAME = '(?:proxy[-_]?authorization|authorization|set[-_]?cookie|cookie|x[-_]?api[-_]?key|x[-_]?auth[-_]?token|x[-_]?operator[-_]?bootstrap|[a-z0-9_.-]*(?:api[-_]?key|api[-_]?secret|private[-_]?key|secret|password|passwd|passphrase|credential|token))'
+const QUOTED_SECRET_FIELD_RE = new RegExp(`(["']?\\b${SECRET_FIELD_NAME}["']?\\s*[:=]\\s*)(["'])(?:\\\\.|(?!\\2)[^\\\\])*\\2`, 'gi')
+const UNQUOTED_SECRET_FIELD_RE = new RegExp(`(\\b${SECRET_FIELD_NAME}\\s*[:=]\\s*)(?!(?:Bearer|Basic|Token|ApiKey|Digest|Hmac)\\s+\\[REDACTED\\]|\\[REDACTED\\])[^\\s&,;}\\]\\)"'<>]+`, 'gi')
+
+/**
+ * Browser-safe scrubber for operator summaries and technical diagnostics.
+ * Redacts authorization headers, bearer/basic credentials, secret/password/token
+ * key-value fields, URL userinfo, known token prefixes, and V8 stack frames so
+ * unsanitized proxy or network errors cannot leak sensitive material into the UI.
+ *
+ * @param {unknown} rawText
+ * @returns {string}
+ */
+export function scrubOperatorErrorText(rawText) {
+  if (typeof rawText !== 'string') return ''
+  const trimmed = rawText.replace(STACK_FRAMES_RE, '').trim()
+  if (!trimmed) return ''
+  return trimmed
+    .replace(URL_USERINFO_RE, `$1${REDACTED_VALUE}@`)
+    .replace(AUTH_SCHEME_RE, `$1$2${REDACTED_VALUE}`)
+    .replace(AUTH_HEADER_SCHEME_RE, `$1${REDACTED_VALUE}`)
+    .replace(QUOTED_SECRET_FIELD_RE, `$1$2${REDACTED_VALUE}$2`)
+    .replace(UNQUOTED_SECRET_FIELD_RE, `$1${REDACTED_VALUE}`)
+    .replace(KNOWN_TOKEN_RE, REDACTED_VALUE)
+}
+
 function lowercaseLeading(sentence) {
   if (!sentence) return ''
   return `${sentence[0].toLowerCase()}${sentence.slice(1)}`
@@ -186,7 +220,7 @@ export function formatOperatorError(rawError, {
   hasStatus = false,
   marketStale = false,
 } = {}) {
-  const trimmed = typeof rawError === 'string' ? rawError.trim() : ''
+  const trimmed = scrubOperatorErrorText(rawError)
   const notConnectedMatch = trimmed.match(IPC_NOT_CONNECTED_RE)
   const wsClosedMatch = trimmed.match(IPC_WS_CLOSED_RE)
   const timeoutMatch = trimmed.match(IPC_TIMEOUT_RE)
@@ -282,7 +316,7 @@ function rewriteSegmentTransportError(part, exchange) {
 }
 
 export function formatOperatorErrorText(rawError, { exchange } = {}) {
-  const trimmed = typeof rawError === 'string' ? rawError.trim() : ''
+  const trimmed = scrubOperatorErrorText(rawError)
   if (!trimmed) return ''
   if (isTransportError(trimmed)) {
     const { headline, summary } = formatOperatorError(trimmed, { exchange })
@@ -306,7 +340,7 @@ export function formatOperatorErrorText(rawError, { exchange } = {}) {
  */
 export function formatOperatorReason(rawReason, { exchange, fallback = '' } = {}) {
   if (typeof rawReason !== 'string') return fallback
-  const trimmed = rawReason.trim()
+  const trimmed = scrubOperatorErrorText(rawReason)
   if (!trimmed) return fallback
 
   const lower = trimmed.toLowerCase()

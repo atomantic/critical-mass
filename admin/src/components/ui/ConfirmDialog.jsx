@@ -1,5 +1,6 @@
 import { useId } from 'react'
 import { useMutationLocks } from '../../hooks/useMutationLocks'
+import { scrubOperatorErrorText } from '../../utils/formatOperatorError.mjs'
 import Button from './Button'
 import ModalDialog from './ModalDialog'
 import TechnicalDetails from './TechnicalDetails'
@@ -53,9 +54,9 @@ export default function ConfirmDialog({
   const descriptionId = `${base}-description`
   const { isBusy, runLocked } = useMutationLocks()
   const isConfirming = busy || isBusy('confirm')
-  const trimmedDetail = typeof technicalDetail === 'string' && technicalDetail.trim() && technicalDetail.trim() !== error
-    ? technicalDetail.trim()
-    : ''
+  const safeError = scrubOperatorErrorText(error)
+  const scrubbedDetail = scrubOperatorErrorText(technicalDetail)
+  const trimmedDetail = scrubbedDetail && scrubbedDetail !== safeError ? scrubbedDetail : ''
   const handleConfirm = () => {
     if (busy || confirmDisabled) return
     return runLocked('confirm', () => onConfirm?.())
@@ -65,7 +66,7 @@ export default function ConfirmDialog({
       <Title id={titleId} className={titleClassName}>{title}</Title>
       <div id={descriptionId} className={descriptionClassName}>{description}</div>
       {children}
-      {error && (
+      {safeError && (
         <div
           className={['mt-4 bg-red-950/50 border border-red-900/70 rounded-lg overflow-hidden', errorClassName].filter(Boolean).join(' ')}
         >
@@ -82,10 +83,10 @@ export default function ConfirmDialog({
                 d="M8.485 2.495c.673-1.167 2.357-1.167 3.03 0l6.28 10.875c.673 1.167-.17 2.625-1.516 2.625H3.72c-1.347 0-2.189-1.458-1.515-2.625L8.485 2.495zM10 5a.75.75 0 01.75.75v3.5a.75.75 0 01-1.5 0v-3.5A.75.75 0 0110 5zm0 9a1 1 0 100-2 1 1 0 000 2z"
               />
             </svg>
-            <p role="alert" className="text-xs text-red-200 leading-relaxed break-words">{error}</p>
+            <p role="alert" className="text-xs text-red-200 leading-relaxed break-words">{safeError}</p>
           </div>
           {trimmedDetail && (
-            <TechnicalDetails detail={trimmedDetail} tone="error" resetKey={`${error}\0${trimmedDetail}`} />
+            <TechnicalDetails detail={trimmedDetail} tone="error" resetKey={`${safeError}\0${trimmedDetail}`} />
           )}
         </div>
       )}

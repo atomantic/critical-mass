@@ -14,6 +14,7 @@ import {
   formatOperatorReason,
   formatRegimeHealthToast,
   isTransportError,
+  scrubOperatorErrorText,
 } from '../src/utils/formatOperatorError.mjs'
 import { isBackgroundSystemWarning, tradeEventToToast } from '../src/utils/tradeEventToToast.mjs'
 import { fakeRealtime } from './fixtures/fakeRealtime'
@@ -37,6 +38,56 @@ describe('formatOperatorError, formatOperatorReason, and formatOperatorAction', 
     const formatted = formatOperatorErrorText('Scheduled backup failed 1 time(s): Engine coinbase is disconnected. Next retry in 5 min.')
     expect(formatted).toBe('Scheduled backup failed 1 time(s): Coinbase engine is offline. Next retry in 5 min.')
     expect(formatted).not.toContain('Engine coinbase is disconnected')
+  })
+
+  it('scrubs fabricated authorization, secret, password, URL userinfo, and proxy token fields across summaries and technical details', () => {
+    const proxyPayload = [
+      'Upstream 502 from https://ops:fab-url-pass@proxy.internal/api?api_key=fab-query-key-111&ok=1',
+      'Authorization: Bearer fab-bearer-222',
+      'Proxy-Authorization: Basic ZmFiLWJhc2ljLTMzMw==',
+      '{"password": "fab-json-pass-444", "api_secret": "fab-json-secret-555", "token": "fab-json-tok-666"}',
+      'X-Operator-Bootstrap: fab-boot-777; secret=fab-kv-secret-888; sk-fabopenai1234567890',
+      '    at ProxyClient.request (/app/src/proxy.js:42:13)',
+    ].join('\n')
+
+    const scrubbed = scrubOperatorErrorText(proxyPayload)
+    for (const leaked of [
+      'fab-url-pass',
+      'fab-query-key-111',
+      'fab-bearer-222',
+      'ZmFiLWJhc2ljLTMzMw==',
+      'fab-json-pass-444',
+      'fab-json-secret-555',
+      'fab-json-tok-666',
+      'fab-boot-777',
+      'fab-kv-secret-888',
+      'sk-fabopenai1234567890',
+      'ProxyClient.request',
+    ]) {
+      expect(scrubbed).not.toContain(leaked)
+    }
+    expect(scrubbed).toContain('https://[REDACTED]@proxy.internal/api?api_key=[REDACTED]&ok=1')
+    expect(scrubbed).toContain('Authorization: Bearer [REDACTED]')
+    expect(scrubbed).toContain('Proxy-Authorization: Basic [REDACTED]')
+    expect(scrubbed).toContain('"password": "[REDACTED]"')
+    expect(scrubbed).toContain('"api_secret": "[REDACTED]"')
+    expect(scrubbed).toContain('X-Operator-Bootstrap: [REDACTED]')
+
+    // formatOperatorError and formatOperatorErrorText also scrub both summary and technicalDetail
+    const structured = formatOperatorError(`Engine error: Authorization: Bearer fab-bearer-999 secret=fab-sec-999`, { exchange: 'coinbase' })
+    expect(structured.summary).toContain('Bearer [REDACTED]')
+    expect(structured.summary).toContain('secret=[REDACTED]')
+    expect(structured.summary).not.toContain('fab-bearer-999')
+    expect(structured.summary).not.toContain('fab-sec-999')
+
+    const unknownStructured = formatOperatorError('Proxy 502: password=fab-pw-999', { exchange: 'coinbase' })
+    expect(unknownStructured.technicalDetail).toContain('password=[REDACTED]')
+    expect(unknownStructured.technicalDetail).not.toContain('fab-pw-999')
+
+    // Legitimate operator copy without secret key-value assignments is preserved verbatim
+    expect(scrubOperatorErrorText('That password was not accepted.')).toBe('That password was not accepted.')
+    expect(scrubOperatorErrorText('API key denied — trading paused')).toBe('API key denied — trading paused')
+    expect(scrubOperatorErrorText('Token expired')).toBe('Token expired')
   })
 
   it('translates known backend reason tokens and humanizes unknown underscore/kebab tokens safely', () => {

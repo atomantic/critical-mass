@@ -273,4 +273,27 @@ describe('PanelErrorBoundary', () => {
     expect(screen.getByText(/Coinbase engine is offline/)).toBeTruthy()
     expect(screen.queryByText(/IPC not connected/)).toBeNull()
   })
+
+  it('scrubs fabricated authorization, secret, and password fields before rendering Technical details', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+
+    function LeakyPanel() {
+      throw new Error('Proxy 502: Authorization: Bearer fab-panel-bearer-111; secret=fab-panel-secret-222; password=fab-panel-pass-333')
+    }
+
+    render(
+      <PanelErrorBoundary title="Order book">
+        <LeakyPanel />
+      </PanelErrorBoundary>,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Technical details' }))
+    const alertText = screen.getByRole('alert').textContent
+    expect(alertText).toContain('Bearer [REDACTED]')
+    expect(alertText).toContain('secret=[REDACTED]')
+    expect(alertText).toContain('password=[REDACTED]')
+    expect(alertText).not.toContain('fab-panel-bearer-111')
+    expect(alertText).not.toContain('fab-panel-secret-222')
+    expect(alertText).not.toContain('fab-panel-pass-333')
+  })
 })

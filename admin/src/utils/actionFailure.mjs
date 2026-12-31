@@ -1,7 +1,7 @@
-import { formatHttpStatusError } from './formatOperatorError.mjs'
+import { formatHttpStatusError, scrubOperatorErrorText } from './formatOperatorError.mjs'
 
 function readMessage(text) {
-  return typeof text === 'string' ? text.trim() : ''
+  return scrubOperatorErrorText(text)
 }
 
 export function readActionFailureReason(body) {

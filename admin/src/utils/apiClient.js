@@ -12,7 +12,7 @@
  * that submit a password can opt out and display a rejected credential inline.
  */
 import { describeActionFailure } from './actionFailure.mjs'
-import { formatOperatorErrorText, isAmbiguousMutationStatus } from './formatOperatorError.mjs'
+import { formatOperatorErrorText, isAmbiguousMutationStatus, scrubOperatorErrorText } from './formatOperatorError.mjs'
 
 const READ_METHODS = new Set(['GET', 'HEAD', 'OPTIONS'])
 const isMutationMethod = (method) => !READ_METHODS.has(String(method || 'GET').toUpperCase())
@@ -55,7 +55,7 @@ export async function apiRequest(method, url, { body, rawBody, contentType, sign
     res = await apiFetch(url, init, { notifyUnauthorized })
   } catch (err) {
     if (err?.name === 'AbortError') throw err
-    return { ok: false, status: 0, data: null, error: err?.message || 'Network error' }
+    return { ok: false, status: 0, data: null, error: scrubOperatorErrorText(err?.message) || 'Network error' }
   }
   const data = await parseBody(res, asText)
   // A fetch Response always carries a numeric status. A stand-in that only sets

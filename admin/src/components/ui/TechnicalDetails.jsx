@@ -1,4 +1,5 @@
 import { useId, useState } from 'react'
+import { scrubOperatorErrorText } from '../../utils/formatOperatorError.mjs'
 import { TOUCH_TARGET_RESET } from './touchTarget'
 
 const TONE_STYLES = {
@@ -25,10 +26,11 @@ export default function TechnicalDetails({
   resetKey,
 }) {
   const detailsId = useId()
-  const key = resetKey ?? detail
+  const safeDetail = scrubOperatorErrorText(detail)
+  const key = resetKey ?? safeDetail
   const [openKey, setOpenKey] = useState(null)
 
-  if (!detail) return null
+  if (!safeDetail) return null
 
   const open = openKey === key
   const styles = TONE_STYLES[tone] ?? TONE_STYLES.error
@@ -62,7 +64,7 @@ export default function TechnicalDetails({
           id={detailsId}
           className={`mt-2 pt-2 ${styles.panel} text-xs font-mono break-words text-left${compact ? ' max-h-24 overflow-y-auto' : ''}`}
         >
-          {detail}
+          {safeDetail}
         </div>
       )}
     </div>
