@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 import { apiDelete, apiPost, describeMutationFailure as mutationError } from '../../utils/apiClient'
 import { formatOperatorErrorText } from '../../utils/formatOperatorError.mjs'
+import { useOperationLock } from '../../hooks/useOperationLock'
 
 /**
  * The tracked-trades table's per-row status check, recovery and resume-import
@@ -24,20 +25,7 @@ export function useTradeActions({ exchange, pairQuery, onRefresh, onTradesChange
   // The trade awaiting its delete confirmation, and the one being deleted.
   const [confirmingDelete, setConfirmingDelete] = useState(null)
   const [deleting, setDeleting] = useState(null)
-  const operationLockRef = useRef(operationLock)
-
-  useEffect(() => {
-    operationLockRef.current = operationLock
-  }, [operationLock])
-
-  const acquireManualLock = () => {
-    if (operationLockRef.current) {
-      const release = operationLockRef.current.acquire('manual')
-      if (!release) return null
-      return release
-    }
-    return () => {}
-  }
+  const { acquire: acquireManualLock } = useOperationLock(operationLock, 'manual')
 
   const setRowNotice = (tradeId, notice) => setRowNotices(prev => ({ ...prev, [tradeId]: notice }))
 
