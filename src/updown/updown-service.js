@@ -388,6 +388,14 @@ const createUpDownService = (io, deps) => {
   // Eagerly load persisted state so signal history is available even before start()
   loadState();
 
+  /** Reload every restore-sensitive in-memory view while the service is stopped. */
+  const reloadState = () => {
+    loadState();
+    lastBySource = {};
+    readActiveSource();
+    scorecard.resetHistory?.();
+  };
+
   /**
    * Why the paper history cannot run on the selected source: the setting is
    * unreadable, or the saved state was built on the other venue. Nothing cycles
@@ -1173,7 +1181,7 @@ const createUpDownService = (io, deps) => {
   return {
     start,
     stop,
-    reloadState: loadState,
+    reloadState,
     handlePriceTick,
     getStatus,
     getSourceInfo,
