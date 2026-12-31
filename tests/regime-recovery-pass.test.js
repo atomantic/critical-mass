@@ -9,7 +9,6 @@ const assert = require('node:assert/strict');
 const { getTierConfig } = require('../src/regime/celestial-hierarchy');
 const { createRecoveryPass } = require('../src/regime/regime-recovery-pass');
 const { tradeEvents } = require('../src/trade-events');
-const { deferred } = require('./helpers/deferred');
 
 const LEVELS = { ema200h: 56500, ema20d: 58700, ema50d: 66400, asOf: 1 };
 const NO_LEVELS = { ema200h: null, ema20d: null, ema50d: null, asOf: null };
@@ -348,7 +347,8 @@ describe('guards', () => {
   });
 
   it('runs one pass at a time', async () => {
-    const gate = deferred();
+    /** @type {PromiseWithResolvers<void>} */
+    const gate = Promise.withResolvers();
     let cancels = 0;
     const satellite = body('satellite', { avgPrice: 49675, tpPrice: 50900 });
     const { runRecoveryPass } = make({

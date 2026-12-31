@@ -29,7 +29,6 @@ const { tradeEvents } = require('../src/trade-events');
 const { REGIME_DEFAULTS } = require('../shared/regime-fields.mjs');
 const { make } = require('./helpers/entry-evaluator-harness');
 const { statusOf, fillOrder, createBookAdapter } = require('./helpers/in-memory-exchange');
-const { deferred } = require('./helpers/deferred');
 const { heldBody } = require('./helpers/held-body');
 const { useVirtualClock, settle } = require('./virtual-clock');
 
@@ -245,7 +244,8 @@ describe('a due minimum buy', () => {
   for (const during of ['cancel', 'wallet read', 'order call']) {
     it(`sends one order, and no normal bid beside it, when more ticks arrive during the ${during}`, async (t) => {
       const { tick, takerBuys, normalBids, exchange, live, unrest, orderCalls } = startFund(t, { restingUsdc: 60, bids: true });
-      const { promise: answered, resolve: answer } = deferred();
+      /** @type {PromiseWithResolvers<void>} */
+      const { promise: answered, resolve: answer } = Promise.withResolvers();
       const { onTakerBuy } = exchange;
       if (during === 'cancel') exchange.onCancel = async () => { unrest(); await answered; };
       else if (during === 'wallet read') live.adapter = { getAccountBalance: async () => { await answered; return { available: 100_000 }; } };

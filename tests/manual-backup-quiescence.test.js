@@ -13,7 +13,6 @@ const backup = require('../src/backup/backup-service');
 const { restoreBackup } = require('./helpers/restore-backup');
 const { JOURNAL_WRITE_LABEL } = require('../src/updown/scorecard');
 const { ledgerOf, fixturePayload } = require('./helpers/ledger-fixture');
-const { deferred } = require('./helpers/deferred');
 const { createRes } = require('./helpers/route-harness');
 const configUtils = require('../src/config/config-utils');
 const { IPC_CHANNELS } = require('../src/ipc/ipc-protocol');
@@ -33,9 +32,9 @@ const setup = (t, { disconnected = false, resumeFails = false, createFails = fal
   const events = [];
   const gates = [];
   const operations = [];
-  const drainEntered = deferred();
-  const pruneEntered = deferred();
-  const finishPrune = deferred();
+  const drainEntered = Promise.withResolvers();
+  const pruneEntered = Promise.withResolvers();
+  const finishPrune = Promise.withResolvers();
   gates.push(finishPrune);
   let copies = 0;
   let prunes = 0;
@@ -152,7 +151,7 @@ const setup = (t, { disconnected = false, resumeFails = false, createFails = fal
   });
   // Register a handler that stays in flight through the gateway's tracking wrapper.
   const startHanging = (method, route, requestPath) => {
-    const gate = deferred();
+    const gate = Promise.withResolvers();
     gates.push(gate);
     routes[method](route, () => gate.promise);
     invokeRoute(`${method} ${route}`, { method: method.toUpperCase(), path: requestPath });
@@ -163,8 +162,8 @@ const setup = (t, { disconnected = false, resumeFails = false, createFails = fal
     archiveJob: backupKinds.archive,
     fundStateJob: backupKinds.fundState,
     pendingWriter: async () => {
-      const gate = deferred();
-      const entered = deferred();
+      const gate = Promise.withResolvers();
+      const entered = Promise.withResolvers();
       gates.push(gate);
       const operation = trackPendingWrite('api:PUT:synthetic-fund-state', async () => {
         write('fill-ledger.json', 2);
@@ -234,8 +233,8 @@ describe('manual backups use the server writer-quiescence gate', () => {
   });
 
   it('waits for an in-flight Convert DCA import before capturing the archive', async (t) => {
-    const importEntered = deferred();
-    const finishImport = deferred();
+    const importEntered = Promise.withResolvers();
+    const finishImport = Promise.withResolvers();
     const routePath = '/api/coinbase/regime/convert-dca';
     t.mock.method(configUtils, 'resolveConfiguredPair', () => ({ pair: 'BTC-USDC', error: null }));
     const w = setup(t, {
@@ -345,7 +344,7 @@ describe('manual backups use the server writer-quiescence gate', () => {
     const w = setup(t);
     w.write('regime-state.json', 1);
     // A live scorecard append waiting out a replay's lock writes no fund file.
-    const replayLock = deferred();
+    const replayLock = Promise.withResolvers();
     const journal = trackPendingWrite(JOURNAL_WRITE_LABEL, () => replayLock.promise);
     t.after(() => { replayLock.resolve(); return journal; });
     const res = await w.fundStateJob.run({ fundStateMaxBackups: 24 });

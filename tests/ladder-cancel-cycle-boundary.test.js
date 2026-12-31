@@ -39,7 +39,6 @@ adapters.getAdapter = () => ({ getReconciliationFills: async () => [] });
 const { createRegimeEngine } = require('../src/regime/regime-engine');
 const { createOrderExecutor } = require('../src/engine/order-executor');
 const celestialHierarchy = require('../src/regime/celestial-hierarchy');
-const { deferred } = require('./helpers/deferred');
 
 let pairSeq = 0;
 const nextPair = () => `__test711${String.fromCharCode(97 + pairSeq++)}__`;
@@ -808,7 +807,8 @@ describe('ladder sweeps serialise on the ladder lock (#766)', () => {
   };
 
   it('a TP close that lands mid-rebuild waits for it, then sweeps the ladder it placed', async () => {
-    const placement = deferred();
+    /** @type {PromiseWithResolvers<void>} */
+    const placement = Promise.withResolvers();
     const { eng, calls } = setupSerialEngine({
       fillsByOrder: {
         'tp-a': [rawFill('sell', 'tp-a', 't-sell-a', 0.0099, 52000)],
@@ -861,7 +861,8 @@ describe('ladder sweeps serialise on the ladder lock (#766)', () => {
   });
 
   it('an operator reset ahead of a TP close does not suppress that close accounting', async () => {
-    const cancellation = deferred();
+    /** @type {PromiseWithResolvers<void>} */
+    const cancellation = Promise.withResolvers();
     const { eng, calls } = setupSerialEngine({
       fillsByOrder: { 'tp-a': [rawFill('sell', 'tp-a', 't-sell-a', 0.0099, 52000)] },
       holdCancel: [cancellation],
@@ -899,7 +900,8 @@ describe('ladder sweeps serialise on the ladder lock (#766)', () => {
   });
 
   it('a window buy whose own TP sold while the reset queued stays with that sell in the closing cycle', async () => {
-    const placement = deferred();
+    /** @type {PromiseWithResolvers<void>} */
+    const placement = Promise.withResolvers();
     const fillsByOrder = {
       'tp-a': [rawFill('sell', 'tp-a', 't-sell-a', 0.0099, 52000)],
       'new-rung-1-0': [rawFill('buy', 'new-rung-1-0', 't-new-rung', 0.002, 49000)],
@@ -943,7 +945,8 @@ describe('ladder sweeps serialise on the ladder lock (#766)', () => {
   });
 
   it('a window buy whose TP only partly sold (body still open) is carried into the new cycle', async () => {
-    const placement = deferred();
+    /** @type {PromiseWithResolvers<void>} */
+    const placement = Promise.withResolvers();
     const fillsByOrder = {
       'tp-a': [rawFill('sell', 'tp-a', 't-sell-a', 0.0099, 52000)],
       'new-rung-1-0': [rawFill('buy', 'new-rung-1-0', 't-w', 0.002, 49000)],
@@ -1002,7 +1005,8 @@ describe('ladder sweeps serialise on the ladder lock (#766)', () => {
   });
 
   it('a second TP close queued behind the same rebuild does not close the cycle the first reset opened', async () => {
-    const placement = deferred();
+    /** @type {PromiseWithResolvers<void>} */
+    const placement = Promise.withResolvers();
     const fillsByOrder = {
       'tp-a': [rawFill('sell', 'tp-a', 't-sell-a', 0.0099, 52000)],
       'new-rung-1-0': [rawFill('buy', 'new-rung-1-0', 't-w1', 0.002, 49000)],
@@ -1201,7 +1205,8 @@ describe('ladder sweeps serialise on the ladder lock (#766)', () => {
   });
 
   it('an operator cycle reset refuses while a ladder sweep is in flight', async () => {
-    const placement = deferred();
+    /** @type {PromiseWithResolvers<void>} */
+    const placement = Promise.withResolvers();
     const { eng, calls } = setupSerialEngine({ holdPlace: [placement] });
     const ledger = eng.getFillLedger();
     const cycle = ledger.startNewCycle();
@@ -1258,7 +1263,8 @@ describe('ladder sweeps serialise on the ladder lock (#766)', () => {
   });
 
   it('two resets that both timed out on the ladder lock turn the cycle over once', async () => {
-    const sweeps = [deferred(), deferred()];
+    /** @type {PromiseWithResolvers<void>[]} */
+    const sweeps = [Promise.withResolvers(), Promise.withResolvers()];
     let n = 0;
     const eng = makeEngine({
       executor: {
@@ -1288,7 +1294,8 @@ describe('ladder sweeps serialise on the ladder lock (#766)', () => {
   });
 
   it('a close reset on a later cycle does not suppress an earlier timed-out close', async () => {
-    const sweeps = [deferred(), deferred(), deferred()];
+    /** @type {PromiseWithResolvers<void>[]} */
+    const sweeps = [Promise.withResolvers(), Promise.withResolvers(), Promise.withResolvers()];
     let sweepCount = 0;
     const eng = makeEngine({
       executor: {
@@ -1328,7 +1335,8 @@ describe('ladder sweeps serialise on the ladder lock (#766)', () => {
   });
 
   it('a rebuild requested mid-reset runs after the reset instead of refusing or interleaving', async () => {
-    const sweep = deferred();
+    /** @type {PromiseWithResolvers<void>} */
+    const sweep = Promise.withResolvers();
     const { eng, calls } = setupSerialEngine({ holdCancel: [sweep] });
     const ledger = eng.getFillLedger();
     const closingCycle = ledger.startNewCycle();
@@ -1354,7 +1362,8 @@ describe('ladder sweeps serialise on the ladder lock (#766)', () => {
   });
 
   it('cancelLadder waits for an in-flight rebuild, then cancels the ladder it placed', async () => {
-    const placement = deferred();
+    /** @type {PromiseWithResolvers<void>} */
+    const placement = Promise.withResolvers();
     const { eng, calls } = setupSerialEngine({ holdPlace: [placement] });
     const pos = eng._getPositionState();
     pos.ladderActive = true;
@@ -1377,7 +1386,8 @@ describe('ladder sweeps serialise on the ladder lock (#766)', () => {
   });
 
   it('tick-driven ladder placement skips while a rebuild owns the ladder', async () => {
-    const placement = deferred();
+    /** @type {PromiseWithResolvers<void>} */
+    const placement = Promise.withResolvers();
     const { eng, calls } = setupSerialEngine({ holdPlace: [placement] });
     const pos = eng._getPositionState();
     pos.ladderActive = true;

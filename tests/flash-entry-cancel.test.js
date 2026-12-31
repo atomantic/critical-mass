@@ -24,7 +24,6 @@ const oldForceSave = dryRunState.forceSave;
 dryRunState.forceSave = () => {};
 const { createRegimeEngine } = require('../src/regime/regime-engine');
 const { tradeEvents } = require('../src/trade-events');
-const { deferred } = require('./helpers/deferred');
 
 let seq = 0;
 const engines = [];
@@ -175,7 +174,8 @@ describe('flash move cancels resting reactive entries (issue #1028)', () => {
   it('coalesces repeated flashes onto one sweep and fences new reactive placements until it settles', async () => {
     const { eng } = await makeEngine();
     await evaluateEntry(eng);
-    const gate = deferred();
+    /** @type {PromiseWithResolvers<void>} */
+    const gate = Promise.withResolvers();
     const spy = spyCancel(eng, { gate });
 
     ticker(eng, 100);
@@ -233,7 +233,8 @@ describe('flash move cancels resting reactive entries (issue #1028)', () => {
       // Model a bid already on the exchange whose response is slow: once the
       // gate opens it lands regardless of admission (no isAdmitted forwarded).
       const realPlace = exec.placeEntryBid;
-      const response = deferred();
+      /** @type {PromiseWithResolvers<void>} */
+      const response = Promise.withResolvers();
       let dispatched = false;
       exec.placeEntryBid = async (...args) => {
         dispatched = true;
@@ -298,7 +299,8 @@ describe('flash move cancels resting reactive entries (issue #1028)', () => {
   it('stop() waits for the in-flight sweep before saving state', async () => {
     const { eng } = await makeEngine();
     await evaluateEntry(eng);
-    const gate = deferred();
+    /** @type {PromiseWithResolvers<void>} */
+    const gate = Promise.withResolvers();
     const spy = spyCancel(eng, { gate });
 
     ticker(eng, 100);

@@ -17,7 +17,6 @@ const { createEngineLocks, FILL_GATE_CLOSED_CODE } = require('../src/engine/engi
 after(() => { configUtils.updateRegimeConfig = oldUpdate; feedModule.createWebSocketFeed = oldFeed; dryRunState.forceSave = oldForceSave; isolated.cleanup(); });
 
 const tick = () => new Promise((r) => setTimeout(r, 5));
-const { deferred } = require('./helpers/deferred');
 
 const makeRunningEngine = async (pair) => {
   const engine = createRegimeEngine('coinbase', pair, { dryRun: true, productId: pair }, {});
@@ -34,7 +33,7 @@ describe('engine-locks fill drain', () => {
 
   it('waitForFillsIdle waits for a deferred fill, then reports idle', async () => {
     const locks = createEngineLocks();
-    const gate = deferred();
+    const gate = Promise.withResolvers();
     const fill = locks.withFillGate(() => gate.promise, { orderId: 'o-1' });
     let idle = null;
     const waiter = locks.waitForFillsIdle(2000).then((r) => { idle = r; });
@@ -58,7 +57,7 @@ describe('engine-locks fill drain', () => {
 
   it('a closed gate refuses new top-level fills but lets a nested fill finish', async () => {
     const locks = createEngineLocks();
-    const gate = deferred();
+    const gate = Promise.withResolvers();
     let nestedRan = false;
     const outer = locks.withFillGate(async () => {
       await gate.promise;

@@ -21,7 +21,6 @@ const { createTradeLog } = require('../src/updown/trade-log');
 const { performBackup } = require('../src/backup/backup-coordinator');
 const { performRestore } = require('../src/backup/restore-coordinator');
 const maintenance = require('../src/backup/restore-maintenance');
-const { deferred } = require('./helpers/deferred');
 
 const makeTempDir = (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'async-json-writer-'));
@@ -35,8 +34,10 @@ describe('createAsyncJsonWriter', () => {
   it('serializes writes per file, coalesces superseding snapshots, and never reorders', async (t) => {
     const dir = makeTempDir(t);
     const file = path.join(dir, 'state.json');
-    const firstStarted = deferred();
-    const firstGate = deferred();
+    /** @type {PromiseWithResolvers<void>} */
+    const firstStarted = Promise.withResolvers();
+    /** @type {PromiseWithResolvers<void>} */
+    const firstGate = Promise.withResolvers();
     /** @type {number[]} */
     const observed = [];
     let concurrent = 0;
@@ -83,9 +84,11 @@ describe('createAsyncJsonWriter', () => {
 
   it('writes distinct files concurrently and drains cleanly via flush() and drainPendingWrites()', async (t) => {
     const dir = makeTempDir(t);
-    const gates = [deferred(), deferred(), deferred()];
+    /** @type {PromiseWithResolvers<void>[]} */
+    const gates = [Promise.withResolvers(), Promise.withResolvers(), Promise.withResolvers()];
     let started = 0;
-    const allStarted = deferred();
+    /** @type {PromiseWithResolvers<void>} */
+    const allStarted = Promise.withResolvers();
 
     const writer = createAsyncJsonWriter({
       writePayload: async (filepath, payload) => {
@@ -142,7 +145,8 @@ describe('createAsyncJsonWriter', () => {
   it('drains queued writes before backup copy, restore reload, and gateway shutdown', async (t) => {
     const dir = makeTempDir(t);
     const stateFile = path.join(dir, 'monitor.json');
-    const writeGate = deferred();
+    /** @type {PromiseWithResolvers<void>} */
+    const writeGate = Promise.withResolvers();
     const writer = createAsyncJsonWriter({
       writePayload: async (fp, payload) => {
         await writeGate.promise;
@@ -215,7 +219,8 @@ describe('createAsyncJsonWriter', () => {
     const dir = makeTempDir(t);
     const statePath = path.join(dir, 'up-dip-paper.json');
     const archiveDir = path.join(dir, 'archive');
-    const gate = deferred();
+    /** @type {PromiseWithResolvers<void>} */
+    const gate = Promise.withResolvers();
     const events = /** @type {string[]} */ ([]);
     let writes = 0;
 
