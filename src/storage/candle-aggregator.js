@@ -417,4 +417,148 @@ const createCandleAggregator = () => {
   return { processTick, pushMinute, getCandles, seedCandles, getCurrentCandle };
 };
 
-module.exports = { createCandleAggregator, floorTimestamp, TIMEFRAMES, TIMEFRAME_KEYS };
+/**
+ * Merge `incoming` candles into `existing`, keyed by timestamp, last-write-wins.
+ * Unlike `filter(!has(timestamp))`, this REPLACES a same-timestamp candle, so a
+ * boundary bucket re-fetched as complete overwrites the earlier partial (#206).
+ * @template {{timestamp: number}} T
+ * @param {T[]} existing - Existing cached candles
+ * @param {T[]} incoming - New candles to merge (win on timestamp collision)
+ * @returns {T[]} Merged candles (ascending by timestamp)
+ */
+const upsertCandles = (existing, incoming) => {
+  const byTs = new Map((existing || []).map(c => [c.timestamp, c]));
+  for (const c of (incoming || [])) byTs.set(c.timestamp, c);
+  return Array.from(byTs.values()).sort((a, b) => a.timestamp - b.timestamp);
+};
+
+/**
+ * Aggregate source candles into larger timeframe buckets by floor-aligning timestamps.
+ * Input order does not matter (Coinbase and Gemini answer newest-first) and the source
+ * bars are not modified.
+ * @param {Array<{open: number, high: number, low: number, close: number, volume: number, timestamp: number}>} sourceCandles
+ * @param {number} targetIntervalMs
+ * @returns {Array<{open: number, high: number, low: number, close: number, volume: number, timestamp: number}>} Oldest first
+ */
+const aggregateCandles = (sourceCandles, targetIntervalMs) => {
+  if (!sourceCandles?.length) return [];
+  const buckets = new Map();
+  // Oldest first, so a bucket takes its first bar's open and its last bar's close.
+  for (const c of [...sourceCandles].sort((a, b) => a.timestamp - b.timestamp)) {
+    const key = floorTimestamp(c.timestamp, targetIntervalMs);
+    const existing = buckets.get(key);
+    if (existing) {
+      if (c.high > existing.high) existing.high = c.high;
+      if (c.low < existing.low) existing.low = c.low;
+      existing.close = c.close;
+      existing.volume += c.volume;
+    } else {
+      buckets.set(key, { open: c.open, high: c.high, low: c.low, close: c.close, volume: c.volume, timestamp: key });
+    }
+  }
+  return [...buckets.values()];
+};
+
+/** Window behind the live volatility metrics: 4 h of 1-minute candles (#2913). */
+const METRICS_WINDOW_SEC = 14400;
+/** A warm refresh re-reads this far behind the newest held bar, to replace the forming one. */
+const METRICS_OVERLAP_SEC = 180;
+/** A newest bar older than this is refetched as a whole window. */
+const METRICS_MAX_LAG_MS = 300_000;
+
+/** @param {{timestamp: number}[]} bars - Oldest first @returns {boolean} No minute is missing between them */
+const isUnbroken = (bars) => bars.every(
+  (c, i) => i === 0 || c.timestamp - bars[i - 1].timestamp === TIMEFRAMES['1m'].intervalMs
+);
+
+/**
+ * A rolling 4 h window of 1-minute candles for one fund, for the live volatility
+ * metrics. The first refresh reads the whole window; later ones read only the tail
+ * and fall back to the whole window when the tail does not join up with what is held.
+ * Only a whole, unbroken window is held, so a short reply is asked for again on the
+ * next refresh instead of shortening the metrics for hours. The 5-minute candles are
+ * derived from the same bars.
+ */
+const createRollingCandleWindow = () => {
+  /** @type {import('../types').Candle[]} */
+  let bars = [];
+  /** @type {{adapter: object, productId: string} | null} */
+  let source = null;
+  let generation = 0;
+
+  /** Forget the held bars (engine / service stop). A fetch in flight is not stored. */
+  const reset = () => {
+    bars = [];
+    source = null;
+    generation += 1;
+  };
+
+  /**
+   * Both arrays are copies, oldest first, and empty when the exchange returned nothing
+   * or reset() ran during the fetch. A failed fetch rejects and leaves the held window
+   * untouched.
+   * @param {{getCandles: (productId: string, start: number, end: number, granularity: string) => Promise<import('../types').Candle[]>, closedCandlesOnly?: boolean}} adapter
+   * @param {string} productId
+   * @returns {Promise<{candles1m: import('../types').Candle[], candles5m: import('../types').Candle[]}>}
+   */
+  const refresh = async (adapter, productId) => {
+    if (source?.adapter !== adapter || source?.productId !== productId) {
+      reset();
+      source = { adapter, productId };
+    }
+    const run = generation;
+    const held = bars;
+    const now = Math.floor(Date.now() / 1000);
+    const windowStart = now - METRICS_WINDOW_SEC;
+
+    /** @param {number} start */
+    const fetchFrom = async (start) => {
+      const result = await adapter.getCandles(productId, start, now, 'ONE_MINUTE');
+      // Gemini ignores start/end and returns its whole history, so trim here.
+      return Array.isArray(result) ? upsertCandles([], result.filter(c => c.timestamp >= start * 1000)) : [];
+    };
+
+    /** @type {import('../types').Candle[] | null} */
+    let next = null;
+    const newest = held[held.length - 1]?.timestamp;
+    if (newest !== undefined && now * 1000 - newest <= METRICS_MAX_LAG_MS) {
+      const tail = await fetchFrom(Math.max(windowStart, Math.floor(newest / 1000) - METRICS_OVERLAP_SEC));
+      // No tail is no news: report nothing rather than recompute from the held bars.
+      if (!tail.length) return { candles1m: [], candles5m: [] };
+      const joins = tail.some(c => c.timestamp === newest) && isUnbroken(tail);
+      if (joins) next = upsertCandles(held, tail).filter(c => c.timestamp >= windowStart * 1000);
+    }
+    next ??= await fetchFrom(windowStart);
+    // A run that outlived a stop must not overwrite what the next run computed.
+    if (run !== generation) return { candles1m: [], candles5m: [] };
+    // Whole: it reaches back to the window start (give or take a minute) without holes.
+    const reachesStart = next.length > 0
+      && next[0].timestamp < windowStart * 1000 + 2 * TIMEFRAMES['1m'].intervalMs;
+    if (reachesStart && isUnbroken(next)) bars = next;
+
+    const fiveMinutes = TIMEFRAMES['5m'].intervalMs;
+    // Matching each exchange's own 5m query: it starts at the first bucket opening
+    // inside the window, and a closed-bars-only feed omits the unfinished bucket.
+    const closedUntil = adapter.closedCandlesOnly && next.length
+      ? next[next.length - 1].timestamp + TIMEFRAMES['1m'].intervalMs
+      : Infinity;
+
+    return {
+      candles1m: next.map(c => ({ ...c })),
+      candles5m: aggregateCandles(next, fiveMinutes)
+        .filter(c => c.timestamp >= windowStart * 1000 && c.timestamp + fiveMinutes <= closedUntil),
+    };
+  };
+
+  return { refresh, reset };
+};
+
+module.exports = {
+  createCandleAggregator,
+  createRollingCandleWindow,
+  aggregateCandles,
+  upsertCandles,
+  floorTimestamp,
+  TIMEFRAMES,
+  TIMEFRAME_KEYS,
+};
