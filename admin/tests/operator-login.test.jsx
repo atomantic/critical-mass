@@ -96,6 +96,63 @@ describe('OperatorLogin recovery', () => {
   })
 })
 
+describe('OperatorLogin unreadable auth file', () => {
+  const unreadable = { required: true, authenticated: false, bootstrapRequired: false, bootstrapSecretRequired: false, authFileUnreadable: true }
+
+  it('shows the recovery card instead of a password form and keeps realtime paused', async () => {
+    mockApi(['GET /api/auth/session'], async () => sessionResponse(unreadable))
+    render(<OperatorLogin><p>Private controls</p></OperatorLogin>)
+
+    expect(await screen.findByRole('heading', { name: 'Operator auth file is unreadable' })).toBeTruthy()
+    expect(screen.getByText(/data\/operator-auth\.json/)).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy()
+    expect(screen.queryByLabelText('Password')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Sign in' })).toBeNull()
+    expect(screen.queryByText('Private controls')).toBeNull()
+    expect(getRealtimeClient().connected).toBe(false)
+    expect(socket.latest().readyState).toBe(3)
+  })
+
+  it('moves to the setup form after Try again once the gateway recovers with bootstrap required', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(sessionResponse(unreadable))
+      .mockResolvedValueOnce(sessionResponse({ required: true, authenticated: false, bootstrapRequired: true, bootstrapSecretRequired: false }))
+    mockApi(['GET /api/auth/session'], fetchMock)
+    render(<OperatorLogin><p>Private controls</p></OperatorLogin>)
+    fireEvent.click(await screen.findByRole('button', { name: 'Try again' }))
+
+    expect(await screen.findByRole('heading', { name: 'Set up operator access' })).toBeTruthy()
+    expect(screen.queryByRole('heading', { name: 'Operator auth file is unreadable' })).toBeNull()
+    expect(screen.getByLabelText('New password')).toBeTruthy()
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('moves to the sign-in form after Try again once the gateway recovers with a saved password', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(sessionResponse(unreadable))
+      .mockResolvedValueOnce(sessionResponse({ required: true, authenticated: false }))
+    mockApi(['GET /api/auth/session'], fetchMock)
+    render(<OperatorLogin><p>Private controls</p></OperatorLogin>)
+    fireEvent.click(await screen.findByRole('button', { name: 'Try again' }))
+
+    expect(await screen.findByLabelText('Password')).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'Operator sign-in' })).toBeTruthy()
+    expect(screen.queryByRole('heading', { name: 'Operator auth file is unreadable' })).toBeNull()
+  })
+
+  it('shows the unreachable card when Try again gets no response', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(sessionResponse(unreadable))
+      .mockRejectedValueOnce(new Error('connection refused'))
+    mockApi(['GET /api/auth/session'], fetchMock)
+    render(<OperatorLogin><p>Private controls</p></OperatorLogin>)
+    fireEvent.click(await screen.findByRole('button', { name: 'Try again' }))
+
+    expect(await screen.findByRole('heading', { name: "Can't reach the gateway" })).toBeTruthy()
+    expect(screen.queryByRole('heading', { name: 'Operator auth file is unreadable' })).toBeNull()
+  })
+})
+
 describe('OperatorLogin session expiry', () => {
   it('pauses realtime on an API 401 and reconnects as soon as sign-in succeeds', async () => {
     const fetchMock = vi.fn()
