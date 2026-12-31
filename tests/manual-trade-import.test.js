@@ -1025,6 +1025,40 @@ describe('Manual Trade Import', () => {
         assert.equal(realized.realizedPnL, SOLD_PNL);
       });
 
+      it('publishes consumedBy in the same write that first stamps sellOrderId (#3623)', async () => {
+        // Capture the file at the first write that links the sell. Without
+        // consumedBy in that write, a crash between the two writes would
+        // reload the buy as fully closed.
+        const ledgerFile = path.join(fundPaths.resolveFundDataDir(EXCHANGE, PAIR), 'fill-ledger.json');
+        const realRename = fs.renameSync;
+        /** @type {Array<Array<Object>>} */
+        const linkedWrites = [];
+        fs.renameSync = (from, to) => {
+          if (to === ledgerFile && linkedWrites.length === 0) {
+            const rows = JSON.parse(fs.readFileSync(from, 'utf8'));
+            if (rows.some((row) => row.sellOrderId)) linkedWrites.push(rows);
+          }
+          return realRename(from, to);
+        };
+        const writesBefore = fillLedger._test.getWriteCount();
+        let result;
+        try {
+          result = await createImporter({ adapter: mismatchAdapter() }).importPair({ buyOrderId: 'buy-1', sellOrderId: 'sell-1' });
+        } finally {
+          fs.renameSync = realRename;
+        }
+        assert.equal(result.success, true, result.error);
+
+        assert.equal(linkedWrites.length, 1, 'the sell link must reach disk exactly once');
+        const buyRows = linkedWrites[0].filter((row) => row.side === 'buy');
+        assert.ok(buyRows.length > 0);
+        for (const row of buyRows) {
+          assert.equal(row.sellOrderId, 'sell-1');
+          assert.deepEqual(row.consumedBy, { 'sell-1': 0.5 });
+        }
+        assert.equal(fillLedger._test.getWriteCount() - writesBefore, 1, 'a size-mismatched pair writes fill-ledger.json once');
+      });
+
       it('books the remainder as reserves when the operator chooses it', async () => {
         const result = await createImporter({ adapter: mismatchAdapter() })
           .importPair({ buyOrderId: 'buy-1', sellOrderId: 'sell-1', remainderAsReserves: true });
