@@ -6,9 +6,11 @@
  * Factory function pattern (like createHealthMonitor).
  */
 
+const os = require('node:os');
 const timersPromises = require('node:timers/promises');
 const { tradeEvents } = require('../trade-events');
 const { getNotificationConfig } = require('../config/config-utils');
+const { APP_ROOT, DATA_DIR } = require('../config/paths');
 const { scrubSecretText } = require('./ai-security');
 const {
   buildDailySummary, formatFundSummaryLines, escapeTelegramMarkdown,
@@ -133,6 +135,33 @@ const computeDailySummaryDelay = (hour, now = new Date()) => {
   return target.getTime() - now.getTime();
 };
 
+/** `os.homedir()` throws when HOME is unset and the user has no passwd entry. */
+const homeDir = () => {
+  try {
+    return os.homedir();
+  } catch {
+    return '';
+  }
+};
+
+/**
+ * Exception text can carry full local paths, which name the operating system
+ * account, so local folders are shortened before a message leaves the machine.
+ * Only whole path segments match, longest folder first.
+ * @param {string} text
+ * @returns {string}
+ */
+const shortenLocalPaths = (text) => [[DATA_DIR, 'data'], [APP_ROOT, '.'], [os.tmpdir(), 'tmp'], [homeDir(), '~']]
+  // A folder that is only `/` becomes empty here and is skipped.
+  .map(([folder, label]) => [folder.replace(/\/+$/, ''), label])
+  .filter(([folder]) => folder)
+  .sort(([a], [b]) => b.length - a.length)
+  .reduce((result, [folder, label]) => {
+    const literal = folder.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const wholeSegments = new RegExp(`(?<![\\p{L}\\p{N}_.~-])${literal}(?=$|[/\\s'"\`:;,)\\]}>]|\\.(?:\\s|$))`, 'gu');
+    return result.replace(wholeSegments, () => label);
+  }, text);
+
 /**
  * Group messages so each group, joined by `separator`, fits one Telegram message.
  * @param {string[]} messages
@@ -227,7 +256,8 @@ const createNotifier = ({ sleep = defaultSleep, onStatsChanged = () => {}, reque
     // names the fund it is about (issue #1030).
     const pair = typeof event.data?.pair === 'string' ? ` ${escapeTelegramMarkdown(event.data.pair)}` : '';
     const lines = [`${emoji} ${exchange}${pair}`];
-    lines.push(escapeTelegramMarkdown(event.message));
+    const message = typeof event.message === 'string' ? shortenLocalPaths(event.message) : event.message;
+    lines.push(escapeTelegramMarkdown(message));
     return lines.join('\n');
   };
 
