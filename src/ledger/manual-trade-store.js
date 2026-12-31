@@ -374,20 +374,22 @@ const createManualTradeStore = (exchange, pair) => {
    * @param {ManualTrade} trade
    * @param {{sellPrice:number, sellSize:number, sellQuoteAmount:number, sellTimestamp:number, sellFillTradeIds:string[]}} totals
    */
-  const refreshSellTotals = (trade, { sellPrice, sellSize, sellQuoteAmount, sellTimestamp, sellFillTradeIds }) => mutateAndPersist(() => {
+  const refreshSellTotals = (trade, { sellPrice, sellSize, sellQuoteAmount, sellTimestamp, sellFillTradeIds }) => {
+    // Replays of an unchanged sell are the common case: exit before any snapshot.
     if (trade.tradeType !== 'sell_first' || trade.status === STATUS.DISMISSED) return;
     const recordedSize = trade.sellSize || 0;
     if (!(sellSize > recordedSize + SIZE_EPSILON)) return;
-
-    const now = Date.now();
-    Object.assign(trade, { sellPrice, sellSize, sellQuoteAmount, sellTimestamp, sellFillTradeIds, updatedAt: now });
-    if (trade.status === STATUS.COMPLETED) {
-      trade.status = STATUS.BUY_CANCELLED;
-      trade.buyFilledAt = null;
-      trade.lastCheck = { at: now, error: null, message: `Sell grew from ${recordedSize} to ${sellSize}; ${getUncoveredSize(trade)} still to recover` };
-    }
-    persist();
-  });
+    mutateAndPersist(() => {
+      const now = Date.now();
+      Object.assign(trade, { sellPrice, sellSize, sellQuoteAmount, sellTimestamp, sellFillTradeIds, updatedAt: now });
+      if (trade.status === STATUS.COMPLETED) {
+        trade.status = STATUS.BUY_CANCELLED;
+        trade.buyFilledAt = null;
+        trade.lastCheck = { at: now, error: null, message: `Sell grew from ${recordedSize} to ${sellSize}; ${getUncoveredSize(trade)} still to recover` };
+      }
+      persist();
+    });
+  };
 
   /**
    * Build a new ManualTrade record with shared defaults, store it, and persist.
