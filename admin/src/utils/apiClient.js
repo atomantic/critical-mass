@@ -40,7 +40,7 @@ export async function apiFetch(url, init, { notifyUnauthorized = true } = {}) {
 }
 
 // `headers` adds request headers; `rawBody` sends a File/Blob as-is under `contentType` (e.g. a screenshot upload) instead of JSON.
-export async function apiRequest(method, url, { body, rawBody, contentType, signal, allowEmpty = false, asText = false, headers, notifyUnauthorized } = {}) {
+export async function apiRequest(method, url, { body, rawBody, contentType, signal, allowEmpty = false, asText = false, headers, notifyUnauthorized, throwIfAborted = false } = {}) {
   const init = { method, signal }
   if (headers) init.headers = { ...headers }
   if (rawBody !== undefined) {
@@ -56,6 +56,9 @@ export async function apiRequest(method, url, { body, rawBody, contentType, sign
   } catch (err) {
     if (err?.name === 'AbortError') throw err
     return { ok: false, status: 0, data: null, error: err?.message || 'Network error' }
+  }
+  if (throwIfAborted && signal?.aborted) {
+    throw Object.assign(new Error('Aborted'), { name: 'AbortError' })
   }
   const data = await parseBody(res, asText)
   // A fetch Response always carries a numeric status. A stand-in that only sets

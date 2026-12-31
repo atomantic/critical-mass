@@ -91,6 +91,17 @@ describe('apiClient', () => {
     mockApi(['GET /api/x'], vi.fn().mockRejectedValue(abort))
     await expect(apiGet('/api/x')).rejects.toBe(abort)
   })
+
+  it('throws AbortError without reading the body when throwIfAborted is enabled and signal aborts after fetch resolves', async () => {
+    const controller = new AbortController()
+    const raw = Response.json({ price: 1 })
+    mockApi(['GET /api/x'], async () => {
+      controller.abort()
+      return raw
+    })
+    await expect(apiGet('/api/x', { signal: controller.signal, throwIfAborted: true })).rejects.toMatchObject({ name: 'AbortError' })
+    expect(raw.bodyUsed).toBe(false)
+  })
 })
 
 describe('describeMutationFailure', () => {
