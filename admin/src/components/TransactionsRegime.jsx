@@ -82,6 +82,7 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
   const { addToast } = useToast()
   const cycleFilterId = useId()
   const idSearchInputId = useId()
+  const idSearchRef = useRef(null)
   const fromDateId = useId()
   const toDateId = useId()
   const exportMenuRef = useRef(null)
@@ -491,6 +492,7 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
         <div className="flex items-center gap-1.5">
           <label htmlFor={idSearchInputId} className="sr-only">Order or Trade ID</label>
           <ClearableFilterInput
+            ref={idSearchRef}
             id={idSearchInputId}
             aria-label="Order or Trade ID"
             maxLength={200}
@@ -584,8 +586,16 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
           />
         </div>
 
-        {(hasActiveFilters || dateRangeInvalid) && (
-          <Button type="button" variant="secondary" size="compact-xs" onClick={resetFilters}>
+        {hasActiveFilters && (
+          <Button
+            variant="secondary"
+            size="compact-xs"
+            onClick={() => {
+              resetFilters()
+              // This button unmounts once the filters clear, so move focus to a field that stays.
+              idSearchRef.current?.focus()
+            }}
+          >
             Reset filters
           </Button>
         )}

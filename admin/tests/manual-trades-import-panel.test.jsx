@@ -1,6 +1,6 @@
 import React from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
-import { act, fireEvent, screen } from '@testing-library/react'
+import { act, fireEvent, screen, within } from '@testing-library/react'
 import ManualTrades from '../src/components/manual-trades/ManualTrades'
 import { mockApi } from './fixtures/vitestApi'
 import { renderWithToasts as render } from './renderWithToasts'
@@ -39,6 +39,16 @@ it('exposes the full order ID on the table cell and the panel heading', async ()
   const fullIds = screen.getAllByTitle(sellOrder.orderId)
   expect(fullIds.map(el => el.tagName)).toEqual(expect.arrayContaining(['TD', 'H3']))
   expect(screen.getByRole('heading', { name: /Import SELL/ }).getAttribute('title')).toBe(sellOrder.orderId)
+})
+
+it('exposes the full order ID on a pair suggestion and on a tracked trade', async () => {
+  const matchingBuy = { ...sellOrder, orderId: 'buy-order-1234567890', side: 'buy', avgPrice: 2.4 }
+  const tracked = { id: 't1', tradeType: 'sell_first', status: 'completed', sellOrderId: 'tracked-sell-1234567890', sellPrice: 2.5, sellSize: 1.5, buyPrice: 2.4, buySize: 1.5 }
+  await openImport([sellOrder, matchingBuy], { [tradesRead]: trades(tracked) })
+  click(/^Pair with Match/)
+  const suggestionRow = screen.getByRole('button', { name: `Select order ${matchingBuy.orderId}` }).closest('tr')
+  expect(within(suggestionRow).getByTitle(matchingBuy.orderId).textContent).toBe('buy-orde...')
+  expect(screen.getByTitle(tracked.sellOrderId).textContent).toBe('tracked-...')
 })
 
 it('highlights only the unaccounted row whose import panel is open', async () => {

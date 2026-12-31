@@ -74,6 +74,8 @@ it('shows Reset filters for an active side filter and clears it', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Reset filters' }))
   await screen.findByText('2 transactions')
   expect(resetButtons()).toHaveLength(0)
+  // The button is gone, so focus must not fall back to <body>.
+  expect(document.activeElement).toBe(screen.getByLabelText('Order or Trade ID'))
 })
 
 it('shows Reset filters as soon as an ID is typed, before the debounce settles, and clears the typed ID', async () => {
