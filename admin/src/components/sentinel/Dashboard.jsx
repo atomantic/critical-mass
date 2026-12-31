@@ -353,7 +353,11 @@ function SentinelDashboardContent() {
   const saveConfig = async (updates, options) => {
     if (configReadbackRequired.current) return null
     return runLocked('config', async () => {
-      const result = await apiPut('/api/sentinel/config', updates).catch(error => ({ ok: false, status: 0, error: error.message }))
+      const result = await apiPut('/api/sentinel/config', updates).catch(error => ({
+        ok: false,
+        status: 0,
+        error: formatOperatorErrorText(error?.message) || 'Could not update Sentinel configuration',
+      }))
       // Revoke reads started before the outcome, including polls during the PUT.
       invalidateStatus()
       if (result.ok && Array.isArray(result.data?.config?.feeds)) {

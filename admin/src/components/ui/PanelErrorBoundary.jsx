@@ -1,4 +1,5 @@
 import { Component, Fragment } from 'react'
+import { formatOperatorErrorText } from '../../utils/formatOperatorError.mjs'
 import Button from './Button'
 import Card from './Card'
 import { TOUCH_TARGET_RESET } from './touchTarget'
@@ -22,7 +23,8 @@ export default class PanelErrorBoundary extends Component {
   retryEpoch = 0
 
   static getDerivedStateFromError(error) {
-    const message = error instanceof Error ? (error.message || error.name) : String(error)
+    const rawMessage = error instanceof Error ? (error.message || error.name) : String(error)
+    const message = formatOperatorErrorText(rawMessage) || 'An unexpected error occurred.'
     return { errorMessage: message, detailsOpen: false }
   }
 

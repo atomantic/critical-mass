@@ -6,6 +6,7 @@ import TradeHistory from '../src/components/updown/TradeHistory'
 import SentinelDashboard from '../src/components/sentinel/Dashboard'
 import AIProviders from '../src/components/ai/Providers'
 import KeysConfig from '../src/components/KeysConfig'
+import DestructiveConfirmation from '../src/components/ui/DestructiveConfirmation'
 import { jsonReply, mockApi } from './fixtures/vitestApi'
 const trade = { id: 7, date: '2026-09-09', direction: 'up', cost: 500, returnAmount: 600 }
 let alerts, writes, fail, failMessage, release, providers
@@ -154,4 +155,117 @@ it.each([['coinbase', 'Coinbase'], ['cryptocom', 'Crypto.com']])('%s uses its di
   expect(screen.getByText(/Every .* fund \(BTCUSD\) uses these keys/)).toBeTruthy()
   expect(screen.getByRole('dialog').textContent).not.toMatch(/Requires Heartbeat/)
   expect(screen.getByRole('button', { name: `Delete ${name} keys` })).toBeTruthy()
+})
+
+it('DestructiveConfirmation formats raw transport errors and hides raw detail behind collapsed Technical details', async () => {
+  render(
+    <DestructiveConfirmation
+      title="Delete Archive"
+      confirmLabel="Delete Archive"
+      onConfirm={async () => { throw new Error('Engine coinbase is disconnected') }}
+      onClose={() => {}}
+    >
+      <p>Delete this archive?</p>
+    </DestructiveConfirmation>,
+  )
+
+  fireEvent.click(screen.getByRole('button', { name: 'Delete Archive' }))
+  const alert = await screen.findByRole('alert')
+  expect(alert.textContent).toContain('Coinbase engine is offline')
+  expect(alert.textContent).not.toContain('Engine coinbase is disconnected')
+
+  const toggle = screen.getByRole('button', { name: 'Technical details' })
+  expect(toggle.getAttribute('aria-expanded')).toBe('false')
+  fireEvent.click(toggle)
+  expect(toggle.getAttribute('aria-expanded')).toBe('true')
+  expect(screen.getByRole('dialog').textContent).toContain('Engine coinbase is disconnected')
+})
+
+it('DestructiveConfirmation omits Technical details when the error message is already plain language', async () => {
+  render(
+    <DestructiveConfirmation
+      title="Delete Archive"
+      confirmLabel="Delete Archive"
+      onConfirm={async () => { throw new Error('Archive is currently locked by another backup') }}
+      onClose={() => {}}
+    >
+      <p>Delete this archive?</p>
+    </DestructiveConfirmation>,
+  )
+
+  fireEvent.click(screen.getByRole('button', { name: 'Delete Archive' }))
+  const alert = await screen.findByRole('alert')
+  expect(alert.textContent).toContain('Archive is currently locked by another backup')
+  expect(screen.queryByRole('button', { name: 'Technical details' })).toBeNull()
+})
+
+it('DestructiveConfirmation scrubs fabricated authorization, secret, and password fields from summary and Technical details', async () => {
+  const err = new Error('Proxy 502: Authorization: Bearer fab-tok-111; password="fab-password-222"')
+  err.technicalDetail = 'Upstream proxy error: api_secret=fab-secret-333; Cookie: cm_session=fab-cookie-444; sk-fabtoken555666777'
+
+  render(
+    <DestructiveConfirmation
+      title="Delete Archive"
+      confirmLabel="Delete Archive"
+      onConfirm={async () => { throw err }}
+      onClose={() => {}}
+    >
+      <p>Delete this archive?</p>
+    </DestructiveConfirmation>,
+  )
+
+  fireEvent.click(screen.getByRole('button', { name: 'Delete Archive' }))
+  const alert = await screen.findByRole('alert')
+  expect(alert.textContent).toContain('Bearer [REDACTED]')
+  expect(alert.textContent).toContain('password="[REDACTED]"')
+  expect(alert.textContent).not.toContain('fab-tok-111')
+  expect(alert.textContent).not.toContain('fab-password-222')
+
+  const toggle = screen.getByRole('button', { name: 'Technical details' })
+  fireEvent.click(toggle)
+  const dialogText = screen.getByRole('dialog').textContent
+  expect(dialogText).toContain('api_secret=[REDACTED]')
+  expect(dialogText).toContain('Cookie: [REDACTED]')
+  expect(dialogText).not.toContain('fab-secret-333')
+  expect(dialogText).not.toContain('fab-cookie-444')
+  expect(dialogText).not.toContain('sk-fabtoken555666777')
+})
+
+it('DestructiveConfirmation expanded TechnicalDetails redacts Set-Cookie header arrays and folded Cookie continuations', async () => {
+  const err = new Error('Engine coinbase is disconnected')
+  err.technicalDetail = [
+    JSON.stringify({
+      headers: {
+        'set-cookie': [
+          'session=synthetic-first-value; HttpOnly',
+          'csrf=synthetic-second-value; Secure',
+        ],
+      },
+    }),
+    'Cookie: session=synthetic-fold-one;\r\n  csrf=synthetic-fold-two',
+  ].join('\n')
+
+  render(
+    <DestructiveConfirmation
+      title="Delete Archive"
+      confirmLabel="Delete Archive"
+      onConfirm={async () => { throw err }}
+      onClose={() => {}}
+    >
+      <p>Delete this archive?</p>
+    </DestructiveConfirmation>,
+  )
+
+  fireEvent.click(screen.getByRole('button', { name: 'Delete Archive' }))
+  await screen.findByRole('alert')
+
+  const toggle = screen.getByRole('button', { name: 'Technical details' })
+  fireEvent.click(toggle)
+  const dialogText = screen.getByRole('dialog').textContent
+  expect(dialogText).toContain('"set-cookie":["[REDACTED]"]')
+  expect(dialogText).toContain('Cookie: [REDACTED]')
+  expect(dialogText).not.toContain('synthetic-first-value')
+  expect(dialogText).not.toContain('synthetic-second-value')
+  expect(dialogText).not.toContain('synthetic-fold-one')
+  expect(dialogText).not.toContain('synthetic-fold-two')
 })

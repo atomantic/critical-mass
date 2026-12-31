@@ -478,3 +478,55 @@ it.each([
   await screen.findByRole('button', { name: ROW_DELETE })
   expect(screen.queryByRole('alert')).toBeNull()
 })
+
+it('formats raw transport errors on fund-state restore through describeMutationFailure', async () => {
+  writeResponse = () => json(504, { error: 'IPC request timeout (coinbase)' })
+  render(<BackupRestore />)
+  await expandSnapshot()
+  fireEvent.click(await screen.findByRole('button', { name: ROW_FUND_RESTORE }))
+  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Restore Fund State' }))
+
+  const alert = await screen.findByRole('alert')
+  expect(alert.textContent).toContain('Coinbase engine did not respond in time')
+  expect(alert.textContent).toContain('refresh status before retrying')
+  expect(alert.textContent).not.toContain('IPC request timeout (coinbase)')
+})
+
+it('formats raw transport errors on backup delete and hides raw detail behind collapsed Technical details', async () => {
+  writeResponse = () => json(504, { error: 'IPC request timeout (coinbase)' })
+  render(<BackupRestore />)
+  await openArchivesTab()
+  fireEvent.click(await screen.findByRole('button', { name: ROW_DELETE }))
+  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete Backup' }))
+
+  const dialog = screen.getByRole('dialog')
+  const alert = await within(dialog).findByRole('alert')
+  expect(alert.textContent).toContain(`Could not delete ${FILENAME}: Coinbase engine did not respond in time`)
+  expect(alert.textContent).toContain('refresh status before retrying')
+  expect(alert.textContent).not.toContain('IPC request timeout (coinbase)')
+
+  const toggle = within(dialog).getByRole('button', { name: 'Technical details' })
+  expect(toggle.getAttribute('aria-expanded')).toBe('false')
+  fireEvent.click(toggle)
+  expect(toggle.getAttribute('aria-expanded')).toBe('true')
+  expect(dialog.textContent).toContain('IPC request timeout (coinbase)')
+})
+
+it.each([
+  ['fund-removal-unacknowledged', 'Engine coinbase is disconnected', 'Coinbase engine is offline'],
+  ['restore-incomplete-recovery', 'IPC not connected (gemini)', 'Gemini engine is offline'],
+])('formats raw transport errors for %s restore failures', async (code, rawError, expected) => {
+  writeResponse = () => json(500, { code, error: rawError })
+  render(<BackupRestore />)
+  await openArchivesTab()
+  fireEvent.click(await screen.findByRole('button', { name: ROW_RESTORE }))
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Confirm Restore' }).disabled).toBe(false))
+  fireEvent.click(screen.getByRole('button', { name: 'Confirm Restore' }))
+
+  const alert = await screen.findByRole('alert')
+  expect(alert.textContent).toContain(expected)
+  expect(alert.textContent).not.toContain(rawError)
+  if (code === 'restore-incomplete-recovery') {
+    expect(alert.textContent).toContain('Do NOT start engines')
+  }
+})

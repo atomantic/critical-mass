@@ -1,5 +1,8 @@
 import { useRef, useState } from 'react'
+import { formatOperatorErrorText, scrubOperatorErrorText } from '../../utils/formatOperatorError.mjs'
 import ConfirmDialog from './ConfirmDialog'
+
+const FALLBACK_ERROR = 'Unable to complete this action. Please try again.'
 
 // ConfirmDialog plus the pending / error state of a single async confirm:
 // runs onConfirm, closes on success, and keeps the dialog open with the
@@ -17,16 +20,25 @@ export default function DestructiveConfirmation({
   const pending = useRef(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [technicalDetail, setTechnicalDetail] = useState('')
   const confirm = async () => {
     if (pending.current) return
     pending.current = true
     setBusy(true)
     setError('')
+    setTechnicalDetail('')
     try {
       await onConfirm()
       onClose()
-    } catch (error) {
-      setError(error.message || 'Unable to complete this action. Please try again.')
+    } catch (err) {
+      const scrubbedRaw = scrubOperatorErrorText(err?.message)
+      const formatted = formatOperatorErrorText(scrubbedRaw) || FALLBACK_ERROR
+      const explicitDetail = scrubOperatorErrorText(err?.technicalDetail)
+      const detail = explicitDetail && explicitDetail !== formatted
+        ? explicitDetail
+        : (scrubbedRaw && scrubbedRaw !== formatted ? scrubbedRaw : '')
+      setError(formatted)
+      setTechnicalDetail(detail)
     } finally {
       pending.current = false
       setBusy(false)
@@ -44,6 +56,7 @@ export default function DestructiveConfirmation({
       onClose={onClose}
       busy={busy}
       error={error}
+      technicalDetail={technicalDetail}
       cancelVariant="secondary"
       touchTarget="always"
       titleAs="h2"
