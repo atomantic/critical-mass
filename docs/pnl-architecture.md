@@ -60,10 +60,12 @@ total read $3.00.
 New sell rows carry `holdbackCostCharged: true`. Rows without it are corrected
 when read, never rewritten: when the sale's linked buy quantity equals sold +
 holdback − reserves sold, `priceSells` in `shared/cycle-pairing.mjs` prices it
-as net proceeds − the linked buys' cost. A sale whose links do not add up (its
-buys were later re-linked to another sale of the same body, or it has no
-links, like some merge-snapshot sales) keeps its booked P&L, because its true
-cost cannot be read back from the ledger.
+as net proceeds − the linked buys' cost. A sale drawn wholly from reserves (no
+links, reserves sold = sold + holdback) is clean too: its cost is zero, so it
+prices at its proceeds. A sale whose links do not add up (its buys were later
+re-linked to another sale of the same body, or it has no links and only part
+of it came from reserves, like some merge-snapshot sales) keeps its booked P&L,
+because its true cost cannot be read back from the ledger.
 
 #### The fund total is cash-basis
 

@@ -145,3 +145,38 @@ test('collapse prices unannotated sales from linked buys and zero-cost reserves'
   assert.equal(plan.after.realizedPnL, 29);
   assert.equal(plan.after.ledgerCash.netCash, 29);
 });
+
+test('#3624: collapse prices an annotated sale drawn wholly from reserves at its proceeds', () => {
+  const rows = [
+    row('buy', 'b1', 1, 100, 1, { cycleId: 'cycle-1', sellOrderId: 's1', consumedBy: { s1: 1 } }),
+    row('sell', 's1', 1, 110, 2, { cycleId: 'cycle-1', bodyPnl: 10, bodyHoldbackAsset: 0, holdbackCostCharged: true }),
+    // Annotated (legacy, no holdbackCostCharged), no buy links left: its booked bodyPnl charges a cost it does not have.
+    row('sell', 's3', 0.02, 3, 3, { cycleId: 'cycle-2', bodyPnl: 0.5, bodyCostBasis: 0.5, bodyHoldbackAsset: 0 }),
+  ];
+  const collapse = { closedCycleId: 'cycle-1', carriedCycleId: 'cycle-4', openCycleId: 'cycle-5' };
+  const plan = planRelink(rows, 'ETH', { heldQty: 0, collapse });
+  assert.equal(plan.closes, true);
+  assert.equal(plan.reservesDrawn, 0.02);
+  assert.equal(plan.rows.find(r => r.orderId === 's3').bodyReservesSoldAsset, 0.02);
+  assert.equal(plan.sales.find(s => s.orderId === 's3').after, 3);
+  assert.equal(plan.after.realizedPnL, 13);
+  assert.equal(plan.after.realizedPnL, plan.after.ledgerCash.netCash);
+});
+
+test('#3624: without collapse, an annotated sale partly from reserves with lost links keeps its bodyPnl', () => {
+  const rows = [
+    row('sell', 's4', 0.02, 3, 2, { bodyPnl: 0.5, bodyCostBasis: 0.5, bodyHoldbackAsset: 0, bodyReservesSoldAsset: 0.01 }),
+  ];
+  const plan = planRelink(rows, 'ETH', { heldQty: 0 });
+  assert.equal(plan.closes, false);
+  assert.equal(plan.sales.find(s => s.orderId === 's4').after, 0.5);
+});
+
+test('#3624: without collapse, an unlinked annotated sale with no reserves keeps its bodyPnl', () => {
+  const rows = [
+    row('sell', 's5', 0.02, 3, 2, { bodyPnl: 0.5, bodyCostBasis: 0.5, bodyHoldbackAsset: 0 }),
+  ];
+  const plan = planRelink(rows, 'ETH', { heldQty: 0 });
+  assert.equal(plan.closes, false);
+  assert.equal(plan.sales.find(s => s.orderId === 's5').after, 0.5);
+});

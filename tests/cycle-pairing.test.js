@@ -370,6 +370,28 @@ test('#3052: a sell whose buy links do not add up to sold + holdback keeps its b
   assert.equal(unlinked.realizedPnL, 1.98);
 });
 
+test('#3624: a sale drawn wholly from reserves with no links is priced at its proceeds', () => {
+  // 0.02 sold, all of it from reserves: no buy links, zero cost.
+  const p = pairCycleFills([sell('s', { size: 0.02, quoteAmount: 3, bodyPnl: 0.5, bodyCostBasis: 0.5, bodyHoldbackAsset: 0, bodyReservesSoldAsset: 0.02 })]);
+  assert.equal(p.sells.get('s')?.pnl, 3);
+  assert.equal(p.realizedPnL, 3);
+  assert.equal(p.realizedAssetPnL, -0.02);
+  assert.equal(p.sells.get('s')?.costBasis, 0);
+});
+
+test('#3624: a sale partly from reserves with no links keeps its booked P&L', () => {
+  // 0.01 of the 0.02 came from reserves; the other 0.01 came from a body whose
+  // buy links were lost, so its cost cannot be read back.
+  const p = pairCycleFills([sell('s', { size: 0.02, quoteAmount: 3, bodyPnl: 0.5, bodyCostBasis: 0.5, bodyHoldbackAsset: 0, bodyReservesSoldAsset: 0.01 })]);
+  assert.equal(p.realizedPnL, 0.5);
+  assert.equal(p.sells.get('s')?.costBasis, 0.5);
+});
+
+test('#3624: an unlinked annotated sale with no reserves keeps its booked P&L', () => {
+  const p = pairCycleFills([sell('s', { size: 0.02, quoteAmount: 3, bodyPnl: 0.5, bodyCostBasis: 0.5, bodyHoldbackAsset: 0 })]);
+  assert.equal(p.realizedPnL, 0.5);
+});
+
 test('#3052: a true partial fill books no holdback and is charged only the sold share', () => {
   const p = pairCycleFills([
     buy('b', { sellOrderId: 'next', consumedBy: { s: 0.4 } }),

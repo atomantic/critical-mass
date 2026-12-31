@@ -88,6 +88,9 @@ const STATUS = {
   INCOMPLETE: 'incomplete',
 };
 
+/** A committed restore whose journal could not be removed. Data is coherent; the journal still blocks engine mutations. */
+const COMMITTED_JOURNAL_RETIRE_FAILED = 'restore-journal-retire-failed';
+
 /** @type {{info: Function, warn: Function, error: Function}} */
 const NOOP_LOGGER = { info: () => {}, warn: () => {}, error: () => {} };
 
@@ -555,8 +558,10 @@ const revertAndSettle = ({ dataDir, journal, logger }) => {
  * @param {(name: string, isRoot: boolean, rel: string) => boolean} [params.skip] - Staged-entry filter (name, at-stage-root, path relative to stage root)
  * @param {Array<{dest: string, operation: string}>} [params.absent] - Authoritative missing state operations
  * @param {{info: Function, warn: Function, error: Function}} [params.logger] - Context logger
- * @returns {{success: true, filesRestored: number} |
+ * @returns {{success: true, filesRestored: number, warnings?: string[]} |
  *   {success: false, code: string, error: string, rolledBack: boolean, recovery?: Object}} Application outcome.
+ *   `warnings` is set when the restore committed but its journal could not be
+ *   removed; nothing was rolled back in that case.
  *   `rolledBack: true` is the caller's guarantee that the data directory is at
  *   its pre-restore state — whether the attempt was refused before the first
  *   write or reverted after one. `false` means coherence cannot be established
@@ -709,7 +714,20 @@ const applyStagedFilesOwned = ({ dataDir, stageDir, filename = 'archive', skip, 
   }
 
   // ---- Commit: one durable flip, then the artifacts go ------------------
-  cleanupArtifacts(dataDir, committed.journal);
+  // The restore is complete either way. A journal that survives cleanup still
+  // blocks mutating engine IPC and future restores, so it must be reported.
+  const cleaned = cleanupArtifacts(dataDir, committed.journal);
+  if (!cleaned.ok) {
+    const message = cleaned.error.message;
+    logger.error(`❌ 💾 Restore of ${filename} is committed, but ${JOURNAL_FILENAME} could not be removed: ${message}. No files need rolling back.`, {
+      action: 'restore-apply', filename, restoreId, error: message,
+    });
+    return {
+      success: true,
+      filesRestored: files.length,
+      warnings: [`The restore itself completed, but ${JOURNAL_FILENAME} could not be removed (${message}). Trading mutations and further restores stay blocked until it is cleared: fix the filesystem error, then restart the gateway and engines; startup retries removing it. No files need rolling back.`],
+    };
+  }
   logger.info(`ℹ️ 💾 Restore applied and committed in ${Date.now() - startedAt}ms: ${files.length} file(s) from ${filename}`, {
     action: 'restore-apply', filename, restoreId, filesRestored: files.length, elapsedMs: Date.now() - startedAt,
   });
@@ -1012,7 +1030,22 @@ const recoverIncompleteRestoreOwned = ({ dataDir, logger, exchange }) => {
   sweepOrphanStageDirs({ dataDir, referenced: new Set([journal.stageDir].filter(Boolean)), logger });
   if (journal.status === STATUS.COMMITTED) {
     // The transaction reached its commit point; only cleanup was interrupted.
-    cleanupArtifacts(dataDir, journal);
+    const cleaned = cleanupArtifacts(dataDir, journal);
+    if (!cleaned.ok) {
+      // Blocked, not rolled back: the files are the committed generation.
+      const message = cleaned.error.message;
+      logger.error(`❌ 💾 Restore ${journal.filename} is committed, but ${JOURNAL_FILENAME} could not be removed: ${message}. No files need rolling back.`, {
+        action: 'restore-recovery', restoreId: journal.restoreId, filename: journal.filename, error: message,
+      });
+      return {
+        pending: true,
+        recovered: false,
+        blocked: true,
+        code: COMMITTED_JOURNAL_RETIRE_FAILED,
+        error: `Restore ${journal.restoreId} (${journal.filename}) is complete, but ${JOURNAL_FILENAME} could not be removed (${message}). No files need rolling back; startup retries removing the journal.`,
+        recovery: describeArtifacts(journal),
+      };
+    }
     logger.info(`ℹ️ 💾 Cleaned up artifacts from a committed restore (restoreId=${journal.restoreId}, ${journal.filename})`, {
       action: 'restore-recovery', restoreId: journal.restoreId, filename: journal.filename,
     });
@@ -1063,11 +1096,20 @@ const recoverIncompleteRestore = ({ dataDir = DATA_DIR, logger = NOOP_LOGGER, ow
 const guardIncompleteRestore = ({ processLabel, logger, dataDir = DATA_DIR, ownershipWaitMs, exchange, exit = process.exit }) => {
   const result = recoverIncompleteRestore({ dataDir, logger, ownershipWaitMs, exchange });
   if (result.blocked) {
-    logger.error(`❌ 💾 Refusing to start ${processLabel}: restore recovery could not prove the data directory coherent — ${result.error}`, {
+    // A committed restore is coherent; only its journal is stuck. Never tell the operator to roll it back.
+    const committed = result.code === COMMITTED_JOURNAL_RETIRE_FAILED;
+    const reason = committed
+      ? result.error
+      : `restore recovery could not prove the data directory coherent — ${result.error}`;
+    logger.error(`❌ 💾 Refusing to start ${processLabel}: ${reason}`, {
       action: 'restore-recovery', processLabel, error: result.error,
     });
     const transient = result.code === 'restore-ownership-unavailable';
-    if (transient) {
+    if (committed) {
+      logger.error(`❌ 💾 Fix the filesystem error blocking removal of ${JOURNAL_FILENAME}, then restart this process. Do not restore files from ${result.recovery?.originalsDir ?? 'the originals directory'}: the restore is committed.`, {
+        action: 'restore-recovery', processLabel,
+      });
+    } else if (transient) {
       logger.error('Restore ownership is unavailable; let the supervisor retry. Do not remove a live process ownership marker or its recovery artifacts.', { action: 'restore-recovery', processLabel });
     } else {
       logger.error(`❌ 💾 Resolve it by hand: restore the files listed in ${JOURNAL_FILENAME} from ${result.recovery?.originalsDir ?? 'the retained originals directory'}, then delete both. Trading data may be a mixed generation until then.`, {

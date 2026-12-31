@@ -336,6 +336,18 @@ module.exports = (app, deps) => {
       },
       logger,
     });
+    // performRestore has released the maintenance lock and invalidated the config
+    // cache, so the scheduler reads the restored backup schedule here. The restore is
+    // already committed: a scheduler failure is logged, never reported as a failed restore.
+    if (body.success && body.configRestored) {
+      try {
+        rescheduleBackupTimer();
+      } catch (err) {
+        logger.error(`❌ 💾 Restore applied but backup timers could not be rescheduled: ${err?.message}`, {
+          action: 'restore-backup', filename, error: err?.message,
+        });
+      }
+    }
     res.status(status).json(body);
   }));
 };

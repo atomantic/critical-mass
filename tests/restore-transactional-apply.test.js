@@ -503,6 +503,28 @@ describe('restore-apply — transactional application (#431)', () => {
     assert.deepEqual(artifactNames(), [], 'staging, originals and journal are all cleaned on commit');
   });
 
+  it('reports a committed restore with a warning, not a silent success, when its journal cannot be removed (#3617)', async () => {
+    const remove = fs.rmSync;
+    mock.method(fs, 'rmSync', (file, ...args) => {
+      if (file === path.join(dataDir, JOURNAL_FILENAME)) throw new Error('EIO: journal removal failed');
+      return remove(file, ...args);
+    });
+
+    const result = await applyStagedFilesAsync({ dataDir, stageDir, filename: 'backup-ok.zip', logger: silentLogger, useWorker: false });
+
+    assert.equal(result.success, true, 'the commit point was reached, so the restore is complete');
+    assert.equal(result.filesRestored, 3);
+    assert.deepEqual(preRestoreState(), {
+      alpha: '{"gen":"archive-alpha"}',
+      beta: '{"gen":"archive-beta"}',
+      gamma: '{"gen":"archive-gamma"}',
+    }, 'a committed restore is never rolled back');
+    assert.equal(result.warnings.length, 1);
+    assert.match(result.warnings[0], /could not be removed/);
+    assert.match(result.warnings[0], /restart/);
+    assert.ok(fs.existsSync(path.join(dataDir, JOURNAL_FILENAME)), 'the committed journal survives so startup can retry its removal');
+  });
+
   it('never overwrites a destination in place: every replacement is a same-directory temp + rename', async () => {
     const renames = [];
     mock.method(fs, 'renameSync', (from, to) => {
@@ -821,6 +843,47 @@ describe('restore-apply — transactional application (#431)', () => {
     assert.deepEqual(artifactNames(), []);
   });
 
+  it('blocks startup on a committed journal that cannot be removed, saying the restore is complete (#3617)', async () => {
+    const journalPath = path.join(dataDir, JOURNAL_FILENAME);
+    write(path.join(dataDir, '.restore-originals-committed', 'alpha.json'), '{"gen":"current-alpha"}');
+    write(path.join(dataDir, 'alpha.json'), '{"gen":"archive-alpha"}');
+    write(journalPath, JSON.stringify({
+      journalVersion: JOURNAL_VERSION,
+      restoreId: 'committed',
+      filename: 'backup-ok.zip',
+      status: STATUS.COMMITTED,
+      originalsDir: '.restore-originals-committed',
+      entries: [{ dest: 'alpha.json', existed: true }],
+      createdDirs: [],
+    }));
+    const remove = fs.rmSync;
+    mock.method(fs, 'rmSync', (file, ...args) => {
+      if (file === journalPath) throw new Error('EPERM: journal removal failed');
+      return remove(file, ...args);
+    });
+    const logged = [];
+    const logger = { info: () => {}, warn: () => {}, error: (message) => logged.push(message) };
+    const exits = [];
+
+    const result = guardIncompleteRestore({ processLabel: 'gateway', logger, dataDir, exit: (code) => exits.push(code) });
+
+    assert.deepEqual(exits, [78], 'the process must not start over an uncleared journal');
+    assert.equal(result.blocked, true);
+    assert.equal(result.code, 'restore-journal-retire-failed');
+    assert.match(result.error, /Restore committed \(backup-ok\.zip\) is complete/);
+    assert.match(result.error, /No files need rolling back/);
+    assert.ok(logged.some((message) => message.includes('No files need rolling back')));
+    assert.ok(!logged.some((message) => message.includes('Resolve it by hand') || message.includes('restore the files listed')),
+      'a committed restore must never be told to restore its originals');
+    assert.equal(read(path.join(dataDir, 'alpha.json')), '{"gen":"archive-alpha"}', 'the committed generation is untouched');
+    assert.ok(fs.existsSync(journalPath));
+
+    mock.restoreAll();
+    assert.deepEqual(runStartupRecovery({ dataDir }), { pending: true, recovered: true, blocked: false }, 'the next start retires the journal');
+    assert.equal(fs.existsSync(journalPath), false);
+    assert.equal(fs.existsSync(path.join(dataDir, '.restore-originals-committed')), false);
+  });
+
   it('blocks startup when an interrupted restore cannot be rolled back', async () => {
     write(path.join(dataDir, JOURNAL_FILENAME), JSON.stringify({
       journalVersion: JOURNAL_VERSION,
@@ -1051,5 +1114,61 @@ describe('backup-service — restore failure leaves the install coherent (#431)'
 
     assert.equal(entries.some((e) => e.includes('.restore-')), false, `restore bookkeeping leaked into the archive: ${entries.join(', ')}`);
     assert.equal(entries.some((e) => e.includes(PREFIX)), false, `legacy writer fence markers leaked into the archive: ${entries.join(', ')}`);
+  });
+});
+
+describe('restore result warnings reach the caller (#3617)', () => {
+  const { finishRestore } = require('../src/backup/backup-restore');
+  const { finalizeFundStateRestoreAsync } = require('../src/backup/fund-state-snapshots');
+  const journalWarning = 'journal could not be removed';
+
+  it('finishRestore keeps applier warnings on a committed restore', () => {
+    const result = finishRestore({
+      applied: { success: true, filesRestored: 2, warnings: [journalWarning] },
+      filename: 'backup.zip',
+      logger: silentLogger,
+      restoredConfig: null,
+      legacy: false,
+      droppedFields: [],
+      cleanStage: () => {},
+    });
+
+    assert.deepEqual(result, {
+      success: true, filesRestored: 2, configRestored: false, legacy: false, droppedFields: [], warnings: [journalWarning],
+    });
+  });
+
+  it('finishRestore leaves warnings undefined when the applier raised none', () => {
+    const result = finishRestore({
+      applied: { success: true, filesRestored: 2 },
+      filename: 'backup.zip',
+      logger: silentLogger,
+      restoredConfig: null,
+      legacy: false,
+      droppedFields: [],
+      cleanStage: () => {},
+    });
+
+    assert.equal(result.warnings, undefined);
+  });
+
+  it('finalizeFundStateRestoreAsync merges applier warnings with the placement-intent warning', async () => {
+    const result = await finalizeFundStateRestoreAsync(
+      { success: true, filesRestored: 1, warnings: [journalWarning] },
+      { snapshotId: 'snap-1', exchange: 'coinbase', pair: 'BTC-USD', stageDir: '/unused', resolved: { manifest: { placementIntentsCaptured: false } } },
+    );
+
+    assert.equal(result.warnings.length, 2);
+    assert.equal(result.warnings[0], journalWarning, 'the applier warning is kept first');
+    assert.match(result.warnings[1], /predates placement-intent capture/);
+  });
+
+  it('finalizeFundStateRestoreAsync keeps applier warnings for a snapshot with placement intents', async () => {
+    const result = await finalizeFundStateRestoreAsync(
+      { success: true, filesRestored: 1, warnings: [journalWarning] },
+      { snapshotId: 'snap-2', exchange: 'coinbase', pair: 'BTC-USD', stageDir: '/unused', resolved: { manifest: { placementIntentsCaptured: true } } },
+    );
+
+    assert.deepEqual(result.warnings, [journalWarning]);
   });
 });
