@@ -1,3 +1,4 @@
+import { memo } from 'react'
 import usePriceChartCoordinates from './usePriceChartCoordinates'
 
 const HA_FIELDS = { open: 'haOpen', high: 'haHigh', low: 'haLow', close: 'haClose' }
@@ -15,7 +16,10 @@ const HeikinAshiRenderer = ({ data, fields = HA_FIELDS }) => {
   const bodyWidth = Math.max(2, xGap * 0.7)
   const halfBody = bodyWidth / 2
 
-  const candles = []
+  const bullishWicks = []
+  const bearishWicks = []
+  const bullishBodies = []
+  const bearishBodies = []
 
   for (let i = 0; i < points.length; i++) {
     const d = points[i]?.payload
@@ -34,35 +38,70 @@ const HeikinAshiRenderer = ({ data, fields = HA_FIELDS }) => {
     const yHigh = yScale(high)
     const yLow = yScale(low)
 
-    if ([yOpen, yClose, yHigh, yLow].some(v => !Number.isFinite(v))) continue
+    if (!Number.isFinite(yOpen) || !Number.isFinite(yClose) || !Number.isFinite(yHigh) || !Number.isFinite(yLow)) continue
 
     const bullish = close >= open
-    const color = bullish ? '#10b981' : '#ef4444'
     const bodyTop = Math.min(yOpen, yClose)
     const bodyHeight = Math.max(Math.abs(yClose - yOpen), 1)
+    const left = x - halfBody
 
-    candles.push(
-      <g key={`ha-${i}`} className="candle">
-        {/* Upper wick */}
-        <line x1={x} x2={x} y1={yHigh} y2={bodyTop} stroke={color} strokeWidth={1} />
-        {/* Lower wick */}
-        <line x1={x} x2={x} y1={bodyTop + bodyHeight} y2={yLow} stroke={color} strokeWidth={1} />
-        {/* Body: hollow outline for bullish, solid fill for bearish (WCAG 2.2 SC 1.4.1 / G111) */}
-        <rect
-          x={x - halfBody}
-          y={bodyTop}
-          width={bodyWidth}
-          height={bodyHeight}
-          fill={bullish ? 'transparent' : color}
-          stroke={color}
-          strokeWidth={bullish ? 1.5 : 1}
-          data-direction={bullish ? 'bullish' : 'bearish'}
-        />
-      </g>
-    )
+    const wick = `M${x} ${yHigh}V${bodyTop}M${x} ${bodyTop + bodyHeight}V${yLow}`
+    const body = `M${left} ${bodyTop}h${bodyWidth}v${bodyHeight}h${-bodyWidth}Z`
+
+    if (bullish) {
+      bullishWicks.push(wick)
+      bullishBodies.push(body)
+    } else {
+      bearishWicks.push(wick)
+      bearishBodies.push(body)
+    }
   }
 
-  return <g>{candles}</g>
+  return (
+    <g>
+      {bullishWicks.length > 0 && (
+        <path
+          className="candle-wicks"
+          data-direction="bullish"
+          d={bullishWicks.join(' ')}
+          fill="none"
+          stroke="#10b981"
+          strokeWidth={1}
+        />
+      )}
+      {bearishWicks.length > 0 && (
+        <path
+          className="candle-wicks"
+          data-direction="bearish"
+          d={bearishWicks.join(' ')}
+          fill="none"
+          stroke="#ef4444"
+          strokeWidth={1}
+        />
+      )}
+      {/* Bodies: hollow outline for bullish, solid fill for bearish (WCAG 2.2 SC 1.4.1 / G111) */}
+      {bullishBodies.length > 0 && (
+        <path
+          className="candle-bodies"
+          data-direction="bullish"
+          d={bullishBodies.join(' ')}
+          fill="transparent"
+          stroke="#10b981"
+          strokeWidth={1.5}
+        />
+      )}
+      {bearishBodies.length > 0 && (
+        <path
+          className="candle-bodies"
+          data-direction="bearish"
+          d={bearishBodies.join(' ')}
+          fill="#ef4444"
+          stroke="#ef4444"
+          strokeWidth={1}
+        />
+      )}
+    </g>
+  )
 }
 
-export default HeikinAshiRenderer
+export default memo(HeikinAshiRenderer)

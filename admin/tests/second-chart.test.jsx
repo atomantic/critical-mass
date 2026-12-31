@@ -200,20 +200,27 @@ describe('chart', () => {
 
   it('draws a candle per traded slot and none in a gap', async () => {
     const { container } = await show()
-    expect(container.querySelectorAll('.candle')).toHaveLength(70)
+    const bodySubPaths = [...container.querySelectorAll('path.candle-bodies')]
+      .flatMap(el => el.getAttribute('d').match(/M[^ ]+ [^ ]+h[^ ]+v[^ ]+h[^ ]+Z/g) ?? [])
+    expect(bodySubPaths).toHaveLength(70)
   })
 
   it('draws true candles, not averaged ones', async () => {
     const { container } = await show({ bars: [bar(-1, 100), bar(0, 100, { open: 90, high: 110, low: 80 })], index: [] })
-    const [, last] = container.querySelectorAll('.candle')
-    const [upper, lower] = last.querySelectorAll('line')
-    const body = last.querySelector('rect')
-    const px = (el, name) => Number(el.getAttribute(name))
-    const perDollar = (px(lower, 'y2') - px(upper, 'y1')) / 30
-    expect(px(body, 'height') / perDollar).toBeCloseTo(10, 1)
-    expect(body.getAttribute('fill')).toBe('transparent')
-    expect(body.getAttribute('stroke')).toBe('#10b981')
-    expect(body.getAttribute('stroke-width')).toBe('1.5')
+    const wicks = container.querySelector('path.candle-wicks[data-direction="bullish"]')
+    const bodies = container.querySelector('path.candle-bodies[data-direction="bullish"]')
+    const wickSegs = [...wicks.getAttribute('d').matchAll(/M([^ ]+) ([^ ]+)V([^ ]+)M([^ ]+) ([^ ]+)V([^ ]+)/g)]
+    const bodySegs = [...bodies.getAttribute('d').matchAll(/M([^ ]+) ([^ ]+)h([^ ]+)v([^ ]+)h([^ ]+)Z/g)]
+    const lastWick = wickSegs.at(-1)
+    const lastBody = bodySegs.at(-1)
+    const yHigh = Number(lastWick[2])
+    const yLow = Number(lastWick[6])
+    const bodyHeight = Number(lastBody[4])
+    const perDollar = (yLow - yHigh) / 30
+    expect(bodyHeight / perDollar).toBeCloseTo(10, 1)
+    expect(bodies.getAttribute('fill')).toBe('transparent')
+    expect(bodies.getAttribute('stroke')).toBe('#10b981')
+    expect(bodies.getAttribute('stroke-width')).toBe('1.5')
   })
 
   it('draws a bound only when it is inside the visible prices', async () => {
@@ -227,11 +234,41 @@ describe('chart', () => {
 
   it('draws buying green and selling red in proportion', async () => {
     const { container } = await show({ bars: [bar(0, 100, { buyVolume: 3, sellVolume: 1 }), bar(-1, 100, { buyVolume: 0, sellVolume: 0 })] })
-    const height = (sel) => Number([...container.querySelectorAll(sel)].at(-1).getAttribute('height'))
-    expect(height('.volume-buy') / height('.volume-sell')).toBeCloseTo(3, 1)
-    expect([...container.querySelectorAll('.volume-buy')].at(-1).getAttribute('fill')).toBe('#10b981')
-    expect([...container.querySelectorAll('.volume-sell')].at(-1).getAttribute('fill')).toBe('#ef4444')
-    expect(container.querySelectorAll('.volume-buy')).toHaveLength(1)
+    const buyPath = container.querySelector('path.volume-buy')
+    const sellPath = container.querySelector('path.volume-sell')
+    const rectHeights = (el) => [...el.getAttribute('d').matchAll(/M[^ ]+ [^ ]+h[^ ]+v([^ ]+)h[^ ]+Z/g)].map(m => Number(m[1]))
+    const buyHeights = rectHeights(buyPath)
+    const sellHeights = rectHeights(sellPath)
+    expect(buyHeights.at(-1) / sellHeights.at(-1)).toBeCloseTo(3, 1)
+    expect(buyPath.getAttribute('fill')).toBe('#10b981')
+    expect(sellPath.getAttribute('fill')).toBe('#ef4444')
+    expect(buyHeights).toHaveLength(1)
+    expect(container.querySelectorAll('path.volume-buy')).toHaveLength(1)
+  })
+
+  it('batches 300 candles and 300 volume bars into a constant count of SVG paths', async () => {
+    const fullBars = Array.from({ length: 300 }, (_, i) =>
+      bar(i - 299, 61200 + (i % 2 === 0 ? 5 : -5), {
+        open: 61200,
+        high: 61210,
+        low: 61190,
+        buyVolume: 1.5,
+        sellVolume: 0.75,
+      }),
+    )
+    const { container } = await show({ bars: fullBars })
+    expect(container.querySelectorAll('path.candle-wicks')).toHaveLength(2)
+    expect(container.querySelectorAll('path.candle-bodies')).toHaveLength(2)
+    expect(container.querySelectorAll('path.volume-buy')).toHaveLength(1)
+    expect(container.querySelectorAll('path.volume-sell')).toHaveLength(1)
+    expect(container.querySelectorAll('path.volume-divider')).toHaveLength(1)
+
+    const bodySubPaths = [...container.querySelectorAll('path.candle-bodies')]
+      .flatMap(el => el.getAttribute('d').match(/M[^ ]+ [^ ]+h[^ ]+v[^ ]+h[^ ]+Z/g) ?? [])
+    expect(bodySubPaths).toHaveLength(300)
+    expect(container.querySelector('path.volume-buy').getAttribute('d').match(/M[^ ]+ [^ ]+h[^ ]+v[^ ]+h[^ ]+Z/g)).toHaveLength(300)
+    expect(container.querySelector('path.volume-sell').getAttribute('d').match(/M[^ ]+ [^ ]+h[^ ]+v[^ ]+h[^ ]+Z/g)).toHaveLength(300)
+    expect(container.querySelector('path.volume-divider').getAttribute('d').match(/M[^ ]+ [^ ]+h[^ ]+/g)).toHaveLength(300)
   })
 
   it('reports an error with nothing to show', async () => {
