@@ -45,6 +45,41 @@ it('creates API providers by default without exposing CLI fields or a CLI choice
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
 })
 
+it('blocks a timeout outside 1 s to 10 min with an inline error and sends no request', async () => {
+  const api = stubProviders({ 'POST /api/providers': {} })
+  render(<Providers />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Add Provider' }))
+  const dialog = within(screen.getByRole('dialog', { name: 'Add Provider' }))
+  change(dialog, 'Name *', 'Too slow')
+  change(dialog, 'Endpoint *', 'https://api.example.test/v1')
+  fireEvent.change(dialog.getByLabelText('Timeout unit'), { target: { value: 's' } })
+  change(dialog, 'Timeout', '0')
+  expect(dialog.getByText('Enter a duration from 1 s to 10 min.')).toBeTruthy()
+  fireEvent.click(dialog.getByRole('button', { name: 'Create' }))
+  await waitFor(() => expect(dialog.getByLabelText('Timeout').getAttribute('aria-invalid')).toBe('true'))
+  expect(api.calls.some(call => call.method === 'POST' && new URL(call.url).pathname === '/api/providers')).toBe(false)
+
+  fireEvent.change(dialog.getByLabelText('Timeout unit'), { target: { value: 'min' } })
+  change(dialog, 'Timeout', '11')
+  expect(dialog.getByText('Enter a duration from 1 s to 10 min.')).toBeTruthy()
+  fireEvent.click(dialog.getByRole('button', { name: 'Create' }))
+  expect(api.calls.some(call => call.method === 'POST' && new URL(call.url).pathname === '/api/providers')).toBe(false)
+
+  change(dialog, 'Timeout', '10')
+  expect(dialog.queryByText('Enter a duration from 1 s to 10 min.')).toBeNull()
+  fireEvent.click(dialog.getByRole('button', { name: 'Create' }))
+  await expectApiWrite(api, 'POST', '/api/providers', { timeout: 600000 })
+})
+
+it('describes the timeout range and the Default Model role on the form', async () => {
+  stubProviders({})
+  render(<Providers />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Add Provider' }))
+  const dialog = within(screen.getByRole('dialog', { name: 'Add Provider' }))
+  expect(dialog.getByText('Used for UpDown screenshot analysis (1 s–10 min).')).toBeTruthy()
+  expect(dialog.getByText('Required for Sentinel AI classification; default fallback for UpDown Vision.')).toBeTruthy()
+})
+
 it('shows the default timeout as 5 min and saves a 90 s entry as 90000 milliseconds', async () => {
   const api = stubProviders({ 'POST /api/providers': {} })
   render(<Providers />)

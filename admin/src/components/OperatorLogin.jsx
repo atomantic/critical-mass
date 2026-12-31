@@ -230,7 +230,7 @@ export default function OperatorLogin({ children }) {
               ? 'Enter a new operator password and the one-time bootstrap secret configured on the gateway host (OPERATOR_BOOTSTRAP_SECRET, or the data/operator-bootstrap-secret file in Docker).'
               : 'Create the first operator password from this local connection.'
             : required
-            ? 'Enter the operator password set in Gateway → Gateway access.'
+            ? 'Enter the operator password managed on the Gateway page.'
             : 'Could not reach the gateway. Check that critical-mass is running, then retry.'}
         </p>
         {required && !bootstrapRequired && (

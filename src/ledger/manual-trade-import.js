@@ -1063,6 +1063,8 @@ const createManualTradeImporter = ({
     if (fillLedger.getFillsForOrder(buyOrderId).some(isDcaConversionFill)) {
       return fail(`Order ${buyOrderId} was already imported by Convert DCA.`);
     }
+    const owned = store.findBuyImportConflict(buyOrderId);
+    if (owned) return fail(owned);
 
     const { fills: buyFills, error } = await fetchOrderFills(buyOrderId, 'buy');
     if (error) return fail(error);
@@ -1070,6 +1072,10 @@ const createManualTradeImporter = ({
     const quoteCurrency = getFundQuoteCurrency();
     const invalidBuy = validateAdapterFills(buyFills, buyOrderId, 'buy', quoteCurrency);
     if (invalidBuy) return fail(invalidBuy);
+    // Recheck after the await: a recovery placement records its buy id under
+    // the sell's lock only.
+    const claimed = store.findBuyImportConflict(buyOrderId);
+    if (claimed) return fail(claimed);
     const { tradeIds, totalSize, totalQuote } = ingestAdapterFills(fillLedger, /** @type {Object[]} */ (buyFills), buyOrderId, 'buy', quoteCurrency);
     fillLedger.persist();
 
@@ -1458,6 +1464,8 @@ const createManualTradeImporter = ({
       const result = await store.withBuyLock(buyOrderId, async () => {
         const trade = store.getById(pending.id);
         if (trade?.bodyIntent?.phase !== INTENT_PHASE.PENDING) return { success: true, bodyId: trade?.bodyId };
+        // Left by the pre-#3650 importer: publishing it would sell sold asset.
+        if (trade.tradeType !== 'buy_first') return { success: false, error: `manual trade ${trade.id} is a ${trade.tradeType} trade, not a buy import; its body was not published` };
         return resumeBodyIntent(trade);
       }).catch((err) => ({ success: false, error: err.message }));
       if (!result.success) {

@@ -339,6 +339,15 @@ it('a compatible archive with an explicit empty funds list says it carries no co
   expect(await within(dialog).findByText('This archive carries no configured funds.')).toBeTruthy()
 })
 
+it('says which global settings a compatible archive replaces and what it keeps', async () => {
+  compatibility = { success: true, compatible: true }
+  render(<BackupRestore />)
+  await openArchivesTab()
+  fireEvent.click(await screen.findByRole('button', { name: ROW_RESTORE }))
+  const dialog = await screen.findByRole('dialog')
+  expect(await within(dialog).findByText('The archive replaces the fund configuration and portable global settings (backups, aggressiveness presets, UpDown, Arbitrage). This machine keeps its credentials, notifications, and Sentinel settings.')).toBeTruthy()
+})
+
 it.each([
   ['a legacy archive', { success: true, compatible: true, legacy: true }, /restores data files only/],
   ['a compatible response without a funds array', { success: true, compatible: true }, /replaces the fund configuration/],
@@ -363,6 +372,7 @@ it('a legacy archive that unexpectedly carries a funds array still renders no fu
   fireEvent.click(await screen.findByRole('button', { name: ROW_RESTORE }))
   const dialog = await screen.findByRole('dialog')
   expect(await within(dialog).findByText(/restores data files only/)).toBeTruthy()
+  expect(within(dialog).queryByText(/replaces the fund configuration/)).toBeNull()
   expect(within(dialog).queryByText(/This archive restores/)).toBeNull()
   expect(within(dialog).queryByText('coinbase/ETH-USDC · dry-run')).toBeNull()
 })

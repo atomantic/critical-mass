@@ -17,8 +17,12 @@ import { plural } from '../../utils/plural.mjs'
 import { createRequestOwner } from '../../utils/requestOwner.mjs'
 import { Check } from '../icons'
 import { useNotify } from '../useToast'
+import { formatDurationBound, validateNumericField } from '../../utils/formValidation.mjs'
 
 const PROVIDER_TYPES = { cli: 'CLI (unavailable)', api: 'API' }
+// Matches the server's Timeout bounds in src/ai/provider-store.js.
+const TIMEOUT_RULE = { min: 1000, max: 600000, integer: true, noun: 'duration', formatValue: formatDurationBound }
+const DEFAULT_MODEL_HINT = 'Required for Sentinel AI classification; default fallback for UpDown Vision.'
 const REDACTED_SECRET = '[REDACTED]'
 const endpointOrigin = (endpoint) => {
   if (typeof endpoint !== 'string' || !endpoint.trim()) return null
@@ -687,9 +691,11 @@ function ProviderForm({ provider, onClose, onBeforeSave, onSave }) {
     setProbeResult({ success: false, error: message })
   }
 
+  const timeoutError = validateNumericField(formData.timeout, TIMEOUT_RULE)
+
   const handleSubmit = async (e) => {
     e.preventDefault()
-    if (pendingLock.current) return
+    if (timeoutError || pendingLock.current) return
     probeOwnerRef.current.invalidate()
     setProbing(false)
     pendingLock.current = true
@@ -840,6 +846,7 @@ function ProviderForm({ provider, onClose, onBeforeSave, onSave }) {
               id={defaultModelId}
               density="standard"
               label="Default Model"
+              hint={DEFAULT_MODEL_HINT}
               value={formData.defaultModel}
               onChange={(defaultModel) => setFormData(prev => ({ ...prev, defaultModel }))}
               options={[
@@ -856,6 +863,7 @@ function ProviderForm({ provider, onClose, onBeforeSave, onSave }) {
               id={defaultModelId}
               density="standard"
               label="Default Model"
+              hint={DEFAULT_MODEL_HINT}
               type="text"
               value={formData.defaultModel}
               onChange={(defaultModel) => setFormData(prev => ({ ...prev, defaultModel }))}
@@ -865,7 +873,8 @@ function ProviderForm({ provider, onClose, onBeforeSave, onSave }) {
           <DurationInput
             density="standard"
             label="Timeout"
-            hint="Used for UpDown screenshot analysis."
+            hint="Used for UpDown screenshot analysis (1 s–10 min)."
+            error={timeoutError}
             value={formData.timeout}
             onChange={(timeout) => setFormData(prev => ({ ...prev, timeout }))}
           />

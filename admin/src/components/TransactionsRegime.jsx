@@ -431,41 +431,41 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
         <Card>
           <h2 className="text-sm font-medium text-gray-400 mb-3">Summary</h2>
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4 text-sm">
-            <div>
-              <span className="text-gray-400">Buy Orders:</span>
-              <span className="ml-2 text-green-400">{totalBuys}</span>
+            <div className="min-w-0">
+              <div className="text-xs text-gray-400">Buy Orders:</div>
+              <div className="mt-0.5 tabular-nums text-green-400">{totalBuys}</div>
             </div>
-            <div>
-              <span className="text-gray-400">Sell Orders:</span>
-              <span className="ml-2 text-red-400">{totalSells}</span>
+            <div className="min-w-0">
+              <div className="text-xs text-gray-400">Sell Orders:</div>
+              <div className="mt-0.5 tabular-nums text-red-400">{totalSells}</div>
             </div>
-            <div>
-              <span className="text-gray-400">{baseCurrency} Bought:</span>
-              <span className="ml-2 text-white font-mono">{formatAsset(totalAssetBought)}</span>
+            <div className="min-w-0">
+              <div className="text-xs text-gray-400">{baseCurrency} Bought:</div>
+              <div className="mt-0.5 tabular-nums break-words text-white font-mono">{formatAsset(totalAssetBought)}</div>
             </div>
-            <div>
-              <span className="text-gray-400">{baseCurrency} Sold:</span>
-              <span className="ml-2 text-white font-mono">{formatAsset(totalBtcSold)}</span>
+            <div className="min-w-0">
+              <div className="text-xs text-gray-400">{baseCurrency} Sold:</div>
+              <div className="mt-0.5 tabular-nums break-words text-white font-mono">{formatAsset(totalBtcSold)}</div>
             </div>
-            <div>
-              <span className="text-gray-400">Total Fees:</span>
-              <span className="ml-2 text-gray-400">{formatMoney(totalFees)}</span>
+            <div className="min-w-0">
+              <div className="text-xs text-gray-400">Total Fees:</div>
+              <div className="mt-0.5 tabular-nums break-words text-gray-400">{formatMoney(totalFees)}</div>
             </div>
-            <div>
-              <span className="text-gray-400">{baseCurrency} Holdback:</span>
-              <span className={`ml-2 font-mono ${totalHoldbackBtc < 0 ? 'text-amber-400' : 'text-cyan-400'}`} title={totalHoldbackValue == null ? undefined : `≈${formatMoney(totalHoldbackValue)}`}>
+            <div className="min-w-0">
+              <div className="text-xs text-gray-400">{baseCurrency} Holdback:</div>
+              <div className={`mt-0.5 tabular-nums break-words font-mono ${totalHoldbackBtc < 0 ? 'text-amber-400' : 'text-cyan-400'}`} title={totalHoldbackValue == null ? undefined : `≈${formatMoney(totalHoldbackValue)}`}>
                 {totalHoldbackBtc < 0 ? '−' : '+'}{formatAsset(Math.abs(totalHoldbackBtc))}
-              </span>
+              </div>
             </div>
-            <div>
-              <span className="text-gray-400">Holdback Value:</span>
-              <span className="ml-2 text-cyan-400">{totalHoldbackValue == null ? '—' : formatMoney(totalHoldbackValue)}</span>
+            <div className="min-w-0">
+              <div className="text-xs text-gray-400">Holdback Value:</div>
+              <div className="mt-0.5 tabular-nums break-words text-cyan-400">{totalHoldbackValue == null ? '—' : formatMoney(totalHoldbackValue)}</div>
             </div>
-            <div>
-              <span className="text-gray-400">Total P&L:</span>
-              <span className={`ml-2 font-medium ${pnlColorClass(totalPnL)}`}>
+            <div className="min-w-0">
+              <div className="text-xs text-gray-400">Total P&L:</div>
+              <div className={`mt-0.5 tabular-nums break-words font-medium ${pnlColorClass(totalPnL)}`}>
                 {formatMoney(totalPnL, { signed: true })}
-              </span>
+              </div>
             </div>
           </div>
         </Card>
