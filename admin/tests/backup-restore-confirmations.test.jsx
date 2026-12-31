@@ -530,3 +530,102 @@ it.each([
     expect(alert.textContent).toContain('Do NOT start engines')
   }
 })
+
+// Bodies below follow performRestore in src/backup/restore-coordinator.js.
+const STILL_STOPPED = 'Engines stopped for the restore are still stopped: gemini BTC-USD (engine refused the start) — restart them from the dashboard.'
+const BLOCKED = {
+  success: false,
+  code: 'writers-not-quiesced',
+  error: 'Cannot restore: 1 writer(s) did not confirm shutdown (coinbase:ipc-timeout). No files were changed.',
+  unconfirmed: [{ exchange: 'coinbase', reason: 'ipc-timeout' }],
+  stoppedEngines: ['gemini'],
+}
+const BLOCKED_LEFT_STOPPED = {
+  ...BLOCKED,
+  error: `${BLOCKED.error} ${STILL_STOPPED}`,
+  restartedEngines: [],
+  restartFailed: [{ fund: 'gemini BTC-USD', error: 'engine refused the start' }],
+}
+
+async function submitRestore(path) {
+  render(<BackupRestore />)
+  if (path === 'full archive') {
+    await openArchivesTab()
+    fireEvent.click(await screen.findByRole('button', { name: ROW_RESTORE }))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Confirm Restore' }).disabled).toBe(false))
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm Restore' }))
+  } else {
+    await expandSnapshot()
+    fireEvent.click(await screen.findByRole('button', { name: ROW_FUND_RESTORE }))
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Restore Fund State' }))
+  }
+}
+
+const RESTORE_PATHS = ['full archive', 'fund state']
+
+it.each(RESTORE_PATHS)('%s: a refused restore that leaves a fund stopped names it in the dialog across Retry and in a toast that outlives it', async (path) => {
+  const replies = [json(409, BLOCKED_LEFT_STOPPED), json(409, BLOCKED)]
+  writeResponse = () => replies.shift()
+  await submitRestore(path)
+
+  const dialog = screen.getByRole('dialog')
+  const heading = await within(dialog).findByText('Still stopped. Restart them from the dashboard.')
+  expect(heading.nextElementSibling.textContent).toBe('gemini BTC-USD — engine refused the start')
+  expect(screen.getByText(new RegExp('gemini BTC-USD \\(engine refused the start\\)'))).toBeTruthy()
+
+  // The stopped fund has left the engine registry, so a retry cannot report it again.
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Retry Restore' }))
+  await waitFor(() => expect(writes).toHaveLength(2))
+  await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Retry Restore' }).getAttribute('aria-busy')).not.toBe('true'))
+  expect(within(dialog).getByText('gemini BTC-USD — engine refused the start')).toBeTruthy()
+
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(screen.getByRole('alert').textContent).toContain(STILL_STOPPED)
+})
+
+it('a refused restore with a gateway writer warning raises a toast that carries it', async () => {
+  writeResponse = () => json(409, { ...BLOCKED, warnings: ['UpDown failed to drain cleanly: boom'] })
+  await submitRestore('fund state')
+  expect((await screen.findByText(/UpDown failed to drain cleanly: boom/)).textContent).toContain('No files were changed.')
+  expect(screen.getByRole('dialog')).toBeTruthy()
+})
+
+it.each(RESTORE_PATHS.flatMap(path => [
+  ['restore-recovery-pending', 'An earlier restore journal must be recovered before applying another archive.'],
+  ['restore-worker-failed', 'Restore worker terminated unexpectedly (exit 1). Writers remain stopped; the rollback journal will recover the data directory on next start.'],
+  ['restore-ownership-unavailable', 'Restore ownership is held by another process.'],
+  ['journal-write-failed', 'Could not persist the restore rollback journal: disk full. No destination files were changed.'],
+  ['staging-failed', 'Restore failed while preparing the archive: boom. The rollback journal will recover the data directory on next start.'],
+  ['restore-incomplete-recovery', 'Restore failed (boom) AND the rollback could not fully revert the data directory: a.json.'],
+].map(row => [path, ...row])))('%s: %s with rolledBack false says not to start engines', async (path, code, error) => {
+  writeResponse = () => json(500, { success: false, code, error, stoppedEngines: ['coinbase'], rolledBack: false })
+  await submitRestore(path)
+  const text = (await screen.findByRole('alert')).textContent
+  expect(text).toContain(`${error} Do NOT start engines: restart the gateway to retry the rollback`)
+  expect(text).not.toContain('may have been applied')
+})
+
+it.each(RESTORE_PATHS)('%s: a cleanly rolled back restore shows the server text and its warnings, not "may have been applied"', async (path) => {
+  const error = 'ENOSPC: no space left on device. All files were rolled back to their pre-restore state.'
+  writeResponse = () => json(500, {
+    success: false, code: 'restore-apply-failed', error, stoppedEngines: ['coinbase'], restartedEngines: ['coinbase ETH-USDC'],
+    warnings: ['UpDown failed to reload restored state: boom'],
+  })
+  await submitRestore(path)
+  const text = (await screen.findByRole('alert')).textContent
+  expect(text).toContain(error)
+  expect(text).toContain('UpDown failed to reload restored state: boom')
+  expect(text).not.toContain('may have been applied')
+})
+
+it.each(RESTORE_PATHS.flatMap(path => [
+  [path, 'restore-error', () => json(500, { success: false, code: 'restore-error', error: 'boom' }), 'may have been applied'],
+  [path, 'restore-failed', () => json(500, { success: false, code: 'restore-failed', error: 'boom', stoppedEngines: [] }), 'may have been applied'],
+  [path, 'a reply with no body', () => new Response('', { status: 502 }), 'may have been applied'],
+  [path, 'no reply', () => Promise.reject(new TypeError('Failed to fetch')), 'may have reached the server'],
+]))('%s: %s still says the outcome is unknown', async (path, _name, reply, expected) => {
+  writeResponse = reply
+  await submitRestore(path)
+  expect((await screen.findByRole('alert')).textContent).toContain(expected)
+})
