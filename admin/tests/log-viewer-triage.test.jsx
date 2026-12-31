@@ -349,6 +349,61 @@ describe('LogViewer triage toolbar, export, scroll-pause pill, and plain labels'
     expect(document.activeElement).toBe(fsMoreButton)
   })
 
+  it('restores focus to the More trigger when keyboard-opened Delete saved logs confirmation is cancelled', () => {
+    renderViewer({ processName: 'critical-mass-coinbase', exchange: 'coinbase' })
+
+    const moreButton = screen.getByRole('button', { name: 'More' })
+    moreButton.focus()
+
+    // Focus More -> ArrowDown -> focused Delete saved logs menuitem -> confirmation -> Cancel
+    fireEvent.keyDown(moreButton, { key: 'ArrowDown' })
+    const deleteItem = within(screen.getByRole('menu')).getByRole('menuitem', { name: /Delete saved logs/ })
+    expect(document.activeElement).toBe(deleteItem)
+
+    fireEvent.click(deleteItem)
+    expect(screen.queryByRole('menu')).toBeNull()
+    const confirmDialog = screen.getByRole('dialog', { name: 'Delete saved logs for Coinbase exchange engine?' })
+    const cancelButton = within(confirmDialog).getByRole('button', { name: 'Cancel' })
+    expect(document.activeElement).toBe(cancelButton)
+
+    fireEvent.click(cancelButton)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(stream.flush).not.toHaveBeenCalled()
+    expect(document.activeElement).toBe(moreButton)
+
+    // Repeat and cancel via Escape (native dialog cancel + close)
+    fireEvent.keyDown(moreButton, { key: 'ArrowDown' })
+    const deleteItemSecond = within(screen.getByRole('menu')).getByRole('menuitem', { name: /Delete saved logs/ })
+    expect(document.activeElement).toBe(deleteItemSecond)
+
+    fireEvent.click(deleteItemSecond)
+    const confirmDialogSecond = screen.getByRole('dialog', { name: 'Delete saved logs for Coinbase exchange engine?' })
+    act(() => {
+      confirmDialogSecond.dispatchEvent(new Event('cancel', { cancelable: true }))
+      confirmDialogSecond.close()
+    })
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(stream.flush).not.toHaveBeenCalled()
+    expect(document.activeElement).toBe(moreButton)
+
+    // Inside fullscreen, cancelling Delete saved logs restores focus to the fullscreen More trigger
+    fireEvent.click(screen.getByRole('button', { name: 'Fullscreen' }))
+    const fsDialog = screen.getByRole('dialog', { name: 'Coinbase Exchange Engine Logs' })
+    const fsMoreButton = within(fsDialog).getByRole('button', { name: 'More' })
+    fsMoreButton.focus()
+    fireEvent.keyDown(fsMoreButton, { key: 'ArrowDown' })
+    const fsDeleteItem = within(fsDialog).getByRole('menuitem', { name: /Delete saved logs/ })
+    expect(document.activeElement).toBe(fsDeleteItem)
+
+    fireEvent.click(fsDeleteItem)
+    const fsConfirmDialog = screen.getByRole('dialog', { name: 'Delete saved logs for Coinbase exchange engine?' })
+    fireEvent.click(within(fsConfirmDialog).getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByRole('dialog', { name: 'Delete saved logs for Coinbase exchange engine?' })).toBeNull()
+    expect(screen.getByRole('dialog', { name: 'Coinbase Exchange Engine Logs' })).toBe(fsDialog)
+    expect(stream.flush).not.toHaveBeenCalled()
+    expect(document.activeElement).toBe(fsMoreButton)
+  })
+
   it('virtualizes 2,000 buffered rows into a bounded DOM window while Copy and Download export all matching lines', async () => {
     const twoThousandLogs = Array.from({ length: 2000 }, (_, i) => ({
       id: i + 1,

@@ -1269,6 +1269,7 @@ export default function LogViewer({ processName, exchange, pair, engineOffline }
   }
   const handleOpenDeleteLogs = () => {
     if (flushDisabled) return
+    moreMenuButtonRef.current?.focus()
     setMoreMenuOpen(false)
     setConfirmFlushProcess(processName)
   }
