@@ -46,3 +46,33 @@ it('keeps an older cycle\'s buy linked to its open TP when Filled Orders is narr
   expect(screen.getByRole('button', { name: 'Current Cycle' })).toBeTruthy()
   expect(within(await openRow()).getByText('(1 buy)')).toBeTruthy()
 })
+
+it('focuses the order ID filter after Clear filter empties the no-match state', async () => {
+  fixture.status = {
+    isRunning: true, entryMode: 'ladder', lifecycle: { lifecycle: 'active' },
+    market: { lastPrice: 60000 }, position: {}, regime: { mode: 'HARVEST', since: Date.now() }, health: { mode: 'ACTIVE' }, risk: {},
+    pendingOrders: [{ orderId: 'tp-open', type: 'take_profit', status: 'open', size: 1, price: 120, placedAt: Date.now() - 1000 }],
+  }
+  mockApi([
+    'GET /api/coinbase/regime/chart-data?pair=BTC-USDC',
+    'GET /api/coinbase/candles?pair=BTC-USDC&granularity=ONE_MINUTE&limit=60',
+    'GET /api/coinbase/regime/config?pair=BTC-USDC',
+    'GET /api/coinbase/regime/fills/cycles?pair=BTC-USDC',
+    'GET /api/coinbase/regime/status?pair=BTC-USDC',
+    'GET /api/coinbase/state?pair=BTC-USDC',
+    'GET /api/presets/aggressiveness',
+  ], async url => Response.json(url.includes('/regime/status') ? { status: fixture.status }
+    : url.includes('/regime/config') ? { config: { productId: 'BTC-USDC' } }
+    : url.includes('/regime/fills') ? { detailFills: [], fillCount: 0, fillCycleGroups: [] }
+    : {}))
+  render(<RegimeDashboard exchange="coinbase" pair="BTC-USDC" />)
+
+  fireEvent.click(await screen.findByRole('tab', { name: /Orders & Execution/ }))
+  const filter = await screen.findByLabelText('Filter open orders by ID')
+  fireEvent.change(filter, { target: { value: 'nothing' } })
+  const clear = screen.getByRole('button', { name: 'Clear filter' })
+  clear.focus()
+  fireEvent.click(clear)
+  expect(document.activeElement).toBe(filter)
+  expect(filter.value).toBe('')
+})

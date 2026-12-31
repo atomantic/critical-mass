@@ -114,3 +114,114 @@ it('does not post when Cancel or a mode tab is clicked', async () => {
   expect(posts(api, 'manual-trade')).toHaveLength(0)
   expect(screen.queryByRole('heading', { name: /Import SELL/ })).toBeNull()
 })
+
+// Keyboard focus follows the operator's own action (#3728). A real click focuses
+// the button first; fireEvent does not.
+const press = button => { button.focus(); fireEvent.click(button) }
+const importButtons = () => screen.getAllByRole('button', { name: 'Import' })
+const dismissButtons = () => screen.getAllByRole('button', { name: 'Dismiss' })
+const sectionHeading = () => screen.getByRole('heading', { name: 'Unaccounted Exchange Fills' })
+const thirdSell = { ...sellOrder, orderId: 'sell-order-5555555555', avgPrice: 2.7, time: '2026-09-01T14:00:00Z' }
+const dismissRoute = `POST ${base}/dismiss-fills${pair}`
+const importRoute = `POST ${base}/manual-trade${pair}`
+
+function deferred() {
+  let resolve
+  const promise = new Promise(done => { resolve = done })
+  return { promise, resolve }
+}
+
+it('focuses the form heading on Import, including a second press for the open order', async () => {
+  await openImport([sellOrder, otherSell])
+  const heading = () => screen.getByRole('heading', { name: /Import SELL/ })
+  await act(async () => { press(importButtons()[1]) })
+  expect(document.activeElement).toBe(heading())
+  expect(heading().getAttribute('title')).toBe(otherSell.orderId)
+  await act(async () => { press(importButtons()[1]) })
+  expect(document.activeElement).toBe(heading())
+})
+
+it('returns focus to the Import button of the same order on Cancel', async () => {
+  await openImport([sellOrder, otherSell])
+  await act(async () => { press(importButtons()[1]) })
+  await act(async () => { press(screen.getByRole('button', { name: 'Cancel' })) })
+  expect(document.activeElement).toBe(importButtons()[1])
+})
+
+it('moves focus to the next order after a successful import', async () => {
+  const reply = deferred()
+  await openImport([sellOrder, otherSell], { [importRoute]: () => reply.promise })
+  const submit = screen.getByRole('button', { name: 'Record Sell' })
+  await act(async () => { press(submit) })
+  // The pending submit button stays focusable rather than dropping focus.
+  expect(submit.disabled).toBe(false)
+  expect(submit.getAttribute('aria-disabled')).toBe('true')
+  await act(async () => { reply.resolve({ success: true }) })
+  expect(importButtons()).toHaveLength(1)
+  expect(document.activeElement).toBe(importButtons()[0])
+})
+
+it('leaves focus where the operator moved it while an import was running', async () => {
+  const reply = deferred()
+  await openImport([sellOrder, otherSell], { [importRoute]: () => reply.promise })
+  await act(async () => { press(screen.getByRole('button', { name: 'Record Sell' })) })
+  screen.getByLabelText('Start Date').focus()
+  await act(async () => { reply.resolve({ success: true }) })
+  expect(screen.queryByRole('heading', { name: /Import SELL/ })).toBeNull()
+  expect(document.activeElement).toBe(screen.getByLabelText('Start Date'))
+})
+
+it.each([
+  ['the next order after a middle row', 1, 1],
+  ['the last remaining order after the last row', 2, 1],
+])('moves focus on Dismiss to %s', async (_label, dismissed, expected) => {
+  const reply = deferred()
+  await openImport([sellOrder, otherSell, thirdSell], { [dismissRoute]: () => reply.promise })
+  const button = dismissButtons()[dismissed]
+  await act(async () => { press(button) })
+  expect(button.disabled).toBe(false)
+  expect(document.activeElement).toBe(button)
+  await act(async () => { reply.resolve({ success: true }) })
+  expect(importButtons()).toHaveLength(2)
+  expect(document.activeElement).toBe(importButtons()[expected])
+})
+
+it('moves focus to the section heading after the only order is dismissed', async () => {
+  await openImport([sellOrder], { [dismissRoute]: { success: true } })
+  await act(async () => { press(dismissButtons()[0]) })
+  expect(screen.queryByRole('button', { name: 'Import' })).toBeNull()
+  expect(document.activeElement).toBe(sectionHeading())
+  expect(sectionHeading().getAttribute('tabindex')).toBe('-1')
+})
+
+it('keeps focus on Dismiss when the request fails', async () => {
+  const reply = deferred()
+  await openImport([sellOrder, otherSell], { [dismissRoute]: () => reply.promise })
+  const button = dismissButtons()[0]
+  await act(async () => { press(button) })
+  await act(async () => { reply.resolve(Response.json({ error: 'nope' }, { status: 500 })) })
+  expect(importButtons()).toHaveLength(2)
+  expect(document.activeElement).toBe(button)
+})
+
+it('leaves focus where the operator moved it while a dismiss was running', async () => {
+  const reply = deferred()
+  await openImport([sellOrder, otherSell], { [dismissRoute]: () => reply.promise })
+  await act(async () => { press(dismissButtons()[0]) })
+  screen.getByLabelText('Start Date').focus()
+  await act(async () => { reply.resolve({ success: true }) })
+  expect(importButtons()).toHaveLength(1)
+  expect(document.activeElement).toBe(screen.getByLabelText('Start Date'))
+})
+
+it('does not move focus when a new scan removes a row and its form', async () => {
+  let orders = [sellOrder, otherSell]
+  await openImport(orders, { [`POST ${base}/unaccounted-fills${pair}`]: () => ({ success: true, pending: false, unaccountedOrders: orders }) })
+  orders = [otherSell]
+  // fireEvent leaves focus on <body>, as a change the operator did not make would.
+  document.activeElement.blur()
+  await act(async () => { click('Fetch') })
+  expect(importButtons()).toHaveLength(1)
+  expect(screen.queryByRole('heading', { name: /Import SELL/ })).toBeNull()
+  expect(document.activeElement).toBe(document.body)
+})

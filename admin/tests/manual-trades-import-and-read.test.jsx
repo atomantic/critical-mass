@@ -227,7 +227,7 @@ it('keeps an import in flight from being submitted again when its order is reope
   click('Place Recovery Buy')
   click('Import & Place Buy')
   click('Import')
-  expect(screen.getByRole('button', { name: 'Importing...' }).disabled).toBe(true)
+  expect(screen.getByRole('button', { name: 'Importing...' }).getAttribute('aria-disabled')).toBe('true')
   fireEvent.click(screen.getByRole('button', { name: 'Importing...' }))
   expect(posts(api, 'manual-trade')).toHaveLength(1)
   await act(async () => { pending.resolve({ success: true }) })

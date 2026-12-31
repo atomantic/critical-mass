@@ -1137,3 +1137,15 @@ describe('Overview 1 Hz tick memoization and layout read isolation', () => {
   })
 })
 
+
+it('focuses the fund search after the empty state resets the filters', async () => {
+  renderOverview()
+  const search = await screen.findByLabelText('Search funds by pair or asset')
+  fireEvent.change(search, { target: { value: 'no-such-fund' } })
+  const title = screen.getByText('No funds match the active filters')
+  const reset = within(title.parentElement).getByRole('button', { name: 'Reset filters' })
+  reset.focus()
+  fireEvent.click(reset)
+  expect(search.value).toBe('')
+  expect(document.activeElement).toBe(search)
+})

@@ -1,6 +1,6 @@
 import React from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import TransactionsRegime from '../src/components/TransactionsRegime'
 import { BrowserRouter } from '../src/lib/router'
 import { jsonReply } from './fixtures/vitestApi'
@@ -121,4 +121,15 @@ it('keeps From and To labels paired with their own date inputs in separate inlin
   expect(fromLabel.parentElement).not.toBe(toLabel.parentElement)
   expect(fromInput.className).toContain('min-h-11')
   expect(toInput.className).toContain('min-h-11')
+})
+
+it('keeps focus on the page when the empty-state Reset filters is pressed', async () => {
+  await mountTransactions()
+  fireEvent.change(screen.getByLabelText('Order or Trade ID'), { target: { value: 'no-such-order' } })
+  const title = await screen.findByText('No transactions match this filter.')
+  const reset = within(title.parentElement).getByRole('button', { name: 'Reset filters' })
+  reset.focus()
+  fireEvent.click(reset)
+  expect(document.activeElement).toBe(screen.getByLabelText('Order or Trade ID'))
+  await screen.findByText('2 transactions')
 })

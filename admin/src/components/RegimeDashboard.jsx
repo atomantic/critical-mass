@@ -7,7 +7,7 @@ import WorkspaceTabs from './ui/WorkspaceTabs'
 import { getPriceDecimals } from '../utils/format.mjs'
 import { fieldValue } from '../utils/regimeFieldValue.mjs'
 import Button from './ui/Button'
-import { useState, useMemo, useCallback, lazy, Suspense } from 'react'
+import { useState, useMemo, useCallback, useRef, lazy, Suspense } from 'react'
 import { useLivePrice } from './celestial/livePrice'
 import CelestialLoadingShell from './celestial/CelestialLoadingShell'
 import { useDerivedDashboardStatus } from './regime/deriveDashboardStatus'
@@ -114,7 +114,12 @@ function RegimeDashboard({ exchange = 'coinbase', pair, onStart, starting = fals
   } = useRegimeDashboardActions({ exchange, pairQuery, addToast, fetchStatus, fetchConfig, fetchFills })
   const [openSearchId, setOpenSearchId] = useState('')
   const [dismissedChecklist, setDismissedChecklist] = useState(false)
-  const clearOpenSearch = useCallback(() => setOpenSearchId(''), [])
+  const openSearchRef = useRef(null)
+  // The empty state's Clear filter goes away with the filter, so focus the field.
+  const clearOpenSearch = useCallback(() => {
+    setOpenSearchId('')
+    openSearchRef.current?.focus()
+  }, [])
   const handleTabChange = useCallback((nextTab) => {
     setActiveTab(nextTab)
     setOpenSearchId('')
@@ -450,6 +455,7 @@ function RegimeDashboard({ exchange = 'coinbase', pair, onStart, starting = fals
           )}
           {pendingOrdersList.length > 0 && (
             <ClearableFilterInput
+              ref={openSearchRef}
               aria-label="Filter open orders by ID"
               value={openSearchId}
               onChange={setOpenSearchId}

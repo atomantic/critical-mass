@@ -55,3 +55,38 @@ it('lists the completed cycle count and keeps the cycle rows in a bounded scroll
   expect(scrollArea.contains(screen.getByRole('button', { name: 'Apply Changes' }))).toBe(false)
   expect(scrollArea.contains(screen.getByRole('button', { name: 'Cancel' }))).toBe(false)
 })
+
+const press = button => { button.focus(); fireEvent.click(button) }
+const title = () => screen.getByText('Recalculate Preview')
+const trigger = () => screen.getByRole('button', { name: 'Recalculate from Fills' })
+
+async function mountRecalculation(reply = () => preview) {
+  mockApi({ 'POST /api/coinbase/regime/recalculate?pair=BTC-USDC': reply })
+  await act(async () => {
+    render(
+      <>
+        <input aria-label="Elsewhere" />
+        <FillRecalculation asset="BTC" exchange="coinbase" pairQuery="?pair=BTC-USDC" fetchStatus={vi.fn()} fetchFills={vi.fn()} addToast={vi.fn()} quoteCurrency="USDC" />
+      </>,
+    )
+  })
+}
+
+it.each(['Close recalculate preview', 'Cancel', 'Apply Changes'])('focuses the preview title, then the trigger after %s', async (name) => {
+  await mountRecalculation()
+  await act(async () => { press(trigger()) })
+  expect(document.activeElement).toBe(title())
+  expect(title().getAttribute('tabindex')).toBe('-1')
+  await act(async () => { press(screen.getByRole('button', { name })) })
+  expect(document.activeElement).toBe(trigger())
+})
+
+it('leaves focus where the operator moved it while the preview was loading', async () => {
+  let resolve
+  await mountRecalculation(() => new Promise(done => { resolve = done }))
+  await act(async () => { press(trigger()) })
+  screen.getByLabelText('Elsewhere').focus()
+  await act(async () => { resolve(preview) })
+  expect(title()).toBeTruthy()
+  expect(document.activeElement).toBe(screen.getByLabelText('Elsewhere'))
+})
