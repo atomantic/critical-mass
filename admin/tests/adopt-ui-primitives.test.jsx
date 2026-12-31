@@ -54,6 +54,15 @@ describe('ClearableFilterInput', () => {
     expect(screen.queryByRole('button', { name: 'Clear fill ID filter' })).toBeNull()
   })
 
+  it('reserves room for the 44px clear button and keeps it clear of the text', () => {
+    render(<ClearableFilterInput aria-label="Filter sized" value="abc" onChange={() => {}} clearLabel="Clear sized filter" />)
+    const tokens = el => el.className.split(/\s+/)
+    const input = screen.getByRole('textbox', { name: 'Filter sized' })
+    expect(tokens(input)).toEqual(expect.arrayContaining(['pr-11', 'md:pointer-fine:pr-8', 'min-h-11', 'md:pointer-fine:min-h-0']))
+    const clearBtn = screen.getByRole('button', { name: 'Clear sized filter' })
+    expect(tokens(clearBtn)).toEqual(expect.arrayContaining(['right-0', 'md:pointer-fine:right-0.5']))
+  })
+
   it('returns keyboard focus to the input after the inline clear button empties it (onChange path)', () => {
     function Harness() {
       const [val, setVal] = useState('')

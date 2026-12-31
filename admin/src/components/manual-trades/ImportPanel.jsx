@@ -19,18 +19,18 @@ function ImportPanel({ panel, baseCurrency, quoteCurrency }) {
       </h3>
 
       {/* Order summary */}
-      <div className="grid grid-cols-3 gap-3 mb-3 text-xs">
-        <div>
-          <span className="text-gray-400">Size:</span>
-          <span className="ml-1 text-gray-300">{formatAsset(order.totalBtc)} {baseCurrency}</span>
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 sm:gap-3 mb-3 text-xs">
+        <div className="min-w-0">
+          <div className="text-gray-400">Size:</div>
+          <div className="mt-0.5 break-words text-gray-300">{formatAsset(order.totalBtc)} {baseCurrency}</div>
         </div>
-        <div>
-          <span className="text-gray-400">Price:</span>
-          <span className="ml-1 text-gray-300">{formatPrice(order.avgPrice)}</span>
+        <div className="min-w-0">
+          <div className="text-gray-400">Price:</div>
+          <div className="mt-0.5 break-words text-gray-300">{formatPrice(order.avgPrice)}</div>
         </div>
-        <div>
-          <span className="text-gray-400">Total:</span>
-          <span className="ml-1 text-gray-300">{formatMoney(order.totalUsdc)}</span>
+        <div className="min-w-0">
+          <div className="text-gray-400">Total:</div>
+          <div className="mt-0.5 break-words text-gray-300">{formatMoney(order.totalUsdc)}</div>
         </div>
       </div>
 
