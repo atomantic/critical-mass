@@ -67,7 +67,7 @@ function PairMatch({ order, suggestions, selectedMatch, onToggle, remainderAsRes
                         }`} />
                       </Button>
                     </td>
-                    <td className="px-2 py-1 font-mono text-gray-400">{truncId(s.orderId)}</td>
+                    <td className="px-2 py-1 font-mono text-gray-400" title={s.orderId}>{truncId(s.orderId)}</td>
                     <td className="px-2 py-1 text-right text-gray-300">{formatAsset(s.totalBtc)}</td>
                     <td className="px-2 py-1 text-right text-gray-300">{formatPrice(s.avgPrice)}</td>
                     <td className="px-2 py-1 text-right text-gray-300">{formatMoney(s.totalUsdc)}</td>
