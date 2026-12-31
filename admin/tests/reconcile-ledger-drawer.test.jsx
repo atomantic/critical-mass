@@ -373,6 +373,86 @@ describe('ReconcileLedgerDrawer cross-operation lock and preview invalidation', 
     cycleDetails: [],
   })
 
+  it('keeps overlapping dismissals busy until every order request settles', async () => {
+    const pending = new Map([
+      ['order-buy-9999', Promise.withResolvers()],
+      ['order-buy-8888', Promise.withResolvers()],
+    ])
+    mockApi([
+      'GET /api/coinbase/regime/manual-trades?pair=BTC-USDC',
+      'POST /api/coinbase/regime/unaccounted-fills?pair=BTC-USDC',
+      'POST /api/coinbase/regime/dismiss-fills?pair=BTC-USDC',
+    ], async (url, init) => {
+      if (url.includes('/manual-trades')) return { success: true, trades: [], scanStartDate: '2026-12-01T00:00:00Z' }
+      if (url.includes('/unaccounted-fills')) return { success: true, pending: false, unaccountedOrders: [sampleOrder, { ...sampleOrder, orderId: 'order-buy-8888' }] }
+      if (url.includes('/dismiss-fills')) {
+        const [orderId] = JSON.parse(init.body).orderIds
+        return pending.get(orderId).promise
+      }
+      return { success: true }
+    })
+
+    const onClose = vi.fn()
+    renderWithToasts(
+      <ReconcileLedgerDrawer open onClose={onClose} exchange="coinbase" pair="BTC-USDC" asset="BTC" quoteCurrency="USDC" />,
+    )
+    const dialog = await screen.findByRole('dialog', { name: 'Reconcile Ledger' })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Fetch' }))
+    const dismissButtons = await within(dialog).findAllByRole('button', { name: 'Dismiss' })
+    fireEvent.click(dismissButtons[0])
+    fireEvent.click(dismissButtons[0])
+    fireEvent.click(dismissButtons[1])
+    await waitFor(() => expect(within(dialog).getAllByRole('button', { name: '...' })).toHaveLength(2))
+    expect(within(dialog).getByRole('button', { name: 'Close' }).disabled).toBe(true)
+    expect(within(dialog).getByRole('button', { name: 'Recalculate from Fills' }).disabled).toBe(true)
+
+    await act(async () => pending.get('order-buy-9999').resolve(Response.json({ success: true })))
+    await waitFor(() => {
+      expect(within(dialog).getAllByRole('button', { name: '...' })).toHaveLength(1)
+      expect(within(dialog).getByRole('button', { name: 'Close' }).disabled).toBe(true)
+      expect(within(dialog).getByRole('button', { name: 'Recalculate from Fills' }).disabled).toBe(true)
+    })
+    expect(onClose).not.toHaveBeenCalled()
+
+    await act(async () => pending.get('order-buy-8888').resolve(Response.json({ success: true })))
+    await waitFor(() => {
+      expect(within(dialog).getByRole('button', { name: 'Close' }).disabled).toBe(false)
+      expect(within(dialog).getByRole('button', { name: 'Recalculate from Fills' }).disabled).toBe(false)
+    })
+  })
+
+  it('releases the restore lock before the automatic unaccounted-fills scan', async () => {
+    const restorePending = Promise.withResolvers()
+    mockApi([
+      'GET /api/coinbase/regime/manual-trades?pair=BTC-USDC',
+      'POST /api/coinbase/regime/unaccounted-fills?pair=BTC-USDC',
+      'POST /api/coinbase/regime/undismiss-fills?pair=BTC-USDC',
+    ], async (url) => {
+      if (url.includes('/manual-trades')) {
+        return { success: true, trades: [], dismissedOrderIds: ['order-dismissed-1111', 'order-dismissed-2222'], scanStartDate: '2026-12-01T00:00:00Z' }
+      }
+      if (url.includes('/undismiss-fills')) return restorePending.promise
+      if (url.includes('/unaccounted-fills')) return { success: true, pending: true, jobId: 'long-scan' }
+      return { success: true }
+    })
+
+    const onClose = vi.fn()
+    renderWithToasts(
+      <ReconcileLedgerDrawer open onClose={onClose} exchange="coinbase" pair="BTC-USDC" asset="BTC" quoteCurrency="USDC" />,
+    )
+    const dialog = await screen.findByRole('dialog', { name: 'Reconcile Ledger' })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Dismissed (2)' }))
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Restore order order-dismissed-1111' }))
+    expect(within(dialog).getByRole('button', { name: 'Close' }).disabled).toBe(true)
+
+    await act(async () => restorePending.resolve(Response.json({ success: true, restored: 1 })))
+    await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Fetching...' })).toBeTruthy())
+    expect(within(dialog).getByRole('button', { name: 'Close' }).disabled).toBe(false)
+    expect(within(dialog).getByRole('button', { name: 'Restore order order-dismissed-2222' }).disabled).toBe(false)
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }))
+    expect(onClose).toHaveBeenCalledOnce()
+  })
+
   it('disables sibling manual write actions during recalculation and disables recalculation during manual import', async () => {
     const recalcPending = Promise.withResolvers()
     const importPending = Promise.withResolvers()
