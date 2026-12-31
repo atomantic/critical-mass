@@ -216,6 +216,85 @@ describe('shell GET routes async stat-cached reads', () => {
       assert.equal(sha256(btcStateFile), btcStateHashBefore, 'state.json must not be modified');
       assert.equal(sha256(btcTsvFile), btcTsvHashBefore, 'transactions.tsv must not be modified');
     });
+
+    it('isolates malformed configured fund pairs (e.g. ../invalid) without rejecting valid rows', async (t) => {
+      const validDir = path.join(tmpRoot, 'coinbase', 'BTC-USDC');
+      fs.mkdirSync(validDir, { recursive: true });
+      fs.writeFileSync(path.join(validDir, 'state.json'), JSON.stringify({
+        orders: [{ status: 'pending', orderId: 's1' }],
+      }));
+
+      const funds = [
+        { exchange: 'coinbase', pair: '../invalid' },
+        { exchange: 'coinbase', pair: 'BTC-USDC' },
+      ];
+
+      const syncBaseline = dcaDeprecation.inventoryLegacyDca({ configuredFunds: funds });
+      const asyncResult = await assertNoSyncFs(t, () => dcaDeprecation.inventoryLegacyDcaAsync({ configuredFunds: funds }));
+
+      assert.deepEqual(asyncResult, syncBaseline);
+      assert.deepEqual(asyncResult, [
+        { exchange: 'coinbase', pair: '../invalid', label: 'coinbase/../invalid', unreadable: true },
+        { exchange: 'coinbase', pair: 'BTC-USDC', label: 'coinbase/BTC-USDC', orders: 1, sells: 1, pendingBuy: 0, placements: 0 },
+      ]);
+
+      // Also verify readPlacementIntentCountAsync itself never rejects when a custom stateFile
+      // resolves a readable state.json for a malformed pair name.
+      const customAsync = await assertNoSyncFs(t, () => dcaDeprecation.inventoryLegacyDcaAsync({
+        configuredFunds: [{ exchange: 'coinbase', pair: '../invalid' }],
+        stateFile: () => path.join(validDir, 'state.json'),
+      }));
+      assert.deepEqual(customAsync, [
+        { exchange: 'coinbase', pair: '../invalid', label: 'coinbase/../invalid', orders: 1, sells: 1, pendingBuy: 0, placements: 0 },
+      ]);
+    });
+
+    it('follows symlinked placement-intents.json and invalidates cache when symlink target changes', async (t) => {
+      const fundDir = path.join(tmpRoot, 'coinbase', 'BTC-USDC');
+      const externalDir = path.join(tmpRoot, 'external-intents');
+      fs.mkdirSync(fundDir, { recursive: true });
+      fs.mkdirSync(externalDir, { recursive: true });
+
+      const targetFile = path.join(externalDir, 'shared-placement-intents.json');
+      const symlinkFile = path.join(fundDir, 'placement-intents.json');
+      fs.writeFileSync(targetFile, JSON.stringify({
+        version: 1,
+        intents: [{ id: 'sym-1', status: 'unresolved', action: 'dca_buy' }],
+      }));
+      fs.symlinkSync(targetFile, symlinkFile);
+
+      const funds = [{ exchange: 'coinbase', pair: 'BTC-USDC' }];
+      const readSpy = t.mock.method(fs.promises, 'readFile');
+
+      const syncBaseline = dcaDeprecation.inventoryLegacyDca({ configuredFunds: funds });
+      const cold = await assertNoSyncFs(t, () => dcaDeprecation.inventoryLegacyDcaAsync({ configuredFunds: funds }));
+      assert.deepEqual(cold, syncBaseline);
+      assert.deepEqual(cold, [
+        { exchange: 'coinbase', pair: 'BTC-USDC', label: 'coinbase/BTC-USDC', orders: 0, sells: 0, pendingBuy: 0, placements: 1 },
+      ]);
+      assert.equal(readSpy.mock.callCount(), 1);
+
+      // Warm read hits stat-keyed cache on the symlink target
+      const warm = await assertNoSyncFs(t, () => dcaDeprecation.inventoryLegacyDcaAsync({ configuredFunds: funds }));
+      assert.deepEqual(warm, cold);
+      assert.equal(readSpy.mock.callCount(), 1);
+
+      // Editing the symlink target invalidates the cache on the next read
+      fs.writeFileSync(targetFile, JSON.stringify({
+        version: 1,
+        intents: [
+          { id: 'sym-1', status: 'unresolved', action: 'dca_buy' },
+          { id: 'sym-2', status: 'unresolved', action: 'dca_sell_retry' },
+        ],
+      }));
+      bumpMtime(targetFile);
+
+      const afterEdit = await assertNoSyncFs(t, () => dcaDeprecation.inventoryLegacyDcaAsync({ configuredFunds: funds }));
+      assert.deepEqual(afterEdit, [
+        { exchange: 'coinbase', pair: 'BTC-USDC', label: 'coinbase/BTC-USDC', orders: 0, sells: 0, pendingBuy: 0, placements: 2 },
+      ]);
+      assert.equal(readSpy.mock.callCount(), 2);
+    });
   });
 
   describe('GET /api/exchanges async readers (regime, dry-run, auto-resume)', () => {

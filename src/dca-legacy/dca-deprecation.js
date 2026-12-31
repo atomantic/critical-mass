@@ -159,10 +159,15 @@ const inventoryLegacyDca = ({
  * @returns {Promise<number>}
  */
 const readPlacementIntentCountAsync = async (exchange, pair) => {
-  const file = join(resolveFundDataDir(exchange, pair), PLACEMENT_INTENTS_FILENAME);
+  let file;
+  try {
+    file = join(resolveFundDataDir(exchange, pair), PLACEMENT_INTENTS_FILENAME);
+  } catch {
+    return 0;
+  }
   let st;
   try {
-    st = await fsPromises.lstat(file, { bigint: true });
+    st = await fsPromises.stat(file, { bigint: true });
   } catch {
     placementCountsCache.delete(file);
     return 0;
@@ -262,11 +267,20 @@ const inventoryLegacyDcaAsync = async ({
     } catch {
       file = undefined;
     }
+    if (!file) {
+      return /** @type {LegacyDcaEntry} */ ({ exchange, pair, label, unreadable: /** @type {const} */ (true) });
+    }
     const readPromise = readDcaStateCountsAsync(file);
     const placementsPromise = describeIntents ? null : readPlacementIntentCountAsync(exchange, pair);
     const read = await readPromise;
     if ('unreadable' in read) {
-      if (placementsPromise) await placementsPromise;
+      if (placementsPromise) {
+        try {
+          await placementsPromise;
+        } catch {
+          // Ignore intent read failures when state.json is already unreadable.
+        }
+      }
       return /** @type {LegacyDcaEntry} */ ({ exchange, pair, label, unreadable: /** @type {const} */ (true) });
     }
     const counts = 'counts' in read ? read.counts : { orders: 0, sells: 0, pendingBuy: 0 };
