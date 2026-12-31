@@ -477,21 +477,22 @@ describe('ScrollableTableRegion horizontal scroll edge cues', () => {
 })
 
 describe('LogViewer mobile toolbar touch targets and layout', () => {
-  it('uses 44px mobile touch target classes on search input and Tail select and wraps actions cleanly', () => {
+  it('uses 44px mobile touch target classes on search input and Lines select and wraps actions cleanly', () => {
     render(<LogViewer processName="critical-mass" />)
 
     const searchInput = screen.getByLabelText('Search logs')
     expect(searchInput.className).toContain('min-h-11')
     expect(searchInput.className).toContain('md:pointer-fine:min-h-6')
 
-    const tailSelect = screen.getByLabelText('Tail:')
-    expect(tailSelect.className).toContain('min-h-11')
-    expect(tailSelect.className).toContain('md:pointer-fine:min-h-6')
+    const linesSelect = screen.getByLabelText('Lines:')
+    expect(linesSelect.className).toContain('min-h-11')
+    expect(linesSelect.className).toContain('md:pointer-fine:min-h-6')
 
     const actionsBar = screen.getByTestId('log-viewer-actions')
     expect(actionsBar.className).toContain('flex-wrap')
-    for (const label of ['Copy', 'Download', 'Clear', 'Flush', 'Fullscreen', 'Wrap']) {
+    for (const label of ['Copy', 'Download', 'Clear view', 'Fullscreen', 'Wrap', 'More']) {
       expect(within(actionsBar).getByRole('button', { name: label })).toBeTruthy()
     }
+    expect(within(actionsBar).queryByRole('button', { name: 'Flush' })).toBeNull()
   })
 })

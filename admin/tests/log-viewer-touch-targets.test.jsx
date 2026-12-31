@@ -34,13 +34,14 @@ it('uses a plain Gateway label for the gateway connecting state', () => {
 it('gives the LogViewer toolbar buttons touch-sized targets that reset only for fine pointers on desktop', () => {
   stream.terminal = { reason: 'exited' }
   render(<LogViewer processName="test-process" />)
-  for (const name of ['Retry', 'Clear', 'Flush', 'Fullscreen']) {
+  for (const name of ['Retry', 'Clear view', 'Fullscreen', 'More']) {
     const button = screen.getByRole('button', { name })
     expect(button.className).toContain('min-h-11')
     expect(button.className).toContain('min-w-11')
     expect(button.className).toContain('md:pointer-fine:min-h-6')
     expect(button.className).toContain('md:pointer-fine:min-w-6')
   }
+  expect(screen.queryByRole('button', { name: 'Flush' })).toBeNull()
 })
 
 it('exposes a keyboard-focusable log region with an accessible name for gateway and engine logs', () => {

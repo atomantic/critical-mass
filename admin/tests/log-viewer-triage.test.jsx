@@ -78,22 +78,22 @@ describe('logService and flushResult helpers', () => {
     expect(lines[1]).toBe('12:34:56.789 [ERROR] Coinbase REST request timeout after 5000ms')
   })
 
-  it('uses plain service names and saved service logs copy in flushResultToast', () => {
+  it('uses plain service names and Delete saved logs copy in flushResultToast', () => {
     const success = flushResultToast({ success: true }, 'critical-mass-coinbase', 'coinbase')
     expect(success).toEqual({
       type: 'success',
-      title: 'Logs Flushed',
-      message: 'Flushed saved service logs for Coinbase exchange engine',
+      title: 'Saved Logs Deleted',
+      message: 'Deleted saved logs for Coinbase exchange engine',
     })
-    expect(success.message).not.toMatch(/critical-mass|PM2/i)
+    expect(success.message).not.toMatch(/critical-mass|PM2|\.gz|logs folder|clear/i)
 
     const failure = flushResultToast({ success: false, reason: 'disk busy' }, 'critical-mass')
     expect(failure).toEqual({
       type: 'error',
-      title: 'Flush Failed',
-      message: 'Failed to flush saved service logs for Gateway: disk busy',
+      title: 'Delete Failed',
+      message: 'Failed to delete saved logs for Gateway: disk busy',
     })
-    expect(failure.message).not.toMatch(/critical-mass|PM2/i)
+    expect(failure.message).not.toMatch(/critical-mass|PM2|\.gz|logs folder|clear/i)
   })
 })
 
@@ -118,14 +118,14 @@ describe('LogViewer triage toolbar, export, scroll-pause pill, and plain labels'
     vi.restoreAllMocks()
   })
 
-  it('renders FormSelect for Tail and updates the requested tail line count', () => {
+  it('renders FormSelect for Lines and updates the requested tail line count', () => {
     renderViewer()
-    const tailSelect = screen.getByLabelText('Tail:')
-    expect(tailSelect.tagName).toBe('SELECT')
-    expect(tailSelect.value).toBe('500')
+    const linesSelect = screen.getByLabelText('Lines:')
+    expect(linesSelect.tagName).toBe('SELECT')
+    expect(linesSelect.value).toBe('500')
 
-    fireEvent.change(tailSelect, { target: { value: '1000' } })
-    expect(tailSelect.value).toBe('1000')
+    fireEvent.change(linesSelect, { target: { value: '1000' } })
+    expect(linesSelect.value).toBe('1000')
     expect(stream.lastLines).toBe(1000)
   })
 
@@ -269,20 +269,84 @@ describe('LogViewer triage toolbar, export, scroll-pause pill, and plain labels'
     expect(region.scrollTop).toBe(1062)
   })
 
-  it('uses plain service labels with no raw process names or PM2 jargon in tooltip and ConfirmDialog', () => {
+  it('uses Clear view with explanatory tooltip, moves Delete saved logs into More overflow menu, and uses plain language in ConfirmDialog', () => {
     renderViewer({ processName: 'critical-mass-coinbase', exchange: 'coinbase' })
 
-    const flushButton = screen.getByRole('button', { name: 'Flush' })
-    expect(flushButton.getAttribute('title')).toBe('Clear the current saved log for Coinbase exchange engine')
-    expect(flushButton.getAttribute('title')).not.toMatch(/critical-mass|PM2/i)
+    const clearViewButton = screen.getByRole('button', { name: 'Clear view' })
+    expect(clearViewButton.getAttribute('title')).toMatch(/this browser tab/i)
+    expect(screen.queryByRole('button', { name: 'Flush' })).toBeNull()
 
-    fireEvent.click(flushButton)
+    const moreButton = screen.getByRole('button', { name: 'More' })
+    expect(moreButton.getAttribute('aria-haspopup')).toBe('menu')
+    expect(moreButton.getAttribute('aria-expanded')).toBe('false')
+
+    fireEvent.click(moreButton)
+    expect(moreButton.getAttribute('aria-expanded')).toBe('true')
+    const menu = screen.getByRole('menu')
+    expect(within(menu).getByRole('separator')).toBeTruthy()
+    const deleteItem = within(menu).getByRole('menuitem', { name: /Delete saved logs/ })
+    expect(deleteItem.getAttribute('title')).toBe('Delete saved logs for Coinbase exchange engine')
+    expect(deleteItem.getAttribute('title')).not.toMatch(/critical-mass|PM2/i)
+    expect(deleteItem.textContent).toContain('Permanently empties the active server log file')
+
+    fireEvent.click(deleteItem)
     const dialog = screen.getByRole('dialog')
-    expect(within(dialog).getByText('Flush logs for Coinbase exchange engine?')).toBeTruthy()
-    expect(dialog.textContent).toContain('current saved log for Coinbase exchange engine')
-    expect(dialog.textContent).toContain('Older compressed logs')
-    expect(dialog.textContent).not.toMatch(/permanently/i)
+    expect(within(dialog).getByText('Delete saved logs for Coinbase exchange engine?')).toBeTruthy()
+    expect(dialog.textContent).toMatch(/permanently removes active server log lines for Coinbase exchange engine/i)
+    expect(dialog.textContent).toMatch(/archived backups stay intact/i)
+    expect(dialog.textContent).not.toMatch(/\.gz|logs folder|\bclear/i)
     expect(dialog.textContent).not.toMatch(/critical-mass|PM2/i)
+    expect(within(dialog).getByRole('button', { name: 'Delete saved logs' })).toBeTruthy()
+  })
+
+  it('supports keyboard navigation, Escape dismissal, and outside-click dismissal on the More overflow menu (including inside fullscreen)', () => {
+    renderViewer({ processName: 'critical-mass', exchange: undefined })
+
+    const moreButton = screen.getByRole('button', { name: 'More' })
+    moreButton.focus()
+
+    // ArrowDown opens the menu and focuses the Delete saved logs menuitem
+    fireEvent.keyDown(moreButton, { key: 'ArrowDown' })
+    const menu = screen.getByRole('menu')
+    const deleteItem = within(menu).getByRole('menuitem', { name: /Delete saved logs/ })
+    expect(document.activeElement).toBe(deleteItem)
+
+    // ArrowDown / ArrowUp / Home / End keep focus on menu items
+    fireEvent.keyDown(menu, { key: 'ArrowDown' })
+    expect(document.activeElement).toBe(deleteItem)
+    fireEvent.keyDown(menu, { key: 'ArrowUp' })
+    expect(document.activeElement).toBe(deleteItem)
+    fireEvent.keyDown(menu, { key: 'Home' })
+    expect(document.activeElement).toBe(deleteItem)
+    fireEvent.keyDown(menu, { key: 'End' })
+    expect(document.activeElement).toBe(deleteItem)
+
+    // Escape closes the menu and restores focus to the More button
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.queryByRole('menu')).toBeNull()
+    expect(document.activeElement).toBe(moreButton)
+
+    // Clicking outside closes the menu
+    fireEvent.click(moreButton)
+    expect(screen.getByRole('menu')).toBeTruthy()
+    fireEvent.pointerDown(document.body)
+    expect(screen.queryByRole('menu')).toBeNull()
+
+    // Tab closes the menu
+    fireEvent.click(moreButton)
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Tab' })
+    expect(screen.queryByRole('menu')).toBeNull()
+
+    // Inside fullscreen, Escape closes the More menu without closing the fullscreen dialog
+    fireEvent.click(screen.getByRole('button', { name: 'Fullscreen' }))
+    const dialog = screen.getByRole('dialog', { name: 'Gateway Logs' })
+    const fsMoreButton = within(dialog).getByRole('button', { name: 'More' })
+    fireEvent.click(fsMoreButton)
+    expect(within(dialog).getByRole('menu')).toBeTruthy()
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(within(dialog).queryByRole('menu')).toBeNull()
+    expect(screen.getByRole('dialog', { name: 'Gateway Logs' })).toBeTruthy()
+    expect(document.activeElement).toBe(fsMoreButton)
   })
 
   it('virtualizes 2,000 buffered rows into a bounded DOM window while Copy and Download export all matching lines', async () => {
@@ -622,8 +686,8 @@ describe('LogViewer triage toolbar, export, scroll-pause pill, and plain labels'
     )
     expect(region.querySelector('[data-log-spacer]').style.minWidth).toBe(initialMinWidth)
 
-    // Clicking Clear resets high-water width
-    fireEvent.click(screen.getByRole('button', { name: 'Clear' }))
+    // Clicking Clear view resets high-water width
+    fireEvent.click(screen.getByRole('button', { name: 'Clear view' }))
     expect(stream.clear).toHaveBeenCalledTimes(1)
     stream.logs = [
       { id: 999, timestamp: '2026-12-24T19:00:01.104Z', formattedTime: '19:00:01.104', type: 'stdout', line: 'Short', lineLower: 'short' },
@@ -712,30 +776,30 @@ describe('LogViewer triage toolbar, export, scroll-pause pill, and plain labels'
       fireEvent.click(within(alertBanner).getByRole('button', { name: 'Dismiss notification' }))
       expect(within(dialog).queryByRole('alert')).toBeNull()
 
-      // Flush error renders inline alert inside fullscreen and clears when fullscreen closes
+      // Delete saved logs error renders inline alert inside fullscreen and clears when fullscreen closes
       stream.flushResult = { success: false, reason: 'disk full' }
       rerender(
         <ToastProvider>
           <LogViewer processName="critical-mass-coinbase" exchange="coinbase" />
         </ToastProvider>,
       )
-      expect(within(dialog).getByRole('alert').textContent).toContain('Flush Failed — Failed to flush saved service logs for Coinbase exchange engine: disk full')
-      expect(document.querySelector('.toast-stack')?.textContent ?? '').not.toContain('Flush Failed')
+      expect(within(dialog).getByRole('alert').textContent).toContain('Delete Failed — Failed to delete saved logs for Coinbase exchange engine: disk full')
+      expect(document.querySelector('.toast-stack')?.textContent ?? '').not.toContain('Delete Failed')
 
       // Closing fullscreen clears inline feedback and does not re-fire flushResult as a toast
       fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }))
       expect(screen.queryByRole('dialog')).toBeNull()
-      expect(screen.queryByText(/Flush Failed/)).toBeNull()
+      expect(screen.queryByText(/Delete Failed/)).toBeNull()
 
-      // Flush success in inline (non-fullscreen) mode still uses standard toast
+      // Delete saved logs success in inline (non-fullscreen) mode still uses standard toast
       stream.flushResult = { success: true }
       rerender(
         <ToastProvider>
           <LogViewer processName="critical-mass-coinbase" exchange="coinbase" />
         </ToastProvider>,
       )
-      expect(screen.getByText('Logs Flushed')).toBeTruthy()
-      expect(screen.getByText('Flushed saved service logs for Coinbase exchange engine')).toBeTruthy()
+      expect(screen.getByText('Saved Logs Deleted')).toBeTruthy()
+      expect(screen.getByText('Deleted saved logs for Coinbase exchange engine')).toBeTruthy()
     } finally {
       vi.useRealTimers()
     }
