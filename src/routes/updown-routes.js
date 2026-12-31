@@ -614,6 +614,7 @@ const registerUpdownRoutes = (app, deps) => {
         exitTime: body.exitTime != null ? parseTradeTime(body.exitTime).iso : undefined,
         btcPriceAtExit: body.btcPriceAtExit != null ? parseFiniteNumber(body.btcPriceAtExit) : undefined,
       }, { ctx: updownService.getTradeContext?.() ?? {}, getPriceAt: (ms) => updownService.getPriceAt?.(ms) });
+      if (!trade) return res.status(404).json({ success: false, error: 'Trade not found' });
       res.json({ success: true, trade });
     } catch (err) {
       next(err);
