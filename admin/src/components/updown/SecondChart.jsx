@@ -170,8 +170,7 @@ function buildVolumeSummary(slots, interval) {
     : [`No trading volume recorded across ${slots.length} ${interval}s slots from ${formatSlotTime(start)} to ${formatSlotTime(end)}.`]
 }
 
-const SecondPricePlots = memo(function SecondPricePlots({ slots, floor, ceiling, interval, range }) {
-  const domain = useMemo(() => priceDomain(slots), [slots])
+const SecondPricePlots = memo(function SecondPricePlots({ slots, domain, floor, ceiling, interval, range }) {
   const peakVolume = useMemo(() => peakSlotVolume(slots), [slots])
   const xAxis = useMemo(() => ({
     dataKey: 'chartIndex', tickFormatter: i => (slots[i] ? formatDateTime(slots[i].t, 'clock24') : ''), tick: AXIS_TICK, interval: 'preserveStartEnd',
@@ -326,6 +325,8 @@ function SecondChart({ contract, held }) {
     slotsCacheRef.current = { slots: nextSlots, bars, index }
     return nextSlots
   }, [bars, index, interval, range, slotNow, dirty])
+  const domain = useMemo(() => priceDomain(slots), [slots])
+  const hasPlotData = domain !== null
   const { floor, ceiling } = bounds ?? {}
 
   const rangeOptions = useMemo(
@@ -376,7 +377,7 @@ function SecondChart({ contract, held }) {
         </span>
       </div>
 
-      {error && bars.length > 0 && (
+      {error && hasPlotData && (
         <RetryBanner
           variant="inline"
           tone="error"
@@ -387,7 +388,7 @@ function SecondChart({ contract, held }) {
         />
       )}
 
-      {!bars.length ? (
+      {!hasPlotData ? (
         <div
           data-testid="second-chart-placeholder"
           className="flex items-center justify-center"
@@ -407,7 +408,7 @@ function SecondChart({ contract, held }) {
         </div>
       ) : (
         <div style={{ minHeight: PLOT_SHELL_MIN_HEIGHT }}>
-          <SecondPricePlots slots={slots} floor={floor} ceiling={ceiling} interval={interval} range={range} />
+          <SecondPricePlots slots={slots} domain={domain} floor={floor} ceiling={ceiling} interval={interval} range={range} />
         </div>
       )}
 
