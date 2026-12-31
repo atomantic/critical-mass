@@ -98,7 +98,7 @@ describe('OperatorLogin recovery', () => {
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2))
     expect(await screen.findByRole('heading', { name: 'Set up operator access' })).toBeTruthy()
     expect(screen.getByLabelText('Bootstrap secret')).toBeTruthy()
-    expect(screen.getByLabelText('New password')).toBeTruthy()
+    expect(screen.getByLabelText('New password (min 8 characters)')).toBeTruthy()
   })
 })
 
@@ -129,7 +129,7 @@ describe('OperatorLogin unreadable auth file', () => {
 
     expect(await screen.findByRole('heading', { name: 'Set up operator access' })).toBeTruthy()
     expect(screen.queryByRole('heading', { name: 'Operator auth file is unreadable' })).toBeNull()
-    expect(screen.getByLabelText('New password')).toBeTruthy()
+    expect(screen.getByLabelText('New password (min 8 characters)')).toBeTruthy()
     expect(fetchMock).toHaveBeenCalledTimes(2)
   })
 
@@ -256,7 +256,7 @@ describe('OperatorLogin session expiry', () => {
       'PUT /api/auth/password',
     ], fetchMock)
     render(<OperatorLogin><p>Private controls</p></OperatorLogin>)
-    const password = await screen.findByLabelText(bootstrap ? 'New password' : 'Password')
+    const password = await screen.findByLabelText(bootstrap ? 'New password (min 8 characters)' : 'Password')
     if (bootstrap) {
       fireEvent.change(screen.getByLabelText('Bootstrap secret'), { target: { value: 'one-time' } })
       fireEvent.change(screen.getByLabelText('Confirm password'), { target: { value: 'longpassword' } })
@@ -292,7 +292,7 @@ describe('OperatorLogin session expiry', () => {
       .mockResolvedValueOnce(Response.json({}, { status: 403 }))
     mockApi(['GET /api/auth/session', 'PUT /api/auth/password'], fetchMock)
     render(<OperatorLogin><p>Private controls</p></OperatorLogin>)
-    const password = await screen.findByLabelText('New password')
+    const password = await screen.findByLabelText('New password (min 8 characters)')
     const secret = screen.getByLabelText('Bootstrap secret')
     fireEvent.change(secret, { target: { value: 'wrong' } })
     fireEvent.change(password, { target: { value: 'longpassword' } })

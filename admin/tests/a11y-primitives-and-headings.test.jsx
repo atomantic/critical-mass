@@ -258,7 +258,8 @@ describe('Decorative SVGs and symbols hidden with aria-hidden', () => {
     await screen.findByLabelText('Password')
     const loginForm = loginContainer.querySelector('form')
     expect(loginForm).toBeTruthy()
-    expect(loginForm.querySelector('[aria-hidden="true"]')?.textContent).toBe('⚛')
+    const brandSvg = loginForm.querySelector('svg[aria-hidden="true"]')
+    expect(brandSvg).toBeTruthy()
 
     const { container: authContainer } = render(
       <AuthDeniedBanner health={{ mode: 'AUTH_DENIED' }} handleResumeFromAuthDenied={vi.fn()} resumingAuth={false} />,

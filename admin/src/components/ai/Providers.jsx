@@ -4,7 +4,7 @@ import RetryBanner from '../ui/RetryBanner'
 import StatusAlert from '../ui/StatusAlert'
 import StatusBadge from '../ui/StatusBadge'
 import LoadingState from '../ui/LoadingState'
-import PageHeader from '../ui/PageHeader'
+import SettingsPageLayout from '../ui/SettingsPageLayout'
 import Card from '../ui/Card'
 import Button from '../ui/Button'
 import { DurationInput, FormCheckbox, FormInput, FormSelect } from '../ui/FormControls'
@@ -315,15 +315,24 @@ export default function AIProviders() {
 
   if (!providersLoaded && !providersError) {
     return (
-      <>
-        <PageHeader title="AI Providers" />
+      <SettingsPageLayout title="AI Providers">
         <LoadingState message="Loading providers..." className="flex items-center justify-center h-64" />
-      </>
+      </SettingsPageLayout>
     )
   }
 
   return (
-    <div className="space-y-6">
+    <SettingsPageLayout
+      title="AI Providers"
+      actions={<>
+        <Button id={controlId('load-samples')} variant="secondary" onClick={handleLoadSamples} loading={loadingSamples}>
+          {loadingSamples ? 'Loading...' : 'Load Samples'}
+        </Button>
+        <Button id={controlId('add-provider')} variant="primary" onClick={() => { setEditingProvider(null); setShowForm(true) }}>
+          Add Provider
+        </Button>
+      </>}
+    >
       {deleteProvider && (
         <DestructiveConfirmation
           title={`Delete provider "${deleteProvider.name}"?`}
@@ -334,14 +343,6 @@ export default function AIProviders() {
           {deleteProviderMessage(deleteProvider, providers, providerData?.activeProvider)}
         </DestructiveConfirmation>
       )}
-      <PageHeader title="AI Providers" actions={<>
-          <Button id={controlId('load-samples')} variant="secondary" onClick={handleLoadSamples} loading={loadingSamples}>
-            {loadingSamples ? 'Loading...' : 'Load Samples'}
-          </Button>
-          <Button id={controlId('add-provider')} variant="primary" onClick={() => { setEditingProvider(null); setShowForm(true) }}>
-            Add Provider
-          </Button>
-      </>} />
 
 
       {/* Sample Providers */}
@@ -369,9 +370,9 @@ export default function AIProviders() {
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="text-white font-medium">{sp.name}</span>
-                    <span className="text-xs px-2 py-0.5 rounded bg-purple-500/20 text-purple-400">
+                    <StatusBadge tone="dryRun" appearance="soft">
                       {PROVIDER_TYPES[sp.type] || sp.type}
-                    </span>
+                    </StatusBadge>
                   </div>
                   <div className="text-sm text-gray-400 mt-1 space-y-0.5">
                     {sp.type === 'api' && (
@@ -585,7 +586,7 @@ export default function AIProviders() {
           }}
         />
       )}
-    </div>
+    </SettingsPageLayout>
   )
   }
 

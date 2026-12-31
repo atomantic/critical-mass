@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { Link } from '../../lib/router'
 import useMinWidth from '../../hooks/useMinWidth'
+import StatusBadge from './StatusBadge'
 import { TOUCH_TARGET_RESET } from './touchTarget'
 
 const SCROLL_FADE_WIDTH = 40
@@ -95,6 +97,8 @@ export default function WorkspaceTabs({
     }
   }, [activeTab, tabs, scrollTabIntoView])
 
+  const isLinkNav = tabs.some(tab => typeof tab.to === 'string')
+
   const handleKeyDown = (event, index) => {
     let nextIndex = null
     if (event.key === 'ArrowRight') nextIndex = (index + 1) % tabs.length
@@ -103,7 +107,9 @@ export default function WorkspaceTabs({
     else if (event.key === 'End') nextIndex = tabs.length - 1
     if (nextIndex === null) return
     event.preventDefault()
-    onChange(tabs[nextIndex].id)
+    if (!isLinkNav) {
+      onChange?.(tabs[nextIndex].id)
+    }
     const nextTabEl = tabRefs.current[nextIndex]
     nextTabEl?.focus()
     scrollTabIntoView(nextTabEl)
@@ -115,21 +121,72 @@ export default function WorkspaceTabs({
     </div>
   )
 
+  const renderBadge = (badge) => {
+    const badgeText = badge?.label ?? (badge?.count > 0 ? badge.count : null)
+    if (badgeText === null || badgeText === '') return null
+    if (badge.appearance) {
+      return (
+        <StatusBadge
+          tone={badge.tone}
+          appearance={badge.appearance}
+          size={badge.size ?? 'compact'}
+          aria-label={badge.ariaLabel}
+        >
+          {badgeText}
+        </StatusBadge>
+      )
+    }
+    return (
+      <span
+        aria-label={badge.ariaLabel}
+        className={`inline-flex items-center justify-center rounded-full px-1.5 py-0.5 text-2xs font-semibold leading-none ${BADGE_TONES[badge.tone] ?? BADGE_TONES.info}`}
+      >
+        {badgeText}
+      </span>
+    )
+  }
+
+  const ListTag = isLinkNav ? 'nav' : 'div'
+  const listRoleProps = isLinkNav ? {} : { role: 'tablist' }
+
   return (
     <div className={`border-b border-gray-700 flex flex-col sm:flex-row sm:items-end sm:justify-between gap-1 sm:gap-3 ${className}`}>
       {!isDesktop && trailingSlot}
       <div className="relative min-w-0 flex-1">
-        <div
+        <ListTag
           ref={tablistRef}
-          role="tablist"
+          {...listRoleProps}
           aria-label={label}
           onScroll={updateScrollCue}
           className="flex flex-nowrap items-center gap-1 sm:gap-5 overflow-x-auto no-scrollbar min-w-0 -mb-px"
         >
           {tabs.map((tab, index) => {
             const isActive = tab.id === activeTab
-            const badge = tab.badge
-            const badgeText = badge?.label ?? (badge?.count > 0 ? badge.count : null)
+            const itemClassName = `min-h-11 ${TOUCH_TARGET_RESET} shrink-0 whitespace-nowrap inline-flex items-center gap-2 px-2 sm:px-1 pb-2.5 pt-1 text-xs sm:text-sm font-medium border-b-2 transition-colors cursor-pointer focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-400 rounded-t-sm ${
+              isActive
+                ? 'border-blue-500 text-white'
+                // Forced colors paint the transparent border as a line, so drop it and keep the box height.
+                : 'border-transparent text-gray-400 hover:text-gray-200 hover:border-gray-600 forced-colors:border-b-0 forced-colors:pb-[calc(0.625rem+2px)]'
+            }`
+
+            if (isLinkNav && typeof tab.to === 'string') {
+              return (
+                <Link
+                  key={tab.id}
+                  ref={el => { tabRefs.current[index] = el }}
+                  id={`${idPrefix}-${tab.id}`}
+                  to={tab.to}
+                  aria-current={isActive ? 'page' : undefined}
+                  onFocus={() => scrollTabIntoView(tabRefs.current[index])}
+                  onKeyDown={event => handleKeyDown(event, index)}
+                  className={itemClassName}
+                >
+                  <span>{tab.label}</span>
+                  {renderBadge(tab.badge)}
+                </Link>
+              )
+            }
+
             return (
               <button
                 key={tab.id}
@@ -140,29 +197,17 @@ export default function WorkspaceTabs({
                 aria-selected={panelsMounted ? isActive : false}
                 aria-controls={panelsMounted ? `${idPrefix}-panel-${tab.id}` : undefined}
                 tabIndex={isActive ? 0 : -1}
-                onClick={() => onChange(tab.id)}
+                onClick={() => onChange?.(tab.id)}
                 onFocus={() => scrollTabIntoView(tabRefs.current[index])}
                 onKeyDown={event => handleKeyDown(event, index)}
-                className={`min-h-11 ${TOUCH_TARGET_RESET} shrink-0 whitespace-nowrap inline-flex items-center gap-2 px-2 sm:px-1 pb-2.5 pt-1 text-xs sm:text-sm font-medium border-b-2 transition-colors cursor-pointer focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-400 rounded-t-sm ${
-                  isActive
-                    ? 'border-blue-500 text-white'
-                    // Forced colors paint the transparent border as a line, so drop it and keep the box height.
-                    : 'border-transparent text-gray-400 hover:text-gray-200 hover:border-gray-600 forced-colors:border-b-0 forced-colors:pb-[calc(0.625rem+2px)]'
-                }`}
+                className={itemClassName}
               >
                 <span>{tab.label}</span>
-                {badgeText !== null && badgeText !== '' && (
-                  <span
-                    aria-label={badge.ariaLabel}
-                    className={`inline-flex items-center justify-center rounded-full px-1.5 py-0.5 text-2xs font-semibold leading-none ${BADGE_TONES[badge.tone] ?? BADGE_TONES.info}`}
-                  >
-                    {badgeText}
-                  </span>
-                )}
+                {renderBadge(tab.badge)}
               </button>
             )
           })}
-        </div>
+        </ListTag>
         {canScrollRight && (
           <div
             aria-hidden="true"

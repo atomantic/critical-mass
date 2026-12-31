@@ -18,6 +18,7 @@ import { useNotify } from './useToast'
 import { LEGACY_NOTIFICATION_EVENT_KEYS, notificationEventGroups } from '../../../shared/notification-events.mjs'
 import { notifications } from '../../../shared/settings-sections.mjs'
 import { formatDurationBound, validateFields, validateNumericField } from '../utils/formValidation.mjs'
+import { computeNotificationsDiff } from '../utils/settingsDiff.mjs'
 
 // Groups, labels and the legacy keys all come from the shared event catalog.
 const EVENT_GROUPS = notificationEventGroups()
@@ -113,8 +114,12 @@ function NotificationsConfig() {
     return { ...result.data.config, ...DRAFT_ONLY }
   }
 
-  const { draft: config, setField, dirty, saving, reset, submit } = useDraftConfig({ saved: savedConfig, save: saveConfig })
+  const { draft: config, baseline, setField, dirty, saving, reset, submit } = useDraftConfig({ saved: savedConfig, save: saveConfig })
   const rawToken = config?.rawToken || ''
+  const { diffItems, dirtySections } = useMemo(
+    () => computeNotificationsDiff({ draft: config, baseline, eventGroups: EVENT_GROUPS }),
+    [config, baseline],
+  )
   const validationErrors = validateNotificationsDraft(config)
   const hasValidationErrors = Object.keys(validationErrors).length > 0
   const handleSave = () => {
@@ -227,6 +232,7 @@ function NotificationsConfig() {
         dirty,
         saving,
         saveDisabled: hasValidationErrors,
+        diffItems,
         onSave: handleSave,
         onDiscard: reset,
       }}
@@ -301,9 +307,16 @@ function NotificationsConfig() {
         {/* Left column: Connection setup + Timing */}
         <div className="space-y-6">
           {/* Telegram Setup */}
-          <Card padding="p-6">
+          <Card padding="p-6" border={dirtySections.connection ? 'border-amber-500/60' : 'border-gray-700'}>
             <div className="flex items-center justify-between mb-4">
-              <h2 className="text-lg font-semibold">Connection</h2>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-lg font-semibold">Connection</h2>
+                {dirtySections.connection && (
+                  <StatusBadge tone="warning" appearance="soft" size="pill">
+                    Modified
+                  </StatusBadge>
+                )}
+              </div>
               <ToggleSwitch
                 name="enable-notifications"
                 label="Enable notifications"
@@ -356,8 +369,15 @@ function NotificationsConfig() {
           </Card>
 
           {/* Timing */}
-          <Card padding="p-6">
-            <h2 className="text-lg font-semibold mb-4">Timing</h2>
+          <Card padding="p-6" border={dirtySections.timing ? 'border-amber-500/60' : 'border-gray-700'}>
+            <div className="flex flex-wrap items-center gap-2 mb-4">
+              <h2 className="text-lg font-semibold">Timing</h2>
+              {dirtySections.timing && (
+                <StatusBadge tone="warning" appearance="soft" size="pill">
+                  Modified
+                </StatusBadge>
+              )}
+            </div>
             <div className="space-y-4">
               <div className="grid grid-cols-2 gap-4">
                 <DurationInput
@@ -444,8 +464,15 @@ function NotificationsConfig() {
         </div>
 
         {/* Right column: Event Filters */}
-        <Card padding="p-6">
-          <h2 className="text-lg font-semibold mb-4">Event Filters</h2>
+        <Card padding="p-6" border={dirtySections.events ? 'border-amber-500/60' : 'border-gray-700'}>
+          <div className="flex flex-wrap items-center gap-2 mb-4">
+            <h2 className="text-lg font-semibold">Event Filters</h2>
+            {dirtySections.events && (
+              <StatusBadge tone="warning" appearance="soft" size="pill">
+                Modified
+              </StatusBadge>
+            )}
+          </div>
           <div className="space-y-5">
             {EVENT_GROUPS.map(({ group, events }) => (
               <FormFieldset

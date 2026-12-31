@@ -1,5 +1,6 @@
 import RetryBanner from './ui/RetryBanner'
 import PageHeader from './ui/PageHeader'
+import BrandMark from './ui/BrandMark'
 import Button from './ui/Button'
 import StatusAlert from './ui/StatusAlert'
 import { FormInput } from './ui/FormControls'
@@ -12,7 +13,7 @@ function RecoveryCard({ title, message, onRetry }) {
   return (
     <main className="min-h-dvh bg-gray-950 text-gray-100 flex items-center justify-center px-4">
       <section className="w-full max-w-sm rounded-xl border border-gray-700 bg-gray-900 p-8 text-center shadow-2xl">
-        <div className="text-3xl mb-3" aria-hidden="true">⚛</div>
+        <BrandMark className="justify-center mb-3 text-lg font-bold text-white" iconClassName="w-7 h-7 shrink-0" />
         <PageHeader title={title} className="justify-center" />
         <RetryBanner
           variant="page"
@@ -187,7 +188,7 @@ export default function OperatorLogin({ children }) {
           role="status"
           aria-live="polite"
         >
-          <div className="text-3xl mb-3" aria-hidden="true">⚛</div>
+          <BrandMark showTitle={false} className="justify-center mb-3" iconClassName="w-8 h-8 shrink-0" />
           <PageHeader title="Critical Mass" className="justify-center" />
           <div
             className="mx-auto mt-6 h-7 w-7 animate-spin rounded-full border-2 border-gray-700 border-t-blue-500"
@@ -222,7 +223,7 @@ export default function OperatorLogin({ children }) {
   return (
     <main className="min-h-dvh bg-gray-950 text-gray-100 flex items-center justify-center px-4">
       <form onSubmit={login} className="w-full max-w-md rounded-xl border border-gray-700 bg-gray-900 p-8 shadow-2xl">
-        <div className="text-3xl mb-3" aria-hidden="true">⚛</div>
+        <BrandMark className="mb-3 text-lg font-bold text-white" iconClassName="w-7 h-7 shrink-0" />
         <PageHeader title={bootstrapRequired ? 'Set up operator access' : 'Operator sign-in'} />
         <p className="mt-2 text-sm text-gray-400">
           {bootstrapRequired
@@ -262,7 +263,7 @@ export default function OperatorLogin({ children }) {
           id="operator-password"
           density="standard"
           className={bootstrapRequired && bootstrapSecretRequired ? 'mt-4' : 'mt-6'}
-          label={bootstrapRequired ? 'New password' : 'Password'}
+          label={bootstrapRequired ? 'New password (min 8 characters)' : 'Password'}
           type="password"
           autoComplete={bootstrapRequired ? 'new-password' : 'current-password'}
           value={password}

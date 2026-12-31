@@ -26,6 +26,7 @@ import ToggleSwitch from './ui/ToggleSwitch'
 import { useNotify, useToast } from './useToast'
 import { backup as backupSection } from '../../../shared/settings-sections.mjs'
 import { validateFields } from '../utils/formValidation.mjs'
+import { computeBackupDiffItems } from '../utils/settingsDiff.mjs'
 
 const BACKUP_MUTATION_LOCK = 'backup-mutation'
 const SNAPSHOTS_PAGE_SIZE = 10
@@ -424,7 +425,16 @@ function BackupRestore() {
     return result.data.config
   }
 
-  const { draft: config, setField, dirty, saving, reset, submit } = useDraftConfig({ saved: savedConfig, save: saveConfig })
+  const { draft: config, baseline, setField, dirty, saving, reset, submit } = useDraftConfig({ saved: savedConfig, save: saveConfig })
+  const diffItems = useMemo(
+    () => computeBackupDiffItems({
+      draft: config,
+      baseline,
+      intervalOptions: INTERVAL_OPTIONS,
+      fundStateIntervalOptions: FUND_STATE_INTERVAL_OPTIONS,
+    }),
+    [config, baseline],
+  )
   const validationErrors = config
     ? validateFields(
       config,
@@ -678,6 +688,7 @@ function BackupRestore() {
         dirty,
         saving,
         saveDisabled: hasValidationErrors,
+        diffItems,
         onSave: handleSave,
         onDiscard: reset,
         saveLabel: 'Save Settings',
@@ -1036,8 +1047,15 @@ function BackupRestore() {
         hidden={activeTab !== 'settings'}
         inert={activeTab !== 'settings'}
       >
-        <Card padding="p-6">
-          <h2 className="text-xl font-semibold mb-4">Backup Settings</h2>
+        <Card padding="p-6" border={dirty ? 'border-amber-500/60' : 'border-gray-700'}>
+          <div className="flex flex-wrap items-center gap-2 mb-4">
+            <h2 className="text-xl font-semibold">Backup Settings</h2>
+            {dirty && (
+              <StatusBadge tone="warning" appearance="soft" size="pill">
+                Modified
+              </StatusBadge>
+            )}
+          </div>
 
           <fieldset disabled={saving} className="min-w-0">
             {/* Enable toggle */}
