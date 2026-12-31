@@ -200,20 +200,27 @@ describe('chart', () => {
 
   it('draws a candle per traded slot and none in a gap', async () => {
     const { container } = await show()
-    expect(container.querySelectorAll('.candle')).toHaveLength(70)
+    const bodySubPaths = [...container.querySelectorAll('path.candle-bodies')]
+      .flatMap(el => el.getAttribute('d').match(/M[^ ]+ [^ ]+h[^ ]+v[^ ]+h[^ ]+Z/g) ?? [])
+    expect(bodySubPaths).toHaveLength(70)
   })
 
   it('draws true candles, not averaged ones', async () => {
     const { container } = await show({ bars: [bar(-1, 100), bar(0, 100, { open: 90, high: 110, low: 80 })], index: [] })
-    const [, last] = container.querySelectorAll('.candle')
-    const [upper, lower] = last.querySelectorAll('line')
-    const body = last.querySelector('rect')
-    const px = (el, name) => Number(el.getAttribute(name))
-    const perDollar = (px(lower, 'y2') - px(upper, 'y1')) / 30
-    expect(px(body, 'height') / perDollar).toBeCloseTo(10, 1)
-    expect(body.getAttribute('fill')).toBe('transparent')
-    expect(body.getAttribute('stroke')).toBe('#10b981')
-    expect(body.getAttribute('stroke-width')).toBe('1.5')
+    const wicks = container.querySelector('path.candle-wicks[data-direction="bullish"]')
+    const bodies = container.querySelector('path.candle-bodies[data-direction="bullish"]')
+    const wickSegs = [...wicks.getAttribute('d').matchAll(/M([^ ]+) ([^ ]+)V([^ ]+)M([^ ]+) ([^ ]+)V([^ ]+)/g)]
+    const bodySegs = [...bodies.getAttribute('d').matchAll(/M([^ ]+) ([^ ]+)h([^ ]+)v([^ ]+)h([^ ]+)Z/g)]
+    const lastWick = wickSegs.at(-1)
+    const lastBody = bodySegs.at(-1)
+    const yHigh = Number(lastWick[2])
+    const yLow = Number(lastWick[6])
+    const bodyHeight = Number(lastBody[4])
+    const perDollar = (yLow - yHigh) / 30
+    expect(bodyHeight / perDollar).toBeCloseTo(10, 1)
+    expect(bodies.getAttribute('fill')).toBe('transparent')
+    expect(bodies.getAttribute('stroke')).toBe('#10b981')
+    expect(bodies.getAttribute('stroke-width')).toBe('1.5')
   })
 
   it('draws a bound only when it is inside the visible prices', async () => {
@@ -227,11 +234,168 @@ describe('chart', () => {
 
   it('draws buying green and selling red in proportion', async () => {
     const { container } = await show({ bars: [bar(0, 100, { buyVolume: 3, sellVolume: 1 }), bar(-1, 100, { buyVolume: 0, sellVolume: 0 })] })
-    const height = (sel) => Number([...container.querySelectorAll(sel)].at(-1).getAttribute('height'))
-    expect(height('.volume-buy') / height('.volume-sell')).toBeCloseTo(3, 1)
-    expect([...container.querySelectorAll('.volume-buy')].at(-1).getAttribute('fill')).toBe('#10b981')
-    expect([...container.querySelectorAll('.volume-sell')].at(-1).getAttribute('fill')).toBe('#ef4444')
-    expect(container.querySelectorAll('.volume-buy')).toHaveLength(1)
+    const buyPath = container.querySelector('path.volume-buy')
+    const sellPath = container.querySelector('path.volume-sell')
+    const rectHeights = (el) => [...el.getAttribute('d').matchAll(/M[^ ]+ [^ ]+h[^ ]+v([^ ]+)h[^ ]+Z/g)].map(m => Number(m[1]))
+    const buyHeights = rectHeights(buyPath)
+    const sellHeights = rectHeights(sellPath)
+    expect(buyHeights.at(-1) / sellHeights.at(-1)).toBeCloseTo(3, 1)
+    expect(buyPath.getAttribute('fill')).toBe('#10b981')
+    expect(sellPath.getAttribute('fill')).toBe('#ef4444')
+    expect(buyHeights).toHaveLength(1)
+    expect(container.querySelectorAll('path.volume-buy')).toHaveLength(1)
+  })
+
+  it('batches 300 candles and 300 volume bars into a constant count of SVG paths on a separated chart', async () => {
+    vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(1600)
+    const fullBars = Array.from({ length: 300 }, (_, i) =>
+      bar(i - 299, 61200 + (i % 2 === 0 ? 5 : -5), {
+        open: 61200,
+        high: 61210,
+        low: 61190,
+        buyVolume: 1.5,
+        sellVolume: 0.75,
+      }),
+    )
+    const { container } = await show({ bars: fullBars })
+    expect(container.querySelectorAll('path.candle-wicks')).toHaveLength(2)
+    expect(container.querySelectorAll('path.candle-bodies')).toHaveLength(2)
+    expect(container.querySelectorAll('path.volume-buy')).toHaveLength(1)
+    expect(container.querySelectorAll('path.volume-sell')).toHaveLength(1)
+    expect(container.querySelectorAll('path.volume-divider')).toHaveLength(1)
+
+    const bodySubPaths = [...container.querySelectorAll('path.candle-bodies')]
+      .flatMap(el => el.getAttribute('d').match(/M[^ ]+ [^ ]+h[^ ]+v[^ ]+h[^ ]+Z/g) ?? [])
+    expect(bodySubPaths).toHaveLength(300)
+    expect(container.querySelector('path.volume-buy').getAttribute('d').match(/M[^ ]+ [^ ]+h[^ ]+v[^ ]+h[^ ]+Z/g)).toHaveLength(300)
+    expect(container.querySelector('path.volume-sell').getAttribute('d').match(/M[^ ]+ [^ ]+h[^ ]+v[^ ]+h[^ ]+Z/g)).toHaveLength(300)
+    expect(container.querySelector('path.volume-divider').getAttribute('d').match(/M[^ ]+ [^ ]+h[^ ]+/g)).toHaveLength(300)
+  })
+
+  it('preserves chronological painter order when candle strokes overlap on the default 800px 300-slot chart', async () => {
+    const { container } = await show({
+      bars: [
+        bar(-10, 61205, { open: 61195, high: 61210, low: 61190 }),
+        bar(-1, 61190, { open: 61210, high: 61212, low: 61188 }),
+        bar(0, 61210, { open: 61190, high: 61212, low: 61188 }),
+      ],
+      index: [],
+    })
+    const candlePaths = [...container.querySelectorAll('path.candle-wicks, path.candle-bodies')]
+    const bodyPaths = candlePaths
+      .map((el, domIndex) => ({ el, domIndex }))
+      .filter(({ el }) => el.classList.contains('candle-bodies'))
+    const boxes = bodyPaths.flatMap(({ el, domIndex }) => {
+      const direction = el.getAttribute('data-direction')
+      const halfStroke = Number(el.getAttribute('stroke-width')) / 2
+      return [...el.getAttribute('d').matchAll(/M([^ ]+) [^ ]+h([^ ]+)v[^ ]+h[^ ]+Z/g)].map(m => ({
+        domIndex,
+        direction,
+        left: Number(m[1]),
+        right: Number(m[1]) + Number(m[2]),
+        paintedLeft: Number(m[1]) - halfStroke,
+        paintedRight: Number(m[1]) + Number(m[2]) + halfStroke,
+      }))
+    })
+    expect(boxes).toHaveLength(3)
+    const sortedByX = [...boxes].sort((a, b) => a.left - b.left)
+    const prevBearish = sortedByX[1]
+    const latestBullish = sortedByX[2]
+    expect(prevBearish.direction).toBe('bearish')
+    expect(latestBullish.direction).toBe('bullish')
+    // Raw body bounds do not overlap at 800px, but per-direction stroke extents do
+    expect(latestBullish.left).toBeGreaterThanOrEqual(prevBearish.right)
+    expect(latestBullish.paintedLeft).toBeLessThan(prevBearish.paintedRight)
+    // Latest bullish wicks and body must paint after the earlier overlapping bearish body
+    const latestBullishWickIndex = candlePaths.findLastIndex(
+      el => el.classList.contains('candle-wicks') && el.getAttribute('data-direction') === 'bullish',
+    )
+    expect(latestBullishWickIndex).toBeGreaterThan(prevBearish.domIndex)
+    expect(latestBullish.domIndex).toBeGreaterThan(prevBearish.domIndex)
+  })
+
+  it('preserves chronological painter order for overlapping candles on a dense 320px mobile chart', async () => {
+    vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(320)
+    const { container } = await show({
+      bars: [
+        bar(-10, 61205, { open: 61195, high: 61210, low: 61190 }),
+        bar(-2, 61192, { open: 61208, high: 61210, low: 61190 }),
+        bar(-1, 61190, { open: 61210, high: 61212, low: 61188 }),
+        bar(0, 61210, { open: 61190, high: 61212, low: 61188 }),
+      ],
+      index: [],
+    })
+    const candlePaths = [...container.querySelectorAll('path.candle-wicks, path.candle-bodies')]
+    const bodyPaths = candlePaths
+      .map((el, domIndex) => ({ el, domIndex }))
+      .filter(({ el }) => el.classList.contains('candle-bodies'))
+    // Consecutive overlapping bearish bars (-2, -1) batch together; latest overlapping bullish bar (0) paints after them.
+    const boxes = bodyPaths.flatMap(({ el, domIndex }) =>
+      [...el.getAttribute('d').matchAll(/M([^ ]+) [^ ]+h([^ ]+)v[^ ]+h[^ ]+Z/g)].map(m => ({
+        domIndex,
+        direction: el.getAttribute('data-direction'),
+        left: Number(m[1]),
+        right: Number(m[1]) + Number(m[2]),
+      })),
+    )
+    expect(boxes).toHaveLength(4)
+    const sortedByX = [...boxes].sort((a, b) => a.left - b.left)
+    const prevBearish = sortedByX[2]
+    const latestBullish = sortedByX[3]
+    expect(prevBearish.direction).toBe('bearish')
+    expect(latestBullish.direction).toBe('bullish')
+    // Confirm minimum-width bodies overlap horizontally on the 320px 300-slot layout
+    expect(latestBullish.left).toBeLessThan(prevBearish.right)
+    // Latest bullish wicks and body must appear after the earlier overlapping bearish body in SVG paint order
+    const latestBullishWickIndex = candlePaths.findLastIndex(
+      el => el.classList.contains('candle-wicks') && el.getAttribute('data-direction') === 'bullish',
+    )
+    expect(latestBullishWickIndex).toBeGreaterThan(prevBearish.domIndex)
+    expect(latestBullish.domIndex).toBeGreaterThan(prevBearish.domIndex)
+    // Consecutive overlapping bearish candles (-2 and -1) still batch into a single bearish path
+    expect(sortedByX[1].direction).toBe('bearish')
+    expect(sortedByX[1].domIndex).toBe(prevBearish.domIndex)
+  })
+
+  it('preserves chronological painter order for overlapping volume bars on a dense 320px mobile chart', async () => {
+    vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(320)
+    const { container } = await show({
+      bars: [
+        bar(-2, 61200, { buyVolume: 1, sellVolume: 2 }),
+        bar(-1, 61200, { buyVolume: 0, sellVolume: 3 }),
+        bar(0, 61200, { buyVolume: 3, sellVolume: 0 }),
+      ],
+      index: [],
+    })
+    const volumePaths = [...container.querySelectorAll('path.volume-buy, path.volume-sell, path.volume-divider')]
+    const parseBoxes = (selector) =>
+      volumePaths.flatMap((el, domIndex) => {
+        if (!el.matches(selector)) return []
+        return [...el.getAttribute('d').matchAll(/M([^ ]+) [^ h]+h([0-9.eE+-]+)/g)].map(m => ({
+          domIndex,
+          left: Number(m[1]),
+          right: Number(m[1]) + Number(m[2]),
+        }))
+      })
+
+    const buys = parseBoxes('path.volume-buy').sort((a, b) => a.left - b.left)
+    const sells = parseBoxes('path.volume-sell').sort((a, b) => a.left - b.left)
+    const dividers = parseBoxes('path.volume-divider').sort((a, b) => a.left - b.left)
+
+    expect(buys).toHaveLength(2)
+    expect(sells).toHaveLength(2)
+    expect(dividers).toHaveLength(1)
+
+    const earlierDivider = dividers[0]
+    const middleSell = sells[1]
+    const latestBuy = buys[1]
+
+    // Confirm minimum-width (1px) volume bars overlap horizontally on the 320px 300-slot layout
+    expect(middleSell.left).toBeLessThan(earlierDivider.right)
+    expect(latestBuy.left).toBeLessThan(middleSell.right)
+    // Middle sell paints after the earlier overlapping divider; latest buy paints after the earlier overlapping sell
+    expect(middleSell.domIndex).toBeGreaterThan(earlierDivider.domIndex)
+    expect(latestBuy.domIndex).toBeGreaterThan(middleSell.domIndex)
   })
 
   it('reports an error with nothing to show', async () => {

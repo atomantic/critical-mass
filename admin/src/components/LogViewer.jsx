@@ -1,10 +1,13 @@
 import RetryBanner from './ui/RetryBanner'
 import { formatDateTime } from '../utils/format.mjs'
 import Button from './ui/Button'
+import ClearableFilterInput from './ui/ClearableFilterInput'
 import ConfirmDialog from './ui/ConfirmDialog'
 import { FormSelect } from './ui/FormControls'
+import IconButton from './ui/IconButton'
 import ModalDialog from './ui/ModalDialog'
 import SegmentedControl from './ui/SegmentedControl'
+import StatusAlert from './ui/StatusAlert'
 import { memo, useState, useEffect, useLayoutEffect, useRef, useId, useMemo, useCallback, useDeferredValue } from 'react'
 import { useLogStream } from '../hooks/useLogStream'
 import useMinWidth from '../hooks/useMinWidth'
@@ -215,6 +218,8 @@ export default function LogViewer({ processName, exchange, pair, engineOffline }
   const tailSelectId = useId()
   const searchInputId = useId()
   const mobileControlsId = useId()
+  const moreMenuId = useId()
+  const moreMenuButtonId = useId()
   const [defaultWrapLines] = useState(() => !isDesktop)
   const normalizedPair = typeof pair === 'string' ? pair.trim().toLowerCase() : ''
   const [tailLines, setTailLines] = useState(500)
@@ -232,6 +237,7 @@ export default function LogViewer({ processName, exchange, pair, engineOffline }
   const [scrollPaused, setScrollPaused] = useState(false)
   const [anchorEvicted, setAnchorEvicted] = useState(false)
   const [fullscreen, setFullscreen] = useState(false)
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false)
   const [confirmFlushProcess, setConfirmFlushProcess] = useState(null)
   const [scrollTop, setScrollTop] = useState(0)
   const [scrollAnchor, setScrollAnchor] = useState(null)
@@ -299,6 +305,10 @@ export default function LogViewer({ processName, exchange, pair, engineOffline }
   const feedbackIdRef = useRef(0)
   const fullscreenButtonRef = useRef(null)
   const controlsToggleRef = useRef(null)
+  const moreMenuContainerRef = useRef(null)
+  const moreMenuButtonRef = useRef(null)
+  const moreMenuRef = useRef(null)
+  const pendingMenuFocusRef = useRef(null)
   const wasFullscreenRef = useRef(false)
 
   const deferredSearchQuery = useDeferredValue(searchQuery)
@@ -552,7 +562,42 @@ export default function LogViewer({ processName, exchange, pair, engineOffline }
     setScrollTop(0)
     setScrollAnchor(null)
     setInlineFeedback(null)
+    setMoreMenuOpen(false)
   }, [processName])
+
+  // Manage keyboard focus, Escape dismissal, and outside-click dismissal for the More overflow menu.
+  useEffect(() => {
+    if (!moreMenuOpen) return undefined
+    const focusTarget = pendingMenuFocusRef.current ?? 'first'
+    pendingMenuFocusRef.current = null
+    const items = moreMenuRef.current
+      ? [...moreMenuRef.current.querySelectorAll('[role="menuitem"]')]
+      : []
+    if (items.length > 0) {
+      const target = focusTarget === 'last' ? items[items.length - 1] : items[0]
+      target?.focus()
+    }
+
+    const handlePointerDown = (event) => {
+      if (moreMenuContainerRef.current && !moreMenuContainerRef.current.contains(event.target)) {
+        setMoreMenuOpen(false)
+      }
+    }
+    const handleKeyDown = (event) => {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        event.stopPropagation()
+        setMoreMenuOpen(false)
+        moreMenuButtonRef.current?.focus()
+      }
+    }
+    document.addEventListener('pointerdown', handlePointerDown)
+    document.addEventListener('keydown', handleKeyDown, true)
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown)
+      document.removeEventListener('keydown', handleKeyDown, true)
+    }
+  }, [moreMenuOpen])
 
   // Cancel any pending scroll rAF and disconnect the wrapped-row ResizeObserver on unmount.
   useEffect(() => () => {
@@ -1176,15 +1221,57 @@ export default function LogViewer({ processName, exchange, pair, engineOffline }
   const exchangeLabel = exchange ? formatExchangeName(exchange) : null
   const serviceLabel = formatLogServiceLabel(processName, exchange)
   const flushDisabled = flushing || !connected
-  const flushTitle = !connected
-    ? 'Reconnect to the gateway to flush logs'
+  const deleteLogsHelperText = !connected
+    ? 'Reconnect to the gateway to delete saved logs'
     : flushing
-      ? 'Log flush in progress'
-      : `Clear the current saved log for ${serviceLabel}`
+      ? 'Deletion in progress'
+      : 'Permanently empties the active server log file'
+  const deleteLogsTitle = !connected
+    ? 'Reconnect to the gateway to delete saved logs'
+    : flushing
+      ? 'Deleting saved logs in progress'
+      : `Delete saved logs for ${serviceLabel}`
   const confirmFlushOpen = confirmFlushProcess === processName
   const handleConfirmFlush = () => {
     setConfirmFlushProcess(null)
     flush()
+  }
+  const handleMoreButtonKeyDown = (event) => {
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault()
+      pendingMenuFocusRef.current = event.key === 'ArrowUp' ? 'last' : 'first'
+      setMoreMenuOpen(true)
+    }
+  }
+  const handleMoreMenuKeyDown = (event) => {
+    if (event.key === 'Tab') {
+      setMoreMenuOpen(false)
+      return
+    }
+    const items = moreMenuRef.current
+      ? [...moreMenuRef.current.querySelectorAll('[role="menuitem"]')]
+      : []
+    if (items.length === 0) return
+    const currentIndex = items.indexOf(document.activeElement)
+    if (event.key === 'ArrowDown') {
+      event.preventDefault()
+      items[(currentIndex + 1) % items.length]?.focus()
+    } else if (event.key === 'ArrowUp') {
+      event.preventDefault()
+      items[(currentIndex - 1 + items.length) % items.length]?.focus()
+    } else if (event.key === 'Home') {
+      event.preventDefault()
+      items[0]?.focus()
+    } else if (event.key === 'End') {
+      event.preventDefault()
+      items[items.length - 1]?.focus()
+    }
+  }
+  const handleOpenDeleteLogs = () => {
+    if (flushDisabled) return
+    moreMenuButtonRef.current?.focus()
+    setMoreMenuOpen(false)
+    setConfirmFlushProcess(processName)
   }
   const logRegionLabel = exchangeLabel
     ? `${exchangeLabel} exchange engine log output`
@@ -1236,7 +1323,7 @@ export default function LogViewer({ processName, exchange, pair, engineOffline }
   const tailControl = (
     <FormSelect
       id={tailSelectId}
-      label="Tail:"
+      label="Lines:"
       layout="inline"
       density="compact"
       className="shrink-0"
@@ -1264,40 +1351,17 @@ export default function LogViewer({ processName, exchange, pair, engineOffline }
   )
 
   const searchControl = (
-    <div className="relative flex items-center w-full md:w-auto md:flex-none">
-      <svg
-        aria-hidden="true"
-        className="w-4 h-4 md:w-3.5 md:h-3.5 text-gray-400 absolute left-3 md:left-2.5 pointer-events-none"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="2"
-        viewBox="0 0 24 24"
-      >
-        <path d="M21 21l-4.35-4.35m1.85-5.15a7 7 0 11-14 0 7 7 0 0114 0z" strokeLinecap="round" strokeLinejoin="round" />
-      </svg>
-      <input
-        id={searchInputId}
-        type="text"
-        aria-label="Search logs"
-        value={searchQuery}
-        onChange={(e) => setSearchQuery(e.target.value)}
-        placeholder="Search logs..."
-        className="w-full min-h-11 md:pointer-fine:min-h-6 md:w-44 bg-gray-900 border border-gray-600 text-gray-100 text-sm md:text-xs rounded-sm pl-9 md:pl-7 pr-8 md:pr-7 py-2 md:py-1 focus:outline-hidden focus:border-blue-500 focus-visible:ring-2 focus-visible:ring-blue-400"
-      />
-      {searchQuery && (
-        <Button
-          variant="quiet-muted"
-          size="inline"
-          onClick={() => setSearchQuery('')}
-          aria-label="Clear search"
-          className="absolute right-2.5 md:right-2"
-        >
-          <svg aria-hidden="true" className="w-3.5 h-3.5 md:w-3 md:h-3" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24">
-            <path d="M6 18L18 6M6 6l12 12" strokeLinecap="round" strokeLinejoin="round" />
-          </svg>
-        </Button>
-      )}
-    </div>
+    <ClearableFilterInput
+      id={searchInputId}
+      aria-label="Search logs"
+      value={searchQuery}
+      onChange={setSearchQuery}
+      placeholder="Search logs..."
+      clearLabel="Clear search"
+      clearTitle="Clear search"
+      className="w-full md:w-44 md:flex-none"
+      inputClass="md:pointer-fine:min-h-6"
+    />
   )
 
   const errorsButton = (
@@ -1337,7 +1401,10 @@ export default function LogViewer({ processName, exchange, pair, engineOffline }
     <Button
       ref={fullscreen ? undefined : fullscreenButtonRef}
       data-dialog-initial-focus={fullscreen ? '' : undefined}
-      onClick={() => setFullscreen(!fullscreen)}
+      onClick={() => {
+        setMoreMenuOpen(false)
+        setFullscreen(!fullscreen)
+      }}
       variant="secondary"
       size="xs"
       className="shrink-0"
@@ -1350,8 +1417,9 @@ export default function LogViewer({ processName, exchange, pair, engineOffline }
 
   const actionsSection = (
     <div
+      ref={moreMenuContainerRef}
       data-testid="log-viewer-actions"
-      className="flex flex-wrap items-center gap-2"
+      className="relative flex flex-wrap items-center gap-2"
     >
       <Button
         onClick={handleCopy}
@@ -1375,22 +1443,12 @@ export default function LogViewer({ processName, exchange, pair, engineOffline }
 
       <Button
         onClick={handleClear}
+        title="Empties log lines shown in this browser tab only; saved server logs stay intact"
         variant="secondary"
         size="xs"
         className="shrink-0"
       >
-        Clear
-      </Button>
-
-      <Button
-        onClick={() => setConfirmFlushProcess(processName)}
-        disabled={flushDisabled}
-        title={flushTitle}
-        variant="warning"
-        size="xs"
-        className="shrink-0"
-      >
-        {flushing ? 'Flushing...' : 'Flush'}
+        Clear view
       </Button>
 
       {!showMobileCloseInHeader && fullscreenButton}
@@ -1404,6 +1462,56 @@ export default function LogViewer({ processName, exchange, pair, engineOffline }
       >
         Wrap
       </Button>
+
+      <Button
+        ref={moreMenuButtonRef}
+        id={moreMenuButtonId}
+        onClick={() => {
+          pendingMenuFocusRef.current = 'first'
+          setMoreMenuOpen((prev) => !prev)
+        }}
+        onKeyDown={handleMoreButtonKeyDown}
+        aria-haspopup="menu"
+        aria-expanded={moreMenuOpen}
+        aria-controls={moreMenuOpen ? moreMenuId : undefined}
+        variant="secondary"
+        size="xs"
+        className="shrink-0 gap-1"
+      >
+        <svg aria-hidden="true" className="w-3.5 h-3.5 text-gray-300" fill="currentColor" viewBox="0 0 20 20">
+          <path d="M6 10a2 2 0 11-4 0 2 2 0 014 0zM12 10a2 2 0 11-4 0 2 2 0 014 0zM16 12a2 2 0 100-4 2 2 0 000 4z" />
+        </svg>
+        <span>More</span>
+      </Button>
+
+      {moreMenuOpen && (
+        <div
+          ref={moreMenuRef}
+          id={moreMenuId}
+          role="menu"
+          aria-labelledby={moreMenuButtonId}
+          onKeyDown={handleMoreMenuKeyDown}
+          className="absolute right-0 top-full mt-1.5 w-64 max-w-[calc(100vw-2rem)] rounded-md bg-gray-800 border border-gray-700 shadow-2xl py-1.5 z-20"
+        >
+          <div role="separator" className="border-t border-gray-700/80 my-1" />
+          <Button
+            role="menuitem"
+            variant="ghost"
+            size="bare"
+            aria-disabled={flushDisabled ? 'true' : undefined}
+            title={deleteLogsTitle}
+            onClick={handleOpenDeleteLogs}
+            className="w-full flex-col! items-start! justify-start! text-left px-3 py-2 rounded-none hover:bg-rose-950/50 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-400 group"
+          >
+            <span className="block text-xs font-semibold text-rose-400 group-hover:text-rose-300">
+              {flushing ? 'Deleting saved logs...' : 'Delete saved logs'}
+            </span>
+            <span className="block text-xs text-gray-400 mt-0.5 leading-snug">
+              {deleteLogsHelperText}
+            </span>
+          </Button>
+        </div>
+      )}
     </div>
   )
 
@@ -1447,7 +1555,10 @@ export default function LogViewer({ processName, exchange, pair, engineOffline }
                 {showMobileCloseInHeader && fullscreenButton}
                 <Button
                   ref={controlsToggleRef}
-                  onClick={() => setMobileControlsOpen((prev) => !prev)}
+                  onClick={() => {
+                    setMoreMenuOpen(false)
+                    setMobileControlsOpen((prev) => !prev)
+                  }}
                   aria-expanded={mobileControlsOpen}
                   aria-controls={mobileControlsId}
                   variant={mobileControlsOpen ? 'soft-primary' : 'secondary'}
@@ -1500,43 +1611,27 @@ export default function LogViewer({ processName, exchange, pair, engineOffline }
 
       {/* Inline fullscreen feedback banner (toasts sit behind native <dialog>) */}
       {fullscreen && inlineFeedback && (
-        <div
-          role={inlineFeedback.type === 'error' ? 'alert' : 'status'}
-          className={inlineFeedback.type === 'error'
-            ? 'w-full bg-red-950/90 border-b border-red-800/70 px-4 py-1.5 flex items-center justify-between gap-2 shrink-0'
-            : 'w-full bg-emerald-950/90 border-b border-emerald-800/60 px-4 py-1.5 flex items-center justify-between gap-2 shrink-0'}
+        <StatusAlert
+          tone={inlineFeedback.type === 'error' ? 'error' : 'success'}
+          size="compact"
+          className="w-full rounded-none border-x-0 border-t-0 px-4 py-1.5 shrink-0"
+          action={(
+            <IconButton
+              label="Dismiss notification"
+              title="Dismiss notification"
+              variant="quiet"
+              size="xs"
+              onClick={() => setInlineFeedback(null)}
+              className={inlineFeedback.type === 'error'
+                ? 'text-red-300 hover:text-red-100 shrink-0'
+                : 'text-green-300 hover:text-green-100 shrink-0'}
+            >
+              ✕
+            </IconButton>
+          )}
         >
-          <div className={inlineFeedback.type === 'error'
-            ? 'flex items-center gap-2 text-xs text-red-200 min-w-0'
-            : 'flex items-center gap-2 text-xs text-emerald-200 min-w-0'}
-          >
-            {inlineFeedback.type === 'error' ? (
-              <svg aria-hidden="true" className="w-3.5 h-3.5 text-red-400 shrink-0" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
-                <path d="M12 9v4m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" strokeLinecap="round" strokeLinejoin="round" />
-              </svg>
-            ) : (
-              <svg aria-hidden="true" className="w-3.5 h-3.5 text-emerald-400 shrink-0" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
-                <path d="M5 13l4 4L19 7" strokeLinecap="round" strokeLinejoin="round" />
-              </svg>
-            )}
-            <span className="truncate">
-              {inlineFeedback.title} — {inlineFeedback.message}
-            </span>
-          </div>
-          <Button
-            variant="quiet"
-            size="inline"
-            aria-label="Dismiss notification"
-            onClick={() => setInlineFeedback(null)}
-            className={inlineFeedback.type === 'error'
-              ? 'text-red-300 hover:text-red-100 p-0.5 shrink-0'
-              : 'text-emerald-300 hover:text-emerald-100 p-0.5 shrink-0'}
-          >
-            <svg aria-hidden="true" className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
-              <path d="M6 18L18 6M6 6l12 12" strokeLinecap="round" strokeLinejoin="round" />
-            </svg>
-          </Button>
-        </div>
+          {inlineFeedback.title} — {inlineFeedback.message}
+        </StatusAlert>
       )}
 
       {/* Log container */}
@@ -1624,20 +1719,20 @@ export default function LogViewer({ processName, exchange, pair, engineOffline }
 
   const flushDialog = confirmFlushOpen && (
     <ConfirmDialog
-      title={`Flush logs for ${serviceLabel}?`}
+      title={`Delete saved logs for ${serviceLabel}?`}
       description={
         <>
-          This clears the current saved log for{' '}
-          <span className="font-medium text-gray-100">{serviceLabel}</span>. Cleared lines cannot be recovered unless
-          they were already archived. Older compressed logs (<code>.gz</code> files in the <code>logs</code> folder)
-          are kept and can be deleted there.
+          This permanently removes active server log lines for{' '}
+          <span className="font-medium text-gray-100">{serviceLabel}</span>. Removed lines cannot be recovered.
+          Archived backups stay intact.
         </>
       }
-      confirmLabel="Flush logs"
+      confirmLabel="Delete saved logs"
+      busyLabel="Deleting saved logs..."
       onConfirm={handleConfirmFlush}
       onClose={() => setConfirmFlushProcess(null)}
       confirmDisabled={!connected || flushing}
-      error={!connected ? 'Disconnected from the gateway. Reconnect before flushing logs.' : ''}
+      error={!connected ? 'Disconnected from the gateway. Reconnect before deleting saved logs.' : ''}
     />
   )
 

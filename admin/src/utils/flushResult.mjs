@@ -26,15 +26,15 @@ export const flushResultToast = ({ success, reason }, processName, exchange) => 
   if (success) {
     return {
       type: 'success',
-      title: 'Logs Flushed',
-      message: `Flushed saved service logs for ${serviceLabel}`,
+      title: 'Saved Logs Deleted',
+      message: `Deleted saved logs for ${serviceLabel}`,
     }
   }
   return {
     type: 'error',
-    title: 'Flush Failed',
+    title: 'Delete Failed',
     message: reason
-      ? `Failed to flush saved service logs for ${serviceLabel}: ${reason}`
-      : `Failed to flush saved service logs for ${serviceLabel}`,
+      ? `Failed to delete saved logs for ${serviceLabel}: ${reason}`
+      : `Failed to delete saved logs for ${serviceLabel}`,
   }
 }

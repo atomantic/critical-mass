@@ -63,6 +63,7 @@ const getUnaccountedFills = async (exchange, fillLedger, manualTradeStore, optio
   }
 
   const adapter = getAdapter(exchange);
+  const requestStartedAt = Date.now();
 
   let normalizedFills;
   try {
@@ -82,13 +83,24 @@ const getUnaccountedFills = async (exchange, fillLedger, manualTradeStore, optio
   }
 
   const exchangeFills = indexFillsByTradeId(normalizedFills);
+  const rawCoveredThrough = /** @type {any} */ (normalizedFills).coveredThrough;
+  const coveredThrough = Number.isFinite(rawCoveredThrough) ? rawCoveredThrough : undefined;
+  // When an adapter supplies an explicit `coveredThrough` cutoff, retain it
+  // inclusively; for plain-array adapters (Coinbase/Gemini) that omit
+  // `coveredThrough`, fall back conservatively to `requestStartedAt - 1`
+  // (exclusive of the request-start millisecond) so a concurrent same-order
+  // fill booked at or after `requestStartedAt` while the history read is
+  // pending cannot falsely clear older missing drift by size matching (exact
+  // `tradeId` matches still count unconditionally).
+  const sizeCoverageUpperBound = coveredThrough !== undefined ? coveredThrough : requestStartedAt - 1;
 
   // Convert DCA books whole orders under stand-in trade IDs. Ledger and
-  // exchange sizes are summed per order within the scan window so a later
-  // check can drop an order whose recorded base size already covers the
-  // exchange, even when the trade ids differ (synthetic coverage, fill-prefix
-  // rows, a doubled book), without letting an earlier pre-startDate ledger
-  // fill mask a missing fill inside the window.
+  // exchange sizes are summed per order within the observed scan window
+  // [startTimestampMs, sizeCoverageUpperBound] so a later check can drop an
+  // order whose recorded base size already covers the exchange, even when the
+  // trade ids differ (synthetic coverage, fill-prefix rows, a doubled book),
+  // without letting an earlier pre-startDate or post-cutoff ledger fill mask a
+  // missing fill inside the observed window.
   const convertedOrderIds = new Set();
   /** @type {Map<string, number>} */
   const ledgerSizeByOrder = new Map();
@@ -97,16 +109,33 @@ const getUnaccountedFills = async (exchange, fillLedger, manualTradeStore, optio
     if (
       fill?.orderId
       && Number.isFinite(fill.size)
-      && (exchangeFills.has(fill.tradeId) || !Number.isFinite(fill.timestamp) || fill.timestamp >= startTimestampMs)
+      && (
+        exchangeFills.has(fill.tradeId)
+        || !Number.isFinite(fill.timestamp)
+        || (
+          fill.timestamp >= startTimestampMs
+          && fill.timestamp <= sizeCoverageUpperBound
+        )
+      )
     ) {
       ledgerSizeByOrder.set(fill.orderId, (ledgerSizeByOrder.get(fill.orderId) || 0) + fill.size);
     }
   }
   /** @type {Map<string, number>} */
   const exchangeSizeByOrder = new Map();
+  /** @type {Map<string, Map<string, number>>} */
+  const exchangeFillsByOrder = new Map();
   for (const exFill of exchangeFills.values()) {
     if (exFill?.orderId && Number.isFinite(exFill.size)) {
       exchangeSizeByOrder.set(exFill.orderId, (exchangeSizeByOrder.get(exFill.orderId) || 0) + exFill.size);
+      if (exFill.tradeId) {
+        let orderFills = exchangeFillsByOrder.get(exFill.orderId);
+        if (!orderFills) {
+          orderFills = new Map();
+          exchangeFillsByOrder.set(exFill.orderId, orderFills);
+        }
+        orderFills.set(exFill.tradeId, exFill.size);
+      }
     }
   }
 
@@ -137,7 +166,7 @@ const getUnaccountedFills = async (exchange, fillLedger, manualTradeStore, optio
   const orders = [...byOrderId.entries()].map(([orderId, fills]) => {
     const totalBtc = fills.reduce((s, f) => s + f.size, 0);
     const totalUsdc = fills.reduce((s, f) => s + f.quoteAmount, 0);
-    return {
+    const order = {
       orderId,
       side: fills[0].side,
       totalBtc: roundAsset(totalBtc),
@@ -156,9 +185,16 @@ const getUnaccountedFills = async (exchange, fillLedger, manualTradeStore, optio
         timestamp: f.timestamp,
       })),
     };
+    const exchangeSize = exchangeSizeByOrder.get(orderId);
+    if (Number.isFinite(exchangeSize)) {
+      // Non-enumerable so IPC JSON and existing contract consumers stay unchanged,
+      // while incremental drift sweeps can re-check ledgerCoversExchangeSize accurately.
+      Object.defineProperty(order, 'exchangeSize', { value: exchangeSize });
+    }
+    return order;
   }).sort((a, b) => b.time < a.time ? -1 : b.time > a.time ? 1 : 0);
 
-  return {
+  const result = {
     success: true,
     exchange,
     startDate,
@@ -166,7 +202,13 @@ const getUnaccountedFills = async (exchange, fillLedger, manualTradeStore, optio
     ledgerTotal: fillLedger.getFillCount(),
     unaccountedCount: unaccounted.length,
     unaccountedOrders: orders,
+    ...(coveredThrough !== undefined ? { coveredThrough } : {}),
   };
+  // Non-enumerable so IPC JSON and existing contract consumers stay unchanged,
+  // while incremental drift sweeps can maintain complete per-order exchange
+  // fill coverage (including accounted fills) across overlapping scan windows.
+  Object.defineProperty(result, 'exchangeFillsByOrder', { value: exchangeFillsByOrder });
+  return result;
 };
 
 module.exports = { getUnaccountedFills, ledgerCoversExchangeSize };

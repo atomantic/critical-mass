@@ -18,6 +18,7 @@ import {
 } from '../utils/regimeCardState.mjs'
 import { fieldValue } from '../utils/regimeFieldValue.mjs'
 import { buildSavePayload } from '../utils/configSavePayload.mjs'
+import { buildConfigSaveSummary } from '../utils/configSaveDiff.mjs'
 import { useContext, useState, useRef, useMemo } from 'react'
 import { RouterContext } from '../lib/routerContext'
 import { parseSetupReturn } from '../utils/setupReturn.mjs'
@@ -190,6 +191,17 @@ function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = nul
     return { id: tab.id, label: tab.label, badge }
   }), [config, baseline, errorKeys])
 
+  const saveSummary = useMemo(
+    () => buildConfigSaveSummary({
+      draft,
+      baseline,
+      unappliedPayload,
+      baseCurrency,
+      quoteCurrency,
+    }),
+    [draft, baseline, unappliedPayload, baseCurrency, quoteCurrency],
+  )
+
   // The engine picks its paper or live executor when it starts, so a running
   // fund's Dry Run is fixed until it is stopped (the server refuses it too).
   // The server does not see a fund as running until its start returns, so an
@@ -355,9 +367,7 @@ function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = nul
               colorOn="bg-yellow-500"
               hint={dryRunLocked ? dryRunHint : undefined}
             />
-            {!dryRunLocked && (
-              <span className="text-xs text-gray-400">Saves immediately</span>
-            )}
+            <span className="text-xs text-gray-400">Saves immediately</span>
           </div>
           <ClearableFilterInput
             ref={settingsFilterRef}
@@ -373,7 +383,10 @@ function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = nul
       </div>
 
       <Card>
-        <h2 className="text-lg font-semibold mb-3">Bot Configuration</h2>
+        <div className="flex flex-wrap items-baseline justify-between gap-2 mb-3">
+          <h2 className="text-lg font-semibold">Bot Configuration</h2>
+          <span className="text-xs text-gray-400">Staged until saved</span>
+        </div>
 
         {/* Compact Preset selector and Auto-follow bar */}
         <div className="bg-gray-900/50 border border-gray-700 rounded-md px-3.5 py-3 mb-4 space-y-3 text-xs">
@@ -593,6 +606,9 @@ function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = nul
         onSave={handleSave}
         onDiscard={handleReset}
         saveLabel="Save Configuration"
+        statusMessage={saveSummary.statusMessage}
+        diffItems={saveSummary.diffItems}
+        diffNote={saveSummary.diffNote}
         hint={presetStaged ? `${presetLabel} preset staged` : undefined}
         diffItems={diffItems}
         // Tight below sm so the two buttons share a row and the bar stays under 100px.

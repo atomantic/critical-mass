@@ -53,7 +53,7 @@ async function smoke(signal, buildScript) {
     };
     // A mount alone cannot prove a Three renderer works: require actual draw calls.
     await waitFor('window.__smokeDraws > 5 && !!document.querySelector(\'canvas[aria-label^="Celestial system:"]\')');
-    await waitFor('document.querySelectorAll("#layers rect[stroke]").length === 4');
+    await waitFor('[...document.querySelectorAll("#layers path.candle-bodies")].flatMap(el => el.getAttribute("d").match(/M[^ ]+ /g) || []).length === 4');
     // Every rendered body of each celestial preview must project inside the frame (issue #1812),
     // at several orbit-clock phases so nested motion cannot carry a body out of view.
     const PADDING_LIMIT = 1; // NDC; fitting adds its own padding on top
@@ -78,7 +78,9 @@ async function smoke(signal, buildScript) {
     const geometry = () => browser.evaluate(`(() => {
       const host = document.querySelector('#layers');
       return {
-        xs: [...host.querySelectorAll('rect[stroke]')].map(el => Number(el.getAttribute('x'))),
+        xs: [...host.querySelectorAll('path.candle-bodies')]
+          .flatMap(el => [...el.getAttribute('d').matchAll(/M([^ ]+) /g)].map(m => Number(m[1])))
+          .sort((a, b) => a - b),
         cloudCount: host.querySelectorAll('polygon.cloud-bullish, polygon.cloud-bearish').length,
         markers: [...host.querySelectorAll('text[font-weight="bold"]')].map(el => el.textContent),
         invalid: /NaN|Infinity/.test(host.innerHTML),
@@ -90,14 +92,14 @@ async function smoke(signal, buildScript) {
     assert.ok(initial.xs.every((x, i) => Number.isFinite(x) && (!i || x > initial.xs[i - 1])), 'repeated time labels must occupy distinct coordinates');
     assert.equal(initial.invalid, false);
     // Exercise the actual BTCPriceChart + hook, not only standalone layers.
-    await waitFor('document.querySelectorAll("#btc rect[stroke]").length > 2 && document.querySelectorAll("#btc polygon").length > 0 && [...document.querySelectorAll("#btc text")].some(el => el.textContent === "OPEN")');
+    await waitFor('[...document.querySelectorAll("#btc path.candle-bodies")].flatMap(el => el.getAttribute("d").match(/M[^ ]+ /g) || []).length > 2 && document.querySelectorAll("#btc polygon").length > 0 && [...document.querySelectorAll("#btc text")].some(el => el.textContent === "OPEN")');
     await browser.evaluate('document.querySelector("#resize").click()');
     await waitFor('document.querySelector("#layers svg").getBoundingClientRect().width === 420');
     const resized = await geometry();
     assert.ok(resized.xs.at(-1) < initial.xs.at(-1), 'overlay geometry must follow responsive width');
     assert.equal(resized.invalid, false);
     await browser.evaluate('document.querySelector("#empty").click()');
-    await waitFor('document.querySelectorAll("#layers rect[stroke], #layers polygon").length === 0');
+    await waitFor('document.querySelectorAll("#layers path.candle-bodies, #layers path.candle-wicks, #layers polygon").length === 0');
     await browser.evaluate('window.__smokeUnmount()');
     assert.equal(await browser.evaluate('document.querySelectorAll("canvas, svg").length'), 0);
     assert.deepEqual(errors, []);

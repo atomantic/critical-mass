@@ -467,7 +467,7 @@ describe('StatusAlert adoption across dynamic feedback banners', () => {
     })
     await act(async () => { renderWithToasts(<BackupRestore />) })
     fail = true
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Create Backup Now' })) })
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Create Full Archive' })) })
     await waitFor(() => {
       const alerts = screen.getAllByRole('alert')
       const banner = alerts.find(el => el.textContent.includes('Backup list may be out of date'))
