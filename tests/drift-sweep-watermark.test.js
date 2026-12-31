@@ -920,6 +920,110 @@ describe('incremental drift-sweep watermark and daily full backstop', () => {
     });
   });
 
+  it('does not falsely clear older missing drift on plain-array adapters (Coinbase/Gemini) when a newer same-order fill is booked while the history read is pending', async (t) => {
+    const t0 = Date.parse('2026-04-01T12:00:00.000Z');
+    const engineStart = t0 - 30 * DAY_MS;
+    const oldMissingTs = t0 - 2 * 60 * 60 * 1000; // 2h before t0 (outside subsequent incremental window)
+    const t1 = t0 + TICK_MS;
+    const t2 = t1 + TICK_MS;
+
+    for (const [exchange, pair] of [['coinbase', 'BTC-USDC'], ['gemini', 'BTCUSD']]) {
+      const alerts = [];
+      const listener = (/** @type {any} */ ev) => { if (ev.type === 'ledger_drift' && ev.exchange === exchange) alerts.push(ev); };
+      tradeEvents.on('trade', listener);
+      t.after(() => tradeEvents.removeListener('trade', listener));
+
+      await withFakeNow(t0, async (clock) => {
+        const ownTag = createEngineClientOrderId(exchange, pair);
+        const oldMissingFill = makeFill('t-old-missing', 'o-plain-race', oldMissingTs, { size: 0.5 });
+        const exchangeFills = [oldMissingFill];
+        const fillLedger = makeFillLedger();
+        /** @type {number[]} */
+        const requestedSince = [];
+
+        /** @type {null | (() => void)} */
+        let releasePendingScan = null;
+        /** @type {null | (() => void)} */
+        let notifyScanStarted = null;
+        let pauseNextScan = true;
+
+        const adapter = {
+          getOrder: async () => ({ clientOrderId: ownTag }),
+          getAccountBalance: async () => ({ total: 0, available: 0, hold: 0 }),
+          getReconciliationFills: async (_pair, since) => {
+            requestedSince.push(since);
+            // Snapshot taken when the exchange read begins, before any concurrent fill is booked.
+            const snapshot = exchangeFills.filter(f => f.timestamp >= since);
+            if (pauseNextScan) {
+              pauseNextScan = false;
+              await new Promise((resolve) => {
+                releasePendingScan = () => resolve(undefined);
+                if (notifyScanStarted) notifyScanStarted();
+              });
+            }
+            // Plain array — NO coveredThrough property (Coinbase/Gemini contract).
+            return [...snapshot];
+          },
+        };
+
+        const { monitor, positionState } = makeHarness({
+          exchange,
+          pair,
+          engineStartTime: engineStart,
+          fillLedger,
+          adapter,
+        });
+
+        // Sweep 1 (full history starting at t0): pause while the plain-array read is pending,
+        // then book a newer 0.5 fill on the SAME order at t0 + 1s (absent from the snapshot).
+        const scanStarted = new Promise((resolve) => { notifyScanStarted = () => resolve(undefined); });
+        const sweep1Promise = monitor.sweepLedgerDrift();
+        await scanStarted;
+
+        const concurrentFill = makeFill('t-concurrent-new', 'o-plain-race', t0 + 1000, { size: 0.5 });
+        exchangeFills.push(concurrentFill);
+        fillLedger.ingest(concurrentFill);
+
+        /** @type {() => void} */ (releasePendingScan)();
+        await sweep1Promise;
+
+        assert.equal(requestedSince[0], engineStart);
+        assert.equal(monitor.getFillDrift()?.own.orders, 1, `${exchange}: sweep 1 must still report older missing 0.5 fill`);
+        assert.equal(monitor.getFillDrift()?.own.fills, 1);
+        assert.equal(monitor.getFillDrift()?.own.netAsset, 0.5);
+        assert.equal(positionState.ledgerDriftAlerted, true);
+        assert.equal(positionState.fillDriftSweep?.oldestUnresolvedOwnMs, oldMissingTs);
+        assert.equal(positionState.fillDriftSweep?.watermarkMs, t0);
+        assert.equal(alerts.length, 1);
+
+        // Sweep 2 (incremental at t1): scans [t0 - 5m, t1], observes the t0 + 1s fill as already
+        // accounted, merges it into combined exchange size (0.5 + 0.5 = 1.0 vs ledger 0.5),
+        // and MUST continue reporting the older missing 0.5 fill rather than staying falsely clear.
+        clock.set(t1);
+        await monitor.sweepLedgerDrift();
+        assert.equal(requestedSince[1], t0 - OVERLAP_MS);
+        assert.equal(monitor.getFillDrift()?.own.orders, 1, `${exchange}: incremental sweep 2 must retain older missing 0.5 fill`);
+        assert.equal(monitor.getFillDrift()?.own.fills, 1);
+        assert.equal(monitor.getFillDrift()?.own.netAsset, 0.5);
+        assert.equal(positionState.ledgerDriftAlerted, true);
+        assert.equal(positionState.fillDriftSweep?.oldestUnresolvedOwnMs, oldMissingTs);
+        assert.equal(positionState.fillDriftSweep?.watermarkMs, t1);
+        assert.equal(alerts.length, 1);
+
+        // Exact tradeId import of the older missing fill clears drift cleanly on Sweep 3.
+        clock.set(t2);
+        fillLedger.ingest(makeFill('t-old-missing', 'o-plain-race', t2 + 1000, { size: 0.5 }));
+        await monitor.sweepLedgerDrift();
+        assert.equal(monitor.getFillDrift()?.own.orders, 0);
+        assert.equal(monitor.getFillDrift()?.own.fills, 0);
+        assert.equal(positionState.ledgerDriftAlerted, false);
+        assert.equal(positionState.fillDriftSweep?.oldestUnresolvedOwnMs, null);
+        assert.equal(alerts.length, 2);
+        assert.match(alerts[1].message, /cleared/);
+      });
+    }
+  });
+
   it('reduces steady-state REST calls by 90%-99.7% (to 1 call/tick) across 30d-180d histories on Crypto.com, Coinbase, and Gemini', async () => {
     const t0 = Date.parse('2026-06-01T12:00:00.000Z');
     const scenarios = [

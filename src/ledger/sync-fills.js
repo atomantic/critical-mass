@@ -63,6 +63,7 @@ const getUnaccountedFills = async (exchange, fillLedger, manualTradeStore, optio
   }
 
   const adapter = getAdapter(exchange);
+  const requestStartedAt = Date.now();
 
   let normalizedFills;
   try {
@@ -84,13 +85,19 @@ const getUnaccountedFills = async (exchange, fillLedger, manualTradeStore, optio
   const exchangeFills = indexFillsByTradeId(normalizedFills);
   const rawCoveredThrough = /** @type {any} */ (normalizedFills).coveredThrough;
   const coveredThrough = Number.isFinite(rawCoveredThrough) ? rawCoveredThrough : undefined;
+  // When an adapter supplies an explicit `coveredThrough` cutoff, retain it;
+  // for plain-array adapters (Coinbase/Gemini) that omit `coveredThrough`, fall
+  // back conservatively to `requestStartedAt` so a newer same-order fill booked
+  // while the history read is pending cannot falsely clear older missing drift
+  // by size matching (exact `tradeId` matches still count unconditionally).
+  const sizeCoverageUpperBound = coveredThrough !== undefined ? coveredThrough : requestStartedAt;
 
   // Convert DCA books whole orders under stand-in trade IDs. Ledger and
   // exchange sizes are summed per order within the observed scan window
-  // [startTimestampMs, coveredThrough] so a later check can drop an order
-  // whose recorded base size already covers the exchange, even when the trade
-  // ids differ (synthetic coverage, fill-prefix rows, a doubled book), without
-  // letting an earlier pre-startDate or post-coveredThrough ledger fill mask a
+  // [startTimestampMs, sizeCoverageUpperBound] so a later check can drop an
+  // order whose recorded base size already covers the exchange, even when the
+  // trade ids differ (synthetic coverage, fill-prefix rows, a doubled book),
+  // without letting an earlier pre-startDate or post-cutoff ledger fill mask a
   // missing fill inside the observed window.
   const convertedOrderIds = new Set();
   /** @type {Map<string, number>} */
@@ -105,7 +112,7 @@ const getUnaccountedFills = async (exchange, fillLedger, manualTradeStore, optio
         || !Number.isFinite(fill.timestamp)
         || (
           fill.timestamp >= startTimestampMs
-          && (coveredThrough === undefined || fill.timestamp <= coveredThrough)
+          && fill.timestamp <= sizeCoverageUpperBound
         )
       )
     ) {
