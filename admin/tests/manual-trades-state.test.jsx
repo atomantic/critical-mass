@@ -143,3 +143,24 @@ it('keeps Fetch focused and starts one scan while it runs (#3727)', async () => 
   expect(fetchButton.textContent).toBe('Fetch')
   expect(document.activeElement).toBe(fetchButton)
 })
+
+it('moves focus from a failed scan\'s Retry to Fetch, which stays on the page (#3727)', async () => {
+  let scans = 0
+  mockApi([
+    'GET /api/coinbase/regime/manual-trades?pair=BTC-USDC',
+    'POST /api/coinbase/regime/unaccounted-fills?pair=BTC-USDC',
+  ], async url => {
+    if (url.includes('/manual-trades')) return ok({ success: true, trades: [] })
+    scans += 1
+    return Response.json({ success: false, error: 'Exchange history unavailable' }, { status: 503 })
+  })
+  render(<ManualTrades exchange="coinbase" pair="BTC-USDC" />)
+  fireEvent.click(screen.getByRole('button', { name: /Manual Trades/ }))
+  fireEvent.change(screen.getByLabelText('Start Date'), { target: { value: '2026-09-01' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Fetch' }))
+  const retry = await screen.findByRole('button', { name: 'Retry' })
+  retry.focus()
+  await act(async () => { fireEvent.click(retry) })
+  expect(scans).toBe(2)
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Fetch' }))
+})

@@ -68,6 +68,7 @@ function ManualTrades({
   // order's Import button, or to whichever row now sits at `index`.
   const contentRef = useRef(null)
   const unaccountedHeadingRef = useRef(null)
+  const fetchButtonRef = useRef(null)
   const [focusRequest, setFocusRequest] = useState(null)
   const importButtons = () => [...(contentRef.current?.querySelectorAll('button[data-import-order]') ?? [])]
   const importForm = () => contentRef.current?.querySelector('form[data-import-order-form]')
@@ -327,6 +328,12 @@ function ManualTrades({
     if (shouldRefetch) void fetchUnaccounted()
   }
 
+  // The error banner holding Retry goes away as the scan starts, so focus Fetch.
+  const handleRetryFetch = () => {
+    fetchButtonRef.current?.focus()
+    void fetchUnaccounted()
+  }
+
   const handleOpenImport = (order) => {
     importPanel.open(order)
     setFocusRequest({ form: true })
@@ -350,6 +357,7 @@ function ManualTrades({
             onChange={(value) => setTypedDate({ fund: tradesUrl, value })}
           />
           <Button
+            ref={fetchButtonRef}
             onClick={fetchUnaccounted}
             loading={loading}
             loadingLabel="Fetching..."
@@ -375,7 +383,7 @@ function ManualTrades({
               <div className="flex items-center gap-2 shrink-0">
                 <Button
                   type="button"
-                  onClick={fetchUnaccounted}
+                  onClick={handleRetryFetch}
                   disabled={disabled || loading || !startDate}
                   variant="secondary"
                   size="micro"
@@ -408,10 +416,12 @@ function ManualTrades({
                     <span className="font-mono text-gray-400" title={orderId}>{truncId(orderId)}</span>
                     <Button
                       onClick={() => handleRestore(orderId)}
-                      disabled={disabled || restoring !== null}
+                      loading={restoring === orderId}
+                      loadingLabel="..."
+                      disabled={disabled || (restoring !== null && restoring !== orderId)}
                       variant="soft-secondary" size="micro" aria-label={`Restore order ${orderId}`}
                     >
-                      {restoring === orderId ? '...' : 'Restore'}
+                      Restore
                     </Button>
                   </li>
                 ))}
