@@ -16,8 +16,9 @@ vi.mock('../src/components/charts/RegimePriceChart', () => ({ default: () => nul
 vi.mock('../src/components/charts/VolatilityChart', () => ({ default: () => null }))
 vi.mock('../src/components/charts/RegimeTimeline', () => ({ default: () => null }))
 
+let realtime
 beforeEach(() => {
-  fakeRealtime({ shared: true, startConnected: true })
+  realtime = fakeRealtime({ shared: true, startConnected: true })
 })
 
 const config = { productId: 'BTC-USDC', maxCycleBuys: 3, kFactor: 0.6, tpMinPercent: 1, tpMaxPercent: 2, aggressiveness: 'conservative' }
@@ -181,6 +182,33 @@ describe('Unified ledger health and reconciliation shell', () => {
     // Opening Reconcile Ledger mounts exactly one drawer
     fireEvent.click(within(subNav).getByRole('button', { name: /Reconcile Ledger/ }))
     expect(await screen.findAllByRole('dialog', { name: 'Reconcile Ledger' })).toHaveLength(1)
+  })
+
+  it('refreshes manual trade attention for matching recovery events, focus, and reconnect', async () => {
+    window.history.replaceState({}, '', '/coinbase/BTC-USDC')
+    const statusRef = { current: baseStatus() }
+    const manualTradesRef = { current: { success: true, trades: [], scanStartDate: '2026-12-01T00:00:00Z' } }
+    setupShellMocks({ statusRef, manualTradesRef })
+    render(<BrowserRouter><App /></BrowserRouter>)
+
+    const reads = () => fetch.mock.calls.filter(([url]) => String(url).includes('/regime/manual-trades')).length
+    await waitFor(() => expect(reads()).toBe(1))
+    act(() => realtime.emit('trade:event', { type: 'manual_recovery_filled', exchange: 'gemini', data: { pair: 'BTC-USDC' } }))
+    act(() => realtime.emit('trade:event', { type: 'manual_recovery_filled', exchange: 'coinbase', data: { pair: 'ETH-USDC' } }))
+    act(() => realtime.emit('trade:event', { type: 'buy_filled', exchange: 'coinbase', data: { pair: 'BTC-USDC' } }))
+    expect(reads()).toBe(1)
+
+    manualTradesRef.current = { success: true, trades: [{ id: 'mt-recovered', tradeType: 'sell_first', status: 'buy_pending', sellOrderId: 's-1', sellPrice: 95000, sellSize: 0.01 }], scanStartDate: '2026-12-01T00:00:00Z' }
+    act(() => realtime.emit('trade:event', { type: 'manual_recovery_filled', exchange: 'coinbase', data: { pair: 'BTC-USDC' } }))
+    await waitFor(() => expect(reads()).toBe(2), { timeout: 2500 })
+    await screen.findByText(/1 manual trade needs attention/)
+
+    act(() => { document.dispatchEvent(new Event('visibilitychange')) })
+    await waitFor(() => expect(reads()).toBe(3), { timeout: 2500 })
+    act(() => realtime.reconnect())
+    await waitFor(() => expect(reads()).toBe(4), { timeout: 2500 })
+    act(() => realtime.emit('trade:event', { type: 'manual_recovery_cancelled', exchange: 'coinbase', data: { pair: 'BTC-USDC' } }))
+    await waitFor(() => expect(reads()).toBe(5), { timeout: 2500 })
   })
 
   it('hides Reconcile Ledger trigger and ledger gap banner when the engine is unreachable', async () => {

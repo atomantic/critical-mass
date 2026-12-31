@@ -41,6 +41,12 @@ export default function useFundLedgerHealth({
     key: manualTradesUrl,
     enabled: reconcileAvailable,
     errorMessage: 'Failed to load manual trades',
+    events: ['trade:event'],
+    filter: event => event?.exchange === exchange
+      && event?.data?.pair === pair
+      && ['manual_recovery_filled', 'manual_recovery_cancelled'].includes(event?.type),
+    minIntervalMs: 1000,
+    refreshOnFocus: true,
   })
 
   const { setData: setManualTradesData, reload: reloadManualTrades } = manualTradesResource
