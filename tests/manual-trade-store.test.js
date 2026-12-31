@@ -8,7 +8,7 @@ const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
-const { createManualTradeStore } = require('../src/ledger/manual-trade-store');
+const { createManualTradeStore, STATUS } = require('../src/ledger/manual-trade-store');
 const { resolveFundDataDir } = require('../src/config/fund-paths');
 
 const PAIR = 'BTC-USDC';
@@ -156,4 +156,24 @@ describe('manual trade store rolls back in-memory state when persist() fails', (
       if (mutator.verifyDisk) mutator.verifyDisk(disk);
     });
   }
+});
+
+describe('manual trade store refreshes a grown sell (#3673)', () => {
+  it('keeps a completed trade completed when its recovered size already covers the sell', (t) => {
+    const exchange = 'manual-store-grown-sell-covered';
+    t.after(() => fs.rmSync(resolveFundDataDir(exchange, PAIR), { recursive: true, force: true }));
+    const store = createManualTradeStore(exchange, PAIR);
+    const id = placedRecoverySell(store, 'recovery-1');
+    // A record settled before the cap: more recovered than was sold.
+    const { buyFilledAt } = store.settleRecoveryAttempt(id, { ...SETTLE, filledSize: 3, filledQuote: 297 });
+
+    store.addManualSell({ ...SELL, sellSize: 2, sellQuoteAmount: 200, sellFillTradeIds: ['sell-fill-1', 'sell-fill-2'] });
+
+    const trade = store.getById(id);
+    assert.equal(trade.status, STATUS.COMPLETED);
+    assert.equal(trade.buyFilledAt, buyFilledAt);
+    assert.equal(trade.sellSize, 2);
+    assert.equal(trade.sellQuoteAmount, 200);
+    assert.deepEqual(trade.sellFillTradeIds, ['sell-fill-1', 'sell-fill-2']);
+  });
 });

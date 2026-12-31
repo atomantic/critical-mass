@@ -2613,6 +2613,40 @@ describe('Manual Trade Import', () => {
         await recoverRest(ex, trade.id);
       });
 
+      it('records only what an oversized linked buy recovered, so later growth is bought in full (#3673)', async () => {
+        const ex = createExchange();
+        const linkSell = () => createImporter({ adapter: ex.adapter }).importSell({ sellOrderId: 'sell-1', existingBuyOrderId: 'linked-1' });
+        ex.orders['linked-1'] = { status: 'OPEN', completionPercentage: 0, filledSize: 0 };
+        const { trade } = await linkSell();
+        fillBuy(ex, 'linked-1', 'over-buy-1', 0.005);
+
+        const settled = (await check(ex, trade.id)).trade;
+        assert.equal(settled.status, STATUS.COMPLETED);
+        assert.equal(settled.buySize, 0.003);
+        assert.equal(settled.recoveryAttempts[0].filledSize, 0.003);
+        assert.ok(Math.abs(settled.recoveryAttempts[0].filledQuote - 285) < 1e-9);
+        assert.ok(Math.abs(settled.buyPrice - 95000) < 1e-6);
+
+        ex.fills['sell-1'] = [...sellFills, makeFill({ tradeId: 'over-sell-2', side: 'sell', price: 100000, size: 0.001 })];
+        const again = await linkSell();
+        assert.equal(again.trade.status, STATUS.BUY_CANCELLED);
+        assert.match(again.trade.lastCheck.message, /0\.001 still to recover/);
+        reloadStore();
+
+        const retried = await createImporter({ adapter: ex.adapter }).retryRecovery({ tradeId: trade.id, recoveryBuyPrice: 94000 });
+        assert.equal(retried.success, true);
+        assert.equal(ex.adapter.calls.placeLimitBuy[0].size, 0.001);
+        fillBuy(ex, retried.trade.buyOrderId, 'over-buy-2', 0.001);
+        const done = await check(ex, trade.id);
+
+        assert.equal(done.trade.status, STATUS.COMPLETED);
+        assert.equal(done.trade.buySize, 0.004);
+        assert.deepEqual(fillLedger.getFillsForOrder('linked-1')[0].consumedBy, { 'sell-1': 0.003 });
+        const pnl = fillLedger.getDerivedRealizedPnL();
+        assert.equal(pnl.unpairedSellQty, 0);
+        assert.ok(Math.abs(pnl.heldOpenAssetQty - 0.002) < 1e-9);
+      });
+
       it('never shrinks the recorded sell, and completes a placed buy left short only by increment dust', async () => {
         const ex = createExchange();
         ex.fills['sell-1'] = [...sellFills, laterFill];
