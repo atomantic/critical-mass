@@ -481,6 +481,72 @@ describe('API key routes', () => {
       assert.equal(written.apiSecret, 'my-api-secret-long');
     });
 
+    it('rejects overwriting an existing corrupt key file with 409 unless confirmOverwrite is true', async () => {
+      const app = createFakeApp();
+      let writeCalls = 0;
+      const writeJSON = (filePath, data) => {
+        writeCalls += 1;
+        fs.writeFileSync(filePath, JSON.stringify(data));
+      };
+      registerKeysRoutes(app, { writeJSON });
+      mock.method(require('../src/adapters'), 'getAdapter', () => ({ hasValidKeys: () => true }));
+
+      const keysFilePath = path.join(tempKeysDir, 'coinbase-keys.json');
+      const corruptContent = '{"privateKey": "fabricated-corrupt-secret" {{{';
+      fs.writeFileSync(keysFilePath, corruptContent);
+
+      // Without explicit overwrite consent -> 409 Conflict, file untouched
+      const rejected = await invoke(app, 'PUT /api/:exchange/keys', {
+        params: { exchange: 'coinbase' },
+        body: { name: 'organizations/org/apiKeys/new-key', privateKey: PEM_PRIVATE_KEY },
+      });
+
+      assert.equal(rejected.statusCode, 409);
+      assert.equal(rejected.body.success, false);
+      assert.equal(rejected.body.code, 'KEYS_CORRUPT');
+      assert.equal(rejected.body.requiresOverwriteConfirmation, true);
+      assert.equal(writeCalls, 0);
+      assert.equal(fs.readFileSync(keysFilePath, 'utf8'), corruptContent);
+      const serialized = JSON.stringify(rejected.body);
+      assert.ok(!serialized.includes('fabricated-corrupt-secret'), '409 response must not leak file contents');
+      assert.ok(!serialized.includes(tempKeysDir), '409 response must not leak internal paths');
+
+      // With explicit confirmOverwrite: true -> 200 OK, file overwritten without persisting confirmOverwrite
+      const confirmed = await invoke(app, 'PUT /api/:exchange/keys', {
+        params: { exchange: 'coinbase' },
+        body: { name: 'organizations/org/apiKeys/new-key', privateKey: PEM_PRIVATE_KEY, confirmOverwrite: true },
+      });
+
+      assert.equal(confirmed.statusCode, 200);
+      assert.equal(confirmed.body.success, true);
+      assert.equal(writeCalls, 1);
+      const saved = JSON.parse(fs.readFileSync(keysFilePath, 'utf8'));
+      assert.equal(saved.name, 'organizations/org/apiKeys/new-key');
+      assert.equal(saved.privateKey, PEM_PRIVATE_KEY);
+      assert.ok(!('confirmOverwrite' in saved), 'confirmOverwrite flag must not be persisted to disk');
+    });
+
+    it('rejects overwriting an existing unreadable key file with 409 unless confirmOverwrite is true', async () => {
+      const app = createFakeApp();
+      let writeCalls = 0;
+      const writeJSON = () => { writeCalls += 1; };
+      registerKeysRoutes(app, { writeJSON });
+      const permErr = Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' });
+      mock.method(fs.promises, 'stat', async () => { throw permErr; });
+
+      const res = await invoke(app, 'PUT /api/:exchange/keys', {
+        params: { exchange: 'gemini' },
+        body: { apiKey: 'gemini-key-123', apiSecret: 'gemini-secret-456' },
+      });
+
+      assert.equal(res.statusCode, 409);
+      assert.equal(res.body.success, false);
+      assert.equal(res.body.code, 'KEYS_UNREADABLE');
+      assert.equal(res.body.requiresOverwriteConfirmation, true);
+      assert.equal(writeCalls, 0);
+      assert.ok(!JSON.stringify(res.body).includes(tempKeysDir), '409 response must not leak internal paths');
+    });
+
     it('includes createdAt timestamp when saving keys', async () => {
       const app = createFakeApp();
       const writeJSON = (filePath, data) => fs.writeFileSync(filePath, JSON.stringify(data));

@@ -222,6 +222,10 @@ export default function AIProviders() {
     })
   }
 
+  const isCurrentTestOwner = (id, owner, generation) => (
+    testOwnersRef.current.get(id) === owner && owner.owns(generation)
+  )
+
   const handleTest = async (id) => {
     const owner = getTestOwner(id)
     const generation = owner.claim()
@@ -229,7 +233,7 @@ export default function AIProviders() {
     setTestResults(prev => ({ ...prev, [id]: { testing: true } }))
     try {
       const result = await apiPost(`/api/providers/${id}/test`, undefined, { signal })
-      if (!owner.owns(generation)) return
+      if (!isCurrentTestOwner(id, owner, generation)) return
       setTestResults(prev => ({
         ...prev,
         [id]: result.data && typeof result.data === 'object'
@@ -237,13 +241,13 @@ export default function AIProviders() {
           : { success: false, error: describeMutationFailure(result, 'Provider test failed') },
       }))
     } catch (err) {
-      if (err?.name === 'AbortError' || signal?.aborted || !owner.owns(generation)) return
+      if (err?.name === 'AbortError' || signal?.aborted || !isCurrentTestOwner(id, owner, generation)) return
       setTestResults(prev => ({
         ...prev,
         [id]: { success: false, error: formatOperatorErrorText(err?.message || 'Provider test failed') },
       }))
     } finally {
-      if (owner.owns(generation) || !owner.getSignal()) {
+      if (isCurrentTestOwner(id, owner, generation)) {
         setTestResults(prev => {
           if (!prev[id]?.testing) return prev
           const next = { ...prev }
@@ -687,7 +691,7 @@ function ProviderForm({ provider, onClose, onBeforeSave, onSave }) {
     }
     try {
       const result = await apiPost('/api/providers/probe', payload, { signal })
-      if (!owner.owns(generation)) return
+      if (probeOwnerRef.current !== owner || !owner.owns(generation)) return
       if (result.ok && result.data?.success) {
         const models = Array.isArray(result.data.models) ? result.data.models : []
         if (models.length > 0) {
@@ -707,13 +711,13 @@ function ProviderForm({ provider, onClose, onBeforeSave, onSave }) {
         : describeMutationFailure(result, 'Connection test failed')
       setProbeResult({ success: false, error: message })
     } catch (err) {
-      if (err?.name === 'AbortError' || signal?.aborted || !owner.owns(generation)) return
+      if (err?.name === 'AbortError' || signal?.aborted || probeOwnerRef.current !== owner || !owner.owns(generation)) return
       setProbeResult({
         success: false,
         error: formatOperatorErrorText(err?.message || 'Connection test failed'),
       })
     } finally {
-      if (owner.owns(generation) || !owner.getSignal()) {
+      if (probeOwnerRef.current === owner && owner.owns(generation)) {
         setProbing(false)
       }
     }

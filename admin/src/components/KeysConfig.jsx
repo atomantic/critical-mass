@@ -81,6 +81,9 @@ function KeysConfig({ exchange, funds = [], onSave, onDelete, onStatusRefresh })
   const writePendingRef = useRef(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [confirmOverwrite, setConfirmOverwrite] = useState(false)
+  // Preserved across inconclusive/transient retries (e.g. 503 after KEYS_CORRUPT)
+  // until a definitive successful/recovered read clears it.
+  const [knownUnreadable, setKnownUnreadable] = useState(null)
   // Set only after a confirmed delete; the focus move waits until the dialog has closed and the fields are enabled.
   const focusFirstFieldAfterDeleteRef = useRef(false)
   const notify = useNotify()
@@ -125,16 +128,29 @@ function KeysConfig({ exchange, funds = [], onSave, onDelete, onStatusRefresh })
       }
     }
     return { ok: false, error: result.status === 0 ? result.error : 'Failed to load keys' }
-  }, { key: keysUrl })
-  const keyFileError = loadError && typeof loadError === 'object' && UNREADABLE_KEY_CODES.has(loadError.code)
+  }, {
+    key: keysUrl,
+    onData: () => {
+      setKnownUnreadable(prev => (prev?.exchange === exchange ? null : prev))
+    },
+  })
+  const currentKeyFileError = loadError && typeof loadError === 'object' && UNREADABLE_KEY_CODES.has(loadError.code)
     ? loadError
     : null
+  const preservedKeyFileError = knownUnreadable?.exchange === exchange ? knownUnreadable.error : null
+  const keyFileError = currentKeyFileError || preservedKeyFileError
   const isUnreadableFile = Boolean(keyFileError)
-  const genericLoadError = loadError && !isUnreadableFile ? String(loadError) : null
+  const genericLoadError = loadError && !currentKeyFileError ? String(loadError) : null
   const configured = Boolean(stored?.configured) && !isUnreadableFile
-  const statusUnavailable = Boolean(genericLoadError && !stored)
+  const statusUnavailable = Boolean(genericLoadError && !stored && !isUnreadableFile)
   const fields = isUnreadableFile ? {} : (stored?.fields || {})
   const createdAt = isUnreadableFile ? null : (stored?.createdAt || null)
+
+  useEffect(() => {
+    if (currentKeyFileError) {
+      setKnownUnreadable({ exchange, error: currentKeyFileError })
+    }
+  }, [exchange, currentKeyFileError])
 
   const fetchKeys = () => {
     testRequest.invalidate()
@@ -188,7 +204,7 @@ function KeysConfig({ exchange, funds = [], onSave, onDelete, onStatusRefresh })
     setTestResult(null)
   }
 
-  const performSave = async ({ throwOnError = false } = {}) => {
+  const performSave = async ({ throwOnError = false, confirmOverwrite: explicitOverwrite = false } = {}) => {
     if (writePendingRef.current) return
     writePendingRef.current = true
     setWritePending(true)
@@ -196,14 +212,30 @@ function KeysConfig({ exchange, funds = [], onSave, onDelete, onStatusRefresh })
     setTesting(false)
     setTestResult(null)
     const submittedKeys = { ...keys }
+    const payload = explicitOverwrite ? { ...submittedKeys, confirmOverwrite: true } : submittedKeys
     setSaving(true)
     try {
-      const result = await apiPut(`/api/${exchange}/keys`, submittedKeys, { allowEmpty: true })
+      const result = await apiPut(`/api/${exchange}/keys`, payload, { allowEmpty: true })
       if (result.ok) {
         notify('success', 'API keys saved successfully!')
         await fetchKeys()
         setKeys(current => Object.keys(submittedKeys).every(key => current[key] === submittedKeys[key]) ? {} : current)
         onSave?.()
+      } else if (
+        !explicitOverwrite
+        && result.status === 409
+        && (UNREADABLE_KEY_CODES.has(result.data?.code) || result.data?.requiresOverwriteConfirmation)
+      ) {
+        setKnownUnreadable({
+          exchange,
+          error: {
+            code: UNREADABLE_KEY_CODES.has(result.data?.code) ? result.data.code : 'KEYS_UNREADABLE',
+            message: typeof result.data?.error === 'string' && result.data.error.trim()
+              ? result.data.error.trim()
+              : 'Critical Mass could not read or parse the stored credential file on disk.',
+          },
+        })
+        setConfirmOverwrite(true)
       } else {
         const message = describeMutationFailure(result, 'Failed to save keys')
         if (throwOnError) throw new Error(message)
@@ -548,7 +580,7 @@ function KeysConfig({ exchange, funds = [], onSave, onDelete, onStatusRefresh })
             confirmLabel={`Overwrite ${exchangeName} keys`}
             busyLabel="Saving…"
             onClose={() => setConfirmOverwrite(false)}
-            onConfirm={() => performSave({ throwOnError: true })}
+            onConfirm={() => performSave({ throwOnError: true, confirmOverwrite: true })}
           >
             An unreadable or corrupt {exchangeName} credential file currently exists on disk. Saving these new credentials will replace that file and cannot be undone. If you need to recover anything from the existing file, inspect or back it up on the host before continuing.
           </DestructiveConfirmation>

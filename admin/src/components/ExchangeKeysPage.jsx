@@ -65,7 +65,7 @@ export default function ExchangeKeysPage({ funds = [], onSave }) {
         [exchange]: {
           loading: false,
           configured: false,
-          unreadable: false,
+          unreadable: Boolean(prev[exchange]?.unreadable),
           error: err?.message || 'Failed to load key status',
         },
       }))
@@ -89,7 +89,7 @@ export default function ExchangeKeysPage({ funds = [], onSave }) {
       [exchange]: {
         loading: false,
         configured: false,
-        unreadable: isUnreadableKeyCode(result.data?.code),
+        unreadable: Boolean(prev[exchange]?.unreadable) || isUnreadableKeyCode(result.data?.code),
         error: result.error || 'Failed to load key status',
       },
     }))

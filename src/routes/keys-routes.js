@@ -94,10 +94,19 @@ module.exports = (app, deps) => {
   /** @type {Map<string, {signature: string, payload: {configured: true, fields: Record<string, boolean>, createdAt: string | null}}>} */
   const keysCache = new Map();
 
-  // Get keys configuration status for an exchange (returns per-field boolean flags)
-  app.get('/api/:exchange/keys', asyncRoute(async (req, res) => {
-    const { exchange } = req.params;
-    const keysPath = getExchangeKeysPath(exchange);
+  /**
+   * Inspect an exchange keys file on disk without exposing raw secrets or paths.
+   * @param {string} exchange
+   * @param {string} keysPath
+   * @param {string} action
+   * @returns {Promise<
+   *   | { status: 'missing' }
+   *   | { status: 'ok', payload: { configured: true, fields: Record<string, boolean>, createdAt: string | null } }
+   *   | { status: 'unreadable', code: 'KEYS_UNREADABLE' }
+   *   | { status: 'corrupt', code: 'KEYS_CORRUPT' }
+   * >}
+   */
+  const inspectKeyFile = async (exchange, keysPath, action) => {
     let stat;
     try {
       stat = await fs.promises.stat(keysPath);
@@ -105,21 +114,19 @@ module.exports = (app, deps) => {
       keysCache.delete(keysPath);
       const errCode = /** @type {NodeJS.ErrnoException} */ (err)?.code;
       if (errCode === 'ENOENT') {
-        return res.json({ configured: false, keys: null });
+        return { status: 'missing' };
       }
       keysLogger(exchange, '/api/:exchange/keys').warn(`⚠️ [${exchange}] Could not stat API keys file`, {
-        action: 'read-keys',
+        action,
         code: errCode || 'UNKNOWN',
       });
-      return res.status(500).json({
-        configured: false,
-        code: 'KEYS_UNREADABLE',
-        error: 'Saved exchange key file could not be read. Check file permissions on the host and retry.',
-      });
+      return { status: 'unreadable', code: 'KEYS_UNREADABLE' };
     }
     const signature = `${stat.size}:${stat.mtimeMs}`;
     const cached = keysCache.get(keysPath);
-    if (cached?.signature === signature) return res.json(cached.payload);
+    if (cached?.signature === signature) {
+      return { status: 'ok', payload: cached.payload };
+    }
 
     let rawContent;
     try {
@@ -128,17 +135,13 @@ module.exports = (app, deps) => {
       keysCache.delete(keysPath);
       const errCode = /** @type {NodeJS.ErrnoException} */ (err)?.code;
       if (errCode === 'ENOENT') {
-        return res.json({ configured: false, keys: null });
+        return { status: 'missing' };
       }
       keysLogger(exchange, '/api/:exchange/keys').warn(`⚠️ [${exchange}] Could not read API keys file`, {
-        action: 'read-keys',
+        action,
         code: errCode || 'UNKNOWN',
       });
-      return res.status(500).json({
-        configured: false,
-        code: 'KEYS_UNREADABLE',
-        error: 'Saved exchange key file could not be read. Check file permissions on the host and retry.',
-      });
+      return { status: 'unreadable', code: 'KEYS_UNREADABLE' };
     }
 
     let keysData;
@@ -147,24 +150,16 @@ module.exports = (app, deps) => {
     } catch {
       keysCache.delete(keysPath);
       keysLogger(exchange, '/api/:exchange/keys').warn(`⚠️ [${exchange}] API keys file contains invalid JSON`, {
-        action: 'read-keys',
+        action,
       });
-      return res.status(500).json({
-        configured: false,
-        code: 'KEYS_CORRUPT',
-        error: 'Saved exchange key file is corrupt and could not be parsed. Inspect or repair the file on the host, or save new keys to replace it.',
-      });
+      return { status: 'corrupt', code: 'KEYS_CORRUPT' };
     }
     if (!keysData || typeof keysData !== 'object' || Array.isArray(keysData)) {
       keysCache.delete(keysPath);
       keysLogger(exchange, '/api/:exchange/keys').warn(`⚠️ [${exchange}] API keys file does not contain a valid key object`, {
-        action: 'read-keys',
+        action,
       });
-      return res.status(500).json({
-        configured: false,
-        code: 'KEYS_CORRUPT',
-        error: 'Saved exchange key file is corrupt and could not be parsed. Inspect or repair the file on the host, or save new keys to replace it.',
-      });
+      return { status: 'corrupt', code: 'KEYS_CORRUPT' };
     }
 
     // Return boolean flags per field — never return values (even masked) to prevent round-trip overwrites
@@ -176,11 +171,36 @@ module.exports = (app, deps) => {
     }
     const payload = { configured: /** @type {const} */ (true), fields, createdAt: keysData.createdAt || null };
     keysCache.set(keysPath, { signature, payload });
-    res.json(payload);
+    return { status: 'ok', payload };
+  };
+
+  // Get keys configuration status for an exchange (returns per-field boolean flags)
+  app.get('/api/:exchange/keys', asyncRoute(async (req, res) => {
+    const { exchange } = req.params;
+    const keysPath = getExchangeKeysPath(exchange);
+    const inspected = await inspectKeyFile(exchange, keysPath, 'read-keys');
+    if (inspected.status === 'missing') {
+      return res.json({ configured: false, keys: null });
+    }
+    if (inspected.status === 'unreadable') {
+      return res.status(500).json({
+        configured: false,
+        code: inspected.code,
+        error: 'Saved exchange key file could not be read. Check file permissions on the host and retry.',
+      });
+    }
+    if (inspected.status === 'corrupt') {
+      return res.status(500).json({
+        configured: false,
+        code: inspected.code,
+        error: 'Saved exchange key file is corrupt and could not be parsed. Inspect or repair the file on the host, or save new keys to replace it.',
+      });
+    }
+    res.json(inspected.payload);
   }));
 
   // Save keys for an exchange (shared handler for POST and PUT)
-  const saveExchangeKeys = (req, res) => {
+  const saveExchangeKeys = asyncRoute(async (req, res) => {
     const { exchange } = req.params;
     const body = req.body || {};
 
@@ -188,6 +208,27 @@ module.exports = (app, deps) => {
     if (parsed.error) return res.status(400).json({ success: false, error: parsed.error });
     const keysData = { ...parsed.keys, createdAt: new Date().toISOString() };
     const keysPath = getExchangeKeysPath(exchange);
+
+    if (body.confirmOverwrite !== true) {
+      const existing = await inspectKeyFile(exchange, keysPath, 'save-keys');
+      if (existing.status === 'unreadable') {
+        return res.status(409).json({
+          success: false,
+          code: existing.code,
+          requiresOverwriteConfirmation: true,
+          error: 'Saved exchange key file could not be read. Confirm overwriting the unreadable file before saving new keys.',
+        });
+      }
+      if (existing.status === 'corrupt') {
+        return res.status(409).json({
+          success: false,
+          code: existing.code,
+          requiresOverwriteConfirmation: true,
+          error: 'Saved exchange key file is corrupt and could not be parsed. Confirm overwriting the corrupt file before saving new keys.',
+        });
+      }
+    }
+
     keysCache.delete(keysPath);
     writeJSON(keysPath, keysData);
     keysLogger(exchange, '/api/:exchange/keys').info(`ℹ️ 🔑 [${exchange}] API keys configured`, {
@@ -196,7 +237,7 @@ module.exports = (app, deps) => {
     });
     const configured = getAdapterConfiguredState(exchange);
     res.json({ success: true, exchange, configured });
-  };
+  });
   app.put('/api/:exchange/keys', saveExchangeKeys);
 
   // Test connection for an exchange

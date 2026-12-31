@@ -149,3 +149,63 @@ it('cancels in-flight provider probe on edit or submit without unhandled AbortEr
   }
 })
 
+it('does not let a late-resolving aborted Test from a cleared owner clear a new Test spinner', async () => {
+  let providerGetCount = 0
+  const testDeferreds = []
+  mockApi([
+    'GET /api/providers',
+    'POST /api/providers/p1/test',
+    'POST /api/providers/p1/refresh-models',
+  ], (url) => {
+    if (url === '/api/providers') {
+      providerGetCount += 1
+      // Initial load succeeds; refresh triggered after refresh-models fails with 503; Retry succeeds
+      if (providerGetCount === 2) return Promise.resolve(reply(503, { error: 'Temporary outage' }))
+      return Promise.resolve(reply(200, providers))
+    }
+    if (url === '/api/providers/p1/refresh-models') {
+      return Promise.resolve(reply(200, { success: true }))
+    }
+    if (url === '/api/providers/p1/test') {
+      // Intentionally do NOT reject immediately on abort so we can settle test #1 late
+      const deferred = Promise.withResolvers()
+      testDeferreds.push(deferred)
+      return deferred.promise
+    }
+    return Promise.resolve(reply(200, {}))
+  })
+
+  render(<AIProviders />)
+  const testBtn = await screen.findByRole('button', { name: 'Test Example API' })
+
+  // 1. Start Test #1 (owner1)
+  fireEvent.click(testBtn)
+  expect(testBtn.getAttribute('aria-busy')).toBe('true')
+  expect(testDeferreds).toHaveLength(1)
+
+  // 2. Refresh fails during Test -> RetryBanner appears
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh models for Example API' }))
+  const retryBtn = await screen.findByRole('button', { name: 'Retry' })
+
+  // 3. Clicking Retry calls invalidateAllProviderTests() (invalidates owner1 and clears testOwnersRef)
+  fireEvent.click(retryBtn)
+  await vi.waitFor(() => expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull())
+  expect(testBtn.getAttribute('aria-busy')).toBeNull()
+
+  // 4. Start Test #2 on the same provider (creates owner2)
+  fireEvent.click(testBtn)
+  expect(testBtn.getAttribute('aria-busy')).toBe('true')
+  expect(testDeferreds).toHaveLength(2)
+
+  // 5. Older aborted transport (#1) resolves late -> MUST NOT clear owner2's pending testing state
+  testDeferreds[0].resolve(reply(200, { success: true, version: 'stale-v1' }))
+  await new Promise(resolve => setTimeout(resolve, 25))
+  expect(testBtn.getAttribute('aria-busy')).toBe('true')
+  expect(screen.queryByText(/stale-v1/)).toBeNull()
+
+  // 6. Newer test (#2) resolves -> clears spinner and displays its result
+  testDeferreds[1].resolve(reply(200, { success: true, version: 'fresh-v2' }))
+  expect(await screen.findByText('Available (fresh-v2)')).toBeTruthy()
+  expect(testBtn.getAttribute('aria-busy')).toBeNull()
+})
+
