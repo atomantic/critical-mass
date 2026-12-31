@@ -1,7 +1,7 @@
 // @ts-check
 /**
  * Fault isolation and dry-run reads for the fund routes (issue #3003):
- * - GET /api/exchanges reads paper state via dryRunState.peekState for dry-run funds.
+ * - GET /api/exchanges reads paper state via dryRunState.peekStateAsync for dry-run funds.
  * - POST /api/:exchange/funds maps only validation/conflict errors to 4xx and
  *   rethrows I/O failures so errorMiddleware answers 500.
  */
@@ -113,10 +113,10 @@ describe('GET /api/exchanges reads dry-run state for dry-run funds', () => {
     if (tempRoot) realFs.rmSync(tempRoot, { recursive: true, force: true });
   });
 
-  it('reports the paper lifecycle from peekState for a dry-run fund, not the live file', async () => {
+  it('reports the paper lifecycle from peekStateAsync for a dry-run fund, not the live file', async () => {
     const app = setup();
     const peeked = [];
-    mock.method(dryRunState, 'peekState', (exchange, pair) => {
+    mock.method(dryRunState, 'peekStateAsync', async (exchange, pair) => {
       peeked.push(`${exchange}/${pair}`);
       return pair === 'BTC-USDC'
         ? { position: { lifecycle: 'closed', lifecycleChangedAt: 42, lifecycleReason: 'paper-done' } }
@@ -125,7 +125,7 @@ describe('GET /api/exchanges reads dry-run state for dry-run funds', () => {
     const res = await invoke(app, 'GET /api/exchanges');
     const btc = res.body.exchanges.find((fund) => fund.pair === 'BTC-USDC');
     const eth = res.body.exchanges.find((fund) => fund.pair === 'ETH-USDC');
-    assert.deepEqual(peeked, ['coinbase/BTC-USDC'], 'only the dry-run fund reads peekState');
+    assert.deepEqual(peeked, ['coinbase/BTC-USDC'], 'only the dry-run fund reads peekStateAsync');
     assert.equal(btc.dryRun, true);
     assert.equal(btc.lifecycle, 'closed');
     assert.equal(btc.lifecycleChangedAt, 42);
@@ -136,7 +136,7 @@ describe('GET /api/exchanges reads dry-run state for dry-run funds', () => {
 
   it('lists an unreadable dry-run fund as unknown and still lists the healthy fund', async () => {
     const app = setup();
-    mock.method(dryRunState, 'peekState', (exchange, pair) => {
+    mock.method(dryRunState, 'peekStateAsync', async (exchange, pair) => {
       if (pair === 'BTC-USDC') throw new Error('EACCES: permission denied');
       return null;
     });
