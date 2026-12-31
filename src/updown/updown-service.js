@@ -305,6 +305,7 @@ const createUpDownService = (io, deps) => {
   let running = false;
   let startPromise = null;
   let switching = false;
+  const resettingBooks = new Set();
 
   // State
   /** Absent `version` is a pre-versioning contract (revision 0). @type {{expiry: number|null, target: number|null, stop: number|null, range: number|null, direction: string|null, version?: number}} */
@@ -410,6 +411,9 @@ const createUpDownService = (io, deps) => {
 
   const assertNotSwitching = () => {
     if (switching) throw codedError('A price source switch is already running', 'UPDOWN_SWITCH_BUSY');
+  };
+  const assertNoPaperReset = () => {
+    if (resettingBooks.size) throw codedError('A paper book reset is already running; try again when it finishes', 'UPDOWN_RESET_BUSY');
   };
 
   /** Throw before a state change that could not be saved under the current hold. */
@@ -1068,6 +1072,7 @@ const createUpDownService = (io, deps) => {
     }
     // Checked first: mid-switch, the active and state sources are changing.
     assertNotSwitching();
+    assertNoPaperReset();
     const from = stateSource ?? active?.name ?? null;
     if (to === active?.name && (from === null || from === to)) {
       throw codedError(`UpDown already prices from ${to}`, 'UPDOWN_SAME_SOURCE');
@@ -1141,10 +1146,21 @@ const createUpDownService = (io, deps) => {
       throw codedError(`Unknown paper book ${JSON.stringify(book)}; expected one of ${PAPER_BOOKS.join(', ')}`, 'UPDOWN_UNKNOWN_BOOK');
     }
     assertNotSwitching();
+    if (resettingBooks.has(book)) throw codedError(`The ${book} paper book is already resetting`, 'UPDOWN_RESET_BUSY');
     assertStateWritable();
     if (isMaintenanceActive()) {
       throw codedError('A gateway backup or restore is running; reset the book when it finishes', 'UPDOWN_MAINTENANCE');
     }
+    // Reserve before the first flush so parallel requests cannot both archive the
+    // same pre-reset snapshot. Keep the reservation until the post-reset flush too.
+    resettingBooks.add(book);
+    const release = (/** @type {any} */ result) => {
+      if (result && typeof result.then === 'function') {
+        return result.finally(() => resettingBooks.delete(book));
+      }
+      resettingBooks.delete(book);
+      return result;
+    };
     const now = Date.now();
     const finish = (/** @type {{archivePath: string, summary: Object}} */ result) => {
       updownLogger.info(`ℹ️ 📊 UpDown paper book reset book=${book} archive=${result.archivePath}`, { action: 'reset-paper-book', book, archivePath: result.archivePath });
@@ -1169,24 +1185,28 @@ const createUpDownService = (io, deps) => {
         return { archivePath, summary };
       };
       if (asyncJsonWriter) {
-        return (async () => {
+        return release((async () => {
           await asyncJsonWriter.flush(stateFilePath);
           // A switch may have claimed the book while the prior save flushed.
           assertNotSwitching();
           const result = performPerpReset();
           await asyncJsonWriter.flush(stateFilePath);
           return finish(result);
-        })();
+        })());
       }
-      return finish(performPerpReset());
+      try { return release(finish(performPerpReset())); }
+      catch (err) { resettingBooks.delete(book); throw err; }
     }
     const paper = upDipBooks()[book];
     if (!paper) throw codedError(`The ${book} Up-dip paper book is not running`, 'UPDOWN_BOOK_UNAVAILABLE');
-    const result = paper.reset({ now });
+    let result;
+    try { result = paper.reset({ now }); }
+    catch (err) { resettingBooks.delete(book); throw err; }
     if (result && typeof result.then === 'function') {
-      return result.then(finish);
+      return release(result.then(finish));
     }
-    return finish(result);
+    try { return release(finish(result)); }
+    catch (err) { resettingBooks.delete(book); throw err; }
   };
 
   return {

@@ -576,16 +576,34 @@ describe('resetPaperBook', () => {
     assert.equal(h.service.getStatus().running, true, 'no restart')
   })
 
-  it('refuses a perp reset if a switch starts while the reset flushes a previous save', async t => {
+  it('refuses a source switch while a perp reset flushes the shared state file', async t => {
     const h = harness(t, { state: coinbaseState, asyncJsonWriter: createAsyncJsonWriter() })
     await h.service.start()
     h.service.setContract({ target: 123 })
     const reset = h.service.resetPaperBook('perp')
-    const switching = h.service.switchPriceSource('cryptocom')
-    const [, { summary }] = await Promise.all([assert.rejects(reset, { code: 'UPDOWN_SWITCH_BUSY' }), switching])
-    assert.equal(summary.perpRealizedPnl, 4.25)
-    assert.deepEqual(archives(h), [ARCHIVE_NAME])
+    await assert.rejects(h.service.switchPriceSource('cryptocom'), { code: 'UPDOWN_RESET_BUSY' })
+    const { summary } = await reset
+    assert.equal(summary.realizedPnl, 4.25)
+    assert.deepEqual(archives(h), ['perp-2026-01-01T00-00-00-000Z.json'])
     assert.equal(h.saved().contract.target, 123)
+  })
+
+  it('holds the reset reservation through async completion and releases it afterward', async t => {
+    let rejectFirst
+    let calls = 0
+    const upDipBooks = { main: { reset: () => {
+      calls++
+      if (calls > 1) return { archivePath: '/a', summary: { book: 'main' } }
+      return new Promise((resolve, reject) => { rejectFirst = reject })
+    } } }
+    const h = harness(t, { state: coinbaseState, upDipBooks })
+    await h.service.start()
+    const reset = h.service.resetPaperBook('main')
+    assert.throws(() => h.service.resetPaperBook('main'), { code: 'UPDOWN_RESET_BUSY' })
+    await assert.rejects(h.service.switchPriceSource('cryptocom'), { code: 'UPDOWN_RESET_BUSY' })
+    rejectFirst(new Error('archive failed'))
+    await assert.rejects(reset, /archive failed/)
+    assert.deepEqual(await h.service.resetPaperBook('main'), { archivePath: '/a', summary: { book: 'main' } })
   })
 
   it('hands an Up-dip book to its own reset', async t => {
@@ -783,7 +801,7 @@ describe('UpDown config routes', () => {
     const ok = await call('POST /api/updown/paper/reset', { book: 'perp' })
     assert.equal(ok.statusCode, 200)
     assert.deepEqual(ok.body, { success: true, archivePath: '/data/updown/archive/perp-x.json', summary: { book: 'perp' } })
-    for (const [code, status] of /** @type {const} */ ([['UPDOWN_UNKNOWN_BOOK', 400], ['UPDOWN_HELD', 409], ['UPDOWN_MAINTENANCE', 409]])) {
+    for (const [code, status] of /** @type {const} */ ([['UPDOWN_UNKNOWN_BOOK', 400], ['UPDOWN_HELD', 409], ['UPDOWN_MAINTENANCE', 409], ['UPDOWN_RESET_BUSY', 409]])) {
       failure = tagged('refused', code)
       const res = await call('POST /api/updown/paper/reset', { book: 'main' })
       assert.equal(res.statusCode, status, code)
