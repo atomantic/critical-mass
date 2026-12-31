@@ -370,3 +370,70 @@ describe('POST /api/backups/:filename/restore notifier cache invalidation', () =
     assert.deepEqual(readNotifierState(), restoredState);
   });
 });
+
+describe('POST /api/backups/:filename/restore backup timer rescheduling', () => {
+  afterEach(() => {
+    mock.restoreAll();
+    configUtils._resetConfigCacheForTests();
+  });
+
+  /**
+   * @param {{applied: Object, staged?: {ok: boolean, error?: string, handle?: {discard(): void}}, reschedule: () => void}} opts
+   */
+  const restoreWith = async ({ applied, staged = { ok: true, handle: { discard() {} } }, reschedule }) => {
+    setupFsMocks(BASE_CONFIG);
+    const app = createFakeApp();
+    registerSettingsRoutes(app, {
+      runBackup: () => assert.fail('unexpected backup'),
+      notifier: { updateConfig: () => {}, sendTest: async () => ({ success: true }), getStats: () => ({}) },
+      exchangeIPCMap: {},
+      rescheduleBackupTimer: reschedule,
+      createRecoveryPoint: async () => ({ success: true, filename: 'recovery.zip' }),
+      stageRestore: async () => staged,
+      applyStaged: async () => applied,
+    });
+    return invoke(app, 'POST /api/backups/:filename/restore', { params: { filename: 'backup-old.zip' }, body: {} });
+  };
+
+  it('reschedules the backup timers once after a full restore that restored config.json', async () => {
+    let calls = 0;
+    const res = await restoreWith({
+      applied: { success: true, filesRestored: 3, configRestored: true },
+      reschedule: () => { calls++; },
+    });
+    assert.equal(res.statusCode, 200, JSON.stringify(res.body));
+    assert.equal(res.body.configRestored, true);
+    assert.equal(calls, 1);
+  });
+
+  it('does not reschedule when the archive restored data files only (configRestored false)', async () => {
+    let calls = 0;
+    const res = await restoreWith({
+      applied: { success: true, filesRestored: 3, configRestored: false },
+      reschedule: () => { calls++; },
+    });
+    assert.equal(res.statusCode, 200, JSON.stringify(res.body));
+    assert.equal(calls, 0);
+  });
+
+  it('does not reschedule when the restore is refused before it applies', async () => {
+    let calls = 0;
+    const res = await restoreWith({
+      applied: { success: true, filesRestored: 0, configRestored: true },
+      staged: { ok: false, error: 'archive is corrupt' },
+      reschedule: () => { calls++; },
+    });
+    assert.equal(res.statusCode, 400, JSON.stringify(res.body));
+    assert.equal(calls, 0);
+  });
+
+  it('keeps the committed restore successful when rescheduling throws', async () => {
+    const res = await restoreWith({
+      applied: { success: true, filesRestored: 3, configRestored: true },
+      reschedule: () => { throw new Error('config unreadable'); },
+    });
+    assert.equal(res.statusCode, 200, JSON.stringify(res.body));
+    assert.equal(res.body.success, true);
+    assert.equal(res.body.configRestored, true);
+  });
+});
