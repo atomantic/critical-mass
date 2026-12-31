@@ -189,11 +189,36 @@ describe('rolling 1m metrics window (issue #3628)', () => {
     assert.deepEqual(exchange.requests.map(span), [14400, 14400, 14400, 14400]);
   });
 
-  it('does not store a fetch that finishes after reset', async (t) => {
+  for (const [name, shorten] of /** @type {Array<[string, (out: any[]) => any[]]>} */ ([
+    ['truncated', (out) => out.slice(0, 10)],
+    ['gapped', (out) => out.filter((_, i) => i !== 100)],
+  ])) {
+    it(`asks for the whole window again after a ${name} reply, keeping a good one`, async (t) => {
+      const { exchange, window } = setup(t);
+      exchange.tamper = shorten;
+      await window.refresh(exchange, 'BTC-USD');
+      exchange.tamper = null;
+      assert.equal((await window.refresh(exchange, 'BTC-USD')).candles1m.length, 240);
+      assert.deepEqual(exchange.requests.map(span), [14400, 14400], 'the short reply was not held');
+
+      // A short reply to the fallback read does not replace the good window either.
+      advance(t, exchange, 60_000);
+      exchange.tamper = (out) => {
+        exchange.tamper = shorten;
+        return out.slice(0, 1);
+      };
+      await window.refresh(exchange, 'BTC-USD');
+      exchange.tamper = null;
+      assert.equal((await window.refresh(exchange, 'BTC-USD')).candles1m.length, 240);
+      assert.ok(span(exchange.requests.at(-1)) <= 250, 'still warm from the good window');
+    });
+  }
+
+  it('neither stores nor returns a fetch that finishes after reset', async (t) => {
     const { exchange, window } = setup(t);
     const inFlight = window.refresh(exchange, 'BTC-USD');
     window.reset();
-    await inFlight;
+    assert.deepEqual(await inFlight, { candles1m: [], candles5m: [] });
     await window.refresh(exchange, 'BTC-USD');
     assert.deepEqual(exchange.requests.map(span), [14400, 14400]);
   });

@@ -466,11 +466,18 @@ const METRICS_OVERLAP_SEC = 180;
 /** A newest bar older than this is refetched as a whole window. */
 const METRICS_MAX_LAG_MS = 300_000;
 
+/** @param {{timestamp: number}[]} bars - Oldest first @returns {boolean} No minute is missing between them */
+const isUnbroken = (bars) => bars.every(
+  (c, i) => i === 0 || c.timestamp - bars[i - 1].timestamp === TIMEFRAMES['1m'].intervalMs
+);
+
 /**
  * A rolling 4 h window of 1-minute candles for one fund, for the live volatility
  * metrics. The first refresh reads the whole window; later ones read only the tail
  * and fall back to the whole window when the tail does not join up with what is held.
- * The 5-minute candles are derived from the same bars.
+ * Only a whole, unbroken window is held, so a short reply is asked for again on the
+ * next refresh instead of shortening the metrics for hours. The 5-minute candles are
+ * derived from the same bars.
  */
 const createRollingCandleWindow = () => {
   /** @type {import('../types').Candle[]} */
@@ -487,8 +494,9 @@ const createRollingCandleWindow = () => {
   };
 
   /**
-   * Both arrays are copies, oldest first, and empty when the exchange returned nothing.
-   * A failed fetch rejects and leaves the held window untouched.
+   * Both arrays are copies, oldest first, and empty when the exchange returned nothing
+   * or reset() ran during the fetch. A failed fetch rejects and leaves the held window
+   * untouched.
    * @param {{getCandles: (productId: string, start: number, end: number, granularity: string) => Promise<import('../types').Candle[]>, closedCandlesOnly?: boolean}} adapter
    * @param {string} productId
    * @returns {Promise<{candles1m: import('../types').Candle[], candles5m: import('../types').Candle[]}>}
@@ -517,12 +525,16 @@ const createRollingCandleWindow = () => {
       const tail = await fetchFrom(Math.max(windowStart, Math.floor(newest / 1000) - METRICS_OVERLAP_SEC));
       // No tail is no news: report nothing rather than recompute from the held bars.
       if (!tail.length) return { candles1m: [], candles5m: [] };
-      const joins = tail.some(c => c.timestamp === newest)
-        && tail.every((c, i) => i === 0 || c.timestamp - tail[i - 1].timestamp === TIMEFRAMES['1m'].intervalMs);
+      const joins = tail.some(c => c.timestamp === newest) && isUnbroken(tail);
       if (joins) next = upsertCandles(held, tail).filter(c => c.timestamp >= windowStart * 1000);
     }
     next ??= await fetchFrom(windowStart);
-    if (next.length && run === generation) bars = next;
+    // A run that outlived a stop must not overwrite what the next run computed.
+    if (run !== generation) return { candles1m: [], candles5m: [] };
+    // Whole: it reaches back to the window start (give or take a minute) without holes.
+    const reachesStart = next.length > 0
+      && next[0].timestamp < windowStart * 1000 + 2 * TIMEFRAMES['1m'].intervalMs;
+    if (reachesStart && isUnbroken(next)) bars = next;
 
     const fiveMinutes = TIMEFRAMES['5m'].intervalMs;
     // Matching each exchange's own 5m query: it starts at the first bucket opening
