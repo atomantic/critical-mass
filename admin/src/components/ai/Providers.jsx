@@ -786,6 +786,8 @@ function ProviderForm({ provider, onClose, onBeforeSave, onSave }) {
             label="API Key"
             hint={originChanged ? 'Endpoint origin changed. Enter a new API key for this host, or leave blank to clear it.' : undefined}
             type="password"
+            autoComplete="off"
+            spellCheck={false}
             value={formData.apiKey}
             onChange={(apiKey) => {
               invalidateProbe()
