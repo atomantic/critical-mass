@@ -20,7 +20,7 @@ const { describeUnsettledPlacement } = require('../regime/regime-cycle-lifecycle
 const { roundUSDC } = require('../regime/volatility-utils');
 const { resolveDepositedCapital, recordCapitalChange } = require('../ledger/deposited-capital');
 const { IPC_CHANNELS } = require('./ipc-protocol');
-const { parseAggregateQuery } = require('../ledger/transactions-regime-query');
+const { EXPORT_PAGE_SIZE, parseAggregateQuery } = require('../ledger/transactions-regime-query');
 const { DATA_DIR } = require('../config/paths');
 const { PAIR_RE } = require('../config/config-schema');
 const { hasRestoreForExchange: hasRestoreJournal } = require('../backup/restore-apply');
@@ -581,7 +581,12 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
   });
 
   ipcServer.onRequest(IPC_CHANNELS.REGIME_FILLS, async (payload, exchange, pair) => {
-    const query = parseFillsQuery(payload);
+    const query = parseFillsQuery(
+      payload,
+      payload?.exportMode === true
+        ? { maxPageSize: EXPORT_PAGE_SIZE, allowExportMode: true }
+        : undefined,
+    );
     if (query.success === false) return query;
     const resolvedPair = resolvePair(exchange, pair);
     const engine = regimeEngines.get(fundKey(exchange, resolvedPair));

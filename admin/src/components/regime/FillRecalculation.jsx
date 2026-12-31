@@ -7,6 +7,7 @@ import { plural } from '../../utils/plural.mjs'
 import { describeActionFailure } from '../../utils/actionFailure.mjs'
 import { apiPost, describeMutationFailure } from '../../utils/apiClient'
 import { formatOperatorErrorText } from '../../utils/formatOperatorError.mjs'
+import { useOperationLock } from '../../hooks/useOperationLock'
 
 function FillRecalculation({
   asset,
@@ -35,18 +36,14 @@ function FillRecalculation({
   const shownPreviewGenerationRef = useRef(-1)
   const prevInvalidationKeyRef = useRef(invalidationKey)
   const prevFundKeyRef = useRef(`${exchange}:${pairQuery}`)
-  const operationLockRef = useRef(operationLock)
+  const { acquire: acquireRecalcLock, getGeneration, hasLock } = useOperationLock(operationLock, 'recalc')
   const onBusyChangeRef = useRef(onBusyChange)
   const onFeedbackRef = useRef(onFeedback)
 
   const getPreviewGeneration = useCallback(
-    () => previewGenerationRef.current + (operationLockRef.current?.getGeneration?.() ?? 0),
-    [],
+    () => previewGenerationRef.current + getGeneration(),
+    [getGeneration],
   )
-
-  useEffect(() => {
-    operationLockRef.current = operationLock
-  }, [operationLock])
 
   useEffect(() => {
     hasPreviewRef.current = recalcPreview !== null
@@ -68,7 +65,7 @@ function FillRecalculation({
   useEffect(() => {
     if (prevInvalidationKeyRef.current === invalidationKey) return
     prevInvalidationKeyRef.current = invalidationKey
-    if (!operationLockRef.current) {
+    if (!hasLock()) {
       previewGenerationRef.current += 1
     }
     const currentGeneration = getPreviewGeneration()
@@ -80,7 +77,7 @@ function FillRecalculation({
       setRecalcPreview(null)
       setPreviewInvalidated(true)
     }
-  }, [invalidationKey, getPreviewGeneration])
+  }, [invalidationKey, getPreviewGeneration, hasLock])
 
   useEffect(() => {
     const fundKey = `${exchange}:${pairQuery}`
@@ -104,7 +101,7 @@ function FillRecalculation({
     if (recalculatingRef.current || disabled) return
     const currentGeneration = getPreviewGeneration()
     if (apply && (!hasPreviewRef.current || shownPreviewGenerationRef.current !== currentGeneration)) return
-    const release = operationLockRef.current ? operationLockRef.current.acquire('recalc') : () => {}
+    const release = acquireRecalcLock()
     if (!release) return
     const generation = getPreviewGeneration()
     recalculatingRef.current = true

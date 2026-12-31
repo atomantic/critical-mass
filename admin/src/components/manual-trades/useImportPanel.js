@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { apiPost, describeMutationFailure as mutationError } from '../../utils/apiClient'
 import { useNotify } from '../useToast'
+import { useOperationLock } from '../../hooks/useOperationLock'
 import { computeMatchSuggestions, pairRemainder } from './tradeRules'
 
 // Default to 3% below avg price, rounded to a precision appropriate for
@@ -37,14 +38,10 @@ export function useImportPanel({ exchange, pairQuery, unaccountedOrders, onImpor
   const [importDraft, setImportDraft] = useState(null) // the order being imported and its fields, or null
   const [importing, setImporting] = useState(false)
   const importingRef = useRef(false)
-  const operationLockRef = useRef(operationLock)
+  const { acquire: acquireManualLock } = useOperationLock(operationLock, 'manual')
   const onFeedbackRef = useRef(onFeedback)
   // Form validation stays inline in the panel; import results are toasts.
   const [importError, setImportError] = useState(null)
-
-  useEffect(() => {
-    operationLockRef.current = operationLock
-  }, [operationLock])
 
   useEffect(() => {
     onFeedbackRef.current = onFeedback
@@ -67,7 +64,7 @@ export function useImportPanel({ exchange, pairQuery, unaccountedOrders, onImpor
 
   const submitImport = async (path, body, importedIds) => {
     if (disabled || importingRef.current) return
-    const release = operationLockRef.current ? operationLockRef.current.acquire('manual') : () => {}
+    const release = acquireManualLock()
     if (!release) return
     importingRef.current = true
     onFeedbackRef.current?.(null)

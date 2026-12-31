@@ -25,8 +25,8 @@ import { useOwnedResource } from '../../hooks/useOwnedResource'
 import { useRealtimeConnection } from '../../hooks/useRealtimeConnection'
 import { useDraftConfig } from '../../hooks/useDraftConfig'
 import { useMutationLocks } from '../../hooks/useMutationLocks'
-import { apiFetch, apiGet, apiPost, apiPut, apiDelete, describeMutationFailure } from '../../utils/apiClient'
-import { describeActionFailure } from '../../utils/actionFailure.mjs'
+import { apiGet, apiPost, apiPut, apiDelete, describeMutationFailure } from '../../utils/apiClient'
+import { loadAlertPages } from '../../utils/pagedAlerts'
 import { formatOperatorErrorText, formatOperatorReason } from '../../utils/formatOperatorError.mjs'
 import { useNotify } from '../useToast'
 import { arbitrage as arbitrageSection } from '../../../../shared/settings-sections.mjs'
@@ -38,7 +38,6 @@ const ROOM = 'arbitrage'
 // rendering the old table.
 const DASHBOARD_VERSION = 5
 const ALERT_PAGE_LIMIT = 500
-const ALERT_RELOAD_CONCURRENCY = 4
 const MONITOR_EVENTS = ['arbitrage:status']
 // Ongoing open-alert measurements and cross-client dismiss/clear/retention/restore
 // broadcast `arbitrage:status` without `arbitrage:alert`, so keep status-triggered
@@ -89,24 +88,6 @@ const SETTINGS_FIELDS = [
   { key: 'maxAlerts', label: 'Max alerts retained' },
 ]
 
-async function fetchAlertPage(offset, options) {
-  let res
-  try {
-    res = await apiFetch(alertPageUrl(offset), { method: 'GET', signal: options?.signal })
-  } catch (err) {
-    if (err?.name === 'AbortError') throw err
-    return { ok: false, status: 0, data: null, error: err?.message || 'Network error' }
-  }
-  if (options?.signal?.aborted) {
-    throw Object.assign(new Error('Aborted'), { name: 'AbortError' })
-  }
-  const data = await res.json().catch(() => null)
-  const status = typeof res.status === 'number' ? res.status : (res.ok ? 200 : 0)
-  const ok = res.ok && data?.success !== false && data !== null
-  if (ok) return { ok, status, data, error: null }
-  return { ok, status, data, error: describeActionFailure(res.ok && data === null ? 0 : status, data) }
-}
-
 // Only treat a multi-page read as belonging to a known revision when every page
 // carries the exact same valid integer token; mixed revisions (including server
 // restarts like 10 -> 1) or missing tokens record null so the next status event
@@ -118,73 +99,25 @@ const consistentRevision = (current, candidate) => (
 )
 
 async function readAlertPages(options, pageCount) {
-  const first = await fetchAlertPage(0, options)
-  if (!first.ok) return first
-  const firstItems = Array.isArray(first.data?.items) ? first.data.items : []
-  const total = first.data?.total ?? firstItems.length
-  const pageSize = firstItems.length
-  const targetPages = pageSize > 0
-    ? Math.min(pageCount, Math.ceil(total / pageSize))
-    : 1
-  let alertRevision = Number.isInteger(first.data?.alertRevision) ? first.data.alertRevision : null
-
-  const pages = [firstItems]
-  if (targetPages > 1) {
-    const offsets = []
-    for (let page = 1; page < targetPages; page++) {
-      const offset = page * pageSize
-      if (offset >= total) break
-      offsets.push(offset)
-    }
-    if (offsets.length > 0) {
-      const results = new Array(offsets.length)
-      let nextIndex = 0
-      let failure = null
-      const worker = async () => {
-        while (!failure && !options?.signal?.aborted) {
-          const index = nextIndex
-          if (index >= offsets.length) break
-          nextIndex += 1
-          const result = await fetchAlertPage(offsets[index], options)
-          if (!result.ok) {
-            if (!failure) failure = result
-            return
-          }
-          results[index] = result.data
-        }
-      }
-      const workers = Array.from(
-        { length: Math.min(ALERT_RELOAD_CONCURRENCY, offsets.length) },
-        worker,
-      )
-      await Promise.all(workers)
-      if (options?.signal?.aborted) {
-        const error = new Error('Aborted')
-        error.name = 'AbortError'
-        throw error
-      }
-      if (failure) return failure
-      for (const data of results) {
-        if (!data) {
-          alertRevision = null
-          continue
-        }
-        pages.push(Array.isArray(data.items) ? data.items : [])
-        alertRevision = consistentRevision(alertRevision, data.alertRevision)
-      }
-    }
-  }
-
-  const alertsById = new Map()
-  for (const items of pages) {
-    for (const alert of items) alertsById.set(alert.id, alert)
-  }
+  let alertRevision = null
+  const loaded = await loadAlertPages({
+    pageUrl: alertPageUrl,
+    pageCount,
+    requestOptions: options,
+    onFirstPage: (data) => {
+      alertRevision = Number.isInteger(data?.alertRevision) ? data.alertRevision : null
+    },
+    onPage: (data) => {
+      alertRevision = data ? consistentRevision(alertRevision, data.alertRevision) : null
+    },
+  })
+  if (!loaded.ok) return loaded
   return {
     ok: true,
     data: {
-      alerts: [...alertsById.values()],
-      alertTotal: total,
-      loadedPages: Math.max(1, targetPages),
+      alerts: loaded.data.items,
+      alertTotal: loaded.data.total,
+      loadedPages: loaded.data.loadedPages,
       alertRevision,
     },
   }
@@ -576,7 +509,7 @@ export default function ArbitrageDashboard() {
     const epoch = alertsReloadEpochRef.current
     setLoadingMore(true)
     try {
-      const result = await fetchAlertPage(alerts.length, { signal: controller.signal })
+      const result = await apiGet(alertPageUrl(alerts.length), { signal: controller.signal, throwIfAborted: true })
       if (controller.signal.aborted || loadMoreControllerRef.current !== controller || alertsReloadEpochRef.current !== epoch) return
       if (!result.ok) {
         notify('error', describeMutationFailure(result, 'Could not load more alerts'))
