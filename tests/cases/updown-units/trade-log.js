@@ -30,6 +30,39 @@ describe('createTradeLog', () => {
     assert.throws(() => log.list(), /corrupted.*recovery file may exist/);
   });
 
+  it('reports malformed ledger containers on sync and async paths without overwriting them', async () => {
+    fs.writeFileSync(`${file}.tmp`, '{}');
+    const diagnostic = /Trades file is corrupted or incomplete: .*restore from backup.*recovery file may exist/;
+    for (const content of ['null', '[]', '7', '{}', '{"trades":null}', '{"trades":{}}']) {
+      fs.writeFileSync(file, content);
+      assert.throws(() => log.snapshot(), diagnostic, content);
+      await assert.rejects(() => log.snapshotAsync(), diagnostic, content);
+      await assert.rejects(() => log.add({ cost: 10, returnAmount: 12, exitTime: null }), diagnostic, content);
+      assert.equal(fs.readFileSync(file, 'utf8'), content);
+    }
+  });
+
+  it('allocates above existing ids and honors an advanced counter after deletions', async () => {
+    const input = { cost: 10, returnAmount: 12, exitTime: null };
+    for (const [nextId, expected] of [[undefined, 4], [2, 4], [3, 4], [5.5, 4], [7, 7]]) {
+      fs.writeFileSync(file, JSON.stringify({ trades: [{ id: 3 }, { id: 1 }], nextId }));
+      const trade = await log.add(input);
+      assert.equal(trade.id, expected);
+      assert.deepEqual(log.list().map(row => row.id), [3, 1, expected]);
+      assert.equal((await log.add(input)).id, expected + 1);
+    }
+  });
+
+  it('preserves the ledger when there is no safe integer id left', async () => {
+    const content = JSON.stringify({ trades: [{ id: Number.MAX_SAFE_INTEGER }] });
+    fs.writeFileSync(file, content);
+    await assert.rejects(
+      () => log.add({ cost: 10, returnAmount: 12, exitTime: null }),
+      /trade IDs are exhausted/,
+    );
+    assert.equal(fs.readFileSync(file, 'utf8'), content);
+  });
+
   it('adds trades with allocated ids and inferred direction', async () => {
     const ctx = { latestSignal: { type: 'STRONG_BUY', score: 1, confidence: 2 }, lastPrice: 100 };
     const a = await log.add({ cost: 10, returnAmount: 15, exitTime: null }, { ctx });

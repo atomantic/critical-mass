@@ -3,7 +3,7 @@
  * Persisted-payload validation
  *
  * Side-effect-free compatibility rules for the accounting files the readers
- * (fill-ledger.js, fund-state-storage.js, updown-service.js) refuse on a cold
+ * (fill-ledger.js, fund-state-storage.js, updown-service.js, trade-log.js) refuse on a cold
  * read. Backup and restore apply the SAME rules before a recovery point is
  * published or committed, so a restore can never replace a working file with
  * one the next boot rejects (issue #1811). Nothing here reads the filesystem,
@@ -148,13 +148,13 @@ const NON_FUND_DIRS = new Set(['backups', 'updown']);
 
 /**
  * Per-fund / UpDown accounting file kinds this module knows how to validate.
- * @typedef {'ledger' | 'fund-state' | 'updown-state' | 'placement-intents' | 'manual-trades'} PayloadKind
+ * @typedef {'ledger' | 'fund-state' | 'updown-state' | 'updown-trades' | 'placement-intents' | 'manual-trades'} PayloadKind
  */
 
 /**
  * Classify an archive-relative or snapshot-relative path. Fund files live at
  * `<exchange>/<pair>/<file>` (or `<exchange>/<file>` in pre-multi-pair
- * archives); the UpDown state sits at the data root.
+ * archives); UpDown accounting files sit at the data root.
  * @param {string} relPath - forward-slash relative path
  * @returns {PayloadKind | null} null for files without a reader contract here
  */
@@ -167,6 +167,7 @@ const classifyPayloadPath = (relPath) => {
   if (isFundLevel && name === PLACEMENT_INTENTS_FILENAME) return 'placement-intents';
   if (isFundLevel && name === 'manual-trades.json') return 'manual-trades';
   if (segments.length === 1 && name === 'updown-state.json') return 'updown-state';
+  if (segments.length === 1 && name === 'updown-trades.json') return 'updown-trades';
   return null;
 };
 
@@ -175,6 +176,16 @@ const classifyPayloadPath = (relPath) => {
  * @returns {string}
  */
 const describeType = (value) => (value === null ? 'null' : Array.isArray(value) ? 'array' : typeof value);
+
+/**
+ * @param {unknown} data - JSON-parsed updown-trades.json
+ * @returns {string | null} reason if invalid, else null
+ */
+const findInvalidUpdownTradesReason = (data) => {
+  if (!isPlainObject(data)) return `did not parse to an object (got ${describeType(data)})`;
+  if (!Array.isArray(data.trades)) return `has a non-array trades container (got ${describeType(data.trades)})`;
+  return null;
+};
 
 /**
  * Pure shape check shared by the manual-trade store loader, the startup
@@ -213,6 +224,7 @@ const findInvalidManualTradesReason = (doc) => {
  * @returns {string | null} reason the reader would refuse it, else null
  */
 const findIncompatiblePayloadReason = (kind, data) => {
+  if (kind === 'updown-trades') return findInvalidUpdownTradesReason(data);
   if (kind === 'manual-trades') return findInvalidManualTradesReason(data);
   if (kind === 'ledger') {
     if (!Array.isArray(data)) return `is not an array (got ${describeType(data)})`;
@@ -249,9 +261,11 @@ const validatePersistedPayload = (relPath, content, kind = classifyPayloadPath(r
       return { ok: false, error: err.message };
     }
   }
+  const raw = content.toString();
+  if (kind === 'updown-trades' && !raw.trim()) return { ok: true };
   let data;
   try {
-    data = JSON.parse(content.toString());
+    data = JSON.parse(raw);
   } catch (err) {
     return { ok: false, error: `${relPath} is corrupted or unreadable: ${err.message}` };
   }
@@ -267,5 +281,6 @@ module.exports = {
   classifyPayloadPath,
   findIncompatiblePayloadReason,
   findInvalidManualTradesReason,
+  findInvalidUpdownTradesReason,
   validatePersistedPayload,
 };
