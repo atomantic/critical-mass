@@ -27,6 +27,8 @@ describe('classifyPayloadPath', () => {
     assert.equal(classifyPayloadPath('coinbase/BTC-USDC/pending-corrective-buys.json'), null, 'retired (#3445): no reader contract');
     assert.equal(classifyPayloadPath('backups/fund-state/x/coinbase/BTC-USDC/manual-trades.json'), null);
     assert.equal(classifyPayloadPath('updown-state.json'), 'updown-state');
+    assert.equal(classifyPayloadPath('updown-trades.json'), 'updown-trades');
+    assert.equal(classifyPayloadPath('updown/updown-trades.json'), null);
     assert.equal(classifyPayloadPath('backups/fund-state/x/coinbase/BTC-USDC/fill-ledger.json'), null);
     assert.equal(classifyPayloadPath('backups/fill-ledger.json'), null);
     assert.equal(classifyPayloadPath('updown/scorecard/state.json'), null);
@@ -120,5 +122,23 @@ describe('recovery-buy sidecars (#1893)', () => {
     assert.equal(findInvalidManualTradesReason({}), null);
     assert.match(findInvalidManualTradesReason({ externalOrders: [{}] }), /orderId/);
     assert.equal(findInvalidManualTradesReason({ externalOrders: [] }), null);
+  });
+});
+
+describe('UpDown trade ledger payload', () => {
+  const ledgerPath = 'updown-trades.json';
+
+  it('rejects malformed JSON and invalid containers', () => {
+    for (const content of ['{bad', 'null', '[]', '5', '{}', '{"trades":null}', '{"trades":{}}']) {
+      const result = validatePersistedPayload(ledgerPath, content);
+      assert.equal(result.ok, false, content);
+      assert.match(result.error, /^updown-trades\.json /);
+    }
+  });
+
+  it('accepts empty content and valid ledgers without requiring a counter', () => {
+    for (const content of ['', ' \t\n', '{"trades":[]}', '{"trades":[{"id":7}],"nextId":2}']) {
+      assert.deepEqual(validatePersistedPayload(ledgerPath, Buffer.from(content)), { ok: true });
+    }
   });
 });

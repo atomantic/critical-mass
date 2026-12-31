@@ -1563,7 +1563,7 @@ describe('backup-service — telemetry exclusion and two-phase finalization (#28
     writeRel('coinbase/BTC-USDC/fill-ledger.json', JSON.stringify(ledgerOf('t1')));
     writeRel('coinbase/BTC-USDC/regime-state.json', JSON.stringify(fixturePayload('regime-state.json', { generation: 1 })));
     writeRel('updown-state.json', JSON.stringify({ version: 1 }));
-    writeRel('updown-trades.json', JSON.stringify([]));
+    writeRel('updown-trades.json', JSON.stringify({ trades: [], nextId: 1 }));
     writeRel('updown/app-quotes.json', JSON.stringify({ quotes: [] }));
     writeRel('updown/up-dip-held.json', JSON.stringify({ held: null }));
     writeRel('updown/up-dip-paper.json', JSON.stringify({ balance: 1000 }));

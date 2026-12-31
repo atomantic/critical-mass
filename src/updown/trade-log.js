@@ -8,6 +8,7 @@
 
 const crypto = require('crypto');
 const fs = require('fs');
+const { findInvalidUpdownTradesReason } = require('../storage/persisted-payload-validation');
 const { APP_SOURCE } = require('./app-order-history');
 const { writeJSONAsync: defaultWriteJSONAsync } = require('../shared-utils');
 
@@ -59,36 +60,33 @@ const createTradeLog = ({ path: tradesPath, writeJSON, writeJSONAsync }) => {
     );
   };
 
+  /** @param {string} content */
+  const parseContent = (content) => {
+    if (!content.trim()) return { data: { trades: [], nextId: 1 }, revision: EMPTY_REVISION };
+    const data = JSON.parse(content);
+    const reason = findInvalidUpdownTradesReason(data);
+    if (reason) throw new Error(reason);
+    return { data, revision: hashRevision(content) };
+  };
+
   const parseFile = () => {
     const content = fs.readFileSync(tradesPath, 'utf8');
-    if (content && content.trim() !== '') {
-      try {
-        return { data: JSON.parse(content), revision: hashRevision(content) };
-      } catch (err) {
-        const tmpExists = fs.existsSync(`${tradesPath}.tmp`);
-        throw formatCorruptError(err, tmpExists);
-      }
+    try {
+      return parseContent(content);
+    } catch (err) {
+      const tmpExists = fs.existsSync(`${tradesPath}.tmp`);
+      throw formatCorruptError(err, tmpExists);
     }
-    return { data: { trades: [], nextId: 1 }, revision: EMPTY_REVISION };
   };
 
   const parseFileAsync = async () => {
     const content = await fs.promises.readFile(tradesPath, 'utf8');
-    if (content && content.trim() !== '') {
-      try {
-        return { data: JSON.parse(content), revision: hashRevision(content) };
-      } catch (err) {
-        let tmpExists = false;
-        try {
-          await fs.promises.access(`${tradesPath}.tmp`);
-          tmpExists = true;
-        } catch {
-          tmpExists = false;
-        }
-        throw formatCorruptError(err, tmpExists);
-      }
+    try {
+      return parseContent(content);
+    } catch (err) {
+      const tmpExists = await fs.promises.access(`${tradesPath}.tmp`).then(() => true, () => false);
+      throw formatCorruptError(err, tmpExists);
     }
-    return { data: { trades: [], nextId: 1 }, revision: EMPTY_REVISION };
   };
 
   const readEntry = () => {
@@ -313,8 +311,14 @@ const createTradeLog = ({ path: tradesPath, writeJSON, writeJSONAsync }) => {
     const inferredDirection = bodyDirection || ctx.position?.direction || ctx.contract?.direction || signalDirection;
     const manualOverride = bodyDirection && signalDirection ? bodyDirection !== signalDirection : false;
 
+    const maxId = data.trades.reduce((max, trade) => (
+      Number.isInteger(trade?.id) && trade.id > max ? trade.id : max
+    ), 0);
+    const id = Math.max(Number.isSafeInteger(data.nextId) ? data.nextId : 0, maxId + 1);
+    if (!Number.isSafeInteger(id)) throw new Error('UpDown trade IDs are exhausted');
+
     const trade = {
-      id: data.nextId || (data.trades.length + 1),
+      id,
       date: date || new Date().toISOString().slice(0, 10),
       cost,
       returnAmount,
