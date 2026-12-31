@@ -19,11 +19,64 @@
  * because the engine reassigns those bindings (start, tests swapping deps).
  */
 
-const { getUnaccountedFills } = require('../ledger/sync-fills');
+const { getUnaccountedFills, ledgerCoversExchangeSize } = require('../ledger/sync-fills');
+const { isDcaConversionFill } = require('../dca-legacy/dca-converter');
 const { createFillDriftClassifier } = require('../ledger/fill-drift-classifier');
 const { getBaseCurrency, getConfiguredFunds } = require('../config/config-utils');
 const { roundAsset, roundUSDC } = require('./volatility-utils');
 const { tradeEvents } = require('../trade-events');
+
+// 5-minute overlap on incremental sweeps to absorb exchange indexing lag,
+// clock skew, and Gemini's 1-second /v1/mytrades timestamp truncation.
+const DRIFT_SWEEP_OVERLAP_MS = 5 * 60 * 1000;
+// Periodic full-history backstop from engineStartTime.
+const DRIFT_FULL_SWEEP_BACKSTOP_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Rebuild an unaccounted-order summary from a filtered/merged fill list while
+ * preserving its total exchange size as a non-enumerable property.
+ * @param {string} orderId
+ * @param {string} side
+ * @param {Array<any>} fills
+ * @param {number} [exchangeSize]
+ */
+const buildOrderSummary = (orderId, side, fills, exchangeSize) => {
+  const totalBtc = fills.reduce((s, f) => s + f.size, 0);
+  const totalUsdc = fills.reduce((s, f) => s + f.quoteAmount, 0);
+  const firstTs = fills[0]?.timestamp;
+  const order = {
+    orderId,
+    side,
+    totalBtc: roundAsset(totalBtc),
+    totalUsdc: roundUSDC(totalUsdc),
+    avgPrice: totalBtc > 0 ? totalUsdc / totalBtc : 0,
+    fillCount: fills.length,
+    time: Number.isFinite(firstTs) ? new Date(firstTs).toISOString() : new Date(0).toISOString(),
+    fills,
+  };
+  const effectiveExchangeSize = Number.isFinite(exchangeSize) && /** @type {number} */ (exchangeSize) > 0
+    ? Math.max(/** @type {number} */ (exchangeSize), totalBtc)
+    : totalBtc;
+  Object.defineProperty(order, 'exchangeSize', { value: effectiveExchangeSize });
+  return order;
+};
+
+/**
+ * Earliest fill timestamp (ms) for an unaccounted order, or null if unavailable.
+ * @param {any} order
+ * @returns {number|null}
+ */
+const earliestOrderTimestampMs = (order) => {
+  let minTs = Infinity;
+  for (const fill of order?.fills || []) {
+    if (Number.isFinite(fill?.timestamp) && fill.timestamp < minTs) {
+      minTs = fill.timestamp;
+    }
+  }
+  if (Number.isFinite(minTs)) return minTs;
+  const parsed = Date.parse(order?.time);
+  return Number.isFinite(parsed) ? parsed : null;
+};
 
 /** @typedef {import('./regime-engine-context').FundContext} FundContext */
 
@@ -47,6 +100,14 @@ const createDriftMonitor = ({ ctx, getManualTradeStore }) => {
   // on getState() alongside fillDrift. null until the first sweep completes.
   /** @type {any} */
   let positionCoverage = null;
+  // Tracks whether this monitor instance has completed at least one sweep since
+  // construction/restart, so the first sweep after a restart rewinds if
+  // persisted `oldestUnresolvedOwnMs` is set.
+  let hasCompletedSweep = false;
+  // In-memory cache of unresolved unaccounted orders across incremental sweeps,
+  // re-filtered locally against fillLedger and manualTradeStore on every tick.
+  /** @type {Map<string, any>} */
+  let cachedUnresolvedOrders = new Map();
 
   /**
    * Ledger-only position coverage (issue #607). `net` is Σ buys − Σ sells over
@@ -212,9 +273,111 @@ const createDriftMonitor = ({ ctx, getManualTradeStore }) => {
   };
 
   /**
-   * Detect-only sweep: ask the exchange for every fill since engine start and
-   * report the ones the local ledger never recorded. Runs on its own timer
-   * (fillDriftSweepMs), never under the reconcile lock.
+   * Merge cached older unaccounted orders (strictly before `scanStartMs`) with
+   * the freshly scanned window orders, re-filtering cached orders locally
+   * against `fillLedger` and `manualTradeStore` so resolved orders clear
+   * without a full exchange rescan.
+   * @param {any[]} freshOrders
+   * @param {number} scanStartMs
+   * @param {number} engineStartMs
+   * @param {boolean} isFullSweep
+   * @param {any} manualTradeStore
+   * @returns {any[]}
+   */
+  const mergeUnaccountedOrders = (freshOrders, scanStartMs, engineStartMs, isFullSweep, manualTradeStore) => {
+    if (isFullSweep || cachedUnresolvedOrders.size === 0) return freshOrders;
+
+    /** @type {Map<string, any>} */
+    const freshByOrderId = new Map(freshOrders.map(o => [o.orderId, o]));
+    /** @type {Set<string>} */
+    const cachedTradeIds = new Set();
+    for (const order of cachedUnresolvedOrders.values()) {
+      for (const fill of order.fills || []) {
+        if (fill?.tradeId) cachedTradeIds.add(fill.tradeId);
+      }
+    }
+
+    const convertedOrderIds = new Set();
+    /** @type {Map<string, number>} */
+    const ledgerSizeByOrder = new Map();
+    for (const fill of fillLedger.getAllFills()) {
+      if (isDcaConversionFill(fill)) convertedOrderIds.add(fill.orderId);
+      if (
+        fill?.orderId
+        && Number.isFinite(fill.size)
+        && (cachedTradeIds.has(fill.tradeId) || !Number.isFinite(fill.timestamp) || fill.timestamp >= engineStartMs)
+      ) {
+        ledgerSizeByOrder.set(fill.orderId, (ledgerSizeByOrder.get(fill.orderId) || 0) + fill.size);
+      }
+    }
+
+    const isExternalOrder = (/** @type {string} */ orderId) => !!(
+      manualTradeStore
+      && typeof manualTradeStore.isExternalOrder === 'function'
+      && manualTradeStore.isExternalOrder(orderId)
+    );
+
+    /** @type {any[]} */
+    const merged = [];
+    /** @type {Set<string>} */
+    const handledOrderIds = new Set();
+
+    for (const [orderId, cachedOrder] of cachedUnresolvedOrders) {
+      if (convertedOrderIds.has(orderId)) continue;
+      if (manualTradeStore && manualTradeStore.isFillDismissed(orderId)) continue;
+      if (isExternalOrder(orderId)) continue;
+
+      const ledgerSize = ledgerSizeByOrder.get(orderId) || 0;
+      const knownExchangeSize = Number.isFinite(cachedOrder.exchangeSize)
+        ? cachedOrder.exchangeSize
+        : cachedOrder.totalBtc;
+      if (ledgerCoversExchangeSize(ledgerSize, knownExchangeSize)) continue;
+
+      // Fills >= scanStartMs are covered by the fresh window scan; only retain
+      // cached fills strictly older than scanStartMs that are still missing.
+      const preservedFills = (cachedOrder.fills || []).filter(
+        (/** @type {any} */ f) => Number.isFinite(f?.timestamp) && f.timestamp < scanStartMs && !fillLedger.hasProcessedTrade(f.tradeId)
+      );
+
+      const freshOrder = freshByOrderId.get(orderId);
+      if (freshOrder) {
+        handledOrderIds.add(orderId);
+        if (preservedFills.length === 0) {
+          merged.push(freshOrder);
+        } else {
+          /** @type {Map<string, any>} */
+          const byTradeId = new Map();
+          for (const f of preservedFills) byTradeId.set(f.tradeId, f);
+          for (const f of freshOrder.fills || []) byTradeId.set(f.tradeId, f);
+          const combinedFills = [...byTradeId.values()];
+          const freshExchangeSize = Number.isFinite(freshOrder.exchangeSize) ? freshOrder.exchangeSize : freshOrder.totalBtc;
+          merged.push(buildOrderSummary(
+            orderId,
+            freshOrder.side || cachedOrder.side,
+            combinedFills,
+            Math.max(knownExchangeSize || 0, freshExchangeSize || 0)
+          ));
+        }
+      } else if (preservedFills.length > 0) {
+        merged.push(buildOrderSummary(orderId, cachedOrder.side, preservedFills, knownExchangeSize));
+      }
+    }
+
+    for (const freshOrder of freshOrders) {
+      if (!handledOrderIds.has(freshOrder.orderId)) {
+        merged.push(freshOrder);
+      }
+    }
+
+    return merged.sort((a, b) => (b.time < a.time ? -1 : b.time > a.time ? 1 : 0));
+  };
+
+  /**
+   * Detect-only sweep: ask the exchange for fills since the persisted
+   * incremental watermark (with a 5-minute safety overlap) or from
+   * `engineStartTime` on the daily 24-hour full backstop, and report the ones
+   * the local ledger never recorded. Runs on its own timer
+   * (`fillDriftSweepMs`), never under the reconcile lock.
    *
    * This exists because nothing else notices. Gemini has no order-events WS, so
    * a fill is only ever recorded if the order was still in the executor's
@@ -245,15 +408,49 @@ const createDriftMonitor = ({ ctx, getManualTradeStore }) => {
    * Sells now record per-buy consumption, but pre-#607 history still closes on
    * the boolean, so this asserts `balance == Σ body.assetQty + reserves`.
    *
-   * The verdict below is published only from a COMPLETE history read:
+   * The verdict and watermark are updated only from a COMPLETE history read:
    * getUnaccountedFills resolves after the adapter has walked the whole
    * requested range (resumably, in bounded steps — issue #966) and reports
-   * failure otherwise, so a partial traversal never updates `fillDrift`.
+   * failure otherwise, so a partial or aborted traversal never updates
+   * `fillDrift` or advances `watermarkMs`.
    * @param {AbortSignal} [signal] - Cancels the history read when the engine stops
    * @returns {Promise<void>}
    */
   const sweepLedgerDrift = async (signal) => {
-    const startDate = new Date(positionState.engineStartTime).toISOString();
+    const sweepStartedAt = Date.now();
+    const rawEngineStart = positionState.engineStartTime == null ? 0 : Number(positionState.engineStartTime);
+    const engineStartMs = Number.isFinite(rawEngineStart)
+      ? rawEngineStart
+      : new Date(/** @type {any} */ (positionState.engineStartTime)).getTime();
+    const engineStartDate = new Date(engineStartMs).toISOString();
+
+    const savedSweep = positionState.fillDriftSweep && typeof positionState.fillDriftSweep === 'object'
+      ? positionState.fillDriftSweep
+      : null;
+    const watermarkMs = Number.isFinite(savedSweep?.watermarkMs) ? /** @type {number} */ (savedSweep?.watermarkMs) : null;
+    const lastFullSweepAt = Number.isFinite(savedSweep?.lastFullSweepAt) ? /** @type {number} */ (savedSweep?.lastFullSweepAt) : null;
+    const oldestUnresolvedOwnMs = Number.isFinite(savedSweep?.oldestUnresolvedOwnMs)
+      ? /** @type {number} */ (savedSweep?.oldestUnresolvedOwnMs)
+      : null;
+
+    const isFullSweep = watermarkMs === null
+      || watermarkMs < engineStartMs
+      || lastFullSweepAt === null
+      || (sweepStartedAt - lastFullSweepAt) >= DRIFT_FULL_SWEEP_BACKSTOP_MS;
+
+    let scanStartMs;
+    if (isFullSweep) {
+      scanStartMs = engineStartMs;
+    } else {
+      const effectiveWatermarkMs = Math.min(/** @type {number} */ (watermarkMs), sweepStartedAt);
+      if (!hasCompletedSweep && oldestUnresolvedOwnMs !== null) {
+        scanStartMs = Math.max(engineStartMs, Math.min(effectiveWatermarkMs, oldestUnresolvedOwnMs) - DRIFT_SWEEP_OVERLAP_MS);
+      } else {
+        scanStartMs = Math.max(engineStartMs, effectiveWatermarkMs - DRIFT_SWEEP_OVERLAP_MS);
+      }
+    }
+    const startDate = new Date(scanStartMs).toISOString();
+
     // Orders the operator dismissed in Manual Trades are not drift.
     const manualTradeStore = getManualTradeStore() ?? null;
     const result = await getUnaccountedFills(exchange, fillLedger, manualTradeStore, { startDate, pair: productId, signal });
@@ -263,15 +460,40 @@ const createDriftMonitor = ({ ctx, getManualTradeStore }) => {
       return;
     }
 
-    const orders = result.unaccountedOrders || [];
+    const freshOrders = result.unaccountedOrders || [];
+    const orders = mergeUnaccountedOrders(freshOrders, scanStartMs, engineStartMs, isFullSweep, manualTradeStore);
     const classified = await fillDriftClassifier.classify(orders, signal);
     if (signal?.aborted) return;
+
+    cachedUnresolvedOrders = new Map(orders.map(o => [o.orderId, o]));
+    hasCompletedSweep = true;
+
+    const candidateWatermarkMs = Number.isFinite(result.coveredThrough) ? result.coveredThrough : sweepStartedAt;
+    const nextWatermarkMs = watermarkMs !== null && watermarkMs >= engineStartMs
+      ? Math.max(watermarkMs, candidateWatermarkMs)
+      : candidateWatermarkMs;
+
+    let nextOldestUnresolvedOwnMs = null;
+    for (const order of [...classified.own, ...classified.unknown]) {
+      const ts = earliestOrderTimestampMs(order);
+      if (ts !== null && (nextOldestUnresolvedOwnMs === null || ts < nextOldestUnresolvedOwnMs)) {
+        nextOldestUnresolvedOwnMs = ts;
+      }
+    }
+
+    positionState.fillDriftSweep = {
+      watermarkMs: nextWatermarkMs,
+      lastFullSweepAt: isFullSweep ? sweepStartedAt : lastFullSweepAt,
+      oldestUnresolvedOwnMs: nextOldestUnresolvedOwnMs,
+    };
+
     const { netAsset: asset, usd } = netDrift(orders);
     const own = netDrift(classified.own);
+    const totalFills = orders.reduce((sum, o) => sum + o.fillCount, 0);
     fillDrift = {
       checkedAt: Date.now(),
-      since: startDate,
-      fills: result.unaccountedCount,
+      since: engineStartDate,
+      fills: totalFills,
       orders: orders.length,
       netAsset: asset,
       usd,
@@ -289,8 +511,8 @@ const createDriftMonitor = ({ ctx, getManualTradeStore }) => {
 
     if (fillDrift.own.orders > 0) {
       logger.warn(
-        `🩸 [${exchange}] Ledger drift: ${fillDrift.own.fills} fill(s) across ${fillDrift.own.orders} of this fund's own order(s) are missing from the ledger — net ${own.netAsset} ${baseCurrency} / $${own.usd} since ${startDate}; orders ${fillDrift.own.orderIds.join(', ')}`,
-        { pair: productId, ownFills: fillDrift.own.fills, ownOrders: fillDrift.own.orders, netAsset: own.netAsset, usd: own.usd, since: startDate, orderIds: fillDrift.own.orderIds }
+        `🩸 [${exchange}] Ledger drift: ${fillDrift.own.fills} fill(s) across ${fillDrift.own.orders} of this fund's own order(s) are missing from the ledger — net ${own.netAsset} ${baseCurrency} / $${own.usd} since ${engineStartDate}; orders ${fillDrift.own.orderIds.join(', ')}`,
+        { pair: productId, ownFills: fillDrift.own.fills, ownOrders: fillDrift.own.orders, netAsset: own.netAsset, usd: own.usd, since: engineStartDate, orderIds: fillDrift.own.orderIds }
       );
     }
 
@@ -302,7 +524,7 @@ const createDriftMonitor = ({ ctx, getManualTradeStore }) => {
       const otherFills = otherOrders.reduce((sum, o) => sum + o.fillCount, 0);
       const unclassified = classified.unknown.length > 0 ? `; ${classified.unknown.length} not yet classified` : '';
       logger.info(
-        `🩸 [${exchange}] Ledger drift: ${otherFills} exchange fill(s) across ${otherOrders.length} order(s) not in the ledger (foreign activity expected${unclassified}) — net ${other.netAsset} ${baseCurrency} / $${other.usd} unaccounted since ${startDate}`,
+        `🩸 [${exchange}] Ledger drift: ${otherFills} exchange fill(s) across ${otherOrders.length} order(s) not in the ledger (foreign activity expected${unclassified}) — net ${other.netAsset} ${baseCurrency} / $${other.usd} unaccounted since ${engineStartDate}`,
         {
           pair: productId,
           unaccountedFills: otherFills,
@@ -310,7 +532,7 @@ const createDriftMonitor = ({ ctx, getManualTradeStore }) => {
           unknownOrders: classified.unknown.length,
           netAsset: other.netAsset,
           usd: other.usd,
-          since: startDate,
+          since: engineStartDate,
           orderIds: otherOrders.slice(0, 20).map(o => o.orderId),
         }
       );
@@ -332,4 +554,8 @@ const createDriftMonitor = ({ ctx, getManualTradeStore }) => {
   };
 };
 
-module.exports = { createDriftMonitor };
+module.exports = {
+  createDriftMonitor,
+  DRIFT_SWEEP_OVERLAP_MS,
+  DRIFT_FULL_SWEEP_BACKSTOP_MS,
+};

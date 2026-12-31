@@ -246,4 +246,26 @@ describe('getUnaccountedFills size coverage and external orders', () => {
     assert.equal(ledgerCoversExchangeSize(Number.NaN, 1), false);
     assert.equal(ledgerCoversExchangeSize(0.999999996, 1), true);
   });
+
+  it('propagates non-enumerable coveredThrough from adapter fills when present', async ({ mock }) => {
+    const fills = [fill('t-cov', 'order-cov', 0.5)];
+    const coveredThrough = Date.parse('2026-05-04T00:00:00.000Z');
+    Object.defineProperty(fills, 'coveredThrough', { value: coveredThrough });
+    mock.method(fakeCoinbaseAdapter, 'getReconciliationFills', async () => fills);
+
+    const withCovered = await getUnaccountedFills('coinbase', ledgerOf([]), null, {
+      startDate: '2026-05-01T00:00:00Z',
+      pair: 'BTC-USDC',
+    });
+    assert.equal(withCovered.success, true);
+    assert.equal(withCovered.coveredThrough, coveredThrough);
+
+    mock.method(fakeCoinbaseAdapter, 'getReconciliationFills', async () => [fill('t-nocov', 'order-nocov', 0.5)]);
+    const withoutCovered = await getUnaccountedFills('coinbase', ledgerOf([]), null, {
+      startDate: '2026-05-01T00:00:00Z',
+      pair: 'BTC-USDC',
+    });
+    assert.equal(withoutCovered.success, true);
+    assert.equal('coveredThrough' in withoutCovered, false);
+  });
 });

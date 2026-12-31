@@ -137,7 +137,7 @@ const getUnaccountedFills = async (exchange, fillLedger, manualTradeStore, optio
   const orders = [...byOrderId.entries()].map(([orderId, fills]) => {
     const totalBtc = fills.reduce((s, f) => s + f.size, 0);
     const totalUsdc = fills.reduce((s, f) => s + f.quoteAmount, 0);
-    return {
+    const order = {
       orderId,
       side: fills[0].side,
       totalBtc: roundAsset(totalBtc),
@@ -156,7 +156,17 @@ const getUnaccountedFills = async (exchange, fillLedger, manualTradeStore, optio
         timestamp: f.timestamp,
       })),
     };
+    const exchangeSize = exchangeSizeByOrder.get(orderId);
+    if (Number.isFinite(exchangeSize)) {
+      // Non-enumerable so IPC JSON and existing contract consumers stay unchanged,
+      // while incremental drift sweeps can re-check ledgerCoversExchangeSize accurately.
+      Object.defineProperty(order, 'exchangeSize', { value: exchangeSize });
+    }
+    return order;
   }).sort((a, b) => b.time < a.time ? -1 : b.time > a.time ? 1 : 0);
+
+  const rawCoveredThrough = /** @type {any} */ (normalizedFills).coveredThrough;
+  const coveredThrough = Number.isFinite(rawCoveredThrough) ? rawCoveredThrough : undefined;
 
   return {
     success: true,
@@ -166,6 +176,7 @@ const getUnaccountedFills = async (exchange, fillLedger, manualTradeStore, optio
     ledgerTotal: fillLedger.getFillCount(),
     unaccountedCount: unaccounted.length,
     unaccountedOrders: orders,
+    ...(coveredThrough !== undefined ? { coveredThrough } : {}),
   };
 };
 
