@@ -18,15 +18,16 @@ import WorkspaceTabs from '../ui/WorkspaceTabs'
 import { DARK_SURFACE_TOKENS } from '../ui/contrastTokens.mjs'
 import ScrollableTableRegion from '../ui/ScrollableTableRegion'
 import InfoTooltip from '../ui/InfoTooltip'
+import VirtualizedList from '../ui/VirtualizedList'
 import useServiceAction from '../../hooks/useServiceAction'
 import { useQueryTab } from '../../hooks/useQueryTab'
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useOwnedResource } from '../../hooks/useOwnedResource'
 import { useRealtimeConnection } from '../../hooks/useRealtimeConnection'
 import { useDraftConfig } from '../../hooks/useDraftConfig'
 import { useMutationLocks } from '../../hooks/useMutationLocks'
-import { apiFetch, apiGet, apiPost, apiPut, apiDelete, describeMutationFailure } from '../../utils/apiClient'
-import { describeActionFailure } from '../../utils/actionFailure.mjs'
+import { apiGet, apiPost, apiPut, apiDelete, describeMutationFailure } from '../../utils/apiClient'
+import { loadAlertPages } from '../../utils/pagedAlerts'
 import { formatOperatorErrorText, formatOperatorReason } from '../../utils/formatOperatorError.mjs'
 import { useNotify } from '../useToast'
 import { Link } from '../../lib/router'
@@ -54,7 +55,6 @@ const findActiveMatchingFund = (funds, venueId, pair) => {
 // rendering the old table.
 const DASHBOARD_VERSION = 5
 const ALERT_PAGE_LIMIT = 500
-const ALERT_RELOAD_CONCURRENCY = 4
 const MONITOR_EVENTS = ['arbitrage:status']
 // Ongoing open-alert measurements and cross-client dismiss/clear/retention/restore
 // broadcast `arbitrage:status` without `arbitrage:alert`, so keep status-triggered
@@ -105,24 +105,6 @@ const SETTINGS_FIELDS = [
   { key: 'maxAlerts', label: 'Max alerts retained' },
 ]
 
-async function fetchAlertPage(offset, options) {
-  let res
-  try {
-    res = await apiFetch(alertPageUrl(offset), { method: 'GET', signal: options?.signal })
-  } catch (err) {
-    if (err?.name === 'AbortError') throw err
-    return { ok: false, status: 0, data: null, error: err?.message || 'Network error' }
-  }
-  if (options?.signal?.aborted) {
-    throw Object.assign(new Error('Aborted'), { name: 'AbortError' })
-  }
-  const data = await res.json().catch(() => null)
-  const status = typeof res.status === 'number' ? res.status : (res.ok ? 200 : 0)
-  const ok = res.ok && data?.success !== false && data !== null
-  if (ok) return { ok, status, data, error: null }
-  return { ok, status, data, error: describeActionFailure(res.ok && data === null ? 0 : status, data) }
-}
-
 // Only treat a multi-page read as belonging to a known revision when every page
 // carries the exact same valid integer token; mixed revisions (including server
 // restarts like 10 -> 1) or missing tokens record null so the next status event
@@ -134,73 +116,25 @@ const consistentRevision = (current, candidate) => (
 )
 
 async function readAlertPages(options, pageCount) {
-  const first = await fetchAlertPage(0, options)
-  if (!first.ok) return first
-  const firstItems = Array.isArray(first.data?.items) ? first.data.items : []
-  const total = first.data?.total ?? firstItems.length
-  const pageSize = firstItems.length
-  const targetPages = pageSize > 0
-    ? Math.min(pageCount, Math.ceil(total / pageSize))
-    : 1
-  let alertRevision = Number.isInteger(first.data?.alertRevision) ? first.data.alertRevision : null
-
-  const pages = [firstItems]
-  if (targetPages > 1) {
-    const offsets = []
-    for (let page = 1; page < targetPages; page++) {
-      const offset = page * pageSize
-      if (offset >= total) break
-      offsets.push(offset)
-    }
-    if (offsets.length > 0) {
-      const results = new Array(offsets.length)
-      let nextIndex = 0
-      let failure = null
-      const worker = async () => {
-        while (!failure && !options?.signal?.aborted) {
-          const index = nextIndex
-          if (index >= offsets.length) break
-          nextIndex += 1
-          const result = await fetchAlertPage(offsets[index], options)
-          if (!result.ok) {
-            if (!failure) failure = result
-            return
-          }
-          results[index] = result.data
-        }
-      }
-      const workers = Array.from(
-        { length: Math.min(ALERT_RELOAD_CONCURRENCY, offsets.length) },
-        worker,
-      )
-      await Promise.all(workers)
-      if (options?.signal?.aborted) {
-        const error = new Error('Aborted')
-        error.name = 'AbortError'
-        throw error
-      }
-      if (failure) return failure
-      for (const data of results) {
-        if (!data) {
-          alertRevision = null
-          continue
-        }
-        pages.push(Array.isArray(data.items) ? data.items : [])
-        alertRevision = consistentRevision(alertRevision, data.alertRevision)
-      }
-    }
-  }
-
-  const alertsById = new Map()
-  for (const items of pages) {
-    for (const alert of items) alertsById.set(alert.id, alert)
-  }
+  let alertRevision = null
+  const loaded = await loadAlertPages({
+    pageUrl: alertPageUrl,
+    pageCount,
+    requestOptions: options,
+    onFirstPage: (data) => {
+      alertRevision = Number.isInteger(data?.alertRevision) ? data.alertRevision : null
+    },
+    onPage: (data) => {
+      alertRevision = data ? consistentRevision(alertRevision, data.alertRevision) : null
+    },
+  })
+  if (!loaded.ok) return loaded
   return {
     ok: true,
     data: {
-      alerts: [...alertsById.values()],
-      alertTotal: total,
-      loadedPages: Math.max(1, targetPages),
+      alerts: loaded.data.items,
+      alertTotal: loaded.data.total,
+      loadedPages: loaded.data.loadedPages,
       alertRevision,
     },
   }
@@ -221,7 +155,7 @@ async function readMonitor(options) {
   }
 }
 
-function OpportunityCard({
+export const OpportunityCard = memo(function OpportunityCard({
   alert,
   onDismiss,
   dismissing = false,
@@ -309,9 +243,9 @@ function OpportunityCard({
       </div>
     </div>
   )
-}
+})
 
-function VenueCard({ venue, status, alertBps, monitorEnabled = true, findMatchingFund, onOpenVenueSettings }) {
+export const VenueCard = memo(function VenueCard({ venue, status, alertBps, monitorEnabled = true, findMatchingFund, onOpenVenueSettings }) {
   const headingId = useId()
   const analysis = venue?.analysis
   const home = analysis?.home ?? DEFAULT_HOME_CURRENCY
@@ -477,7 +411,9 @@ function VenueCard({ venue, status, alertBps, monitorEnabled = true, findMatchin
       )}
     </Card>
   )
-}
+})
+
+const EMPTY_VALIDATION_ERRORS = {}
 
 const SETTINGS_RULES = Object.fromEntries(
   SETTINGS_FIELDS.map(({ key }) => [key, arbitrageSection.schema[key]]),
@@ -551,6 +487,7 @@ export default function ArbitrageDashboard({ funds = [] } = {}) {
   const [historyTypeFilter, setHistoryTypeFilter] = useState('all')
   const [historySearch, setHistorySearch] = useState('')
   const [historyServerAlerts, setHistoryServerAlerts] = useState(null)
+  const [historyServerSnapshot, setHistoryServerSnapshot] = useState(null)
   const [historyServerTotal, setHistoryServerTotal] = useState(0)
   const [historyServerLoading, setHistoryServerLoading] = useState(false)
   const [historyServerLoadingMore, setHistoryServerLoadingMore] = useState(false)
@@ -560,7 +497,7 @@ export default function ArbitrageDashboard({ funds = [] } = {}) {
   const [polling, setPolling] = useState(false)
   const [clearHistoryOpen, setClearHistoryOpen] = useState(false)
   const [clearHistoryError, setClearHistoryError] = useState('')
-  const { isLocked, isBusy, runLocked } = useMutationLocks()
+  const { isLocked, hasLock, isBusy, hasBusy, runLocked } = useMutationLocks()
   const confirmedConfig = useRef(null)
   const [configWarning, setConfigWarning] = useState(null)
   const [showDismissed, setShowDismissed] = useState(false)
@@ -643,8 +580,11 @@ export default function ArbitrageDashboard({ funds = [] } = {}) {
     return `/api/arbitrage/alerts?${params.toString()}`
   }, [historyStatusFilter, historyTypeFilter])
 
+  const historyFilterKey = hasServerHistoryFilter && activeTab === 'monitor' ? buildHistoryAlertsUrl(0) : ''
+  const currentHistoryFilterRef = useRef(historyFilterKey)
+  useLayoutEffect(() => { currentHistoryFilterRef.current = historyFilterKey }, [historyFilterKey])
   const fetchFilteredHistory = useCallback(async () => {
-    if (!hasServerHistoryFilter || activeTab !== 'monitor') return null
+    if (!historyFilterKey || currentHistoryFilterRef.current !== historyFilterKey) return null
     historyFetchControllerRef.current?.abort()
     historyLoadMoreControllerRef.current?.abort()
     historyLoadMoreControllerRef.current = null
@@ -662,11 +602,12 @@ export default function ArbitrageDashboard({ funds = [] } = {}) {
       }
       const items = result.data.items
       setHistoryServerAlerts(items)
+      setHistoryServerSnapshot({ key: historyFilterKey, revision: result.data.alertRevision })
       setHistoryServerTotal(result.data.total ?? items.length)
       setHistoryServerError(null)
       return result.data
     } catch (error) {
-      if (error?.name !== 'AbortError') {
+      if (error?.name !== 'AbortError' && !controller.signal.aborted && historyFetchControllerRef.current === controller) {
         setHistoryServerError(error?.message || 'Could not load filtered alerts.')
       }
       return null
@@ -676,7 +617,7 @@ export default function ArbitrageDashboard({ funds = [] } = {}) {
         setHistoryServerLoading(false)
       }
     }
-  }, [hasServerHistoryFilter, activeTab, buildHistoryAlertsUrl])
+  }, [historyFilterKey, buildHistoryAlertsUrl])
 
   useEffect(() => {
     if (!hasServerHistoryFilter || activeTab !== 'monitor') {
@@ -686,6 +627,7 @@ export default function ArbitrageDashboard({ funds = [] } = {}) {
       historyLoadMoreControllerRef.current = null
       if (!hasServerHistoryFilter) {
         setHistoryServerAlerts(null)
+        setHistoryServerSnapshot(null)
         setHistoryServerTotal(0)
         setHistoryServerError(null)
       }
@@ -720,18 +662,22 @@ export default function ArbitrageDashboard({ funds = [] } = {}) {
   }, [])
 
   const loadError = monitorError || (activeTab === 'monitor' ? alertsError : null)
-  const refreshAll = () => Promise.all([
+  const refreshFilteredRef = useRef(fetchFilteredHistory)
+  useLayoutEffect(() => { refreshFilteredRef.current = fetchFilteredHistory }, [fetchFilteredHistory])
+  const refreshAll = useCallback(() => Promise.all([
     reloadMonitor(),
     reloadAlerts(),
-    hasServerHistoryFilter ? fetchFilteredHistory() : Promise.resolve(null),
-  ])
+    refreshFilteredRef.current(),
+  ]), [reloadMonitor, reloadAlerts])
+  const historyFilterCurrent = historyServerSnapshot?.key === historyFilterKey
+  const historyMutationBlocked = hasServerHistoryFilter && (!historyFilterCurrent || historyServerLoading || historyServerLoadingMore || Boolean(historyServerError))
   const retryLoad = () => Promise.all([
     monitorError ? reloadMonitor() : Promise.resolve(null),
     alertsError && activeTab === 'monitor' ? reloadAlerts() : Promise.resolve(null),
   ])
 
   const loadMoreFilteredHistory = async () => {
-    if (historyLoadMoreControllerRef.current || !historyServerAlerts) return
+    if (historyMutationBlocked || historyLoadMoreControllerRef.current || !historyServerAlerts) return
     const controller = new AbortController()
     historyLoadMoreControllerRef.current = controller
     setHistoryServerLoadingMore(true)
@@ -740,6 +686,11 @@ export default function ArbitrageDashboard({ funds = [] } = {}) {
       if (controller.signal.aborted || historyLoadMoreControllerRef.current !== controller) return
       if (!result.ok || !Array.isArray(result.data?.items)) {
         notify('error', describeMutationFailure(result, 'Could not load more alerts'))
+        return
+      }
+      if ((Number.isInteger(historyServerSnapshot?.revision) || Number.isInteger(result.data.alertRevision))
+        && historyServerSnapshot?.revision !== result.data.alertRevision) {
+        await fetchFilteredHistory()
         return
       }
       const items = result.data.items
@@ -752,7 +703,7 @@ export default function ArbitrageDashboard({ funds = [] } = {}) {
         return next
       })
     } catch (error) {
-      if (error?.name !== 'AbortError') {
+      if (error?.name !== 'AbortError' && !controller.signal.aborted && historyLoadMoreControllerRef.current === controller) {
         notify('error', formatOperatorErrorText(error?.message || 'Could not load more alerts'))
       }
     } finally {
@@ -770,7 +721,7 @@ export default function ArbitrageDashboard({ funds = [] } = {}) {
     const epoch = alertsReloadEpochRef.current
     setLoadingMore(true)
     try {
-      const result = await fetchAlertPage(alerts.length, { signal: controller.signal })
+      const result = await apiGet(alertPageUrl(alerts.length), { signal: controller.signal, throwIfAborted: true })
       if (controller.signal.aborted || loadMoreControllerRef.current !== controller || alertsReloadEpochRef.current !== epoch) return
       if (!result.ok) {
         notify('error', describeMutationFailure(result, 'Could not load more alerts'))
@@ -835,13 +786,18 @@ export default function ArbitrageDashboard({ funds = [] } = {}) {
     }
   }
 
-  const handleDismiss = (id) => runLocked(`dismiss:${id}`, async () => {
+  const handleDismiss = useCallback((id) => {
+    if (isLocked('dismiss-watch-only') || isLocked('dismiss-filtered')) return
+    return runLocked(`dismiss:${id}`, async () => {
     const result = await apiPost(`/api/arbitrage/dismiss/${encodeURIComponent(id)}`)
     if (!result.ok) notify('error', describeMutationFailure(result, 'Could not dismiss'))
     await refreshAll()
   })
+  }, [runLocked, notify, refreshAll, isLocked])
 
-  const handleDismissAllWatchOnly = () => runLocked('dismiss-watch-only', async () => {
+  const handleDismissAllWatchOnly = () => {
+    if (hasLock(key => key.startsWith('dismiss:') || key === 'dismiss-filtered')) return
+    return runLocked('dismiss-watch-only', async () => {
     const ids = openDislocations.map(a => a.id)
     if (ids.length === 0) return
     const result = await apiPost('/api/arbitrage/dismiss-all', { ids })
@@ -850,9 +806,12 @@ export default function ArbitrageDashboard({ funds = [] } = {}) {
       return
     }
     await refreshAll()
-  })
+    })
+  }
 
-  const handleDismissFilteredHistory = () => runLocked('dismiss-filtered', async () => {
+  const handleDismissFilteredHistory = () => {
+    if (historyMutationBlocked || hasLock(key => key.startsWith('dismiss:') || key === 'dismiss-watch-only')) return
+    return runLocked('dismiss-filtered', async () => {
     const ids = filteredHistory.filter(a => !a.dismissed).map(a => a.id)
     if (ids.length === 0) return
     const result = await apiPost('/api/arbitrage/dismiss-all', { ids })
@@ -861,7 +820,8 @@ export default function ArbitrageDashboard({ funds = [] } = {}) {
       return
     }
     await refreshAll()
-  })
+    })
+  }
 
   const handleOpenVenueSettings = useCallback((venueId) => {
     setFocusedVenueId(venueId || null)
@@ -931,15 +891,24 @@ export default function ArbitrageDashboard({ funds = [] } = {}) {
     return baseline
   }
 
-  const { draft, baseline, dirty, saving, setField, reset, submit } = useDraftConfig({ saved: settingsDraft(config), save: saveSettings })
-  const allValidationErrors = validateArbitrageDraft(draft, baseline)
+  const savedSettings = useMemo(() => settingsDraft(config), [config])
+  const { draft, baseline, dirty, saving, setField, reset, submit } = useDraftConfig({ saved: savedSettings, save: saveSettings })
+  const allValidationErrors = useMemo(
+    () => (activeTab === 'settings' ? validateArbitrageDraft(draft, baseline) : EMPTY_VALIDATION_ERRORS),
+    [activeTab, draft, baseline],
+  )
   const settingsHome = draft && !allValidationErrors.homeCurrency ? draft.homeCurrency : baseline?.homeCurrency
   const settingsUnit = !settingsHome || settingsHome === 'USD' ? '$' : settingsHome
-  const validationErrors = Object.fromEntries(
-    Object.entries(allValidationErrors).filter(([key]) => (
-      key === 'pollIntervalMs' || key === 'referenceFxRefreshMs' || attemptedSave || touched.has(key)
-    )),
-  )
+  const validationErrors = useMemo(() => {
+    if (activeTab !== 'settings') return EMPTY_VALIDATION_ERRORS
+    const entries = Object.entries(allValidationErrors)
+    if (entries.length === 0) return EMPTY_VALIDATION_ERRORS
+    return Object.fromEntries(
+      entries.filter(([key]) => (
+        key === 'pollIntervalMs' || key === 'referenceFxRefreshMs' || attemptedSave || touched.has(key)
+      )),
+    )
+  }, [activeTab, allValidationErrors, attemptedSave, touched])
   const hasVisibleErrors = Object.keys(validationErrors).length > 0
   const markTouched = key => {
     setTouched(prev => (prev.has(key) ? prev : new Set(prev).add(key)))
@@ -978,15 +947,23 @@ export default function ArbitrageDashboard({ funds = [] } = {}) {
   }
 
   // Dismissed alerts drop out of both lists; one collapsed toggle brings them back.
-  const visible = (alerts || []).filter(a => !a.dismissed)
-  const dismissed = (alerts || []).filter(a => a.dismissed)
-  const openAlerts = visible.filter(a => a.status === 'open')
-  const openOpportunities = openAlerts.filter(a => a.type === 'opportunity')
-  const openDislocations = openAlerts.filter(a => a.type === 'dislocation')
-  const history = visible.filter(a => a.status !== 'open')
-  const historyBase = hasServerHistoryFilter
-    ? (historyServerAlerts || []).filter(a => !a.dismissed)
-    : history
+  const { openOpportunities, openDislocations, history, dismissed, hasClearableHistory } = useMemo(() => {
+    const openOpportunities = [], openDislocations = [], history = [], dismissed = []
+    let dismissedClosedCount = 0
+    for (const alert of alerts || []) {
+      if (alert.dismissed) {
+        dismissed.push(alert)
+        if (alert.status !== 'open') dismissedClosedCount += 1
+      } else if (alert.status === 'open') {
+        if (alert.type === 'opportunity') openOpportunities.push(alert)
+        else if (alert.type === 'dislocation') openDislocations.push(alert)
+      } else history.push(alert)
+    }
+    return { openOpportunities, openDislocations, history, dismissed, hasClearableHistory: history.length + dismissedClosedCount > 0 }
+  }, [alerts])
+  const historyBase = useMemo(() => hasServerHistoryFilter
+    ? (historyFilterCurrent ? (historyServerAlerts || []).filter(a => !a.dismissed) : [])
+    : history, [hasServerHistoryFilter, historyFilterCurrent, historyServerAlerts, history])
   const normalizedHistorySearch = historySearch.trim().toLowerCase()
   const filteredHistory = useMemo(() => {
     if (!normalizedHistorySearch) return historyBase
@@ -998,9 +975,15 @@ export default function ArbitrageDashboard({ funds = [] } = {}) {
       alert.current?.sellPair,
     ].some(value => typeof value === 'string' && value.toLowerCase().includes(normalizedHistorySearch)))
   }, [historyBase, normalizedHistorySearch])
-  const historyListLoaded = hasServerHistoryFilter ? historyServerAlerts !== null : Boolean(alerts)
+  const historyListLoaded = hasServerHistoryFilter ? historyFilterCurrent && historyServerAlerts !== null : Boolean(alerts)
   const historyListTotal = hasServerHistoryFilter ? historyServerTotal : (alertTotal ?? 0)
   const historyListRawCount = hasServerHistoryFilter ? (historyServerAlerts?.length ?? 0) : (alerts?.length ?? 0)
+  const renderOpportunityCard = useCallback(a => (
+    <OpportunityCard alert={a} onDismiss={handleDismiss} dismissing={isBusy(`dismiss:${a.id}`)} dismissingBulk={isBusy('dismiss-filtered') || isBusy('dismiss-watch-only')} matchingFund={findMatchingFund(a.venue, a.pair)} onOpenVenueSettings={handleOpenVenueSettings} />
+  ), [handleDismiss, isBusy, findMatchingFund, handleOpenVenueSettings])
+  const renderHistoryCard = useCallback(a => (
+    <OpportunityCard alert={a} onDismiss={handleDismiss} dismissing={isBusy(`dismiss:${a.id}`)} dismissingBulk={isBusy('dismiss-filtered') || isBusy('dismiss-watch-only') || historyMutationBlocked} matchingFund={findMatchingFund(a.venue, a.pair)} onOpenVenueSettings={handleOpenVenueSettings} />
+  ), [handleDismiss, isBusy, historyMutationBlocked, findMatchingFund, handleOpenVenueSettings])
   const enabled = Boolean(config?.enabled)
   const openOpportunityCount = activeTab === 'monitor' && alerts
     ? openOpportunities.length
@@ -1131,16 +1114,7 @@ export default function ArbitrageDashboard({ funds = [] } = {}) {
                   <p className="text-sm text-gray-400">No executable cross-pair opportunities right now.</p>
                 )
               )}
-              {openOpportunities.map(a => (
-                <OpportunityCard
-                  key={a.id}
-                  alert={a}
-                  onDismiss={handleDismiss}
-                  dismissing={isBusy(`dismiss:${a.id}`)}
-                  matchingFund={findMatchingFund(a.venue, a.pair)}
-                  onOpenVenueSettings={handleOpenVenueSettings}
-                />
-              ))}
+              <VirtualizedList items={openOpportunities} renderItem={renderOpportunityCard} ariaLabel="Open opportunities" />
             </section>
           </PanelErrorBoundary>
 
@@ -1152,12 +1126,12 @@ export default function ArbitrageDashboard({ funds = [] } = {}) {
                 {Array.from({ length: 4 }, (_, index) => (
                   <div key={index} aria-hidden="true" className="bg-gray-800 rounded-lg p-4 border border-gray-700 space-y-4">
                     <div className="flex items-center justify-between gap-2">
-                      <div className="h-4 w-28 rounded bg-gray-700/80 motion-safe:animate-pulse" />
-                      <div className="h-3 w-20 rounded bg-gray-700/70 motion-safe:animate-pulse" />
+                      <div className="h-4 w-28 rounded-sm bg-gray-700/80 motion-safe:animate-pulse" />
+                      <div className="h-3 w-20 rounded-sm bg-gray-700/70 motion-safe:animate-pulse" />
                     </div>
                     <div className="space-y-2.5">
-                      <div className="h-3.5 w-full rounded bg-gray-700/70 motion-safe:animate-pulse" />
-                      <div className="h-3.5 w-5/6 rounded bg-gray-700/60 motion-safe:animate-pulse" />
+                      <div className="h-3.5 w-full rounded-sm bg-gray-700/70 motion-safe:animate-pulse" />
+                      <div className="h-3.5 w-5/6 rounded-sm bg-gray-700/60 motion-safe:animate-pulse" />
                     </div>
                   </div>
                 ))}
@@ -1194,6 +1168,7 @@ export default function ArbitrageDashboard({ funds = [] } = {}) {
                   <Button
                     onClick={handleDismissAllWatchOnly}
                     loading={isBusy('dismiss-watch-only')}
+                    disabled={hasBusy(key => key.startsWith('dismiss:') || key === 'dismiss-filtered')}
                     variant="quiet"
                     size="xs"
                     touchTarget="always"
@@ -1203,17 +1178,7 @@ export default function ArbitrageDashboard({ funds = [] } = {}) {
                   </Button>
                 </div>
                 <p className="text-xs text-gray-400">Pairs with no round trip on their exchange whose book is still tight. Informational, not actionable.</p>
-                {openDislocations.map(a => (
-                  <OpportunityCard
-                    key={a.id}
-                    alert={a}
-                    onDismiss={handleDismiss}
-                    dismissing={isBusy(`dismiss:${a.id}`)}
-                    dismissingBulk={isBusy('dismiss-watch-only')}
-                    matchingFund={findMatchingFund(a.venue, a.pair)}
-                    onOpenVenueSettings={handleOpenVenueSettings}
-                  />
-                ))}
+                <VirtualizedList items={openDislocations} renderItem={renderOpportunityCard} ariaLabel="Watch-only dislocations" />
               </section>
             </PanelErrorBoundary>
           )}
@@ -1284,6 +1249,7 @@ export default function ArbitrageDashboard({ funds = [] } = {}) {
                     <Button
                       onClick={handleDismissFilteredHistory}
                       loading={isBusy('dismiss-filtered')}
+                      disabled={historyMutationBlocked || hasBusy(key => key.startsWith('dismiss:') || key === 'dismiss-watch-only')}
                       variant="quiet"
                       size="xs"
                       touchTarget="always"
@@ -1292,7 +1258,7 @@ export default function ArbitrageDashboard({ funds = [] } = {}) {
                       Dismiss filtered ({filteredHistory.length})
                     </Button>
                   )}
-                  {history.length + dismissed.filter(a => a.status !== 'open').length > 0 && (
+                  {hasClearableHistory && (
                     <Button onClick={() => { setClearHistoryError(''); setClearHistoryOpen(true) }} disabled={isBusy('clear-history')} variant="quiet-danger" size="xs" touchTarget="always">Clear history</Button>
                   )}
                 </div>
@@ -1323,17 +1289,7 @@ export default function ArbitrageDashboard({ funds = [] } = {}) {
                   <p className="text-sm text-gray-400">No closed alerts yet.</p>
                 )
               )}
-              {filteredHistory.map(a => (
-                <OpportunityCard
-                  key={a.id}
-                  alert={a}
-                  onDismiss={handleDismiss}
-                  dismissing={isBusy(`dismiss:${a.id}`)}
-                  dismissingBulk={isBusy('dismiss-filtered')}
-                  matchingFund={findMatchingFund(a.venue, a.pair)}
-                  onOpenVenueSettings={handleOpenVenueSettings}
-                />
-              ))}
+              <VirtualizedList items={filteredHistory} renderItem={renderHistoryCard} ariaLabel="Alert history" />
               {historyListLoaded && historyListTotal > historyListRawCount && (
                 <div className="flex flex-wrap items-center gap-3">
                   <span className="text-sm text-gray-400">Showing {historyListRawCount} of {historyListTotal} alerts</span>
@@ -1365,15 +1321,7 @@ export default function ArbitrageDashboard({ funds = [] } = {}) {
                 <Button onClick={() => setShowDismissed(v => !v)} aria-expanded={showDismissed} variant="quiet" size="xs" touchTarget="always">
                   {showDismissed ? 'Hide' : 'Show'} {plural(dismissed.length, 'dismissed alert')}
                 </Button>
-                {showDismissed && dismissed.map(a => (
-                  <OpportunityCard
-                    key={a.id}
-                    alert={a}
-                    onDismiss={handleDismiss}
-                    matchingFund={findMatchingFund(a.venue, a.pair)}
-                    onOpenVenueSettings={handleOpenVenueSettings}
-                  />
-                ))}
+                {showDismissed && <VirtualizedList items={dismissed} renderItem={renderOpportunityCard} ariaLabel="Dismissed alerts" />}
               </section>
             </PanelErrorBoundary>
           )}
@@ -1490,8 +1438,8 @@ export default function ArbitrageDashboard({ funds = [] } = {}) {
                     <span className="sr-only">Loading alert settings...</span>
                     {Array.from({ length: SETTINGS_FIELDS.length + 4 }, (_, index) => (
                       <div key={index} aria-hidden="true" className="space-y-2">
-                        <div className="h-3 w-32 rounded bg-gray-700/80 motion-safe:animate-pulse" />
-                        <div className="h-9 w-full rounded bg-gray-700/60 border border-gray-700 motion-safe:animate-pulse" />
+                        <div className="h-3 w-32 rounded-sm bg-gray-700/80 motion-safe:animate-pulse" />
+                        <div className="h-9 w-full rounded-sm bg-gray-700/60 border border-gray-700 motion-safe:animate-pulse" />
                       </div>
                     ))}
                   </div>

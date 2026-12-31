@@ -226,13 +226,13 @@ describe('createEngineLocks — constants', () => {
 });
 
 /** A promise plus its resolver, for holding a lock open deterministically. */
-const { deferred } = require('./helpers/deferred');
 
 describe('createEngineLocks — ladder lock (#766)', () => {
   it('queues a second sweep behind the first instead of refusing it', async () => {
     const locks = createEngineLocks({ ladderPollMs: 1 });
     const order = [];
-    const gate = deferred();
+    /** @type {PromiseWithResolvers<void>} */
+    const gate = Promise.withResolvers();
     const first = locks.withLadderLock(async () => {
       order.push('first:start');
       await gate.promise;
@@ -259,7 +259,8 @@ describe('createEngineLocks — ladder lock (#766)', () => {
   it('serves waiters in FIFO order', async () => {
     const locks = createEngineLocks({ ladderPollMs: 1 });
     const order = [];
-    const gate = deferred();
+    /** @type {PromiseWithResolvers<void>} */
+    const gate = Promise.withResolvers();
     const holder = locks.withLadderLock(() => gate.promise);
     const waiters = ['a', 'b', 'c'].map((n) => locks.withLadderLock(async () => {
       order.push(`${n}:start`);
@@ -294,7 +295,8 @@ describe('createEngineLocks — ladder lock (#766)', () => {
   it('does not let work the holder left running reenter after it released', async () => {
     const locks = createEngineLocks({ ladderPollMs: 1 });
     const order = [];
-    const leak = deferred();
+    /** @type {PromiseWithResolvers<void>} */
+    const leak = Promise.withResolvers();
     let leaked;
     await locks.withLadderLock(async () => {
       // Fire-and-forget work spawned inside the holder inherits its context.
@@ -303,7 +305,8 @@ describe('createEngineLocks — ladder lock (#766)', () => {
         return locks.withLadderLock(async () => { order.push('leaked'); });
       })();
     });
-    const gate = deferred();
+    /** @type {PromiseWithResolvers<void>} */
+    const gate = Promise.withResolvers();
     const second = locks.withLadderLock(async () => {
       order.push('second:start');
       await gate.promise;
@@ -327,7 +330,8 @@ describe('createEngineLocks — ladder lock (#766)', () => {
 
   it('wait:false refuses while busy and takes the lock when free', async () => {
     const locks = createEngineLocks();
-    const gate = deferred();
+    /** @type {PromiseWithResolvers<void>} */
+    const gate = Promise.withResolvers();
     const holder = locks.withLadderLock(() => gate.promise);
     let ran = false;
     const refused = await locks.withLadderLock(async () => { ran = true; }, { wait: false });
@@ -345,7 +349,8 @@ describe('createEngineLocks — ladder lock (#766)', () => {
       sleep: async (ms) => { slept += ms; await tick(); },
       logWarn: (msg) => warnings.push(msg),
     });
-    const gate = deferred();
+    /** @type {PromiseWithResolvers<void>} */
+    const gate = Promise.withResolvers();
     const holder = locks.withLadderLock(() => gate.promise);
     let ran = false;
     await locks.withMergeLock(async () => {
@@ -362,7 +367,8 @@ describe('createEngineLocks — ladder lock (#766)', () => {
   it('a caller inside a merge takes a free ladder lock (so later sweeps queue behind it)', async () => {
     const locks = createEngineLocks({ ladderPollMs: 1 });
     const order = [];
-    const gate = deferred();
+    /** @type {PromiseWithResolvers<void>} */
+    const gate = Promise.withResolvers();
     const merge = locks.withMergeLock(() => locks.withLadderLock(async () => {
       order.push('merge-reset:start');
       await gate.promise;
@@ -387,7 +393,8 @@ describe('createEngineLocks — ladder lock (#766)', () => {
       sleep: async (ms) => { nowMs += ms; },
       logWarn: (msg) => warnings.push(msg),
     });
-    const stuck = deferred();
+    /** @type {PromiseWithResolvers<void>} */
+    const stuck = Promise.withResolvers();
     const holder = locks.withLadderLock(() => stuck.promise);
     let ran = false;
     await locks.withLadderLock(async () => { ran = true; }, { onTimeout: 'proceed', label: 'Cycle reset', exchange: 'gemini' });
@@ -406,7 +413,8 @@ describe('createEngineLocks — ladder lock (#766)', () => {
       now: () => nowMs,
       sleep: async (ms) => { if (clockRuns) nowMs += ms; else await tick(); },
     });
-    const stuck = deferred();
+    /** @type {PromiseWithResolvers<void>} */
+    const stuck = Promise.withResolvers();
     const holder = locks.withLadderLock(() => stuck.promise);
     await locks.withLadderLock(async () => 'reset', { onTimeout: 'proceed' });
     clockRuns = false;
@@ -428,7 +436,8 @@ describe('createEngineLocks — ladder lock (#766)', () => {
       now: () => nowMs,
       sleep: async (ms) => { if (clockRuns) nowMs += ms; else await tick(); },
     });
-    const stuck = deferred();
+    /** @type {PromiseWithResolvers<void>} */
+    const stuck = Promise.withResolvers();
     const holder = locks.withLadderLock(() => stuck.promise);
     let ran = false;
     const refused = await locks.withLadderLock(async () => { ran = true; }, { onTimeout: 'refuse' });
@@ -455,7 +464,8 @@ describe('createEngineLocks — ladder lock deadlock-freedom (#766)', () => {
   it('a TP fill waiting on the ladder lock does not block the holder\'s own mid-cancel fill booking', async () => {
     const locks = createEngineLocks({ ladderPollMs: 1, fillPollMs: 1 });
     const order = [];
-    const placement = deferred();
+    /** @type {PromiseWithResolvers<void>} */
+    const placement = Promise.withResolvers();
     const rebuild = locks.withLadderLock(async () => {
       order.push('rebuild:cancel');
       // The sweep books a rung that filled mid-cancel through the fill gate.
@@ -480,7 +490,8 @@ describe('createEngineLocks — ladder lock deadlock-freedom (#766)', () => {
 
   it('a merge started while a TP fill waits on the ladder lock is not blocked by either', async () => {
     const locks = createEngineLocks({ ladderPollMs: 1, fillPollMs: 1 });
-    const placement = deferred();
+    /** @type {PromiseWithResolvers<void>} */
+    const placement = Promise.withResolvers();
     const rebuild = locks.withLadderLock(() => placement.promise);
     const tpFill = locks.withFillGate(() => locks.withLadderLock(async () => 'reset'));
     await tick();
@@ -498,7 +509,8 @@ describe('createEngineLocks — refuseDuringFill (#3166)', () => {
 
   it('refuses a merge while a fill is being handled, with an operator message', async () => {
     const locks = createEngineLocks({ fillPollMs: 1 });
-    const gate = deferred();
+    /** @type {PromiseWithResolvers<void>} */
+    const gate = Promise.withResolvers();
     const fill = locks.withFillGate(() => gate.promise);
     const refused = await locks.withMergeLock(async () => assert.fail('must not run'), refuse);
     assert.deepEqual(refused, { success: false, message: 'An order fill is being processed — try again in a few seconds' });
@@ -509,8 +521,10 @@ describe('createEngineLocks — refuseDuringFill (#3166)', () => {
 
   it('a nested merge ignores a fill waiting on this hold, but stops once one outwaited it', async () => {
     const locks = createEngineLocks({ fillWaitMs: 30, fillPollMs: 1, logWarn() {} });
-    const gate = deferred();
-    const entered = deferred();
+    /** @type {PromiseWithResolvers<void>} */
+    const gate = Promise.withResolvers();
+    /** @type {PromiseWithResolvers<void>} */
+    const entered = Promise.withResolvers();
     /** @type {Promise<any>|undefined} */
     let fill;
     await locks.withMergeLock(async () => {
@@ -529,7 +543,8 @@ describe('createEngineLocks — backup fence (#1945)', () => {
 
   it('parks new top-level writers until release, while a nested writer runs through', async () => {
     const locks = createEngineLocks();
-    const inner = deferred();
+    /** @type {PromiseWithResolvers<void>} */
+    const inner = Promise.withResolvers();
     const order = [];
     const outer = locks.withBackupFence(async () => {
       await inner.promise;
@@ -549,7 +564,8 @@ describe('createEngineLocks — backup fence (#1945)', () => {
 
   it('waitForBackupIdle waits for writers past the fence and times out on a hung one', async () => {
     const locks = createEngineLocks();
-    const gate = deferred();
+    /** @type {PromiseWithResolvers<void>} */
+    const gate = Promise.withResolvers();
     const writer = locks.withFillGate(() => gate.promise, { orderId: 'held-1' });
     await tick();
     locks.holdBackupFence();
@@ -611,7 +627,8 @@ describe('createEngineLocks — backup fence (#1945)', () => {
 
   it('an entry admitted before the hold sets its flag synchronously and is waited for', async () => {
     const locks = createEngineLocks();
-    const gate = deferred();
+    /** @type {PromiseWithResolvers<void>} */
+    const gate = Promise.withResolvers();
     const entry = locks.withEntryLock(() => gate.promise);
     assert.equal(locks.isEntryInProgress(), true);
     locks.holdBackupFence();

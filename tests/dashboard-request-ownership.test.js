@@ -1,6 +1,5 @@
 const assert = require('node:assert/strict')
 const { describe, it } = require('node:test')
-const { deferred } = require('./helpers/deferred')
 
 // Exercises the real request owner used by RegimeDashboard's fills reads and the
 // UpDown dashboard's status reads (#508) with deferred fetch promises, so every
@@ -21,7 +20,7 @@ const createHarness = async () => {
   const calls = []
   const owner = createRequestOwner({
     fetchImpl: (url, options = {}) => {
-      const call = { url, signal: options.signal, ...deferred() }
+      const call = { url, signal: options.signal, ...Promise.withResolvers() }
       calls.push(call)
       return call.promise
     },
@@ -146,7 +145,7 @@ describe('dashboard request ownership', () => {
     const stale = fetchStatus()
     await flush()
 
-    const body = deferred()
+    const body = Promise.withResolvers()
     calls[0].resolve({ ok: true, json: () => body.promise })
     await flush()
 

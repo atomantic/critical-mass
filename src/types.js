@@ -214,6 +214,15 @@
  * @typedef {Object} CancelResult
  * @property {boolean} success - Whether cancellation was successful
  * @property {string} [errorMessage]
+ * @property {OrderDetails} [order] - Authoritative terminal order details when returned directly by the cancel endpoint (e.g., Gemini)
+ */
+
+/**
+ * @typedef {Object} BatchCancelItemResult
+ * @property {string} orderId - Order ID submitted for cancellation
+ * @property {boolean} success - Whether cancellation was acknowledged for this order
+ * @property {string} [errorMessage] - Failure reason reported by the exchange
+ * @property {OrderDetails} [order] - Authoritative terminal order details when returned directly by the cancel endpoint
  */
 
 // ============================================================================
@@ -367,6 +376,7 @@
  * @property {string|null} [lifecycleReason]
  * @property {number|null} [lifecycleClosedCycle]
  * @property {boolean} [ledgerDriftAlerted] - A `ledger_drift` alert was sent and the drift has not cleared
+ * @property {FillDriftSweepState|null} [fillDriftSweep] - Persisted incremental ledger-drift sweep cursor; null until first complete sweep
  * @property {number} [ladderLowerBound] - Current ladder lower bound price
  * @property {'ladder'|'reactive'|null} [entryModeOverride] - One-off mode set from the fund page, never saved to config: 'ladder' ends when that ladder's last rung fills or it is cancelled, 'reactive' lasts until the cycle resets
  * @property {boolean} [ladderFallbackOpened] - The cycle's position was opened by a Cash Pacing single order placed instead of a ladder, so the cycle stays in ladder mode; cleared on cycle reset
@@ -606,9 +616,11 @@
  * @property {(productId: string, baseAmount: number, price: number, options?: {postOnly?: boolean, clientOrderId?: string}) => Promise<LimitBuyResult>} placeLimitBuy - Place limit buy
  * @property {(productId: string, baseAmount: number, price: number, options?: {postOnly?: boolean, clientOrderId?: string}) => Promise<LimitSellResult>} placeLimitSell - Place limit sell
  * @property {(orderId: string) => Promise<OrderDetails>} getOrder - Get order details
+ * @property {(orderIds: string[]) => Promise<OrderDetails[] & {incomplete?: boolean}>} [getOrders] - Optional batch order lookup by ID (Coinbase)
  * @property {(clientOrderId: string, productId?: string|null, options?: {placedAt?: number}) => Promise<OrderDetails|null>} findOrderByClientOrderId - Resolve an ambiguous placement by the client order id we sent (placedAt: dispatch time in ms, lets history-scanning adapters bound the search); null only when the exchange positively has no such order
  * @property {(productId: string) => Promise<OpenOrder[] & {incomplete?: boolean}>} getOpenOrders - Get open orders
  * @property {(orderId: string) => Promise<CancelResult>} cancelOrder - Cancel an order
+ * @property {(orderIds: string[]) => Promise<BatchCancelItemResult[]>} [cancelOrders] - Optional batch cancel (Coinbase)
  * @property {(orderId: string) => Promise<OrderFill[]>} getOrderFills - Get order fills
  * @property {(productId: string|undefined, startTimestampMs: number, options?: ReconciliationScanOptions) => Promise<ReconciliationFill[] & {incomplete?: boolean, coveredThrough?: number}>} getReconciliationFills - Get normalized historical fills for ledger reconciliation; resolves only with the complete requested range. The array may carry non-enumerable `incomplete` (the history may be truncated) and `coveredThrough` (optional ms upper bound of the requested scan range, independent of fill indexing)
  * @property {(productId: string, start: number, end: number, granularity: string) => Promise<Candle[]>} getCandles - Get candles
@@ -723,6 +735,17 @@
  * @property {string[]} orderIds - Up to 20 order ids
  * @property {FillDriftOwn} own
  * @property {number} unknownOrders - Orders whose ownership could not be determined this sweep (retried next sweep)
+ */
+
+/**
+ * Persisted incremental ledger-drift sweep cursor (stored on positionState in
+ * regime-state.json so restarts resume incrementally instead of rescanning full
+ * history).
+ * @typedef {Object} FillDriftSweepState
+ * @property {number|null} engineStartMs - Anchor engineStartTime (ms) covered by this cursor; missing or changed forces a full sweep
+ * @property {number|null} watermarkMs - Covered-through ms timestamp of the last complete sweep
+ * @property {number|null} lastFullSweepAt - Ms timestamp of the last full-history backstop sweep from engineStartTime
+ * @property {number|null} oldestUnresolvedOwnMs - Earliest fill timestamp (ms) among active own/unknown unaccounted orders; null when none
  */
 
 /**

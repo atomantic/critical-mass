@@ -6,7 +6,6 @@ import { BrowserRouter } from '../src/lib/router'
 import { mockApi } from './fixtures/vitestApi'
 import { getRealtimeClient } from '../src/lib/realtime'
 import { fakeRealtime } from './fixtures/fakeRealtime'
-import { deferred } from './fixtures/deferred'
 
 // The Simple DCA banner has its own tests (legacy-dca-notice.test.jsx).
 vi.mock('../src/components/LegacyDcaBanner', () => ({ default: () => null }))
@@ -141,7 +140,7 @@ function expectUnknownStatus() {
 }
 
 it('never renders or writes A config while B loads, then saves only B values without comparing A engine mode', async () => {
-  const configB = deferred(), statusB = deferred()
+  const configB = Promise.withResolvers(), statusB = Promise.withResolvers()
   mount()
   await screen.findByDisplayValue('111')
   expect(await screen.findByRole('button', { name: 'Stop', exact: true })).toBeTruthy()
@@ -216,8 +215,8 @@ it('keeps fund-view navigation reachable beside the populated running dry-run co
   const tabs = await screen.findByRole('navigation', { name: 'Fund views' })
   // Status is read once the fund list has named the fund, after the tabs render.
   await screen.findByText('Dry-Run')
-  for (const label of ['Dashboard', 'Transactions', 'Config', 'API Keys', 'Logs']) {
-    expect(screen.getByRole('link', { name: label })).toBeTruthy()
+  for (const label of ['Dashboard', 'Transactions', 'Config', 'API Keys', 'Logs', 'Backups']) {
+    expect(within(tabs).getByRole('link', { name: label })).toBeTruthy()
   }
   // There are no Charts or Cost Basis tabs: both live on the Dashboard.
   expect(screen.queryByRole('link', { name: 'Charts' })).toBeNull()
@@ -228,7 +227,7 @@ it('keeps fund-view navigation reachable beside the populated running dry-run co
   for (const label of ['Reset', 'Close Fund', 'Stop']) {
     expect(screen.getByRole('button', { name: label, exact: true })).toBeTruthy()
   }
-  expect(tabs.querySelectorAll('a')).toHaveLength(5)
+  expect(tabs.querySelectorAll('a')).toHaveLength(6)
 
   for (const [label, route] of [['Config', 'config'], ['Logs', 'logs']]) {
     fireEvent.click(screen.getByRole('link', { name: label }))
@@ -253,7 +252,7 @@ for (const failure of ['http', 'network']) it(`shows B ${failure} failures with 
   expect(saveButton().disabled).toBe(true)
   expectUnknownStatus()
 
-  const configB = deferred(), statusB = deferred()
+  const configB = Promise.withResolvers(), statusB = Promise.withResolvers()
   read.mockImplementation(url => url.includes('/config?') ? configB.promise : statusB.promise)
   fireEvent.click(screen.getByRole('button', { name: 'Retry configuration' }))
   fireEvent.click(screen.getByRole('button', { name: 'Retry connection' }))
@@ -270,7 +269,7 @@ for (const failure of ['http', 'network']) it(`shows B ${failure} failures with 
 })
 
 it('rejects late A JSON responses after navigating A → B → A, even when fetch ignores abort', async () => {
-  const oldConfig = deferred(), oldStatus = deferred()
+  const oldConfig = Promise.withResolvers(), oldStatus = Promise.withResolvers()
   let configReads = 0, statusReads = 0
   read.mockImplementation(url => {
     if (url.includes('/coinbase/config?')) return ++configReads === 1
@@ -325,7 +324,7 @@ it('refreshes clean configuration on a matching push and preserves a dirty basel
     const cap = screen.getByLabelText('Max Deployed (USDC)')
     expect(cap.value).toBe('500')
 
-    pendingConfig = deferred()
+    pendingConfig = Promise.withResolvers()
     await push('BTC-USDC')
     expect(configReads()).toBe(3)
 
@@ -357,7 +356,7 @@ for (const lifecycle of ['draining', 'closed']) it(`clears the previous fund's $
   mount()
   await screen.findByDisplayValue('111')
   await screen.findByText(lifecycle === 'closed' ? 'Closed' : 'Draining', { exact: true })
-  const pending = deferred()
+  const pending = Promise.withResolvers()
   read.mockImplementation(url => url.includes('/config?') ? response(config(222)) : pending.promise)
   await switchFund('gemini')
   await screen.findByDisplayValue('222')
@@ -397,7 +396,7 @@ it('updates the selector and header immediately after Stop and Start responses',
   expect(screen.getByRole('button', { name: /coinbase BTC-USDC Off/ })).toBeTruthy()
   fireEvent.keyDown(document, { key: 'Escape' })
 
-  const followup = deferred()
+  const followup = Promise.withResolvers()
   read.mockReturnValue(followup.promise)
   fireEvent.click(start)
   await screen.findByRole('button', { name: 'Stop', exact: true })
@@ -420,7 +419,7 @@ it.each([
   endpoint, running, lifecycle, control, confirmation, nextRunning, nextLifecycle, badge,
 ) => {
   const request = replyToApi.getMockImplementation()
-  const mutation = deferred()
+  const mutation = Promise.withResolvers()
   const postUrl = `/api/coinbase/regime/${endpoint}?pair=BTC-USDC`
   replyToApi.mockImplementation((url, options) => url === postUrl && options?.method === 'POST'
     ? mutation.promise
@@ -473,8 +472,8 @@ it.each([
 
 it('confirms removal once, refreshes the list, and goes to Overview even with an unsaved draft', async () => {
   const request = replyToApi.getMockImplementation()
-  const mutation = deferred()
-  const refresh = deferred()
+  const mutation = Promise.withResolvers()
+  const refresh = Promise.withResolvers()
   const note = 'On-disk state at data/coinbase/BTC-USDC/ was not deleted.'
   let removed = false
   replyToApi.mockImplementation((url, options) => {
@@ -551,7 +550,7 @@ it('shows the last-fund refusal inside the confirmation and keeps the configured
 
 it('allows the same action on another fund while the previous request is still pending', async () => {
   const request = replyToApi.getMockImplementation()
-  const stops = { coinbase: deferred(), gemini: deferred() }
+  const stops = { coinbase: Promise.withResolvers(), gemini: Promise.withResolvers() }
   replyToApi.mockImplementation((url, options) => {
     const exchange = url.match(/^\/api\/(coinbase|gemini)\/regime\/stop\?/)?.[1]
     return exchange && options?.method === 'POST' ? stops[exchange].promise : request(url, options)
@@ -632,7 +631,7 @@ it.each([
 
 it('changing fund closes the open dialog and clears the pending action', async () => {
   const request = replyToApi.getMockImplementation()
-  const close = deferred()
+  const close = Promise.withResolvers()
   replyToApi.mockImplementation((url, options) => url === '/api/coinbase/regime/close?pair=BTC-USDC' && options?.method === 'POST'
     ? close.promise
     : request(url, options))
@@ -709,7 +708,7 @@ it.each([
   ['fails', false],
 ])('locks Dry Run on the Config tab while a Start that %s is in flight', async (_label, succeeds) => {
   const request = replyToApi.getMockImplementation()
-  const start = deferred()
+  const start = Promise.withResolvers()
   replyToApi.mockImplementation((url, options) => url.includes('/regime/start') && options?.method === 'POST'
     ? start.promise
     : request(url, options))
@@ -735,7 +734,7 @@ it.each([
   }
 
   // Hold the follow-up status read, so the Start response alone keeps the lock.
-  const followup = deferred()
+  const followup = Promise.withResolvers()
   if (succeeds) read.mockReturnValue(followup.promise)
   const unlocks = new MutationObserver(() => {})
   unlocks.observe(dryRun(), { attributeFilter: ['disabled'] })
@@ -790,8 +789,8 @@ const overviewReads = () => fetch.mock.calls.filter(([url]) => url === '/api/exc
 
 it.each(['omitted', 'explicit'])('supersedes only the affected Overview read when engineDown is %s in the list', async (listShape) => {
   window.history.replaceState({}, '', '/')
-  const coinbase = deferred()
-  const gemini = deferred()
+  const coinbase = Promise.withResolvers()
+  const gemini = Promise.withResolvers()
   const funds = listShape === 'explicit' ? overviewFunds.map(fund => ({ ...fund, engineDown: false })) : overviewFunds
   replyToApi.mockImplementation(async (url) => {
     if (url === '/api/exchanges') return response({ exchanges: funds })
@@ -832,8 +831,8 @@ it.each(['omitted', 'explicit'])('supersedes only the affected Overview read whe
 
 it('refreshes the exchange list and starts fresh Overview status reads on Retry with unchanged membership', async () => {
   window.history.replaceState({}, '', '/')
-  const retryList = deferred()
-  const oldGemini = deferred()
+  const retryList = Promise.withResolvers()
+  const oldGemini = Promise.withResolvers()
   let listReads = 0
   let geminiReads = 0
   let coinbaseReads = 0
@@ -885,7 +884,7 @@ it('keeps unselected and productId-only funds current as the gateway broadcasts 
   }
   expect(fetch.mock.calls.filter(([url]) => url === '/api/exchanges')).toHaveLength(1)
 
-  const statusRead = deferred()
+  const statusRead = Promise.withResolvers()
   read.mockImplementation(url => url.includes('/regime/status') ? statusRead.promise : response({}))
   fireEvent.click(screen.getByRole('button', { name: /coinbase ETH-USDC Off/ }))
   expect(window.location.pathname).toBe('/coinbase/ETH-USDC/config')
@@ -894,7 +893,7 @@ it('keeps unselected and productId-only funds current as the gateway broadcasts 
 })
 
 it('applies broadcast state received before the initial exchange list arrives', async () => {
-  const list = deferred()
+  const list = Promise.withResolvers()
   const request = replyToApi.getMockImplementation()
   replyToApi.mockImplementation((url, options) => url === '/api/exchanges' ? list.promise : request(url, options))
   mount()

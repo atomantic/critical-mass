@@ -728,10 +728,40 @@ export const REGIME_FIELD_RULES = schema.rules;
 
 export const PRESET_FIELDS = REGIME_FIELDS.filter(field => 'preset' in field)
   .sort((a, b) => a.preset.order - b.preset.order);
+const PRESET_KEYS = PRESET_FIELDS.map(field => field.key);
 
 /** Whether a fund value equals a preset value, with the tolerance level detection uses. */
 export function presetValueMatches(key, value, presetValue) {
   return Math.abs(value - presetValue) < 0.01 || (key.endsWith('Ms') && value === presetValue);
+}
+
+/**
+ * Whether a regime save payload moves the aggressiveness level label or any
+ * preset value off the fund's current config (using `presetValueMatches` tolerance).
+ * @param {Record<string, any> | null | undefined} current
+ * @param {Record<string, any> | null | undefined} save
+ * @returns {boolean}
+ */
+export function changesAggressiveness(current, save) {
+  if (!save) return false;
+  if (Object.hasOwn(save, 'aggressiveness') && save.aggressiveness !== current?.aggressiveness) return true;
+  return PRESET_KEYS.some((key) => {
+    if (!Object.hasOwn(save, key)) return false;
+    const before = current?.[key] ?? REGIME_DEFAULTS[key];
+    return typeof before !== 'number' || typeof save[key] !== 'number' || !presetValueMatches(key, save[key], before);
+  });
+}
+
+/**
+ * Whether saving `save` over `current` will implicitly turn Auto-follow off.
+ * An explicit `aggressivenessAutoFollow` in `save` is never overridden to false.
+ * @param {Record<string, any> | null | undefined} current
+ * @param {Record<string, any> | null | undefined} save
+ * @returns {boolean}
+ */
+export function willSaveDisableAutoFollow(current, save) {
+  if (!save || Object.hasOwn(save, 'aggressivenessAutoFollow')) return false;
+  return current?.aggressivenessAutoFollow === true && changesAggressiveness(current, save);
 }
 
 /**

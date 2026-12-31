@@ -229,7 +229,7 @@ export function FormSelect({
 // numbers.
 export function DurationInput({
   id, name, label, hint, error, errorRole, value, onChange, className = '', controlClassName = '',
-  labelClassName = '', density = 'compact', modified = false,
+  selectClassName = '', labelClassName = '', density = 'compact', modified = false,
   'aria-describedby': ariaDescribedBy, 'aria-invalid': ariaInvalid,
 }) {
   const styles = fieldStyles[density]
@@ -260,7 +260,7 @@ export function DurationInput({
   return (
     <div className={className}>
       <label htmlFor={inputId} className={joinClasses(styles.label, labelClassName)}>{label}</label>
-      <div className="flex gap-1">
+      <div className="flex items-center gap-1 min-w-0">
         <input
           id={inputId}
           name={name}
@@ -271,13 +271,13 @@ export function DurationInput({
           value={display}
           onChange={e => edit(e.target)}
           onBlur={endEdit}
-          className={joinClasses(inputClassName(density, modified), 'min-w-0 flex-1', controlClassName)}
+          className={joinClasses(inputClassName(density, modified), 'w-full min-w-0 flex-1', controlClassName)}
         />
         <select
           aria-label={`${label} unit`}
           value={unit}
           onChange={(e) => { pickedRef.current = true; endEdit(); setUnit(e.target.value) }}
-          className={inputClassName(density, modified)}
+          className={joinClasses(inputClassName(density, modified), 'shrink-0', selectClassName)}
         >
           {DURATION_UNITS.map(u => <option key={u.value} value={u.value}>{u.label}</option>)}
         </select>

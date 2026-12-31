@@ -1,9 +1,8 @@
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { describe, it, expect } from 'vitest'
 import { ESLint } from 'eslint'
 
-const adminDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+const adminDir = path.resolve(import.meta.dirname, '..')
 
 function createLinter() {
   return new ESLint({

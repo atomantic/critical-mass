@@ -259,3 +259,45 @@ it('supports right-aligned drawer layout mode with focus, Escape, backdrop click
   expect(screen.queryByRole('dialog')).toBeNull()
   expect(document.activeElement).toBe(invoker)
 })
+
+it('supports optional header and footer slots with overflow-hidden flex-column layout while keeping omitted-slot dialogs unchanged', () => {
+  const onClose = vi.fn()
+  const { unmount } = render(
+    <ModalDialog labelledBy="plain-title" onClose={onClose}>
+      <h2 id="plain-title">Plain Dialog</h2>
+      <p>Body</p>
+    </ModalDialog>,
+  )
+  const plainDialog = screen.getByRole('dialog', { name: 'Plain Dialog' })
+  expect(plainDialog.className).toContain('overflow-y-auto')
+  expect(plainDialog.firstElementChild.className).toBe('p-6')
+  unmount()
+
+  render(
+    <ModalDialog
+      labelledBy="slotted-title"
+      onClose={onClose}
+      header={<h2 id="slotted-title">Slotted Dialog</h2>}
+      footer={<button type="button" onClick={onClose}>Done</button>}
+    >
+      <input aria-label="Scrollable field" data-dialog-initial-focus="" />
+    </ModalDialog>,
+  )
+  const dialog = screen.getByRole('dialog', { name: 'Slotted Dialog' })
+  expect(dialog.className).toContain('overflow-hidden')
+  expect(dialog.className).toContain('open:flex-col')
+  const wrapper = dialog.firstElementChild
+  expect(wrapper.className).toContain('flex-col')
+  expect(wrapper.className).toContain('overflow-hidden')
+  expect(wrapper.children).toHaveLength(3)
+  expect(wrapper.children[0].className).toContain('shrink-0')
+  expect(wrapper.children[1].className).toContain('overflow-y-auto')
+  expect(wrapper.children[2].className).toContain('shrink-0')
+  expect(document.activeElement).toBe(within(dialog).getByLabelText('Scrollable field'))
+
+  // Clicking inside the footer does not trigger backdrop dismissal; clicking the dialog itself does
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Done' }))
+  expect(onClose).toHaveBeenCalledTimes(1)
+  fireEvent.click(dialog)
+  expect(onClose).toHaveBeenCalledTimes(2)
+})

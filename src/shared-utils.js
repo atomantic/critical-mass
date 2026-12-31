@@ -75,12 +75,12 @@ const writeJSON = (filepath, data) => {
  * Write JSON atomically without blocking the event loop.
  * @param {string} filepath
  * @param {*} data
- * @returns {Promise<void>}
+ * @returns {Promise<fs.Stats>}
  */
 const writeJSONAsync = async (filepath, data) => {
   const dir = path.dirname(filepath);
   await fs.promises.mkdir(dir, { recursive: true });
-  await atomicWrite(filepath, JSON.stringify(data, null, 2));
+  return atomicWrite(filepath, JSON.stringify(data, null, 2));
 };
 
 // ============ Fund Identity Helpers ============
@@ -149,6 +149,22 @@ const saveRegimeRunningFlag = (exchange, pair, isRunning) => {
 const shouldAutoResumeRegime = (exchange, pair) => {
   const flagPath = getRegimeRunningFlagPath(exchange, pair);
   return fs.existsSync(flagPath);
+};
+
+/**
+ * Async counterpart of `shouldAutoResumeRegime` for gateway GET routes.
+ * @param {string} exchange
+ * @param {string} [pair]
+ * @returns {Promise<boolean>}
+ */
+const shouldAutoResumeRegimeAsync = async (exchange, pair) => {
+  const flagPath = getRegimeRunningFlagPath(exchange, pair);
+  try {
+    await fs.promises.access(flagPath);
+    return true;
+  } catch {
+    return false;
+  }
 };
 
 /**
@@ -389,6 +405,7 @@ module.exports = {
   getRegimeRunningFlagPath,
   saveRegimeRunningFlag,
   shouldAutoResumeRegime,
+  shouldAutoResumeRegimeAsync,
   incrementToDecimals,
   floorToIncrement,
   fmtCurrency,

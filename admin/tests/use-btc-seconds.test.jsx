@@ -280,3 +280,22 @@ it('preserves unchanged array references and tracks dirty bounds across pushes a
   })
   expect(result.current.dirty).toEqual({ full: false, minT: T0 + 1000, maxT: T0 + 2000 })
 })
+
+it('exposes retry() to trigger an immediate read and cancel scheduled retry backoff', async () => {
+  const { result } = renderHook(() => useBtcSeconds(300))
+  await act(async () => { api.calls[0].resolve({ ok: false, data: null, error: 'gateway down' }) })
+  expect(result.current.error).toBe('gateway down')
+  expect(api.calls).toHaveLength(1)
+
+  // Manual retry fires immediately without waiting for the 5s timer.
+  await act(async () => { result.current.retry() })
+  expect(api.calls).toHaveLength(2)
+
+  // The superseded 5s timer must not fire an extra read.
+  await act(async () => { vi.advanceTimersByTime(5_000) })
+  expect(api.calls).toHaveLength(2)
+
+  await reply(1, { bars: [bar(0, 123)] })
+  expect(result.current.error).toBe(null)
+  expect(result.current.bars.map(b => b.close)).toEqual([123])
+})

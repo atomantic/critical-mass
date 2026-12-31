@@ -4,7 +4,6 @@ import { describe, expect, it } from 'vitest'
 import { renderWithToasts as render } from './renderWithToasts'
 import { renderFundConfig } from './fixtures/renderFundConfig'
 import { jsonReply, mockApi } from './fixtures/vitestApi'
-import { deferred } from './fixtures/deferred'
 
 // Replaces the source-text assertions of tests/config-editor-write-gate.test.js
 // (issues #455, #868, #1983) with behaviour checks on the rendered editor.
@@ -16,7 +15,7 @@ const writes = (method) => fetch.mock.calls.filter(([url, o]) => o?.method === m
 
 describe('ConfigEditor shared write gate (#455)', () => {
   it('a pending full save locks every fund-config control, a second Save starts no second write, and presets stay off the fund route', async () => {
-    const put = deferred()
+    const put = Promise.withResolvers()
     mockApi(['GET /api/presets/aggressiveness', 'PUT /api/coinbase/config'], async (url, o = {}) => {
       if (String(url).includes('presets')) return response(200, { presets })
       return o.method === 'PUT' ? put.promise : response(200, {})
@@ -42,7 +41,7 @@ describe('ConfigEditor shared write gate (#455)', () => {
   })
 
   it('a pending toggle autosave locks Save and the fund fields, and releases them when it settles', async () => {
-    const toggle = deferred()
+    const toggle = Promise.withResolvers()
     mockApi(['GET /api/presets/aggressiveness', 'PUT /api/coinbase/config'], async (url, o = {}) => {
       if (String(url).includes('presets')) return response(200, { presets })
       return o.method === 'PUT' ? toggle.promise : response(200, {})
@@ -86,7 +85,7 @@ describe('ConfigEditor shared write gate (#455)', () => {
   })
 
   it('an edit made while a full save is in flight cannot be submitted by a second write', async () => {
-    const put = deferred()
+    const put = Promise.withResolvers()
     mockApi(['GET /api/presets/aggressiveness', 'PUT /api/coinbase/config'], async (url, o = {}) => String(url).includes('presets') ? response(200, { presets }) : o.method === 'PUT' ? put.promise : response(200, {}))
     await renderFundConfig(render, regimeConfig)
     fireEvent.change(screen.getByLabelText('Min Order Size (USD)'), { target: { value: '9' } })
@@ -119,10 +118,10 @@ describe('ConfigEditor zero-valued and defaulted fields (#868, #1983)', () => {
     mockApi(['GET /api/presets/aggressiveness'], async (url, o = {}) => response(200, o.method ? {} : { presets }))
     await renderFundConfig(render, { productId: 'BTC-USD', regime: { minOrderSizeUsdc: 5 } })
     fireEvent.change(screen.getByLabelText('Min Order Size (USD)'), { target: { value: '' } })
-    expect(screen.queryByText('Unsaved changes')).toBeNull()
+    expect(screen.queryByText(/field.*changed/)).toBeNull()
     expect(screen.queryByRole('button', { name: /Save Configuration/ })).toBeNull()
     expect(writes('PUT')).toHaveLength(0)
     fireEvent.change(screen.getByLabelText('Min Order Size (USD)'), { target: { value: '7' } })
-    expect(screen.getByText('Unsaved changes')).toBeTruthy()
+    expect(screen.getByText('1 field changed in Core Strategy')).toBeTruthy()
   })
 })

@@ -277,3 +277,37 @@ describe('Arbitrage Monitor URL tabs, history filters, bulk dismiss, and triage 
     expect(document.querySelector('[data-venue-settings="coinbase"]')).toBeTruthy()
   })
 })
+
+it('does not dismiss stale history results while new status query is pending', async () => {
+  const alerts = makeAlerts()
+  const submissions = []
+  const pending = Promise.withResolvers()
+  let openQueries = 0
+  mockApi([
+    'GET /api/arbitrage/status', 'GET /api/arbitrage/snapshot', 'GET /api/arbitrage/alerts?limit=500',
+    'GET /api/arbitrage/alerts?limit=500&status=closed&type=opportunity',
+    'GET /api/arbitrage/alerts?limit=500&status=open&type=opportunity', 'POST /api/arbitrage/dismiss-all',
+  ], async (url, options) => {
+    if (url === '/api/arbitrage/status') return Response.json(baseStatus)
+    if (url === '/api/arbitrage/snapshot') return Response.json(baseSnapshot)
+    if (url === '/api/arbitrage/dismiss-all') {
+      submissions.push(JSON.parse(options.body))
+      return Response.json({ success: true })
+    }
+    if (url.includes('status=open')) { openQueries++; return pending.promise }
+    return Response.json(filterAlertsLikeServer(alerts, url))
+  })
+  render(<ArbitrageDashboard funds={[]} />)
+  await screen.findByRole('button', { name: 'Dismiss filtered (2)' })
+  fireEvent.change(screen.getByLabelText('History type filter'), { target: { value: 'opportunity' } })
+  await screen.findByRole('button', { name: 'Dismiss filtered (1)' })
+  fireEvent.change(screen.getByLabelText('History status filter'), { target: { value: 'open' } })
+  await waitFor(() => expect(openQueries).toBe(1))
+  const stale = screen.queryByRole('button', { name: 'Dismiss filtered (1)' })
+  if (stale) fireEvent.click(stale)
+  expect(submissions).toEqual([])
+  pending.resolve(Response.json(filterAlertsLikeServer(alerts, '/api/arbitrage/alerts?status=open&type=opportunity')))
+  const current = await screen.findByRole('button', { name: 'Dismiss filtered (1)' })
+  fireEvent.click(current)
+  await waitFor(() => expect(submissions).toEqual([{ ids: ['opp-open-1'] }]))
+})

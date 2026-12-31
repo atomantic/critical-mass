@@ -6,7 +6,6 @@ import UpDownDashboard from '../src/components/updown/Dashboard.jsx'
 import useRegimeDashboardData from '../src/components/regime/useRegimeDashboardData'
 import { jsonReply, mockApi } from './fixtures/vitestApi'
 import { fakeRealtime } from './fixtures/fakeRealtime'
-import { deferred } from './fixtures/deferred'
 
 // Replaces the source-text 'dashboard request ownership wiring' block of
 // tests/dashboard-request-ownership.test.js (#508): the dashboards must route
@@ -31,7 +30,7 @@ const json = (body, ok = true) => jsonReply(body, ok ? 200 : 500)
 it('UpDown: a status read in flight when Stop is pressed cannot restore Running after the Stop', async () => {
   let now = 1_800_000_000_000
   vi.spyOn(Date, 'now').mockImplementation(() => now)
-  const stale = deferred()
+  const stale = Promise.withResolvers()
   let statusCalls = 0
   mockApi([
     'GET /api/btc-feed/seconds?seconds=300',
@@ -83,7 +82,7 @@ it('RegimeDashboard data hook: an older fills read that lands last does not repl
     'GET /api/presets/aggressiveness',
   ], (url) => {
     if (!url.includes('/regime/fills/cycles')) return Promise.resolve(json({}))
-    const gate = deferred()
+    const gate = Promise.withResolvers()
     reads.push(gate)
     return gate.promise
   })

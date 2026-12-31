@@ -141,7 +141,7 @@ describe('Mobile chrome, placeholder, and offline state polish', () => {
     const wrappedRow = logRegion.querySelector('[data-log-row]')
     expect(wrappedRow.className).not.toContain('whitespace-nowrap')
     expect(wrappedRow.textContent).toContain('/var/log/coinbase-engine.log')
-    expect(wrappedRow.querySelector('.whitespace-pre-wrap.break-words')).toBeTruthy()
+    expect(wrappedRow.querySelector('.whitespace-pre-wrap.wrap-break-word')).toBeTruthy()
     expect(logRegion.querySelector('[data-log-spacer]')).toBeNull()
   })
 
@@ -498,7 +498,7 @@ describe('Mobile chrome, placeholder, and offline state polish', () => {
       fireEvent.click(controlsToggle)
       expect(controlsToggle.getAttribute('aria-expanded')).toBe('true')
       expect(drawer.hidden).toBe(false)
-      expect(within(drawer).getByLabelText('Tail:')).toBeTruthy()
+      expect(within(drawer).getByLabelText('Lines:')).toBeTruthy()
       expect(within(drawer).getByRole('button', { name: 'BTC-USDC only' })).toBeTruthy()
       expect(within(drawer).getByRole('button', { name: 'All Coinbase logs' })).toBeTruthy()
 
@@ -507,8 +507,8 @@ describe('Mobile chrome, placeholder, and offline state polish', () => {
       const wrapBtn = within(actions).getByRole('button', { name: 'Wrap' })
       expect(wrapBtn.getAttribute('aria-pressed')).toBe('true')
 
-      // Changing Tail and pair scope updates the active count badge
-      fireEvent.change(within(drawer).getByLabelText('Tail:'), { target: { value: '1000' } })
+      // Changing Lines and pair scope updates the active count badge
+      fireEvent.change(within(drawer).getByLabelText('Lines:'), { target: { value: '1000' } })
       expect(screen.getByTestId('log-controls-badge').textContent).toBe('1')
       fireEvent.click(within(drawer).getByRole('button', { name: 'All Coinbase logs' }))
       expect(screen.getByTestId('log-controls-badge').textContent).toBe('2')
@@ -568,10 +568,10 @@ describe('Mobile chrome, placeholder, and offline state polish', () => {
         'Retry',
         'Copy',
         'Download',
-        'Clear',
-        'Flush',
+        'Clear view',
         'Fullscreen',
         'Wrap',
+        'More',
       ])
 
       // Open fullscreen on desktop (mobile Controls drawer has never been opened)
@@ -621,10 +621,10 @@ describe('Mobile chrome, placeholder, and offline state polish', () => {
         'All Coinbase logs',
         'Copy',
         'Download',
-        'Clear',
-        'Flush',
+        'Clear view',
         'Fullscreen',
         'Wrap',
+        'More',
       ])
     } finally {
       Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: originalInnerWidth })

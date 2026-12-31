@@ -4,7 +4,7 @@ import RetryBanner from '../ui/RetryBanner'
 import StatusAlert from '../ui/StatusAlert'
 import StatusBadge from '../ui/StatusBadge'
 import LoadingState from '../ui/LoadingState'
-import PageHeader from '../ui/PageHeader'
+import SettingsPageLayout from '../ui/SettingsPageLayout'
 import Card from '../ui/Card'
 import Button from '../ui/Button'
 import { DurationInput, FormCheckbox, FormInput, FormSelect } from '../ui/FormControls'
@@ -222,19 +222,40 @@ export default function AIProviders() {
     })
   }
 
+  const isCurrentTestOwner = (id, owner, generation) => (
+    testOwnersRef.current.get(id) === owner && owner.owns(generation)
+  )
+
   const handleTest = async (id) => {
     const owner = getTestOwner(id)
     const generation = owner.claim()
     const signal = owner.getSignal()
     setTestResults(prev => ({ ...prev, [id]: { testing: true } }))
-    const result = await apiPost(`/api/providers/${id}/test`, undefined, { signal })
-    if (!owner.owns(generation)) return
-    setTestResults(prev => ({
-      ...prev,
-      [id]: result.data && typeof result.data === 'object'
-        ? { ...result.data, ...(result.data.error ? { error: formatOperatorErrorText(result.data.error) } : {}) }
-        : { success: false, error: describeMutationFailure(result, 'Provider test failed') },
-    }))
+    try {
+      const result = await apiPost(`/api/providers/${id}/test`, undefined, { signal })
+      if (!isCurrentTestOwner(id, owner, generation)) return
+      setTestResults(prev => ({
+        ...prev,
+        [id]: result.data && typeof result.data === 'object'
+          ? { ...result.data, ...(result.data.error ? { error: formatOperatorErrorText(result.data.error) } : {}) }
+          : { success: false, error: describeMutationFailure(result, 'Provider test failed') },
+      }))
+    } catch (err) {
+      if (err?.name === 'AbortError' || signal?.aborted || !isCurrentTestOwner(id, owner, generation)) return
+      setTestResults(prev => ({
+        ...prev,
+        [id]: { success: false, error: formatOperatorErrorText(err?.message || 'Provider test failed') },
+      }))
+    } finally {
+      if (isCurrentTestOwner(id, owner, generation)) {
+        setTestResults(prev => {
+          if (!prev[id]?.testing) return prev
+          const next = { ...prev }
+          delete next[id]
+          return next
+        })
+      }
+    }
   }
 
   const handleDelete = async (provider) => {
@@ -315,15 +336,24 @@ export default function AIProviders() {
 
   if (!providersLoaded && !providersError) {
     return (
-      <>
-        <PageHeader title="AI Providers" />
+      <SettingsPageLayout title="AI Providers">
         <LoadingState message="Loading providers..." className="flex items-center justify-center h-64" />
-      </>
+      </SettingsPageLayout>
     )
   }
 
   return (
-    <div className="space-y-6">
+    <SettingsPageLayout
+      title="AI Providers"
+      actions={<>
+        <Button id={controlId('load-samples')} variant="secondary" onClick={handleLoadSamples} loading={loadingSamples}>
+          {loadingSamples ? 'Loading...' : 'Load Samples'}
+        </Button>
+        <Button id={controlId('add-provider')} variant="primary" onClick={() => { setEditingProvider(null); setShowForm(true) }}>
+          Add Provider
+        </Button>
+      </>}
+    >
       {deleteProvider && (
         <DestructiveConfirmation
           title={`Delete provider "${deleteProvider.name}"?`}
@@ -334,14 +364,6 @@ export default function AIProviders() {
           {deleteProviderMessage(deleteProvider, providers, providerData?.activeProvider)}
         </DestructiveConfirmation>
       )}
-      <PageHeader title="AI Providers" actions={<>
-          <Button id={controlId('load-samples')} variant="secondary" onClick={handleLoadSamples} loading={loadingSamples}>
-            {loadingSamples ? 'Loading...' : 'Load Samples'}
-          </Button>
-          <Button id={controlId('add-provider')} variant="primary" onClick={() => { setEditingProvider(null); setShowForm(true) }}>
-            Add Provider
-          </Button>
-      </>} />
 
 
       {/* Sample Providers */}
@@ -369,9 +391,9 @@ export default function AIProviders() {
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="text-white font-medium">{sp.name}</span>
-                    <span className="text-xs px-2 py-0.5 rounded bg-purple-500/20 text-purple-400">
+                    <StatusBadge tone="dryRun" appearance="soft">
                       {PROVIDER_TYPES[sp.type] || sp.type}
-                    </span>
+                    </StatusBadge>
                   </div>
                   <div className="text-sm text-gray-400 mt-1 space-y-0.5">
                     {sp.type === 'api' && (
@@ -585,7 +607,7 @@ export default function AIProviders() {
           }}
         />
       )}
-    </div>
+    </SettingsPageLayout>
   )
   }
 
@@ -668,27 +690,38 @@ function ProviderForm({ provider, onClose, onBeforeSave, onSave }) {
       apiKey: formData.apiKey,
       ...(provider?.id ? { providerId: provider.id } : {}),
     }
-    const result = await apiPost('/api/providers/probe', payload, { signal })
-    if (!owner.owns(generation)) return
-    setProbing(false)
-    if (result.ok && result.data?.success) {
-      const models = Array.isArray(result.data.models) ? result.data.models : []
-      if (models.length > 0) {
-        setModelsText(models.join(', '))
-        setFormData(prev => ({
-          ...prev,
-          models,
-          defaultModel: prev.defaultModel || models[0],
-        }))
+    try {
+      const result = await apiPost('/api/providers/probe', payload, { signal })
+      if (probeOwnerRef.current !== owner || !owner.owns(generation)) return
+      if (result.ok && result.data?.success) {
+        const models = Array.isArray(result.data.models) ? result.data.models : []
+        if (models.length > 0) {
+          setModelsText(models.join(', '))
+          setFormData(prev => ({
+            ...prev,
+            models,
+            defaultModel: prev.defaultModel || models[0],
+          }))
+        }
+        setProbeResult({ success: true, count: models.length })
+        return
       }
-      setProbeResult({ success: true, count: models.length })
-      return
+      const rawError = result.data?.error
+      const message = typeof rawError === 'string' && rawError.trim()
+        ? formatOperatorErrorText(rawError)
+        : describeMutationFailure(result, 'Connection test failed')
+      setProbeResult({ success: false, error: message })
+    } catch (err) {
+      if (err?.name === 'AbortError' || signal?.aborted || probeOwnerRef.current !== owner || !owner.owns(generation)) return
+      setProbeResult({
+        success: false,
+        error: formatOperatorErrorText(err?.message || 'Connection test failed'),
+      })
+    } finally {
+      if (probeOwnerRef.current === owner && owner.owns(generation)) {
+        setProbing(false)
+      }
     }
-    const rawError = result.data?.error
-    const message = typeof rawError === 'string' && rawError.trim()
-      ? formatOperatorErrorText(rawError)
-      : describeMutationFailure(result, 'Connection test failed')
-    setProbeResult({ success: false, error: message })
   }
 
   const timeoutError = validateNumericField(formData.timeout, TIMEOUT_RULE)

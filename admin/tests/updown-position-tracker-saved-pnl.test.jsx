@@ -129,3 +129,61 @@ it('uses SaveBar for unsaved changes/discard and emits toast + sr-only status on
   expect(clearedMessages.some(el => el.classList.contains('sr-only'))).toBe(true)
   expect(clearedMessages.some(el => !el.classList.contains('sr-only'))).toBe(true)
 })
+
+it('preserves dirty local edits on remote position update and lets operator load server values or keep edits', () => {
+  const { rerender } = render(<PositionTracker initialPosition={saved} currentPrice={101000} priceFresh />)
+  const entryInput = screen.getByLabelText(/entry price/i)
+  const contractsInput = screen.getByLabelText(/contracts/i)
+
+  // Operator edits entry price locally
+  fireEvent.change(entryInput, { target: { value: '95000' } })
+  expect(entryInput.value).toBe('95000')
+
+  // Background poll delivers a changed server position
+  const updatedServer = { entryPrice: 98000, contracts: 3, direction: 'up' }
+  rerender(<PositionTracker initialPosition={updatedServer} currentPrice={101000} priceFresh />)
+
+  // Local input is preserved, savedPosition P&L updates, and inline conflict banner is shown
+  expect(entryInput.value).toBe('95000')
+  expect(contractsInput.value).toBe('2')
+  const banner = screen.getByRole('alert')
+  expect(banner.textContent).toContain('$98,000.00')
+  expect(banner.textContent).toContain('3 contracts')
+  expect(screen.getByText('Unrealized P&L').parentElement.textContent).toContain('+$90.00')
+
+  // Clicking "Keep my edits" dismisses the banner and preserves local inputs
+  fireEvent.click(within(banner).getByRole('button', { name: 'Keep my edits' }))
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(entryInput.value).toBe('95000')
+  expect(contractsInput.value).toBe('2')
+
+  // Another remote update re-shows the conflict banner; "Load server values" applies it and dismisses
+  const thirdServer = { entryPrice: 99000, contracts: 4, direction: 'up' }
+  rerender(<PositionTracker initialPosition={thirdServer} currentPrice={101000} priceFresh />)
+  const secondBanner = screen.getByRole('alert')
+  expect(entryInput.value).toBe('95000')
+  fireEvent.click(within(secondBanner).getByRole('button', { name: 'Load server values' }))
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(entryInput.value).toBe('99000')
+  expect(contractsInput.value).toBe('4')
+})
+
+it('preserves dirty local edits and shows conflict banner if server clears position remotely', () => {
+  const { rerender } = render(<PositionTracker initialPosition={saved} currentPrice={101000} priceFresh />)
+  const entryInput = screen.getByLabelText(/entry price/i)
+  const contractsInput = screen.getByLabelText(/contracts/i)
+
+  fireEvent.change(contractsInput, { target: { value: '5' } })
+  rerender(<PositionTracker initialPosition={null} currentPrice={101000} priceFresh />)
+
+  expect(entryInput.value).toBe('100000')
+  expect(contractsInput.value).toBe('5')
+  const banner = screen.getByRole('alert')
+  expect(banner.textContent).toContain('Position was cleared on the server')
+
+  fireEvent.click(within(banner).getByRole('button', { name: 'Load server values' }))
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(entryInput.value).toBe('')
+  expect(contractsInput.value).toBe('')
+})
+

@@ -4,7 +4,6 @@ const { createEngineShutdown } = require('../src/engine/engine-shutdown');
 const { createIPCServer } = require('../src/ipc/ipc-server');
 const { createIPCClient } = require('../src/ipc/ipc-client');
 const { trackPendingWrite, drainPendingWrites } = require('../src/storage/pending-writes');
-const { deferred } = require('./helpers/deferred');
 
 const tick = (ms = 5) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -128,8 +127,8 @@ describe('coinbase engine graceful shutdown', () => {
     assert.equal(first.status, 'ok');
 
     // Hold shutdown inside its first bounded step, so the request below lands mid-shutdown.
-    const startsEntered = deferred();
-    const releaseStarts = deferred();
+    const startsEntered = Promise.withResolvers();
+    const releaseStarts = Promise.withResolvers();
     const exitCodes = [];
     const coordinator = createEngineShutdown({
       ipcServer: server,
@@ -160,7 +159,7 @@ describe('coinbase engine graceful shutdown', () => {
 
   it('drains accepted in-flight IPC requests before stopping engines', async () => {
     const callLog = [];
-    const ipcWork = deferred();
+    const ipcWork = Promise.withResolvers();
 
     // Register a simulated accepted IPC request in pending writes
     const ipcWrite = trackPendingWrite('ipc:regime:rebuild-ladder', async () => {
@@ -207,7 +206,7 @@ describe('coinbase engine graceful shutdown', () => {
 
   it('drains process pending writes and invokes flushForBackup to capture writes after engine stop', async () => {
     const callLog = [];
-    const bookingWork = deferred();
+    const bookingWork = Promise.withResolvers();
 
     const mockRegimeEngines = new Map([
       ['btc-usdc', {

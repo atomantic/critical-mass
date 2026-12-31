@@ -1,6 +1,6 @@
 // @ts-check
 // Inventory only: no exchange reconciliation or state writes.
-const { lstatSync, readFileSync } = require('node:fs');
+const { lstatSync, readFileSync, promises: fsPromises } = require('node:fs');
 const { join } = require('node:path');
 const { getConfiguredFunds, getGlobalConfig } = require('../config/config-utils');
 const { resolveFundDataDir } = require('../config/fund-paths');
@@ -14,6 +14,51 @@ const FLAG_SET_WARNING = 'global.simpleDcaEnabled is set, but Simple DCA has bee
 /** @typedef {{label: string, file?: string}} Source */
 
 const orderStatuses = new Set(LEGACY_DCA_ORDER_STATUSES);
+
+const MAX_LEGACY_DCA_CACHE_ENTRIES = 256;
+const DEFAULT_INVENTORY_CONCURRENCY = 6;
+
+/** @type {Map<string, {signature: string, counts: {orders: number, sells: number, pendingBuy: number}}>} */
+const stateCountsCache = new Map();
+/** @type {Map<string, {signature: string, count: number}>} */
+const placementCountsCache = new Map();
+
+/**
+ * Format a full bigint stat signature so atomic renames and same-size in-place
+ * writes both invalidate cached parses.
+ * @param {import('node:fs').BigIntStats} st
+ * @returns {string}
+ */
+const formatStatSignature = (st) => `${st.mtimeNs}:${st.ctimeNs}:${st.size}:${st.ino}`;
+
+/**
+ * Bounded LRU-style Map insert to prevent unbounded growth if funds are removed.
+ * @template K, V
+ * @param {Map<K, V>} cache
+ * @param {K} key
+ * @param {V} value
+ */
+const setBoundedCache = (cache, key, value) => {
+  if (cache.has(key)) {
+    cache.delete(key);
+  } else if (cache.size >= MAX_LEGACY_DCA_CACHE_ENTRIES) {
+    const oldest = cache.keys().next().value;
+    if (oldest !== undefined) cache.delete(oldest);
+  }
+  cache.set(key, value);
+};
+
+/**
+ * Touch a cache entry on hit so frequently polled funds stay warm.
+ * @template K, V
+ * @param {Map<K, V>} cache
+ * @param {K} key
+ * @param {V} value
+ */
+const touchCache = (cache, key, value) => {
+  cache.delete(key);
+  cache.set(key, value);
+};
 
 /** @param {string} exchange @param {string} pair */
 const stateFilePath = (exchange, pair) => join(resolveFundDataDir(exchange, pair), 'state.json');
@@ -106,6 +151,166 @@ const inventoryLegacyDca = ({
   return hasLegacyDcaRecords(entry) ? [entry] : [];
 });
 
+/**
+ * Async, stat-cached counterpart of `readPlacementIntents` that returns only
+ * the Simple DCA placement count. Missing or corrupt files are never cached.
+ * @param {string} exchange
+ * @param {string} pair
+ * @returns {Promise<number>}
+ */
+const readPlacementIntentCountAsync = async (exchange, pair) => {
+  let file;
+  try {
+    file = join(resolveFundDataDir(exchange, pair), PLACEMENT_INTENTS_FILENAME);
+  } catch {
+    return 0;
+  }
+  let st;
+  try {
+    st = await fsPromises.stat(file, { bigint: true });
+  } catch {
+    placementCountsCache.delete(file);
+    return 0;
+  }
+  if (!st.isFile()) {
+    placementCountsCache.delete(file);
+    return 0;
+  }
+  const signature = formatStatSignature(st);
+  const cached = placementCountsCache.get(file);
+  if (cached && cached.signature === signature) {
+    touchCache(placementCountsCache, file, cached);
+    return cached.count;
+  }
+  placementCountsCache.delete(file);
+  try {
+    const raw = await fsPromises.readFile(file, 'utf8');
+    const count = parsePlacementIntentsDocument(raw, file).filter(isDcaPlacementIntent).length;
+    setBoundedCache(placementCountsCache, file, { signature, count });
+    return count;
+  } catch {
+    placementCountsCache.delete(file);
+    return 0;
+  }
+};
+
+/**
+ * Async, stat-cached reader for one Simple DCA `state.json`. Checks stat
+ * metadata before reading content so concurrent writes never pin stale data
+ * under a newer signature. Missing and corrupt files are never cached.
+ * @param {string} [file]
+ * @returns {Promise<{counts: {orders: number, sells: number, pendingBuy: number}} | {missing: true} | {unreadable: true}>}
+ */
+const readDcaStateCountsAsync = async (file) => {
+  if (!file) return { unreadable: true };
+  let st;
+  try {
+    st = await fsPromises.lstat(file, { bigint: true });
+  } catch (error) {
+    stateCountsCache.delete(file);
+    return error?.code === 'ENOENT' ? { missing: true } : { unreadable: true };
+  }
+  if (!st.isFile()) {
+    stateCountsCache.delete(file);
+    return { unreadable: true };
+  }
+  const signature = formatStatSignature(st);
+  const cached = stateCountsCache.get(file);
+  if (cached && cached.signature === signature) {
+    touchCache(stateCountsCache, file, cached);
+    return { counts: cached.counts };
+  }
+  stateCountsCache.delete(file);
+  try {
+    const state = JSON.parse(await fsPromises.readFile(file, 'utf8'));
+    if (!Array.isArray(state?.orders) || state.orders.some((/** @type {any} */ order) =>
+      !order || typeof order !== 'object' || !orderStatuses.has(order.status))) {
+      return { unreadable: true };
+    }
+    const counts = countLegacyDcaRecords(state);
+    setBoundedCache(stateCountsCache, file, { signature, counts });
+    return { counts };
+  } catch (error) {
+    stateCountsCache.delete(file);
+    return error?.code === 'ENOENT' ? { missing: true } : { unreadable: true };
+  }
+};
+
+/**
+ * Async, stat-cached counterpart of `inventoryLegacyDca` for gateway GET routes.
+ * Preserves config order, exact entry shape, and `unreadable: true` fault isolation.
+ * @param {{
+ *   configuredFunds?: Fund[],
+ *   stateFile?: typeof stateFilePath,
+ *   describeIntents?: (exchange: string, pair: string) => Array<any> | Promise<Array<any>>,
+ *   concurrency?: number,
+ * }} [options]
+ * @returns {Promise<LegacyDcaEntry[]>}
+ */
+const inventoryLegacyDcaAsync = async ({
+  configuredFunds = getConfiguredFunds(),
+  stateFile = stateFilePath,
+  describeIntents,
+  concurrency = DEFAULT_INVENTORY_CONCURRENCY,
+} = {}) => {
+  if (configuredFunds.length === 0) return [];
+  /** @type {(LegacyDcaEntry | null)[]} */
+  const slots = new Array(configuredFunds.length).fill(null);
+  let nextIndex = 0;
+  const workerCount = Math.min(Math.max(1, concurrency), configuredFunds.length);
+
+  const inspectFund = async (/** @type {Fund} */ { exchange, pair }) => {
+    const label = fundLabel(exchange, pair);
+    let file;
+    try {
+      file = stateFile(exchange, pair);
+    } catch {
+      file = undefined;
+    }
+    if (!file) {
+      return /** @type {LegacyDcaEntry} */ ({ exchange, pair, label, unreadable: /** @type {const} */ (true) });
+    }
+    const readPromise = readDcaStateCountsAsync(file);
+    const placementsPromise = describeIntents ? null : readPlacementIntentCountAsync(exchange, pair);
+    const read = await readPromise;
+    if ('unreadable' in read) {
+      if (placementsPromise) {
+        try {
+          await placementsPromise;
+        } catch {
+          // Ignore intent read failures when state.json is already unreadable.
+        }
+      }
+      return /** @type {LegacyDcaEntry} */ ({ exchange, pair, label, unreadable: /** @type {const} */ (true) });
+    }
+    const counts = 'counts' in read ? read.counts : { orders: 0, sells: 0, pendingBuy: 0 };
+    let placements = 0;
+    try {
+      placements = describeIntents
+        ? (await describeIntents(exchange, pair)).filter(isDcaPlacementIntent).length
+        : await /** @type {Promise<number>} */ (placementsPromise);
+    } catch {
+      placements = 0;
+    }
+    const entry = { exchange, pair, label, ...counts, placements };
+    return hasLegacyDcaRecords(entry) ? entry : null;
+  };
+
+  await Promise.all(Array.from({ length: workerCount }, async () => {
+    while (nextIndex < configuredFunds.length) {
+      const idx = nextIndex++;
+      slots[idx] = await inspectFund(configuredFunds[idx]);
+    }
+  }));
+
+  /** @type {LegacyDcaEntry[]} */
+  const entries = [];
+  for (const entry of slots) {
+    if (entry !== null) entries.push(entry);
+  }
+  return entries;
+};
+
 /** @param {Extract<LegacyDcaEntry, {orders: number}>} entry */
 const recordsMessage = ({ label, orders, sells, pendingBuy, placements }) => {
   let message = `[${label}] Simple DCA records not yet converted: ${orders} order record(s), ${sells} locally tracked open sell(s), ${pendingBuy} buy(s) awaiting fill recovery, ${placements} Simple DCA placement(s) with an unknown outcome. Counts are not exchange-confirmed. Check this fund's open orders on the exchange, stop the fund and use Convert DCA on its dashboard.`;
@@ -139,4 +344,4 @@ const reportDcaDeprecation = ({
   }
 };
 
-module.exports = { inspectDcaState, inventoryLegacyDca, isSimpleDcaFlagSet, reportDcaDeprecation, stateFilePath };
+module.exports = { inspectDcaState, inventoryLegacyDca, inventoryLegacyDcaAsync, isSimpleDcaFlagSet, reportDcaDeprecation, stateFilePath };

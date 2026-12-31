@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { getRealtimeClient, subscribeToReconnect } from '../lib/realtime'
 import { apiGet } from '../utils/apiClient'
 import { freshness, mergeByT } from '../utils/btcSeconds.mjs'
@@ -73,6 +73,10 @@ export default function useBtcSeconds(rangeSeconds, { slotMs = null } = {}) {
   const [data, setData] = useState(EMPTY)
   const [error, setError] = useState(null)
   const [elapsedAt, setElapsedAt] = useState(() => performance.now())
+  const readRef = useRef(null)
+  const retry = useCallback(() => {
+    readRef.current?.()
+  }, [])
 
   const clockRef = useRef(null)
   if (!clockRef.current) {
@@ -180,11 +184,13 @@ export default function useBtcSeconds(rangeSeconds, { slotMs = null } = {}) {
       }
     }
 
+    readRef.current = read
     socket.on('btc-feed:update', onUpdate)
     const stopReconnect = subscribeToReconnect(socket, read)
     socket.subscribe('btc-feed')
     read()
     return () => {
+      readRef.current = null
       request = -1
       clearTimeout(retryTimer)
       abortRead?.abort()
@@ -203,6 +209,7 @@ export default function useBtcSeconds(rangeSeconds, { slotMs = null } = {}) {
     nowMs: status ? status.now + elapsed : null,
     ages: { coinbase: age(status?.coinbase), index: age(status?.index) },
     error,
+    retry,
     dirty,
   }
   return slotMs == null ? result : { ...result, clock }

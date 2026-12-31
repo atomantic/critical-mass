@@ -45,45 +45,57 @@ describe('LogViewer error recovery and flush confirmation', () => {
     expect(screen.getByText('Streaming')).toBeTruthy()
   })
 
-  it('settles an in-flight flush as failed if logs:error arrives', () => {
+  it('settles an in-flight delete as failed if logs:error arrives', () => {
     const socket = fakeRealtime({ shared: true, startConnected: true, autoConnect: false })
     renderViewer({ processName: 'critical-mass' })
 
     act(() => socket.emit('logs:subscribed', { processName: 'critical-mass' }))
 
-    fireEvent.click(screen.getByRole('button', { name: 'Flush' }))
+    fireEvent.click(screen.getByRole('button', { name: 'More' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: /Delete saved logs/ }))
     const dialog = screen.getByRole('dialog')
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Flush logs' }))
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete saved logs' }))
 
-    expect(screen.getByRole('button', { name: 'Flushing...' }).disabled).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: 'More' }))
+    const busyItem = screen.getByRole('menuitem', { name: /Deleting saved logs/ })
+    expect(busyItem.getAttribute('aria-disabled')).toBe('true')
+    expect(busyItem.textContent).toContain('Deletion in progress')
 
     act(() => socket.emit('logs:error', { error: 'Invalid process: critical-mass' }))
 
-    expect(screen.getByRole('button', { name: 'Flush' }).disabled).toBe(false)
-    expect(screen.getByText(/Failed to flush saved service logs for Gateway: Invalid process: critical-mass/)).toBeTruthy()
+    const readyItem = screen.getByRole('menuitem', { name: /Delete saved logs/ })
+    expect(readyItem.getAttribute('aria-disabled')).toBeNull()
+    expect(screen.getByText(/Failed to delete saved logs for Gateway: Invalid process: critical-mass/)).toBeTruthy()
   })
 
-  it('opens ConfirmDialog naming the service on Flush, leaves logs untouched on Cancel, and emits logs:flush on Confirm', () => {
+  it('opens ConfirmDialog naming the service from More -> Delete saved logs, leaves logs untouched on Cancel, and emits logs:flush on Confirm', () => {
     const socket = fakeRealtime({ shared: true, startConnected: true, autoConnect: false })
     renderViewer({ processName: 'critical-mass' })
 
     act(() => socket.emit('logs:subscribed', { processName: 'critical-mass' }))
 
     const flushFrames = () => socket.frames.filter(f => f.t === 'event' && f.e === 'logs:flush')
-    const flushButton = screen.getByRole('button', { name: 'Flush' })
-    expect(flushButton.disabled).toBe(false)
+    expect(screen.queryByRole('button', { name: 'Flush' })).toBeNull()
 
-    // Clicking Flush opens ConfirmDialog instead of flushing immediately.
-    fireEvent.click(flushButton)
+    fireEvent.click(screen.getByRole('button', { name: 'More' }))
+    const menu = screen.getByRole('menu')
+    expect(within(menu).getByRole('separator')).toBeTruthy()
+    const deleteItem = within(menu).getByRole('menuitem', { name: /Delete saved logs/ })
+    expect(deleteItem.getAttribute('aria-disabled')).toBeNull()
+
+    // Clicking Delete saved logs opens ConfirmDialog instead of flushing immediately.
+    fireEvent.click(deleteItem)
+    expect(screen.queryByRole('menu')).toBeNull()
     expect(flushFrames()).toHaveLength(0)
 
     const dialog = screen.getByRole('dialog')
+    expect(within(dialog).getByText('Delete saved logs for Gateway?')).toBeTruthy()
     expect(dialog.textContent).toContain('Gateway')
     expect(dialog.textContent).not.toContain('critical-mass')
     expect(dialog.textContent).not.toContain('PM2')
-    expect(dialog.textContent).toMatch(/clears the current saved log/i)
-    expect(dialog.textContent).toMatch(/older compressed logs.*are kept/i)
-    expect(dialog.textContent).not.toMatch(/permanently/i)
+    expect(dialog.textContent).not.toMatch(/\.gz|logs folder|\bclear/i)
+    expect(dialog.textContent).toMatch(/permanently removes active server log lines/i)
+    expect(dialog.textContent).toMatch(/archived backups stay intact/i)
 
     // Cancelling leaves logs untouched.
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
@@ -91,36 +103,39 @@ describe('LogViewer error recovery and flush confirmation', () => {
     expect(flushFrames()).toHaveLength(0)
 
     // Confirming closes the dialog and emits logs:flush.
-    fireEvent.click(flushButton)
+    fireEvent.click(screen.getByRole('button', { name: 'More' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: /Delete saved logs/ }))
     const reopened = screen.getByRole('dialog')
-    fireEvent.click(within(reopened).getByRole('button', { name: 'Flush logs' }))
+    fireEvent.click(within(reopened).getByRole('button', { name: 'Delete saved logs' }))
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(flushFrames()).toHaveLength(1)
     expect(flushFrames()[0].p).toEqual({ processName: 'critical-mass' })
   })
 
-  it('disables Flush with a tooltip while disconnected and blocks confirm if socket drops mid-dialog', () => {
+  it('disables Delete saved logs with a clear reason while disconnected and blocks confirm if socket drops mid-dialog', () => {
     const socket = fakeRealtime({ shared: true, startConnected: false, autoConnect: false })
     renderViewer({ processName: 'critical-mass' })
 
-    const flushButton = screen.getByRole('button', { name: 'Flush' })
-    expect(flushButton.disabled).toBe(true)
-    expect(flushButton.getAttribute('title')).toMatch(/reconnect to the gateway/i)
+    fireEvent.click(screen.getByRole('button', { name: 'More' }))
+    const deleteItem = screen.getByRole('menuitem', { name: /Delete saved logs/ })
+    expect(deleteItem.getAttribute('aria-disabled')).toBe('true')
+    expect(deleteItem.textContent).toMatch(/reconnect to the gateway to delete saved logs/i)
+    expect(deleteItem.getAttribute('title')).toMatch(/reconnect to the gateway/i)
 
-    fireEvent.click(flushButton)
+    fireEvent.click(deleteItem)
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(socket.frames.filter(f => f.t === 'event' && f.e === 'logs:flush')).toHaveLength(0)
 
     // Connect, open ConfirmDialog, then drop the socket while the dialog is open.
     act(() => socket.latest().accept())
-    expect(screen.getByRole('button', { name: 'Flush' }).disabled).toBe(false)
+    expect(screen.getByRole('menuitem', { name: /Delete saved logs/ }).getAttribute('aria-disabled')).toBeNull()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Flush' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: /Delete saved logs/ }))
     const dialog = screen.getByRole('dialog')
-    expect(within(dialog).getByRole('button', { name: 'Flush logs' }).disabled).toBe(false)
+    expect(within(dialog).getByRole('button', { name: 'Delete saved logs' }).disabled).toBe(false)
 
     act(() => socket.latest().fail())
-    expect(within(dialog).getByRole('button', { name: 'Flush logs' }).disabled).toBe(true)
+    expect(within(dialog).getByRole('button', { name: 'Delete saved logs' }).disabled).toBe(true)
     expect(within(dialog).getByRole('alert').textContent).toMatch(/disconnected from the gateway/i)
   })
 })

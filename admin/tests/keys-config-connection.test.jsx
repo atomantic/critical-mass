@@ -163,3 +163,157 @@ it('does not move focus to the first field when the delete fails (#3602)', async
   await screen.findByText(/Key store offline/)
   expect(document.activeElement).not.toBe(firstField)
 })
+
+it('shows Unreadable file badge, recovery alert with Retry Check, and confirms before overwriting corrupt keys', async () => {
+  let state = 'corrupt'
+  const putBodies = []
+  const api = mockApi(['GET /api/coinbase/keys', 'PUT /api/coinbase/keys'], async (_url, options) => {
+    if (options?.method === 'PUT') {
+      putBodies.push(JSON.parse(options.body))
+      state = 'configured'
+      return Response.json({ success: true })
+    }
+    if (state === 'corrupt') {
+      return Response.json({
+        configured: false,
+        code: 'KEYS_CORRUPT',
+        error: 'Saved exchange key file is corrupt and could not be parsed.',
+      }, { status: 500 })
+    }
+    return Response.json({ configured: true, fields: { name: true, privateKey: true } })
+  })
+
+  render(<KeysConfig exchange="coinbase" funds={[]} />)
+
+  expect(await screen.findByText('Unreadable file')).toBeTruthy()
+  expect(screen.getByRole('heading', { name: 'Saved Coinbase key file is unreadable' })).toBeTruthy()
+  const retryButton = screen.getByRole('button', { name: 'Retry Check' })
+  expect(retryButton).toBeTruthy()
+  expect(screen.queryByText('Failed to load keys')).toBeNull()
+
+  // Clicking Retry Check re-fetches key status
+  const callsBeforeRetry = api.calls.length
+  fireEvent.click(retryButton)
+  await waitFor(() => expect(api.calls.length).toBeGreaterThan(callsBeforeRetry))
+
+  // Typing new keys and clicking Save Keys opens DestructiveConfirmation instead of writing immediately
+  fireEvent.change(screen.getByLabelText(/API Key Name/), { target: { value: 'organizations/org/apiKeys/key' } })
+  fireEvent.change(screen.getByLabelText(/Private Key/), { target: { value: '-----BEGIN EC PRIVATE KEY-----\nabc\n-----END EC PRIVATE KEY-----' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Save Keys' }))
+
+  const dialog = await screen.findByRole('dialog', { name: 'Overwrite unreadable Coinbase key file?' })
+  expect(api.calls.filter(c => c.method === 'PUT')).toHaveLength(0)
+
+  // Cancelling keeps the unreadable state and sends no PUT
+  fireEvent.click(dialog.querySelector('button[type="button"]'))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(api.calls.filter(c => c.method === 'PUT')).toHaveLength(0)
+
+  // Confirming overwrite sends PUT and recovers to Configured
+  fireEvent.click(screen.getByRole('button', { name: 'Save Keys' }))
+  await screen.findByRole('dialog', { name: 'Overwrite unreadable Coinbase key file?' })
+  fireEvent.click(screen.getByRole('button', { name: 'Overwrite Coinbase keys' }))
+
+  await waitFor(() => expect(putBodies).toHaveLength(1))
+  expect(putBodies[0]).toMatchObject({ confirmOverwrite: true })
+  await waitFor(() => expect(screen.getByText('Configured')).toBeTruthy())
+  expect(screen.queryByText('Unreadable file')).toBeNull()
+})
+
+it('preserves overwrite confirmation after Retry Check returns a transient 503 following KEYS_CORRUPT', async () => {
+  let getCount = 0
+  let saved = false
+  const putBodies = []
+  mockApi(['GET /api/coinbase/keys', 'PUT /api/coinbase/keys'], async (_url, options) => {
+    if (options?.method === 'PUT') {
+      const body = JSON.parse(options.body)
+      putBodies.push(body)
+      if (body.confirmOverwrite !== true) {
+        return Response.json({
+          success: false,
+          code: 'KEYS_CORRUPT',
+          requiresOverwriteConfirmation: true,
+          error: 'Saved exchange key file is corrupt and could not be parsed.',
+        }, { status: 409 })
+      }
+      saved = true
+      return Response.json({ success: true })
+    }
+    getCount += 1
+    if (saved) return Response.json({ configured: true, fields: { name: true, privateKey: true } })
+    if (getCount === 1) {
+      return Response.json({
+        configured: false,
+        code: 'KEYS_CORRUPT',
+        error: 'Saved exchange key file is corrupt and could not be parsed.',
+      }, { status: 500 })
+    }
+    // Transient 503 on Retry Check — file is still corrupt on disk
+    return Response.json({ error: 'Service temporarily unavailable' }, { status: 503 })
+  })
+
+  render(<KeysConfig exchange="coinbase" funds={[]} />)
+  expect(await screen.findByText('Unreadable file')).toBeTruthy()
+  expect(screen.getByRole('heading', { name: 'Saved Coinbase key file is unreadable' })).toBeTruthy()
+
+  // Retry Check gets transient 503 -> known-unreadable state must be preserved
+  fireEvent.click(screen.getByRole('button', { name: 'Retry Check' }))
+  await screen.findByText('Failed to load keys')
+  expect(screen.getByText('Unreadable file')).toBeTruthy()
+  expect(screen.getByRole('heading', { name: 'Saved Coinbase key file is unreadable' })).toBeTruthy()
+
+  // Saving replacement keys MUST still open overwrite confirmation and send no immediate PUT
+  fireEvent.change(screen.getByLabelText(/API Key Name/), { target: { value: 'organizations/org/apiKeys/replacement' } })
+  fireEvent.change(screen.getByLabelText(/Private Key/), { target: { value: '-----BEGIN EC PRIVATE KEY-----\nfake\n-----END EC PRIVATE KEY-----' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Save Keys' }))
+
+  await screen.findByRole('dialog', { name: 'Overwrite unreadable Coinbase key file?' })
+  expect(putBodies).toHaveLength(0)
+
+  // Confirming overwrite sends PUT with confirmOverwrite: true and clears unreadable state after definitive 200 read
+  fireEvent.click(screen.getByRole('button', { name: 'Overwrite Coinbase keys' }))
+  await waitFor(() => expect(putBodies).toHaveLength(1))
+  expect(putBodies[0]).toMatchObject({ confirmOverwrite: true })
+  await waitFor(() => expect(screen.getByText('Configured')).toBeTruthy())
+  expect(screen.queryByText('Unreadable file')).toBeNull()
+})
+
+it('opens overwrite confirmation if server returns 409 KEYS_CORRUPT during an unconfirmed PUT', async () => {
+  let saved = false
+  const putBodies = []
+  mockApi(['GET /api/gemini/keys', 'PUT /api/gemini/keys'], async (_url, options) => {
+    if (options?.method === 'PUT') {
+      const body = JSON.parse(options.body)
+      putBodies.push(body)
+      if (body.confirmOverwrite !== true) {
+        return Response.json({
+          success: false,
+          code: 'KEYS_CORRUPT',
+          requiresOverwriteConfirmation: true,
+          error: 'Saved exchange key file is corrupt and could not be parsed.',
+        }, { status: 409 })
+      }
+      saved = true
+      return Response.json({ success: true })
+    }
+    if (saved) return Response.json({ configured: true, fields: { apiKey: true, apiSecret: true } })
+    return Response.json({ error: 'Temporary outage' }, { status: 503 })
+  })
+
+  render(<KeysConfig exchange="gemini" funds={[]} />)
+  await screen.findByText('Failed to load keys')
+
+  fireEvent.change(screen.getByLabelText(/API Key/), { target: { value: 'account-replacement' } })
+  fireEvent.change(screen.getByLabelText(/API Secret/), { target: { value: 'secret-replacement' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Save Keys' }))
+
+  await screen.findByRole('dialog', { name: 'Overwrite unreadable Gemini key file?' })
+  expect(putBodies).toHaveLength(1)
+  expect(putBodies[0].confirmOverwrite).toBeUndefined()
+
+  fireEvent.click(screen.getByRole('button', { name: 'Overwrite Gemini keys' }))
+  await waitFor(() => expect(putBodies).toHaveLength(2))
+  expect(putBodies[1]).toMatchObject({ confirmOverwrite: true })
+  await waitFor(() => expect(screen.getByText('Configured')).toBeTruthy())
+})
+

@@ -234,6 +234,28 @@ const computeBuyOrderShortfall = (body, totals, buyOrderId) => {
 };
 
 /**
+ * Promote a body's tier when its cost basis crosses into a different tier,
+ * logging structured promotion context.
+ * @param {CelestialBody} target - Body to check and update in place
+ * @param {number} maxUsdcDeployed - Maximum capital deployed
+ * @param {Object} logger - Context logger
+ * @param {Record<string, unknown>} [extraMeta] - Caller-specific log context fields
+ */
+const promoteTierIfNeeded = (target, maxUsdcDeployed, logger, extraMeta = {}) => {
+  const newTier = classifyTier(target.costBasis, maxUsdcDeployed);
+  if (newTier.name !== target.tier) {
+    const oldTier = target.tier;
+    target.tier = newTier.name;
+    const capitalPercent = maxUsdcDeployed > 0 ? (target.costBasis / maxUsdcDeployed) * 100 : null;
+    const pct = capitalPercent === null ? '0' : capitalPercent.toFixed(1);
+    logger.info(
+      `⬆️ Body ${target.id.slice(-8)} promoted: ${getTierConfig(oldTier).emoji} ${oldTier} → ${newTier.emoji} ${newTier.name} (${pct}% of capital, $${target.costBasis.toFixed(0)})`,
+      { bodyId: target.id, ...extraMeta, oldTier, newTier: newTier.name, capitalPercent, costBasis: target.costBasis }
+    );
+  }
+};
+
+/**
  * Merge a new buy into an existing body, potentially promoting it
  * @param {CelestialBody} target - Body to merge into
  * @param {BodyBuy} newBuy - Buy fill summary or a sized tranche with its cost basis
@@ -273,18 +295,7 @@ const mergeIntoBody = (target, newBuy, maxUsdcDeployed, buyOrderId, logger = cel
   }
   target.mergeCount += 1;
 
-  // Check promotion
-  const newTier = classifyTier(target.costBasis, maxUsdcDeployed);
-  if (newTier.name !== target.tier) {
-    const oldTier = target.tier;
-    target.tier = newTier.name;
-    const capitalPercent = maxUsdcDeployed > 0 ? (target.costBasis / maxUsdcDeployed) * 100 : null;
-    const pct = capitalPercent === null ? '0' : capitalPercent.toFixed(1);
-    logger.info(
-      `⬆️ Body ${target.id.slice(-8)} promoted: ${getTierConfig(oldTier).emoji} ${oldTier} → ${newTier.emoji} ${newTier.name} (${pct}% of capital, $${target.costBasis.toFixed(0)})`,
-      { bodyId: target.id, orderId, oldTier, newTier: newTier.name, capitalPercent, costBasis: target.costBasis }
-    );
-  }
+  promoteTierIfNeeded(target, maxUsdcDeployed, logger, { orderId });
 
   return target;
 };
@@ -313,18 +324,7 @@ const mergeBodies = (target, source, maxUsdcDeployed, logger = celestialHierarch
   target.tpPrice = 0;
   target.assetOnOrder = 0;
 
-  // Check tier promotion
-  const newTier = classifyTier(target.costBasis, maxUsdcDeployed);
-  if (newTier.name !== target.tier) {
-    const oldTier = target.tier;
-    target.tier = newTier.name;
-    const capitalPercent = maxUsdcDeployed > 0 ? (target.costBasis / maxUsdcDeployed) * 100 : null;
-    const pct = capitalPercent === null ? '0' : capitalPercent.toFixed(1);
-    logger.info(
-      `⬆️ Body ${target.id.slice(-8)} promoted: ${getTierConfig(oldTier).emoji} ${oldTier} → ${newTier.emoji} ${newTier.name} (${pct}% of capital, $${target.costBasis.toFixed(0)})`,
-      { bodyId: target.id, sourceBodyId: source.id, oldTier, newTier: newTier.name, capitalPercent, costBasis: target.costBasis }
-    );
-  }
+  promoteTierIfNeeded(target, maxUsdcDeployed, logger, { sourceBodyId: source.id });
 
   return target;
 };

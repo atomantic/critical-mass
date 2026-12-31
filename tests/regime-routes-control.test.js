@@ -1759,7 +1759,6 @@ describe('POST /api/regime/bulk', () => {
 
   it('rejects queued mode drift (Dry Run -> Live behind FIFO limiter) with 409 without dispatching engine start', async () => {
     const { registerEngineLifecycleHandlers } = require('../src/engine/engine-lifecycle-handlers');
-    const { deferred } = require('./helpers/deferred');
     const handlers = new Map();
     const regimeEngines = new Map();
     const dryRunByPair = {
@@ -1767,9 +1766,10 @@ describe('POST /api/regime/bulk', () => {
       'ETH-USDC': true,
       'SOL-USDC': true,
     };
+    /** @type {Record<string, PromiseWithResolvers<void>>} */
     const startGates = {
-      'BTC-USDC': deferred(),
-      'ETH-USDC': deferred(),
+      'BTC-USDC': Promise.withResolvers(),
+      'ETH-USDC': Promise.withResolvers(),
     };
     const createdEngines = [];
     const startedEngines = [];

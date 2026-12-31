@@ -240,3 +240,38 @@ describe('Sentinel triage toolbar, server-backed filters, URL tab sync, and inli
     expect(feedRow).toBeTruthy()
   })
 })
+
+it('does not dismiss stale source results while the new query is pending', async () => {
+  const alerts = makeAlerts()
+  const pending = Promise.withResolvers()
+  const submissions = []
+  let queries = 0
+  mockApi([
+    'GET /api/sentinel/status', 'GET /api/sentinel/alerts?limit=50',
+    'GET /api/sentinel/alerts?limit=50&source=CoinDesk',
+    'GET /api/sentinel/alerts?limit=50&source=The+Block',
+    'POST /api/sentinel/dismiss-all',
+  ], async (url, options) => {
+    if (url === '/api/sentinel/status') return Response.json(makeStatus())
+    if (url === '/api/sentinel/dismiss-all') {
+      submissions.push(JSON.parse(options.body))
+      return Response.json({ success: true })
+    }
+    if (url.includes('source=The+Block')) { queries++; return pending.promise }
+    return Response.json(filterAlertsLikeServer(alerts, url))
+  })
+  render(<SentinelDashboard />)
+  await screen.findByText(alerts[0].title)
+  fireEvent.change(screen.getByLabelText('Filter by source'), { target: { value: 'CoinDesk' } })
+  await screen.findByRole('button', { name: 'Dismiss matching active (2)' })
+  fireEvent.change(screen.getByLabelText('Filter by source'), { target: { value: 'The Block' } })
+  await waitFor(() => expect(queries).toBe(1))
+  const stale = screen.queryByRole('button', { name: 'Dismiss matching active (2)' })
+  if (stale) fireEvent.click(stale)
+  expect(screen.queryByText(alerts[0].title)).toBeNull()
+  pending.resolve(Response.json(filterAlertsLikeServer(alerts, '/api/sentinel/alerts?source=The+Block')))
+  await screen.findByText(alerts[1].title)
+  expect(submissions).toEqual([])
+  fireEvent.click(screen.getByRole('button', { name: 'Dismiss matching active (1)' }))
+  await waitFor(() => expect(submissions).toEqual([{ ids: ['alert-2'] }]))
+})

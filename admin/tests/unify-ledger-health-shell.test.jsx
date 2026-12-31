@@ -4,7 +4,6 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import App from '../src/App'
 import { BrowserRouter } from '../src/lib/router'
 import { mockApi } from './fixtures/vitestApi'
-import { deferred } from './fixtures/deferred'
 import { fakeRealtime } from './fixtures/fakeRealtime'
 import { updateFundStatus } from '../src/hooks/useFundStatus'
 
@@ -308,7 +307,7 @@ describe('Unified ledger health and reconciliation shell', () => {
 
   it('keeps drawer and operationLock mounted across temporary engineDown/recovery during deferred manual import', async () => {
     window.history.replaceState({}, '', '/coinbase/BTC-USDC')
-    const importPending = deferred()
+    const importPending = Promise.withResolvers()
     let importDispatches = 0
     let recalcDispatches = 0
     const statusRef = { current: baseStatus({ positionCoverage: ledgerGapCoverage }) }
@@ -396,7 +395,7 @@ describe('Unified ledger health and reconciliation shell', () => {
 
   it('keeps drawer mounted during deferred recalc on engineDown and blocks new admission until recovery', async () => {
     window.history.replaceState({}, '', '/coinbase/BTC-USDC')
-    const recalcPending = deferred()
+    const recalcPending = Promise.withResolvers()
     let recalcDispatches = 0
     const statusRef = { current: baseStatus({ positionCoverage: ledgerGapCoverage }) }
 

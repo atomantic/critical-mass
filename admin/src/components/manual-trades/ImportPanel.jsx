@@ -42,15 +42,15 @@ function ImportPanel({ panel, baseCurrency, quoteCurrency }) {
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 sm:gap-3 mb-3 text-xs">
         <div className="min-w-0">
           <div className="text-gray-400">Size:</div>
-          <div className="mt-0.5 break-words text-gray-300">{formatAsset(order.totalBtc)} {baseCurrency}</div>
+          <div className="mt-0.5 wrap-break-word text-gray-300">{formatAsset(order.totalBtc)} {baseCurrency}</div>
         </div>
         <div className="min-w-0">
           <div className="text-gray-400">Price:</div>
-          <div className="mt-0.5 break-words text-gray-300">{formatPrice(order.avgPrice)}</div>
+          <div className="mt-0.5 wrap-break-word text-gray-300">{formatPrice(order.avgPrice)}</div>
         </div>
         <div className="min-w-0">
           <div className="text-gray-400">Total:</div>
-          <div className="mt-0.5 break-words text-gray-300">{formatMoney(order.totalUsdc)}</div>
+          <div className="mt-0.5 wrap-break-word text-gray-300">{formatMoney(order.totalUsdc)}</div>
         </div>
       </div>
 

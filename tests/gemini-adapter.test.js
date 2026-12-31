@@ -870,6 +870,99 @@ describe('Gemini cancelOrder refusal contract (issue #2809)', () => {
     global.fetch = async () => { throw new Error('ECONNRESET'); };
     await assert.rejects(clock.run(adapter.cancelOrder('555')), { status: 'network' });
   });
+
+  it('returns normalized terminal order details when Gemini includes valid terminal fields', async (t) => {
+    const clock = useVirtualClock(t);
+    const adapter = createGeminiAdapter(keysPath);
+
+    // 1. Clean cancel
+    global.fetch = fetchFixture(async () => ({
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      text: async () => JSON.stringify({
+        order_id: '555',
+        symbol: 'btcusd',
+        side: 'buy',
+        is_cancelled: true,
+        is_live: false,
+        executed_amount: '0',
+        original_amount: '0.01',
+        avg_execution_price: '0.00',
+        timestampms: 1700000000000,
+      }),
+    }));
+    const clean = await clock.run(adapter.cancelOrder('555'));
+    assert.equal(clean.success, true);
+    assert.equal(clean.order?.status, 'CANCELLED');
+    assert.equal(clean.order?.filledSize, 0);
+    assert.equal(clean.order?.filledValue, 0);
+    assert.equal(clean.order?.orderId, '555');
+
+    // 2. Partial fill + cancel
+    global.fetch = fetchFixture(async () => ({
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      text: async () => JSON.stringify({
+        order_id: '556',
+        symbol: 'btcusd',
+        side: 'buy',
+        is_cancelled: true,
+        is_live: false,
+        executed_amount: '0.004',
+        original_amount: '0.01',
+        avg_execution_price: '50000',
+        timestampms: 1700000001000,
+      }),
+    }));
+    const partial = await clock.run(adapter.cancelOrder('556'));
+    assert.equal(partial.success, true);
+    assert.equal(partial.order?.status, 'CANCELLED');
+    assert.equal(partial.order?.filledSize, 0.004);
+    assert.equal(partial.order?.filledValue, 200);
+    assert.equal(partial.order?.averageFilledPrice, 50000);
+
+    // 3. Already filled
+    global.fetch = fetchFixture(async () => ({
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      text: async () => JSON.stringify({
+        order_id: '557',
+        symbol: 'btcusd',
+        side: 'buy',
+        is_cancelled: false,
+        is_live: false,
+        executed_amount: '0.01',
+        original_amount: '0.01',
+        avg_execution_price: '50000',
+        timestampms: 1700000002000,
+      }),
+    }));
+    const filled = await clock.run(adapter.cancelOrder('557'));
+    assert.equal(filled.success, false);
+    assert.equal(filled.order?.status, 'FILLED');
+    assert.equal(filled.order?.filledSize, 0.01);
+    assert.equal(filled.order?.filledValue, 500);
+
+    // 4. Missing/invalid fill fields or still live -> omit `order` so caller falls back to getOrder
+    for (const body of [
+      { order_id: '558', is_cancelled: true, is_live: false },
+      { order_id: '558', is_cancelled: true, is_live: true, executed_amount: '0', original_amount: '0.01' },
+      { order_id: '558', is_cancelled: true, is_live: false, executed_amount: '0.004', avg_execution_price: '0', original_amount: '0.01' },
+      { order_id: '999', is_cancelled: true, is_live: false, executed_amount: '0', original_amount: '0.01' },
+    ]) {
+      global.fetch = fetchFixture(async () => ({
+        ok: true,
+        status: 200,
+        statusText: 'OK',
+        text: async () => JSON.stringify(body),
+      }));
+      const res = await clock.run(adapter.cancelOrder('558'));
+      assert.deepEqual(res, { success: true }, `must omit terminal order for ${JSON.stringify(body)}`);
+    }
+  });
 });
 
 describe('Gemini getOrderFills executed_amount validation & collectOrderFillsWithRetry (#2841)', () => {

@@ -31,8 +31,8 @@ export default function StatusAlert({
   const variantTones = TONE_STYLES[variant] ?? TONE_STYLES.banner
   const toneClass = variantTones[tone] ?? variantTones.info
   const layoutClass = variant === 'banner'
-    ? [SIZE_STYLES[size] ?? SIZE_STYLES.standard, action && 'flex items-center justify-between gap-3'].filter(Boolean).join(' ')
-    : action ? 'flex items-center justify-between gap-2' : ''
+    ? [SIZE_STYLES[size] ?? SIZE_STYLES.standard, action && 'flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 sm:gap-3'].filter(Boolean).join(' ')
+    : action ? 'flex flex-wrap items-center justify-between gap-2' : ''
 
   return (
     <div
@@ -40,7 +40,9 @@ export default function StatusAlert({
       className={[layoutClass, toneClass, className].filter(Boolean).join(' ')}
       {...props}
     >
-      {action ? <span>{children}</span> : children}
+      {action
+        ? (variant === 'banner' ? <div className="min-w-0 flex-1">{children}</div> : <span>{children}</span>)
+        : children}
       {action}
     </div>
   )

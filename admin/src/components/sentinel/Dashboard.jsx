@@ -13,9 +13,10 @@ import Card from '../ui/Card'
 import PanelErrorBoundary from '../ui/PanelErrorBoundary'
 import ServiceStatusBar from '../ui/ServiceStatusBar'
 import WorkspaceTabs from '../ui/WorkspaceTabs'
+import VirtualizedList from '../ui/VirtualizedList'
 import useServiceAction from '../../hooks/useServiceAction'
 import { useQueryTab } from '../../hooks/useQueryTab'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { DurationInput, FormFieldset, FormInput, FormSelect } from '../ui/FormControls'
 import StickySaveBar from '../ui/StickySaveBar'
 import { useDraftConfig } from '../../hooks/useDraftConfig'
@@ -26,7 +27,7 @@ import { apiGet, apiPost, apiPut, apiDelete, describeMutationFailure } from '../
 import { formatOperatorErrorText } from '../../utils/formatOperatorError.mjs'
 import { useNotify } from '../useToast'
 import { Link } from '../../lib/router'
-import { ALERTS_URL, SENTINEL_ALERT_PAGE_LIMIT, useSentinelContext } from './SentinelContext'
+import { alertPageUrl, useSentinelContext } from './SentinelContext'
 import SentinelProvider from './SentinelProvider'
 import {
   sentinel as sentinelSection,
@@ -226,6 +227,7 @@ function SentinelDashboardContent() {
   const [sourceFilter, setSourceFilter] = useState('')
   const [categoryFilter, setCategoryFilter] = useState('')
   const [serverAlerts, setServerAlerts] = useState(null)
+  const [serverSnapshot, setServerSnapshot] = useState(null)
   const [serverTotal, setServerTotal] = useState(0)
   const [serverTotalKnown, setServerTotalKnown] = useState(false)
   const [serverLoading, setServerLoading] = useState(false)
@@ -238,7 +240,7 @@ function SentinelDashboardContent() {
   const [polling, setPolling] = useState(false)
   const [pollIntervalError, setPollIntervalError] = useState('')
   const notify = useNotify()
-  const { isLocked, isBusy, hasBusy, runLocked } = useMutationLocks()
+  const { isLocked, hasLock, isBusy, hasBusy, runLocked } = useMutationLocks()
   const confirmedConfig = useRef(null)
   const configReadbackRequired = useRef(false)
   const [configUncertain, setConfigUncertain] = useState(false)
@@ -282,17 +284,20 @@ function SentinelDashboardContent() {
   const hasAnyFilter = hasServerFilter || filter !== 'all'
 
   const buildFilteredAlertsUrl = useCallback((offset = 0) => {
-    const params = new URLSearchParams({ limit: String(SENTINEL_ALERT_PAGE_LIMIT) })
-    if (offset > 0) params.set('offset', String(offset))
+    const [path, query] = alertPageUrl(offset).split('?')
+    const params = new URLSearchParams(query)
     if (filter !== 'all') params.set('severity', filter)
     if (searchQuery) params.set('q', searchQuery)
     if (sourceFilter) params.set('source', sourceFilter)
     if (categoryFilter) params.set('category', categoryFilter)
-    return `${ALERTS_URL}?${params.toString()}`
+    return `${path}?${params.toString()}`
   }, [filter, searchQuery, sourceFilter, categoryFilter])
 
+  const serverFilterKey = hasServerFilter ? buildFilteredAlertsUrl(0) : ''
+  const currentServerFilterRef = useRef(serverFilterKey)
+  useLayoutEffect(() => { currentServerFilterRef.current = serverFilterKey }, [serverFilterKey])
   const fetchFilteredAlerts = useCallback(async () => {
-    if (!hasServerFilter) return null
+    if (!hasServerFilter || currentServerFilterRef.current !== serverFilterKey) return null
     serverFetchControllerRef.current?.abort()
     serverLoadMoreControllerRef.current?.abort()
     serverLoadMoreControllerRef.current = null
@@ -311,12 +316,13 @@ function SentinelDashboardContent() {
       const items = result.data.items
       const totalKnown = Number.isSafeInteger(result.data.total) && result.data.total >= items.length
       setServerAlerts(items)
+      setServerSnapshot({ key: serverFilterKey, revision: result.data.alertRevision, epoch: result.data.alertEpoch })
       setServerTotal(totalKnown ? result.data.total : items.length)
       setServerTotalKnown(totalKnown)
       setServerError(null)
       return result.data
     } catch (error) {
-      if (error?.name !== 'AbortError') {
+      if (error?.name !== 'AbortError' && !controller.signal.aborted && serverFetchControllerRef.current === controller) {
         setServerError(error?.message || 'Could not load alerts.')
       }
       return null
@@ -326,7 +332,7 @@ function SentinelDashboardContent() {
         setServerLoading(false)
       }
     }
-  }, [hasServerFilter, buildFilteredAlertsUrl])
+  }, [hasServerFilter, buildFilteredAlertsUrl, serverFilterKey])
 
   useEffect(() => {
     if (!hasServerFilter) {
@@ -335,6 +341,7 @@ function SentinelDashboardContent() {
       serverLoadMoreControllerRef.current?.abort()
       serverLoadMoreControllerRef.current = null
       setServerAlerts(null)
+      setServerSnapshot(null)
       setServerTotal(0)
       setServerTotalKnown(false)
       setServerError(null)
@@ -366,27 +373,51 @@ function SentinelDashboardContent() {
   const epochMismatch = typeof status?.alertEpoch === 'string' && typeof alertSnapshotEpoch === 'string'
     && status.alertEpoch !== alertSnapshotEpoch
   const unknownAlertTotal = !alertTotalKnown || totalMismatch || revisionMismatch || epochMismatch
-  const effectiveAlerts = hasServerFilter ? serverAlerts : allAlerts
+  const searchPending = searchInput.trim() !== searchQuery
+  const serverFilterCurrent = serverSnapshot?.key === serverFilterKey
+  const filterPending = searchPending || (hasServerFilter && !serverFilterCurrent)
+  const effectiveAlerts = filterPending ? null : (hasServerFilter ? serverAlerts : allAlerts)
+  const filterMutationBlocked = filterPending || (hasServerFilter && (serverLoading || serverLoadingMore || Boolean(serverError)))
   const effectiveTotal = hasServerFilter ? serverTotal : alertTotal
   const effectiveUnknownTotal = hasServerFilter ? !serverTotalKnown : unknownAlertTotal
   const effectiveError = hasServerFilter ? serverError : alertsError
   const effectiveLoading = hasServerFilter ? serverLoading : alertsLoading
   const effectiveLoadingMore = hasServerFilter ? serverLoadingMore : loadingMore
   const partialAlerts = effectiveAlerts !== null && (effectiveUnknownTotal || effectiveTotal > effectiveAlerts.length)
-  const filteredAlerts = effectiveAlerts && (filter === 'all' ? effectiveAlerts : effectiveAlerts.filter(alert => alert.severity === filter))
   // Dismissed alerts drop out of the primary feed; one collapsed toggle brings them back.
-  const activeAlerts = filteredAlerts && filteredAlerts.filter(alert => !alert.dismissed)
-  const dismissedAlerts = filteredAlerts && filteredAlerts.filter(alert => alert.dismissed)
+  const { filteredAlerts, activeAlerts, dismissedAlerts } = useMemo(() => {
+    if (!effectiveAlerts) {
+      return { filteredAlerts: null, activeAlerts: null, dismissedAlerts: null }
+    }
+    const nextActive = []
+    const nextDismissed = []
+    const nextFiltered = filter === 'all' ? effectiveAlerts : []
+    for (let i = 0; i < effectiveAlerts.length; i += 1) {
+      const alert = effectiveAlerts[i]
+      if (filter !== 'all' && alert.severity !== filter) continue
+      if (filter !== 'all') nextFiltered.push(alert)
+      if (alert.dismissed) nextDismissed.push(alert)
+      else nextActive.push(alert)
+    }
+    return {
+      filteredAlerts: nextFiltered,
+      activeAlerts: nextActive,
+      dismissedAlerts: nextDismissed,
+    }
+  }, [effectiveAlerts, filter])
 
   // `throwOnError` lets a confirmation dialog own the failure message instead of a toast.
-  const request = async (label, send, { throwOnError = false } = {}) => {
+  const request = useCallback(async (label, send, { throwOnError = false } = {}) => {
     const result = await send()
     if (result.ok) return result.data || true
     const message = `${label}: ${result.error}`
     if (throwOnError) throw new Error(message)
     notify('error', message)
     return false
-  }
+  }, [notify])
+
+  const refreshFilteredRef = useRef(fetchFilteredAlerts)
+  useLayoutEffect(() => { refreshFilteredRef.current = fetchFilteredAlerts }, [fetchFilteredAlerts])
 
   const handleForcePoll = async () => {
     setPolling(true)
@@ -394,7 +425,7 @@ function SentinelDashboardContent() {
       const pollData = await request('Could not poll feeds', () => apiPost('/api/sentinel/poll'))
       if (pollData) {
         await fetchAlerts()
-        if (hasServerFilter) await fetchFilteredAlerts()
+        await refreshFilteredRef.current()
         const hasStatusFields = typeof pollData === 'object' && pollData !== null
           && (typeof pollData.running === 'boolean' || typeof pollData.pollCount === 'number' || typeof pollData.totalAlerts === 'number')
         if (status && hasStatusFields) {
@@ -409,15 +440,20 @@ function SentinelDashboardContent() {
     }
   }
 
-  const handleDismiss = (alertId) => runLocked(`dismiss:${alertId}`, async () => {
+  const handleDismiss = useCallback((alertId) => {
+    if (filterMutationBlocked || isLocked('dismiss-all') || !activeAlerts?.some(alert => alert.id === alertId)) return
+    return runLocked(`dismiss:${alertId}`, async () => {
     if (await request('Could not dismiss alert', () => apiPost(`/api/sentinel/dismiss/${alertId}`))) {
       setAlerts(prev => prev?.map(a => a.id === alertId ? { ...a, dismissed: true } : a))
       setServerAlerts(prev => prev?.map(a => a.id === alertId ? { ...a, dismissed: true } : a))
       fetchStatus()
     }
   })
+  }, [runLocked, request, setAlerts, fetchStatus, filterMutationBlocked, activeAlerts, isLocked])
 
-  const handleDismissAllActive = async () => {
+  const handleDismissAllActive = () => {
+    if (filterMutationBlocked || hasLock(key => key.startsWith('dismiss:'))) return
+    return runLocked('dismiss-all', async () => {
     const ids = (activeAlerts || []).map(alert => alert.id)
     if (ids.length === 0) return
     setDismissingAll(true)
@@ -431,6 +467,7 @@ function SentinelDashboardContent() {
     } finally {
       setDismissingAll(false)
     }
+    })
   }
 
   const handleClearAll = async () => {
@@ -440,6 +477,8 @@ function SentinelDashboardContent() {
       ...(revision !== null && epoch && { expectedRevision: revision, expectedEpoch: epoch }),
       ...(ids && { expectedIds: ids }),
     } }), { throwOnError: true })
+    serverFetchControllerRef.current?.abort()
+    serverLoadMoreControllerRef.current?.abort()
     setAlerts([])
     setServerAlerts(prev => (prev ? [] : prev))
     setServerTotal(0)
@@ -498,7 +537,8 @@ function SentinelDashboardContent() {
     return settingsDraft(confirmed)
   }
 
-  const savedSettings = settingsDraft(status?.config)
+  const sentinelConfig = status?.config
+  const savedSettings = useMemo(() => settingsDraft(sentinelConfig), [sentinelConfig])
   const {
     draft: settingsDraftState,
     setField: setSettingsField,
@@ -609,7 +649,7 @@ function SentinelDashboardContent() {
         await fetchFilteredAlerts()
         return
       }
-      if (serverLoadMoreControllerRef.current || !serverAlerts) return
+      if (filterMutationBlocked || serverLoadMoreControllerRef.current || !serverAlerts) return
       const controller = new AbortController()
       serverLoadMoreControllerRef.current = controller
       setServerLoadingMore(true)
@@ -618,6 +658,13 @@ function SentinelDashboardContent() {
         if (controller.signal.aborted || serverLoadMoreControllerRef.current !== controller) return
         if (!result.ok || !Array.isArray(result.data?.items)) {
           notify('error', `Could not load more alerts: ${result.error || 'Request failed'}`)
+          return
+        }
+        if ((Number.isInteger(serverSnapshot?.revision) || Number.isInteger(result.data.alertRevision))
+          && serverSnapshot?.revision !== result.data.alertRevision
+          || (typeof serverSnapshot?.epoch === 'string' || typeof result.data.alertEpoch === 'string')
+          && serverSnapshot?.epoch !== result.data.alertEpoch) {
+          await fetchFilteredAlerts()
           return
         }
         const items = result.data.items
@@ -632,7 +679,7 @@ function SentinelDashboardContent() {
           return next
         })
       } catch (error) {
-        if (error?.name !== 'AbortError') {
+        if (error?.name !== 'AbortError' && !controller.signal.aborted && serverLoadMoreControllerRef.current === controller) {
           notify('error', `Could not load more alerts: ${error?.message || 'Request failed'}`)
         }
       } finally {
@@ -813,7 +860,7 @@ function SentinelDashboardContent() {
         alert={alert}
         onDismiss={handleDismiss}
         dismissing={isBusy(`dismiss:${alert.id}`)}
-        dismissingAll={dismissingAll}
+        dismissingAll={dismissingAll || filterMutationBlocked}
         activeSourceFilter={sourceFilter}
         activeSearchQuery={searchQuery}
         onFilterBySource={handleFilterBySource}
@@ -990,13 +1037,13 @@ function SentinelDashboardContent() {
                   <Button
                     onClick={handleDismissAllActive}
                     loading={dismissingAll}
-                    disabled={hasBusy(key => key.startsWith('dismiss:'))}
+                    disabled={filterMutationBlocked || hasBusy(key => key.startsWith('dismiss:'))}
                     variant="quiet"
                     size="xs"
                     touchTarget="always"
                     className="shrink-0"
                   >
-                    {hasServerFilter
+                    {hasAnyFilter
                       ? `Dismiss matching active (${activeAlerts.length})`
                       : partialAlerts
                         ? `Dismiss loaded active (${activeAlerts.length})`
@@ -1080,9 +1127,7 @@ function SentinelDashboardContent() {
               )
             ) : (
               <PanelErrorBoundary title="Active alerts" resetKeys={[filter, searchQuery, sourceFilter, categoryFilter, activeTab]} onRetry={hasServerFilter ? fetchFilteredAlerts : fetchAlerts}>
-                <div className="space-y-3">
-                  {activeAlerts.map(renderAlertCard)}
-                </div>
+                <VirtualizedList items={activeAlerts} renderItem={renderAlertCard} ariaLabel="Active alerts" />
               </PanelErrorBoundary>
             )}
 
@@ -1099,9 +1144,7 @@ function SentinelDashboardContent() {
                 </Button>
                 {showDismissed && (
                   <PanelErrorBoundary title="Dismissed alerts" compact resetKeys={[filter, searchQuery, sourceFilter, categoryFilter, activeTab, showDismissed]} onRetry={hasServerFilter ? fetchFilteredAlerts : fetchAlerts}>
-                    <div className="space-y-3">
-                      {dismissedAlerts.map(renderAlertCard)}
-                    </div>
+                    <VirtualizedList items={dismissedAlerts} renderItem={renderAlertCard} ariaLabel="Dismissed alerts" />
                   </PanelErrorBoundary>
                 )}
               </section>
@@ -1228,12 +1271,12 @@ function SentinelDashboardContent() {
             <Card as="section" role="status" aria-label="Loading sentinel settings">
               <span className="sr-only">Loading sentinel settings...</span>
               <div aria-hidden="true" className="space-y-4">
-                <div className="h-5 w-40 rounded bg-gray-700/80 motion-safe:animate-pulse" />
+                <div className="h-5 w-40 rounded-sm bg-gray-700/80 motion-safe:animate-pulse" />
                 <div className="grid gap-3 sm:grid-cols-2">
                   {Array.from({ length: 4 }, (_, index) => (
                     <div key={index} className="space-y-2">
-                      <div className="h-3 w-28 rounded bg-gray-700/80 motion-safe:animate-pulse" />
-                      <div className="h-9 w-full rounded bg-gray-700/60 border border-gray-700 motion-safe:animate-pulse" />
+                      <div className="h-3 w-28 rounded-sm bg-gray-700/80 motion-safe:animate-pulse" />
+                      <div className="h-9 w-full rounded-sm bg-gray-700/60 border border-gray-700 motion-safe:animate-pulse" />
                     </div>
                   ))}
                 </div>
@@ -1246,7 +1289,7 @@ function SentinelDashboardContent() {
   )
 }
 
-function SentinelAlertCard({
+export const SentinelAlertCard = memo(function SentinelAlertCard({
   alert,
   onDismiss,
   dismissing,
@@ -1370,7 +1413,7 @@ function SentinelAlertCard({
       </div>
     </div>
   )
-}
+})
 
 export default function SentinelDashboard() {
   const context = useSentinelContext()

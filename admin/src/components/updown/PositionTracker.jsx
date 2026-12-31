@@ -7,7 +7,7 @@ import SaveBar from '../ui/SaveBar'
 import DestructiveConfirmation from '../ui/DestructiveConfirmation'
 import { FormInput } from '../ui/FormControls'
 import { useNotify } from '../useToast'
-import { memo, useState, useEffect, useRef } from 'react'
+import { memo, useState, useEffect, useLayoutEffect, useRef } from 'react'
 import { Crosshair, Trash2 } from '../icons'
 import { calculateManualPositionPnl } from './position-tracker-math'
 import { useMutationLocks } from '../../hooks/useMutationLocks'
@@ -25,41 +25,62 @@ function PositionTracker({ initialPosition, currentPrice, priceFresh, onPosition
   const clearing = isBusy('clear')
   const [confirmClearOpen, setConfirmClearOpen] = useState(false)
   const [savedPosition, setSavedPosition] = useState(null)
+  const [remoteConflict, setRemoteConflict] = useState(false)
   const [error, setError] = useState('')
   const [fieldErrors, setFieldErrors] = useState({})
   const [confirmation, setConfirmation] = useState('')
   const notify = useNotify()
 
+  const hasPosition = Boolean(savedPosition?.entryPrice)
+  const draftDiffers = hasPosition && (
+    entryPrice !== String(savedPosition.entryPrice ?? '') || amount !== String(savedPosition.contracts ?? '')
+  )
+  const isDirty = hasPosition ? draftDiffers : Boolean(entryPrice.trim() || amount.trim())
+  const isDirtyRef = useRef(isDirty)
+  useLayoutEffect(() => {
+    isDirtyRef.current = isDirty
+  })
+
   // Only update form when the server-side position actually changes
   const prevPositionRef = useRef(null)
   useEffect(() => {
     if (!initialPosition?.entryPrice) {
-      // Only wipe the form when the server position was actually cleared.
+      // Only handle a remote clear when the server position was actually cleared.
       // After a local Clear the ref is already null, so a late null status
       // must not clobber a new entry the operator has started typing.
       if (prevPositionRef.current !== null) {
-        setEntryPrice('')
-        setAmount('')
-        setDirection('Up')
+        if (isDirtyRef.current) {
+          setRemoteConflict(true)
+        } else {
+          setEntryPrice('')
+          setAmount('')
+          setDirection('Up')
+          setRemoteConflict(false)
+        }
       }
       prevPositionRef.current = null
       setSavedPosition(null)
       if (!isLocked('clear')) setConfirmClearOpen(false)
       return
     }
-    const key = `${initialPosition.entryPrice}-${initialPosition.contracts}-${initialPosition.direction}`
+    const dir = initialPosition.direction || 'up'
+    const key = `${initialPosition.entryPrice}-${initialPosition.contracts}-${dir}`
     if (prevPositionRef.current === key) return
     prevPositionRef.current = key
-    const dir = initialPosition.direction || 'up'
     setSavedPosition({
       entryPrice: initialPosition.entryPrice,
       contracts: initialPosition.contracts,
       direction: dir,
     })
+    if (isDirtyRef.current) {
+      setRemoteConflict(true)
+      return
+    }
     setEntryPrice(initialPosition.entryPrice.toString())
     setAmount(initialPosition.contracts?.toString() || '')
     setFieldErrors({})
     setDirection(dir.charAt(0).toUpperCase() + dir.slice(1))
+    setRemoteConflict(false)
   }, [initialPosition, isLocked])
 
   const clearFieldError = (key) => {
@@ -104,6 +125,7 @@ function PositionTracker({ initialPosition, currentPrice, priceFresh, onPosition
         setEntryPrice(String(parsedEntry))
         setAmount(String(parsedContracts))
         setDirection('Up')
+        setRemoteConflict(false)
         setConfirmation('Position tracker saved.')
         notify('success', 'Position tracker saved.')
         onPositionChange?.()
@@ -127,6 +149,7 @@ function PositionTracker({ initialPosition, currentPrice, priceFresh, onPosition
         setEntryPrice('')
         setAmount('')
         setDirection('Up')
+        setRemoteConflict(false)
         setConfirmation('Position tracker cleared.')
         notify('success', 'Position tracker cleared.')
         onPositionChange?.()
@@ -147,18 +170,13 @@ function PositionTracker({ initialPosition, currentPrice, priceFresh, onPosition
     setFieldErrors({})
     setError('')
     setConfirmation('')
+    setRemoteConflict(false)
   }
-
-  const hasPosition = Boolean(savedPosition?.entryPrice)
 
   // The headline P&L is the saved position. Edits in the form are only a preview until Save.
   const savedPnl = priceFresh && hasPosition
     ? calculateManualPositionPnl({ currentPrice, entryPrice: savedPosition.entryPrice, contracts: savedPosition.contracts, direction: 'Up' })
     : null
-  const draftDiffers = hasPosition && (
-    entryPrice !== String(savedPosition.entryPrice ?? '') || amount !== String(savedPosition.contracts ?? '')
-  )
-  const isDirty = hasPosition ? draftDiffers : Boolean(entryPrice.trim() || amount.trim())
   useUnsavedChanges(isDirty || saving)
   const draftPnl = priceFresh && draftDiffers
     ? calculateManualPositionPnl({ currentPrice, entryPrice, contracts: amount, direction })
@@ -186,6 +204,23 @@ function PositionTracker({ initialPosition, currentPrice, priceFresh, onPosition
       </div>
 
       <div className="space-y-3">
+        {remoteConflict && (
+          <StatusAlert tone="warning" variant="banner" size="compact" className="space-y-2">
+            <p>
+              {savedPosition?.entryPrice
+                ? `Position updated on the server (${formatUsd(savedPosition.entryPrice)}, ${plural(savedPosition.contracts ?? 0, 'contract')}). Your unsaved edits were kept.`
+                : 'Position was cleared on the server. Your unsaved edits were kept.'}
+            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button variant="caution" size="xs" onClick={handleDiscard}>
+                Load server values
+              </Button>
+              <Button variant="secondary" size="xs" onClick={() => setRemoteConflict(false)}>
+                Keep my edits
+              </Button>
+            </div>
+          </StatusAlert>
+        )}
         {error && <StatusAlert tone="error" variant="inline" className="text-xs">{error}</StatusAlert>}
         <div role="status" aria-live="polite" className="sr-only">{confirmation}</div>
         <FormInput

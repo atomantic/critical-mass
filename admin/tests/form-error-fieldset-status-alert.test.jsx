@@ -155,6 +155,18 @@ describe('StatusAlert primitive', () => {
     const statuses = screen.getAllByRole('status')
     expect(statuses.map(el => el.textContent)).toEqual(['Success banner', 'Info banner'])
   })
+
+  it('stacks banner actions below text on small viewports and aligns inline at sm+', () => {
+    render(
+      <StatusAlert tone="error" action={<button type="button" className="whitespace-nowrap">Technical details</button>}>
+        <p>Scheduled backups are failing</p>
+      </StatusAlert>,
+    )
+    const alert = screen.getByRole('alert')
+    expect(alert.className).toContain('flex-col')
+    expect(alert.className).toContain('sm:flex-row')
+    expect(alert.querySelector('div.min-w-0')).toBeTruthy()
+  })
 })
 
 describe('ConfigEditor error mapping and MacroRegimeCard fieldsets', () => {
@@ -467,7 +479,7 @@ describe('StatusAlert adoption across dynamic feedback banners', () => {
     })
     await act(async () => { renderWithToasts(<BackupRestore />) })
     fail = true
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Create Backup Now' })) })
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Create Full Archive' })) })
     await waitFor(() => {
       const alerts = screen.getAllByRole('alert')
       const banner = alerts.find(el => el.textContent.includes('Backup list may be out of date'))
@@ -485,7 +497,7 @@ describe('Standardized form labels, inline errors, and fieldsets', () => {
     mockApi(['GET /api/auth/session', 'PUT /api/auth/password'], fetchMock)
     const { unmount } = render(<OperatorLogin><p>App</p></OperatorLogin>)
 
-    const newPwd = await screen.findByLabelText('New password')
+    const newPwd = await screen.findByLabelText('New password (min 8 characters)')
     const confirmPwd = screen.getByLabelText('Confirm password')
     fireEvent.change(newPwd, { target: { value: 'password123' } })
     fireEvent.change(confirmPwd, { target: { value: 'different123' } })
