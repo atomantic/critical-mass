@@ -146,6 +146,12 @@ describe('OpenOrdersTable', () => {
     render(<OpenOrdersTable {...baseProps({ pendingOrdersList: [entryOrder, ladderOrder], openSearchId: 'LADDER' })} />)
     expect(screen.queryByText('entry-buy-1')).toBeNull()
     expect(screen.getByText('ladder-buy-1')).toBeTruthy()
+    expect(screen.getByRole('status').textContent).toBe('1 matching order')
+  })
+
+  it('leaves the filter status empty when no filter is set', () => {
+    render(<OpenOrdersTable {...baseProps({ pendingOrdersList: [sellOrder, entryOrder] })} />)
+    expect(screen.getByRole('status').textContent).toBe('')
   })
 
   it('renders EmptyState with a working Clear filter action when openSearchId matches no rows', () => {
@@ -157,6 +163,7 @@ describe('OpenOrdersTable', () => {
     })} />)
     expect(screen.queryByRole('table')).toBeNull()
     expect(screen.getByText('No open orders matching "does-not-exist"')).toBeTruthy()
+    expect(screen.getByRole('status').textContent).toBe('No matching orders')
     fireEvent.click(screen.getByRole('button', { name: 'Clear filter' }))
     expect(onClearSearch).toHaveBeenCalledTimes(1)
   })

@@ -57,9 +57,9 @@ it('loads on mount and expands to show a cancelled recovery with its controls an
   expect(screen.getByText('Recovery Cancelled')).toBeTruthy()
   expect(screen.getByText(/Recovered 0\.00100000 of 0\.00300000/)).toBeTruthy()
   expect(screen.getByText(/0\.002 still to recover/)).toBeTruthy()
-  expect(button('Retry recovery')).toBeTruthy()
-  expect(button('Link replacement')).toBeTruthy()
-  expect(screen.queryByRole('button', { name: 'Check Status' })).toBeNull()
+  expect(button(/^Retry recovery/)).toBeTruthy()
+  expect(button(/^Link replacement/)).toBeTruthy()
+  expect(screen.queryByRole('button', { name: /^Check Status/ })).toBeNull()
 })
 
 it('shows and checks a cold-loaded unconfirmed recovery without offering a replacement', async () => {
@@ -85,22 +85,22 @@ it('shows and checks a cold-loaded unconfirmed recovery without offering a repla
   expect(document.getElementById('manual-trades-content')).toBeTruthy()
   expect(screen.getByText('Recovery unconfirmed')).toBeTruthy()
   expect(screen.getByRole('alert').textContent).toBe(blocked)
-  expect(screen.queryByRole('button', { name: 'Retry recovery' })).toBeNull()
-  expect(screen.queryByRole('button', { name: 'Link replacement' })).toBeNull()
+  expect(screen.queryByRole('button', { name: /^Retry recovery/ })).toBeNull()
+  expect(screen.queryByRole('button', { name: /^Link replacement/ })).toBeNull()
 
   change('Filter tracked manual trades', 'recovery unconfirmed')
-  click('Check Status')
+  click(/^Check Status/)
   expect(await screen.findByText(/Exchange still unavailable for recovery-client-1/)).toBeTruthy()
-  expect(button('Check Status')).toBeTruthy()
+  expect(button(/^Check Status/)).toBeTruthy()
   change('Filter tracked manual trades', '')
 
   available = true
-  click('Check Status')
+  click(/^Check Status/)
   expect(await screen.findByText(releasedMessage)).toBeTruthy()
   expect(await screen.findByText(/Status refresh failed/)).toBeTruthy()
-  expect(button('Retry recovery')).toBeTruthy()
-  expect(button('Link replacement')).toBeTruthy()
-  expect(screen.queryByRole('button', { name: 'Check Status' })).toBeNull()
+  expect(button(/^Retry recovery/)).toBeTruthy()
+  expect(button(/^Link replacement/)).toBeTruthy()
+  expect(screen.queryByRole('button', { name: /^Check Status/ })).toBeNull()
   expect(writes(api)).toHaveLength(2)
 })
 
@@ -110,8 +110,8 @@ it('shows the recovery client order id when a durable intent has no last check',
   })))
   expect(screen.getByText('Recovery unconfirmed')).toBeTruthy()
   expect(screen.getByText('replacement-client-2')).toBeTruthy()
-  expect(button('Check Status')).toBeTruthy()
-  expect(screen.queryByRole('button', { name: 'Retry recovery' })).toBeNull()
+  expect(button(/^Check Status/)).toBeTruthy()
+  expect(screen.queryByRole('button', { name: /^Retry recovery/ })).toBeNull()
 })
 
 it('stays collapsed when nothing is outstanding', async () => {
@@ -129,13 +129,13 @@ it('submits Retry recovery for the existing trade and reports a refusal without 
       return { success: true, placed: true, trade }
     },
   })
-  click('Retry recovery')
+  click(/^Retry recovery/)
   change('Recovery Buy Limit Price (USDC)', '94000')
   click('Place Recovery Buy')
   expect((await screen.findByRole('alert')).textContent).toMatch(/INSUFFICIENT_FUNDS/)
   expect(await writes(api)[0].json()).toEqual({ recoveryBuyPrice: 94000 })
   expect(screen.getByLabelText('Recovery Buy Limit Price (USDC)').value).toBe('94000')
-  expect(button('Link replacement')).toBeTruthy()
+  expect(button(/^Link replacement/)).toBeTruthy()
   refuse = false
   click('Place Recovery Buy')
   expect(await screen.findByText(/Placed recovery buy buy-order-2/)).toBeTruthy()
@@ -150,7 +150,7 @@ it('links a replacement order id through the same row action', async () => {
       return { success: true, linked: true, trade }
     },
   })
-  click('Link replacement')
+  click(/^Link replacement/)
   change('Replacement Buy Order ID', ' manual-buy-9 ')
   await act(async () => { click('Link Buy') })
   expect(await writes(api)[0].json()).toEqual({ existingBuyOrderId: 'manual-buy-9' })
@@ -160,10 +160,10 @@ it('shows a failed status check on a pending row and keeps Check Status availabl
   await mount(trades(cancelledTrade({
     status: 'buy_pending', lastCheck: null, recoveryAttempts: [{ orderId: 'buy-order-1', outcome: null }],
   })), { [check]: { success: false, error: 'Failed to check buy order: 503 upstream' } })
-  click('Check Status')
+  click(/^Check Status/)
   expect((await screen.findByRole('alert')).textContent).toMatch(/503 upstream/)
-  expect(button('Check Status')).toBeTruthy()
-  expect(screen.queryByRole('button', { name: 'Retry recovery' })).toBeNull()
+  expect(button(/^Check Status/)).toBeTruthy()
+  expect(screen.queryByRole('button', { name: /^Retry recovery/ })).toBeNull()
 })
 
 it('expands a cold-loaded pending import with its full identities and resume action', async () => {
@@ -172,7 +172,7 @@ it('expands a cold-loaded pending import with its full identities and resume act
   expect(screen.getByText('Import unfinished')).toBeTruthy()
   expect(screen.getByText(/Buy imported-buy-1.*body imported-body-1/)).toBeTruthy()
   expect(screen.getByText(/may place its take-profit sell/)).toBeTruthy()
-  expect(button('Resume import')).toBeTruthy()
+  expect(button(/^Resume import/)).toBeTruthy()
 })
 
 it('does not treat an intentional ledger-only buy as an interrupted import', async () => {
@@ -190,29 +190,29 @@ it('keeps failed recovery visible after a reload and retries the same trade', as
       return { success: true, trade }
     },
   })
-  click('Resume import')
+  click(/^Resume import/)
   expect(await screen.findByText(/Body publication unavailable/)).toBeTruthy()
-  expect(button('Resume import')).toBeTruthy()
+  expect(button(/^Resume import/)).toBeTruthy()
   unmountRendered()
   await act(async () => { render(<ManualTrades pair="BTC-USDC" />) })
   expect(screen.getByText('Import unfinished')).toBeTruthy()
   refuse = false
-  click('Resume import')
+  click(/^Resume import/)
   expect(await screen.findByText(/Import completed/)).toBeTruthy()
   expect(writes(api)).toHaveLength(2)
   expect(writes(api).every(request => request.body === null)).toBe(true)
-  expect(screen.queryByRole('button', { name: 'Resume import' })).toBeNull()
+  expect(screen.queryByRole('button', { name: /^Resume import/ })).toBeNull()
 })
 
 it('prevents duplicate submissions while the server is finishing the import', async () => {
   const pending = Promise.withResolvers()
   let trade = pendingImport()
   const api = await mount(() => trades(trade), { [resume]: () => pending.promise })
-  const submit = button('Resume import')
+  const submit = button(/^Resume import/)
   fireEvent.click(submit)
   fireEvent.click(submit)
   expect(writes(api)).toHaveLength(1)
-  expect(button('Resuming import...').disabled).toBe(true)
+  expect(button(/^Resuming import/).disabled).toBe(true)
   trade = completedImport()
   await act(async () => { pending.resolve({ success: true, trade }) })
 })
@@ -226,10 +226,10 @@ it('preserves successful completion when the follow-up read fails', async () => 
     resumed = true
     return { success: true, trade: completedImport() }
   } })
-  click('Resume import')
+  click(/^Resume import/)
   expect(await screen.findByText(/Import completed, but status could not refresh/)).toBeTruthy()
   expect(screen.queryByText(/Import recovery failed/)).toBeNull()
-  expect(screen.queryByRole('button', { name: 'Resume import' })).toBeNull()
+  expect(screen.queryByRole('button', { name: /^Resume import/ })).toBeNull()
 })
 
 it('cannot resurrect a pending intent from a read started before resume', async () => {
@@ -244,7 +244,7 @@ it('cannot resurrect a pending intent from a read started before resume', async 
   })
   click('Refresh')
   expect(reads).toBe(2)
-  await act(async () => { click('Resume import') })
+  await act(async () => { click(/^Resume import/) })
   await act(async () => { old.resolve(trades(pendingImport())) })
   expect(screen.queryByText(/Import unfinished/)).toBeNull()
   expect(screen.getByText('TP Pending')).toBeTruthy()
@@ -260,7 +260,7 @@ const priceInput = () => screen.getByLabelText('Recovery Buy Limit Price (USDC)'
 
 it('clears a stale recovery error and aria-invalid as soon as the operator edits the price', async () => {
   const api = await mount(trades(cancelledTrade()))
-  click('Retry recovery')
+  click(/^Retry recovery/)
   change('Recovery Buy Limit Price (USDC)', '0')
   click('Place Recovery Buy')
   expect(await screen.findByText(/must be a positive number/)).toBeTruthy()
@@ -279,7 +279,7 @@ it('submits a decimal recovery price when the form is submitted', async () => {
       return { success: true, placed: true, trade }
     },
   })
-  click('Retry recovery')
+  click(/^Retry recovery/)
   change('Recovery Buy Limit Price (USDC)', '95000.5')
   expect(priceInput().form.noValidate).toBe(true)
   await act(async () => { fireEvent.submit(priceInput().form) })
@@ -295,7 +295,7 @@ it('submits a replacement order id when the form is submitted', async () => {
       return { success: true, linked: true, trade }
     },
   })
-  click('Link replacement')
+  click(/^Link replacement/)
   change('Replacement Buy Order ID', ' manual-buy-9 ')
   await act(async () => { fireEvent.submit(screen.getByLabelText('Replacement Buy Order ID').form) })
   expect(await writes(api)[0].json()).toEqual({ existingBuyOrderId: 'manual-buy-9' })
@@ -303,7 +303,7 @@ it('submits a replacement order id when the form is submitted', async () => {
 
 it('sends nothing when a blank recovery value is submitted', async () => {
   const api = await mount(trades(cancelledTrade()))
-  click('Retry recovery')
+  click(/^Retry recovery/)
   await act(async () => { fireEvent.submit(priceInput().form) })
   expect(writes(api)).toHaveLength(0)
   expect(screen.queryByText(/must be a positive number/)).toBeNull()
@@ -312,7 +312,7 @@ it('sends nothing when a blank recovery value is submitted', async () => {
 it('keeps Delete in the same action group as Retry recovery and Link replacement on a sell_recorded row', async () => {
   // The pending import expands the section; sell_recorded alone would leave it collapsed.
   await mount(trades(cancelledTrade({ id: 'trade-2', status: 'sell_recorded', lastCheck: null, recoveryAttempts: [] }), pendingImport()))
-  const group = button('Retry recovery').parentElement
-  expect(button('Link replacement').parentElement).toBe(group)
-  expect(button('Delete').parentElement).toBe(group)
+  const group = button(/^Retry recovery/).parentElement
+  expect(button(/^Link replacement/).parentElement).toBe(group)
+  expect(button(/^Delete trade /).parentElement).toBe(group)
 })

@@ -291,7 +291,7 @@ describe('Unified ledger health and reconciliation shell', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Reconcile Ledger' })
 
     fireEvent.click(within(dialog).getByRole('button', { name: 'Fetch' }))
-    fireEvent.click(await within(dialog).findByRole('button', { name: 'Import' }))
+    fireEvent.click(await within(dialog).findByRole('button', { name: /^Import (SELL|BUY) order / }))
     const readsBeforeImport = fillsReads()
     fireEvent.click(await within(dialog).findByRole('button', { name: 'Import & Create Body' }))
 
@@ -374,7 +374,7 @@ describe('Unified ledger health and reconciliation shell', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Reconcile Ledger' })
 
     fireEvent.click(within(dialog).getByRole('button', { name: 'Fetch' }))
-    fireEvent.click(await within(dialog).findByRole('button', { name: 'Import' }))
+    fireEvent.click(await within(dialog).findByRole('button', { name: /^Import (SELL|BUY) order / }))
     fireEvent.click(await within(dialog).findByRole('button', { name: 'Import & Create Body' }))
 
     await waitFor(() => {

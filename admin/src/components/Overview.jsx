@@ -711,6 +711,10 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
     sortField,
     sortDir,
   ), [scopedCards, triageFilter, sortField, sortDir])
+  const activeFundsStatus = useMemo(() => {
+    if (visibleActiveCards.length === 0) return activeCards.length > 0 ? 'No active funds match the filters' : ''
+    return visibleActiveCards.length < activeCards.length ? `${visibleActiveCards.length} of ${activeCards.length} active funds shown` : ''
+  }, [activeCards.length, visibleActiveCards.length])
 
   const selectableVisibleCards = useMemo(
     () => visibleActiveCards.filter((card) => isFundSelectable(card)),
@@ -1091,12 +1095,12 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
                 <div className={`text-base sm:text-lg font-bold truncate ${pnlColorClass(totals.unrealized)}`}>
                   {formatMoney(totals.unrealized, { signed: true })}
                 </div>
-                <div className="text-xs text-gray-400 truncate">paper value if sold now</div>
+                <div className="text-xs text-gray-400 wrap-break-word">paper value if sold now</div>
                 {totals.unrealizedPriceUnknown && <div className="text-xs text-amber-400 truncate">excludes unpriced funds</div>}
                 {totals.expectedCycleGain !== 0 && (
                   <div className="mt-1">
                     <div className="text-xs text-cyan-400 font-mono truncate">{formatMoney(totals.expectedCycleGain, { signed: true })}</div>
-                    <div className="text-xs text-gray-400 truncate">expected when cycles close</div>
+                    <div className="text-xs text-gray-400 wrap-break-word">expected when cycles close</div>
                   </div>
                 )}
               </QuoteSection>
@@ -1259,6 +1263,7 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
         </StatusAlert>
       )}
 
+      <span role="status" className="sr-only">{activeFundsStatus}</span>
       {/* Active funds: empty filter state, Table mode, or Cards mode */}
       {activeCards.length > 0 && visibleActiveCards.length === 0 ? (
         <Card className="mb-4">
@@ -1680,7 +1685,7 @@ const FundCard = memo(function FundCard({
       <div className="grid grid-cols-2 gap-x-3 gap-y-2 text-sm mb-3 min-w-0">
         <div className="min-w-0">
           <div className="text-xs text-gray-400">Position</div>
-          <div className="text-gray-200 font-mono truncate">
+          <div className="text-gray-200 font-mono wrap-break-word">
             {card.totalAssetQty > 0 ? `${formatAsset(card.totalAssetQty)} ${card.baseCurrency}` : '-'}
           </div>
           {card.totalAssetCostBasis > 0 && (
@@ -1705,7 +1710,7 @@ const FundCard = memo(function FundCard({
           )}
         </div>
         <div className="min-w-0">
-          <div className="text-xs text-gray-400 truncate">Total Realized ({quoteLabel} + Reserves) {card.totalLiquidValuePercent ? `(${card.totalLiquidValuePercent.toFixed(2)}%)` : ''}</div>
+          <div className="text-xs text-gray-400 wrap-break-word">Total Realized ({quoteLabel} + Reserves) {card.totalLiquidValuePercent ? `(${card.totalLiquidValuePercent.toFixed(2)}%)` : ''}</div>
           <div className={`font-mono ${card.reservesPriceUnknown ? 'text-amber-400' : pnlColorClass(card.realizedPnL)}`}>
             {card.reservesPriceUnknown ? 'Price unavailable' : formatMoney(card.realizedPnL, { signed: true })}
           </div>

@@ -88,6 +88,7 @@ function TrackedTradesTable({ baseCurrency, quoteCurrency, trades, loaded, loadi
           Tracked Manual Trades
         </h3>
         <div className="flex items-center gap-2 ml-auto">
+          <span role="status" className="sr-only">{normalizedQuery ? (filteredTrades.length === 0 ? 'No trades match the filter' : `${filteredTrades.length} ${filteredTrades.length === 1 ? 'trade' : 'trades'} shown`) : ''}</span>
           {trades.length > 0 && (
             <ClearableFilterInput
               aria-label="Filter tracked manual trades"
@@ -194,6 +195,7 @@ function TrackedTradesTable({ baseCurrency, quoteCurrency, trades, loaded, loadi
                         <div className="flex items-center gap-1 whitespace-nowrap">
                           {pendingImport && (
                             <Button type="button" onClick={() => handleResumeImport(trade.id)}
+                              aria-label={`${resumingImport === trade.id ? 'Resuming import' : 'Resume import'} for trade ${trade.id}`}
                               disabled={disabled || Boolean(resumingImport)}
                               title={resumingImport && resumingImport !== trade.id ? 'Another import is being resumed' : 'Finish creating the body for this recorded buy'}
                               variant="soft-purple" size="xs" touchTarget="always">
@@ -203,6 +205,7 @@ function TrackedTradesTable({ baseCurrency, quoteCurrency, trades, loaded, loadi
                           {(pendingRecovery || trade.status === 'buy_pending' || trade.status === 'tp_pending') && (
                             <Button
                               onClick={() => handleCheckStatus(trade.id)}
+                              aria-label={`${checking[trade.id] ? 'Checking' : 'Check Status'} for trade ${trade.id}`}
                               disabled={disabled || Boolean(checking[trade.id])}
                               variant="soft-warning" size="micro"
                             >
@@ -214,6 +217,7 @@ function TrackedTradesTable({ baseCurrency, quoteCurrency, trades, loaded, loadi
                               <Button
                                 type="button"
                                 onClick={() => openRecoveryForm(trade, 'retry')}
+                                aria-label={`Retry recovery for trade ${trade.id}`}
                                 disabled={disabled}
                                 variant="soft-purple" size="micro"
                               >
@@ -222,6 +226,7 @@ function TrackedTradesTable({ baseCurrency, quoteCurrency, trades, loaded, loadi
                               <Button
                                 type="button"
                                 onClick={() => openRecoveryForm(trade, 'link')}
+                                aria-label={`Link replacement for trade ${trade.id}`}
                                 disabled={disabled}
                                 variant="soft-primary" size="micro"
                               >
@@ -233,6 +238,7 @@ function TrackedTradesTable({ baseCurrency, quoteCurrency, trades, loaded, loadi
                             <Button
                               type="button"
                               onClick={() => setConfirmingDelete(trade.id)}
+                              aria-label={`Delete trade ${trade.id}`}
                               disabled={disabled || deleting !== null}
                               variant="secondary"
                               size="micro"

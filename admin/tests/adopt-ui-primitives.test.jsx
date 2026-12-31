@@ -198,7 +198,7 @@ describe('TrackedTradesTable primitives adoption', () => {
     expect(screen.getByText('Note 12')).toBeTruthy()
 
     // Clicking Delete opens ConfirmDialog with Cancel focused by default
-    fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
+    fireEvent.click(screen.getByRole('button', { name: /^Delete trade / }))
     const dialog = screen.getByRole('dialog', { name: 'Unpair and delete manual trade?' })
     const cancelBtn = within(dialog).getByRole('button', { name: 'Cancel' })
     expect(cancelBtn.hasAttribute('data-dialog-initial-focus')).toBe(true)

@@ -67,13 +67,13 @@ function PositionCard({ position, apy, market, celestial, config, asset, isDryRu
           </div>
         </div>
         <div className="bg-gray-900/50 rounded-sm p-2 min-w-0">
-          <div className="text-gray-400 truncate">Realized {quoteLabel} {realizedPct ? `(${realizedPct.toFixed(2)}%)` : ''}</div>
+          <div className="text-gray-400 wrap-break-word">Realized {quoteLabel} {realizedPct ? `(${realizedPct.toFixed(2)}%)` : ''}</div>
           <div className={`font-mono text-base ${pnlColorClass(realizedReturn)}`}>
             {formatMoney(realizedReturn, { signed: true })}
           </div>
           {assetPnL !== 0 && (
             <div className={`${assetPnL < 0 ? 'text-amber-400' : 'text-orange-400'} text-xs font-mono`}>
-              <div className="truncate">Holdback: {signedPrefix(assetPnL)}{formatAsset(assetPnL)} {asset}</div>
+              <div className="wrap-break-word">Holdback: {signedPrefix(assetPnL)}{formatAsset(assetPnL)} {asset}</div>
               <div className={priceUnknown ? 'text-amber-400' : 'truncate'}>
                 {priceUnknown ? 'Price unavailable' : formatMoney(reservesValue, { signed: true })}
               </div>

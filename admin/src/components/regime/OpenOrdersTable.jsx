@@ -122,16 +122,23 @@ function OpenOrdersTable({
   const uncoveredCount = sellRows.length - sellOrders.length
   const entryOrders = ordersWithCalcs.filter(o => isEntry(o) && matchesOpenSearch(o))
 
+  // Always mounted, in the same spot on every branch, so a filter result is announced.
+  const openFilterCount = sellRows.length + entryOrders.length
+  const openFilterStatus = !trimmedSearch ? '' : openFilterCount === 0 ? 'No matching orders' : plural(openFilterCount, 'matching order')
+
   if (sellRows.length === 0 && entryOrders.length === 0) {
     if (trimmedSearch) {
       return (
-        <EmptyState
-          title={`No open orders matching "${trimmedSearch}"`}
-          description="Try a different order ID or clear the filter to view all open orders."
-          actionLabel={onClearSearch ? 'Clear filter' : undefined}
-          onAction={onClearSearch}
-          className="py-6"
-        />
+        <div>
+          <span role="status" className="sr-only">{openFilterStatus}</span>
+          <EmptyState
+            title={`No open orders matching "${trimmedSearch}"`}
+            description="Try a different order ID or clear the filter to view all open orders."
+            actionLabel={onClearSearch ? 'Clear filter' : undefined}
+            onAction={onClearSearch}
+            className="py-6"
+          />
+        </div>
       )
     }
     return <EmptyState title="No open orders" className="py-4" />
@@ -152,6 +159,7 @@ function OpenOrdersTable({
 
   return (
     <div>
+      <span role="status" className="sr-only">{openFilterStatus}</span>
       {openFillsTruncated && <p className="text-xs text-gray-400 mb-2">Open order buy details exceed the display limit; estimates use position and order data.</p>}
       <div className="space-y-4">
       {/* Sell Orders Table */}

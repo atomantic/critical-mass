@@ -160,7 +160,7 @@ function TpSplitBody({ split, exchange, pairQuery, busy, error, onClose, onConfi
             <HalfSummary title="New TP (cheaper buys)" half={plan?.moved} quoteCurrency={quoteCurrency} asset={asset} accent />
             <HalfSummary title="Kept TP (pricier buys)" half={plan?.kept} quoteCurrency={quoteCurrency} asset={asset} />
           </div>
-          {plan?.error && <p className="text-yellow-300 text-xs mt-2">{plan.error} — move the line.</p>}
+          <p role="status" className={plan?.error ? 'text-yellow-300 text-xs mt-2' : 'sr-only'}>{plan?.error && `${plan.error} — move the line.`}</p>
           <p className="text-gray-400 text-xs mt-2">
             Both TPs start at these automatic targets and stay there until you change them with ✎.
           </p>

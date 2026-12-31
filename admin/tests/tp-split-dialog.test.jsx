@@ -59,6 +59,7 @@ describe('TpSplitDialog', () => {
 
     fireEvent.change(within(dialog).getByLabelText(/move to the new TP/), { target: { value: '3' } })
     expect(within(dialog).getByText(/minimum order size — move the line/)).toBeTruthy()
+    expect(within(dialog).getByRole('status').textContent).toMatch(/minimum order size — move the line/)
     expect(within(dialog).getByRole('button', { name: 'Split TP' }).disabled).toBe(true)
   })
 

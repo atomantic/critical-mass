@@ -405,6 +405,7 @@ function ManualTrades({
                     <td className="px-2 py-1 flex flex-wrap gap-2">
                       <Button
                         onClick={() => importPanel.open(order)}
+                        aria-label={`Import ${order.side.toUpperCase()} order ${order.orderId}`}
                         disabled={disabled}
                         variant="soft-primary" size="xs" touchTarget="always" className="trade-history-touch-target"
                       >
@@ -412,6 +413,7 @@ function ManualTrades({
                       </Button>
                       <Button
                         onClick={() => handleDismiss(order.orderId)}
+                        aria-label={`${dismissing[order.orderId] ? 'Dismissing' : 'Dismiss'} ${order.side.toUpperCase()} order ${order.orderId}`}
                         disabled={disabled || Boolean(dismissing[order.orderId])}
                         variant="soft-secondary" size="xs" touchTarget="always" className="trade-history-touch-target"
                       >

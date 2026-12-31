@@ -187,6 +187,13 @@ describe('Entry mode switch on the fund page', () => {
 })
 
 describe('Rebuild Ladder settings, preview and placement gate (#851)', () => {
+  it('announces a loaded ladder preview with its level count and budget', async () => {
+    const { routes } = await openPanel()
+    routes[readPreview] = { success: true, preview: { levels: [{ price: 90, sizeUsdc: 10, assetQty: 0.1 }], levelCount: 8, totalBudget: 960 } }
+    await act(async () => { click('Refresh Preview') })
+    expect(screen.getByText(/^Preview ready: 8 levels, budget/).getAttribute('role')).toBe('status')
+  })
+
   it('previews draft settings without a config write, disables placement, and shows an inline status hint', async () => {
     const { routes, calls } = await openPanel()
     const oldPlace = place()

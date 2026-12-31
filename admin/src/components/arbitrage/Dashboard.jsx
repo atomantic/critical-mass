@@ -217,7 +217,7 @@ export const OpportunityCard = memo(function OpportunityCard({
             </Button>
           )}
           {!alert.dismissed && (
-            <Button onClick={() => onDismiss(alert.id)} loading={dismissing} disabled={dismissingBulk} variant="quiet" size="xs" touchTarget="always" className="shrink-0">Dismiss</Button>
+            <Button onClick={() => onDismiss(alert.id)} aria-label={`Dismiss ${alert.pair} alert`} loading={dismissing} disabled={dismissingBulk} variant="quiet" size="xs" touchTarget="always" className="shrink-0">Dismiss</Button>
           )}
         </div>
       </div>

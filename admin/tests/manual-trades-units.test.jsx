@@ -21,8 +21,28 @@ async function openImportFor(pair, unaccountedOrders) {
   fireEvent.click(screen.getByRole('button', { name: /Manual Trades/ }))
   fireEvent.change(screen.getByLabelText('Start Date'), { target: { value: '2026-09-01' } })
   fireEvent.click(screen.getByRole('button', { name: 'Fetch' }))
-  fireEvent.click((await screen.findAllByRole('button', { name: 'Import' }))[0])
+  fireEvent.click((await screen.findAllByRole('button', { name: /^Import (SELL|BUY) order / }))[0])
 }
+
+it('names each unaccounted row Import and Dismiss button by its order', async () => {
+  mockApi([
+    'GET /api/cryptocom/regime/manual-trades?pair=CRO_USD',
+    'POST /api/cryptocom/regime/unaccounted-fills?pair=CRO_USD',
+  ], async url => Response.json(url.includes('/manual-trades')
+      ? { success: true, trades: [] }
+      : { success: true, pending: false, unaccountedOrders: [sellOrder, buyOrder] }))
+  render(<ManualTrades exchange="cryptocom" pair="CRO_USD" />)
+  fireEvent.click(screen.getByRole('button', { name: /Manual Trades/ }))
+  fireEvent.change(screen.getByLabelText('Start Date'), { target: { value: '2026-09-01' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Fetch' }))
+  await screen.findByRole('button', { name: `Import SELL order ${sellOrder.orderId}` })
+
+  const names = screen.getAllByRole('button', { name: /^(Import|Dismiss) / }).map(button => button.getAttribute('aria-label'))
+  expect(names).toEqual([
+    `Import SELL order ${sellOrder.orderId}`, `Dismiss SELL order ${sellOrder.orderId}`,
+    `Import BUY order ${buyOrder.orderId}`, `Dismiss BUY order ${buyOrder.orderId}`,
+  ])
+})
 
 it('labels sizes and the recovery buy with the fund asset instead of BTC and USD', async () => {
   await openImportFor('CRO_USD', [sellOrder])

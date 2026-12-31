@@ -30,7 +30,7 @@ async function openImport(orders, routes = {}) {
   click(/Manual Trades/)
   change('Start Date', '2026-09-01')
   click('Fetch')
-  fireEvent.click((await screen.findAllByRole('button', { name: 'Import' }))[0])
+  fireEvent.click((await screen.findAllByRole('button', { name: /^Import (SELL|BUY) order / }))[0])
   return api
 }
 
@@ -67,7 +67,7 @@ it('scrolls the panel into view on open and when another order opens, not while 
   expect(scrollIntoView).toHaveBeenCalledTimes(1)
   change('Note (optional)', 'rebalance')
   expect(scrollIntoView).toHaveBeenCalledTimes(1)
-  fireEvent.click(screen.getAllByRole('button', { name: 'Import' })[1])
+  fireEvent.click(screen.getAllByRole('button', { name: /^Import (SELL|BUY) order / })[1])
   expect(scrollIntoView).toHaveBeenCalledTimes(2)
 })
 

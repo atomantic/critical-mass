@@ -86,6 +86,7 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
   const fromDateId = useId()
   const toDateId = useId()
   const exportMenuRef = useRef(null)
+  const exportButtonRef = useRef(null)
   const copyTimerRef = useRef(null)
   const fund = `${exchange}:${pair || ''}`
   const selection = useMemo(() => ({ fund }), [fund])
@@ -206,7 +207,10 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
       }
     }
     const onKeyDown = (event) => {
-      if (event.key === 'Escape') setExportOpen(false)
+      if (event.key === 'Escape') {
+        setExportOpen(false)
+        exportButtonRef.current?.focus()
+      }
     }
     document.addEventListener('mousedown', onPointerDown)
     document.addEventListener('keydown', onKeyDown)
@@ -268,6 +272,11 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
   const exportDisabled = pageInfo.total === 0 || dateRangeInvalid || Boolean(fillsError) || searchPending || reloading
   const exportMenuVisible = exportOpen && !exportDisabled
 
+  // Opening the menu moves focus into it, as the More menu in LogViewer does.
+  useEffect(() => {
+    if (exportMenuVisible) exportMenuRef.current?.querySelector('[role="menuitem"]')?.focus()
+  }, [exportMenuVisible])
+
   useEffect(() => {
     if (exportDisabled) setExportOpen(false)
   }, [exportDisabled])
@@ -304,9 +313,33 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
     }, 1500)
   }, [addToast])
 
+  const handleExportMenuKeyDown = (event) => {
+    if (event.key === 'Tab') {
+      setExportOpen(false)
+      return
+    }
+    const items = [...event.currentTarget.querySelectorAll('[role="menuitem"]')]
+    const currentIndex = items.indexOf(document.activeElement)
+    if (event.key === 'ArrowDown') {
+      event.preventDefault()
+      items[(currentIndex + 1) % items.length]?.focus()
+    } else if (event.key === 'ArrowUp') {
+      event.preventDefault()
+      items[(currentIndex - 1 + items.length) % items.length]?.focus()
+    } else if (event.key === 'Home') {
+      event.preventDefault()
+      items[0]?.focus()
+    } else if (event.key === 'End') {
+      event.preventDefault()
+      items[items.length - 1]?.focus()
+    }
+  }
+
   const handleExport = useCallback(async (format) => {
     if (exportDisabled || exportingFormat) return
     setExportOpen(false)
+    // The chosen item unmounts with the menu; the busy Export button keeps focus.
+    exportButtonRef.current?.focus()
     setExportError(null)
     setExportingFormat(format)
     try {
@@ -605,6 +638,9 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
         )}
 
         <div className="ml-auto flex items-center gap-3 text-gray-400 text-sm">
+          <span role="status" className="sr-only">
+            {hasActiveFilters && (pageInfo.total === 0 ? 'No transactions match the filters' : `${pageInfo.total} ${pageInfo.total === 1 ? 'transaction matches' : 'transactions match'} the filters`)}
+          </span>
           {reloading && (
             <LoadingState as="span" message="Updating..." className="text-xs" />
           )}
@@ -614,6 +650,7 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
               variant="secondary"
               size="compact-xs"
               aria-haspopup="menu"
+              ref={exportButtonRef}
               aria-expanded={exportMenuVisible}
               loading={Boolean(exportingFormat)}
               loadingLabel={exportingFormat ? `Exporting ${exportingFormat.toUpperCase()}…` : undefined}
@@ -628,6 +665,7 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
               <div
                 role="menu"
                 aria-label="Export transactions"
+                onKeyDown={handleExportMenuKeyDown}
                 className="absolute right-0 mt-1.5 w-48 rounded-lg bg-gray-800 border border-gray-600 py-1 shadow-lg z-30"
               >
                 <Button

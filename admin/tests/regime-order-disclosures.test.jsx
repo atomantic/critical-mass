@@ -11,17 +11,32 @@ const baseFilled = { liveFills: [buy, sell, { ...buy, orderId: 'orphan', sellOrd
 
 function disclosureRegion(button) {
   expect(button.type).toBe('button')
-  expect(button.getAttribute('aria-label')).toBeTruthy()
+  expect(button.getAttribute('aria-label') || button.textContent.trim()).toBeTruthy()
   expect(button.className).toMatch(/focus-visible:outline/)
   const region = document.getElementById(button.getAttribute('aria-controls'))
   expect(region.hidden).toBe(button.getAttribute('aria-expanded') === 'false')
   return region
 }
 
+test('collapsed cycle and orphan headers name their figures for screen readers', () => {
+  render(<FilledOrdersSection {...baseFilled} />)
+  expect(screen.getByRole('button', { name: /^Cycle #1 .*1 sell.*1 buy/ })).toBeTruthy()
+  expect(screen.getByRole('button', { name: /^Orphaned .*1 buy not linked to any sell/ })).toBeTruthy()
+})
+
+test('filtering filled orders by ID announces the result, and announces nothing with no filter', () => {
+  render(<FilledOrdersSection {...baseFilled} />)
+  expect(screen.getByRole('status').textContent).toBe('')
+  fireEvent.change(screen.getByLabelText('Filter fills by ID'), { target: { value: 'no-such-order' } })
+  expect(screen.getByText('No sells match this filter').getAttribute('role')).toBe('status')
+  fireEvent.change(screen.getByLabelText('Filter fills by ID'), { target: { value: 'sell-one' } })
+  expect(screen.getByText('1 sell shown').getAttribute('role')).toBe('status')
+})
+
 test('live cycles, sell buys and orphan groups expose independent persistent disclosures', () => {
   const { container } = render(<FilledOrdersSection {...baseFilled} />)
-  const cycle = screen.getByRole('button', { name: 'Details for cycle #1' })
-  const orphan = screen.getByRole('button', { name: 'Orphaned buy details' })
+  const cycle = screen.getByRole('button', { name: /^Cycle #1\b/ })
+  const orphan = screen.getByRole('button', { name: /^Orphaned/ })
   expect(disclosureRegion(cycle).hidden).toBe(true)
   expect(disclosureRegion(orphan).hidden).toBe(true)
   fireEvent.click(cycle)

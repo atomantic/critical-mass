@@ -450,7 +450,7 @@ it('disables Dismiss with aria-busy while pending and re-enables it on failure',
     return ok({ success: true, items: [opportunity, secondOpp] })
   })
   render(<ArbitrageDashboard />)
-  const dismissButtons = await screen.findAllByRole('button', { name: 'Dismiss' })
+  const dismissButtons = await screen.findAllByRole('button', { name: /^Dismiss .* alert$/ })
   expect(dismissButtons).toHaveLength(2)
 
   fireEvent.click(dismissButtons[0])
@@ -1006,7 +1006,7 @@ it('dispatches only one dismiss POST on rapid pre-render double clicks and re-en
 
   render(<ArbitrageDashboard />)
   expect(await screen.findByText('Opportunity')).toBeTruthy()
-  const dismissBtn = screen.getByRole('button', { name: 'Dismiss' })
+  const dismissBtn = screen.getByRole('button', { name: /^Dismiss .* alert$/ })
 
   act(() => {
     fireEvent.click(dismissBtn)

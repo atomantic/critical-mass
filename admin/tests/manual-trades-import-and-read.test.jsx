@@ -30,7 +30,7 @@ async function openImport(orders, routes = {}) {
   click(/Manual Trades/)
   change('Start Date', '2026-09-01')
   click('Fetch')
-  fireEvent.click((await screen.findAllByRole('button', { name: 'Import' }))[0])
+  fireEvent.click((await screen.findAllByRole('button', { name: /^Import (SELL|BUY) order / }))[0])
   return api
 }
 
@@ -64,7 +64,7 @@ it('starts every Import click from a fresh draft with the recovery price 3% belo
   click('Link Existing Buy')
   change('Existing Buy Order ID', 'buy-xyz')
 
-  click('Import')
+  click(/^Import (SELL|BUY) order /)
   expect(screen.getByRole('button', { name: 'Record Sell' })).toBeTruthy()
   click('Place Recovery Buy')
   expect(screen.getByLabelText('Recovery Buy Limit Price (USDC)').value).toBe('2.4250')
@@ -96,7 +96,7 @@ it('places a recovery buy for an orphan sell with the same request body, then cl
   const [request] = posts(api, 'manual-trade')
   expect(await request.text()).toBe('{"sellOrderId":"sell-order-1234567890","note":"rebalance","recoveryBuyPrice":2.425}')
   expect(screen.queryByLabelText('Recovery Buy Limit Price (USDC)')).toBeNull()
-  expect(screen.queryByRole('button', { name: 'Import' })).toBeNull()
+  expect(screen.queryByRole('button', { name: /^Import (SELL|BUY) order / })).toBeNull()
   expect(reads(api)).toBe(3)
 })
 
@@ -142,7 +142,7 @@ it('deletes a tracked pair only after its confirmation (#3089)', async () => {
   const api = await mount({ [tradesRead]: trades(completedTrade), [path]: { success: true } })
   await act(async () => { click(/Manual Trades/) })
   const deletes = () => api.calls.filter(call => call.method === 'DELETE')
-  click('Delete')
+  click(/^Delete trade /)
   expect(deletes()).toHaveLength(0)
   await act(async () => { click('Confirm delete') })
   expect(deletes()).toHaveLength(1)
@@ -156,7 +156,7 @@ it('imports a pair with the same request body', async () => {
   click(`Select order ${sellOrder.orderId}`)
   await act(async () => { click('Import Pair') })
   expect(await posts(api, 'manual-trade-pair')[0].text()).toBe('{"buyOrderId":"buy-order-0987654321","sellOrderId":"sell-order-1234567890","note":""}')
-  expect(screen.queryByRole('button', { name: 'Import' })).toBeNull()
+  expect(screen.queryByRole('button', { name: /^Import (SELL|BUY) order / })).toBeNull()
 })
 
 it('says a larger buy keeps its remainder open and sends the reserves choice only when made (#3088)', async () => {
@@ -226,7 +226,7 @@ it('keeps an import in flight from being submitted again when its order is reope
   const api = await openImport([sellOrder], { [`POST ${base}/manual-trade${pair}`]: () => pending.promise })
   click('Place Recovery Buy')
   click('Import & Place Buy')
-  click('Import')
+  click(/^Import (SELL|BUY) order /)
   expect(screen.getByRole('button', { name: 'Importing...' }).disabled).toBe(true)
   fireEvent.click(screen.getByRole('button', { name: 'Importing...' }))
   expect(posts(api, 'manual-trade')).toHaveLength(1)
@@ -255,7 +255,7 @@ it('reports a recovery that fails while the section is collapsed and keeps its f
     [tradesRead]: trades(cancelled),
     [`POST ${base}/manual-trade/trade-1/retry${pair}`]: () => pending.promise,
   })
-  click('Retry recovery')
+  click(/^Retry recovery/)
   change('Recovery Buy Limit Price (USDC)', '94000')
   click('Place Recovery Buy')
   click(/Manual Trades/)
@@ -271,11 +271,11 @@ it('keeps the form opened for another order when an earlier import finishes, min
   const otherSell = { ...sellOrder, orderId: 'sell-order-other', time: '2026-09-01T14:00:00Z' }
   await openImport([buyOrder, otherSell], { [`POST ${base}/manual-trade-buy${pair}`]: () => imported.promise })
   click('Import & Create Body')
-  fireEvent.click(screen.getAllByRole('button', { name: 'Import' }).at(-1))
+  fireEvent.click(screen.getAllByRole('button', { name: /^Import (SELL|BUY) order / }).at(-1))
   expect(screen.getByRole('heading', { name: /Import SELL/ })).toBeTruthy()
   change('Note (optional)', 'typed for the sell')
   click(/Pair with Match/)
-  fireEvent.click(screen.getByRole('button', { name: /buy-orde/i }))
+  fireEvent.click(screen.getByRole('button', { name: /^Select order .*buy-orde/i }))
 
   await act(async () => { imported.resolve(Response.json({ success: true })) })
   expect(screen.getByRole('heading', { name: /Import SELL/ })).toBeTruthy()
@@ -286,7 +286,7 @@ it('keeps the form opened for another order when an earlier import finishes, min
 it('closes the open import when its primary order is successfully dismissed', async () => {
   const api = await openImport([sellOrder], { [`POST ${base}/dismiss-fills${pair}`]: { success: true } })
   expect(screen.getByRole('heading', { name: /Import SELL/ })).toBeTruthy()
-  await act(async () => { click('Dismiss') })
+  await act(async () => { click(/^Dismiss (SELL|BUY) order /) })
   expect(screen.queryByRole('heading', { name: /Import SELL/ })).toBeNull()
   expect(posts(api, 'dismiss-fills')).toHaveLength(1)
 })
