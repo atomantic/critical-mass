@@ -9,6 +9,8 @@ const path = require('path');
 const { spawn } = require('child_process');
 const { isPortListening } = require('../src/engine/engine-liveness');
 const { PORTS } = require('../ecosystem.config.cjs');
+const { main } = require('../scripts/import-updown-app-history');
+const { atomicWriteSync } = require('../src/storage/durable-write');
 
 const script = path.join(__dirname, '..', 'scripts', 'import-updown-app-history.js');
 const FILL = { n: 1, range: [68800, 70800], expiry: '2026-03-14', pnl: 39.02, fills: [
@@ -30,6 +32,57 @@ const run = (args, env) => new Promise((resolve) => {
 });
 
 describe('import-updown-app-history --apply gateway check', () => {
+  it('claims before reading the ledger, releases the claim, and uses the durable writer', async (t) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'import-updown-claim-'));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const history = path.join(dir, 'history.jsonl');
+    const ledger = path.join(dir, 'updown-trades.json');
+    fs.writeFileSync(history, `${JSON.stringify(FILL)}\n`);
+    fs.writeFileSync(ledger, 'not valid JSON; claim must replace this before the read');
+    const events = [];
+    await main(['--file', history, '--ledger', ledger, '--apply'], {
+      defaultLedger: ledger,
+      checkGatewayStopped: async () => { events.push('check'); return { safe: true }; },
+      claimGatewayListeners: async () => {
+        events.push('claim');
+        fs.writeFileSync(ledger, JSON.stringify({ trades: [], nextId: 1 }));
+        return { claimed: true, release: async () => { events.push('release'); } };
+      },
+      atomicWriteSync: (target, contents, options) => {
+        events.push('write');
+        assert.equal(target, ledger);
+        assert.deepEqual(options, { mode: 0o600 });
+        atomicWriteSync(target, contents, options);
+      },
+    });
+    assert.deepEqual(events, ['check', 'claim', 'write', 'release']);
+    assert.equal(JSON.parse(fs.readFileSync(ledger, 'utf8')).trades.length, 1);
+    assert.equal(fs.statSync(ledger).mode & 0o777, 0o600);
+    assert.equal(fs.existsSync(`${ledger}.import-tmp`), false);
+  });
+
+  it('canonicalizes symlinked parent directories before deciding whether to claim', async (t) => {
+    const priorExitCode = process.exitCode;
+    t.after(() => { process.exitCode = priorExitCode; });
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'import-updown-link-'));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const realDir = path.join(dir, 'real');
+    const aliasDir = path.join(dir, 'alias');
+    fs.mkdirSync(realDir);
+    fs.symlinkSync(realDir, aliasDir, 'dir');
+    const history = path.join(dir, 'history.jsonl');
+    fs.writeFileSync(history, `${JSON.stringify(FILL)}\n`);
+    const events = [];
+    const result = await main(['--file', history, '--ledger', path.join(aliasDir, 'updown-trades.json'), '--apply'], {
+      defaultLedger: path.join(realDir, 'updown-trades.json'),
+      checkGatewayStopped: async () => { events.push('check'); return { safe: false, reason: 'test refusal' }; },
+      claimGatewayListeners: async () => { events.push('claim'); return { claimed: true }; },
+    });
+    assert.equal(result, undefined);
+    assert.deepEqual(events, ['check']);
+    assert.equal(fs.existsSync(path.join(realDir, 'updown-trades.json')), false);
+  });
+
   it('refuses while the gateway port is held, under a non-default PM2_PROCESS_NAME, and writes nothing', async (t) => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'import-updown-'));
     const server = await listen();

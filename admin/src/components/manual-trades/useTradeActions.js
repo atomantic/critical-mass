@@ -70,6 +70,9 @@ export function useTradeActions({ exchange, pairQuery, onRefresh, onTradesChange
     setChecking(prev => ({ ...prev, [tradeId]: true }))
     try {
       const result = await apiPost(`/api/${exchange}/regime/manual-trade/${tradeId}/check${pairQuery}`)
+      if (result.ok && result.data.released && result.data.trade?.id === tradeId) {
+        onTradesChange(prev => prev.map(trade => trade.id === tradeId ? result.data.trade : trade))
+      }
       setRowNotice(tradeId, result.ok
         ? { message: result.data.message || 'Status checked' }
         : { error: mutationError(result, 'Status check failed', { exchange }) })

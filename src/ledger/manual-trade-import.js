@@ -643,7 +643,19 @@ const createManualTradeImporter = ({
       // Removed while we waited for the locks.
       if (!current) return fail(`Manual trade ${tradeId} not found`);
       // The attempt was replaced: go again under the new buy's lock.
-      return current.buyOrderId === buyOrderId ? checkPendingBuyLocked(tradeId) : null;
+      if (current.buyOrderId !== buyOrderId) return null;
+      if (current.recoveryIntent && current.status !== STATUS.DISMISSED) {
+        const resolved = await reconcileRecoveryIntent(current);
+        if (resolved.blocked) return fail(resolved.error);
+        if (resolved.released) {
+          const releasedTrade = store.getById(tradeId);
+          return ok({ trade: releasedTrade, released: true, message: releasedTrade?.lastCheck?.message || 'Recovery intent released' });
+        }
+        // An adopted order has a new buy id. Release the sell lock before
+        // reacquiring both locks in buy-then-sell order to check the new buy.
+        return null;
+      }
+      return checkPendingBuyLocked(tradeId);
     });
     return result || checkPendingBuy(payload);
   };

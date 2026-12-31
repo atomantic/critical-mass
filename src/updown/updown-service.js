@@ -21,7 +21,7 @@ const { PERP_CONTRACT_SIZE_BTC, calculatePerpPnl } = require('./perp-contract');
 const { compactHistoryActions } = require('../../shared/signal-actions.mjs');
 const { createContextLogger } = require('../logger');
 const { quarantineIfUnreadable } = require('../storage/state-file-quarantine');
-const { drainPendingWrites } = require('../storage/pending-writes');
+const { drainPendingWrites, trackPendingWrite } = require('../storage/pending-writes');
 const { TIMEFRAME_KEYS } = require('../storage/candle-aggregator');
 
 /**
@@ -406,6 +406,10 @@ const createUpDownService = (io, deps) => {
     if (!active) return 'setting-unreadable';
     if (stateSource && stateSource !== active.name) return 'source-mismatch';
     return null;
+  };
+
+  const assertNotSwitching = () => {
+    if (switching) throw codedError('A price source switch is already running', 'UPDOWN_SWITCH_BUSY');
   };
 
   /** Throw before a state change that could not be saved under the current hold. */
@@ -831,8 +835,8 @@ const createUpDownService = (io, deps) => {
       signalInterval = null;
     }
     scorecard.stop();
-    // A source hold never saves: the file keeps the stamp and history it was loaded with.
-    if (!getSourceHold()) persistState();
+    // A switch owns the next save. A source hold keeps the file's original stamp.
+    if (!switching && !getSourceHold()) persistState();
     updownLogger.info('ℹ️ 📊 UpDown service stopped', { action: 'stop' });
     if (asyncJsonWriter) return asyncJsonWriter.flush(stateFilePath);
   };
@@ -915,6 +919,7 @@ const createUpDownService = (io, deps) => {
    * @param {string | null} config.direction - 'up' or 'down'
    */
   const setContract = (config) => {
+    assertNotSwitching();
     assertStateWritable();
     const nextVersion = (contract.version || 0) + 1;
     contract = { ...contract, ...config, version: nextVersion };
@@ -937,6 +942,7 @@ const createUpDownService = (io, deps) => {
    * @param {number} [pos.entryTime] - Entry timestamp
    */
   const setPosition = (pos) => {
+    assertNotSwitching();
     assertStateWritable();
     position = { ...pos, entryTime: pos.entryTime || Date.now() };
     persistState();
@@ -1017,6 +1023,7 @@ const createUpDownService = (io, deps) => {
    * Clear current position
    */
   const clearPosition = () => {
+    assertNotSwitching();
     assertStateWritable();
     position = null;
     persistState();
@@ -1060,7 +1067,7 @@ const createUpDownService = (io, deps) => {
       throw codedError(`Unknown UpDown price source ${JSON.stringify(to)}; expected one of ${Object.keys(OTHER_SOURCE).join(', ')}`, 'UPDOWN_UNKNOWN_SOURCE');
     }
     // Checked first: mid-switch, the active and state sources are changing.
-    if (switching) throw codedError('A price source switch is already running', 'UPDOWN_SWITCH_BUSY');
+    assertNotSwitching();
     const from = stateSource ?? active?.name ?? null;
     if (to === active?.name && (from === null || from === to)) {
       throw codedError(`UpDown already prices from ${to}`, 'UPDOWN_SAME_SOURCE');
@@ -1069,12 +1076,13 @@ const createUpDownService = (io, deps) => {
       throw codedError('A gateway backup or restore is running; switch the price source when it finishes', 'UPDOWN_MAINTENANCE');
     }
     if (typeof setPriceSource !== 'function') throw new Error('UpDown price source setting cannot be saved');
+    // Reserve synchronously: trackPendingWrite runs its callback on the next microtask.
     switching = true;
     const wasRunning = running;
     const restart = () => Promise.resolve(startService()).catch((err) => {
       updownLogger.error(`❌ 📊 UpDown restart after price source switch failed err=${err.message}`, { action: 'switch-source', error: err.message });
     });
-    try {
+    return trackPendingWrite('updown-price-source-switch', async () => {
       if (running) await stop();
       if (asyncJsonWriter) await asyncJsonWriter.flush(stateFilePath);
       /** @type {{archiveDir: string | null, summary: Object | null}} */
@@ -1114,9 +1122,9 @@ const createUpDownService = (io, deps) => {
       if (wasRunning) await restart();
       io.to('updown').emit('updown:changed', { field: 'priceSource' });
       return archived;
-    } finally {
+    }).finally(() => {
       switching = false;
-    }
+    });
   };
 
   const PAPER_BOOKS = ['main', 'shadow', 'swing', 'perp'];
@@ -1132,6 +1140,7 @@ const createUpDownService = (io, deps) => {
     if (!PAPER_BOOKS.includes(book)) {
       throw codedError(`Unknown paper book ${JSON.stringify(book)}; expected one of ${PAPER_BOOKS.join(', ')}`, 'UPDOWN_UNKNOWN_BOOK');
     }
+    assertNotSwitching();
     assertStateWritable();
     if (isMaintenanceActive()) {
       throw codedError('A gateway backup or restore is running; reset the book when it finishes', 'UPDOWN_MAINTENANCE');
@@ -1162,6 +1171,8 @@ const createUpDownService = (io, deps) => {
       if (asyncJsonWriter) {
         return (async () => {
           await asyncJsonWriter.flush(stateFilePath);
+          // A switch may have claimed the book while the prior save flushed.
+          assertNotSwitching();
           const result = performPerpReset();
           await asyncJsonWriter.flush(stateFilePath);
           return finish(result);

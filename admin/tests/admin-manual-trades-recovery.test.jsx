@@ -62,6 +62,58 @@ it('loads on mount and expands to show a cancelled recovery with its controls an
   expect(screen.queryByRole('button', { name: 'Check Status' })).toBeNull()
 })
 
+it('shows and checks a cold-loaded unconfirmed recovery without offering a replacement', async () => {
+  const clientOrderId = 'recovery-client-1'
+  const blocked = `Exchange lookup failed for ${clientOrderId}`
+  let trade = cancelledTrade({
+    status: 'sell_recorded', buyOrderId: null, recoveryAttempts: [],
+    recoveryIntent: { clientOrderId }, lastCheck: { error: blocked },
+  })
+  const releasedMessage = `Recovery buy ${clientOrderId} was never received by the exchange`
+  let available = false
+  const api = await mount(() => {
+    if (!trade.recoveryIntent) throw new Error('Status refresh failed')
+    return trades(trade)
+  }, {
+    [check]: () => {
+      if (!available) return { success: false, error: `Exchange still unavailable for ${clientOrderId}` }
+      trade = { ...trade, recoveryIntent: null, lastCheck: { message: releasedMessage } }
+      return { success: true, released: true, message: releasedMessage, trade }
+    },
+  })
+
+  expect(document.getElementById('manual-trades-content')).toBeTruthy()
+  expect(screen.getByText('Recovery unconfirmed')).toBeTruthy()
+  expect(screen.getByRole('alert').textContent).toBe(blocked)
+  expect(screen.queryByRole('button', { name: 'Retry recovery' })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Link replacement' })).toBeNull()
+
+  change('Filter tracked manual trades', 'recovery unconfirmed')
+  click('Check Status')
+  expect(await screen.findByText(/Exchange still unavailable for recovery-client-1/)).toBeTruthy()
+  expect(button('Check Status')).toBeTruthy()
+  change('Filter tracked manual trades', '')
+
+  available = true
+  click('Check Status')
+  expect(await screen.findByText(releasedMessage)).toBeTruthy()
+  expect(await screen.findByText(/Status refresh failed/)).toBeTruthy()
+  expect(button('Retry recovery')).toBeTruthy()
+  expect(button('Link replacement')).toBeTruthy()
+  expect(screen.queryByRole('button', { name: 'Check Status' })).toBeNull()
+  expect(writes(api)).toHaveLength(2)
+})
+
+it('shows the recovery client order id when a durable intent has no last check', async () => {
+  await mount(trades(cancelledTrade({
+    recoveryIntent: { clientOrderId: 'replacement-client-2' }, lastCheck: null,
+  })))
+  expect(screen.getByText('Recovery unconfirmed')).toBeTruthy()
+  expect(screen.getByText('replacement-client-2')).toBeTruthy()
+  expect(button('Check Status')).toBeTruthy()
+  expect(screen.queryByRole('button', { name: 'Retry recovery' })).toBeNull()
+})
+
 it('stays collapsed when nothing is outstanding', async () => {
   await mount(trades(cancelledTrade({ status: 'completed', lastCheck: null })))
   expect(document.getElementById('manual-trades-content')).toBeNull()
