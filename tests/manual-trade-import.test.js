@@ -3078,6 +3078,157 @@ describe('Manual Trade Import', () => {
       }
     });
 
+    // Issue #3619: the store records the full exchange total BEFORE the extend
+    // runs, so a failed extend must not leave a retry believing it happened.
+    describe('an engine-owned buy with unbooked fills (#3619)', () => {
+      const [first, second] = buyFills;
+      const fullQty = first.size + second.size;
+      const fullQuote = first.price * first.size + second.price * second.size;
+
+      /** A saved engine body holding `held` fills of buy-1, as the engine left it. */
+      const saveEngineBody = (id, held = [first]) => {
+        const { createNewBody } = require('../src/regime/celestial-hierarchy');
+        const { saveFundRegimeState, createInitialRegimePositionState, createInitialRegimeState } = require('../src/regime/regime-state-store');
+        const assetQty = held.reduce((sum, f) => sum + f.size, 0);
+        const costBasis = held.reduce((sum, f) => sum + f.price * f.size + f.commission, 0);
+        const body = { ...createNewBody({ assetQty, costBasis, avgPrice: costBasis / assetQty }, 'buy-1'), id };
+        saveFundRegimeState(EXCHANGE, PAIR, {
+          position: { ...createInitialRegimePositionState(), celestialBodies: [body] }, regime: createInitialRegimeState(),
+        });
+      };
+      const stampEngineFill = (bodyId) => {
+        fillLedger.ingestFill({ ...first, orderId: 'buy-1' }, null, { skipPersist: true, cycleId: null });
+        fillLedger.annotateFillsByOrderId('buy-1', { bodyId, isBodyOwned: true });
+        fillLedger.persist();
+      };
+      const adapterFor = (fills = buyFills) => createFakeAdapter({ fillsByOrder: { 'buy-1': fills } });
+      const noExtend = async () => assert.fail('must not extend');
+
+      it('extends again on retry after a failed extend, then links once', async () => {
+        stampEngineFill('engine-body');
+        saveEngineBody('engine-body');
+        const calls = [];
+        const importer = createImporter({
+          adapter: adapterFor(),
+          injectBody: async () => assert.fail('must not inject a second body'),
+          extendBody: async (bodyId, totals) => {
+            calls.push({ bodyId, qty: totals.assetQty });
+            return calls.length === 1
+              ? { success: false, error: 'Existing TP unresolved' }
+              : { success: true, bodyId, tier: 'planet' };
+          },
+        });
+
+        const failed = await importer.importBuy({ buyOrderId: 'buy-1' });
+        assert.equal(failed.success, false);
+        assert.equal(store.getAll()[0].status, STATUS.BUY_RECORDED);
+
+        const retried = await importer.importBuy({ buyOrderId: 'buy-1' });
+        assert.equal(retried.success, true);
+        assert.equal(retried.extended, true);
+        assert.deepEqual(calls, [{ bodyId: 'engine-body', qty: fullQty }, { bodyId: 'engine-body', qty: fullQty }]);
+        assert.deepEqual(fillLedger.getFillsForOrder('buy-1').map((r) => r.bodyId), ['engine-body', 'engine-body']);
+        assert.equal(retried.trade.status, STATUS.TP_PENDING);
+        assert.equal(retried.trade.bodyIntent.phase, 'committed');
+
+        const third = await importer.importBuy({ buyOrderId: 'buy-1' });
+        assert.equal(third.alreadyImported, true);
+        assert.equal(calls.length, 2);
+      });
+
+      it('extends the live merge survivor on a first import with a stale ledger bodyId', async () => {
+        stampEngineFill('absorbed-body');
+        saveEngineBody('survivor-body');
+
+        const result = await createImporter({ adapter: adapterFor() }).importBuy({ buyOrderId: 'buy-1' });
+
+        assert.equal(result.success, true);
+        assert.equal(result.trade.bodyId, 'survivor-body');
+        assert.ok(Math.abs(readRegimeStateFile().position.celestialBodies[0].assetQty - fullQty) < 1e-9);
+        assert.deepEqual(fillLedger.getFillsForOrder('buy-1').map((r) => r.bodyId), ['survivor-body', 'survivor-body']);
+      });
+
+      it('records every ledger row of the order, not only the fills this fetch returned', async () => {
+        stampEngineFill('engine-body');
+        saveEngineBody('engine-body');
+
+        const result = await createImporter({ adapter: adapterFor([second]) }).importBuy({ buyOrderId: 'buy-1' });
+
+        assert.equal(result.extended, true);
+        assert.ok(Math.abs(result.trade.buySize - fullQty) < 1e-9);
+        assert.ok(Math.abs(result.trade.buyQuoteAmount - fullQuote) < 1e-9);
+        assert.ok(Math.abs(result.trade.buyPrice - fullQuote / fullQty) < 1e-6);
+        assert.deepEqual(result.trade.buyFillTradeIds, [first.tradeId, second.tradeId]);
+      });
+
+      /** Leave the record BUY_RECORDED, as a first attempt with a refused extend does. */
+      const failFirstExtend = async () => {
+        const importer = createImporter({ adapter: adapterFor(), extendBody: async () => ({ success: false, error: 'busy' }) });
+        assert.equal((await importer.importBuy({ buyOrderId: 'buy-1' })).success, false);
+      };
+
+      it('leaves a body that already holds the whole buy unchanged on a retried extend', async () => {
+        saveEngineBody('engine-body', buyFills);
+        await failFirstExtend();
+        const before = readRegimeStateFile().position.celestialBodies[0];
+
+        const retried = await createImporter({ adapter: adapterFor() }).importBuy({ buyOrderId: 'buy-1' });
+
+        assert.equal(retried.success, true);
+        assert.equal(retried.trade.status, STATUS.TP_PENDING);
+        assert.deepEqual(readRegimeStateFile().position.celestialBodies[0], before);
+      });
+
+      it('grows a body published by resuming an interrupted intent with the fills that arrived since', async () => {
+        saveEngineBody('unrelated-body');
+        const state = readRegimeStateFile();
+        state.position.celestialBodies = [];
+        fs.writeFileSync(path.join(fundPaths.resolveFundDataDir(EXCHANGE, PAIR), 'regime-state.json'), JSON.stringify(state));
+        const markTpPlaced = store.markTpPlaced;
+        store.markTpPlaced = () => { throw new Error('interrupted linkage'); };
+        await assert.rejects(createImporter({ adapter: adapterFor([first]) }).importBuy({ buyOrderId: 'buy-1' }));
+        store.markTpPlaced = markTpPlaced;
+
+        const resumed = await createImporter({ adapter: adapterFor() }).importBuy({ buyOrderId: 'buy-1' });
+
+        assert.equal(resumed.extended, true);
+        const bodies = readRegimeStateFile().position.celestialBodies;
+        assert.equal(bodies.length, 1);
+        assert.ok(Math.abs(bodies[0].assetQty - fullQty) < 1e-9);
+      });
+
+      /** After a refused extend, the engine body sells `soldQty` of the buy and closes. */
+      const failThenRetire = async (soldQty) => {
+        stampEngineFill('engine-body');
+        saveEngineBody('engine-body');
+        await failFirstExtend();
+        fillLedger.recordBuyConsumption('buy-1', 'tp-1', soldQty);
+        fillLedger.ingestFill({ tradeId: 'tp-1-fill', orderId: 'tp-1', side: 'sell', size: soldQty, price: 110000, netFee: 0 }, null, { skipPersist: true, cycleId: null });
+        fillLedger.annotateFillsByOrderId('tp-1', { bodyId: 'engine-body', isBodyOwned: true, bodyPnl: 5 });
+        fillLedger.persist();
+        fs.rmSync(path.join(fundPaths.resolveFundDataDir(EXCHANGE, PAIR), 'regime-state.json'));
+      };
+
+      it('accepts a retry for a sold body that held the whole buy', async () => {
+        await failThenRetire(fullQty);
+
+        const retried = await createImporter({ adapter: adapterFor(), extendBody: noExtend }).importBuy({ buyOrderId: 'buy-1' });
+
+        assert.equal(retried.success, true);
+        assert.equal(retried.alreadyImported, true);
+        assert.equal(retried.trade.status, STATUS.TP_PENDING);
+      });
+
+      it('keeps the buy retryable when the sold body held only part of it', async () => {
+        await failThenRetire(first.size);
+
+        const retried = await createImporter({ adapter: adapterFor() }).importBuy({ buyOrderId: 'buy-1' });
+
+        assert.equal(retried.success, false);
+        assert.equal(store.getAll()[0].status, STATUS.BUY_RECORDED);
+      });
+    });
+
     // Issue #691 review follow-up: the top-of-function retry guard (trade.bodyId
     // / STATUS.TP_PENDING) only fires once a PRIOR call reached store.markTpPlaced.
     // If an earlier call's injectBody actually pushed the real body and placed its
