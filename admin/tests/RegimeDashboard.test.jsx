@@ -1051,6 +1051,15 @@ describe('RegimeDashboard EmptyRegimeState setup checklist', () => {
     expect(onStart).toHaveBeenCalledTimes(1)
   })
 
+  it('says a dry-run fund needs API keys before it can start', async () => {
+    serveEmptyFund({ isDryRun: true })
+    render(<RegimeDashboard exchange="coinbase" pair="BTC-USDC" onStart={vi.fn()} />)
+
+    const checklist = await screen.findByRole('region', { name: 'Fund setup checklist' })
+    expect(await within(checklist).findByText('Not configured')).toBeTruthy()
+    expect(within(checklist).getByText('Add coinbase API keys before starting this fund, including in dry-run mode.')).toBeTruthy()
+  })
+
   it('degrades gracefully when GET /api/:exchange/keys fails and still shows Exchange Keys and Start', async () => {
     const onStart = vi.fn()
     serveEmptyFund({ isDryRun: false, keysReply: () => Response.json({ error: 'boom' }, { status: 500 }) })
