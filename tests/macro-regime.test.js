@@ -1182,6 +1182,25 @@ describe('createMacroRegime: candle reuse', () => {
     assert.deepEqual(source.spans('ONE_DAY').slice(days), [720]);
   });
 
+  for (const [reply, trimTail] of /** @type {const} */ ([
+    // The next bar arrives without the final version of the one cached as forming.
+    ['lacks the cached newest bar', (bars, newest) => bars.filter(c => c.timestamp !== newest)],
+    ['holds only older bars', (bars, newest) => bars.filter(c => c.timestamp < newest)],
+  ])) {
+    it(`refetches the full window when the tail ${reply}`, async (t) => {
+      mockClock(t);
+      const newest = Math.floor(NOW / HOUR_MS) * HOUR_MS;
+      const source = exchange({ edit: (bars, { start, end }) => ((end - start) / 3600 < 10 ? trimTail(bars, newest) : bars) });
+      const regime = macro('coinbase', source.adapter);
+      await regime.update();
+      t.mock.timers.setTime(NOW + HOUR_MS);
+      await regime.update();
+      assert.equal(source.spans('ONE_HOUR').length, 3);
+      assert.equal(source.spans('ONE_HOUR').at(-1), 250);
+      assert.deepEqual(signal(regime.getState()), signal(await fresh('coinbase')));
+    });
+  }
+
   it('does not report an empty exchange response as a fresh update', async (t) => {
     mockClock(t);
     const results = [];

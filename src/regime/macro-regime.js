@@ -252,8 +252,9 @@ const createMacroRegime = (exchange, config, adapter, productId, getLivePrice = 
       const bars = upsertCandles(cached.filter(inWindow), tail);
       const added = bars.filter(c => c.timestamp >= newest);
       const connected = added.every((c, i) => i === 0 || c.timestamp - added[i - 1].timestamp <= barSec * 1000);
-      // An empty tail proves nothing new, so it must not pass off the buffer as a fresh read.
-      if (tail.length && connected) return result(bars);
+      // The tail must re-read the newest cached bar: otherwise its unfinished close stays
+      // in use, and an empty or older-only reply would pass the buffer off as a fresh read.
+      if (tail.some(c => c.timestamp === newest) && connected) return result(bars);
     }
     return result(upsertCandles([], await request(start)));
   };
