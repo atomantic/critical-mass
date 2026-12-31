@@ -320,9 +320,18 @@ module.exports = (app, deps) => {
     }
     const pair = resolved.pair;
     const dryRun = getFundConfig(exchange, pair).dryRun === true;
-    const regimeState = dryRun
-      ? dryRunState.peekState(exchange, pair)
-      : regimeStateStore.loadFundRegimeState(exchange, pair);
+    const logger = exchangeLogger(exchange, pair, '/api/:exchange/funds/:pair');
+    const loadLiveState = () => regimeStateStore.loadFundRegimeStateReadOnlySafe(exchange, pair);
+    const refuseUnreadableState = (error) => {
+      logger.error(`❌ [${exchange}/${pair}] Refused fund removal: ${error}`, { action: 'remove-fund', error });
+      return res.status(409).json({
+        success: false,
+        error: 'Refusing to remove fund: saved regime state is corrupted or unreadable. Repair or move it aside before removing.',
+      });
+    };
+    const loaded = dryRun ? { state: dryRunState.peekState(exchange, pair), error: null } : loadLiveState();
+    if (loaded.error) return refuseUnreadableState(loaded.error);
+    const regimeState = loaded.state;
     const lifecycle = regimeState?.position?.lifecycle || 'active';
     if (lifecycle !== 'closed') {
       return res.status(409).json({
@@ -331,12 +340,15 @@ module.exports = (app, deps) => {
       });
     }
     // A closed simulation cannot make a previously live fund safe to remove.
-    if (dryRun && fs.statSync(regimeStateStore.getRegimeStateFile(exchange, pair), { throwIfNoEntry: false })
-      && regimeStateStore.loadFundRegimeState(exchange, pair).position.lifecycle !== 'closed') {
-      return res.status(409).json({
-        success: false,
-        error: 'Refusing to remove fund: its live lifecycle is still open. Close the live fund first.',
-      });
+    if (dryRun && fs.statSync(regimeStateStore.getRegimeStateFile(exchange, pair), { throwIfNoEntry: false })) {
+      const live = loadLiveState();
+      if (live.error) return refuseUnreadableState(live.error);
+      if (live.state.position.lifecycle !== 'closed') {
+        return res.status(409).json({
+          success: false,
+          error: 'Refusing to remove fund: its live lifecycle is still open. Close the live fund first.',
+        });
+      }
     }
     if (shouldAutoResumeRegime(exchange, pair)) {
       return res.status(409).json({
@@ -351,7 +363,6 @@ module.exports = (app, deps) => {
       if (!status) throw err;
       return res.status(status).json({ success: false, error: err.message });
     }
-    const logger = exchangeLogger(exchange, pair, '/api/:exchange/funds/:pair');
     logger.info(`ℹ️ 🗑️  [${exchange}/${pair}] Fund removed from config`, { action: 'remove-fund' });
     regimeStateStore.evictFundRegimeStateReadOnly(exchange, pair);
     // Awaited so the engine is done writing this fund's directory before the

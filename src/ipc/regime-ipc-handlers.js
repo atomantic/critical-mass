@@ -62,7 +62,6 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
     getFundConfig, getMarketDataService, getChartData, getAdapter,
     loadRegimeStateSafe = regimeStateStore.loadRegimeStateSafe,
     loadFundRegimeStateReadOnlySafe = deps.loadRegimeStateSafe ?? regimeStateStore.loadFundRegimeStateReadOnlySafe,
-    loadFundRegimeState,
     saveFundRegimeState = regimeStateStore.saveFundRegimeState,
     hasRegimeStateFile = (ex, p) => fs.existsSync(regimeStateStore.getRegimeStateFile(ex, p)),
     closeDrainedEmptyPosition,
@@ -332,9 +331,18 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
     if (writeBlock) return { success: false, retryable: true, error: writeBlock };
     // peekState returns a shared cached object, so a dry-run fund changes a copy (#2664).
     const peeked = dryRun ? dryRunState.peekState(exchange, resolvedPair) : null;
-    const saved = dryRun
-      ? (peeked?.position ? { ...peeked, position: { ...peeked.position } } : null)
-      : loadFundRegimeState(exchange, resolvedPair);
+    let saved = peeked?.position ? { ...peeked, position: { ...peeked.position } } : null;
+    if (!dryRun) {
+      const { state, error } = loadRegimeStateSafe(exchange, resolvedPair);
+      if (error) {
+        logger(exchange, resolvedPair).error(
+          `❌ [${fundLabel(exchange, resolvedPair)}] regime:reopen refused — ${error}`,
+          { action: 'regime:reopen', error }
+        );
+        return { success: false, exchange, pair: resolvedPair, error: 'Saved regime state is corrupted or unreadable — see engine logs for details' };
+      }
+      saved = state;
+    }
     if (!saved?.position) {
       return { success: false, error: 'No saved regime state found' };
     }

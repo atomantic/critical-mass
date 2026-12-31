@@ -537,7 +537,7 @@ describe('fund lifecycle routes', () => {
   describe('DELETE /api/:exchange/funds/:pair', () => {
     it('returns 404 for an unconfigured fund without reading fund state', async () => {
       const { app } = setup();
-      const loadState = mock.method(regimeStateStore, 'loadFundRegimeState', () => {
+      const loadState = mock.method(regimeStateStore, 'loadFundRegimeStateReadOnlySafe', () => {
         throw new Error('must not read state for an unknown pair');
       });
       const res = await invoke(app, 'DELETE /api/:exchange/funds/:pair', {
@@ -549,7 +549,7 @@ describe('fund lifecycle routes', () => {
 
     it('returns 400 for a malformed pair before reading fund state', async () => {
       const { app } = setup();
-      const loadState = mock.method(regimeStateStore, 'loadFundRegimeState', () => {
+      const loadState = mock.method(regimeStateStore, 'loadFundRegimeStateReadOnlySafe', () => {
         throw new Error('must not read state for a malformed pair');
       });
       const res = await invoke(app, 'DELETE /api/:exchange/funds/:pair', {
@@ -561,7 +561,7 @@ describe('fund lifecycle routes', () => {
 
     it('resolves case-insensitive requests to the canonical configured pair', async () => {
       const { app } = setup();
-      const loadState = mock.method(regimeStateStore, 'loadFundRegimeState', () => ({ position: { lifecycle: 'draining' } }));
+      const loadState = mock.method(regimeStateStore, 'loadFundRegimeStateReadOnlySafe', () => ({ state: { position: { lifecycle: 'draining' } }, error: null }));
       const res = await invoke(app, 'DELETE /api/:exchange/funds/:pair', {
         params: { exchange: 'coinbase', pair: 'btc-usdc' },
       });
@@ -717,6 +717,39 @@ describe('fund lifecycle routes', () => {
         if (previouslyLive) assert.match(result.body.error, /its live lifecycle is still open/);
         assert.equal(Object.hasOwn(fsMocks.user().exchanges.coinbase.pairs ?? {}, 'SOL-USDC'), previouslyLive);
         assert.equal(realFs.readFileSync(paperPath, 'utf8'), snapshot);
+      });
+    }
+
+    for (const dryRun of [false, true]) {
+      it(`refuses deletion (409) with no path when the live state file is corrupt (dry run: ${dryRun})`, async () => {
+        mock.method(adapters, 'getAdapter', () => ({ hasValidKeys: () => false }));
+        const logged = mock.method(console, 'error', () => {});
+        const request = mock.fn(async () => ({ success: true }));
+        const { app, fsMocks } = setup(request);
+        const pair = dryRun ? 'SOL-USDC' : 'BTC-USDC';
+        const dir = fundDir('coinbase', pair);
+        if (dryRun) {
+          await invoke(app, 'POST /api/:exchange/funds', { params: { exchange: 'coinbase' }, body: { pair } });
+        }
+        realFs.mkdirSync(dir, { recursive: true });
+        if (dryRun) {
+          realFs.writeFileSync(path.join(dir, 'dry-run-state.json'), JSON.stringify({ version: 1, state: { position: { lifecycle: 'closed' } } }));
+        }
+        const file = path.join(dir, 'regime-state.json');
+        realFs.writeFileSync(file, '{not json');
+        const configBefore = JSON.stringify(fsMocks.user());
+
+        const res = await invoke(app, 'DELETE /api/:exchange/funds/:pair', { params: { exchange: 'coinbase', pair } });
+
+        assert.equal(res.statusCode, 409);
+        assert.deepEqual(res.body, {
+          success: false,
+          error: 'Refusing to remove fund: saved regime state is corrupted or unreadable. Repair or move it aside before removing.',
+        });
+        assert.equal(JSON.stringify(fsMocks.user()), configBefore);
+        assert.equal(realFs.readFileSync(file, 'utf8'), '{not json');
+        assert.equal(request.mock.callCount(), 0);
+        assert.ok(logged.mock.calls.some((call) => call.arguments.join(' ').includes(file)), 'the path is logged server-side');
       });
     }
 

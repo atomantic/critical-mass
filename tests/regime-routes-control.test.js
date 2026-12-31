@@ -1699,7 +1699,7 @@ describe('POST /api/regime/bulk', () => {
       fundKey: (exchange, pair) => `${exchange}/${pair}`,
       regimeEngines: new Map(),
       isDryRunFund: () => false,
-      loadFundRegimeState: (_exchange, pair) => savedByPair[pair],
+      loadRegimeStateSafe: (_exchange, pair) => ({ state: savedByPair[pair], error: null }),
       saveFundRegimeState: (_exchange, pair, state) => persisted.push({ pair, lifecycle: state.position.lifecycle }),
       getFundConfig: () => ({ dryRun: false }),
       ioProxy: { emit: () => {} },

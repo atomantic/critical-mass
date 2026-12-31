@@ -32,11 +32,12 @@ const { deriveCycleBuys, remapCycleBuysBaseline } = require('../ledger/cycle-buy
  * @property {(exchange: string, pair: string) => string} resolvePair - Resolves an IPC pair to its configured fund pair; throws on an invalid pair
  * @property {(exchange: string, pair: string) => string} fundKey - Composes the `${exchange}::${pair}` registry key
  * @property {(payload: Object, field: string, defaultValue: boolean) => {value?: boolean, error?: string}} readBooleanFlag - Strict boolean flag parser (rejects non-boolean values, e.g. the string "false")
- * @property {(exchange: string, pair: string) => {position?: Object, regime?: Object, tpOptimizer?: Object, sizeOptimizer?: Object}} loadFundRegimeState - Loads on-disk regime state for a fund
+ * @property {(exchange: string, pair: string) => {state: {position?: Object, regime?: Object, tpOptimizer?: Object, sizeOptimizer?: Object}|null, error: string|null}} loadRegimeStateSafe - Loads on-disk regime state for a fund; returns the repair message instead of throwing
  * @property {(exchange: string, pair: string, state: Object) => void} saveFundRegimeState - Persists one named fund state bundle
  * @property {(exchange: string, pair: string) => void} invalidateStandaloneLedger - Drops the cached standalone fill ledger for a fund
  * @property {(exchange: string, pair: string) => Object} getStandaloneLedger - Loads (or returns the cached) standalone fill ledger for a fund; throws on cold-start ledger corruption
  * @property {(exchange: string, pair: string, action: string, write: () => any) => Promise<any>} runStoppedFundWrite - Runs a ledger write as the stopped fund's only writer when no engine owns the ledger
+ * @property {(exchange: string, pair: string) => {error: (message: string, data?: Object) => void}} logger - Fund-scoped context logger
  */
 
 /** Same shape restorePersistedCycleId (regime-engine.js) accepts. */
@@ -72,11 +73,12 @@ const registerEngineRecalculateHandler = (registry, deps) => {
     resolvePair,
     fundKey,
     readBooleanFlag,
-    loadFundRegimeState,
+    loadRegimeStateSafe,
     saveFundRegimeState,
     invalidateStandaloneLedger,
     getStandaloneLedger,
     runStoppedFundWrite,
+    logger,
   } = deps;
 
   registry.onRequest(IPC_CHANNELS.REGIME_RECALCULATE, async (payload, exchange, pair) => {
@@ -96,7 +98,18 @@ const registerEngineRecalculateHandler = (registry, deps) => {
   const recalculate = (exchange, resolvedPair, apply) => {
     const engine = regimeEngines.get(fundKey(exchange, resolvedPair));
     const liveState = engine?.recalculateAndRefresh ? engine.getStatus?.() : null;
-    const currentState = liveState?.position ? liveState : loadFundRegimeState(exchange, resolvedPair);
+    let currentState = liveState;
+    if (!liveState?.position) {
+      const { state, error } = loadRegimeStateSafe(exchange, resolvedPair);
+      if (error) {
+        logger(exchange, resolvedPair).error(
+          `❌ [${exchange}/${resolvedPair}] regime:recalculate refused — ${error}`,
+          { action: 'regime:recalculate', error }
+        );
+        return { success: false, error: 'Saved regime state is corrupted or unreadable — see engine logs for details' };
+      }
+      currentState = state;
+    }
     const beforePosition = currentState.position;
     const before = {
       cyclesCompleted: beforePosition?.cyclesCompleted || 0,
