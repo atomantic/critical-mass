@@ -203,3 +203,64 @@ it('makes an unavailable cold-load status visible with a refresh exit', async ()
   expect(screen.getByText(/Engine disconnected/)).toBeTruthy()
   expect(button('Refresh')).toBeTruthy()
 })
+
+const priceInput = () => screen.getByLabelText('Recovery Buy Limit Price (USDC)')
+
+it('clears a stale recovery error and aria-invalid as soon as the operator edits the price', async () => {
+  const api = await mount(trades(cancelledTrade()))
+  click('Retry recovery')
+  change('Recovery Buy Limit Price (USDC)', '0')
+  click('Place Recovery Buy')
+  expect(await screen.findByText(/must be a positive number/)).toBeTruthy()
+  expect(priceInput().getAttribute('aria-invalid')).toBe('true')
+  change('Recovery Buy Limit Price (USDC)', '95000')
+  expect(screen.queryByText(/must be a positive number/)).toBeNull()
+  expect(priceInput().getAttribute('aria-invalid')).not.toBe('true')
+  expect(writes(api)).toHaveLength(0)
+})
+
+it('submits a decimal recovery price when the form is submitted', async () => {
+  let trade = cancelledTrade()
+  const api = await mount(() => trades(trade), {
+    [retry]: () => {
+      trade = cancelledTrade({ status: 'buy_pending', buyOrderId: 'buy-order-2' })
+      return { success: true, placed: true, trade }
+    },
+  })
+  click('Retry recovery')
+  change('Recovery Buy Limit Price (USDC)', '95000.5')
+  expect(priceInput().form.noValidate).toBe(true)
+  await act(async () => { fireEvent.submit(priceInput().form) })
+  expect(await screen.findByText(/Placed recovery buy buy-order-2/)).toBeTruthy()
+  expect(await writes(api)[0].json()).toEqual({ recoveryBuyPrice: 95000.5 })
+})
+
+it('submits a replacement order id when the form is submitted', async () => {
+  let trade = cancelledTrade()
+  const api = await mount(() => trades(trade), {
+    [retry]: () => {
+      trade = cancelledTrade({ status: 'buy_pending', buyOrderId: 'manual-buy-9' })
+      return { success: true, linked: true, trade }
+    },
+  })
+  click('Link replacement')
+  change('Replacement Buy Order ID', ' manual-buy-9 ')
+  await act(async () => { fireEvent.submit(screen.getByLabelText('Replacement Buy Order ID').form) })
+  expect(await writes(api)[0].json()).toEqual({ existingBuyOrderId: 'manual-buy-9' })
+})
+
+it('sends nothing when a blank recovery value is submitted', async () => {
+  const api = await mount(trades(cancelledTrade()))
+  click('Retry recovery')
+  await act(async () => { fireEvent.submit(priceInput().form) })
+  expect(writes(api)).toHaveLength(0)
+  expect(screen.queryByText(/must be a positive number/)).toBeNull()
+})
+
+it('keeps Delete in the same action group as Retry recovery and Link replacement on a sell_recorded row', async () => {
+  // The pending import expands the section; sell_recorded alone would leave it collapsed.
+  await mount(trades(cancelledTrade({ id: 'trade-2', status: 'sell_recorded', lastCheck: null, recoveryAttempts: [] }), pendingImport()))
+  const group = button('Retry recovery').parentElement
+  expect(button('Link replacement').parentElement).toBe(group)
+  expect(button('Delete').parentElement).toBe(group)
+})

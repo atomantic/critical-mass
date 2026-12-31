@@ -5,6 +5,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react'
 import TransactionsRegime from '../src/components/TransactionsRegime'
 import { jsonReply, mockApi } from './fixtures/vitestApi'
 import { fakeRealtime } from './fixtures/fakeRealtime'
+import { BrowserRouter } from '../src/lib/router'
 
 // The page re-reads on `regime:changed`; tests push it through this fake client.
 let socket
@@ -145,6 +146,9 @@ for (const cycles of [3000, 15000]) it(`keeps 30,000-fill requests and rendered 
     'GET /api/coinbase/regime/fills?pair=BTC-USDC&paged=true&page=0&pageSize=100&side=all&cycle=cycle-0&sortField=price&sortDir=desc&cycleOptionsPaged=true&cycleSearch=&cycleLimit=100&revision=r1',
     'GET /api/coinbase/regime/fills?pair=BTC-USDC&paged=true&page=0&pageSize=100&side=all&cycle=cycle-0&sortField=price&sortDir=desc&cycleOptionsPaged=true&cycleSearch=cycle-0&cycleLimit=100&revision=r1',
     'GET /api/coinbase/regime/fills?pair=BTC-USDC&paged=true&page=0&pageSize=100&side=all&cycle=cycle-0&sortField=timestamp&sortDir=desc&cycleOptionsPaged=true&cycleSearch=&cycleLimit=100&revision=r1',
+    'GET /api/coinbase/regime/fills?pair=BTC-USDC&paged=true&page=0&pageSize=100&side=all&cycle=cycle-0&sortField=price&sortDir=desc&cycleOptionsPaged=true&cycleSearch=zz-&cycleLimit=100',
+    'GET /api/coinbase/regime/fills?pair=BTC-USDC&paged=true&page=0&pageSize=100&side=all&cycle=cycle-0&sortField=price&sortDir=desc&cycleOptionsPaged=true&cycleSearch=zz-&cycleLimit=100&revision=r1',
+    'GET /api/coinbase/regime/fills?pair=BTC-USDC&paged=true&page=0&pageSize=100&side=all&cycle=all&sortField=price&sortDir=desc&cycleOptionsPaged=true&cycleSearch=zz-&cycleLimit=100&revision=r2',
     'GET /api/coinbase/regime/manual-trades?pair=BTC-USDC',
     'GET /api/coinbase/regime/status?pair=BTC-USDC',
   ], async url => {
@@ -193,13 +197,13 @@ for (const cycles of [3000, 15000]) it(`keeps 30,000-fill requests and rendered 
   const prices = reads.at(-1).body.fills.map(fill => fill.price)
   expect(prices).toEqual([...prices].sort((a, b) => b - a))
 
-  // Search/browse never clears a selected historical filter; keep it visible
+  // Browsing with a partial search never clears a selected historical filter; keep it visible
   // even while the current option page does not contain that selected cycle.
   await advanceSearch()
   expect(suggestions()).toEqual(['current', 'cycle-0'])
-  fireEvent.change(screen.getByLabelText('Cycle ID'), { target: { value: '' } })
+  fireEvent.change(screen.getByLabelText('Cycle ID'), { target: { value: 'zz-' } })
   await advanceSearch()
-  expect(suggestions()).toHaveLength(101)
+  expect(suggestions()).toEqual(['current'])
   expect(screen.getByText('Showing cycle cycle-0')).toBeTruthy()
   expect(reads.at(-1).query.cycle).toBe('cycle-0')
   revision = 'r2'
@@ -211,8 +215,45 @@ for (const cycles of [3000, 15000]) it(`keeps 30,000-fill requests and rendered 
   expect(reads.at(-1).body.revision).toBe('r2')
   expect(reads.at(-1).body.summary).toEqual(summary)
   expect(screen.getByText('Showing cycle cycle-0')).toBeTruthy()
-  expect(suggestions()).toHaveLength(101)
+  expect(suggestions()).toEqual(['current'])
   expect(reads.filter(read => !read.body.statusCode).every(read => read.body.cycleIds.length <= 100 && read.bytes < 45000)).toBe(true)
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'All cycles' })) })
   expect(reads.at(-1).query.cycle).toBe('all')
+})
+
+it('clearing the Cycle ID box by editing shows all cycles again, as its clear button does', async () => {
+  useSearchClock()
+  window.history.replaceState({}, '', '/funds/coinbase/BTC-USDC/transactions?cycle=cycle-12')
+  const view = createTransactionsReadView(() => [], () => 'r1')
+  const queries = []
+  const base = 'pair=BTC-USDC&paged=true&page=0&pageSize=100&side=all'
+  const tail = 'sortField=timestamp&sortDir=desc&cycleOptionsPaged=true&cycleSearch=&cycleLimit=100'
+  mockApi([
+    `GET /api/coinbase/regime/fills?${base}&cycle=cycle-12&${tail}`,
+    `GET /api/coinbase/regime/fills?${base}&cycle=cycle-12&${tail}&revision=r1`,
+    `GET /api/coinbase/regime/fills?${base}&cycle=all&${tail}`,
+    `GET /api/coinbase/regime/fills?${base}&cycle=all&${tail}&revision=r1`,
+    'GET /api/coinbase/regime/manual-trades?pair=BTC-USDC',
+    'GET /api/coinbase/regime/status?pair=BTC-USDC',
+  ], async url => {
+    url = String(url)
+    if (url.includes('/regime/fills?')) {
+      const query = Object.fromEntries(new URL(url, 'http://localhost').searchParams)
+      queries.push(query)
+      return response(view.query(query))
+    }
+    if (url.includes('/regime/status')) return response({ status: { isDryRun: false } })
+    if (url.includes('/manual-trades')) return response({ success: true, trades: [] })
+  })
+  await act(async () => { render(<BrowserRouter><TransactionsRegime exchange="coinbase" pair="BTC-USDC" /></BrowserRouter>) })
+  expect(screen.getByText('Showing cycle cycle-12')).toBeTruthy()
+  expect(screen.getByRole('button', { name: 'All cycles' })).toBeTruthy()
+
+  fireEvent.change(screen.getByLabelText('Cycle ID'), { target: { value: '' } })
+  await advanceSearch()
+  expect(queries.at(-1)).toMatchObject({ cycle: 'all', page: '0' })
+  expect(window.location.search).not.toContain('cycle=')
+  expect(screen.getByText('Showing all cycles')).toBeTruthy()
+  expect(screen.queryByRole('button', { name: 'All cycles' })).toBeNull()
+  window.history.replaceState({}, '', '/')
 })

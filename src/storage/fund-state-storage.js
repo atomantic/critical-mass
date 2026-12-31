@@ -93,6 +93,14 @@ const saveState = (state, exchange = 'coinbase', pair) => {
  */
 const knownGoodSignature = new Map();
 
+/**
+ * What this process last saved to each `regime-state.json`, so an unchanged
+ * save skips the synchronous fsynced write (#3632). Kept apart from
+ * `knownGoodSignature`, which a read of an externally edited file refreshes.
+ * @type {Map<string, {signature: string, payload: string}>}
+ */
+const lastSaved = new Map();
+
 /** @param {string} file @param {string|null} signature */
 const rememberGoodSignature = (file, signature) => {
   if (signature !== null) knownGoodSignature.set(file, signature);
@@ -147,8 +155,9 @@ const loadRegimeState = (exchange, pair, {
  * @param {string} exchange - Exchange name
  * @param {string} pair - Required pair name
  * @param {{position: Record<string, any>, regime: Object|null, tpOptimizer?: Object|null, sizeOptimizer?: Object|null}} state - Fund state bundle
+ * @param {{force?: boolean}} [options] - `force` writes even when the file already holds this payload
  */
-const saveFundRegimeState = (exchange, pair, { position, regime, tpOptimizer = null, sizeOptimizer = null }) => {
+const saveFundRegimeState = (exchange, pair, { position, regime, tpOptimizer = null, sizeOptimizer = null }, { force = false } = {}) => {
   if (!pair) throw new Error('saveFundRegimeState requires an explicit pair');
   const stateFile = getRegimeStateFile(exchange, pair);
   const dir = path.dirname(stateFile);
@@ -181,9 +190,17 @@ const saveFundRegimeState = (exchange, pair, { position, regime, tpOptimizer = n
     stateData.sizeOptimizer = sizeOptimizer;
   }
 
-  atomicWriteSync(stateFile, JSON.stringify(stateData, null, 2));
+  const payload = JSON.stringify(stateData, null, 2);
+  const saved = lastSaved.get(stateFile);
+  if (!force && saved?.payload === payload && saved.signature === statSignature(stateFile)) return;
+
+  // Forgotten until the write succeeds, so a failed one is always retried.
+  lastSaved.delete(stateFile);
+  atomicWriteSync(stateFile, payload);
   readOnlyRegimeCache.delete(stateFile);
-  rememberGoodSignature(stateFile, statSignature(stateFile));
+  const signature = statSignature(stateFile);
+  rememberGoodSignature(stateFile, signature);
+  if (signature !== null) lastSaved.set(stateFile, { signature, payload });
 };
 
 // ---------------------------------------------------------------------------
@@ -274,5 +291,5 @@ const readOnlyRegimeCacheSize = () => readOnlyRegimeCache.size;
 
 module.exports = {
   getStateFile, loadState, saveState, getRegimeStateFile, loadRegimeState, saveFundRegimeState,
-  loadRegimeStateReadOnly, evictReadOnlyRegimeState, readOnlyRegimeCacheSize,
+  loadRegimeStateReadOnly, evictReadOnlyRegimeState, readOnlyRegimeCacheSize, statSignature,
 };

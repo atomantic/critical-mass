@@ -333,3 +333,73 @@ describe('dry-run-state debounced flush survives a write failure (#532)', () => 
     assert.equal(readFund(fileFor('coinbase', 'BTC-USD'))?.position.activeCycleId, 'A2', 'the failed snapshot is written once the disk recovers');
   });
 });
+
+describe('unchanged periodic saves are not rewritten (#3632)', () => {
+  const PAIR = 'BTC-USD';
+  const savedAt = (file) => JSON.parse(fs.readFileSync(file, 'utf8')).state.savedAt;
+
+  // Past the debounce window, so the next save flushes immediately.
+  const saveLater = (t, saveState, state) => {
+    t.mock.timers.tick(60_000);
+    return captureLogs(() => saveState('coinbase', state, PAIR));
+  };
+
+  it('skips an identical snapshot, logs no save for it, and writes a changed one', (t) => {
+    const { saveState, fileFor, loadState } = setup(t);
+    const file = fileFor('coinbase', PAIR);
+    saveState('coinbase', mkState('A'), PAIR);
+    const first = savedAt(file);
+
+    const lines = saveLater(t, saveState, mkState('A'));
+    assert.equal(savedAt(file), first, 'unchanged state is not rewritten');
+    assert.ok(!lines.some(line => line.includes('Dry-run state saved')), 'a skipped write claims no save');
+    assert.equal(loadState('coinbase', PAIR).position.activeCycleId, 'A', 'the older snapshot still loads');
+
+    saveLater(t, saveState, mkState('B'));
+    assert.equal(readFund(file).position.activeCycleId, 'B');
+    assert.ok(savedAt(file) > first);
+  });
+
+  it('writes again after the file was removed, edited or cleared', (t) => {
+    const { saveState, clearState, fileFor } = setup(t);
+    const file = fileFor('coinbase', PAIR);
+    saveState('coinbase', mkState('A'), PAIR);
+
+    fs.rmSync(file);
+    saveLater(t, saveState, mkState('A'));
+    assert.equal(readFund(file).position.activeCycleId, 'A', 'removed file is rewritten');
+
+    fs.writeFileSync(file, '{"version":1,"state":null}');
+    saveLater(t, saveState, mkState('A'));
+    assert.equal(readFund(file).position.activeCycleId, 'A', 'externally edited file is rewritten');
+
+    clearState('coinbase', PAIR);
+    saveLater(t, saveState, mkState('A'));
+    assert.equal(readFund(file).position.activeCycleId, 'A', 'cleared file is rewritten');
+  });
+
+  it('retries after a failed write, and forceSave always writes', (t) => {
+    const { saveState, forceSave, fileFor } = setup(t);
+    const file = fileFor('coinbase', PAIR);
+    saveState('coinbase', mkState('A'), PAIR);
+    const first = savedAt(file);
+
+    t.mock.timers.tick(60_000);
+    captureLogs(() => forceSave('coinbase', mkState('A'), PAIR));
+    const forced = savedAt(file);
+    assert.ok(forced > first, 'forceSave writes an unchanged snapshot');
+
+    // The write reaches disk but reports failure (a failed directory fsync),
+    // leaving the bytes of the new state; the next save must not trust them.
+    const rename = fs.renameSync;
+    const failing = t.mock.method(fs, 'renameSync', (from, to) => {
+      rename(from, to);
+      throw new Error('simulated EIO');
+    });
+    assert.throws(() => saveLater(t, saveState, mkState('B')), /simulated EIO/);
+    failing.mock.restore();
+    const afterFailure = savedAt(file);
+    saveLater(t, saveState, mkState('B'));
+    assert.ok(savedAt(file) > afterFailure, 'a failed write is retried');
+  });
+});

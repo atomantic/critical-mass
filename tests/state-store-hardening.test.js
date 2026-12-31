@@ -265,7 +265,8 @@ describe('state store hardening (issue #108)', () => {
       if (dest === file) throw Object.assign(new Error('disk write failed'), { code: 'EIO' });
       return rename(source, dest);
     });
-    assert.throws(() => st.saveFundRegimeState('cb', 'BTC-USD', { position, regime }), /disk write failed/);
+    // Forced: an unchanged payload is not written at all.
+    assert.throws(() => st.saveFundRegimeState('cb', 'BTC-USD', { position, regime }, { force: true }), /disk write failed/);
     failure.mock.restore();
 
     // Another writer changes the file while the engine still owns its position.

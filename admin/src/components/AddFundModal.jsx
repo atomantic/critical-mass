@@ -505,9 +505,9 @@ function AddFundDialog({ onClose, onCreated, exchanges = [], restoreDraft = fals
           controlClassName="aria-disabled:opacity-50"
         />
 
-        {!dryRun && !keysLoading && !keysConfigured && (
+        {!keysLoading && !keysError && !keysConfigured && (
           <StatusAlert tone="warning" className="text-xs rounded-sm">
-            Live mode requires configured {formatExchangeName(exchange)} API keys before starting.{' '}
+            Starting a {formatExchangeName(exchange)} fund requires configured {formatExchangeName(exchange)} API keys, including in dry-run mode.{' '}
             <a
               href={keysHref}
               onClick={handleOpenKeys}

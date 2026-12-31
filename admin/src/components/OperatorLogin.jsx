@@ -8,6 +8,26 @@ import { apiGet, apiPost, apiPut, onUnauthorized } from '../utils/apiClient'
 import { formatHttpStatusError } from '../utils/formatOperatorError.mjs'
 import { pauseRealtimeClient, reconnectRealtimeClient } from '../lib/realtime'
 
+function RecoveryCard({ title, message, onRetry }) {
+  return (
+    <main className="min-h-dvh bg-gray-950 text-gray-100 flex items-center justify-center px-4">
+      <section className="w-full max-w-sm rounded-xl border border-gray-700 bg-gray-900 p-8 text-center shadow-2xl">
+        <div className="text-3xl mb-3" aria-hidden="true">⚛</div>
+        <PageHeader title={title} className="justify-center" />
+        <RetryBanner
+          variant="page"
+          className="mt-2 items-stretch!"
+          message={message}
+          retryLabel="Try again"
+          onRetry={onRetry}
+          buttonVariant="primary"
+          size="md"
+        />
+      </section>
+    </main>
+  )
+}
+
 export default function OperatorLogin({ children }) {
   const [status, setStatus] = useState('loading')
   const [required, setRequired] = useState(false)
@@ -57,7 +77,7 @@ export default function OperatorLogin({ children }) {
       if (session.required && !session.authenticated) {
         realtimePausedRef.current = true
         pauseRealtimeClient()
-        setStatus('anonymous')
+        setStatus(session.authFileUnreadable ? 'auth-unreadable' : 'anonymous')
       } else {
         if (realtimePausedRef.current) {
           realtimePausedRef.current = false
@@ -181,21 +201,21 @@ export default function OperatorLogin({ children }) {
 
   if (status === 'unreachable') {
     return (
-      <main className="min-h-dvh bg-gray-950 text-gray-100 flex items-center justify-center px-4">
-        <section className="w-full max-w-sm rounded-xl border border-gray-700 bg-gray-900 p-8 text-center shadow-2xl">
-          <div className="text-3xl mb-3" aria-hidden="true">⚛</div>
-          <PageHeader title="Can't reach the gateway" className="justify-center" />
-          <RetryBanner
-            variant="page"
-            className="mt-2 items-stretch!"
-            message="critical-mass did not respond. Check that it is running, then try again."
-            retryLabel="Try again"
-            onRetry={checkSession}
-            buttonVariant="primary"
-            size="md"
-          />
-        </section>
-      </main>
+      <RecoveryCard
+        title="Can't reach the gateway"
+        message="critical-mass did not respond. Check that it is running, then try again."
+        onRetry={checkSession}
+      />
+    )
+  }
+
+  if (status === 'auth-unreadable') {
+    return (
+      <RecoveryCard
+        title="Operator auth file is unreadable"
+        message="The gateway cannot read the saved operator password, so sign-in is off. On the gateway host, move data/operator-auth.json aside (do not delete it if it may hold a password you need), restart the gateway, then try again to set a new password."
+        onRetry={checkSession}
+      />
     )
   }
 

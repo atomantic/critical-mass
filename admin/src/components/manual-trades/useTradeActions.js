@@ -97,9 +97,20 @@ export function useTradeActions({ exchange, pairQuery, onRefresh, onTradesChange
     setRowNotice(trade.id, null)
   }
 
+  // Typing in the recovery input drops this trade's stale notice, such as a
+  // refused price, so the operator is not told about a value they already fixed.
+  const editRecoveryValue = (value) => {
+    const tradeId = recoveryForm?.tradeId
+    setRecoveryForm(prev => (prev ? { ...prev, value } : prev))
+    if (tradeId == null || !rowNotices[tradeId]) return
+    setRowNotices(({ [tradeId]: _cleared, ...rest }) => rest)
+  }
+
   const handleContinueRecovery = async () => {
     if (!recoveryForm || disabled) return
     const { tradeId, mode, value } = recoveryForm
+    // Enter can submit the form while its button is disabled, so a blank value or a request already in flight does nothing.
+    if (!value.trim() || recovering[tradeId]) return
     const body = mode === 'retry' ? { recoveryBuyPrice: parseFloat(value) } : { existingBuyOrderId: value.trim() }
     if (mode === 'retry' && !(body.recoveryBuyPrice > 0)) {
       setRowNotice(tradeId, { error: 'Recovery buy price must be a positive number' })
@@ -151,7 +162,7 @@ export function useTradeActions({ exchange, pairQuery, onRefresh, onTradesChange
 
   return {
     confirmingDelete, setConfirmingDelete, deleting, handleDelete,
-    checking, rowNotices, recoveryForm, setRecoveryForm, recovering, resumingImport,
+    checking, rowNotices, recoveryForm, setRecoveryForm, editRecoveryValue, recovering, resumingImport,
     handleResumeImport, handleCheckStatus, openRecoveryForm, handleContinueRecovery,
   }
 }

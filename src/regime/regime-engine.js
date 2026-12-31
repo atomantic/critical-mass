@@ -45,6 +45,7 @@ const { createLadderCalculator } = require('./ladder-calculator');
 const { syncLadderStateAfterCancel } = require('./ladder-admission');
 const { applyMarketMetrics, roundAsset, roundUSDC, roundPrice } = require('./volatility-utils');
 const { createRollingCandleWindow } = require('../storage/candle-aggregator');
+const { computeFlushStaggerMs } = require('../storage/chart-data-buffer');
 const { createMacroRegime } = require('./macro-regime');
 const { createAggressivenessController } = require('./aggressiveness-controller');
 const { applyDerivedRealized } = require('../ledger/fill-ledger-realized');
@@ -70,7 +71,7 @@ const { createRecoveryPass } = require('./regime-recovery-pass');
 const { handBackRecoveryBodies } = require('./recovery-targets');
 const celestialHierarchy = require('./celestial-hierarchy');
 const { createDryRunFillHandlers } = require('./regime-dry-run-fills');
-const { fmtCurrency: fmtPrice, isFilledStatus, isCancelledStatus, isTerminalStatus, sleep } = require('../shared-utils');
+const { fmtCurrency: fmtPrice, isFilledStatus, isCancelledStatus, isTerminalStatus, sleep, fundKey } = require('../shared-utils');
 const { createContextLogger } = require('../logger');
 const { createEngineLocks, FILL_DRAIN_MS } = require('../engine/engine-locks');
 const { createCycleLifecycle } = require('./regime-cycle-lifecycle');
@@ -647,6 +648,7 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
     )).finally(() => { flashCancelSweep = null; });
   };
   let stateSaveInterval = null;
+  let stateSaveStaggerTimer = null;
   let fillDriftInterval = null;
   let fillDriftInFlight = false;
   /** @type {AbortController|null} Cancels an in-flight drift sweep's history read on stop (issue #966). */
@@ -988,11 +990,11 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
       // Start periodic state saving for live mode (every 5 minutes)
       // Guarded: a bare `setInterval(saveLiveState, ...)` turns a full disk into
       // an uncaughtException that kills the process from a timer tick (#532).
-      stateSaveInterval = setInterval(() => saveLiveStateGuarded('state-save-timer'), LIVE_STATE_SAVE_INTERVAL_MS);
+      startStateSaveTimer(() => saveLiveStateGuarded('state-save-timer'), LIVE_STATE_SAVE_INTERVAL_MS);
       scheduleFillDriftSweep();
     } else {
       // Start periodic state saving for dry-run (every 60 seconds)
-      stateSaveInterval = setInterval(() => saveDryRunStateGuarded('state-save-timer'), DRY_RUN_STATE_SAVE_INTERVAL_MS);
+      startStateSaveTimer(() => saveDryRunStateGuarded('state-save-timer'), DRY_RUN_STATE_SAVE_INTERVAL_MS);
     }
 
     invalidateEntryAdmission();
@@ -1050,6 +1052,28 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
       startPromise = null;
       isStarting = false;
     }
+  };
+
+  const stopStateSaveTimer = () => {
+    clearTimeout(stateSaveStaggerTimer);
+    clearInterval(stateSaveInterval);
+    stateSaveStaggerTimer = null;
+    stateSaveInterval = null;
+  };
+
+  /**
+   * Save periodically at this fund's own phase, so funds sharing the process do
+   * not fsync on the same tick (#3632). The first save comes within one interval.
+   * @param {() => void} save
+   * @param {number} intervalMs
+   */
+  const startStateSaveTimer = (save, intervalMs) => {
+    stopStateSaveTimer();
+    stateSaveStaggerTimer = setTimeout(() => {
+      stateSaveStaggerTimer = null;
+      save();
+      stateSaveInterval = setInterval(save, intervalMs);
+    }, computeFlushStaggerMs(fundKey(exchange, pair), intervalMs));
   };
 
   /**
@@ -1126,7 +1150,7 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
         dryRunState.forceSave(exchange, snapshotDryRunState(), pair);
       } else {
         // Save live state on shutdown
-        saveLiveState();
+        saveLiveState({ force: true });
         // Force-persist the fill ledger: if the on-disk file became
         // unreadable mid-run (truncation, partial write by another tool,
         // etc.), the dirty-flag short-circuit + existsSync check would
@@ -1161,10 +1185,7 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
         reconcileInterval = null;
       }
 
-      if (stateSaveInterval) {
-        clearInterval(stateSaveInterval);
-        stateSaveInterval = null;
-      }
+      stopStateSaveTimer();
 
       if (fillDriftInterval) {
         clearInterval(fillDriftInterval);
