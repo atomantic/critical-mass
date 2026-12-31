@@ -136,7 +136,9 @@ const createFundStartSupervisor = ({
       if (wasPending && !regimeEngines.has(key)) return { success: true, exchange, pair, stopped: true };
       return stopFund(payload, exchange, pair);
     }).then(result => {
-      if (entry && !result.success) {
+      // Only a stop that left an engine registered is a real failure. With no
+      // engine, the fund was already stopped and cancel() left it 'stopped'.
+      if (entry && !result.success && regimeEngines.has(key)) {
         entry.state = previousState === 'running' ? 'running' : 'blocked';
         entry.error = result.error;
       }
