@@ -165,7 +165,7 @@ function TrackedTradesTable({ baseCurrency, quoteCurrency, trades, loaded, loadi
                       <td className="px-2 py-1 text-2xs text-gray-400">
                         {isPaired ? 'Pair' : isBuyFirst ? 'Buy\u2192TP' : 'Sell\u2192Buy'}
                       </td>
-                      <td className="px-2 py-1 font-mono text-gray-400">{truncId(anchorId)}</td>
+                      <td className="px-2 py-1 font-mono text-gray-400" title={anchorId}>{truncId(anchorId)}</td>
                       <td className="px-2 py-1 text-right text-gray-300">{formatAsset(anchorSize)}</td>
                       <td className="px-2 py-1 text-right text-green-400">
                         {trade.buyPrice ? formatPrice(trade.buyPrice) : '-'}

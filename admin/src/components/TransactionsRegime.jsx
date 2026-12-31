@@ -348,7 +348,8 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
     }
   }, [exportDisabled, exportingFormat, pair, filter, cycleFilter, sortField, sortDir, settledIdSearch, fromDate, toDate, exchange])
 
-  const hasActiveFilters = filter !== 'all' || cycleFilter !== 'all' || Boolean(settledIdSearch) || Boolean(fromDate) || Boolean(toDate)
+  // The typed ID counts too, so Reset appears before the debounce settles.
+  const hasActiveFilters = filter !== 'all' || cycleFilter !== 'all' || Boolean(idSearch.trim()) || Boolean(settledIdSearch) || Boolean(fromDate) || Boolean(toDate)
   const resetFilters = () => {
     setFilter('all')
     setCycleFilter('all')
@@ -582,6 +583,12 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
             className={`${inputClassName('compact')} font-mono text-xs min-h-11 md:pointer-fine:min-h-10`}
           />
         </div>
+
+        {(hasActiveFilters || dateRangeInvalid) && (
+          <Button type="button" variant="secondary" size="compact-xs" onClick={resetFilters}>
+            Reset filters
+          </Button>
+        )}
 
         <div className="ml-auto flex items-center gap-3 text-gray-400 text-sm">
           {reloading && (

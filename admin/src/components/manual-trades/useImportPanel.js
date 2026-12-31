@@ -132,8 +132,8 @@ export function useImportPanel({ exchange, pairQuery, unaccountedOrders, onImpor
         return
       }
       body.recoveryBuyPrice = price
-    } else if (importMode === 'link' && existingBuyOrderId) {
-      body.existingBuyOrderId = existingBuyOrderId
+    } else if (importMode === 'link' && existingBuyOrderId.trim()) {
+      body.existingBuyOrderId = existingBuyOrderId.trim()
     }
     return submitImport('manual-trade', body, [order.orderId])
   }
@@ -142,6 +142,7 @@ export function useImportPanel({ exchange, pairQuery, unaccountedOrders, onImpor
   const getButtonState = () => {
     if (importing) return { disabled: true, label: 'Importing...' }
     const { importTab, selectedMatch, importMode, recoveryBuyPrice, existingBuyOrderId, createBody } = importDraft
+    const linkedBuyId = existingBuyOrderId.trim()
     let state
     if (importTab === 'pair') {
       state = !selectedMatch
@@ -153,7 +154,7 @@ export function useImportPanel({ exchange, pairQuery, unaccountedOrders, onImpor
       state = { disabled: false, label: 'Record Sell' }
     } else if (importMode === 'place' && !recoveryBuyPrice) {
       state = { disabled: true, label: 'Enter buy price' }
-    } else if (importMode === 'link' && !existingBuyOrderId) {
+    } else if (importMode === 'link' && !linkedBuyId) {
       state = { disabled: true, label: 'Enter buy order ID' }
     } else {
       state = { disabled: false, label: importMode === 'place' ? 'Import & Place Buy' : 'Import & Link Buy' }

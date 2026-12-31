@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react'
 import Button from '../ui/Button'
 import SegmentedControl from '../ui/SegmentedControl'
 import StatusAlert from '../ui/StatusAlert'
@@ -11,10 +12,29 @@ function ImportPanel({ panel, baseCurrency, quoteCurrency }) {
   const { formatMoney, formatPrice } = quoteFormatters(quoteCurrency)
   const { draft, importError, matchSuggestions, buttonState, close, updateDraft, toggleMatch, editRecoveryPrice, submit } = panel
   const { order, importTab, selectedMatch, remainderAsReserves, importMode, recoveryBuyPrice, existingBuyOrderId, createBody, importNote } = draft
+  const panelRef = useRef(null)
 
+  // Bring the panel into view when it opens and when another order is opened.
+  useEffect(() => {
+    panelRef.current?.scrollIntoView?.({ block: 'nearest' })
+  }, [order.orderId])
+
+  const handleSubmit = (event) => {
+    event.preventDefault()
+    if (buttonState.disabled) return
+    submit()
+  }
+
+  // noValidate: the recovery price is a number input, and native step checks
+  // would block decimal prices before the panel's own message can show.
   return (
-    <div className="bg-gray-900/60 rounded-lg p-4 border border-purple-500/30">
-      <h3 className="text-xs font-medium text-purple-400 mb-3">
+    <form
+      ref={panelRef}
+      onSubmit={handleSubmit}
+      noValidate
+      className="bg-gray-900/60 rounded-lg p-4 border border-purple-500/30"
+    >
+      <h3 className="text-xs font-medium text-purple-400 mb-3" title={order.orderId}>
         Import {order.side.toUpperCase()}: {truncId(order.orderId)}
       </h3>
 
@@ -160,20 +180,21 @@ function ImportPanel({ panel, baseCurrency, quoteCurrency }) {
       )}
       <div className="flex gap-2">
         <Button
-          onClick={submit}
+          type="submit"
           disabled={buttonState.disabled}
           variant="soft-purple" size="xs" className="font-medium"
         >
           {buttonState.label}
         </Button>
         <Button
+          type="button"
           onClick={close}
           variant="secondary" size="xs"
         >
           Cancel
         </Button>
       </div>
-    </div>
+    </form>
   )
 }
 
