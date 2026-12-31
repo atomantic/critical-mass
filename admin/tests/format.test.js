@@ -158,13 +158,25 @@ describe('formatDateTime', () => {
     expect(formatDateTime('not-a-date', 'calendarDate')).toBe('Invalid Date')
     expect(formatDateTime(NaN)).toBe('Invalid Date')
   })
-  it('delegates the local style directly to argument-free Date.prototype.toLocaleString', () => {
+  it('formats the local style with a cached Intl.DateTimeFormat matching toLocaleString', () => {
     const date = new Date(2026, 0, 2, 3, 4, 5)
+    const expected = date.toLocaleString()
     const toLocaleSpy = vi.spyOn(Date.prototype, 'toLocaleString')
     const dtfSpy = vi.spyOn(Intl, 'DateTimeFormat')
-    expect(formatDateTime(date, 'local')).toBe(date.toLocaleString())
-    expect(toLocaleSpy).toHaveBeenCalledWith()
-    expect(dtfSpy).not.toHaveBeenCalled()
+    expect(formatDateTime(date, 'local')).toBe(expected)
+    expect(formatDateTime(new Date(2026, 5, 15, 14, 30, 0), 'local')).toBe(
+      new Intl.DateTimeFormat(undefined, {
+        year: 'numeric',
+        month: 'numeric',
+        day: 'numeric',
+        hour: 'numeric',
+        minute: 'numeric',
+        second: 'numeric',
+      }).format(new Date(2026, 5, 15, 14, 30, 0)),
+    )
+    expect(formatDateTime('not-a-date', 'local')).toBe('Invalid Date')
+    expect(toLocaleSpy).not.toHaveBeenCalled()
+    expect(dtfSpy).toHaveBeenCalledTimes(1) // only the explicit expectation above
   })
 })
 
