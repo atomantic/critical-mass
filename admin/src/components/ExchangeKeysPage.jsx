@@ -144,7 +144,7 @@ export default function ExchangeKeysPage({ funds = [], onSave }) {
         </nav>
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute top-0 right-0 bottom-px w-10 bg-gradient-to-l from-gray-900 via-gray-900/75 to-transparent sm:hidden"
+          className="pointer-events-none absolute top-0 right-0 bottom-px w-10 bg-linear-to-l from-gray-900 via-gray-900/75 to-transparent sm:hidden"
         />
       </div>
 

@@ -876,12 +876,12 @@ export default function ArbitrageDashboard() {
                 {Array.from({ length: 4 }, (_, index) => (
                   <div key={index} aria-hidden="true" className="bg-gray-800 rounded-lg p-4 border border-gray-700 space-y-4">
                     <div className="flex items-center justify-between gap-2">
-                      <div className="h-4 w-28 rounded bg-gray-700/80 motion-safe:animate-pulse" />
-                      <div className="h-3 w-20 rounded bg-gray-700/70 motion-safe:animate-pulse" />
+                      <div className="h-4 w-28 rounded-sm bg-gray-700/80 motion-safe:animate-pulse" />
+                      <div className="h-3 w-20 rounded-sm bg-gray-700/70 motion-safe:animate-pulse" />
                     </div>
                     <div className="space-y-2.5">
-                      <div className="h-3.5 w-full rounded bg-gray-700/70 motion-safe:animate-pulse" />
-                      <div className="h-3.5 w-5/6 rounded bg-gray-700/60 motion-safe:animate-pulse" />
+                      <div className="h-3.5 w-full rounded-sm bg-gray-700/70 motion-safe:animate-pulse" />
+                      <div className="h-3.5 w-5/6 rounded-sm bg-gray-700/60 motion-safe:animate-pulse" />
                     </div>
                   </div>
                 ))}
@@ -1073,8 +1073,8 @@ export default function ArbitrageDashboard() {
                     <span className="sr-only">Loading alert settings...</span>
                     {Array.from({ length: SETTINGS_FIELDS.length + 4 }, (_, index) => (
                       <div key={index} aria-hidden="true" className="space-y-2">
-                        <div className="h-3 w-32 rounded bg-gray-700/80 motion-safe:animate-pulse" />
-                        <div className="h-9 w-full rounded bg-gray-700/60 border border-gray-700 motion-safe:animate-pulse" />
+                        <div className="h-3 w-32 rounded-sm bg-gray-700/80 motion-safe:animate-pulse" />
+                        <div className="h-9 w-full rounded-sm bg-gray-700/60 border border-gray-700 motion-safe:animate-pulse" />
                       </div>
                     ))}
                   </div>

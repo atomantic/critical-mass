@@ -146,7 +146,7 @@ function SchedulerFailuresAlert({ failures }) {
       )}
     >
       <p className="font-medium">Scheduled backups are failing</p>
-      <ul className="mt-2 list-disc pl-5 text-sm break-words">
+      <ul className="mt-2 list-disc pl-5 text-sm wrap-break-word">
         {rows.map(({ kind, lastFailure, consecutiveFailures, formattedError }) => (
           <li key={kind}>
             {SCHEDULED_BACKUP_LABELS.get(kind) ?? kind}: {plural(consecutiveFailures, 'consecutive failure')}, last at{' '}
@@ -157,7 +157,7 @@ function SchedulerFailuresAlert({ failures }) {
       {technicalRows.length > 0 && showDetails && (
         <div
           id={detailsId}
-          className="mt-2 rounded border border-red-800/60 bg-gray-950/60 px-3 py-2 font-mono text-xs text-red-200 space-y-1 break-words"
+          className="mt-2 rounded-sm border border-red-800/60 bg-gray-950/60 px-3 py-2 font-mono text-xs text-red-200 space-y-1 wrap-break-word"
         >
           {technicalRows.map(({ kind, rawError, consecutiveFailures }) => (
             <div key={kind}>

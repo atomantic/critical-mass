@@ -60,7 +60,7 @@ function SignalPanel({ signal, signalHistory }) {
             const hAction = h.action || 'HOLD'
             const hColors = signalBadgeColors[hAction] || signalBadgeColors.HOLD
             return (
-              <div key={h.timestamp || i} className="flex items-center justify-between gap-2 rounded bg-gray-900/50 px-2.5 py-1.5 text-xs">
+              <div key={h.timestamp || i} className="flex items-center justify-between gap-2 rounded-sm bg-gray-900/50 px-2.5 py-1.5 text-xs">
                 <span className="min-w-0 leading-tight text-gray-400">
                   {h.timestamp ? formatDateTime(h.timestamp, 'shortDateTimeSeconds') : '---'}
                 </span>

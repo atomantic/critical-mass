@@ -152,7 +152,7 @@ export default function FundSubNav({
               </div>
               <div
                 aria-hidden="true"
-                className="pointer-events-none absolute top-0 right-0 bottom-px w-8 bg-gradient-to-l from-gray-800 via-gray-800/75 to-transparent sm:hidden"
+                className="pointer-events-none absolute top-0 right-0 bottom-px w-8 bg-linear-to-l from-gray-800 via-gray-800/75 to-transparent sm:hidden"
               />
             </div>
           )}

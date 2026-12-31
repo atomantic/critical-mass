@@ -923,12 +923,12 @@ function SentinelDashboardContent() {
             <Card as="section" role="status" aria-label="Loading sentinel settings">
               <span className="sr-only">Loading sentinel settings...</span>
               <div aria-hidden="true" className="space-y-4">
-                <div className="h-5 w-40 rounded bg-gray-700/80 motion-safe:animate-pulse" />
+                <div className="h-5 w-40 rounded-sm bg-gray-700/80 motion-safe:animate-pulse" />
                 <div className="grid gap-3 sm:grid-cols-2">
                   {Array.from({ length: 4 }, (_, index) => (
                     <div key={index} className="space-y-2">
-                      <div className="h-3 w-28 rounded bg-gray-700/80 motion-safe:animate-pulse" />
-                      <div className="h-9 w-full rounded bg-gray-700/60 border border-gray-700 motion-safe:animate-pulse" />
+                      <div className="h-3 w-28 rounded-sm bg-gray-700/80 motion-safe:animate-pulse" />
+                      <div className="h-9 w-full rounded-sm bg-gray-700/60 border border-gray-700 motion-safe:animate-pulse" />
                     </div>
                   ))}
                 </div>

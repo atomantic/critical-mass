@@ -26,7 +26,7 @@ function RemoveFundStorageNotice({ exchange, pair }) {
         </Button>
       </div>
       {showDetails && (
-        <div id={detailsId} className="rounded border border-gray-700 bg-gray-950/60 px-2.5 py-2 space-y-1">
+        <div id={detailsId} className="rounded-sm border border-gray-700 bg-gray-950/60 px-2.5 py-2 space-y-1">
           <div>Path relative to the app folder on the gateway machine:</div>
           <code className="block font-mono wrap-anywhere text-gray-300">data/{exchange}/{pair}/</code>
         </div>
