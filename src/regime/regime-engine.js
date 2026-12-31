@@ -1466,15 +1466,21 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
   };
 
   /**
-   * Fetch and update the ATH (All-Time High) from the full daily history, once
-   * a day. Every mode keeps it fresh: a one-off ladder from the fund page needs
-   * it even while the saved mode is single orders.
+   * Fetch and update the ATH (All-Time High) from daily candles, once a day.
+   * Every mode keeps it fresh: a one-off ladder from the fund page needs it
+   * even while the saved mode is single orders.
    *
-   * `athLastUpdate` is set only once every page was read. Until then the ladder
-   * treats the ATH as unknown (isAthKnown in ladder-admission.js): a high from
-   * part of the history would put the ladder floor too low.
+   * The first scan reads the full history. `athLastUpdate` is set only once
+   * every page was read; until then the ladder treats the ATH as unknown
+   * (isAthKnown in ladder-admission.js): a high from part of the history would
+   * put the ladder floor too low. Once a complete ATH is known (this process or
+   * the saved `athCache`), only the days since `athLastUpdate` are read, and a
+   * failed read leaves both values as they were.
    */
   const updateATH = async () => {
+    // A restored or day-old ATH still has to follow the current price.
+    marketState.athDistance = ladderCalculator.calculateATHDistance(marketState.lastPrice, marketState.ath);
+
     // Prevent concurrent ATH backfills
     if (athUpdateInProgress) return;
 
@@ -1493,22 +1499,28 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
       const maxPages = 20;
       const initialWaveSize = 2;
       const waveSize = 4;
+      const daySec = 24 * 60 * 60;
+      // A complete ATH only needs the days since it was read, plus two for late
+      // or revised bars. Whole UTC days, so the oldest window holds a daily bar.
+      const known = marketState.ath > 0 && marketState.athLastUpdate > 0;
+      const lowerSec = known ? (Math.floor(marketState.athLastUpdate / 1000 / daySec) - 2) * daySec : -Infinity;
 
       const allCandles = [];
       let endSec = Math.floor(now / 1000);
       let oldestMs = Infinity;
       let failed = false;
+      let done = false;
 
       let page = 0;
-      while (page < maxPages) {
+      while (!done && page < maxPages && endSec > lowerSec) {
         const currentWaveSize = Math.min(page === 0 ? initialWaveSize : waveSize, maxPages - page);
         const waveWindows = [];
-        for (let i = 0; i < currentWaveSize; i++) {
-          const startSec = endSec - pageSec;
+        for (let i = 0; i < currentWaveSize && endSec > lowerSec; i++) {
+          const startSec = Math.max(endSec - pageSec, lowerSec);
           waveWindows.push({ startSec, endSec });
           endSec = startSec;
         }
-        page += currentWaveSize;
+        page += waveWindows.length;
 
         const waveResults = await Promise.all(
           waveWindows.map(({ startSec, endSec: winEndSec }) =>
@@ -1517,10 +1529,17 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
           )
         );
 
-        let done = false;
         for (const { batch, err } of waveResults) {
           if (err) {
             logger.warn(`⚠️ [${exchange}] Failed to fetch ATH data, retrying on the next metrics update: ${err.message}`, { error: err.message });
+            failed = true;
+            done = true;
+            break;
+          }
+
+          // Recent days always have candles, so a refresh that gets none has failed.
+          if (known && !batch?.some(c => c.high > 0)) {
+            logger.warn(`⚠️ [${exchange}] ATH refresh got no usable candles, retrying on the next metrics update`);
             failed = true;
             done = true;
             break;
@@ -1536,14 +1555,19 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
           allCandles.push(...batch);
           oldestMs = batchOldestMs;
         }
-        if (done) break;
+      }
+
+      // A refresh stopped by the page limit has not covered the gap.
+      if (known && !done && endSec > lowerSec) {
+        logger.warn(`⚠️ [${exchange}] ATH refresh hit the page limit before covering the gap, keeping the previous ATH`);
+        failed = true;
       }
 
       // One malformed candle must not turn the whole maximum into NaN.
       const fetchedAth = ladderCalculator.calculateATHFromCandles(allCandles.filter(c => c.high > 0));
-      if (!(fetchedAth > 0)) return;
+      if (!(fetchedAth > 0) || (known && failed)) return;
 
-      const ath = failed ? Math.max(marketState.ath, fetchedAth) : fetchedAth;
+      const ath = known || failed ? Math.max(marketState.ath, fetchedAth) : fetchedAth;
       const athDistance = ladderCalculator.calculateATHDistance(marketState.lastPrice, ath);
 
       marketState.ath = ath;
@@ -2603,6 +2627,7 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
       reconcilePendingPlacements,
       checkOfflineOrderFills: () => startupRecovery.checkOfflineOrderFills(),
       loadLiveState,
+      loadDryRunState,
       // Background persistence guards (issue #532)
       saveLiveStateGuarded,
       saveDryRunStateGuarded,

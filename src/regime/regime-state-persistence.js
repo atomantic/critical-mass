@@ -58,7 +58,7 @@ const createEngineStatePersistence = ({
   persistEpisodeState, restoreEpisodeState,
 }) => {
   const {
-    exchange, pair, baseCurrency, fundLabel, isDryRun, config, logger, positionState, fillLedger,
+    exchange, pair, productId, baseCurrency, fundLabel, isDryRun, config, logger, positionState, marketState, fillLedger,
     engineLocks, tpPlacementInFlight, getOrderExecutor, completedMergeTpOrders,
   } = ctx;
   // Config fields a dry-run fund tunes on paper (capital growth, TP/size
@@ -82,11 +82,32 @@ const createEngineStatePersistence = ({
   };
 
   /**
+   * Copy a complete ATH into the position before it is saved. An incomplete scan
+   * (athLastUpdate 0) is never copied, so it cannot be restored as complete.
+   */
+  const cacheAth = () => {
+    const { ath = 0, athLastUpdate = 0 } = marketState;
+    if (ath > 0 && athLastUpdate > 0) positionState.athCache = { ath, athLastUpdate, productId };
+  };
+
+  /** Restore the saved ATH of this product, so a restart reads only the days since. */
+  const restoreAth = () => {
+    const cache = positionState.athCache;
+    if (!cache || cache.productId !== productId) return;
+    const { ath, athLastUpdate } = cache;
+    if (!Number.isFinite(ath) || !Number.isFinite(athLastUpdate)) return;
+    if (ath <= 0 || athLastUpdate <= 0 || athLastUpdate > Date.now()) return;
+    marketState.ath = Math.max(marketState.ath || 0, ath);
+    marketState.athLastUpdate = athLastUpdate;
+  };
+
+  /**
    * Build the dry-run state bundle. Single source for the periodic save, the
    * shutdown save and the backup flush so they cannot drift (#113, #1357).
    */
   const snapshotDryRunState = () => {
     persistEpisodeState();
+    cacheAth();
 
     // Persist macro regime state into position for recovery
     const macroRegime = ctx.macroRegime;
@@ -172,6 +193,7 @@ const createEngineStatePersistence = ({
       replacePositionState({ ...createInitialPositionState(), ...savedState.position });
       restoreMacroState();
       restoreEpisodeState(positionState);
+      restoreAth();
     }
 
     // Restore paper-tuned config (never written to config.json)
@@ -326,6 +348,7 @@ const createEngineStatePersistence = ({
     if (isDryRun || deferredByBackup()) return;
 
     persistEpisodeState();
+    cacheAth();
 
     // Persist macro regime state into position for recovery
     const macroRegime = ctx.macroRegime;
@@ -504,6 +527,7 @@ const createEngineStatePersistence = ({
 
     replacePositionState({ ...createInitialPositionState(), ...pos });
     restoreMacroState();
+    restoreAth();
     if (savedState.regime) {
       regimeDetector.restoreState(savedState.regime);
     }

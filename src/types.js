@@ -344,6 +344,7 @@
  * @property {boolean} scalingDisabled - Whether scaling is temporarily disabled
  * @property {string|null} scalingDisabledReason - Reason scaling is disabled
  * @property {MacroRegimeState|null} [macroRegime] - Macro regime state for persistence
+ * @property {{ath: number, athLastUpdate: number, productId: string}|null} [athCache] - Last complete all-time high read, restored on restart; not published in status
  * @property {Array<{orderId: string, price: number, assetQty: number, sizeUsdc: number, placedAt: number, staleMs?: number, knownFilledSize?: number}>} [pendingEntryOrders] - Pending entry orders persisted for recovery
  * @property {import('./regime/celestial-hierarchy').CelestialBody[]} [celestialBodies_legacy] - (removed, use celestialBodies)
  * @property {import('./regime/celestial-hierarchy').CelestialBody[]} [celestialBodies] - Active celestial bodies (replaces core+satellites)

@@ -26,7 +26,7 @@ const { applyMarketMetrics } = require('../regime/volatility-utils');
 const { createRollingCandleWindow } = require('../storage/candle-aggregator');
 const { getAdapter, isSupported } = require('../adapters');
 const { createHealthMonitor, instrumentAdapterForHealth } = require('./health-monitor');
-const { getRegimeConfig, getFundConfig, getDefaultPair } = require('../config/config-utils');
+const { getRegimeConfig, getFundConfig, getDefaultPair, isDryRunFund } = require('../config/config-utils');
 const { loadFundRegimeStateReadOnly, evictFundRegimeStateReadOnly } = require('../regime/regime-state-store');
 const { isFilledStatus, isTerminalStatus } = require('./order-status');
 const { fundKey } = require('../shared-utils');
@@ -146,8 +146,14 @@ const createMarketDataService = (exchange, pair) => {
     // Create regime detector for passive monitoring
     regimeDetector = createRegimeDetector(exchange, config, {}, resolvedPair || productId);
 
-    // Seed the open orders shown on the stopped-fund status.
-    trackPersistedOrders(loadFundRegimeStateReadOnly(exchange, resolvedPair).position);
+    // Seed the open orders shown on the stopped-fund status. A dry-run fund's
+    // status comes from dry-run-state.json, so the live regime-state.json is
+    // not opened (issue #3631).
+    if (isDryRunFund(exchange, resolvedPair)) {
+      forgetPersistedOrders();
+    } else {
+      trackPersistedOrders(loadFundRegimeStateReadOnly(exchange, resolvedPair).position);
+    }
 
     // Create WebSocket feed
     wsFeed = createWebSocketFeed(exchange, {
@@ -242,11 +248,22 @@ const createMarketDataService = (exchange, pair) => {
     // design, issue #108) must only pause this fund's stopped-status stream.
     let status;
     try {
-      const loadedState = loadFundRegimeStateReadOnly(exchange, resolvedPair);
-      if (!hasTrackedPersistedOrders || now - trackedPersistedOrdersTime > REGIME_STATE_CACHE_MS) {
-        hasTrackedPersistedOrders = true;
-        trackedPersistedOrdersTime = now;
-        trackPersistedOrders(loadedState?.position);
+      // Evaluated once per tick and passed on, so the fund config is not
+      // read again inside buildStoppedRegimeStatus. A dry-run fund reads
+      // dry-run-state.json only: a corrupt live regime-state.json must not
+      // pause its stream, and its orders are dropped so a later switch back
+      // to live re-seeds them (issue #3631).
+      const dryRun = isDryRunFund(exchange, resolvedPair);
+      let loadedState;
+      if (dryRun) {
+        forgetPersistedOrders();
+      } else {
+        loadedState = loadFundRegimeStateReadOnly(exchange, resolvedPair);
+        if (!hasTrackedPersistedOrders || now - trackedPersistedOrdersTime > REGIME_STATE_CACHE_MS) {
+          hasTrackedPersistedOrders = true;
+          trackedPersistedOrdersTime = now;
+          trackPersistedOrders(loadedState?.position);
+        }
       }
       status = buildStoppedRegimeStatus(exchange, resolvedPair, {
         market: getMarketState(),
@@ -254,6 +271,7 @@ const createMarketDataService = (exchange, pair) => {
         getOrderStatus,
         mode: 'STOPPED',
         regimeState: loadedState,
+        dryRun,
       });
     } catch (err) {
       hasTrackedPersistedOrders = false;
@@ -353,6 +371,12 @@ const createMarketDataService = (exchange, pair) => {
       }
     }
     trackedOrders = next;
+  };
+
+  /** Drop every tracked order and force the next live tick to re-seed them. */
+  const forgetPersistedOrders = () => {
+    trackedOrders = new Map();
+    hasTrackedPersistedOrders = false;
   };
 
   /**

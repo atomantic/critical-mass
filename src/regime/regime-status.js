@@ -123,7 +123,7 @@ const buildStoppedDryRunStatus = (exchange, pair, options) => {
  * @param {Object} [options.config] - Pre-loaded regime config (skips `getRegimeConfig`) — mainly for tests
  * @param {Object} [options.regimeState] - Pre-loaded `{position, regime, isDryRun}` state (skips the read-only cached state load) — mainly for tests
  * @param {Object} [options.fillLedger] - Pre-loaded fill ledger instance (skips `getCachedFillLedger`/`createFillLedger`) — mainly for tests
- * @param {boolean} [options.dryRun] - Override the fund's `dryRun` flag (otherwise read from the fund config, as the engine does) — mainly for tests
+ * @param {boolean} [options.dryRun] - Override the fund's `dryRun` flag (otherwise read from the fund config, as the engine does) — for a caller that has already read it
  * @returns {Object|null} Status payload shape-compatible with a running engine's `getStatus()`, or `null` when `requireExistingState` is set and there's nothing on disk to report
  */
 const buildStoppedRegimeStatus = (exchange, pair, options = {}) => {
