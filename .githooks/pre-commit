@@ -1,7 +1,9 @@
 #!/bin/sh
 set -eu
 
-staged="$(git diff --cached --name-only --diff-filter=ACMR)"
+# --no-renames lists both the old and new path of a rename, so moving a file
+# out of admin/ or away from a .js name still triggers its check.
+staged="$(git diff --cached --no-renames --name-only --diff-filter=ACMRD)"
 if [ -z "$staged" ]; then
   exit 0
 fi
