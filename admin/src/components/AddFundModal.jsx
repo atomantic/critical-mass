@@ -375,14 +375,46 @@ function AddFundDialog({ onClose, onCreated, exchanges = [], restoreDraft = fals
     }
   }
 
-  return (
-    <ModalDialog onClose={handleDismiss} labelledBy="add-fund-title" describedBy="add-fund-description" dismissible={!submitting} dirty={isDirty}>
-      <h2 id="add-fund-title" className="text-lg font-bold text-white mb-4">Add Fund</h2>
-      <p id="add-fund-description" className="text-sm text-gray-400 mb-4">
-        Create a new trading fund on a supported exchange. The fund is created stopped, and in <span className="text-purple-400">dry-run mode</span> unless you untick the box below. Nothing trades until you press Start, so review your keys and config on the fund dashboard first.
-      </p>
+  const showMissingKeysNotice = !keysLoading && !keysError && !keysConfigured
 
-      <form onSubmit={handleSubmit} noValidate className="space-y-4">
+  return (
+    <ModalDialog
+      onClose={handleDismiss}
+      labelledBy="add-fund-title"
+      describedBy="add-fund-description"
+      dismissible={!submitting}
+      dirty={isDirty}
+      header={(
+        <>
+          <h2 id="add-fund-title" className="text-lg font-bold text-white">Add Fund</h2>
+          <p id="add-fund-description" className="mt-1.5 text-xs leading-relaxed text-gray-400">
+            Create a new trading fund on a supported exchange. The fund is created stopped, and in <span className="text-purple-400">dry-run mode</span> unless you untick the box below. Nothing trades until you press Start, so review your keys and config on the fund dashboard first.
+          </p>
+        </>
+      )}
+      footer={(
+        <div className="flex items-center justify-end gap-2">
+          <Button
+            type="button"
+            onClick={handleCancel}
+            disabled={submitting}
+            variant="quiet" size="md" touchTarget="always"
+          >
+            Cancel
+          </Button>
+          <Button
+            type="submit"
+            form="add-fund-form"
+            loading={submitting}
+            disabled={!hasValidSelectedPreset}
+            variant="primary" size="md" touchTarget="always" className="font-medium"
+          >
+            Create Fund
+          </Button>
+        </div>
+      )}
+    >
+      <form id="add-fund-form" onSubmit={handleSubmit} noValidate className="space-y-4">
         <FormSelect
           id="add-fund-exchange"
           label="Exchange"
@@ -399,22 +431,35 @@ function AddFundDialog({ onClose, onCreated, exchanges = [], restoreDraft = fals
           onKeyDown={submitting ? event => { if (event.key !== 'Tab') event.preventDefault() } : undefined}
         />
 
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-gray-700 bg-gray-900/50 px-3 py-2 text-xs">
-          <div className="flex items-center gap-2">
-            <span className="text-gray-300">{formatExchangeName(exchange)} API keys</span>
-            <StatusBadge tone={keyBadge.tone} appearance="soft" size="compact" role="status">
-              {keyBadge.label}
-            </StatusBadge>
+        <div
+          className={`rounded-md border px-3 text-xs ${
+            showMissingKeysNotice
+              ? 'border-amber-700/60 bg-amber-950/30 py-2.5'
+              : 'border-gray-700 bg-gray-900/50 py-2'
+          }`}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <span className="text-gray-200 font-medium">{formatExchangeName(exchange)} API keys</span>
+              <StatusBadge tone={keyBadge.tone} appearance="soft" size="compact" role="status">
+                {keyBadge.label}
+              </StatusBadge>
+            </div>
+            <a
+              href={keysHref}
+              onClick={handleOpenKeys}
+              aria-disabled={submitting || undefined}
+              tabIndex={submitting ? -1 : undefined}
+              className={`text-blue-400 underline font-medium ${submitting ? 'opacity-50 cursor-not-allowed' : 'hover:text-blue-300'}`}
+            >
+              {keysConfigured ? 'Manage keys' : 'Configure keys'}
+            </a>
           </div>
-          <a
-            href={keysHref}
-            onClick={handleOpenKeys}
-            aria-disabled={submitting || undefined}
-            tabIndex={submitting ? -1 : undefined}
-            className={`text-blue-400 underline font-medium ${submitting ? 'opacity-50 cursor-not-allowed' : 'hover:text-blue-300'}`}
-          >
-            {keysConfigured ? 'Manage keys' : 'Configure keys'}
-          </a>
+          {showMissingKeysNotice && (
+            <p className="mt-1.5 text-xs leading-snug text-amber-200">
+              Starting a {formatExchangeName(exchange)} fund requires configured {formatExchangeName(exchange)} API keys, including in dry-run mode.
+            </p>
+          )}
         </div>
 
         <FormInput
@@ -505,45 +550,11 @@ function AddFundDialog({ onClose, onCreated, exchanges = [], restoreDraft = fals
           controlClassName="aria-disabled:opacity-50"
         />
 
-        {!keysLoading && !keysError && !keysConfigured && (
-          <StatusAlert tone="warning" className="text-xs rounded-sm">
-            Starting a {formatExchangeName(exchange)} fund requires configured {formatExchangeName(exchange)} API keys, including in dry-run mode.{' '}
-            <a
-              href={keysHref}
-              onClick={handleOpenKeys}
-              aria-disabled={submitting || undefined}
-              tabIndex={submitting ? -1 : undefined}
-              className={`underline font-medium text-amber-200 ${submitting ? 'opacity-50 cursor-not-allowed' : 'hover:text-white'}`}
-            >
-              Configure {formatExchangeName(exchange)} keys
-            </a>
-          </StatusAlert>
-        )}
-
         {error && (
           <StatusAlert tone="error" className="text-sm rounded-sm">
             {error}
           </StatusAlert>
         )}
-
-        <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2 pt-2">
-          <Button
-            type="button"
-            onClick={handleCancel}
-            disabled={submitting}
-            variant="quiet" size="md" touchTarget="always"
-          >
-            Cancel
-          </Button>
-          <Button
-            type="submit"
-            loading={submitting}
-            disabled={!hasValidSelectedPreset}
-            variant="primary" size="md" touchTarget="always" className="font-medium"
-          >
-            Create Fund
-          </Button>
-        </div>
       </form>
       {draftSaveFailureHref && !submitting && (
         <ModalDialog

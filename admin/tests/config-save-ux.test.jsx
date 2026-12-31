@@ -95,7 +95,7 @@ describe('config save response handling', () => {
     expect(screen.queryByRole('switch', { name: 'Enabled' })).toBeNull()
 
     fireEvent.change(screen.getByLabelText('Base Size (USD)'), { target: { value: '9' } })
-    expect(screen.getByText('Unsaved changes')).toBeTruthy()
+    expect(screen.getByText('1 field changed in Core Strategy')).toBeTruthy()
     fireEvent.click(dryRun)
     expect(dryRun.getAttribute('aria-disabled')).toBe('true')
     expect(screen.getByRole('button', { name: 'Discard', exact: true }).disabled).toBe(true)
@@ -108,7 +108,7 @@ describe('config save response handling', () => {
     fireEvent.blur(screen.getByLabelText('Base Size (USD)')) // a number field shows its typed text until blurred
     fireEvent.click(screen.getByRole('button', { name: 'Discard', exact: true }))
     expect(screen.getByLabelText('Base Size (USD)').value).toBe(String(REGIME_DEFAULTS.baseSizeUsdc))
-    expect(screen.queryByText('Unsaved changes')).toBeNull()
+    expect(screen.queryByText(/field.*changed/)).toBeNull()
     expect(dryRun.getAttribute('aria-checked')).toBe('true')
   })
 
@@ -155,12 +155,12 @@ describe('config save response handling', () => {
     const online = fetch
     vi.stubGlobal('fetch', vi.fn(async () => response(500, { error: 'offline' })))
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Discard', exact: true })))
-    expect(screen.getByText('Unsaved changes')).toBeTruthy()
+    expect(screen.getByText('1 field changed in Core Strategy')).toBeTruthy()
     expect(screen.getByRole('button', { name: /Save Configuration/ }).disabled).toBe(false)
     vi.stubGlobal('fetch', online)
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Discard', exact: true })))
     expect(screen.getByLabelText('Min Order Size (USD)').value).toBe('12')
-    expect(screen.queryByText('Unsaved changes')).toBeNull()
+    expect(screen.queryByText(/field.*changed/)).toBeNull()
   })
 
   it.each([
@@ -197,6 +197,8 @@ describe('config save response handling', () => {
     const dryRun = screen.getByRole('switch', { name: 'Dry Run' })
     expect(dryRun.disabled).toBe(true)
     expect(screen.getByText('Stop the fund to change Dry Run.')).toBeTruthy()
+    expect(screen.getByText('Saves immediately')).toBeTruthy()
+    expect(screen.getByText('Staged until saved')).toBeTruthy()
     expect(dryRun.getAttribute('aria-describedby')).toBeTruthy()
     dryRun.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     expect(fetch.mock.calls.some(([, options]) => options?.method === 'PUT')).toBe(false)
@@ -213,7 +215,7 @@ describe('config save response handling', () => {
     expect(dryRun.disabled).toBe(true)
     expect(screen.getByText('Wait for the fund to finish starting before changing Dry Run.')).toBeTruthy()
     expect(screen.queryByText('Stop the fund to change Dry Run.')).toBeNull()
-    expect(screen.queryByText('Saves immediately')).toBeNull()
+    expect(screen.getByText('Saves immediately')).toBeTruthy()
     dryRun.dispatchEvent(new MouseEvent('click', { bubbles: true }))
     expect(fetch.mock.calls.some(([, options]) => options?.method === 'PUT')).toBe(false)
   })
@@ -282,7 +284,7 @@ describe('config save response handling', () => {
         expect(screen.getByRole('switch', { name: toggle }).getAttribute('aria-checked')).toBe(String(persisted))
         expect(screen.getByLabelText(editLabel).value).toBe(editValue)
         expect(screen.getByLabelText(orderLabel).value).toBe('17')
-        expect(screen.getByText('Unsaved changes')).toBeTruthy()
+        expect(screen.getByText('2 fields changed in Core Strategy')).toBeTruthy()
         fireEvent.click(screen.getByRole('button', { name: /Save Configuration/ }))
         await screen.findByText('Save rejected for test')
         const puts = fetch.mock.calls.filter(([, options]) => options?.method === 'PUT')
@@ -474,6 +476,42 @@ describe('config save response handling', () => {
       expect(valueElement.textContent).toBe(value)
       expect(valueElement.className).toContain(changed[key] === undefined ? 'text-gray-300' : 'text-yellow-400')
     }
+  })
+
+  it('shows structured field diffs, tab counts, and pre-save Auto-follow warning in StickySaveBar', async () => {
+    stubSave(200, { success: true, applied: true })
+    await renderFundConfig(render, {
+      productId: 'BTC-USDC',
+      regime: {
+        aggressivenessAutoFollow: true,
+        kFactor: 0.65,
+        maxUsdcDeployed: 5000,
+      },
+    })
+
+    // Edit a Core Strategy preset-level field (kFactor) and a Risk & Safety field (maxUsdcDeployed)
+    fireEvent.change(screen.getByLabelText('k Factor (ATR mult)'), { target: { value: '0.5' } })
+    expect(screen.getByText('1 field changed in Core Strategy')).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('tab', { name: /Risk & Safety/ }))
+    fireEvent.change(screen.getByLabelText('Max Deployed (USDC)'), { target: { value: '7500' } })
+    expect(screen.getByText('2 fields changed across 2 tabs')).toBeTruthy()
+
+    const diffToggle = screen.getByRole('button', { name: 'View diff' })
+    expect(diffToggle.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(diffToggle)
+    expect(screen.getByRole('button', { name: 'Hide diff' }).getAttribute('aria-expanded')).toBe('true')
+
+    const diffPanel = document.querySelector('[data-save-bar-diff]')
+    expect(diffPanel).toBeTruthy()
+    expect(diffPanel.textContent).toContain('Saved settings apply immediately to the running engine.')
+    expect(diffPanel.textContent).toContain('Saving these preset-level changes will turn Auto-follow off.')
+    expect(diffPanel.textContent).toContain('Core Strategy')
+    expect(diffPanel.textContent).toContain('k Factor')
+    expect(diffPanel.textContent).toContain('0.65 → 0.5')
+    expect(diffPanel.textContent).toContain('Risk & Safety')
+    expect(diffPanel.textContent).toContain('Max Deployed (USDC)')
+    expect(diffPanel.textContent).toContain('5000 → 7500')
   })
 })
 

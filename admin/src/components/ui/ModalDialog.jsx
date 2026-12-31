@@ -25,7 +25,7 @@ import Button from './Button'
  * shows a discard confirmation (`Keep Editing` / `Discard Changes`) before
  * calling `onClose`.
  */
-function ModalDialog({ onClose, ariaLabel, labelledBy, describedBy, dismissible = true, canDismiss, dirty = false, fullscreen = false, drawer = false, maxWidthClassName = 'max-w-md', className = '', children }) {
+function ModalDialog({ onClose, ariaLabel, labelledBy, describedBy, dismissible = true, canDismiss, dirty = false, fullscreen = false, drawer = false, maxWidthClassName = 'max-w-md', className = '', header = null, footer = null, children }) {
   const dialogRef = useRef(null)
   const previouslyFocusedRef = useRef(null)
   const dismissibleRef = useRef(dismissible)
@@ -143,13 +143,23 @@ function ModalDialog({ onClose, ariaLabel, labelledBy, describedBy, dismissible 
   const discardTitleId = `${discardId}-discard-title`
   const discardDescId = `${discardId}-discard-description`
 
+  const hasHeader = header !== null && header !== undefined && header !== false
+  const hasFooter = footer !== null && footer !== undefined && footer !== false
+  const useSlots = !fullscreen && !drawer && (hasHeader || hasFooter)
+
   const dialogClassName = fullscreen
     ? `m-0 w-full h-dvh max-w-none max-h-none border-0 rounded-none bg-gray-900 text-gray-100 overflow-hidden backdrop:bg-black/60 ${className}`
     : drawer
       ? `m-0 ml-auto h-dvh w-full sm:w-[540px] lg:w-[640px] max-w-none max-h-none border-0 sm:border-l sm:border-gray-700 rounded-none bg-gray-900 text-gray-100 overflow-hidden backdrop:bg-black/60 p-0 ${className}`
-      : `bg-gray-800 border border-gray-600 rounded-lg ${maxWidthClassName} w-[calc(100%-2rem)] max-h-[calc(100dvh-2rem)] overflow-y-auto backdrop:bg-black/60 ${className}`
+      : useSlots
+        ? `bg-gray-800 border border-gray-600 rounded-lg ${maxWidthClassName} w-[calc(100%-2rem)] max-h-[calc(100dvh-2rem)] open:flex open:flex-col overflow-hidden p-0 backdrop:bg-black/60 ${className}`
+        : `bg-gray-800 border border-gray-600 rounded-lg ${maxWidthClassName} w-[calc(100%-2rem)] max-h-[calc(100dvh-2rem)] overflow-y-auto backdrop:bg-black/60 ${className}`
 
-  const bodyClassName = fullscreen || drawer ? 'h-full flex flex-col' : 'p-6'
+  const bodyClassName = fullscreen || drawer
+    ? 'h-full flex flex-col'
+    : useSlots
+      ? 'flex flex-col flex-1 min-h-0 overflow-hidden'
+      : 'p-6'
 
   return (
     <>
@@ -161,7 +171,25 @@ function ModalDialog({ onClose, ariaLabel, labelledBy, describedBy, dismissible 
         onClick={handleBackdropClick}
         className={dialogClassName}
       >
-        <div className={bodyClassName}>{children}</div>
+        <div className={bodyClassName}>
+          {useSlots ? (
+            <>
+              {hasHeader && (
+                <div className="shrink-0 px-6 pt-5 pb-4 border-b border-gray-700">
+                  {header}
+                </div>
+              )}
+              <div className={`flex-1 min-h-0 overflow-y-auto px-6 ${hasHeader ? 'pt-4' : 'pt-6'} ${hasFooter ? 'pb-4' : 'pb-6'}`}>
+                {children}
+              </div>
+              {hasFooter && (
+                <div className="shrink-0 px-6 py-3.5 border-t border-gray-700 bg-gray-800">
+                  {footer}
+                </div>
+              )}
+            </>
+          ) : children}
+        </div>
       </dialog>
       {showDiscardConfirm && (
         <ModalDialog
