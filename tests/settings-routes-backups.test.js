@@ -291,6 +291,55 @@ describe('GET /api/backups async fund-state listing', () => {
     assert.deepEqual(res.body.fundStateBackups, expected);
   });
 
+  it('runs listBackups() and listFundStateBackupsAsync({ cached: true }) concurrently for GET /api/backups', async () => {
+    const { loadWithFakes } = require('./helpers/module-fakes');
+    /** @type {PromiseWithResolvers<void>} */
+    const fundStateStarted = Promise.withResolvers();
+    const events = [];
+    const expectedBackups = [{ filename: 'backup-2026-10-01.zip', createdAt: '2026-10-01T00:00:00.000Z', sizeBytes: 123 }];
+    const expectedFundState = [{ snapshotId: 'fund-state-1', createdAt: '2026-10-01T00:00:00.000Z', funds: [], placementIntentsCaptured: true, sizeBytes: 42 }];
+    const registerRoutes = loadWithFakes('routes/settings-routes', {
+      'backup/backup-service': (actual) => ({
+        ...actual,
+        listBackups: async () => {
+          events.push('listBackups:start');
+          // Only resolves once listFundStateBackupsAsync has also been invoked.
+          await fundStateStarted.promise;
+          events.push('listBackups:end');
+          return expectedBackups;
+        },
+        listFundStateBackupsAsync: async (options) => {
+          assert.deepEqual(options, { cached: true });
+          events.push('listFundStateBackupsAsync:start');
+          fundStateStarted.resolve();
+          return expectedFundState;
+        },
+      }),
+      'config/config-utils': (actual) => ({
+        ...actual,
+        getBackupConfig: () => BASE_CONFIG.global.backup,
+      }),
+    });
+    const app = createFakeApp();
+    registerRoutes(app, {
+      runBackup: () => assert.fail('unexpected backup'),
+      notifier: { updateConfig: () => {}, sendTest: async () => ({ success: true }), getStats: () => ({}) },
+      exchangeIPCMap: {},
+      rescheduleBackupTimer: () => {},
+    });
+
+    const res = await invoke(app, 'GET /api/backups');
+    assert.equal(res.statusCode, 200);
+    assert.deepEqual(events, ['listBackups:start', 'listFundStateBackupsAsync:start', 'listBackups:end']);
+    assert.deepEqual(res.body, {
+      success: true,
+      backups: expectedBackups,
+      fundStateBackups: expectedFundState,
+      config: BASE_CONFIG.global.backup,
+      schedulerStatus: null,
+    });
+  });
+
   it('awaits deleteBackupAsync for DELETE /api/backups/:filename', async () => {
     const { loadWithFakes } = require('./helpers/module-fakes');
     const deleted = [];
