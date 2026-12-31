@@ -37,9 +37,7 @@ export default function EmptyRegimeState({
       ? 'Could not verify exchange API key status right now. Retry or open API Keys to review credentials.'
       : keysConfigured
         ? `API keys are configured for ${exchange}.`
-        : isDryRun
-          ? `Optional for dry-run simulation; add ${exchange || 'exchange'} API keys before switching to live trading.`
-          : `Add ${exchange || 'exchange'} API keys before starting live trading.`
+        : `Add ${exchange || 'exchange'} API keys before starting this fund, including in dry-run mode.`
 
   return (
     <section aria-label="Fund setup checklist" className="bg-gray-800 border border-gray-700 rounded-lg p-6 sm:p-8">
