@@ -52,20 +52,28 @@ function withStderrDetail(message, stderrTail) {
  * @property {number} [startupTimeoutMs=30000]
  * @property {number} [startupRetries=1]
  * @property {number} [pollIntervalMs=50]
+ * @property {AbortSignal} [signal] Aborts startup, and every pending or later call().
+ *   The caller still owns stop() for a browser that was already returned.
  */
 
 /**
  * @param {string} executable
- * @param {{ startupTimeoutMs: number, pollIntervalMs: number }} options
+ * @param {{ startupTimeoutMs: number, pollIntervalMs: number, signal?: AbortSignal }} options
  */
-async function launchChromeAttempt(executable, { startupTimeoutMs, pollIntervalMs }) {
+async function launchChromeAttempt(executable, { startupTimeoutMs, pollIntervalMs, signal }) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-perf-chrome-'));
   let child;
   let socket;
   const pending = new Map();
-  const stop = async () => {
-    for (const { reject, timer } of pending.values()) { clearTimeout(timer); reject(new Error('Chrome stopped')); }
+  const failPending = error => {
+    for (const { reject, timer } of pending.values()) { clearTimeout(timer); reject(error); }
     pending.clear();
+  };
+  const onAbort = () => failPending(signal.reason);
+  signal?.addEventListener('abort', onAbort, { once: true });
+  const stop = async () => {
+    signal?.removeEventListener('abort', onAbort);
+    failPending(new Error('Chrome stopped'));
     socket?.close();
     child?.stderr?.removeAllListeners('data');
     child?.stderr?.destroy();
@@ -114,12 +122,13 @@ async function launchChromeAttempt(executable, { startupTimeoutMs, pollIntervalM
       if (port !== null) break;
       if (spawnError) throw new Error(withStderrDetail(`Chrome failed to start (${spawnError.message})`, stderrTail));
       if (child.exitCode !== null || child.signalCode !== null) {
-        await Promise.race([stderrDone, pause(200)]);
+        await Promise.race([stderrDone, pause(200, undefined, { signal })]);
+        signal?.throwIfAborted();
         throw new Error(withStderrDetail('Chrome exited before DevTools startup', stderrTail));
       }
       const remaining = deadline - Date.now();
       if (remaining <= 0) break;
-      await pause(Math.min(pollIntervalMs, remaining));
+      await pause(Math.min(pollIntervalMs, remaining), undefined, { signal });
     }
     if (port === null) throw new ChromeStartupTimeoutError(withStderrDetail('Chrome DevTools startup timed out', stderrTail));
     if (child.stderr) {
@@ -127,9 +136,11 @@ async function launchChromeAttempt(executable, { startupTimeoutMs, pollIntervalM
       stderrTail = '';
       child.stderr.resume();
     }
-    const target = await (await fetch(`http://127.0.0.1:${port}/json/new?about:blank`, { method: 'PUT' })).json();
+    const target = await (await fetch(`http://127.0.0.1:${port}/json/new?about:blank`, { method: 'PUT', signal })).json();
+    signal?.throwIfAborted();
     socket = new WebSocket(target.webSocketDebuggerUrl);
     await new Promise((resolve, reject) => {
+      signal?.addEventListener('abort', () => reject(signal.reason), { once: true });
       socket.addEventListener('open', resolve, { once: true });
       socket.addEventListener('error', () => reject(new Error('DevTools socket failed to connect')), { once: true });
     });
@@ -146,6 +157,7 @@ async function launchChromeAttempt(executable, { startupTimeoutMs, pollIntervalM
       } else for (const handler of listeners.get(msg.method) || []) handler(msg.params);
     });
     const call = (method, params = {}) => new Promise((resolve, reject) => {
+      if (signal?.aborted) return reject(signal.reason);
       const requestId = ++id;
       const timer = setTimeout(() => { pending.delete(requestId); reject(new Error(`DevTools ${method} timed out`)); }, 15000);
       pending.set(requestId, { resolve, reject, timer });
@@ -176,9 +188,12 @@ async function startChrome(executable = process.env.CM_PERF_CHROME, options = {}
   const startupRetries = options.startupRetries ?? DEFAULT_STARTUP_RETRIES;
   const pollIntervalMs = Math.max(1, options.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS);
   const maxAttempts = Math.max(1, Math.floor(startupRetries) + 1);
+  const { signal } = options;
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    // Also covers an abort while a timed-out attempt was being cleaned up.
+    signal?.throwIfAborted();
     try {
-      return await launchChromeAttempt(executable, { startupTimeoutMs, pollIntervalMs });
+      return await launchChromeAttempt(executable, { startupTimeoutMs, pollIntervalMs, signal });
     } catch (error) {
       if (!(error instanceof ChromeStartupTimeoutError) || attempt >= maxAttempts) throw error;
     }

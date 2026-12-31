@@ -6,23 +6,26 @@ const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
 const { once } = require('node:events');
-const { createRequire } = require('node:module');
+const { spawn } = require('node:child_process');
 const { setTimeout: delay } = require('node:timers/promises');
-const { pathToFileURL } = require('node:url');
 const { startChrome } = require('./lib/perf-cdp');
+const { stopChild } = require('./lib/perf-browser-fixture');
+const { trapSignals } = require('./lib/interrupt');
 
-async function main() {
+const CLEANUP_FAILED = 'Smoke fixture cleanup failed';
+const BUILD_SCRIPT = path.join(__dirname, 'lib/react19-smoke-build.js');
+
+/**
+ * @param {AbortSignal} signal
+ * @param {string} buildScript
+ */
+async function smoke(signal, buildScript) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-react19-smoke-'));
-  let browser, server;
+  let builder, browser, server;
   const errors = [];
   try {
-    const admin = path.resolve(__dirname, '../admin');
-    const requireAdmin = createRequire(path.join(admin, 'package.json'));
-    const { build } = await import(pathToFileURL(requireAdmin.resolve('vite')).href);
-    const { default: react } = await import(pathToFileURL(requireAdmin.resolve('@vitejs/plugin-react')).href);
-    // Vite 8 uses rolldownOptions; the legacy rollupOptions alias is deprecated.
-    await build({ root: admin, configFile: false, plugins: [react()], logLevel: 'silent',
-      build: { outDir: dir, rolldownOptions: { input: path.join(admin, 'tests/react19-smoke.html') } } });
+    builder = spawn(process.execPath, [buildScript, dir], { stdio: ['ignore', 'inherit', 'inherit'] });
+    if ((await once(builder, 'exit', { signal }))[0] !== 0) throw new Error('Smoke UI build failed');
     server = http.createServer((req, res) => {
       const url = new URL(req.url, 'http://fixture');
       const file = path.resolve(dir, '.' + decodeURIComponent(url.pathname));
@@ -33,10 +36,10 @@ async function main() {
       fs.createReadStream(file).pipe(res);
     });
     server.listen(0, '127.0.0.1');
-    await once(server, 'listening');
+    await once(server, 'listening', { signal });
     const address = server.address();
     assert.ok(address && typeof address !== 'string', 'Smoke server must have a TCP address');
-    browser = await startChrome();
+    browser = await startChrome(undefined, { signal });
     browser.on('Runtime.exceptionThrown', () => errors.push('uncaught browser exception'));
     browser.on('Runtime.consoleAPICalled', event => { if (event.type === 'error') errors.push('browser console error'); });
     await browser.call('Page.navigate', { url: 'http://127.0.0.1:' + address.port + '/tests/react19-smoke.html' });
@@ -44,7 +47,7 @@ async function main() {
       for (let i = 0; i < 300; i++) {
         assert.deepEqual(errors, []);
         if (await browser.evaluate(expression)) return;
-        await delay(50);
+        await delay(50, undefined, { signal });
       }
       throw new Error('Rendering assertion timed out: ' + expression);
     };
@@ -100,9 +103,26 @@ async function main() {
     assert.deepEqual(errors, []);
     console.log('PASS: React 19 StrictMode, repeated-label overlays, responsive resize, actual BTC chart, all Celestial tiers/WebGL draws, empty data and unmount.');
   } finally {
-    const results = await Promise.allSettled([browser?.stop(), server && new Promise(resolve => server.close(resolve))]);
+    server?.closeAllConnections();
+    const results = await Promise.allSettled([stopChild(builder), browser?.stop(), server && new Promise(resolve => server.close(resolve))]);
     fs.rmSync(dir, { recursive: true, force: true });
-    if (results.some(result => result.status === 'rejected')) throw new Error('Smoke fixture cleanup failed');
+    if (results.some(result => result.status === 'rejected')) throw new Error(CLEANUP_FAILED);
   }
 }
-if (require.main === module) main().catch(error => { console.error(error); process.exitCode = 1; });
+
+/** @returns {Promise<number>} the process exit code */
+async function main({ buildScript = BUILD_SCRIPT } = {}) {
+  const interrupt = trapSignals();
+  try {
+    await smoke(interrupt.signal, buildScript);
+  } catch (error) {
+    // An interrupted run fails in whatever it was doing; only a failed cleanup is news then.
+    if (!interrupt.received || error.message === CLEANUP_FAILED) console.error(error);
+    return interrupt.exitCode ?? 1;
+  } finally {
+    interrupt.release();
+  }
+  return interrupt.exitCode ?? 0;
+}
+if (require.main === module) main().then(code => { process.exitCode = code; });
+module.exports = { main };

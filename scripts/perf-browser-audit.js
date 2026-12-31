@@ -4,6 +4,7 @@ const { setTimeout: delay } = require('node:timers/promises');
 const { startBrowserFixture } = require('./lib/perf-browser-fixture');
 const { startChrome } = require('./lib/perf-cdp');
 const { createCollector, verdict } = require('./lib/perf-metrics');
+const { trapSignals } = require('./lib/interrupt');
 const { runBrowserScenario } = require('../tests/perf-browser-scenario');
 
 function auditOutcome(checks, incomplete, idleMs) {
@@ -13,14 +14,14 @@ function auditOutcome(checks, incomplete, idleMs) {
   return { verdict: incomplete ? 'UNVERIFIED' : verdict(checks, reasons), reasons };
 }
 
-function instrument(browser, baseUrl) {
+function instrument(browser, baseUrl, signal) {
   const collector = createCollector();
   const requests = new Map();
   const tasks = new Set();
   const metrics = { collector, pages: [], phase: 'auth', runtimeErrors: 0, incomplete: 0,
     flush: async (timeoutMs = 10000) => {
       const deadline = performance.now() + timeoutMs;
-      while ((requests.size || tasks.size) && performance.now() < deadline) await delay(10);
+      while ((requests.size || tasks.size) && performance.now() < deadline) await delay(10, undefined, { signal });
       for (const row of requests.values()) {
         if (row.recorded) continue;
         row.recorded = true;
@@ -77,10 +78,12 @@ function instrument(browser, baseUrl) {
   browser.on('Network.webSocketFrameSent', msg => frame(msg, 'out'));
   return metrics;
 }
-async function main(argv = process.argv.slice(2)) {
+async function main(argv = process.argv.slice(2), { fixtureOptions = {} } = {}) {
   let fixture;
   let browser;
   let output;
+  const interrupt = trapSignals();
+  const { signal } = interrupt;
   try {
     const index = argv.indexOf('--idle-seconds');
     const idleMs = index < 0 ? 60000 : Number(argv[index + 1]) * 1000;
@@ -88,10 +91,10 @@ async function main(argv = process.argv.slice(2)) {
     // External sessions are deliberately unsupported: this runner may enroll,
     // mutate fixture configuration and force reconnects only in its own copy.
     if (argv.some(arg => !['--idle-seconds', '--json', ...(index >= 0 ? [argv[index + 1]] : [])].includes(arg))) throw new Error('unsupported argument');
-    browser = await startChrome();
-    fixture = await startBrowserFixture();
-    const metrics = instrument(browser, fixture.baseUrl);
-    const result = await runBrowserScenario({ browser, fixture, metrics, idleMs });
+    browser = await startChrome(undefined, { signal });
+    fixture = await startBrowserFixture({ ...fixtureOptions, signal });
+    const metrics = instrument(browser, fixture.baseUrl, signal);
+    const result = await runBrowserScenario({ browser, fixture, metrics, idleMs, signal });
     output = { ...auditOutcome(result.checks, metrics.incomplete, idleMs), ...result,
       measurement: { httpWire: 'CDP encodedDataLength includes response headers', httpDecoded: 'CDP dataLength response body', websocket: 'CDP frame payload bytes; framing/compression wire overhead unavailable', fixture: 'real gateway, operator auth, IPC transport and UI; synthetic engine reads/feed; public market/prediction startup disabled' } };
   } catch (error) {
@@ -100,12 +103,14 @@ async function main(argv = process.argv.slice(2)) {
     output = { verdict: 'UNVERIFIED', reasons: ['isolated browser scenario unavailable or incomplete'], stage: fixture ? 'scenario' : browser ? 'fixture' : 'browser' };
     const safeReasons = ['fixture UI build failed', 'isolated gateway exited', 'isolated gateway startup timed out', 'fixture enrollment failed', 'invalid idle duration', 'unsupported argument', 'browser content did not become useful before the deadline'];
     if (safeReasons.includes(error.message) || error.message.startsWith('Chrome unavailable;')) output.reasons = [error.message];
+    if (interrupt.received) output.reasons = [`interrupted by ${interrupt.received}`];
   } finally {
     const cleanup = await Promise.allSettled([browser?.stop(), fixture?.stop()]);
     if (cleanup.some(result => result.status === 'rejected')) output = { verdict: 'UNVERIFIED', reasons: ['fixture cleanup incomplete'] };
+    interrupt.release();
   }
   console.log(JSON.stringify(output, null, 2));
-  return output.verdict === 'PASS' ? 0 : output.verdict === 'FAIL' ? 1 : 2;
+  return interrupt.exitCode ?? (output.verdict === 'PASS' ? 0 : output.verdict === 'FAIL' ? 1 : 2);
 }
 if (require.main === module) main().then(code => { process.exitCode = code; });
 module.exports = { instrument, auditOutcome, main };
