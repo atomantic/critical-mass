@@ -18,6 +18,21 @@ describe('AI provider response text', () => {
     assert.equal(scrubSecretText('{"error":"rate limited"}', ['rat', '']), '{"error":"rate limited"}');
   });
 
+  it('redacts whitespace-padded keys echoed trimmed and URL-encoded keys', () => {
+    assert.equal(
+      scrubSecretText('{"error":"Invalid key nvapi-fixture-token"}', [' nvapi-fixture-token ']),
+      '{"error":"Invalid key [REDACTED]"}',
+    );
+    const key = 'fx+/=:tok';
+    const encoded = encodeURIComponent(key);
+    assert.equal(scrubSecretText(`key=${encoded}`, [key]), `key=${REDACTED}`);
+    assert.equal(scrubSecretText(`key=${encoded}`, [` ${key} `]), `key=${REDACTED}`);
+    assert.equal(scrubSecretText(`key=${encodeURIComponent(' fx+/=:tok ')}`, [` ${key} `]), `key=${REDACTED}`);
+    assert.equal(scrubSecretText('echo \uD800-lone-surrogate', ['\uD800-lone-surrogate']), `echo ${REDACTED}`);
+    // The 4-character threshold applies to the trimmed form, so the bare word stays.
+    assert.equal(scrubSecretText('abc and "  abc  "', ['  abc  ']), 'abc and "[REDACTED]"');
+  });
+
   it('removes complete blocks and retains intervening text and an unmatched tail', () => {
     const text = 'Before<think>{"one":1}</think>between<think>line\nbreak</think>after<think>unfinished';
     assert.equal(stripThinkBlocks(text), 'Beforebetweenafter<think>unfinished');
