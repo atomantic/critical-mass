@@ -19,6 +19,7 @@ on:
       - scripts/container-supervisor.js
       - scripts/docker-*.sh
       - scripts/prepare-docker-storage.sh
+      - scripts/scan-image.sh
       - .github/workflows/docker-build.yml
       - .github/workflows/docker-check.yml
       - .github/workflows/image-security.yml
@@ -64,26 +65,4 @@ jobs:
         run: bash scripts/docker-smoke-all.sh
 
       - name: Scan image for fixable vulnerabilities
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
-        with:
-          scan-ref: ${{ env.IMAGE }}
-          scanners: vuln
-          severity: HIGH,CRITICAL
-          ignore-unfixed: true
-          exit-code: '1'
-          output: trivy-results.txt
-        env:
-          TRIVY_IMAGE_SRC: docker
-          TRIVY_PLATFORM: linux/amd64
-
-      - name: Report vulnerability scan results
-        if: ${{ !cancelled() && hashFiles('trivy-results.txt') != '' }}
-        env:
-          PLATFORM: linux/amd64
-        run: |
-          cat trivy-results.txt
-          {
-            printf '### Fixable HIGH and CRITICAL vulnerabilities (%s)\n\n```text\n' "$PLATFORM"
-            cat trivy-results.txt
-            printf '\n```\n'
-          } >> "$GITHUB_STEP_SUMMARY"
+        run: bash scripts/scan-image.sh "$IMAGE" linux/amd64
