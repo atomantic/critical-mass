@@ -345,4 +345,187 @@ describe('VirtualizedList primitive edge cases', () => {
 
     vi.unstubAllGlobals()
   })
+
+  it('hands off focus to the scroll container when a focused row scrolls outside the mounted window and restores it on scroll back', () => {
+    const items = Array.from({ length: 200 }, (_, i) => ({ id: `row-${i}`, label: `Row ${i}` }))
+    const { container } = render(
+      <VirtualizedList
+        items={items}
+        renderItem={(item) => (
+          <div>
+            <span>{item.label}</span>
+            <button type="button">Action {item.id}</button>
+          </div>
+        )}
+        estimatedItemHeight={128}
+        gap={12}
+        overscan={5}
+        virtualizeThreshold={25}
+        ariaLabel="Scrollable alert list"
+      />,
+    )
+
+    const virtualRegion = container.querySelector('[data-virtualized-list]')
+    expect(virtualRegion).toBeTruthy()
+    const row0Button = screen.getByRole('button', { name: 'Action row-0' })
+    row0Button.focus()
+    expect(document.activeElement).toBe(row0Button)
+
+    const origRaf = window.requestAnimationFrame
+    window.requestAnimationFrame = (cb) => { cb(0); return 1 }
+    try {
+      virtualRegion.scrollTop = 14000
+      fireEvent.scroll(virtualRegion, { target: { scrollTop: 14000 } })
+    } finally {
+      window.requestAnimationFrame = origRaf
+    }
+
+    // Row 0 is unmounted outside the window, so focus hands off to the scroll container instead of BODY.
+    expect(screen.queryByRole('button', { name: 'Action row-0' })).toBeNull()
+    expect(document.activeElement).toBe(virtualRegion)
+    expect(document.activeElement).not.toBe(document.body)
+
+    // Scrolling back to the top restores focus to the tracked row's control.
+    window.requestAnimationFrame = (cb) => { cb(0); return 1 }
+    try {
+      virtualRegion.scrollTop = 0
+      fireEvent.scroll(virtualRegion, { target: { scrollTop: 0 } })
+    } finally {
+      window.requestAnimationFrame = origRaf
+    }
+
+    const restoredRow0Button = screen.getByRole('button', { name: 'Action row-0' })
+    expect(document.activeElement).toBe(restoredRow0Button)
+  })
+
+  it('preserves surviving focused row DOM identity and focus without remounting when crossing below virtualizeThreshold', () => {
+    const mountCounts = new Map()
+    function TrackedRow({ item, onRemove }) {
+      React.useEffect(() => {
+        mountCounts.set(item.id, (mountCounts.get(item.id) ?? 0) + 1)
+      }, [item.id])
+      return (
+        <div>
+          <button type="button">Inspect {item.id}</button>
+          <button type="button" onClick={() => onRemove(item.id)}>Dismiss {item.id}</button>
+        </div>
+      )
+    }
+
+    function Harness() {
+      const [items, setItems] = useState(() => (
+        Array.from({ length: 25 }, (_, i) => ({ id: `row-${i}` }))
+      ))
+      const removeById = (id) => setItems((prev) => prev.filter((item) => item.id !== id))
+      return (
+        <div>
+          <button type="button" onClick={() => removeById('row-0')}>Remove row-0</button>
+          <VirtualizedList
+            items={items}
+            renderItem={(item) => <TrackedRow item={item} onRemove={removeById} />}
+            virtualizeThreshold={25}
+            ariaLabel="Threshold list"
+          />
+        </div>
+      )
+    }
+
+    const { container } = render(<Harness />)
+    expect(container.querySelector('[data-virtualized-list]')).toBeTruthy()
+    expect(mountCounts.get('row-5')).toBe(1)
+
+    const row5Dismiss = screen.getByRole('button', { name: 'Dismiss row-5' })
+    row5Dismiss.focus()
+    expect(document.activeElement).toBe(row5Dismiss)
+
+    // Removing an unrelated row crosses from 25 -> 24 (below virtualizeThreshold).
+    fireEvent.click(screen.getByRole('button', { name: 'Remove row-0' }))
+
+    expect(container.querySelector('[data-virtualized-list]')).toBeNull()
+    expect(mountCounts.get('row-5')).toBe(1)
+    expect(screen.getByRole('button', { name: 'Dismiss row-5' })).toBe(row5Dismiss)
+    expect(document.activeElement).toBe(row5Dismiss)
+    expect(document.activeElement).not.toBe(document.body)
+
+    // Dismissing the focused row itself moves focus to the next remaining row instead of BODY.
+    fireEvent.click(row5Dismiss)
+    expect(screen.queryByRole('button', { name: 'Dismiss row-5' })).toBeNull()
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Inspect row-6' }))
+  })
+
+  it('reconciles internal scrollTop with clamped DOM scrollTop when reentering virtualized mode', () => {
+    const makeItems = (n) => Array.from({ length: n }, (_, i) => ({ id: `row-${i}`, label: `Row ${i}` }))
+    function Harness() {
+      const [items, setItems] = useState(() => makeItems(200))
+      return (
+        <div>
+          <button type="button" onClick={() => setItems(makeItems(10))}>Shrink to 10</button>
+          <button type="button" onClick={() => setItems([])}>Clear all</button>
+          <button type="button" onClick={() => setItems(makeItems(200))}>Grow to 200</button>
+          <button type="button" onClick={() => setItems((prev) => [...prev])}>Rerender</button>
+          <VirtualizedList
+            items={items}
+            renderItem={(item) => <div>{item.label}</div>}
+            estimatedItemHeight={128}
+            gap={12}
+            overscan={5}
+            virtualizeThreshold={25}
+            ariaLabel="Reentry list"
+          />
+        </div>
+      )
+    }
+
+    const { container } = render(<Harness />)
+    let virtualRegion = container.querySelector('[data-virtualized-list]')
+    expect(virtualRegion).toBeTruthy()
+
+    const scrollTo = (el, top) => {
+      const origRaf = window.requestAnimationFrame
+      window.requestAnimationFrame = (cb) => { cb(0); return 1 }
+      try {
+        el.scrollTop = top
+        fireEvent.scroll(el, { target: { scrollTop: top } })
+      } finally {
+        window.requestAnimationFrame = origRaf
+      }
+    }
+
+    // Scroll deep into the list (~row 100, startIndex 95, translateY(13300px)).
+    scrollTo(virtualRegion, 14000)
+    expect(screen.queryByText('Row 0')).toBeNull()
+    expect(screen.getByText('Row 95')).toBeTruthy()
+
+    // Drop below threshold (browser clamps scrollTop to 0), then reenter virtualized mode.
+    fireEvent.click(screen.getByRole('button', { name: 'Shrink to 10' }))
+    expect(container.querySelector('[data-virtualized-list]')).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Grow to 200' }))
+    virtualRegion = container.querySelector('[data-virtualized-list]')
+    expect(virtualRegion).toBeTruthy()
+    expect(virtualRegion.scrollTop).toBe(0)
+    expect(virtualRegion.firstElementChild.firstElementChild.style.transform).toBe('translateY(0px)')
+    expect(screen.getByText('Row 0')).toBeTruthy()
+    expect(screen.queryByText('Row 95')).toBeNull()
+
+    // Also verify empty -> 200 round-trip resets scroll offset cleanly.
+    scrollTo(virtualRegion, 14000)
+    expect(screen.getByText('Row 95')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Clear all' }))
+    expect(container.querySelector('[data-virtualized-list]')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Grow to 200' }))
+    virtualRegion = container.querySelector('[data-virtualized-list]')
+    expect(virtualRegion.scrollTop).toBe(0)
+    expect(virtualRegion.firstElementChild.firstElementChild.style.transform).toBe('translateY(0px)')
+    expect(screen.getByText('Row 0')).toBeTruthy()
+
+    // Also verify external browser scrollTop clamp to 0 without a scroll event reconciles on rerender.
+    scrollTo(virtualRegion, 14000)
+    expect(screen.getByText('Row 95')).toBeTruthy()
+    virtualRegion.scrollTop = 0
+    fireEvent.click(screen.getByRole('button', { name: 'Rerender' }))
+    expect(virtualRegion.firstElementChild.firstElementChild.style.transform).toBe('translateY(0px)')
+    expect(screen.getByText('Row 0')).toBeTruthy()
+    expect(screen.queryByText('Row 95')).toBeNull()
+  })
 })

@@ -63,6 +63,29 @@ const pruneHeightsCache = (heightsMap, items, getItemKey) => {
 
 const FOCUSABLE_SELECTOR = 'button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
 
+const findRowByKey = (root, key) => {
+  if (!root) return null
+  const children = root.children
+  for (let i = 0; i < children.length; i += 1) {
+    if (children[i].getAttribute('data-virtual-id') === key) {
+      return children[i]
+    }
+  }
+  return null
+}
+
+const focusRowControl = (wrapper, controlIndex = 0) => {
+  if (!wrapper) return false
+  const focusables = wrapper.querySelectorAll(FOCUSABLE_SELECTOR)
+  if (focusables.length === 0) return false
+  const target = focusables[Math.min(Math.max(0, controlIndex), focusables.length - 1)]
+  if (target && typeof target.focus === 'function') {
+    target.focus({ preventScroll: true })
+    return true
+  }
+  return false
+}
+
 /**
  * Dependency-free variable-height virtualized list modeled on LogViewer's
  * prefix-sum offset table and ResizeObserver measurement pattern.
@@ -96,6 +119,7 @@ const VirtualizedList = memo(function VirtualizedList({
   const pendingScrollTopRef = useRef(null)
   const rowResizeObserverRef = useRef(null)
   const focusedItemRef = useRef(null)
+  const isProgrammaticFocusRef = useRef(false)
 
   const [scrollTop, setScrollTop] = useState(0)
   const [viewportHeight, setViewportHeight] = useState(DEFAULT_VIEWPORT_HEIGHT)
@@ -158,12 +182,24 @@ const VirtualizedList = memo(function VirtualizedList({
     }
   }, [])
 
-  // Disconnect item ResizeObserver when leaving virtualized mode.
-  useEffect(() => {
-    if (!shouldVirtualize && rowResizeObserverRef.current) {
+  // Reset scroll offset and disconnect item ResizeObserver when leaving virtualized mode
+  // so reentering virtualization later starts cleanly in sync with the DOM scroll container.
+  useLayoutEffect(() => {
+    if (shouldVirtualize) return
+    if (scrollRafRef.current !== null && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(scrollRafRef.current)
+      scrollRafRef.current = null
+    }
+    pendingScrollTopRef.current = null
+    if (rowResizeObserverRef.current) {
       rowResizeObserverRef.current.disconnect()
       rowResizeObserverRef.current = null
     }
+    if (containerRef.current && containerRef.current.scrollTop !== 0) {
+      containerRef.current.scrollTop = 0
+    }
+    scrollTopRef.current = 0
+    setScrollTop((prev) => (prev === 0 ? prev : 0))
   }, [shouldVirtualize])
 
   // Track container viewport height and invalidate cached item heights when width changes.
@@ -185,6 +221,13 @@ const VirtualizedList = memo(function VirtualizedList({
         if (hadWidth && heightsRef.current.size > 0) {
           heightsRef.current.clear()
           setMeasureVersion((v) => v + 1)
+        }
+      }
+      if (el.clientHeight > 0 && scrollRafRef.current === null && pendingScrollTopRef.current === null) {
+        const actualScrollTop = Math.max(0, el.scrollTop)
+        if (Math.abs(actualScrollTop - scrollTopRef.current) >= 1) {
+          scrollTopRef.current = actualScrollTop
+          setScrollTop(actualScrollTop)
         }
       }
     }
@@ -232,6 +275,7 @@ const VirtualizedList = memo(function VirtualizedList({
         const nextScrollTop = Math.max(0, containerRef.current.scrollTop + heightDeltaAboveViewport)
         containerRef.current.scrollTop = nextScrollTop
         scrollTopRef.current = nextScrollTop
+        setScrollTop(nextScrollTop)
       }
       setMeasureVersion((v) => v + 1)
     })
@@ -249,16 +293,22 @@ const VirtualizedList = memo(function VirtualizedList({
     }
   }, [getRowResizeObserver])
 
-  // Synchronously measure any uncached mounted items after commit and clamp scrollTop
-  // if the list shrank below the current scroll offset.
+  // Synchronously measure any uncached mounted items after commit and reconcile
+  // internal scrollTop state with the actual scroll container (clamping if shrunk
+  // or resetting if the browser clamped scrollTop to 0 on reentry).
   useLayoutEffect(() => {
     if (!shouldVirtualize) return
     const container = containerRef.current
-    if (container && container.scrollTop > maxScrollTop) {
-      container.scrollTop = maxScrollTop
-      scrollTopRef.current = maxScrollTop
-      if (scrollTop !== maxScrollTop) {
-        setScrollTop(maxScrollTop)
+    if (container && scrollRafRef.current === null && pendingScrollTopRef.current === null) {
+      const clampedDomScrollTop = Math.min(Math.max(0, container.scrollTop), maxScrollTop)
+      if (container.scrollTop !== clampedDomScrollTop) {
+        container.scrollTop = clampedDomScrollTop
+      }
+      if (scrollTopRef.current !== clampedDomScrollTop) {
+        scrollTopRef.current = clampedDomScrollTop
+      }
+      if (scrollTop !== clampedDomScrollTop) {
+        setScrollTop(clampedDomScrollTop)
       }
     }
     const listEl = listRef.current
@@ -286,44 +336,78 @@ const VirtualizedList = memo(function VirtualizedList({
         const nextScrollTop = Math.max(0, container.scrollTop + heightDeltaAboveViewport)
         container.scrollTop = nextScrollTop
         scrollTopRef.current = nextScrollTop
+        setScrollTop(nextScrollTop)
       }
       setMeasureVersion((v) => v + 1)
     }
   }, [shouldVirtualize, items, startIndex, endIndex, firstVisibleIndex, maxScrollTop, scrollTop, count, estimatedItemHeight])
 
-  // Preserve keyboard focus when a focused card is dismissed/removed from the list.
+  const focusSilently = useCallback((fn) => {
+    isProgrammaticFocusRef.current = true
+    try {
+      return fn()
+    } finally {
+      isProgrammaticFocusRef.current = false
+    }
+  }, [])
+
+  // Preserve or hand off keyboard focus across item dismissals, virtual range
+  // scrolling, and virtualizeThreshold transitions.
   useLayoutEffect(() => {
     const tracked = focusedItemRef.current
     if (!tracked) return
-    const activeEl = typeof document !== 'undefined' ? document.activeElement : null
-    const focusDropped = !activeEl || activeEl === document.body
-    if (!focusDropped) return
     if (count === 0) {
       focusedItemRef.current = null
       return
     }
-    const stillPresent = items.some((item, i) => String(getItemKey(item, i)) === tracked.key)
-    if (stillPresent) return
+    const activeEl = typeof document !== 'undefined' ? document.activeElement : null
+    const focusDropped = !activeEl || activeEl === document.body
+    const parkedOnContainer = Boolean(tracked.handedOff && containerRef.current && activeEl === containerRef.current)
+    const currentIndex = items.findIndex((item, i) => String(getItemKey(item, i)) === tracked.key)
+
+    if (currentIndex !== -1 && tracked.index !== currentIndex) {
+      focusedItemRef.current = { ...tracked, index: currentIndex }
+    }
+
+    if (!focusDropped && !parkedOnContainer) return
+
+    if (currentIndex !== -1) {
+      const mountedRow = findRowByKey(listRef.current, tracked.key)
+      if (mountedRow) {
+        const restored = focusSilently(() => focusRowControl(mountedRow, tracked.controlIndex))
+        if (restored) {
+          focusedItemRef.current = { ...tracked, index: currentIndex, handedOff: false }
+          return
+        }
+      }
+      if (focusDropped && shouldVirtualize && containerRef.current && typeof containerRef.current.focus === 'function') {
+        focusSilently(() => containerRef.current.focus({ preventScroll: true }))
+        focusedItemRef.current = { ...tracked, index: currentIndex, handedOff: true }
+      }
+      return
+    }
+
+    // Tracked item was removed from the list.
+    if (parkedOnContainer && !focusDropped) {
+      focusedItemRef.current = null
+      return
+    }
 
     const targetIndex = Math.min(tracked.index, count - 1)
     const targetKey = String(getItemKey(items[targetIndex], targetIndex))
-    const root = listRef.current ?? containerRef.current
-    if (root) {
-      const targetWrapper = root.querySelector(`[data-virtual-id="${CSS.escape ? CSS.escape(targetKey) : targetKey.replace(/"/g, '\\"')}"]`)
-      const focusable = targetWrapper?.querySelector(FOCUSABLE_SELECTOR)
-      if (focusable && typeof focusable.focus === 'function') {
-        focusable.focus({ preventScroll: true })
-        focusedItemRef.current = { key: targetKey, index: targetIndex }
-        return
-      }
-      if (containerRef.current && typeof containerRef.current.focus === 'function') {
-        containerRef.current.focus({ preventScroll: true })
-      }
+    const targetWrapper = findRowByKey(listRef.current, targetKey)
+    if (focusSilently(() => focusRowControl(targetWrapper, 0))) {
+      focusedItemRef.current = { key: targetKey, index: targetIndex, controlIndex: 0, handedOff: false }
+      return
+    }
+    if (shouldVirtualize && containerRef.current && typeof containerRef.current.focus === 'function') {
+      focusSilently(() => containerRef.current.focus({ preventScroll: true }))
     }
     focusedItemRef.current = null
-  }, [items, count, getItemKey])
+  }, [items, count, getItemKey, shouldVirtualize, startIndex, endIndex, focusSilently])
 
   const handleFocusCapture = useCallback((event) => {
+    if (isProgrammaticFocusRef.current) return
     const itemEl = event.target?.closest?.('[data-virtual-id]')
     if (!itemEl) {
       focusedItemRef.current = null
@@ -332,7 +416,23 @@ const VirtualizedList = memo(function VirtualizedList({
     const key = itemEl.getAttribute('data-virtual-id')
     const rawIndex = Number(itemEl.getAttribute('data-virtual-index'))
     if (key != null && Number.isInteger(rawIndex)) {
-      focusedItemRef.current = { key, index: rawIndex }
+      const focusables = itemEl.querySelectorAll(FOCUSABLE_SELECTOR)
+      let controlIndex = 0
+      for (let i = 0; i < focusables.length; i += 1) {
+        if (focusables[i] === event.target) {
+          controlIndex = i
+          break
+        }
+      }
+      focusedItemRef.current = { key, index: rawIndex, controlIndex, handedOff: false }
+    }
+  }, [])
+
+  const handleBlurCapture = useCallback((event) => {
+    if (isProgrammaticFocusRef.current) return
+    const nextTarget = event.relatedTarget
+    if (nextTarget && containerRef.current && !containerRef.current.contains(nextTarget)) {
+      focusedItemRef.current = null
     }
   }, [])
 
@@ -345,7 +445,9 @@ const VirtualizedList = memo(function VirtualizedList({
     }
     pendingScrollTopRef.current = nextTop
     if (scrollRafRef.current !== null) return
-    scrollRafRef.current = requestAnimationFrame(() => {
+    let ranSynchronously = false
+    const rafId = requestAnimationFrame(() => {
+      ranSynchronously = true
       scrollRafRef.current = null
       const latest = pendingScrollTopRef.current
       pendingScrollTopRef.current = null
@@ -353,60 +455,54 @@ const VirtualizedList = memo(function VirtualizedList({
         setScrollTop(latest)
       }
     })
+    if (!ranSynchronously) {
+      scrollRafRef.current = rafId
+    }
   }, [])
 
   if (count === 0) return null
 
-  if (!shouldVirtualize) {
-    return (
-      <div
-        ref={listRef}
-        className={`${listClassName}${className ? ` ${className}` : ''}`}
-        onFocusCapture={handleFocusCapture}
-      >
-        {items.map((item, index) => {
-          const key = String(getItemKey(item, index))
-          return (
-            <div key={key} data-virtual-item="" data-virtual-id={key} data-virtual-index={index}>
-              {renderItem(item, index)}
-            </div>
-          )
-        })}
-      </div>
-    )
-  }
-
-  const visibleSlice = items.slice(startIndex, endIndex)
+  const renderedItems = shouldVirtualize ? items.slice(startIndex, endIndex) : items
 
   return (
     <div
       ref={containerRef}
-      role={ariaLabel ? 'region' : undefined}
-      aria-label={ariaLabel}
-      tabIndex={0}
-      data-virtualized-list=""
-      onScroll={handleScroll}
+      role={shouldVirtualize && ariaLabel ? 'region' : undefined}
+      aria-label={shouldVirtualize ? ariaLabel : undefined}
+      tabIndex={shouldVirtualize ? 0 : undefined}
+      data-virtualized-list={shouldVirtualize ? '' : undefined}
+      onScroll={shouldVirtualize ? handleScroll : undefined}
       onFocusCapture={handleFocusCapture}
-      className={`overflow-y-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 rounded-lg ${maxHeightClassName}${className ? ` ${className}` : ''}`}
+      onBlurCapture={handleBlurCapture}
+      className={
+        shouldVirtualize
+          ? `overflow-y-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 rounded-lg ${maxHeightClassName}${className ? ` ${className}` : ''}`
+          : (className || undefined)
+      }
     >
-      <div style={{ position: 'relative', height: totalHeight }}>
+      <div style={shouldVirtualize ? { position: 'relative', height: totalHeight } : undefined}>
         <div
           ref={listRef}
-          style={{
-            transform: `translateY(${offsetY}px)`,
-            display: 'flex',
-            flexDirection: 'column',
-            gap: `${gap}px`,
-            willChange: 'transform',
-          }}
+          className={shouldVirtualize ? undefined : listClassName}
+          style={
+            shouldVirtualize
+              ? {
+                  transform: `translateY(${offsetY}px)`,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: `${gap}px`,
+                  willChange: 'transform',
+                }
+              : undefined
+          }
         >
-          {visibleSlice.map((item, sliceIndex) => {
-            const index = startIndex + sliceIndex
+          {renderedItems.map((item, sliceIndex) => {
+            const index = shouldVirtualize ? startIndex + sliceIndex : sliceIndex
             const key = String(getItemKey(item, index))
             return (
               <div
                 key={key}
-                ref={measureItemRef}
+                ref={shouldVirtualize ? measureItemRef : undefined}
                 data-virtual-item=""
                 data-virtual-id={key}
                 data-virtual-index={index}
