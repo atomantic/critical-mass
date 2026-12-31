@@ -194,21 +194,77 @@ describe('API key routes', () => {
       assert.ok(!responseStr.includes('super-secret-api-secret'), 'response must not contain raw apiSecret');
     });
 
-    it('handles malformed keys file gracefully (returns configured: false)', async () => {
+    it('returns HTTP 500 with KEYS_CORRUPT when keys file contains invalid JSON without leaking contents or paths', async () => {
       const app = createFakeApp();
       registerKeysRoutes(app, { writeJSON: () => {} });
 
-      // Write invalid JSON
+      // Write invalid JSON containing a secret-like token
       const keysFilePath = path.join(tempKeysDir, 'coinbase-keys.json');
-      fs.writeFileSync(keysFilePath, 'not valid json {{{');
+      fs.writeFileSync(keysFilePath, '{"privateKey": "super-secret-corrupt-token" {{{');
 
       const res = await invoke(app, 'GET /api/:exchange/keys', {
         params: { exchange: 'coinbase' },
       });
 
-      assert.equal(res.statusCode, 200);
-      assert.equal(res.body.configured, false, 'malformed keys must be treated as not configured');
-      assert.equal(res.body.keys, null);
+      assert.equal(res.statusCode, 500);
+      assert.equal(res.body.configured, false);
+      assert.equal(res.body.code, 'KEYS_CORRUPT');
+      assert.equal(typeof res.body.error, 'string');
+      const responseStr = JSON.stringify(res.body);
+      assert.ok(!responseStr.includes('super-secret-corrupt-token'), 'error payload must not echo file contents');
+      assert.ok(!responseStr.includes(tempKeysDir), 'error payload must not expose internal filesystem paths');
+    });
+
+    it('returns HTTP 500 with KEYS_CORRUPT when keys file parses to a non-object value', async () => {
+      const app = createFakeApp();
+      registerKeysRoutes(app, { writeJSON: () => {} });
+      const keysFilePath = path.join(tempKeysDir, 'coinbase-keys.json');
+
+      for (const content of ['null', '[]', '"just-a-string"', '42']) {
+        fs.writeFileSync(keysFilePath, content);
+        const res = await invoke(app, 'GET /api/:exchange/keys', {
+          params: { exchange: 'coinbase' },
+        });
+        assert.equal(res.statusCode, 500, `expected 500 for ${content}`);
+        assert.equal(res.body.configured, false);
+        assert.equal(res.body.code, 'KEYS_CORRUPT');
+      }
+    });
+
+    it('returns HTTP 500 with KEYS_UNREADABLE when stat fails with a non-ENOENT error', async () => {
+      const app = createFakeApp();
+      registerKeysRoutes(app, { writeJSON: () => {} });
+      const permErr = Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' });
+      mock.method(fs.promises, 'stat', async () => { throw permErr; });
+
+      const res = await invoke(app, 'GET /api/:exchange/keys', {
+        params: { exchange: 'gemini' },
+      });
+
+      assert.equal(res.statusCode, 500);
+      assert.equal(res.body.configured, false);
+      assert.equal(res.body.code, 'KEYS_UNREADABLE');
+      assert.equal(typeof res.body.error, 'string');
+      assert.ok(!JSON.stringify(res.body).includes(tempKeysDir), 'error payload must not expose internal filesystem paths');
+    });
+
+    it('returns HTTP 500 with KEYS_UNREADABLE when readFile fails with a non-ENOENT error', async () => {
+      const app = createFakeApp();
+      registerKeysRoutes(app, { writeJSON: () => {} });
+      const keysFilePath = path.join(tempKeysDir, 'gemini-keys.json');
+      fs.writeFileSync(keysFilePath, '{"apiKey":"k","apiSecret":"s"}');
+      const ioErr = Object.assign(new Error('EIO: input/output error'), { code: 'EIO' });
+      mock.method(fs.promises, 'readFile', async () => { throw ioErr; });
+
+      const res = await invoke(app, 'GET /api/:exchange/keys', {
+        params: { exchange: 'gemini' },
+      });
+
+      assert.equal(res.statusCode, 500);
+      assert.equal(res.body.configured, false);
+      assert.equal(res.body.code, 'KEYS_UNREADABLE');
+      assert.equal(typeof res.body.error, 'string');
+      assert.ok(!JSON.stringify(res.body).includes(tempKeysDir), 'error payload must not expose internal filesystem paths');
     });
 
     it('excludes createdAt from fields but includes it at top level', async () => {

@@ -19,8 +19,13 @@ function resolveSelectedExchange(pathname) {
   return SUPPORTED_EXCHANGES[0]
 }
 
+function isUnreadableKeyCode(code) {
+  return code === 'KEYS_UNREADABLE' || code === 'KEYS_CORRUPT'
+}
+
 function getExchangeBadge(status) {
   if (!status || status.loading) return { label: 'Checking…', tone: 'muted' }
+  if (status.unreadable) return { label: 'Unreadable file', tone: 'closed' }
   if (status.error) return { label: 'Unavailable', tone: 'warning' }
   if (status.configured) return { label: 'Configured', tone: 'running' }
   return { label: 'Not configured', tone: 'muted' }
@@ -44,7 +49,7 @@ export default function ExchangeKeysPage({ funds = [], onSave }) {
     : parsedReturn
   const [saved, setSaved] = useState(false)
   const [statuses, setStatuses] = useState(() => Object.fromEntries(
-    SUPPORTED_EXCHANGES.map(ex => [ex, { loading: true, configured: false, error: null }]),
+    SUPPORTED_EXCHANGES.map(ex => [ex, { loading: true, configured: false, unreadable: false, error: null }]),
   ))
   const mountedRef = useRef(true)
 
@@ -60,6 +65,7 @@ export default function ExchangeKeysPage({ funds = [], onSave }) {
         [exchange]: {
           loading: false,
           configured: false,
+          unreadable: false,
           error: err?.message || 'Failed to load key status',
         },
       }))
@@ -72,6 +78,7 @@ export default function ExchangeKeysPage({ funds = [], onSave }) {
         [exchange]: {
           loading: false,
           configured: Boolean(result.ok && result.data?.configured),
+          unreadable: false,
           error: null,
         },
       }))
@@ -82,6 +89,7 @@ export default function ExchangeKeysPage({ funds = [], onSave }) {
       [exchange]: {
         loading: false,
         configured: false,
+        unreadable: isUnreadableKeyCode(result.data?.code),
         error: result.error || 'Failed to load key status',
       },
     }))
@@ -154,6 +162,7 @@ export default function ExchangeKeysPage({ funds = [], onSave }) {
         funds={exchangeFunds}
         onSave={() => handleKeysChanged(selectedExchange, { deleted: false })}
         onDelete={() => handleKeysChanged(selectedExchange, { deleted: true })}
+        onStatusRefresh={() => void fetchExchangeStatus(selectedExchange)}
       />
     </div>
   )

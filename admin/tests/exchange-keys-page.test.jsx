@@ -499,3 +499,31 @@ it('runs the page onSave prop after saving and after deleting keys (#3665)', asy
   fireEvent.click(await screen.findByRole('button', { name: 'Delete Coinbase keys' }))
   await waitFor(() => expect(onSave).toHaveBeenCalledTimes(2))
 })
+
+it('shows Unreadable file badge on exchange tab and card when backend reports KEYS_UNREADABLE', async () => {
+  mockApi([
+    'GET /api/coinbase/keys',
+    'GET /api/gemini/keys',
+    'GET /api/cryptocom/keys',
+  ], async (url) => {
+    if (url === '/api/coinbase/keys') {
+      return jsonReply({ configured: false, code: 'KEYS_UNREADABLE', error: 'Saved exchange key file could not be read.' }, 500)
+    }
+    return jsonReply({ configured: false, fields: {} })
+  })
+
+  window.history.replaceState({}, '', '/keys/coinbase')
+  renderWithToasts(
+    <BrowserRouter>
+      <ExchangeKeysPage funds={[]} />
+    </BrowserRouter>,
+  )
+
+  const switcher = screen.getByRole('navigation', { name: 'Exchanges' })
+  await waitFor(() => {
+    expect(within(switcher).getByRole('link', { name: /Coinbase/ }).textContent).toContain('Unreadable file')
+    expect(within(switcher).getByRole('link', { name: /Gemini/ }).textContent).toContain('Not configured')
+  })
+  expect(await screen.findByRole('heading', { name: 'Saved Coinbase key file is unreadable' })).toBeTruthy()
+})
+

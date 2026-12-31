@@ -101,24 +101,70 @@ module.exports = (app, deps) => {
     let stat;
     try {
       stat = await fs.promises.stat(keysPath);
-    } catch {
+    } catch (err) {
       keysCache.delete(keysPath);
-      return res.json({ configured: false, keys: null });
+      const errCode = /** @type {NodeJS.ErrnoException} */ (err)?.code;
+      if (errCode === 'ENOENT') {
+        return res.json({ configured: false, keys: null });
+      }
+      keysLogger(exchange, '/api/:exchange/keys').warn(`⚠️ [${exchange}] Could not stat API keys file`, {
+        action: 'read-keys',
+        code: errCode || 'UNKNOWN',
+      });
+      return res.status(500).json({
+        configured: false,
+        code: 'KEYS_UNREADABLE',
+        error: 'Saved exchange key file could not be read. Check file permissions on the host and retry.',
+      });
     }
     const signature = `${stat.size}:${stat.mtimeMs}`;
     const cached = keysCache.get(keysPath);
     if (cached?.signature === signature) return res.json(cached.payload);
 
+    let rawContent;
+    try {
+      rawContent = await fs.promises.readFile(keysPath, 'utf8');
+    } catch (err) {
+      keysCache.delete(keysPath);
+      const errCode = /** @type {NodeJS.ErrnoException} */ (err)?.code;
+      if (errCode === 'ENOENT') {
+        return res.json({ configured: false, keys: null });
+      }
+      keysLogger(exchange, '/api/:exchange/keys').warn(`⚠️ [${exchange}] Could not read API keys file`, {
+        action: 'read-keys',
+        code: errCode || 'UNKNOWN',
+      });
+      return res.status(500).json({
+        configured: false,
+        code: 'KEYS_UNREADABLE',
+        error: 'Saved exchange key file could not be read. Check file permissions on the host and retry.',
+      });
+    }
+
     let keysData;
     try {
-      keysData = JSON.parse(await fs.promises.readFile(keysPath, 'utf8'));
+      keysData = JSON.parse(rawContent);
     } catch {
       keysCache.delete(keysPath);
-      return res.json({ configured: false, keys: null });
+      keysLogger(exchange, '/api/:exchange/keys').warn(`⚠️ [${exchange}] API keys file contains invalid JSON`, {
+        action: 'read-keys',
+      });
+      return res.status(500).json({
+        configured: false,
+        code: 'KEYS_CORRUPT',
+        error: 'Saved exchange key file is corrupt and could not be parsed. Inspect or repair the file on the host, or save new keys to replace it.',
+      });
     }
-    if (!keysData || typeof keysData !== 'object') {
+    if (!keysData || typeof keysData !== 'object' || Array.isArray(keysData)) {
       keysCache.delete(keysPath);
-      return res.json({ configured: false, keys: null });
+      keysLogger(exchange, '/api/:exchange/keys').warn(`⚠️ [${exchange}] API keys file does not contain a valid key object`, {
+        action: 'read-keys',
+      });
+      return res.status(500).json({
+        configured: false,
+        code: 'KEYS_CORRUPT',
+        error: 'Saved exchange key file is corrupt and could not be parsed. Inspect or repair the file on the host, or save new keys to replace it.',
+      });
     }
 
     // Return boolean flags per field — never return values (even masked) to prevent round-trip overwrites

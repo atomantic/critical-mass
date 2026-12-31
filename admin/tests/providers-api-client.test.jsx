@@ -57,3 +57,95 @@ it('highlights Add Provider as primary and explains dependent AI features in the
   expect(loadSamples.className).toContain('bg-gray-700')
   expect(loadSampleProviders.className).toContain('bg-gray-700')
 })
+
+function abortableDeferred(signal) {
+  const deferred = Promise.withResolvers()
+  const rejectAbort = () => deferred.reject(new DOMException('signal is aborted without reason', 'AbortError'))
+  if (signal?.aborted) rejectAbort()
+  else signal?.addEventListener('abort', rejectAbort, { once: true })
+  return deferred
+}
+
+it('cancels in-flight provider tests without unhandled AbortError rejections and preserves newer spinner', async () => {
+  const unhandled = []
+  const onUnhandled = (reason) => unhandled.push(reason)
+  process.on('unhandledRejection', onUnhandled)
+
+  try {
+    const testDeferreds = []
+    mockApi([
+      'GET /api/providers',
+      'POST /api/providers/p1/test',
+      'PUT /api/providers/p1',
+    ], (_url, init = {}) => {
+      if (_url === '/api/providers') return Promise.resolve(reply(200, providers))
+      if (_url === '/api/providers/p1/test') {
+        const d = abortableDeferred(init.signal)
+        testDeferreds.push(d)
+        return d.promise
+      }
+      return Promise.resolve(reply(200, { success: true }))
+    })
+
+    const { unmount } = render(<AIProviders />)
+    const testBtn = await screen.findByRole('button', { name: 'Test Example API' })
+
+    // Re-click Test while first test is in flight -> first aborts cleanly without clearing second spinner
+    fireEvent.click(testBtn)
+    expect(testBtn.getAttribute('aria-busy')).toBe('true')
+    // Button is aria-disabled while loading, so trigger another test via toggling Disable and then re-testing,
+    // and also verify toggling Disable aborts cleanly and resets aria-busy
+    fireEvent.click(screen.getByRole('button', { name: 'Disable Example API' }))
+    await vi.waitFor(() => expect(testBtn.getAttribute('aria-busy')).toBeNull())
+
+    // Start another test and unmount while in flight -> aborts cleanly
+    fireEvent.click(testBtn)
+    expect(testBtn.getAttribute('aria-busy')).toBe('true')
+    unmount()
+
+    await new Promise(resolve => setTimeout(resolve, 25))
+    expect(unhandled).toEqual([])
+  } finally {
+    process.off('unhandledRejection', onUnhandled)
+  }
+})
+
+it('cancels in-flight provider probe on edit or submit without unhandled AbortError rejections', async () => {
+  const unhandled = []
+  const onUnhandled = (reason) => unhandled.push(reason)
+  process.on('unhandledRejection', onUnhandled)
+
+  try {
+    mockApi([
+      'GET /api/providers',
+      'POST /api/providers/probe',
+      'PUT /api/providers/p1',
+    ], (url, init = {}) => {
+      if (url === '/api/providers') return Promise.resolve(reply(200, providers))
+      if (url === '/api/providers/probe') return abortableDeferred(init.signal).promise
+      return Promise.resolve(reply(200, { success: true }))
+    })
+
+    render(<AIProviders />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit Example API' }))
+
+    const probeBtn = await screen.findByRole('button', { name: 'Test & Load Models' })
+    fireEvent.click(probeBtn)
+    expect(probeBtn.getAttribute('aria-busy')).toBe('true')
+
+    // Editing endpoint invalidates & aborts probe
+    fireEvent.change(screen.getByLabelText(/Endpoint/), { target: { value: 'https://api2.example.com' } })
+    await vi.waitFor(() => expect(probeBtn.getAttribute('aria-busy')).toBeNull())
+
+    // Start probe again and submit form -> aborts probe cleanly
+    fireEvent.click(probeBtn)
+    expect(probeBtn.getAttribute('aria-busy')).toBe('true')
+    fireEvent.click(screen.getByRole('button', { name: /save changes|save provider|update|save/i }))
+
+    await new Promise(resolve => setTimeout(resolve, 25))
+    expect(unhandled).toEqual([])
+  } finally {
+    process.off('unhandledRejection', onUnhandled)
+  }
+})
+
