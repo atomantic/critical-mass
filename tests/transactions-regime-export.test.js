@@ -1,6 +1,7 @@
 // @ts-check
 const { describe, it, afterEach, mock } = require('node:test');
 const assert = require('node:assert/strict');
+const { EventEmitter } = require('events');
 const fs = require('fs');
 const path = require('path');
 
@@ -53,31 +54,46 @@ const setupFsMocks = () => {
   supportConfigDescriptors(USER_CONFIG_FILE);
 };
 
-const createStreamRes = () => {
+/**
+ * @param {{ writeReturn?: boolean | ((chunk: string, writeIndex: number) => boolean) }} [options]
+ */
+const createStreamRes = (options = {}) => {
   /** @type {Record<string, string>} */
   const headers = {};
+  /** @type {string[]} */
   const chunks = [];
-  return {
+  const writeReturn = options.writeReturn ?? true;
+  let writeIndex = 0;
+  return Object.assign(new EventEmitter(), {
     statusCode: 200,
     headers,
     headersSent: false,
     destroyed: false,
+    writableEnded: false,
+    closed: false,
     body: null,
     chunks,
     ended: false,
     status(code) { this.statusCode = code; return this; },
     setHeader(name, value) { headers[name.toLowerCase()] = String(value); },
-    json(payload) { this.headersSent = true; this.body = payload; this.ended = true; return this; },
-    write(chunk) { this.headersSent = true; chunks.push(String(chunk)); return true; },
+    json(payload) { this.headersSent = true; this.body = payload; this.ended = true; this.writableEnded = true; return this; },
+    write(chunk) {
+      this.headersSent = true;
+      const text = String(chunk);
+      chunks.push(text);
+      const idx = writeIndex++;
+      return typeof writeReturn === 'function' ? writeReturn(text, idx) : writeReturn;
+    },
     end(chunk) {
       this.headersSent = true;
       if (chunk !== undefined) chunks.push(String(chunk));
       this.ended = true;
+      this.writableEnded = true;
       return this;
     },
     destroy() { this.destroyed = true; return this; },
     text() { return chunks.join(''); },
-  };
+  });
 };
 
 describe('transactions export formatting and validation', () => {
@@ -537,5 +553,130 @@ describe('GET /api/:exchange/regime/fills/export', () => {
     const lines = res.text().trimEnd().split('\r\n');
     assert.equal(lines.length, 2);
     assert.ok(lines[1].startsWith('100000000000000000000,ord-legacy,'));
+  });
+
+  it('pauses IPC page fetching while backpressured until drain and cleans up listeners', async () => {
+    setupFsMocks();
+    const view = createTransactionsReadView(() => makeFills(2500), () => 'rev-bp', 'BTC');
+    /** @type {number[]} */
+    const fetchedPages = [];
+    const app = createFakeApp();
+    registerRegimeRoutes(app, {
+      exchangeIPCMap: {
+        coinbase: {
+          request: async (channel, payload) => {
+            assert.equal(channel, IPC_CHANNELS.REGIME_FILLS);
+            fetchedPages.push(payload.page);
+            return view.query(payload, 93000);
+          },
+        },
+      },
+    });
+    const flush = () => new Promise(resolve => setImmediate(resolve));
+
+    // CSV: return false on the first write (header) and on page 1 write (index 2).
+    const csvRes = createStreamRes({ writeReturn: (_chunk, idx) => idx !== 0 && idx !== 2 });
+    const csvDone = app.handlers['GET /api/:exchange/regime/fills/export'](
+      { params: { exchange: 'coinbase' }, query: { pair: 'BTC-USDC', format: 'csv' }, body: {} },
+      csvRes,
+    );
+    await flush();
+    assert.deepEqual(fetchedPages, [0], 'page 1 must not be fetched while first write is backpressured');
+    assert.equal(csvRes.chunks.length, 1);
+    assert.equal(csvRes.listenerCount('drain'), 1);
+    assert.equal(csvRes.listenerCount('close'), 1);
+    assert.equal(csvRes.listenerCount('error'), 1);
+
+    csvRes.emit('drain');
+    await flush();
+    assert.deepEqual(fetchedPages, [0, 1], 'page 2 must not be fetched while page 1 write is backpressured');
+    assert.equal(csvRes.chunks.length, 3);
+    assert.equal(csvRes.listenerCount('drain'), 1);
+    assert.equal(csvRes.listenerCount('close'), 1);
+    assert.equal(csvRes.listenerCount('error'), 1);
+
+    csvRes.emit('drain');
+    await csvDone;
+    assert.deepEqual(fetchedPages, [0, 1, 2]);
+    assert.equal(csvRes.ended, true);
+    assert.equal(csvRes.destroyed, false);
+    assert.equal(csvRes.listenerCount('drain'), 0);
+    assert.equal(csvRes.listenerCount('close'), 0);
+    assert.equal(csvRes.listenerCount('error'), 0);
+    assert.equal(csvRes.text().trimEnd().split('\r\n').length, 2501);
+
+    // JSON: return false on page 0 rows write (index 1).
+    fetchedPages.length = 0;
+    const jsonRes = createStreamRes({ writeReturn: (_chunk, idx) => idx !== 1 });
+    const jsonDone = app.handlers['GET /api/:exchange/regime/fills/export'](
+      { params: { exchange: 'coinbase' }, query: { pair: 'BTC-USDC', format: 'json' }, body: {} },
+      jsonRes,
+    );
+    await flush();
+    assert.deepEqual(fetchedPages, [0], 'page 1 must not be fetched while JSON page 0 write is backpressured');
+    assert.equal(jsonRes.listenerCount('drain'), 1);
+
+    jsonRes.emit('drain');
+    await jsonDone;
+    assert.deepEqual(fetchedPages, [0, 1, 2]);
+    assert.equal(jsonRes.ended, true);
+    assert.equal(jsonRes.listenerCount('drain'), 0);
+    assert.equal(jsonRes.listenerCount('close'), 0);
+    assert.equal(jsonRes.listenerCount('error'), 0);
+    assert.equal(JSON.parse(jsonRes.text()).fills.length, 2500);
+  });
+
+  it('aborts cleanly and removes listeners on connection close or error while backpressured', async () => {
+    setupFsMocks();
+    const view = createTransactionsReadView(() => makeFills(2500), () => 'rev-abort', 'BTC');
+    /** @type {number[]} */
+    const fetchedPages = [];
+    const app = createFakeApp();
+    registerRegimeRoutes(app, {
+      exchangeIPCMap: {
+        coinbase: {
+          request: async (_channel, payload) => {
+            fetchedPages.push(payload.page);
+            return view.query(payload, 93000);
+          },
+        },
+      },
+    });
+    const flush = () => new Promise(resolve => setImmediate(resolve));
+
+    // Close event while backpressured stops before fetching page 1.
+    const closeRes = createStreamRes({ writeReturn: (_chunk, idx) => idx !== 1 });
+    const closeDone = app.handlers['GET /api/:exchange/regime/fills/export'](
+      { params: { exchange: 'coinbase' }, query: { pair: 'BTC-USDC', format: 'csv' }, body: {} },
+      closeRes,
+    );
+    await flush();
+    assert.deepEqual(fetchedPages, [0]);
+    closeRes.closed = true;
+    closeRes.emit('close');
+    await closeDone;
+    assert.deepEqual(fetchedPages, [0], 'subsequent pages must not be fetched after client close');
+    assert.equal(closeRes.ended, false);
+    assert.equal(closeRes.listenerCount('drain'), 0);
+    assert.equal(closeRes.listenerCount('close'), 0);
+    assert.equal(closeRes.listenerCount('error'), 0);
+
+    // Error event while backpressured stops cleanly without writing closing JSON trailer.
+    fetchedPages.length = 0;
+    const errRes = createStreamRes({ writeReturn: (_chunk, idx) => idx !== 1 });
+    const errDone = app.handlers['GET /api/:exchange/regime/fills/export'](
+      { params: { exchange: 'coinbase' }, query: { pair: 'BTC-USDC', format: 'json' }, body: {} },
+      errRes,
+    );
+    await flush();
+    assert.deepEqual(fetchedPages, [0]);
+    errRes.emit('error', new Error('ECONNRESET'));
+    await errDone;
+    assert.deepEqual(fetchedPages, [0], 'subsequent pages must not be fetched after stream error');
+    assert.equal(errRes.ended, false);
+    assert.ok(!errRes.text().endsWith(']}'), 'errored JSON stream must not write closing trailer');
+    assert.equal(errRes.listenerCount('drain'), 0);
+    assert.equal(errRes.listenerCount('close'), 0);
+    assert.equal(errRes.listenerCount('error'), 0);
   });
 });

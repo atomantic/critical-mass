@@ -219,6 +219,50 @@ const ladderPayload = (input, floorRaw) => {
 };
 
 /**
+ * Check whether an HTTP response stream can no longer accept writes.
+ * @param {any} res
+ * @returns {boolean}
+ */
+const isResponseClosed = (res) => Boolean(res.destroyed || res.writableEnded || res.closed);
+
+/**
+ * Write a chunk to an HTTP response stream, awaiting `'drain'` (or aborting on
+ * `'close'`/`'error'`) when `res.write()` signals backpressure.
+ * @param {any} res
+ * @param {string} chunk
+ * @returns {Promise<boolean>}
+ */
+const writeStreamChunk = (res, chunk) => {
+  if (isResponseClosed(res)) return Promise.resolve(false);
+  if (!chunk) return Promise.resolve(true);
+  if (res.write(chunk)) return Promise.resolve(true);
+  if (isResponseClosed(res)) return Promise.resolve(false);
+  if (typeof res.once !== 'function') return Promise.resolve(true);
+  const removeListener = typeof res.off === 'function'
+    ? res.off.bind(res)
+    : (typeof res.removeListener === 'function' ? res.removeListener.bind(res) : null);
+  return new Promise((resolve) => {
+    const cleanup = () => {
+      if (!removeListener) return;
+      removeListener('drain', onDrain);
+      removeListener('close', onAbort);
+      removeListener('error', onAbort);
+    };
+    const onDrain = () => {
+      cleanup();
+      resolve(!isResponseClosed(res));
+    };
+    const onAbort = () => {
+      cleanup();
+      resolve(false);
+    };
+    res.once('drain', onDrain);
+    res.once('close', onAbort);
+    res.once('error', onAbort);
+  });
+};
+
+/**
  * @param {Pick<import('./route-utils').RouteRegistrar, 'get'|'post'|'delete'>} app
  * @param {{exchangeIPCMap: Object}} deps
  */
@@ -709,14 +753,18 @@ module.exports = (app, deps) => {
     res.setHeader('Cache-Control', 'no-store');
 
     let firstRow = true;
+    /**
+     * @param {Array<Record<string, unknown>>} rows
+     * @param {number | null | undefined} pinPrice
+     * @returns {Promise<boolean>}
+     */
     const writePage = (rows, pinPrice) => {
       if (format === 'csv') {
         let chunk = '';
         for (const row of rows) {
           chunk += formatFillCsvRow(pinPrice === undefined ? row : applyPinnedHoldbackToRow(row, pinPrice));
         }
-        if (chunk) res.write(chunk);
-        return;
+        return writeStreamChunk(res, chunk);
       }
       let chunk = '';
       for (const row of rows) {
@@ -724,12 +772,12 @@ module.exports = (app, deps) => {
         chunk += `${firstRow ? '' : ','}${JSON.stringify(formattedRow)}`;
         firstRow = false;
       }
-      if (chunk) res.write(chunk);
+      return writeStreamChunk(res, chunk);
     };
 
     if (format === 'csv') {
       res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-      res.write(CSV_HEADER_LINE);
+      if (!(await writeStreamChunk(res, CSV_HEADER_LINE))) return;
     } else {
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
       const preamble = JSON.stringify({
@@ -741,12 +789,12 @@ module.exports = (app, deps) => {
         summary,
         total,
       });
-      res.write(`${preamble.slice(0, -1)},"fills":[`);
+      if (!(await writeStreamChunk(res, `${preamble.slice(0, -1)},"fills":[`))) return;
     }
-    writePage(firstRows, undefined);
+    if (!(await writePage(firstRows, undefined))) return;
 
     for (let page = 1; page < pageCount; page++) {
-      if (res.destroyed) return;
+      if (isResponseClosed(res)) return;
       const nextPayload = lockedRevision !== null
         ? { ...baseQuery, page, revision: lockedRevision }
         : { ...baseQuery, page };
@@ -765,11 +813,12 @@ module.exports = (app, deps) => {
         }
         return sendIpcFailure(res, next);
       }
-      if (res.destroyed) return;
-      writePage(Array.isArray(next.fills) ? next.fills : [], pinnedPrice);
+      if (isResponseClosed(res)) return;
+      if (!(await writePage(Array.isArray(next.fills) ? next.fills : [], pinnedPrice))) return;
     }
 
-    if (format === 'json') res.write(']}');
+    if (isResponseClosed(res)) return;
+    if (format === 'json' && !(await writeStreamChunk(res, ']}'))) return;
     res.end();
   }));
 
