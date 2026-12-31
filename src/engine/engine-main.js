@@ -375,11 +375,12 @@ const runEngine = ({ proc = process } = {}) => {
     resolvePair,
     fundKey,
     readBooleanFlag,
-    loadFundRegimeState,
+    loadRegimeStateSafe,
     saveFundRegimeState,
     invalidateStandaloneLedger,
     getStandaloneLedger,
     runStoppedFundWrite: stoppedFundWrites.run,
+    logger: engineLogger,
   });
 
 
@@ -411,7 +412,7 @@ const runEngine = ({ proc = process } = {}) => {
     getStartStatus, getStandaloneLedger, getActiveLedger, getManualTradeStore,
     unaccountedFillsJobs,
     getFundConfig, getMarketDataService, getChartData, getAdapter,
-    loadRegimeStateSafe, loadFundRegimeStateReadOnlySafe, loadFundRegimeState, saveFundRegimeState, closeDrainedEmptyPosition,
+    loadRegimeStateSafe, loadFundRegimeStateReadOnlySafe, saveFundRegimeState, closeDrainedEmptyPosition,
     LIFECYCLE, saveRegimeRunningFlag, readBooleanFlag, parseFillsQuery,
     createManualTradeImporter,
     stoppedFundWrites, invalidateStandaloneLedger,

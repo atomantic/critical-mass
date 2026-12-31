@@ -1,5 +1,7 @@
 const { describe, it, mock } = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('fs');
+const path = require('path');
 const { IPC_CHANNELS } = require('../src/ipc/ipc-protocol');
 const {
   loadPlacementIntents, markPlacementIntentUnresolvedAsync,
@@ -7,6 +9,7 @@ const {
 const { seedPlacementIntent } = require('./helpers/seed-placement-intent');
 const { parseFillsQuery } = require('../src/ledger/transactions-regime-query');
 const { registerRegimeIpcHandlers } = require('../src/ipc/regime-ipc-handlers');
+const { getRegimeStateFile } = require('../src/regime/regime-state-store');
 
 const EXCHANGE = 'cryptocom';
 const PAIR = 'CRO_USD';
@@ -154,7 +157,7 @@ describe('regime reopen IPC', () => {
     it(`refuses to reopen while blocked by ${reason.source}`, async () => {
       const call = register({
         isDryRunFund: () => false,
-        loadFundRegimeState: () => assert.fail('must not load writable state'),
+        loadRegimeStateSafe: () => assert.fail('must not load writable state'),
         ...guards,
       }, engine);
       const reply = await call(channel);
@@ -164,6 +167,35 @@ describe('regime reopen IPC', () => {
     });
   }
 
+  it('refuses a corrupt saved state with no path in the reply, and logs the detail', async () => {
+    const file = getRegimeStateFile(EXCHANGE, PAIR);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, '{not json');
+    const persisted = mock.fn();
+    const emitted = mock.fn();
+    const error = mock.fn();
+    const call = register({
+      LIFECYCLE,
+      isDryRunFund: () => false,
+      saveFundRegimeState: persisted,
+      ioProxy: { emit: emitted },
+      logger: () => ({ error }),
+      fundLabel: () => 'test',
+    });
+
+    try {
+      assert.deepEqual(await call(channel), {
+        success: false, ...fund, error: 'Saved regime state is corrupted or unreadable — see engine logs for details',
+      });
+      assert.equal(fs.readFileSync(file, 'utf8'), '{not json');
+    } finally {
+      fs.rmSync(file);
+    }
+    assert.equal(persisted.mock.callCount(), 0);
+    assert.equal(emitted.mock.callCount(), 0);
+    assert.ok(error.mock.calls[0].arguments[0].includes(file), 'the path is logged server-side');
+  });
+
   it('reopens a saved dry-run fund and emits its configured mode', async () => {
     const saved = makeSaved();
     const emitted = mock.fn();
@@ -171,7 +203,7 @@ describe('regime reopen IPC', () => {
     const call = register({
       LIFECYCLE,
       isDryRunFund: () => false,
-      loadFundRegimeState: () => saved,
+      loadRegimeStateSafe: () => ({ state: saved, error: null }),
       saveFundRegimeState: persisted,
       getFundConfig: () => ({ dryRun: true }),
       ioProxy: { emit: emitted },
@@ -191,7 +223,7 @@ describe('regime reopen IPC', () => {
     const call = register({
       LIFECYCLE,
       isDryRunFund: () => false,
-      loadFundRegimeState: () => makeSaved(),
+      loadRegimeStateSafe: () => ({ state: makeSaved(), error: null }),
       saveFundRegimeState: () => {},
       getFundConfig: () => ({ dryRun: false }),
       ioProxy: { emit: emitted },
@@ -209,7 +241,7 @@ describe('regime reopen IPC', () => {
     const call = register({
       LIFECYCLE,
       isDryRunFund: () => false,
-      loadFundRegimeState: () => assert.fail('must not load'),
+      loadRegimeStateSafe: () => assert.fail('must not load'),
       ioProxy: { emit: emitted },
     }, { reactivate, getStatus: () => status, isDryRun: false });
 
@@ -229,7 +261,7 @@ describe('regime reopen IPC', () => {
     const call = register({
       LIFECYCLE,
       isDryRunFund: () => false,
-      loadFundRegimeState: () => assert.fail('must not load'),
+      loadRegimeStateSafe: () => assert.fail('must not load'),
       ioProxy: { emit: emitted },
     }, { reactivate, getStatus: () => ({ isRunning: true }), isDryRun: false });
 
@@ -244,7 +276,7 @@ describe('regime reopen IPC', () => {
     const call = register({
       LIFECYCLE,
       isDryRunFund: () => false,
-      loadFundRegimeState: () => makeSaved(),
+      loadRegimeStateSafe: () => ({ state: makeSaved(), error: null }),
       saveFundRegimeState: () => {},
       getFundConfig: () => ({}),
       ioProxy: { emit: () => {} },
@@ -263,7 +295,7 @@ describe('regime reopen IPC', () => {
     const call = register({
       LIFECYCLE,
       isDryRunFund: () => false,
-      loadFundRegimeState: () => saved,
+      loadRegimeStateSafe: () => ({ state: saved, error: null }),
       saveFundRegimeState: persisted,
       getFundConfig: () => ({ dryRun: false }),
       ioProxy: { emit: emitted },
@@ -279,10 +311,10 @@ describe('regime reopen IPC', () => {
   });
 
   it('refuses to reopen without a saved position, or when the fund is already active', async () => {
-    const missingCall = register({ LIFECYCLE, isDryRunFund: () => false, loadFundRegimeState: () => ({}) });
+    const missingCall = register({ LIFECYCLE, isDryRunFund: () => false, loadRegimeStateSafe: () => ({ state: {}, error: null }) });
     assert.deepEqual(await missingCall(channel), { success: false, error: 'No saved regime state found' });
 
-    const activeCall = register({ LIFECYCLE, isDryRunFund: () => false, loadFundRegimeState: () => makeSaved(LIFECYCLE.ACTIVE) });
+    const activeCall = register({ LIFECYCLE, isDryRunFund: () => false, loadRegimeStateSafe: () => ({ state: makeSaved(LIFECYCLE.ACTIVE), error: null }) });
     assert.match((await activeCall(channel)).error, /Fund is not closed or draining/);
   });
 
@@ -293,7 +325,7 @@ describe('regime reopen IPC', () => {
     const call = register({
       LIFECYCLE,
       isDryRunFund: () => false,
-      loadFundRegimeState: () => closedSaved,
+      loadRegimeStateSafe: () => ({ state: closedSaved, error: null }),
       saveFundRegimeState: persisted,
       getFundConfig: () => ({ dryRun: false }),
       ioProxy: { emit: emitted },
@@ -322,7 +354,7 @@ describe('regime reopen IPC', () => {
     const call = register({
       LIFECYCLE,
       isDryRunFund: () => false,
-      loadFundRegimeState: () => assert.fail('must not load'),
+      loadRegimeStateSafe: () => assert.fail('must not load'),
       ioProxy: { emit: emitted },
     }, { reactivate, getStatus: () => status, isDryRun: false });
 
@@ -341,7 +373,7 @@ describe('regime reopen IPC', () => {
     const stoppedCall = register({
       LIFECYCLE,
       isDryRunFund: () => false,
-      loadFundRegimeState: () => saved,
+      loadRegimeStateSafe: () => ({ state: saved, error: null }),
       saveFundRegimeState: persisted,
       getFundConfig: () => ({ dryRun: false }),
       ioProxy: { emit: () => {} },
@@ -504,7 +536,7 @@ describe('regime IPC while a fund stop is in flight', () => {
   const noFileAccess = {
     isStartInFlight: () => false,
     isDryRunFund: () => assert.fail('must not read the fund mode'),
-    loadFundRegimeState: () => assert.fail('must not load state'),
+    loadRegimeStateSafe: () => assert.fail('must not load state'),
     hasRegimeStateFile: () => assert.fail('must not reach persistence'),
     describePlacementIntents: () => assert.fail('must not read placement intents'),
     resolvePlacementIntent: () => assert.fail('must not remove placement intents'),
