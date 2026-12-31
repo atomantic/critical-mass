@@ -339,6 +339,16 @@ it('a compatible archive with an explicit empty funds list says it carries no co
   expect(await within(dialog).findByText('This archive carries no configured funds.')).toBeTruthy()
 })
 
+it('says which global settings a compatible archive replaces and what it keeps', async () => {
+  compatibility = { success: true, compatible: true }
+  render(<BackupRestore />)
+  await openArchivesTab()
+  fireEvent.click(await screen.findByRole('button', { name: ROW_RESTORE }))
+  const dialog = await screen.findByRole('dialog')
+  expect(await within(dialog).findByText(/replaces the fund configuration and portable global settings/)).toBeTruthy()
+  expect(within(dialog).getByText(/This machine keeps its credentials, notifications, and Sentinel settings\./)).toBeTruthy()
+})
+
 it.each([
   ['a legacy archive', { success: true, compatible: true, legacy: true }, /restores data files only/],
   ['a compatible response without a funds array', { success: true, compatible: true }, /replaces the fund configuration/],

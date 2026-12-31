@@ -15,6 +15,12 @@ function sessionResponse(session = { required: true, authenticated: false }) {
 }
 
 describe('OperatorLogin recovery', () => {
+  it('points the operator at the Gateway page for the password', async () => {
+    mockApi(['GET /api/auth/session'], async () => sessionResponse())
+    render(<OperatorLogin><p>Private controls</p></OperatorLogin>)
+    expect(await screen.findByText('Enter the operator password managed on the Gateway page.')).toBeTruthy()
+  })
+
   it('treats a non-OK JSON session response as unreachable', async () => {
     mockApi(['GET /api/auth/session'], async () => Response.json({ error: 'proxy error' }, { status: 502 }))
     render(<OperatorLogin><p>Private controls</p></OperatorLogin>)

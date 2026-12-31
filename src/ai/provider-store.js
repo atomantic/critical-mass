@@ -96,7 +96,7 @@ const pickProviderFields = (body) => {
     fields[field] = body[field]?.trim() || null;
   }
   if (body.timeout !== undefined) {
-    if (!Number.isInteger(body.timeout) || body.timeout < 1000 || body.timeout > 600000) throw httpError(400, 'Timeout must be 1000-600000 ms');
+    if (!Number.isInteger(body.timeout) || body.timeout < 1000 || body.timeout > 600000) throw httpError(400, 'Timeout must be between 1 s and 10 min (1000-600000 ms)');
     fields.timeout = body.timeout;
   }
   if (body.enabled !== undefined) {
