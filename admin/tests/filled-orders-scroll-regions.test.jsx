@@ -20,7 +20,7 @@ const mount = () => render(<FilledOrdersSection
 it('renders the cycle table in a focusable named region that scrolls with ArrowLeft/ArrowRight', () => {
   mount()
   // The most recent cycle auto-expands; cycle-1 is expanded on demand.
-  fireEvent.click(screen.getByRole('button', { name: 'Details for cycle #1' }))
+  fireEvent.click(screen.getByRole('button', { name: /^Cycle #1\b/ }))
   const region = screen.getByRole('region', { name: 'Cycle #1 scrollable table' })
   expect(region.tabIndex).toBe(0)
   expect(region.className).toContain('overflow-x-auto')
@@ -39,14 +39,14 @@ it('renders the cycle table in a focusable named region that scrolls with ArrowL
 
 it('shows the same column headers in the cycle table and the orphan table, and keeps the orphan region scrollable', () => {
   mount()
-  fireEvent.click(screen.getByRole('button', { name: 'Orphaned buy details' }))
+  fireEvent.click(screen.getByRole('button', { name: /^Orphaned/ }))
   const orphans = screen.getByRole('region', { name: 'Orphaned buys scrollable table' })
   expect(orphans.tabIndex).toBe(0)
   expect(orphans.className).toContain('overflow-x-auto')
   const headers = (root) => [...root.querySelectorAll('th')].map(th => th.textContent)
   expect(headers(orphans)).toEqual(expect.arrayContaining(['Order ID', 'Size (BTC)', 'Price', 'Value']))
 
-  fireEvent.click(screen.getByRole('button', { name: 'Details for cycle #1' }))
+  fireEvent.click(screen.getByRole('button', { name: /^Cycle #1\b/ }))
   const cycle = screen.getByRole('region', { name: 'Cycle #1 scrollable table' })
   expect(headers(cycle)).toEqual(expect.arrayContaining(['Order ID', 'Size (BTC)', 'Price', 'Value']))
 

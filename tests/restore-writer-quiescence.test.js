@@ -379,10 +379,16 @@ describe('maintenance lock', () => {
       '/backups',
       '/backups/backup-1.zip/restore',
       '/backups/fund-state/snap-1/coinbase/BTC-USDC/restore',
+      '/backups/fund-state',
     ]) {
       assert.equal(call('POST', path).nexted, true, `POST ${path} owns the lock`);
       assert.equal(call('POST', `${path}/`).nexted, true, `POST ${path}/ owns the lock`);
     }
+    // Express matches paths case-insensitively, so the guard must agree with it.
+    for (const path of ['/BACKUPS', '/Backups/FUND-STATE/', '/Backups/Backup-1.zip/RESTORE']) {
+      assert.equal(call('POST', path).nexted, true, `POST ${path} owns the lock regardless of case`);
+    }
+    assert.equal(call('PUT', '/backups/fund-state').nexted, false, 'only POST owns the lock');
     assert.equal(maintenance.beginMaintenance('another').acquired, false);
   });
 });

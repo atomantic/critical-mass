@@ -380,7 +380,7 @@ describe('OpenOrdersTable and FilledOrdersSection InfoTooltips', () => {
       />
     )
 
-    const cycleBtn = screen.getByRole('button', { name: 'Details for cycle #1' })
+    const cycleBtn = screen.getByRole('button', { name: /^Cycle #1\b/ })
     if (cycleBtn.getAttribute('aria-expanded') === 'false') {
       fireEvent.click(cycleBtn)
     }

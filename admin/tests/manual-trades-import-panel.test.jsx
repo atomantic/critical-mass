@@ -30,7 +30,7 @@ async function openImport(orders, routes = {}) {
   click(/Manual Trades/)
   change('Start Date', '2026-09-01')
   click('Fetch')
-  fireEvent.click((await screen.findAllByRole('button', { name: 'Import' }))[0])
+  fireEvent.click((await screen.findAllByRole('button', { name: /^Import (SELL|BUY) order / }))[0])
   return api
 }
 
@@ -67,7 +67,7 @@ it('scrolls the panel into view on open and when another order opens, not while 
   expect(scrollIntoView).toHaveBeenCalledTimes(1)
   change('Note (optional)', 'rebalance')
   expect(scrollIntoView).toHaveBeenCalledTimes(1)
-  fireEvent.click(screen.getAllByRole('button', { name: 'Import' })[1])
+  fireEvent.click(screen.getAllByRole('button', { name: /^Import (SELL|BUY) order / })[1])
   expect(scrollIntoView).toHaveBeenCalledTimes(2)
 })
 
@@ -118,8 +118,8 @@ it('does not post when Cancel or a mode tab is clicked', async () => {
 // Keyboard focus follows the operator's own action (#3728). A real click focuses
 // the button first; fireEvent does not.
 const press = button => { button.focus(); fireEvent.click(button) }
-const importButtons = () => screen.getAllByRole('button', { name: 'Import' })
-const dismissButtons = () => screen.getAllByRole('button', { name: 'Dismiss' })
+const importButtons = () => screen.getAllByRole('button', { name: /^Import (SELL|BUY) order / })
+const dismissButtons = () => screen.getAllByRole('button', { name: /^Dismiss (SELL|BUY) order / })
 const sectionHeading = () => screen.getByRole('heading', { name: 'Unaccounted Exchange Fills' })
 const thirdSell = { ...sellOrder, orderId: 'sell-order-5555555555', avgPrice: 2.7, time: '2026-09-01T14:00:00Z' }
 const dismissRoute = `POST ${base}/dismiss-fills${pair}`
@@ -189,7 +189,7 @@ it.each([
 it('moves focus to the section heading after the only order is dismissed', async () => {
   await openImport([sellOrder], { [dismissRoute]: { success: true } })
   await act(async () => { press(dismissButtons()[0]) })
-  expect(screen.queryByRole('button', { name: 'Import' })).toBeNull()
+  expect(screen.queryByRole('button', { name: /^Import (SELL|BUY) order / })).toBeNull()
   expect(document.activeElement).toBe(sectionHeading())
   expect(sectionHeading().getAttribute('tabindex')).toBe('-1')
 })

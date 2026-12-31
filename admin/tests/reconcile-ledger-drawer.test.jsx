@@ -398,17 +398,17 @@ describe('ReconcileLedgerDrawer cross-operation lock and preview invalidation', 
     )
     const dialog = await screen.findByRole('dialog', { name: 'Reconcile Ledger' })
     fireEvent.click(within(dialog).getByRole('button', { name: 'Fetch' }))
-    const dismissButtons = await within(dialog).findAllByRole('button', { name: 'Dismiss' })
+    const dismissButtons = await within(dialog).findAllByRole('button', { name: /^Dismiss(ing)? (SELL|BUY) order / })
     fireEvent.click(dismissButtons[0])
     fireEvent.click(dismissButtons[0])
     fireEvent.click(dismissButtons[1])
-    await waitFor(() => expect(within(dialog).getAllByRole('button', { name: '...' })).toHaveLength(2))
+    await waitFor(() => expect(within(dialog).getAllByRole('button', { name: /^Dismissing / })).toHaveLength(2))
     expect(within(dialog).getByRole('button', { name: 'Close' }).disabled).toBe(true)
     expect(within(dialog).getByRole('button', { name: 'Recalculate from Fills' }).disabled).toBe(true)
 
     await act(async () => pending.get('order-buy-9999').resolve(Response.json({ success: true })))
     await waitFor(() => {
-      expect(within(dialog).getAllByRole('button', { name: '...' })).toHaveLength(1)
+      expect(within(dialog).getAllByRole('button', { name: /^Dismissing / })).toHaveLength(1)
       expect(within(dialog).getByRole('button', { name: 'Close' }).disabled).toBe(true)
       expect(within(dialog).getByRole('button', { name: 'Recalculate from Fills' }).disabled).toBe(true)
     })
@@ -489,7 +489,7 @@ describe('ReconcileLedgerDrawer cross-operation lock and preview invalidation', 
 
     // Fetch unaccounted fills and open the import panel
     fireEvent.click(within(dialog).getByRole('button', { name: 'Fetch' }))
-    const importRowBtn = await within(dialog).findByRole('button', { name: 'Import' })
+    const importRowBtn = await within(dialog).findByRole('button', { name: /^Import (SELL|BUY) order / })
     fireEvent.click(importRowBtn)
     const submitImportBtn = await within(dialog).findByRole('button', { name: 'Import & Create Body' })
     expect(submitImportBtn.disabled).toBe(false)
@@ -497,8 +497,8 @@ describe('ReconcileLedgerDrawer cross-operation lock and preview invalidation', 
     // Start recalculate preview — sibling manual write controls must be locked
     fireEvent.click(within(dialog).getByRole('button', { name: 'Recalculate from Fills' }))
     await waitFor(() => {
-      expect(within(dialog).getByRole('button', { name: 'Import' }).disabled).toBe(true)
-      expect(within(dialog).getByRole('button', { name: 'Dismiss' }).disabled).toBe(true)
+      expect(within(dialog).getByRole('button', { name: /^Import (SELL|BUY) order / }).disabled).toBe(true)
+      expect(within(dialog).getByRole('button', { name: /^Dismiss(ing)? (SELL|BUY) order / }).disabled).toBe(true)
       expect(within(dialog).getByRole('button', { name: 'Import & Create Body' }).disabled).toBe(true)
     })
 
@@ -588,14 +588,14 @@ describe('ReconcileLedgerDrawer cross-operation lock and preview invalidation', 
 
     // Fetch unaccounted fills, then preview recalculation
     fireEvent.click(within(dialog).getByRole('button', { name: 'Fetch' }))
-    await within(dialog).findByRole('button', { name: 'Dismiss' })
+    await within(dialog).findByRole('button', { name: /^Dismiss(ing)? (SELL|BUY) order / })
 
     fireEvent.click(within(dialog).getByRole('button', { name: 'Recalculate from Fills' }))
     await within(dialog).findByRole('button', { name: 'Apply Changes' })
-    await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Dismiss' }).disabled).toBe(false))
+    await waitFor(() => expect(within(dialog).getByRole('button', { name: /^Dismiss(ing)? (SELL|BUY) order / }).disabled).toBe(false))
 
     // Dismissing a fill invalidates the displayed preview
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Dismiss' }))
+    fireEvent.click(within(dialog).getByRole('button', { name: /^Dismiss(ing)? (SELL|BUY) order / }))
     await waitFor(() => {
       expect(within(dialog).queryByRole('button', { name: 'Apply Changes' })).toBeNull()
       expect(within(dialog).getByText(/Manual trade changes invalidated the previous preview/)).toBeTruthy()
@@ -605,10 +605,10 @@ describe('ReconcileLedgerDrawer cross-operation lock and preview invalidation', 
     // Fresh preview #2
     fireEvent.click(within(dialog).getByRole('button', { name: 'Recalculate from Fills' }))
     await within(dialog).findByRole('button', { name: 'Apply Changes' })
-    await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Retry recovery' }).disabled).toBe(false))
+    await waitFor(() => expect(within(dialog).getByRole('button', { name: /^Retry recovery/ }).disabled).toBe(false))
 
     // Recovering a tracked trade also invalidates the displayed preview
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Retry recovery' }))
+    fireEvent.click(within(dialog).getByRole('button', { name: /^Retry recovery/ }))
     const priceInput = await within(dialog).findByLabelText(/Recovery Buy Limit Price/)
     fireEvent.change(priceInput, { target: { value: '91000' } })
     fireEvent.click(within(dialog).getByRole('button', { name: 'Place Recovery Buy' }))
@@ -726,7 +726,7 @@ describe('ReconcileLedgerDrawer cross-operation lock and preview invalidation', 
     await waitFor(() => expect(within(dialog).getByLabelText('Start Date').value).toBe('2026-12-01'))
 
     fireEvent.click(within(dialog).getByRole('button', { name: 'Fetch' }))
-    const dismissBtn = await within(dialog).findByRole('button', { name: 'Dismiss' })
+    const dismissBtn = await within(dialog).findByRole('button', { name: /^Dismiss(ing)? (SELL|BUY) order / })
 
     fireEvent.click(within(dialog).getByRole('button', { name: 'Recalculate from Fills' }))
     const applyBtn = await within(dialog).findByRole('button', { name: 'Apply Changes' })
@@ -805,7 +805,7 @@ describe('ReconcileLedgerDrawer cross-operation lock and preview invalidation', 
     await waitFor(() => expect(within(dialog).getByLabelText('Start Date').value).toBe('2026-12-01'))
 
     fireEvent.click(within(dialog).getByRole('button', { name: 'Fetch' }))
-    const dismissBtn = await within(dialog).findByRole('button', { name: 'Dismiss' })
+    const dismissBtn = await within(dialog).findByRole('button', { name: /^Dismiss(ing)? (SELL|BUY) order / })
 
     fireEvent.click(within(dialog).getByRole('button', { name: 'Recalculate from Fills' }))
     const applyBtn = await within(dialog).findByRole('button', { name: 'Apply Changes' })
@@ -877,7 +877,7 @@ describe('ReconcileLedgerDrawer cross-operation lock and preview invalidation', 
     await waitFor(() => expect(within(dialog).getByLabelText('Start Date').value).toBe('2026-12-01'))
 
     fireEvent.click(within(dialog).getByRole('button', { name: 'Fetch' }))
-    const importRowBtn = await within(dialog).findByRole('button', { name: 'Import' })
+    const importRowBtn = await within(dialog).findByRole('button', { name: /^Import (SELL|BUY) order / })
     fireEvent.click(importRowBtn)
     const submitImportBtn = await within(dialog).findByRole('button', { name: 'Import & Create Body' })
 
@@ -1093,7 +1093,7 @@ describe('ReconcileLedgerDrawer inline feedback banner', () => {
 
     // Fetch unaccounted fills
     fireEvent.click(within(dialog).getByRole('button', { name: 'Fetch' }))
-    const dismissBtn = await within(dialog).findByRole('button', { name: 'Dismiss' })
+    const dismissBtn = await within(dialog).findByRole('button', { name: /^Dismiss(ing)? (SELL|BUY) order / })
 
     // 1. Dismiss error -> inline red alert, no global toast
     fireEvent.click(dismissBtn)
@@ -1104,7 +1104,7 @@ describe('ReconcileLedgerDrawer inline feedback banner', () => {
     expect(screen.getByTestId('toast-stack').children).toHaveLength(0)
 
     // 2. Import error -> replaces manual error in inline banner, no global toast
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Import' }))
+    fireEvent.click(within(dialog).getByRole('button', { name: /^Import (SELL|BUY) order / }))
     const submitImportBtn = await within(dialog).findByRole('button', { name: 'Import & Create Body' })
     fireEvent.click(submitImportBtn)
     await waitFor(() => {
@@ -1170,14 +1170,14 @@ describe('ReconcileLedgerDrawer inline feedback banner', () => {
 
     // Dismiss failure goes to global toast stack
     fireEvent.click(screen.getByRole('button', { name: 'Fetch' }))
-    const dismissBtn = await screen.findByRole('button', { name: 'Dismiss' })
+    const dismissBtn = await screen.findByRole('button', { name: /^Dismiss(ing)? (SELL|BUY) order / })
     fireEvent.click(dismissBtn)
     await waitFor(() => {
       expect(screen.getByTestId('toast-stack').textContent).toContain('Standalone dismiss error')
     })
 
     // Import failure goes to global toast stack
-    fireEvent.click(screen.getByRole('button', { name: 'Import' }))
+    fireEvent.click(screen.getByRole('button', { name: /^Import (SELL|BUY) order / }))
     const submitImportBtn = await screen.findByRole('button', { name: 'Import & Create Body' })
     fireEvent.click(submitImportBtn)
     await waitFor(() => {

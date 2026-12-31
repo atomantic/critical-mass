@@ -465,6 +465,7 @@ function ManualTrades({
                       <Button
                         onClick={() => handleOpenImport(order)}
                         data-import-order={order.orderId}
+                        aria-label={`Import ${order.side.toUpperCase()} order ${order.orderId}`}
                         disabled={disabled}
                         variant="soft-primary" size="xs" touchTarget="always" className="trade-history-touch-target"
                       >
@@ -472,6 +473,7 @@ function ManualTrades({
                       </Button>
                       <Button
                         onClick={() => handleDismiss(order.orderId)}
+                        aria-label={`${dismissing[order.orderId] ? 'Dismissing' : 'Dismiss'} ${order.side.toUpperCase()} order ${order.orderId}`}
                         disabled={disabled}
                         loading={Boolean(dismissing[order.orderId])}
                         loadingLabel="..."

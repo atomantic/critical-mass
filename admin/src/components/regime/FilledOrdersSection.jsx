@@ -224,6 +224,10 @@ function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, e
     () => (isDryRun ? searchDryRunFillGroups(deriveDryRunFillGroups(dryRunFilled), fillSearchId) : null),
     [isDryRun, dryRunFilled, fillSearchId],
   )
+  const shownGroups = isDryRun ? searchedDryRunFillGroups : searchedFillGroups
+  const orphanedBuys = isDryRun ? [] : visibleOrphanBuys(searchedFillGroups.orphanCandidates, pendingOrdersList)
+  const matchingOrders = shownGroups.sellGroups.length + orphanedBuys.length
+  const fillFilterStatus = !fillSearchId.trim() ? '' : matchingOrders === 0 ? 'No filled orders match' : plural(matchingOrders, 'matching order')
   const selectedCycle = fillAggregates?.cycles?.find(cycle => cycle.cycleId === fillAggregates.latestCycleId)
   // The server's per-cycle fill totals (all of the cycle's own buys and sells),
   // keyed by the cycle group IDs below, where fills with no cycle are 'unknown'.
@@ -274,6 +278,7 @@ function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, e
               className="w-full sm:w-36"
             />
           )}
+          <span role="status" className="sr-only">{fillFilterStatus}</span>
           {hasTruncation && transactionsPath && (() => {
             const trimmedSearch = fillSearchId.trim()
             const transactionsHref = trimmedSearch
@@ -343,9 +348,7 @@ function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, e
             }
 
             // Build sell groups: each = { sell, buys[], key }
-            const shownGroups = isDryRun ? searchedDryRunFillGroups : searchedFillGroups
             const sellGroups = shownGroups.sellGroups
-            const orphanedBuys = isDryRun ? [] : visibleOrphanBuys(searchedFillGroups.orphanCandidates, pendingOrdersList)
 
             if (sellGroups.length === 0 && orphanedBuys.length === 0 && (isDryRun || searchedFillGroups.cycleGroups.length === 0)) {
               return <div className="text-gray-400 text-sm text-center py-4">{fillSearchId ? 'No matching orders' : 'No filled sells yet'}</div>
@@ -562,7 +565,7 @@ function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, e
                   <div className="border border-yellow-700/40 rounded-lg">
                     {/* eslint-disable-next-line no-restricted-syntax -- disclosure toggle */}
                     <button type="button"
-                      aria-label="Orphaned buy details" aria-expanded={expandedCycles.has('orphans')} aria-controls={`${disclosureId}-orphans`}
+                      aria-expanded={expandedCycles.has('orphans')} aria-controls={`${disclosureId}-orphans`}
                       className="w-full min-h-11 flex items-center justify-between text-left px-3 py-2 hover:bg-gray-700/40 transition-colors focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-cyan-400"
                       onClick={() => {
                         setExpandedCycles(prev => {
@@ -576,8 +579,10 @@ function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, e
                       <span className="flex items-center gap-2">
                         <Chevron open={expandedCycles.has('orphans')} />
                         <StatusBadge tone="draining" appearance="soft">Orphaned</StatusBadge>
+                        {' '}
                         <span className="text-xs text-gray-400">{plural(orphanedBuys.length, "buy")} not linked to any sell</span>
                       </span>
+                      {' '}
                       <span className="font-mono text-xs text-yellow-400">{formatAsset(orphanedBuys.reduce((s, b) => s + (b.size || 0), 0))} {asset}</span>
                     </button>
                     <ScrollableTableRegion id={`${disclosureId}-orphans`} hidden={!expandedCycles.has('orphans')} aria-label="Orphaned buys scrollable table">
@@ -640,7 +645,7 @@ function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, e
                     <div key={cycle.cycleId} className="border border-gray-700 rounded-lg">
                       {/* eslint-disable-next-line no-restricted-syntax -- disclosure toggle */}
                       <button type="button"
-                        aria-label={`Details for cycle ${cycleLabel}`} aria-expanded={isCycleExpanded} aria-controls={`${disclosureId}-cycle-${encodeURIComponent(cycle.cycleId)}`}
+                        aria-expanded={isCycleExpanded} aria-controls={`${disclosureId}-cycle-${encodeURIComponent(cycle.cycleId)}`}
                         className="w-full min-h-11 flex items-center justify-between text-left px-3 py-2 hover:bg-gray-700/40 transition-colors focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-cyan-400"
                         onClick={() => {
                           setExpandedCycles(prev => {
@@ -653,15 +658,18 @@ function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, e
                       >
                         <span className="flex items-center gap-2">
                           <Chevron open={isCycleExpanded} />
+                          <span className="sr-only">Cycle </span>{' '}
                           <StatusBadge
                             tone={cycle.cycleId === 'unknown' ? 'muted' : isCurrentCycle ? 'info' : 'running'}
                             appearance="soft"
                           >
                             {cycleLabel}
                           </StatusBadge>
+                          {' '}
                           <span className="text-xs text-gray-400">
                             {plural(fillSearchId ? cycle.sells.length : cycle.sellCount ?? cycle.sells.length, 'sell')}, {plural(cycle.buyCount, 'buy')}
                           </span>
+                          {' '}
                           {cycle.minTs < Infinity && (
                             <span className="text-2xs text-gray-400 font-mono">
                               {formatDateTime(cycle.minTs, 'shortDate')}
@@ -669,6 +677,7 @@ function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, e
                             </span>
                           )}
                         </span>
+                        {' '}
                         <span className={`font-mono text-xs ${pnlColorClass(cycle.totalPnl)}`}>
                           {cycle.totalPnl !== 0 ? formatMoney(cycle.totalPnl, { signed: true }) : '—'}
                           {cycle.totalHoldback !== 0 && <span className={`ml-1 ${cycle.totalHoldback < 0 ? 'text-amber-400' : 'text-cyan-400'}`}>{cycle.totalHoldback < 0 ? '−' : '+'}{formatAsset(Math.abs(cycle.totalHoldback))}</span>}

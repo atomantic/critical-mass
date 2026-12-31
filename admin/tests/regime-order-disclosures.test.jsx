@@ -11,17 +11,42 @@ const baseFilled = { liveFills: [buy, sell, { ...buy, orderId: 'orphan', sellOrd
 
 function disclosureRegion(button) {
   expect(button.type).toBe('button')
-  expect(button.getAttribute('aria-label')).toBeTruthy()
+  expect(button.getAttribute('aria-label') || button.textContent.trim()).toBeTruthy()
   expect(button.className).toMatch(/focus-visible:outline/)
   const region = document.getElementById(button.getAttribute('aria-controls'))
   expect(region.hidden).toBe(button.getAttribute('aria-expanded') === 'false')
   return region
 }
 
+test('collapsed cycle and orphan headers name their figures for screen readers', () => {
+  render(<FilledOrdersSection {...baseFilled} />)
+  expect(screen.getByRole('button', { name: /^Cycle #1 .*1 sell.*1 buy/ })).toBeTruthy()
+  expect(screen.getByRole('button', { name: /^Orphaned .*1 buy not linked to any sell/ })).toBeTruthy()
+})
+
+test('filtering filled orders by ID announces the result, and announces nothing with no filter', () => {
+  render(<FilledOrdersSection {...baseFilled} />)
+  expect(screen.getByRole('status').textContent).toBe('')
+  fireEvent.change(screen.getByLabelText('Filter fills by ID'), { target: { value: 'no-such-order' } })
+  expect(screen.getByRole('status').textContent).toBe('No filled orders match')
+  fireEvent.change(screen.getByLabelText('Filter fills by ID'), { target: { value: 'sell-one' } })
+  expect(screen.getByRole('status').textContent).toBe('1 matching order')
+  // A match that is only an unlinked buy is listed, so it must not be announced as no match.
+  fireEvent.change(screen.getByLabelText('Filter fills by ID'), { target: { value: 'orphan' } })
+  expect(screen.getByRole('status').textContent).toBe('1 matching order')
+})
+
+test('the filled-order filter announces simulated orders in dry-run mode', () => {
+  const dryRunFilled = [{ ...buy, orderId: 'sim-buy', filledAt: 1000 }, { ...sell, orderId: 'sim-sell', filledAt: 2000 }]
+  render(<FilledOrdersSection {...baseFilled} liveFills={[]} isDryRun dryRunFilled={dryRunFilled} />)
+  fireEvent.change(screen.getByLabelText('Filter fills by ID'), { target: { value: 'sim-sell' } })
+  expect(screen.getByRole('status').textContent).toBe('1 matching order')
+})
+
 test('live cycles, sell buys and orphan groups expose independent persistent disclosures', () => {
   const { container } = render(<FilledOrdersSection {...baseFilled} />)
-  const cycle = screen.getByRole('button', { name: 'Details for cycle #1' })
-  const orphan = screen.getByRole('button', { name: 'Orphaned buy details' })
+  const cycle = screen.getByRole('button', { name: /^Cycle #1\b/ })
+  const orphan = screen.getByRole('button', { name: /^Orphaned/ })
   expect(disclosureRegion(cycle).hidden).toBe(true)
   expect(disclosureRegion(orphan).hidden).toBe(true)
   fireEvent.click(cycle)
