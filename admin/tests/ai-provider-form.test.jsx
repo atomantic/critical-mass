@@ -365,3 +365,59 @@ it('shows a readable inline probe failure when the server returns no JSON error'
   expect(await dialog.findByText(/may have been applied; refresh status.*before retrying/i)).toBeTruthy()
   expect(screen.getByRole('dialog', { name: 'Add Provider' })).toBeTruthy()
 })
+
+const deleteApi = (id, name, enabled = true) => ({ id, name, type: 'api', endpoint: 'https://api.example.test/v1', enabled })
+const deleteCli = (id, name) => ({ id, name, type: 'cli', command: 'claude', args: ['--print'], enabled: true })
+const STOP = "Sentinel AI classification and UpDown Vision will stop until another enabled API provider is set up. This can't be undone."
+const NEED = "Sentinel AI classification and UpDown Vision need an enabled API provider to run. This can't be undone."
+
+it.each([
+  {
+    case: 'default with another enabled API provider remaining',
+    providers: [deleteApi('primary', 'Primary'), deleteApi('backup', 'Backup')],
+    activeProvider: 'primary', target: 'Primary',
+    expected: "This is your default provider. Removing Primary deletes its saved settings and any API key from Critical Mass, and another enabled API provider will become the default. This can't be undone.",
+  },
+  {
+    case: 'default with no other enabled API provider',
+    providers: [deleteApi('primary', 'Primary'), deleteApi('spare', 'Spare', false)],
+    activeProvider: 'primary', target: 'Primary',
+    expected: `This is your default provider. Removing Primary deletes its saved settings and any API key from Critical Mass. ${STOP}`,
+  },
+  {
+    case: 'disabled default while another enabled API provider remains',
+    providers: [deleteApi('old', 'Old', false), deleteApi('other', 'Other')],
+    activeProvider: 'old', target: 'Old',
+    expected: "This is your default provider. Removing Old deletes its saved settings and any API key from Critical Mass, and another enabled API provider will become the default. This can't be undone.",
+  },
+  {
+    case: 'disabled default with no enabled API provider left',
+    providers: [deleteApi('old', 'Old', false)],
+    activeProvider: 'old', target: 'Old',
+    expected: `This is your default provider. Removing Old deletes its saved settings and any API key from Critical Mass. ${NEED}`,
+  },
+  {
+    case: 'non-default that is the last enabled API provider',
+    providers: [deleteApi('primary', 'Primary', false), deleteApi('only', 'Only')],
+    activeProvider: 'primary', target: 'Only',
+    expected: `This removes Only and any saved API key from Critical Mass. ${STOP}`,
+  },
+  {
+    case: 'non-default with another enabled API provider remaining',
+    providers: [deleteApi('primary', 'Primary'), deleteApi('extra', 'Extra')],
+    activeProvider: 'primary', target: 'Extra',
+    expected: "This removes Extra and any saved API key from Critical Mass. Your default provider is unchanged. This can't be undone.",
+  },
+  {
+    case: 'legacy CLI non-default',
+    providers: [deleteApi('primary', 'Primary'), deleteCli('legacy', 'Legacy CLI')],
+    activeProvider: 'primary', target: 'Legacy CLI',
+    expected: "This removes Legacy CLI and any saved API key from Critical Mass. Your default provider is unchanged. This can't be undone.",
+  },
+])('confirms delete copy for $case', async ({ providers, activeProvider, target, expected }) => {
+  stubProviders({}, { providers, activeProvider })
+  render(<Providers />)
+  fireEvent.click(await screen.findByRole('button', { name: `Delete ${target}` }))
+  const dialog = within(screen.getByRole('dialog', { name: `Delete provider "${target}"?` }))
+  expect(dialog.getByText(expected)).toBeTruthy()
+})
