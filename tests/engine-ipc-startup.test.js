@@ -21,6 +21,7 @@ const engineMaintenance = require('../src/engine/engine-maintenance');
 const chartData = require('../src/storage/chart-data-buffer');
 const { createIsolatedDataDir } = require('./test-data-dir');
 const { useVirtualClock } = require('./virtual-clock');
+const { deferred } = require('./helpers/deferred');
 const { getExchangeKeysPath } = require('../src/config/fund-paths');
 require('../src/ledger/unaccounted-fills-jobs');
 require('../src/ipc/regime-ipc-handlers');
@@ -50,10 +51,16 @@ const requireWithFakes = (target, fakes) => {
 
 // Run the engine with fake listeners, exchange adapters, config and ledgers.
 // The stopped-fund fixture can opt into real backup handlers and chart buffering.
-const createHarness = (exchange = 'coinbase', failFirst = false, stopped = false, { marketData, loadCredentials = () => { throw new Error('API keys not configured'); }, adapterFactory = null } = {}) => {
+const createHarness = (exchange = 'coinbase', failFirst = false, stopped = false, { marketData, loadCredentials = () => { throw new Error('API keys not configured'); }, adapterFactory = null, recoverDcaImport = () => ({ recovered: false }), chartRemovalGate = null } = {}) => {
   const servers = [];
   const logs = [];
   const calls = [];
+  const constructedPairs = [];
+  const autoResumedPairs = [];
+  const marketEvents = [];
+  const chartRemovals = [];
+  // One ordered log across teardown steps and outbound frames, for ordering assertions.
+  const events = [];
   const owners = new Map();
   const hooks = {};
   const runningFlags = [];
@@ -88,7 +95,12 @@ const createHarness = (exchange = 'coinbase', failFirst = false, stopped = false
     const socket = new EventEmitter();
     socket.readyState = 1;
     socket.bufferedAmount = 0;
-    socket.send = (frame, callback) => { socket.frames.push(JSON.parse(frame)); callback?.(); };
+    socket.send = (frame, callback) => {
+      const message = JSON.parse(frame);
+      socket.frames.push(message);
+      events.push(`frame:${message.channel}`);
+      callback?.();
+    };
     socket.frames = [];
     socket.close = () => {};
     socket.terminate = () => {};
@@ -123,15 +135,23 @@ const createHarness = (exchange = 'coinbase', failFirst = false, stopped = false
     },
     '../src/regime/regime-engine': { createRegimeEngine: (_, pair, config, callbacks) => {
       calls.push('construct');
+      constructedPairs.push(pair);
       hooks.engineCallbacks = callbacks;
-      return { start: () => { calls.push('trade'); if (failFirst && pair === 'BTC-USD') return Promise.reject(new Error('fetch failed')); return fundStarted; }, stop: async () => { calls.push('cleanup'); }, getStatus: () => ({}), getFillPage: query => makeRunningReadView.query(query), getFillAggregates: () => makeRunningReadView.aggregates(), getFills: () => pageRows, getFillStats: () => ({}) };
+      return { isDryRun: false, start: () => { calls.push('trade'); if (failFirst && pair === 'BTC-USD') return Promise.reject(new Error('fetch failed')); return fundStarted; }, stop: async () => { calls.push('cleanup'); events.push('engine.stop'); }, getStatus: () => ({}), getFillPage: query => makeRunningReadView.query(query), getFillAggregates: () => makeRunningReadView.aggregates(), getFills: () => pageRows, getFillStats: () => ({}) };
     } },
     '../src/engine/market-data-service': marketData || {
       getMarketDataService: () => null,
-      stopMarketDataService: () => {},
-      startMarketDataService: async () => {},
+      stopMarketDataService: (exchange, pair) => { marketEvents.push(['stop', exchange, pair]); events.push('market.stop'); },
+      startMarketDataService: async (exchange, pair) => { marketEvents.push(['start', exchange, pair]); },
     },
-    '../src/storage/chart-data-buffer': marketData ? chartData : { getChartDataBuffer: () => ({ processStatus: () => {} }) },
+    '../src/storage/chart-data-buffer': marketData ? chartData : {
+      getChartDataBuffer: () => ({ processStatus: () => {} }),
+      removeChartDataBuffer: async (exchange, pair) => {
+        chartRemovals.push(`${exchange}/${pair}`);
+        events.push('chart');
+        await chartRemovalGate?.promise;
+      },
+    },
     '../src/ledger/fill-ledger': { createFillLedger: makePageLedger, getFillLedgerPath: () => ledgerPath },
     '../src/ledger/manual-trade-import': {},
     '../src/ipc/ipc-server': { createIPCServer: (port, name, options) => { Object.assign(ipcOptions, options); return ipc; } },
@@ -139,8 +159,8 @@ const createHarness = (exchange = 'coinbase', failFirst = false, stopped = false
     '../src/shared-utils': {
       fundKey: (name, pair) => `${name}::${pair}`,
       fundLabel: (name, pair) => `${name}/${pair}`,
-      saveRegimeRunningFlag: (_, pair, running) => { runningFlags.push([pair, running]); },
-      shouldAutoResumeRegime: () => { calls.push('running-flag'); return !stopped; },
+      saveRegimeRunningFlag: (_, pair, running) => { runningFlags.push([pair, running]); events.push(`flag:${running}`); },
+      shouldAutoResumeRegime: (_, pair) => { calls.push('running-flag'); autoResumedPairs.push(pair); return !stopped; },
     },
     '../src/engine/engine-stop-all': { createEngineStopAllHandler: () => async () => ({ success: true }) },
     '../src/engine/engine-maintenance': { getEngineMaintenance: () => null },
@@ -152,7 +172,7 @@ const createHarness = (exchange = 'coinbase', failFirst = false, stopped = false
       guardCurrentLayout: () => { calls.push('layout-preflight'); return true; },
     },
     '../src/backup/restore-apply': { guardIncompleteRestore: () => { calls.push('restore'); hooks.onRecovery?.(); } },
-    '../src/dca-legacy/dca-conversion-transaction': { recoverDcaImport: () => ({ recovered: false }) },
+    '../src/dca-legacy/dca-conversion-transaction': { recoverDcaImport },
     '../src/regime/regime-state-store': { LIFECYCLE: { CLOSED: 'closed' }, loadFundRegimeState: () => { calls.push('state'); return {}; }, loadRegimeStateSafe: () => { calls.push('state'); return {}; } },
     '../src/adapters': { getAdapter: () => { calls.push('adapter'); return adapterFactory ? adapterFactory() : { hasValidKeys: () => true, loadCredentials }; } },
     '../src/engine/process-guard': { registerProcessGuards: () => {} },
@@ -169,7 +189,7 @@ const createHarness = (exchange = 'coinbase', failFirst = false, stopped = false
     pageRows = [...pageRows, { tradeId: `t${pageRows.length}`, orderId: 'stopped-order', timestamp: pageRows.length + 1, side: 'buy', size: 0.01, price: 10, quoteAmount: 0.1 }];
     fs.appendFileSync(ledgerPath, '-new-fill');
   };
-  return { hooks, runningFlags, ipc, ipcOptions, createIPCServer, servers, logs, calls, send, finishFund, exits, run, ledgerPath, getLedgerCreations: () => ledgerCreations, getLedgerLoads: () => ledgerLoads };
+  return { hooks, runningFlags, ipc, ipcOptions, createIPCServer, servers, logs, calls, constructedPairs, autoResumedPairs, marketEvents, chartRemovals, events, send, finishFund, exits, run, ledgerPath, getLedgerCreations: () => ledgerCreations, getLedgerLoads: () => ledgerLoads };
 };
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
@@ -338,6 +358,76 @@ describe('IPC bind ownership and exchange startup', () => {
       ['regime:health', { ...fund, mode: 'AUTH_DENIED', reason: 'api_key_denied', message: 'api_key_denied' }],
       ['regime:status', { ...fund, status }],
     ]);
+  });
+
+  it('lifecycle-closed teardown stops the engine, clears its running flag, buffers and market service, then broadcasts regime:closed', async (t) => {
+    const chartRemovalGate = deferred();
+    const h = createHarness('coinbase', false, false, { chartRemovalGate });
+    const done = h.run();
+    t.after(() => h.ipc.stop());
+    h.servers[0].emit('listening');
+    h.finishFund({ success: true });
+    await done;
+
+    const frames = h.send('ping', 'ping');
+    const onLifecycleClosed = h.hooks.engineCallbacks.onLifecycleClosed;
+    const marketStopsBefore = h.marketEvents.filter(([kind]) => kind === 'stop').length;
+    const mark = h.events.length;
+    const closing = onLifecycleClosed();
+    await settle();
+    assert.deepEqual(h.chartRemovals, ['coinbase/BTC-USD'], 'chart buffer removal is in progress');
+    assert.equal(frames.filter((frame) => frame.channel === 'regime:closed').length, 0, 'no close event before the chart buffer is removed');
+    chartRemovalGate.resolve();
+    await closing;
+    assert.deepEqual(h.events.slice(mark), ['engine.stop', 'market.stop', 'flag:false', 'chart', 'frame:regime:closed'],
+      'teardown finishes before regime:closed is broadcast');
+
+    assert.equal(h.calls.filter((call) => call === 'cleanup').length, 1, 'engine.stop() ran once');
+    assert.deepEqual(h.runningFlags.at(-1), ['BTC-USD', false], 'running flag cleared');
+    assert.equal(h.marketEvents.filter(([kind]) => kind === 'stop').length, marketStopsBefore + 1, 'market data service stopped');
+    assert.deepEqual(h.marketEvents.at(-1), ['stop', 'coinbase', 'BTC-USD']);
+    assert.deepEqual(h.chartRemovals, ['coinbase/BTC-USD'], 'chart buffer removed');
+    assert.deepEqual(frames.filter((frame) => frame.type === 'event' && frame.channel === 'regime:closed').map((frame) => frame.payload),
+      [{ exchange: 'coinbase', pair: 'BTC-USD', isDryRun: false }]);
+
+    // The registry entry is gone, so a repeated close is a no-op.
+    await onLifecycleClosed();
+    assert.equal(h.calls.filter((call) => call === 'cleanup').length, 1, 'closed engine is no longer registered');
+    assert.equal(frames.filter((frame) => frame.channel === 'regime:closed').length, 1);
+  });
+
+  it('keeps a fund offline when its boot DCA import recovery throws, while the sibling fund still starts', async (t) => {
+    const starts = [];
+    const marketData = {
+      getMarketDataService: () => null,
+      stopMarketDataService: () => {},
+      startMarketDataService: async (exchange, pair) => { starts.push(pair); },
+    };
+    const h = createHarness('coinbase', true, false, {
+      marketData,
+      recoverDcaImport: (_exchange, pair) => {
+        if (pair === 'BTC-USD') throw new Error('journal unreadable');
+        return { recovered: false };
+      },
+    });
+    const done = h.run();
+    t.after(() => h.ipc.stop());
+    h.servers[0].emit('listening');
+    const assertIsolated = () => {
+      assert.deepEqual(h.constructedPairs, ['ETH-USD'], 'only the sibling fund builds an engine');
+      assert.equal(h.calls.filter((call) => call === 'trade').length, 1, 'only the sibling fund starts trading');
+      assert.deepEqual(h.autoResumedPairs, ['ETH-USD'], 'the failed fund is not auto-resumed');
+      assert.deepEqual(starts, [], 'the failed fund starts no passive market data service');
+    };
+    await settle();
+    assertIsolated();
+
+    // Re-check once the sibling has finished booting, so a late start of the failed fund would also fail.
+    h.finishFund({ success: true });
+    await done;
+    await settle();
+    assertIsolated();
+    assert.deepEqual(h.exits, []);
   });
 
   it('resolves only on listening, keeps start idempotent and logs then', async () => {
