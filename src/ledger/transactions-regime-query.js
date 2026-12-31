@@ -11,6 +11,8 @@ const { compareCycleIds, pairCycleFills } = require('../../shared/cycle-pairing.
 const PAGE_FIELDS = ['tradeId', 'orderId', 'timestamp', 'cycleId', 'side', 'size', 'price', 'quoteAmount', 'fee', 'netFee', 'feeAsset', 'pnl', 'holdbackAsset', 'holdbackValue'];
 const projectPageRow = row => Object.fromEntries(PAGE_FIELDS.filter(key => key in row).map(key => [key, row[key]]));
 
+const DEFAULT_MAX_PAGE_SIZE = 100;
+const EXPORT_PAGE_SIZE = 1000;
 const SORT_FIELDS = new Set(['timestamp', 'cycleId', 'side', 'size', 'price', 'quoteAmount', 'fee', 'holdbackAsset', 'pnl']);
 const ISO_DATE_ONLY_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
 const ISO_DATETIME_RE = /^(\d{4})-(\d{2})-(\d{2})[Tt](\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,9})?)?(?:[Zz]|([+-])(\d{2}):(\d{2}))$/;
@@ -73,7 +75,10 @@ function parseIsoBound(value, endOfDay) {
  * @typedef {{success?: true,
  *   paged: true, page: number, pageSize: number, sortField: string, sortDir: string, side: string, cycle: string,
  *   search: string, from?: string, to?: string, fromMs?: number, toMs?: number,
- *   revision?: string} & CycleOptions} FillsQuery
+ *   revision?: string, exportMode?: true} & CycleOptions} FillsQuery
+ */
+/**
+ * @typedef {{maxPageSize?: number, allowExportMode?: boolean}} ParseFillsQueryOptions
  */
 /**
  * @typedef {{success?: true, revision?: string}} AggregateQuery
@@ -81,8 +86,12 @@ function parseIsoBound(value, endOfDay) {
 /** @param {string} error @returns {QueryRejection} */
 const badQuery = error => ({ success: false, statusCode: 400, error });
 
-/** @returns {QueryRejection | FillsQuery} */
-function parseFillsQuery(input = {}) {
+/**
+ * @param {Record<string, any>} [input]
+ * @param {ParseFillsQueryOptions} [options]
+ * @returns {QueryRejection | FillsQuery}
+ */
+function parseFillsQuery(input = {}, options = {}) {
   if (input.paged === undefined) return badQuery('paged=true required');
   if (input.paged !== 'true' && input.paged !== true) return badQuery('paged must be true');
   const integer = (value, fallback) => value === undefined ? fallback
@@ -144,11 +153,16 @@ function parseFillsQuery(input = {}) {
     }
     cycleOptions = { cycleOptionsPaged: true, cycleOffset, cycleLimit: Math.min(cycleLimit, 100), cycleSearch };
   }
+  const rawMaxPageSize = options?.maxPageSize;
+  const maxPageSize = typeof rawMaxPageSize === 'number' && Number.isSafeInteger(rawMaxPageSize) && rawMaxPageSize >= 1
+    ? rawMaxPageSize
+    : DEFAULT_MAX_PAGE_SIZE;
+  const exportMode = options?.allowExportMode === true && input.exportMode === true;
   return {
     ...cycleOptions,
     paged: true,
     page,
-    pageSize: Math.min(pageSize, 100),
+    pageSize: Math.min(pageSize, maxPageSize),
     sortField,
     sortDir,
     side,
@@ -157,6 +171,7 @@ function parseFillsQuery(input = {}) {
     ...(from !== undefined ? { from, fromMs } : {}),
     ...(to !== undefined ? { to, toMs } : {}),
     revision: input.revision,
+    ...(exportMode ? { exportMode: true } : {}),
   };
 }
 
@@ -192,7 +207,11 @@ function createTransactionsReadView(readFills, readRevision, baseCurrency = '', 
   };
   return {
     query(input, currentPrice) {
-      const query = parseFillsQuery(input);
+      const exportMode = input?.exportMode === true;
+      const query = parseFillsQuery(
+        input,
+        exportMode ? { maxPageSize: EXPORT_PAGE_SIZE, allowExportMode: true } : undefined,
+      );
       if (query.success === false) return query;
       const revision = readRevision();
       if (query.revision !== undefined && query.revision !== revision) {
@@ -233,7 +252,9 @@ function createTransactionsReadView(readFills, readRevision, baseCurrency = '', 
       const { rows, ...pageInfo } = paginate(result.rows, query.page, query.pageSize);
       let cycleIds = snapshot.cycleIds;
       let cycleOptions = {};
-      if (query.cycleOptionsPaged) {
+      if (query.exportMode) {
+        cycleIds = [];
+      } else if (query.cycleOptionsPaged) {
         // All/Current are fixed UI controls. Search only changes available
         // options, never the exact cycle filter or its accounting summary.
         const search = query.cycleSearch.toLowerCase();
@@ -266,4 +287,4 @@ function createTransactionsReadView(readFills, readRevision, baseCurrency = '', 
   };
 }
 
-module.exports = { parseFillsQuery, parseAggregateQuery, createTransactionsReadView };
+module.exports = { EXPORT_PAGE_SIZE, parseFillsQuery, parseAggregateQuery, createTransactionsReadView };
