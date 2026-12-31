@@ -52,6 +52,14 @@ it('renders the eight formerly unmutable event types, on by default, each with i
   }
 })
 
+it('explains the quiet-hours bypass under Critical and News Sentinel', async () => {
+  await setup()
+  const critical = await groupOf('Critical')
+  expect(within(critical).getByText(/Always sent, even during quiet hours, when enabled\. Critical News Alerts under News Sentinel also bypass quiet hours\./)).toBeTruthy()
+  const sentinel = await groupOf('News Sentinel')
+  expect(within(sentinel).getByText('Critical News Alerts bypass quiet hours when enabled.')).toBeTruthy()
+})
+
 it('renders no Simple DCA heading', async () => {
   await setup()
   await groupOf('Critical')

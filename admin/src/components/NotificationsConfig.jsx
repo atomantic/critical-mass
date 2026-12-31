@@ -454,7 +454,10 @@ function NotificationsConfig() {
                 legendClassName="uppercase tracking-wider mb-2"
               >
                 {group === 'Critical' && (
-                  <p className="mb-3 text-xs text-gray-400">Always sent, even during quiet hours, when enabled. Critical news alerts and fatal errors also bypass quiet hours. Notification delivery must be enabled and configured; event filters still apply.</p>
+                  <p className="mb-3 text-xs text-gray-400">Always sent, even during quiet hours, when enabled. Critical News Alerts under News Sentinel also bypass quiet hours. Notification delivery must be enabled and configured; event filters still apply.</p>
+                )}
+                {group === 'News Sentinel' && (
+                  <p className="mb-3 text-xs text-gray-400">Critical News Alerts bypass quiet hours when enabled.</p>
                 )}
                 <div className="grid grid-cols-2 gap-2">
                   {events.map(evt => (

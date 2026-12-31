@@ -236,6 +236,16 @@ describe('BackupRestore tabs, fund filter, grouping, pagination, and URL params'
     expect(within(nav).getByText('Rows 11 to 20 of 24 · Page 2 of 3')).toBeTruthy()
   })
 
+  it('tells the operator to turn on Scheduled Backups when none are saved and scheduling is off', async () => {
+    mountPage('/backups?tab=archives', { ...DEFAULT_PAYLOAD, backups: [], config: { ...DEFAULT_PAYLOAD.config, enabled: false } })
+    expect(await screen.findByText('No backups yet. Create one manually or turn on Scheduled Backups in Settings.')).toBeTruthy()
+  })
+
+  it('keeps the scheduled-backup wording while scheduling is on', async () => {
+    mountPage('/backups?tab=archives', { ...DEFAULT_PAYLOAD, backups: [] })
+    expect(await screen.findByText('No backups yet. Create one manually or wait for the scheduled backup.')).toBeTruthy()
+  })
+
   it('supports URL query parameters for tab and fund', async () => {
     mountPage('/backups?tab=archives')
     expect(await screen.findByRole('heading', { level: 2, name: 'Full Archives (2)' })).toBeTruthy()

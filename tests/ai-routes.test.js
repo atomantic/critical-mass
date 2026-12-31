@@ -378,7 +378,7 @@ describe('owned AI provider routes', () => {
       [apiProvider({ endpoint: 'not a URL' }), /must be a valid URL/],
       [apiProvider({ endpoint: provider.origin.replace('http://', 'http://u:p@') }), /credentials/],
       [apiProvider({ name: '' }), /Name must be/],
-      [apiProvider({ timeout: 5 }), /Timeout/],
+      [apiProvider({ timeout: 5 }), /Timeout must be between 1 s and 10 min \(1000-600000 ms\)/],
       [apiProvider({ models: 'm1' }), /Models/],
       [apiProvider({ id: '../escape' }), /Provider ID/],
       [apiProvider({ id: '__proto__' }), /Provider ID/],
