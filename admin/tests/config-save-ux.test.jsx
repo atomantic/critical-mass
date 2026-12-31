@@ -203,6 +203,22 @@ describe('config save response handling', () => {
   })
 
   it.each([
+    ['stopped', false],
+    ['of unknown status', null],
+    ['already reported running', true],
+  ])('locks Dry Run while a fund that is %s has a start in flight, and sends no write', async (_label, engineRunning) => {
+    stubSave(200, { success: true, applied: true })
+    await renderFundConfig(render, { ...config, dryRun: true }, { engineRunning, engineStarting: true })
+    const dryRun = screen.getByRole('switch', { name: 'Dry Run' })
+    expect(dryRun.disabled).toBe(true)
+    expect(screen.getByText('Wait for the fund to finish starting before changing Dry Run.')).toBeTruthy()
+    expect(screen.queryByText('Stop the fund to change Dry Run.')).toBeNull()
+    expect(screen.queryByText('Saves immediately')).toBeNull()
+    dryRun.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    expect(fetch.mock.calls.some(([, options]) => options?.method === 'PUT')).toBe(false)
+  })
+
+  it.each([
     ['a stopped regime fund', false],
     ['a regime fund whose engine status is unknown', null],
   ])('keeps the Dry Run switch working on %s', async (_label, engineRunning) => {

@@ -725,11 +725,15 @@ const createManualTradeImporter = ({
       if (conflict) return checkFailed(conflict);
     }
     const { tradeIds, totalSize, totalQuote } = ingestAdapterFills(fillLedger, /** @type {Object[]} */ (buyFills), buyOrderId, 'buy', quoteCurrency);
+    // What this buy recovers: never more than was left, at the fill VWAP.
+    const oversized = totalSize > remainingBefore + SIZE_EPSILON;
+    const recoveredSize = oversized ? remainingBefore : totalSize;
+    const recoveredQuote = oversized ? totalQuote * (remainingBefore / totalSize) : totalQuote;
     if (buyFills.length > 0) {
       // A buy larger than what was left to recover closes only that much; the
       // excess stays held open, not booked as reserves (issue #3088). Recorded
       // first because the link below persists at once.
-      if (totalSize > remainingBefore + SIZE_EPSILON) {
+      if (oversized) {
         fillLedger.recordBuyConsumption(buyOrderId, trade.sellOrderId, remainingBefore);
       }
       // Pair the buy to its sell so it is not counted as an open position.
@@ -758,8 +762,8 @@ const createManualTradeImporter = ({
       outcome: filled ? 'filled' : 'cancelled',
       exchangeStatus: statusLabel,
       completesRecovery: coversByFill,
-      filledSize: totalSize,
-      filledQuote: totalQuote,
+      filledSize: recoveredSize,
+      filledQuote: recoveredQuote,
       fillTradeIds: tradeIds,
       message,
     });
@@ -785,8 +789,8 @@ const createManualTradeImporter = ({
       return ok({ trade: settled, filled, completed: true, message });
     }
 
-    log.warn(`⚠️ [${exchange}] Manual trade: ${message}`, { tradeId, buyOrderId, sellOrderId: trade.sellOrderId, recoveredSize: totalSize, remainingSize });
-    return ok({ trade: settled, cancelled: true, recoveredSize: totalSize, remainingSize, message });
+    log.warn(`⚠️ [${exchange}] Manual trade: ${message}`, { tradeId, buyOrderId, sellOrderId: trade.sellOrderId, recoveredSize, remainingSize });
+    return ok({ trade: settled, cancelled: true, recoveredSize, remainingSize, message });
   };
 
   /**

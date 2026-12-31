@@ -722,6 +722,27 @@ describe('fund lifecycle routes', () => {
 
     // Regression for #441: a fund defined in the seed config.json used to
     // resurrect on the next load after DELETE returned {success: true}.
+    for (const offline of [false, true]) {
+      it(`evicts the state cache and tells the engine about a removed fund (engine offline: ${offline})`, async () => {
+        const request = mock.fn(async () => {
+          if (offline) throw new Error('IPC not connected');
+          return { success: true };
+        });
+        const evict = mock.method(regimeStateStore, 'evictFundRegimeStateReadOnly');
+        const { app } = setup(request);
+        writeRegimeState('coinbase', 'ETH-USDC', { lifecycle: 'closed' });
+
+        const res = await invoke(app, 'DELETE /api/:exchange/funds/:pair', {
+          params: { exchange: 'coinbase', pair: 'eth-usdc' },
+        });
+
+        assert.equal(res.statusCode, 200, JSON.stringify(res.body));
+        assert.deepEqual(evict.mock.calls.map((call) => call.arguments), [['coinbase', 'ETH-USDC']]);
+        assert.deepEqual(request.mock.calls.map((call) => call.arguments),
+          [['regime:fund-removed', {}, 'coinbase', 'ETH-USDC']]);
+      });
+    }
+
     it('keeps a fund defined in the BASE config deleted across a fresh config load', async () => {
       writeRegimeState('coinbase', 'ETH-USDC', { lifecycle: 'closed' });
       const { app, fsMocks } = setup();

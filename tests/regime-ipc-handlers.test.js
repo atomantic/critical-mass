@@ -239,6 +239,23 @@ describe('regime reopen IPC', () => {
     assert.equal(emitted.mock.callCount(), 0);
   });
 
+  it('restarts passive market data for a reopened stopped fund', async () => {
+    const startPassiveMarketData = mock.fn();
+    const call = register({
+      LIFECYCLE,
+      isDryRunFund: () => false,
+      loadFundRegimeState: () => makeSaved(),
+      saveFundRegimeState: () => {},
+      getFundConfig: () => ({}),
+      ioProxy: { emit: () => {} },
+      logger: () => ({ info: () => {} }),
+      fundLabel: () => 'test',
+      startPassiveMarketData,
+    });
+    assert.equal((await call(channel)).success, true);
+    assert.deepEqual(argsOf(startPassiveMarketData), [[EXCHANGE, PAIR]]);
+  });
+
   it('reopens a stopped draining fund on disk', async () => {
     const saved = makeSaved('draining');
     const persisted = mock.fn();
@@ -591,6 +608,30 @@ describe('regime query IPC', () => {
       assert.deepEqual(argsOf(loadLedger), [[EXCHANGE, PAIR]]);
     });
   }
+});
+
+describe('regime fund removed IPC', () => {
+  const channel = IPC_CHANNELS.REGIME_FUND_REMOVED;
+
+  it('cleans up a fund that is no longer configured', async () => {
+    const cleanupClosedFund = mock.fn(async () => {});
+    const call = register({ resolvePair: () => assert.fail('a removed fund cannot be resolved'), cleanupClosedFund });
+    assert.deepEqual(await call(channel), { success: true, exchange: EXCHANGE, pair: 'cro_usd' });
+    assert.deepEqual(argsOf(cleanupClosedFund), [[EXCHANGE, 'cro_usd']]);
+  });
+
+  it('refuses a malformed pair or a fund with a running engine', async () => {
+    const handlers = new Map();
+    registerRegimeIpcHandlers({ onRequest: (name, handler) => handlers.set(name, handler) }, {
+      regimeEngines: new Map([[fundKey(EXCHANGE, PAIR), {}]]),
+      fundKey,
+      cleanupClosedFund: () => assert.fail('must not clean up'),
+    });
+    for (const pair of [undefined, '../../x']) {
+      assert.equal((await handlers.get(channel)({}, EXCHANGE, pair)).statusCode, 400);
+    }
+    assert.equal((await handlers.get(channel)({}, EXCHANGE, PAIR)).statusCode, 409);
+  });
 });
 
 describe('regime dry-run reset IPC', () => {
