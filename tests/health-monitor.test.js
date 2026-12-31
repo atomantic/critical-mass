@@ -676,17 +676,12 @@ describe('Adapter instrumentation', () => {
     const adapter = {
       getCandles: () => Promise.resolve([]),
     };
-    const wrapped = instrumentAdapterForHealth(adapter, monitor);
 
     const err = Object.assign(new Error('Rate limit exceeded'), { status: 429 });
     adapter.getCandles = () => Promise.reject(err);
     const wrappedWithError = instrumentAdapterForHealth(adapter, monitor);
 
-    try {
-      await wrappedWithError.getCandles();
-    } catch (e) {
-      assert.ok(e === err);
-    }
+    await assert.rejects(wrappedWithError.getCandles(), (e) => e === err);
     assert.ok(recordedRateLimit);
   });
 
@@ -706,11 +701,7 @@ describe('Adapter instrumentation', () => {
     adapter.getOrderFills = () => Promise.reject(err);
     const wrapped = instrumentAdapterForHealth(adapter, monitor);
 
-    try {
-      await wrapped.getOrderFills('order-id');
-    } catch (e) {
-      assert.ok(e === err);
-    }
+    await assert.rejects(wrapped.getOrderFills('order-id'), (e) => e === err);
     assert.ok(recordedAuthDenial);
     assert.equal(authDenialMessage, 'Unauthorized');
   });
@@ -768,11 +759,7 @@ describe('Adapter instrumentation', () => {
       getOrderFills: () => Promise.reject(new Error('Network error')),
     };
     const wrappedErr = instrumentAdapterForHealth(errAdapter, monitor);
-    try {
-      await wrappedErr.getOrderFills('order-id');
-    } catch (e) {
-      // Expected
-    }
+    await assert.rejects(wrappedErr.getOrderFills('order-id'), /Network error/);
     assert.equal(latencies.length, 2);
   });
 
