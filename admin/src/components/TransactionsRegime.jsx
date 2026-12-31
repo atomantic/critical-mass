@@ -28,6 +28,7 @@ import { useRegisterFillsRefresh } from './shell/FundLedgerHealthContext'
 import { formatHttpStatusError, formatOperatorErrorText } from '../utils/formatOperatorError.mjs'
 import { BANNER_PRIORITY } from '../utils/bannerPriority.mjs'
 import { RouterContext } from '../lib/routerContext'
+import { useToast } from './useToast'
 
 const EMPTY_SUMMARY = { totalBuys: 0, totalSells: 0, totalAssetBought: 0, totalBtcSold: 0, totalFees: 0, totalPnL: 0, totalHoldbackBtc: 0, totalHoldbackValue: 0 }
 const EMPTY_PAGE = { page: 0, pageCount: 1, total: 0, start: 0, end: 0, hasPrev: false, hasNext: false }
@@ -78,6 +79,7 @@ function parseDownloadFilename(headerValue, fallback) {
 
 function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
   const router = useContext(RouterContext)
+  const { addToast } = useToast()
   const cycleFilterId = useId()
   const idSearchInputId = useId()
   const fromDateId = useId()
@@ -277,19 +279,29 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
 
   const handleCopyId = useCallback(async (text, rowKey) => {
     if (!text) return
-    try {
-      if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(text)
-      }
-      setCopiedKey(rowKey)
+    const reportCopyFailure = (message) => {
+      // A failed copy must not leave a stale "Copied" check on any row.
       if (copyTimerRef.current) clearTimeout(copyTimerRef.current)
-      copyTimerRef.current = setTimeout(() => {
-        setCopiedKey(null)
-      }, 1500)
-    } catch {
-      // Clipboard write may be unavailable in non-secure contexts; fail quietly.
+      setCopiedKey(null)
+      addToast({ type: 'error', title: 'Copy Failed', message })
     }
-  }, [])
+    if (!navigator.clipboard?.writeText) {
+      // Clipboard API is only exposed in secure contexts (HTTPS or localhost).
+      reportCopyFailure('Copying needs HTTPS or localhost in this browser. Open Critical Mass from an HTTPS or localhost address to copy IDs.')
+      return
+    }
+    try {
+      await navigator.clipboard.writeText(text)
+    } catch (err) {
+      reportCopyFailure(err?.message || 'The ID could not be copied to the clipboard.')
+      return
+    }
+    setCopiedKey(rowKey)
+    if (copyTimerRef.current) clearTimeout(copyTimerRef.current)
+    copyTimerRef.current = setTimeout(() => {
+      setCopiedKey(null)
+    }, 1500)
+  }, [addToast])
 
   const handleExport = useCallback(async (format) => {
     if (exportDisabled || exportingFormat) return
