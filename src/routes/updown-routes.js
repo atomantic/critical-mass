@@ -42,7 +42,7 @@ const SWITCH_REFUSAL_STATUS = {
 
 /**
  * Run a contract/position edit, answering 409 with the reason while UpDown is
- * held on a source mismatch or an unreadable setting. Other failures propagate.
+ * held or switching sources. Other failures propagate.
  * @param {{status: (code: number) => any}} res
  * @param {() => void} edit
  * @returns {boolean} whether the edit ran
@@ -52,8 +52,13 @@ const unlessHeld = (res, edit) => {
     edit();
     return true;
   } catch (err) {
-    if (err?.code !== 'UPDOWN_HELD') throw err;
-    res.status(409).json({ success: false, error: err.message });
+    if (err?.code === 'UPDOWN_SWITCH_BUSY') {
+      res.status(409).json({ success: false, error: err.message, code: err.code });
+    } else if (err?.code === 'UPDOWN_HELD') {
+      res.status(409).json({ success: false, error: err.message });
+    } else {
+      throw err;
+    }
     return false;
   }
 };
