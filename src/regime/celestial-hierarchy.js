@@ -624,11 +624,11 @@ const buildBodyBuyOrders = (position) => Object.fromEntries(
 
 /**
  * Shallow copy of a position for the status payload, without the per-body
- * history that no status reader uses. The source position is left untouched.
+ * history and ATH cache that no status reader uses. The source position is left untouched.
  */
 const omitBodyHistory = (position) => {
   if (!position) return position;
-  const { celestialBodies: _bodies, completedMergeTps: _mergeTps, ...rest } = position;
+  const { celestialBodies: _bodies, completedMergeTps: _mergeTps, athCache: _athCache, ...rest } = position;
   return rest;
 };
 
