@@ -32,7 +32,7 @@ const { validateConfigUpdate } = require('../schema-validate');
 const { validateAndSanitizeRegimeConfig } = require('../config/config-validator');
 const { EXCHANGE_CONFIG_SCHEMA } = require('../config/settings/exchange');
 const { prepareConfigUpdate, persistConfigUpdate } = require('./config-update');
-const { asyncRoute, fundRoute, createIPCResolver, sendValidationErrors } = require('./route-utils');
+const { asyncRoute, fundRoute, createIPCResolver, engineError, sendValidationErrors } = require('./route-utils');
 
 /**
  * Tag a rejected promise's error with an HTTP status before rethrowing, so
@@ -351,7 +351,15 @@ module.exports = (app, deps) => {
       if (!status) throw err;
       return res.status(status).json({ success: false, error: err.message });
     }
-    exchangeLogger(exchange, pair, '/api/:exchange/funds/:pair').info(`ℹ️ 🗑️  [${exchange}/${pair}] Fund removed from config`, { action: 'remove-fund' });
+    const logger = exchangeLogger(exchange, pair, '/api/:exchange/funds/:pair');
+    logger.info(`ℹ️ 🗑️  [${exchange}/${pair}] Fund removed from config`, { action: 'remove-fund' });
+    regimeStateStore.evictFundRegimeStateReadOnly(exchange, pair);
+    // Awaited so the engine is done writing this fund's directory before the
+    // operator is told to move it. An engine that is down holds nothing.
+    const cleanup = await getIPC(exchange).request(IPC_CHANNELS.REGIME_FUND_REMOVED, {}, exchange, pair).catch(engineError);
+    if (cleanup?.success === false) {
+      logger.warn(`⚠️ [${exchange}/${pair}] Engine did not release the removed fund: ${cleanup.error}`, { action: 'remove-fund', error: cleanup.error });
+    }
     res.json({
       success: true,
       exchange,

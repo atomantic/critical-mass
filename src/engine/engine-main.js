@@ -29,7 +29,9 @@ const {
   getRegimeConfig,
   getFundsForExchange,
   resolveConfiguredPair,
+  isDryRunFund,
 } = require('../config/config-utils');
+const dryRunState = require('./dry-run-state');
 const { createRegimeEngine } = require('../regime/regime-engine');
 const {
   startMarketDataService,
@@ -200,6 +202,26 @@ const runEngine = ({ proc = process } = {}) => {
     return getStandaloneLedger(exchange, resolvedPair);
   };
 
+  /** A fund saved as closed has nothing to watch. An unreadable state reads as not closed. */
+  const isFundClosed = (exchange, pair) => {
+    const state = isDryRunFund(exchange, pair)
+      ? dryRunState.peekState(exchange, pair)
+      : loadFundRegimeStateReadOnlySafe(exchange, pair).state;
+    return state?.position?.lifecycle === LIFECYCLE.CLOSED;
+  };
+
+  /**
+   * Drop everything this process keeps for a closed or removed fund. The pair is
+   * not resolved against config: a removed fund is no longer there. The chart
+   * buffer flush comes last, so everything else is gone before the first await.
+   */
+  const cleanupClosedFund = async (exchange, pair) => {
+    stopMarketDataService(exchange, pair);
+    standaloneLedgers.delete(fundKey(exchange, pair));
+    manualTradeStores.delete(fundKey(exchange, pair));
+    await removeChartDataBuffer(exchange, pair);
+  };
+
   // ============ Engine Callbacks ============
 
   const wireMarketDataCallbacks = (exchange, pair) => {
@@ -216,6 +238,19 @@ const runEngine = ({ proc = process } = {}) => {
     const result = await startMarketDataService(exchange, pair);
     if (result?.success) wireMarketDataCallbacks(exchange, pair);
     return result;
+  };
+
+  /** Watch a stopped fund's market, without holding up the caller. */
+  const startPassiveMarketData = (exchange, pair) => {
+    const regimeConfig = getRegimeConfig(exchange, pair);
+    if (!regimeConfig || Object.keys(regimeConfig).length === 0 || isFundClosed(exchange, pair)) return;
+    const label = fundLabel(exchange, pair);
+    const fundLogger = engineLogger(exchange, pair);
+    fundLogger.info(`ℹ️ 📊 [${label}] Starting market data service...`);
+    startMarketDataServiceWithCallbacks(exchange, pair)
+      .catch((err) => {
+        fundLogger.warn(`⚠️ [${label}] Failed to start market data service: ${err.message}`, { error: err.message });
+      });
   };
 
   const createEngineCallbacks = (exchange, pair) => ({
@@ -257,16 +292,11 @@ const runEngine = ({ proc = process } = {}) => {
         fundLogger.error(`❌ [${label}] Error stopping engine after lifecycle close: ${err.message}`, { error: err.message });
       }
       regimeEngines.delete(key);
-      invalidateStandaloneLedger(exchange, pair);
-      manualTradeStores.delete(fundKey(exchange, pair));
-      // Free the chart buffer (with its periodic timers) and the market data
-      // service so we don't leak memory for dead funds. Operator can reopen
-      // and start the fund again later — both will be re-created on demand.
-      // Await the chart flush last: a fund restarted during it must keep its
-      // own running flag.
-      stopMarketDataService(exchange, pair);
+      // Operator can reopen and start the fund again later — everything is
+      // re-created on demand. Clear the running flag before the chart flush is
+      // awaited: a fund restarted during it must keep its own flag.
       saveRegimeRunningFlag(exchange, pair, false);
-      await removeChartDataBuffer(exchange, pair);
+      await cleanupClosedFund(exchange, pair);
       ioProxy.emit('regime:closed', { exchange, pair, isDryRun: engine.isDryRun });
     },
   });
@@ -294,6 +324,7 @@ const runEngine = ({ proc = process } = {}) => {
     createEngineCallbacks,
     startMarketDataService: startMarketDataServiceWithCallbacks,
     stopMarketDataService,
+    cleanupClosedFund,
     invalidateStandaloneLedger,
     saveRegimeRunningFlag,
     recoverPendingImport: recoverDcaImport,
@@ -314,8 +345,12 @@ const runEngine = ({ proc = process } = {}) => {
   backupRecovery = registerEngineBackupHandlers(ipcServer, {
     regimeEngines, getMarketFunds: getActiveMarketDataFunds,
     stopMarketServices: stopAllMarketDataServices, drainMarketStarts: drainMarketDataStarts,
-    drainPendingWrites, startMarketService: startMarketDataServiceWithCallbacks, drainStarts: async () => { await settleStarts(); },
+    drainPendingWrites, drainStarts: async () => { await settleStarts(); },
     pauseBuffers: shutdownAllBuffers, resumeBuffers: resumeAllBuffers,
+    // A status poll can auto-close a stopped fund during the pause.
+    startMarketService: async (exchange, pair) => (isFundClosed(exchange, pair)
+      ? { success: true }
+      : startMarketDataServiceWithCallbacks(exchange, pair)),
     // A gateway that dies mid-backup can never send backup-resume; the window
     // reopens the held fences and restarts paused producers itself once its
     // only client is gone.
@@ -381,6 +416,7 @@ const runEngine = ({ proc = process } = {}) => {
     createManualTradeImporter,
     stoppedFundWrites, invalidateStandaloneLedger,
     isStartInFlight, isStopInFlight,
+    cleanupClosedFund, startPassiveMarketData,
   });
 
   // ============ Startup ============
@@ -444,14 +480,7 @@ const runEngine = ({ proc = process } = {}) => {
       // Start passive market data service for funds whose engine isn't running
       // and that have no supervised start (the entry above exists synchronously).
       if (!regimeEngines.has(key) && !getStartStatus(exchange, fundPair)) {
-        const regimeConfig = getRegimeConfig(exchange, fundPair);
-        if (regimeConfig && Object.keys(regimeConfig).length > 0) {
-          fundLogger.info(`ℹ️ 📊 [${label}] Starting market data service...`);
-          startMarketDataServiceWithCallbacks(exchange, fundPair)
-            .catch((err) => {
-              fundLogger.warn(`⚠️ [${label}] Failed to start market data service: ${err.message}`, { error: err.message });
-            });
-        }
+        startPassiveMarketData(exchange, fundPair);
       }
     }
 

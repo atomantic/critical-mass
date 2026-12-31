@@ -39,6 +39,7 @@ const { createFundStartSupervisor, isTransientStartError } = require('./fund-sta
  * @property {(exchange: string, pair: string) => Object} createEngineCallbacks - Builds the callbacks handed to a new regime engine
  * @property {(exchange: string, pair: string) => Promise<MarketDataStartResult>} startMarketDataService - Starts the standalone market-data service with status forwarding
  * @property {(exchange: string, pair: string) => void} stopMarketDataService - Stops the fund's standalone market-data service, including a start still in flight
+ * @property {(exchange: string, pair: string) => Promise<void>} [cleanupClosedFund] - Drops everything the engine process keeps for a closed fund
  * @property {(exchange: string, pair: string) => void} invalidateStandaloneLedger - Drops the cached standalone fill ledger for a fund
  * @property {(exchange: string, pair: string, isRunning: boolean) => void} saveRegimeRunningFlag - Persists the fund's running flag to disk
  * @property {(exchange: string, pair: string) => {recovered: boolean}} [recoverPendingImport] - Completes/discards an interrupted DCA import; throws when the fund must stay offline (issue #860)
@@ -83,6 +84,7 @@ const registerEngineLifecycleHandlers = (registry, deps) => {
     invalidateStandaloneLedger,
     saveRegimeRunningFlag,
     stopMarketDataService,
+    cleanupClosedFund = async () => {},
     drainFundWrites = async () => ({ drained: true }),
     recoverPendingImport = () => ({ recovered: false }),
     isFundWriting = () => false,
@@ -250,7 +252,8 @@ const registerEngineLifecycleHandlers = (registry, deps) => {
         return { success: false, error: 'Engine cleanup failed — operator action required', needsOperator: true };
       }
       // A closed fund has nothing left to watch (mirrors onLifecycleClosed).
-      if (!startResult?.autoClosed) await restoreStandalone();
+      if (startResult?.autoClosed) await cleanupClosedFund(exchange, resolvedPair);
+      else await restoreStandalone();
       if (!isCurrent()) return { success: false, error: 'Engine start cancelled' };
       if (startResult?.autoClosed) {
         saveRegimeRunningFlag(exchange, resolvedPair, false);

@@ -102,6 +102,21 @@ describe('regime:status runtime behavior', () => {
     assert.deepEqual(emitted, [['regime:closed', { exchange: 'coinbase', pair: 'BTC-USD', isDryRun: true }]]);
   });
 
+  it('tears down an auto-closed fund and survives a failed chart flush', async () => {
+    const state = { position: { lifecycle: LIFECYCLE.DRAINING, totalAsset: 0, celestialBodies: [] } };
+    const cleaned = [];
+    const errors = [];
+    const { read, emitted } = makeStatusHandler({ state, guards: {
+      cleanupClosedFund: async (...args) => { cleaned.push(args); throw new Error('flush failed'); },
+      logger: () => ({ info() {}, warn: (message) => errors.push(message), error() {} }),
+    } });
+    assert.equal((await read()).success, true);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(cleaned, [['coinbase', 'BTC-USD']]);
+    assert.equal(emitted.length, 1);
+    assert.match(errors[0], /flush failed/);
+  });
+
   it('emits false for an auto-closed live fund', async () => {
     const state = { position: { lifecycle: LIFECYCLE.DRAINING, totalAsset: 0, celestialBodies: [] } };
     const { read, emitted } = makeStatusHandler({ state, configuredDryRun: false });
