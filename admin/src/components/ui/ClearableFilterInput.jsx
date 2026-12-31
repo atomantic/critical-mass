@@ -61,7 +61,8 @@ export default function ClearableFilterInput({
           inputClassName('compact'),
           'w-full',
           type === 'search' ? '[&::-webkit-search-cancel-button]:hidden' : '',
-          hasValue ? 'pr-8' : '',
+          'min-h-11 md:pointer-fine:min-h-0',
+          hasValue ? 'pr-11 md:pointer-fine:pr-8' : '',
           inputClass,
         ].filter(Boolean).join(' ')}
         {...rest}
@@ -73,7 +74,7 @@ export default function ClearableFilterInput({
           variant="quiet"
           size="xs"
           onClick={handleClear}
-          className="absolute right-0.5 text-gray-400 hover:text-white"
+          className="absolute right-0 md:pointer-fine:right-0.5 text-gray-400 hover:text-white"
         >
           ✕
         </IconButton>
