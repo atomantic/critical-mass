@@ -494,6 +494,7 @@ describe('ledger drift ownership classification', () => {
   });
 
   it('alerts ledger_drift once on onset and once when it clears, not on every sweep (issue #3093)', async (t) => {
+    const clock = useVirtualClock(t);
     captureLogs(t);
     const alerts = [];
     const listener = (event) => { if (event.type === 'ledger_drift') alerts.push(event); };
@@ -508,6 +509,8 @@ describe('ledger drift ownership classification', () => {
     assert.match(alerts[0].message, /missing from the ledger/);
     assert.equal(alerts[0].data.pair, TEST_PAIR);
 
+    // Plain-array history covers only fills strictly before the sweep starts.
+    await clock.advance(1);
     stubbedExchangeFills = [];
     await eng._test.sweepLedgerDrift();
     await eng._test.sweepLedgerDrift();
