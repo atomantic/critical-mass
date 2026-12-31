@@ -1160,6 +1160,29 @@ describe('createMacroRegime: candle reuse', () => {
     assert.deepEqual(signal(regime.getState()), signal(await fresh('coinbase')));
   });
 
+  it('fetches days directly on Gemini while the store holds only part of its history', async (t) => {
+    mockClock(t);
+    const source = exchange({ traits: GEMINI });
+    const history = { candles: daily().slice(-40, -1), health: 'sparse' };
+    const { regime } = await withStore(t, 'gemini', source.adapter, history);
+    assert.equal(source.spans('ONE_DAY').length, 1);
+    assert.deepEqual(signal(regime.getState()), signal(await fresh('gemini', { traits: GEMINI })));
+  });
+
+  it('does not reuse hourly or stored daily bars with a hole in them', async (t) => {
+    mockClock(t);
+    let hideHour = Math.floor(NOW / HOUR_MS) * HOUR_MS - 100 * HOUR_MS;
+    const source = exchange({ edit: (bars) => bars.filter(c => c.timestamp !== hideHour) });
+    const { regime } = await withStore(t, 'coinbase', source.adapter, { candles: daily().filter((_, i, all) => i !== all.length - 10) });
+    assert.equal(source.spans('ONE_DAY').length, 1);
+
+    // The exchange fills the hole in; the next poll must pick it up, not keep the hole.
+    hideHour = 0;
+    await regime.update();
+    assert.deepEqual(source.spans('ONE_HOUR'), [250, 250]);
+    assert.deepEqual(signal(regime.getState()), signal(await fresh('coinbase')));
+  });
+
   it('asks for the whole window again after a partial first response', async (t) => {
     mockClock(t);
     let partial = true;

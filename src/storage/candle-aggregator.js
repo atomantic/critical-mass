@@ -577,6 +577,7 @@ module.exports = {
   aggregateCandles,
   upsertCandles,
   joinTail,
+  isUnbroken,
   floorTimestamp,
   TIMEFRAMES,
   TIMEFRAME_KEYS,

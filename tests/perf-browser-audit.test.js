@@ -159,7 +159,7 @@ describe('real disposable browser fixture', () => {
     assert.equal(fs.existsSync(fixtureDir()), false);
   });
 
-  it('stops the in-flight UI build and removes its copy when aborted', async t => {
+  it('stops the in-flight UI build and removes its copy when aborted', { timeout: 30000 }, async t => {
     const fs = require('node:fs');
     const os = require('node:os');
     const path = require('node:path');
@@ -183,7 +183,7 @@ describe('real disposable browser fixture', () => {
     assert.equal(fs.existsSync(fixtureDir()), false);
   });
 
-  it('stops a gateway that just started and removes its copy when aborted', async t => {
+  it('stops a gateway that just started and removes its copy when aborted', { timeout: 30000 }, async t => {
     const fs = require('node:fs');
     const { startBrowserFixture } = require('../scripts/lib/perf-browser-fixture');
     const fixtureDir = captureTempDir(t);

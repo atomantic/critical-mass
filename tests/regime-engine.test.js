@@ -494,21 +494,24 @@ describe('updateMetrics marketState retention on empty candles (issue #584)', ()
         const newest = Math.floor(end / 60) * 60;
         return Array.from({ length: 240 }, (_, i) => ({
           timestamp: (newest - i * 60) * 1000, open: 100, high: 101, low: 99, close: 100, volume: 1,
-        }));
+        })).filter(c => c.timestamp >= start * 1000);
       },
     });
 
     engine._test.setRunning(true);
     await engine._test.updateMetrics();
+    const cold = engine._getMarketState().atr5m;
+    assert.ok(cold > 0, '5m metrics come from the 1m bars');
     await engine._test.updateMetrics();
-    assert.ok(engine._getMarketState().atr5m > 0, '5m metrics come from the 1m bars');
+    // The tail alone is too short for a 5m ATR, so this needs the held window.
+    assert.equal(engine._getMarketState().atr5m, cold);
     await engine.stop();
     engine._test.setRunning(true);
     await engine._test.updateMetrics();
 
     assert.deepEqual(requests.map(r => r.granularity), ['ONE_MINUTE', 'ONE_MINUTE', 'ONE_MINUTE']);
     assert.equal(requests[0].span, 14400);
-    assert.ok(requests[1].span <= 300, `tail only, got ${requests[1].span} s`);
+    assert.ok(requests[1].span > 0 && requests[1].span <= 300, `tail only, got ${requests[1].span} s`);
     assert.equal(requests[2].span, 14400);
   });
 });

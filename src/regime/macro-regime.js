@@ -15,7 +15,7 @@
 
 const { calculateEMA, clamp } = require('./volatility-utils');
 const { createLongTermCandleStore } = require('../storage/long-term-candle-store');
-const { upsertCandles, joinTail, floorTimestamp } = require('../storage/candle-aggregator');
+const { upsertCandles, joinTail, isUnbroken, floorTimestamp } = require('../storage/candle-aggregator');
 const { computeDailyRecoveryEmas } = require('./recovery-targets');
 const { computeDepressionScore } = require('./depression-score');
 
@@ -29,11 +29,11 @@ const HOURLY_SERIES = { granularity: 'ONE_HOUR', barSec: 3600, windowBars: 250 }
 const DAILY_SERIES = { granularity: 'ONE_DAY', barSec: 86400, windowBars: 30 };
 /**
  * Only a whole window may stand in for a fetch, so missing history is asked for again.
- * One bar short is allowed: an exchange may leave out the forming bar.
- * @param {unknown[]} bars
- * @param {{windowBars: number}} series
+ * One bar short is allowed: an exchange may leave out the forming bar. A hole is not.
+ * @param {{timestamp: number}[]} bars - Oldest first
+ * @param {{windowBars: number, barSec: number}} series
  */
-const isWholeWindow = (bars, { windowBars }) => bars.length >= windowBars - 1;
+const isWholeWindow = (bars, { windowBars, barSec }) => bars.length >= windowBars - 1 && isUnbroken(bars, barSec * 1000);
 const { createContextLogger } = require('../logger');
 
 /**
@@ -276,7 +276,9 @@ const createMacroRegime = (exchange, config, adapter, productId, getLivePrice = 
     const now = Date.now();
     const newestPublished = floorTimestamp(now, DAY_MS) - (adapter.closedCandlesOnly ? DAY_MS : 0);
     if ((all[all.length - 1]?.timestamp ?? 0) < newestPublished) return null;
-    // Match what a direct fetch returns, since EMA(20) depends on the series length.
+    // Match what a direct fetch returns, since EMA(20) depends on the series length: a
+    // range-ignoring exchange sends its whole history, so a part-filled store will not do.
+    if (adapter.ignoresCandleRange && store.getStats().health !== 'full') return null;
     const bars = adapter.ignoresCandleRange ? all : all.filter(c => c.timestamp >= now - DAILY_SERIES.windowBars * DAY_MS);
     return isWholeWindow(bars, DAILY_SERIES) ? bars : null;
   };
