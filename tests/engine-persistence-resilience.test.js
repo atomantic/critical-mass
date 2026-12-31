@@ -52,6 +52,8 @@ const TEST_PAIR = '__test532__';
 const FUND_DIR = isolatedData.fundDir('coinbase', TEST_PAIR);
 const STATE_FILE = path.join(FUND_DIR, 'regime-state.json');
 const CORRUPT_JSON = '{ "position": { "realizedPnL": 42, ';
+// The JSON parser quotes the file in its message for this one.
+const QUOTED_CORRUPT_JSON = '{"position":{"totalCost":$98765.43}}';
 
 after(() => isolatedData.cleanup());
 
@@ -65,6 +67,23 @@ const createTestConfig = (overrides = {}) => ({
   safeRecoveryMs: 0,
   ...overrides,
 });
+
+/** Capture `console.error`, where the engine logs a failed load. */
+const captureErrorLog = () => {
+  const lines = [];
+  mock.method(console, 'error', (line) => lines.push(String(line)));
+  return lines;
+};
+
+/** The alert is a fixed line; the full reason stays in the event data and the log. */
+const assertReasonKeptOutOfMessage = (event, logLines) => {
+  assert.match(event.message, /see (the )?engine log/);
+  assert.ok(!event.message.includes(STATE_FILE), event.message);
+  assert.doesNotMatch(event.message, /98765|Unexpected token/);
+  assert.ok(event.data.error.includes(STATE_FILE));
+  assert.match(event.data.error, /98765/);
+  assert.ok(logLines.some((line) => line.includes(STATE_FILE) && line.includes('98765')));
+};
 
 /**
  * Collect every trade event emitted while `run` executes.
@@ -311,7 +330,8 @@ describe('regime engine survives persistence failures', () => {
 
     // A second hand-edit, this time with a JSON typo — the exact workflow
     // SIGUSR1 exists for, and the one that used to kill the process.
-    fs.writeFileSync(STATE_FILE, `{ "position": { "celestialState": { "operatorMarker": "typo" } },`);
+    fs.writeFileSync(STATE_FILE, QUOTED_CORRUPT_JSON);
+    const logLines = captureErrorLog();
 
     // Deliver the signal for real: before the fix, a throw inside a
     // process.on('SIGUSR1') listener was an uncaughtException that took the
@@ -339,7 +359,8 @@ describe('regime engine survives persistence failures', () => {
     const reloadError = events.find((e) => e.data?.action === 'sigusr1-reload');
     assert.ok(reloadError, 'a failed reload must notify the operator');
     assert.equal(reloadError.type, 'error');
-    assert.match(reloadError.message, /is corrupted or unreadable/);
+    assert.match(reloadError.data.error, /is corrupted or unreadable/);
+    assertReasonKeptOutOfMessage(reloadError, logLines);
     assert.equal(
       engine._test.getPositionState().celestialState.operatorMarker,
       'repaired-by-hand',
@@ -348,9 +369,14 @@ describe('regime engine survives persistence failures', () => {
   });
 
   it('refuses to boot on a corrupt state file without crash-looping the process', async () => {
-    fs.writeFileSync(STATE_FILE, CORRUPT_JSON);
+    fs.writeFileSync(STATE_FILE, QUOTED_CORRUPT_JSON);
+    const logLines = captureErrorLog();
 
-    const result = await engine.start();
+    let result;
+    const events = await captureTradeEvents(async () => { result = await engine.start(); });
+    const startError = events.find((e) => e.data?.action === 'start');
+    assert.ok(startError, 'a blocked start must notify the operator');
+    assertReasonKeptOutOfMessage(startError, logLines);
 
     assert.equal(result.success, false, 'never boot on top of a zeroed position (issue #108)');
     assert.equal(result.needsOperator, true);

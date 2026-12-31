@@ -503,7 +503,8 @@ const createEngineStatePersistence = ({
       tradeEvents.emitTradeEvent(
         'error',
         exchange,
-        `State reload failed — engine still running on pre-signal state: ${err.message}`,
+        // The reason can quote a local path or the state file, so it stays out of the message.
+        'State reload failed — engine still running on pre-signal state; see the engine log for details',
         { action: 'sigusr1-reload', pair, error: err.message }
       );
       return false;

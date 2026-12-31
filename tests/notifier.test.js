@@ -12,9 +12,11 @@ const { fetchFixture, parseFixtureJson } = require('./helpers/fetch-fixture');
 const { describe, it, before, after, afterEach, mock } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 
 const configUtils = require('../src/config/config-utils');
+const { APP_ROOT, DATA_DIR } = require('../src/config/paths');
 const { NOTIFICATION_DEFAULTS } = require('../src/config/settings/notification');
 const { tradeEvents } = require('../src/trade-events');
 const { NOTIFICATION_EVENTS } = require('../shared/notification-events.mjs');
@@ -489,6 +491,66 @@ describe('createNotifier() integration (fs-mocked config, stubbed fetch)', () =>
     await sentinel.forcePoll();
     // 20 trade messages + 10 news alerts + 1 summary: far under the 200 cap, so none was dropped.
     assert.equal(notifier.getStats().queueDepth, 31);
+  });
+
+  /** Send one `error` event and return the text given to Telegram. */
+  const sentError = async (t, message) => {
+    enableBatchTimers(t);
+    setupFsMocks(RUNNING_CONFIG);
+    const calls = stubFetch();
+    notifier = createNotifier();
+    notifier.start();
+    emit('error', message);
+    t.mock.timers.tick(RUNNING_CONFIG.rateLimitMs);
+    await flushMicrotasks();
+    assert.equal(calls.length, 1);
+    return calls[0].body.text;
+  };
+
+  for (const code of ['ENOSPC', 'EACCES']) {
+    it(`shortens the data folder in an alert and keeps ${code} and the file name (#3724)`, async (t) => {
+      const text = await sentError(t, `State save failed: ${code}: open '${DATA_DIR}/coinbase/BTC-USDC/regime-state.json.ab.tmp'`);
+      assert.ok(text.includes(`${code}: open 'data/coinbase/BTC-USDC/regime-state.json.ab.tmp'`), text);
+      assert.ok(!text.includes(DATA_DIR));
+    });
+  }
+
+  it('shortens the install, temp and home folders, on whole path segments only (#3724)', async (t) => {
+    const home = '/Users/al.(x)+';
+    const tmp = os.tmpdir();
+    mock.method(os, 'homedir', () => home);
+    const text = await sentError(t, [
+      `${APP_ROOT}/server.js`,
+      `${tmp}/scratch`,
+      `${home}/notes`,
+      `cwd ${home}.`,
+      `glob ${home}* or ${home}— or (${home}|x)`,
+      `${home}ice/notes`,
+      `${home}.bak/notes`,
+      `${home}-old/notes`,
+      `${home}/work${tmp}/a`,
+    ].join('\n'));
+    assert.deepEqual(text.split('\n').slice(1), [
+      './server.js',
+      'tmp/scratch',
+      '~/notes',
+      'cwd ~.',
+      'glob ~* or ~— or (~|x)',
+      `${home}ice/notes`,
+      `${home}.bak/notes`,
+      `${home}-old/notes`,
+      `~/work${tmp}/a`,
+    ].map(escapeTelegramMarkdown));
+  });
+
+  it('leaves a home folder of / alone (#3724)', async (t) => {
+    mock.method(os, 'homedir', () => '/');
+    assert.match(await sentError(t, 'open /etc/hosts'), /open \/etc\/hosts$/);
+  });
+
+  it('still sends the alert when the home folder cannot be resolved (#3724)', async (t) => {
+    mock.method(os, 'homedir', () => { throw new Error('uv_os_homedir returned ENOENT'); });
+    assert.match(await sentError(t, `open ${DATA_DIR}/config.json`), /open data\/config\.json$/);
   });
 
   it('multiple events inside one rateLimitMs window produce exactly one fetch call', (t) => {
@@ -1097,6 +1159,26 @@ describe('createNotifier() integration (fs-mocked config, stubbed fetch)', () =>
     assert.equal(calls.length, 2);
     assert.match(calls[1].body.text, /Quiet hours digest \(2\)[\s\S]*HELD-ONE[\s\S]*HELD-TWO/);
     assert.equal(notifier.getStats().queueDepth, 0);
+  });
+
+  it('shortens local folders in messages held in quiet hours, on disk and in the digest (#3724)', async (t) => {
+    enableNightTimers(t);
+    setupFsMocks(QUIET_CONFIG);
+    keepStateFileReal();
+    const calls = stubFetch();
+    notifier = createNotifier();
+    notifier.start();
+    emit('buy_filled', `Could not read '${DATA_DIR}/coinbase/BTC-USDC/fills.json'`);
+
+    await flushNotifierState();
+    const saved = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8')).held[0].text;
+    assert.match(saved, /'data\/coinbase\/BTC-USDC\/fills\.json'/);
+    assert.ok(!saved.includes(DATA_DIR));
+
+    t.mock.timers.tick(5 * HOUR_MS);
+    await flushMicrotasks();
+    assert.match(calls[0].body.text, /'data\/coinbase\/BTC-USDC\/fills\.json'/);
+    assert.ok(!calls[0].body.text.includes(DATA_DIR));
   });
 
   it('caps held events at 200 and reports how many were dropped', async (t) => {
