@@ -176,19 +176,19 @@ const createEngineShutdown = ({
       // ledger (#1552). Same rule as stopFund/stop-all.
       const wasRunning = engineEntries.map(([, engine]) => {
         try {
-          return engine?.getStatus?.().isRunning === true;
+          return engine?.getStatus?.()?.isRunning === true;
         } catch {
           return false;
         }
       });
-      for (const [key, engine] of engineEntries) {
+      for (const [i, [key, engine]] of engineEntries.entries()) {
         shutdownLogger?.info?.(`ℹ️ Stopping regime engine for ${key}...`, { fundKey: key });
         const stopped = Promise.resolve().then(() => engine.stop());
         // An engine that is not running yet is still starting: its stop() first
         // awaits the start, which a slow exchange can hold for minutes. Bound that
         // join (the supervisor's shutdown flag fences the abandoned start) so it
         // cannot starve the drain/flush steps; running engines stay unbounded.
-        const starting = engine.getStatus && engine.getStatus().isRunning !== true;
+        const starting = Boolean(engine.getStatus) && !wasRunning[i];
         stopPromises.push(starting ? raceTimeout(stopped, startJoinTimeoutMs) : stopped);
       }
 

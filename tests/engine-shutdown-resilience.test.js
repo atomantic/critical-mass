@@ -330,6 +330,43 @@ describe('coinbase engine graceful shutdown', () => {
     assert.ok(callLog.some((c) => c.includes('Engine stop for eth-usdc still waiting')), 'abandoned stop logged');
   });
 
+  for (const [label, getStatus] of [
+    ['throws', () => { throw new Error('status unavailable'); }],
+    ['returns null', () => null],
+  ]) {
+    it(`still stops and flushes a running sibling when one fund's getStatus() ${label}`, async () => {
+      const callLog = [];
+      const exitCodes = [];
+      const coordinator = createEngineShutdown({
+        regimeEngines: new Map([
+          ['broken-usdc', {
+            getStatus,
+            stop: async () => callLog.push('broken-stop'),
+            flushForBackup: () => callLog.push('broken-flush'),
+          }],
+          ['btc-usdc', {
+            getStatus: () => ({ isRunning: true }),
+            stop: async () => callLog.push('btc-stop'),
+            flushForBackup: () => callLog.push('btc-flush'),
+          }],
+        ]),
+        ipcServer: { flush: async () => callLog.push('ipc-flush'), stop: () => callLog.push('ipc-stop') },
+        shutdownAllBuffers: () => callLog.push('shutdownAllBuffers'),
+        logger: { info: () => {}, error: (msg) => callLog.push(`error:${msg}`), warn: () => {} },
+        exit: (code) => exitCodes.push(code),
+        startJoinTimeoutMs: 1000,
+        watchdogMs: 5000,
+      });
+
+      await coordinator.shutdown('SIGTERM');
+
+      assert.deepEqual(exitCodes, [0], 'shutdown exits with code 0');
+      assert.ok(callLog.includes('btc-stop') && callLog.includes('btc-flush'), 'running sibling stopped and flushed');
+      assert.ok(callLog.includes('shutdownAllBuffers'), 'chart buffers flushed');
+      assert.ok(callLog.includes('ipc-flush') && callLog.includes('ipc-stop'), 'IPC flushed and closed');
+    });
+  }
+
   it('bounds a cancelStarts that waits on an in-flight start, as the supervisor cancelAll does', async () => {
     const callLog = [];
     const exitCodes = [];
