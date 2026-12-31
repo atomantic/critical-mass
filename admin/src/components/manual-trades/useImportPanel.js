@@ -62,6 +62,25 @@ export function useImportPanel({ exchange, pairQuery, unaccountedOrders, onImpor
     return computeMatchSuggestions(order, unaccountedOrders)
   }, [order, unaccountedOrders])
 
+  // A scan or dismissal can remove either order while the draft is open. Keep
+  // a draft only while its primary order is still importable, and discard a
+  // pair choice (including its reserves setting) as soon as that match goes.
+  // An in-flight submit owns its draft until the request settles.
+  useEffect(() => {
+    if (!importDraft || importing) return
+    const available = new Set(unaccountedOrders.map(item => item.orderId))
+    if (!available.has(importDraft.order.orderId)) {
+      setImportDraft(null)
+      return
+    }
+    if (importDraft.selectedMatch && (
+      !available.has(importDraft.selectedMatch.orderId)
+      || !matchSuggestions.some(suggestion => suggestion.orderId === importDraft.selectedMatch.orderId)
+    )) {
+      setImportDraft(draft => draft && ({ ...draft, selectedMatch: null, remainderAsReserves: false }))
+    }
+  }, [importDraft, importing, matchSuggestions, unaccountedOrders])
+
   const submitImport = async (path, body, importedIds) => {
     if (disabled || importingRef.current) return
     const release = acquireManualLock()
@@ -100,7 +119,7 @@ export function useImportPanel({ exchange, pairQuery, unaccountedOrders, onImpor
     if (!importDraft) return
     const { importTab, selectedMatch, remainderAsReserves, importMode, recoveryBuyPrice, existingBuyOrderId, createBody, importNote } = importDraft
     if (importTab === 'pair') {
-      if (!selectedMatch) return
+      if (!selectedMatch || !matchSuggestions.some(suggestion => suggestion.orderId === selectedMatch.orderId)) return
       const buyOrder = order.side === 'buy' ? order : selectedMatch
       const sellOrder = order.side === 'sell' ? order : selectedMatch
       return submitImport('manual-trade-pair', {
@@ -142,7 +161,7 @@ export function useImportPanel({ exchange, pairQuery, unaccountedOrders, onImpor
     const linkedBuyId = existingBuyOrderId.trim()
     let state
     if (importTab === 'pair') {
-      state = !selectedMatch
+      state = !selectedMatch || !matchSuggestions.some(suggestion => suggestion.orderId === selectedMatch.orderId)
         ? { disabled: true, label: 'Select a match' }
         : { disabled: false, label: 'Import Pair' }
     } else if (order.side === 'buy') {
