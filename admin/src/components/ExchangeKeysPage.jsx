@@ -99,11 +99,13 @@ export default function ExchangeKeysPage({ funds = [], onSave }) {
     }
   }, [fetchExchangeStatus])
 
-  const handleSaved = useCallback(() => {
-    setSaved(true)
-    void fetchExchangeStatus(selectedExchange)
+  // Only changes to the return target's own keys move the setup banner. Other tabs still refresh their badge.
+  const targetExchange = returnContext?.exchange || null
+  const handleKeysChanged = useCallback((exchange, { deleted }) => {
+    if (exchange === targetExchange) setSaved(!deleted)
+    void fetchExchangeStatus(exchange)
     onSave?.()
-  }, [fetchExchangeStatus, onSave, selectedExchange])
+  }, [fetchExchangeStatus, onSave, targetExchange])
 
   const exchangeFunds = funds.filter(fund => fund.name === selectedExchange)
 
@@ -150,7 +152,8 @@ export default function ExchangeKeysPage({ funds = [], onSave }) {
         key={selectedExchange}
         exchange={selectedExchange}
         funds={exchangeFunds}
-        onSave={handleSaved}
+        onSave={() => handleKeysChanged(selectedExchange, { deleted: false })}
+        onDelete={() => handleKeysChanged(selectedExchange, { deleted: true })}
       />
     </div>
   )
