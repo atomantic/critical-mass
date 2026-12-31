@@ -99,14 +99,16 @@ const createStartupRecovery = ({
   syncActiveCycleIdAfterRecalc, resyncLiveCycleCountersAfterRecalc,
 }) => {
   /**
-   * Check for orders that filled while offline
-   * @returns {Promise<{entriesFilled: number}>}
+   * Check for orders that filled while offline and return the initial
+   * open-order snapshot plus whether this phase mutated exchange orders.
+   * @returns {Promise<{entriesFilled: number, openOrders: import('../types').OpenOrder[], mutatedExchangeOrders: boolean}>}
    */
-  const checkOfflineOrderFills = async () => {
+  const checkOfflineOrderFillsInternal = async () => {
     const openOrders = await getAdapter().getOpenOrders(productId);
     const openOrderIds = new Set(openOrders.map(o => o.orderId));
 
     let entriesFilled = 0;
+    let mutatedExchangeOrders = false;
 
     // Check for celestial body TP orders that filled or were cancelled while offline
     // Prefetch order statuses for all body TPs no longer in openOrderIds in
@@ -133,6 +135,7 @@ const createStartupRecovery = ({
           ? knownTpCancelExecution(body, /** @type {import('../types').OrderDetails|null} */ (orderStatus))
           : null;
         if (knownExecution) {
+          mutatedExchangeOrders = true;
           getOrderExecutor().markSettled(body.tpOrderId);
           // bookTpCancelExecution contains its own failure (keeps the marker
           // and the TP identity for the reconcile retry).
@@ -144,6 +147,7 @@ const createStartupRecovery = ({
         // open orders during downtime). The interval reconciler would catch
         // this too, but only after reconcileIntervalMs.
         if (orderStatus && isCancelledStatus(orderStatus) && orderStatus.filledSize > 0) {
+          mutatedExchangeOrders = true;
           const tierCfg = celestialHierarchy.getTierConfig(body.tier);
           logger.info(
             `${tierCfg.emoji} [${exchange}] Body TP ${body.tpOrderId} ${orderStatus.status} while offline with ${orderStatus.filledSize} partial fill — routing through handleOrderFill`,
@@ -192,6 +196,7 @@ const createStartupRecovery = ({
 
         // Coinbase can report completion=100 before status flips to FILLED (#155).
         if (orderStatus && isFilledStatus(orderStatus)) {
+          mutatedExchangeOrders = true;
           const tierCfg = celestialHierarchy.getTierConfig(body.tier);
           logger.info(
             `${tierCfg.emoji} [${exchange}] Body TP ${body.tpOrderId} filled while offline — routing through handleOrderFill`,
@@ -223,7 +228,7 @@ const createStartupRecovery = ({
     const attachedTpIds = new Set(offlineBodies.map(body => body.tpOrderId));
     const retiredTpIds = [...completedMergeTpOrders.keys()]
       .filter(orderId => !openOrderIds.has(orderId) && !attachedTpIds.has(orderId));
-    await recoverRetiredTps(retiredTpIds);
+    if (await recoverRetiredTps(retiredTpIds)) mutatedExchangeOrders = true;
 
     // Check for entry orders that filled while offline
     const pendingEntries = getOrderExecutor().getPendingEntries();
@@ -244,6 +249,7 @@ const createStartupRecovery = ({
       const orderStatus = pendingStatusByOrderId.get(orderId) ?? null;
       const full = isFilledStatus(orderStatus);
       if (orderStatus && (full || (isCancelledStatus(orderStatus) && orderStatus.filledSize > 0))) {
+        mutatedExchangeOrders = true;
         logger.info(
           `✅ [${exchange}] Entry order ${orderId} filled while offline — routing through handleOrderFill`,
           { orderId, orderType: 'entry', status: orderStatus.status }
@@ -269,6 +275,15 @@ const createStartupRecovery = ({
       }
     }
 
+    return { entriesFilled, openOrders, mutatedExchangeOrders };
+  };
+
+  /**
+   * Check for orders that filled while offline
+   * @returns {Promise<{entriesFilled: number}>}
+   */
+  const checkOfflineOrderFills = async () => {
+    const { entriesFilled } = await checkOfflineOrderFillsInternal();
     return { entriesFilled };
   };
 
@@ -692,6 +707,7 @@ const createStartupRecovery = ({
 
   /** Reprice restored body orders only after all body tracking has been rebuilt. */
   const repriceStartupBodyTakeProfits = async (savedBodies) => {
+    let mutatedExchangeOrders = false;
     // Reprice any restored body TPs whose TP% exceeds the effective max
     // (fixes bodies that were placed with uncapped holdback floor), OR
     // that a manual buy extend flagged needsTpReprice while this engine
@@ -726,6 +742,7 @@ const createStartupRecovery = ({
           ? `TP% ${currentTpPct.toFixed(2)}% exceeds max ${bEffectiveMax.toFixed(2)}%`
           : 'extended by a manual buy import while stopped';
         logger.warn(`⚠️ [${exchange}] Body ${body.id.slice(-8)} needs TP reprice (${reason}) — cancelling and repricing`);
+        mutatedExchangeOrders = true;
         const oldTp = body.tpOrderId;
         const outcome = await cancelBodyTpForReplace(body, 'Startup reprice');
         if (outcome === 'cancelled') {
@@ -749,10 +766,16 @@ const createStartupRecovery = ({
         // retries this pass too.
       }
     }
+    return mutatedExchangeOrders;
   };
 
-  /** Restore body TP tracking and repair saved body metadata before repricing. */
-  const restoreStartupBodyTakeProfits = async (getOpenOrders) => {
+  /**
+   * Restore body TP tracking and repair saved body metadata before repricing.
+   * @param {() => Promise<import('../types').OpenOrder[]|null>|import('../types').OpenOrder[]|null} getOpenOrders
+   * @param {Map<string, import('../types').OpenOrder>|null} [openOrdersById]
+   * @returns {Promise<boolean>}
+   */
+  const restoreStartupBodyTakeProfits = async (getOpenOrders, openOrdersById = null) => {
     // Restore celestial body TP order tracking from saved state
     const savedBodies = positionState.celestialBodies || [];
     if (savedBodies.length > 0) {
@@ -786,10 +809,19 @@ const createStartupRecovery = ({
 
       const bodiesSnapshot = [...savedBodies];
       const bodiesWithTp = bodiesSnapshot.filter(body => body.tpOrderId);
-      /** @type {Map<object, {bodyStatus: import('../types').OrderDetails|null, bodyLookupFailed: boolean}>} */
+      /** @type {Map<object, {bodyStatus: import('../types').OrderDetails|import('../types').OpenOrder|null, bodyLookupFailed: boolean}>} */
       const bodyLookups = new Map();
-      for (let start = 0; start < bodiesWithTp.length; start += STARTUP_ORDER_LOOKUP_BATCH_SIZE) {
-        const batch = bodiesWithTp.slice(start, start + STARTUP_ORDER_LOOKUP_BATCH_SIZE);
+      const bodiesNeedingLookup = [];
+      for (const body of bodiesWithTp) {
+        const snapshotOrder = openOrdersById?.get(/** @type {string} */ (body.tpOrderId)) ?? null;
+        if (snapshotOrder && isOpenStatus(snapshotOrder) && !isFilledStatus(snapshotOrder)) {
+          bodyLookups.set(body, { bodyStatus: snapshotOrder, bodyLookupFailed: false });
+        } else {
+          bodiesNeedingLookup.push(body);
+        }
+      }
+      for (let start = 0; start < bodiesNeedingLookup.length; start += STARTUP_ORDER_LOOKUP_BATCH_SIZE) {
+        const batch = bodiesNeedingLookup.slice(start, start + STARTUP_ORDER_LOOKUP_BATCH_SIZE);
         const results = await Promise.all(batch.map(async (body) => {
           try {
             const bodyStatus = await getAdapter().getOrder(/** @type {string} */ (body.tpOrderId));
@@ -857,8 +889,9 @@ const createStartupRecovery = ({
       if (restoredBodies > 0) logger.info(`🌌 [${exchange}] Restored ${restoredBodies} celestial body TP orders`);
       if (expiredBodies > 0) logger.warn(`⚠️ [${exchange}] ${expiredBodies} body TP orders need re-placement`);
 
-      await repriceStartupBodyTakeProfits(savedBodies.filter(body => !uncertainBodyIds.has(body.id)));
+      return repriceStartupBodyTakeProfits(savedBodies.filter(body => !uncertainBodyIds.has(body.id)));
     }
+    return false;
   };
 
   /**
@@ -1122,8 +1155,10 @@ const createStartupRecovery = ({
   /**
    * Ask the exchange about retired take-profits and book what the ledger lacks.
    * @param {string[]} orderIds
+   * @returns {Promise<boolean>} True if any retired TP fill booking was invoked
    */
   const recoverRetiredTps = async (orderIds) => {
+    let bookedAny = false;
     for (let start = 0; start < orderIds.length; start += STARTUP_ORDER_LOOKUP_BATCH_SIZE) {
       const batch = orderIds.slice(start, start + STARTUP_ORDER_LOOKUP_BATCH_SIZE);
       const statuses = await Promise.all(batch.map(orderId =>
@@ -1137,6 +1172,7 @@ const createStartupRecovery = ({
         const bookedSize = fillLedger.getSellBooking(orderId)?.bookedSize ?? 0;
         if (status.filledSize > 0 && status.filledSize <= bookedSize + 1e-9
           && !fillLedger.getUnbookedSellFills(orderId).length) continue;
+        bookedAny = true;
         try {
           await handleOrderFill(normalizeOrderStatusToFillData(orderId, 'sell', status));
         } catch (err) {
@@ -1145,6 +1181,7 @@ const createStartupRecovery = ({
         }
       }
     }
+    return bookedAny;
   };
 
   /**
@@ -1439,13 +1476,19 @@ const createStartupRecovery = ({
     }
 
     // Check for orders that filled while we were offline (non-critical, continue on error)
-    const offlineFills = await checkOfflineOrderFills().catch(err => {
+    const offlineFills = await checkOfflineOrderFillsInternal().catch(err => {
       logger.warn(`⚠️ [${exchange}] Failed to check offline fills: ${err.message}`, { error: err.message });
-      return { entriesFilled: 0 };
+      return { entriesFilled: 0, openOrders: null, mutatedExchangeOrders: false };
     });
     if (offlineFills.entriesFilled > 0) {
       logger.info(`📋 [${exchange}] Processed offline fills: entries=${offlineFills.entriesFilled}`);
     }
+    const initialOpenOrders = Array.isArray(offlineFills.openOrders) ? offlineFills.openOrders : null;
+    /** @type {Map<string, import('../types').OpenOrder>|null} */
+    const openOrdersById = initialOpenOrders
+      ? new Map(initialOpenOrders.filter(o => o?.orderId).map(o => [o.orderId, o]))
+      : null;
+    let startupMutatedExchangeOrders = offlineFills.mutatedExchangeOrders;
 
     // Get current price and re-evaluate position. A ticker without a usable
     // price (adapter throws PRICE_UNAVAILABLE) skips the re-evaluation, as a
@@ -1460,17 +1503,23 @@ const createStartupRecovery = ({
       reEvaluateAfterDowntime(currentPrice);
     }
 
-    // Fetch the open book only if a saved body TP looks terminal, once per pass.
-    let startupTpOpenOrders;
+    // Reuse the initial open-order snapshot when a saved body TP looks terminal;
+    // only fetch lazily if the initial snapshot was unavailable.
+    /** @type {Promise<import('../types').OpenOrder[]|null>|import('../types').OpenOrder[]|null} */
+    let startupTpOpenOrders = initialOpenOrders;
     const getStartupTpOpenOrders = () => startupTpOpenOrders ??= lookupOrNull(
       'getOpenOrders', productId, getAdapter().getOpenOrders(productId)
     );
 
-    await restoreStartupBodyTakeProfits(getStartupTpOpenOrders);
+    const repricedBodyTakeProfits = await restoreStartupBodyTakeProfits(getStartupTpOpenOrders, openOrdersById);
+    if (repricedBodyTakeProfits) startupMutatedExchangeOrders = true;
 
     // Rectify sell orders on the exchange that we lost track of: adopt or
-    // cancel this fund's own, leave everyone else's alone.
-    const exchangeOpenOrders = await getAdapter().getOpenOrders(productId);
+    // cancel this fund's own, leave everyone else's alone. Reuse the initial
+    // snapshot unless it failed or an earlier startup phase mutated exchange orders.
+    const exchangeOpenOrders = initialOpenOrders !== null && !startupMutatedExchangeOrders
+      ? initialOpenOrders
+      : await getAdapter().getOpenOrders(productId);
     await rectifyUntrackedExchangeSells(exchangeOpenOrders);
 
     // Repair historical fill annotations (orphan recovery, size fuzzy-match, -recovered- cycle rewrites)
