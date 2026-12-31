@@ -41,9 +41,14 @@ function runHookFor(t, files, change) {
 
   const repo = path.join(root, 'repo');
   fs.mkdirSync(repo);
+  // Empty global config and no system config, so a user's core.hooksPath cannot leak into the fixture.
+  const emptyConfig = path.join(root, '.empty-gitconfig');
+  fs.writeFileSync(emptyConfig, '');
   const env = cleanEnv({
     PATH: `${stubDir}${path.delimiter}${process.env.PATH}`,
     NPM_STUB_LOG: log,
+    GIT_CONFIG_GLOBAL: emptyConfig,
+    GIT_CONFIG_NOSYSTEM: '1',
   });
   git(repo, ['init', '-q'], env);
   git(repo, ['config', 'user.name', 'Hook Test'], env);
