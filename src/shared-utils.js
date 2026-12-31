@@ -152,6 +152,22 @@ const shouldAutoResumeRegime = (exchange, pair) => {
 };
 
 /**
+ * Async counterpart of `shouldAutoResumeRegime` for gateway GET routes.
+ * @param {string} exchange
+ * @param {string} [pair]
+ * @returns {Promise<boolean>}
+ */
+const shouldAutoResumeRegimeAsync = async (exchange, pair) => {
+  const flagPath = getRegimeRunningFlagPath(exchange, pair);
+  try {
+    await fs.promises.access(flagPath);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+/**
  * Derive decimal precision from an increment/tick-size value.
  * Handles non-power-of-10 increments (e.g. 0.0025 → 4) by inspecting
  * the string representation rather than using log10.
@@ -389,6 +405,7 @@ module.exports = {
   getRegimeRunningFlagPath,
   saveRegimeRunningFlag,
   shouldAutoResumeRegime,
+  shouldAutoResumeRegimeAsync,
   incrementToDecimals,
   floorToIncrement,
   fmtCurrency,

@@ -18,7 +18,7 @@ const fs = require('fs');
 const path = require('path');
 const { resolveFundDataDir, getFundDataDir } = require('../config/fund-paths');
 const { atomicWriteSync } = require('../storage/durable-write');
-const { statSignature } = require('../storage/fund-state-storage');
+const { statSignature, statSignatureAsync } = require('../storage/fund-state-storage');
 const { quarantineFile } = require('../storage/state-file-quarantine');
 const { fundKey: composeFundKey } = require('../shared-utils');
 const { createContextLogger } = require('../logger');
@@ -241,8 +241,26 @@ const loadState = (exchange, pair) => {
   return fundState;
 };
 
-/** @type {Map<string, {mtimeMs: number, size: number, state: ExchangeDryRunState|null}>} */
+const MAX_PEEK_CACHE_ENTRIES = 256;
+
+/** @type {Map<string, {signature: string, state: ExchangeDryRunState|null}>} */
 const peekCache = new Map();
+
+/**
+ * Bounded LRU-style insert into `peekCache` to prevent unbounded growth if funds
+ * are removed from config.
+ * @param {string} stateFile
+ * @param {{signature: string, state: ExchangeDryRunState|null}} entry
+ */
+const setBoundedPeekCache = (stateFile, entry) => {
+  if (peekCache.has(stateFile)) {
+    peekCache.delete(stateFile);
+  } else if (peekCache.size >= MAX_PEEK_CACHE_ENTRIES) {
+    const oldest = peekCache.keys().next().value;
+    if (oldest !== undefined) peekCache.delete(oldest);
+  }
+  peekCache.set(stateFile, entry);
+};
 
 /**
  * Read-only view of a fund's saved state for status display (#2648). Unlike
@@ -255,23 +273,59 @@ const peekCache = new Map();
  */
 const peekState = (exchange, pair) => {
   const stateFile = getStateFile(exchange, pair);
-  let stat;
-  try {
-    stat = fs.statSync(stateFile);
-  } catch {
+  const signature = statSignature(stateFile);
+  if (signature === null) {
     peekCache.delete(stateFile);
     return null;
   }
   const cached = peekCache.get(stateFile);
-  if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) return cached.state;
-  let state = null;
-  try {
-    const payload = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
-    if (payload?.version === STATE_VERSION) state = payload.state ?? null;
-  } catch {
-    state = null;
+  if (cached && cached.signature === signature) {
+    setBoundedPeekCache(stateFile, cached);
+    return cached.state;
   }
-  peekCache.set(stateFile, { mtimeMs: stat.mtimeMs, size: stat.size, state });
+  peekCache.delete(stateFile);
+  let payload;
+  try {
+    payload = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
+  } catch {
+    return null;
+  }
+  if (payload?.version !== STATE_VERSION) return null;
+  const state = payload.state ?? null;
+  setBoundedPeekCache(stateFile, { signature, state });
+  return state;
+};
+
+/**
+ * Async counterpart of `peekState` for gateway GET routes. Checks stat metadata
+ * before reading content, never caches missing or corrupt files, and shares
+ * `peekCache` with `peekState`.
+ * @param {string} exchange - Exchange name
+ * @param {string} [pair] - Pair name
+ * @returns {Promise<ExchangeDryRunState|null>}
+ */
+const peekStateAsync = async (exchange, pair) => {
+  const stateFile = getStateFile(exchange, pair);
+  const signature = await statSignatureAsync(stateFile);
+  if (signature === null) {
+    peekCache.delete(stateFile);
+    return null;
+  }
+  const cached = peekCache.get(stateFile);
+  if (cached && cached.signature === signature) {
+    setBoundedPeekCache(stateFile, cached);
+    return cached.state;
+  }
+  peekCache.delete(stateFile);
+  let payload;
+  try {
+    payload = JSON.parse(await fs.promises.readFile(stateFile, 'utf8'));
+  } catch {
+    return null;
+  }
+  if (payload?.version !== STATE_VERSION) return null;
+  const state = payload.state ?? null;
+  setBoundedPeekCache(stateFile, { signature, state });
   return state;
 };
 
@@ -394,6 +448,7 @@ const forceSave = (exchange, exchangeState, pair) => {
 module.exports = {
   loadState,
   peekState,
+  peekStateAsync,
   saveState,
   clearState,
   forceSave,
