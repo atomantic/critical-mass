@@ -8,7 +8,6 @@ import ManualTrades from '../src/components/manual-trades/ManualTrades'
 import FillRecalculation from '../src/components/regime/FillRecalculation'
 import ReconcileLedgerDrawer from '../src/components/regime/ReconcileLedgerDrawer'
 import { mockApi } from './fixtures/vitestApi'
-import { deferred } from './fixtures/deferred'
 import { fakeRealtime } from './fixtures/fakeRealtime'
 
 vi.mock('../src/hooks/useTradeEvents', () => ({ useTradeEvents: () => {} }))
@@ -238,7 +237,7 @@ describe('ReconcileLedgerDrawer integration', () => {
   })
 
   it('closes on Escape and backdrop click when idle, and blocks close while recalculate is in flight', async () => {
-    const recalcPending = deferred()
+    const recalcPending = Promise.withResolvers()
     const onClose = vi.fn()
     mockApi([
       'GET /api/coinbase/regime/manual-trades?pair=BTC-USDC',
@@ -375,8 +374,8 @@ describe('ReconcileLedgerDrawer cross-operation lock and preview invalidation', 
   })
 
   it('disables sibling manual write actions during recalculation and disables recalculation during manual import', async () => {
-    const recalcPending = deferred()
-    const importPending = deferred()
+    const recalcPending = Promise.withResolvers()
+    const importPending = Promise.withResolvers()
     const api = mockApi([
       'GET /api/coinbase/regime/manual-trades?pair=BTC-USDC',
       'POST /api/coinbase/regime/unaccounted-fills?pair=BTC-USDC',
@@ -550,7 +549,7 @@ describe('ReconcileLedgerDrawer cross-operation lock and preview invalidation', 
   })
 
   it('discards a delayed preview response when invalidated by a manual mutation mid-flight', async () => {
-    const delayedPreview = deferred()
+    const delayedPreview = Promise.withResolvers()
     let callCount = 0
     mockApi([
       'POST /api/coinbase/regime/recalculate?pair=BTC-USDC',
@@ -602,7 +601,7 @@ describe('ReconcileLedgerDrawer cross-operation lock and preview invalidation', 
   })
 
   it('blocks Apply Changes in the same turn when batched right after Dismiss while preview is visible', async () => {
-    const dismissPending = deferred()
+    const dismissPending = Promise.withResolvers()
     let applyDispatches = 0
     let dismissDispatches = 0
     mockApi([
@@ -681,7 +680,7 @@ describe('ReconcileLedgerDrawer cross-operation lock and preview invalidation', 
   })
 
   it('blocks Dismiss in the same turn when batched right after Apply Changes', async () => {
-    const applyPending = deferred()
+    const applyPending = Promise.withResolvers()
     let applyDispatches = 0
     let dismissDispatches = 0
     mockApi([
@@ -753,7 +752,7 @@ describe('ReconcileLedgerDrawer cross-operation lock and preview invalidation', 
   })
 
   it('blocks manual import in the same turn when batched right after Apply Changes', async () => {
-    const applyPending = deferred()
+    const applyPending = Promise.withResolvers()
     let applyDispatches = 0
     let importDispatches = 0
     mockApi([

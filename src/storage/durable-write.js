@@ -68,11 +68,12 @@ const atomicWriteSync = (file, data, { mode = 0o600, preserveMode = false, exclu
 /**
  * Asynchronously publish flushed bytes atomically, then flush the directory
  * entry. Matches `atomicWriteSync` durability semantics without blocking the
- * main event loop.
+ * main event loop. Returns the `fs.Stats` captured from the flushed file
+ * handle before rename so callers can verify published file identity (dev/ino/size/mtimeMs).
  * @param {string} file
  * @param {string|Buffer} data
  * @param {{mode?: number, preserveMode?: boolean, exclusive?: boolean, temporaryPath?: string}} [options]
- * @returns {Promise<void>}
+ * @returns {Promise<fs.Stats>}
  */
 const atomicWrite = async (file, data, { mode = 0o600, preserveMode = false, exclusive = false, temporaryPath } = {}) => {
   let existingMode;
@@ -90,6 +91,7 @@ const atomicWrite = async (file, data, { mode = 0o600, preserveMode = false, exc
     if (preserveMode) await handle.chmod(existingMode ?? mode);
     await handle.writeFile(data);
     await handle.sync();
+    const publishedStat = await handle.stat();
     await handle.close();
     handle = undefined;
     if (exclusive) {
@@ -100,6 +102,7 @@ const atomicWrite = async (file, data, { mode = 0o600, preserveMode = false, exc
     }
     ownsTemporary = false;
     await fsyncDirAsync(path.dirname(file));
+    return publishedStat;
   } catch (error) {
     if (handle !== undefined) { try { await handle.close(); } catch {} }
     if (ownsTemporary) { try { await fs.promises.rm(temporary, { force: true }); } catch {} }

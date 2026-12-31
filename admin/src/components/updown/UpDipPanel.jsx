@@ -124,7 +124,7 @@ function StaleBacktest({ command, reason }) {
         </Button>
       </div>
       {showDetails && (
-        <div id={detailsId} className="rounded border border-amber-800/60 bg-gray-950/60 px-2.5 py-2 text-gray-300 space-y-1">
+        <div id={detailsId} className="rounded-sm border border-amber-800/60 bg-gray-950/60 px-2.5 py-2 text-gray-300 space-y-1">
           <div>Run from the app folder on the gateway machine:</div>
           <code className="block font-mono wrap-anywhere text-amber-200">{command}</code>
         </div>

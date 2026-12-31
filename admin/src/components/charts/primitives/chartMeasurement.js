@@ -43,10 +43,5 @@ export function pointInRect(clientX, clientY, rect) {
   return [clientX - rect.left, clientY - rect.top]
 }
 
-// Pointer position relative to the element the handler is attached to.
-export function localPoint(event) {
-  return pointInRect(event.clientX, event.clientY, event.currentTarget.getBoundingClientRect())
-}
-
 // Clip-path ids must be valid url(#…) fragments; React ids may contain other characters.
 export const svgId = (prefix, reactId) => `${prefix}-${reactId.replace(/[^\w-]/g, '')}`

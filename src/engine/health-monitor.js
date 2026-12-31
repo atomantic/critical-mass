@@ -531,9 +531,9 @@ const createHealthMonitor = (exchange, config, callbacks = {}) => {
 // WS/credential helpers are intentionally excluded — only rate-limited REST
 // calls should feed the latency/error/rate-limit SAFE-mode triggers.
 const INSTRUMENTED_REST_METHODS = [
-  'getCandles', 'getOrder', 'getOpenOrders', 'getOrderFills',
+  'getCandles', 'getOrder', 'getOrders', 'getOpenOrders', 'getOrderFills',
   'placeLimitBuy', 'placeLimitSell',
-  'cancelOrder', 'getAccountBalance', 'getCurrentPrice', 'getBidAsk', 'getProductIncrements',
+  'cancelOrder', 'cancelOrders', 'getAccountBalance', 'getCurrentPrice', 'getBidAsk', 'getProductIncrements',
 ];
 
 /**
@@ -553,9 +553,9 @@ const isRateLimitError = (err) =>
  * there must NOT clear the denial.
  */
 const AUTHENTICATED_REST_METHODS = new Set([
-  'getOrder', 'getOpenOrders', 'getOrderFills',
+  'getOrder', 'getOrders', 'getOpenOrders', 'getOrderFills',
   'placeLimitBuy', 'placeLimitSell',
-  'cancelOrder', 'getAccountBalance',
+  'cancelOrder', 'cancelOrders', 'getAccountBalance',
 ]);
 
 /** Calls whose refusal or success speaks for order entry, not just API access */

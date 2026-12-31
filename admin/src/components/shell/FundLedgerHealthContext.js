@@ -8,7 +8,7 @@ export const FundLedgerHealthContext = createContext({
   openReconcileDrawer: NOOP,
 })
 
-export function useFundLedgerHealth() {
+function useFundLedgerHealth() {
   return useContext(FundLedgerHealthContext)
 }
 

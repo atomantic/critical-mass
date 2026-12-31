@@ -7,7 +7,6 @@ import AIProviders from '../src/components/ai/Providers'
 import TradeHistory from '../src/components/updown/TradeHistory'
 import ScorecardAnalysis from '../src/components/updown/ScorecardAnalysis'
 import { mockApi, scorecardRoute } from './fixtures/vitestApi'
-import { deferred } from './fixtures/deferred'
 
 
 
@@ -32,7 +31,7 @@ it('AI Providers reports a failed providers read with Retry instead of "No provi
 it('AI Providers ignores a late providers response once a newer Retry read has answered', async () => {
   const reads = []
   mockApi(['GET /api/providers'], () => {
-    const read = deferred()
+    const read = Promise.withResolvers()
     reads.push(read)
     return read.promise
   })

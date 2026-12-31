@@ -102,10 +102,8 @@ function createSupervisor({
   let memoryTimer;
   /** @type {Promise<void> | undefined} */
   let stopRun;
-  /** @type {(code: number) => void} */
-  let resolveDone;
-  /** @type {Promise<number>} Resolves with the exit code once nothing is left to supervise. */
-  const done = new Promise((resolve) => { resolveDone = resolve; });
+  /** @type {PromiseWithResolvers<number>} Resolves with the exit code once nothing is left to supervise. */
+  const { promise: done, resolve: resolveDone } = Promise.withResolvers();
 
   /** Write to a container log unless it has stopped reading. @param {ContainerLog} containerLog @param {string} text */
   const writeBounded = (containerLog, text) => {

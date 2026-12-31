@@ -21,7 +21,6 @@ const engineMaintenance = require('../src/engine/engine-maintenance');
 const chartData = require('../src/storage/chart-data-buffer');
 const { createIsolatedDataDir } = require('./test-data-dir');
 const { useVirtualClock } = require('./virtual-clock');
-const { deferred } = require('./helpers/deferred');
 const { getExchangeKeysPath } = require('../src/config/fund-paths');
 require('../src/ledger/unaccounted-fills-jobs');
 require('../src/ipc/regime-ipc-handlers');
@@ -396,7 +395,7 @@ describe('IPC bind ownership and exchange startup', () => {
   });
 
   it('lifecycle-closed teardown stops the engine, clears its running flag, buffers and market service, then broadcasts regime:closed', async (t) => {
-    const chartRemovalGate = deferred();
+    const chartRemovalGate = Promise.withResolvers();
     const h = createHarness('coinbase', false, false, { chartRemovalGate });
     const done = h.run();
     t.after(() => h.ipc.stop());
@@ -641,7 +640,7 @@ describe('IPC bind ownership and exchange startup', () => {
 
 describe('engine stop handover', () => {
   it('refuses regime actions until the standalone service has taken over', async (t) => {
-    const handover = deferred();
+    const handover = Promise.withResolvers();
     let stopping = false;
     const marketData = {
       getMarketDataService: () => null,

@@ -600,7 +600,7 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep, random = M
   /**
    * Cancel an order
    * @param {string} orderId - Order ID (kept as string to preserve precision for large IDs)
-   * @returns {Promise<CancelResult>} Cancel result
+   * @returns {Promise<CancelResult>} Cancel result (with normalized terminal `order` when Gemini returns valid terminal fields)
    */
   adapter.cancelOrder = async (orderId) => {
     let result;
@@ -611,9 +611,31 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep, random = M
       throw err;
     }
 
-    return {
-      success: result.is_cancelled === true,
-    };
+    const success = result.is_cancelled === true;
+    if (result && typeof result === 'object' && !Array.isArray(result)
+      && isUsableOrderId(result.order_id)
+      && String(result.order_id) === String(orderId)
+      && result.is_live !== true) {
+      try {
+        const executedAmount = parseStrictNonNegativeDecimal(result.executed_amount);
+        if (executedAmount > 0) {
+          const avgPrice = parseStrictNonNegativeDecimal(result.avg_execution_price);
+          if (!(avgPrice > 0)) throw new Error('missing positive avg_execution_price');
+        }
+        if (result.original_amount !== undefined && result.original_amount !== null && String(result.original_amount).trim() !== '') {
+          parseStrictNonNegativeDecimal(result.original_amount);
+        }
+        const order = normalizeOrderDetail(result, executedAmount);
+        if (order.status === ORDER_STATUS.CANCELLED || order.status === ORDER_STATUS.FILLED) {
+          return { success, order };
+        }
+      } catch {
+        // Missing or malformed fill fields — fall back to plain ack/refusal so
+        // callers verify via getOrder instead of trusting partial data.
+      }
+    }
+
+    return { success };
   };
 
   /**

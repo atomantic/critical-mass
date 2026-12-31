@@ -5,7 +5,6 @@ const { EventEmitter } = require('node:events');
 const http = require('node:http');
 const express = require('express');
 const { createGatewayShutdown, closeGatewayListeners, SHUTDOWN_TIMEOUT_MS } = require('../src/gateway/gateway-shutdown');
-const { deferred } = require('./helpers/deferred');
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 const makeGateway = (overrides = {}) => {
@@ -53,7 +52,7 @@ describe('gateway shutdown owns admitted work', () => {
   });
 
   it('keeps IPC alive for a route promise even when its client disconnects', async () => {
-    const work = deferred();
+    const work = Promise.withResolvers();
     const { gateway, calls } = makeGateway();
     const app = express();
     app.use(gateway.middleware);
@@ -79,7 +78,7 @@ describe('gateway shutdown owns admitted work', () => {
   });
 
   it('rejects new requests immediately, before body parsing or authentication', async () => {
-    const work = deferred();
+    const work = Promise.withResolvers();
     const { gateway } = makeGateway();
     gateway.track(work.promise);
     const shutdown = gateway.shutdown('SIGTERM');
@@ -121,7 +120,7 @@ describe('gateway shutdown owns admitted work', () => {
   });
 
   it('exits once with failure on a hung task, without changing its recovery data', async () => {
-    const work = deferred();
+    const work = Promise.withResolvers();
     const recovery = { placementIntent: 'persisted' };
     const { gateway, calls } = makeGateway({ timeoutMs: 10 });
     gateway.track(work.promise);
@@ -147,7 +146,7 @@ describe('gateway shutdown owns admitted work', () => {
   });
 
   it('reports a producer stop failure without an unhandled rejection, still draining work and the notifier', async () => {
-    const work = deferred();
+    const work = Promise.withResolvers();
     const { gateway, calls } = makeGateway({ stopProducers: () => Promise.reject(new Error('persist failed')) });
     gateway.track(work.promise);
     const shutdown = gateway.shutdown('SIGTERM');
@@ -165,7 +164,7 @@ describe('gateway shutdown owns admitted work', () => {
   });
 
   it('waits for the realtime bus and every HTTP listener, including an already closed listener', async () => {
-    const socketClose = deferred();
+    const socketClose = Promise.withResolvers();
     const servers = [http.createServer(), http.createServer()];
     await Promise.all(servers.map((server) => new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))));
     let closed = false;
@@ -203,7 +202,7 @@ describe('gateway shutdown owns admitted work', () => {
 
   it('stopProducers runs all stops synchronously and awaits async producer flushes', async () => {
     const { stopProducers } = require('../src/gateway/gateway-features');
-    const flush = deferred();
+    const flush = Promise.withResolvers();
     const order = [];
     const result = stopProducers([
       ['first', () => { order.push('first'); }],

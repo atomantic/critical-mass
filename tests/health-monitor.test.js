@@ -976,3 +976,43 @@ describe('REST latency sample expiry', () => {
     assert.equal(monitor.getState().healthChecks.avgLatencyMs, 100);
   });
 });
+
+describe('instrumentAdapterForHealth — cancelOrders and getOrders instrumentation', () => {
+  it('records latency, latches AUTH_DENIED on 401/403, and clears AUTH_DENIED on success', async () => {
+    const monitor = createHealthMonitor('coinbase', createTestConfig());
+    monitor.recordWsStatus(true);
+    let failCancelAuth = true;
+    let failGetOrdersAuth = true;
+    const rawAdapter = {
+      cancelOrders: async (orderIds) => {
+        if (failCancelAuth) {
+          throw Object.assign(new Error('Coinbase API 401: Unauthorized'), { status: 401 });
+        }
+        return orderIds.map((orderId) => ({ orderId, success: true }));
+      },
+      getOrders: async (orderIds) => {
+        if (failGetOrdersAuth) {
+          throw Object.assign(new Error('Coinbase API 403: Forbidden'), { status: 403 });
+        }
+        return orderIds.map((orderId) => ({ orderId, status: 'CANCELLED', filledSize: 0 }));
+      },
+    };
+    const wrapped = instrumentAdapterForHealth(rawAdapter, monitor);
+
+    await assert.rejects(() => wrapped.cancelOrders(['ord-1', 'ord-2']), { status: 401 });
+    assert.equal(monitor.getState().mode, 'AUTH_DENIED', 'auth denial on cancelOrders must latch AUTH_DENIED');
+
+    failCancelAuth = false;
+    const res = await wrapped.cancelOrders(['ord-1', 'ord-2']);
+    assert.deepEqual(res, [{ orderId: 'ord-1', success: true }, { orderId: 'ord-2', success: true }]);
+    assert.equal(monitor.getState().mode, 'ACTIVE', 'authenticated cancelOrders success must clear AUTH_DENIED');
+
+    await assert.rejects(() => wrapped.getOrders(['ord-1', 'ord-2']), { status: 403 });
+    assert.equal(monitor.getState().mode, 'AUTH_DENIED', 'auth denial on getOrders must latch AUTH_DENIED');
+
+    failGetOrdersAuth = false;
+    const orders = await wrapped.getOrders(['ord-1', 'ord-2']);
+    assert.equal(orders.length, 2);
+    assert.equal(monitor.getState().mode, 'ACTIVE', 'authenticated getOrders success must clear AUTH_DENIED');
+  });
+});

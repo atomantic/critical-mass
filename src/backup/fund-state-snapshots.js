@@ -42,6 +42,7 @@ const FUND_STATE_SNAPSHOT_FILENAMES = [
 const FUND_STATE_CAPTURED_FILENAMES = [...FUND_STATE_SNAPSHOT_FILENAMES, PLACEMENT_INTENTS_FILENAME];
 
 const SNAPSHOT_CAPTURE_CONCURRENCY = 4;
+const SNAPSHOT_VALIDATION_CONCURRENCY = 4;
 const SNAPSHOT_FSYNC_CONCURRENCY = 8;
 
 const isSafeFundStateSegment = (value) => typeof value === 'string' && /^[A-Za-z0-9._-]+$/.test(value)
@@ -512,8 +513,8 @@ const newestSnapshotFirst = (a, b) => Date.parse(b.createdAt) - Date.parse(a.cre
 
 /**
  * List the hourly fund-state snapshots asynchronously, newest first.
- * Deduplicates concurrent cold-cache validations per snapshot key and validates
- * candidates sequentially to prevent unbounded I/O fan-out.
+ * Deduplicates concurrent cold-cache validations per snapshot key and bounds
+ * snapshot directory validation concurrency to prevent unbounded I/O fan-out.
  * @param {{paths?: {dataDir?: string, baseConfigFile?: string}, cached?: boolean}} [options]
  * @returns {Promise<Array<{snapshotId: string, createdAt: string, funds: Array<Object>, placementIntentsCaptured: boolean, sizeBytes: number}>>}
  */
@@ -521,15 +522,13 @@ const listFundStateBackupsAsync = async ({ paths: pathOverrides, cached = false 
   const paths = resolvePaths(pathOverrides);
   const names = await listSnapshotNamesAsync(paths);
   if (cached) evictStaleSnapshotCacheEntries(paths.fundStateBackupsDir, names);
-  const results = [];
-  for (const name of names) {
+  const entries = await mapWithConcurrency(names, SNAPSHOT_VALIDATION_CONCURRENCY, (name) => {
     const snapshotDir = path.join(paths.fundStateBackupsDir, name);
-    const built = cached
-      ? await getCachedSnapshotListingAsync(snapshotDir, name)
-      : await buildSnapshotListingAsync(snapshotDir, name);
-    if (built) results.push(built);
-  }
-  return results.sort(newestSnapshotFirst);
+    return cached
+      ? getCachedSnapshotListingAsync(snapshotDir, name)
+      : buildSnapshotListingAsync(snapshotDir, name);
+  });
+  return entries.filter((entry) => entry !== null).sort(newestSnapshotFirst);
 };
 
 /**
@@ -559,8 +558,7 @@ const getNewestFundStateBackupTimeAsync = async ({ paths: pathOverrides } = {}) 
   const paths = resolvePaths(pathOverrides);
   const names = await listSnapshotNamesAsync(paths);
   evictStaleSnapshotCacheEntries(paths.fundStateBackupsDir, names);
-  const candidates = [];
-  for (const name of names) {
+  const resolvedCandidates = await mapWithConcurrency(names, SNAPSHOT_VALIDATION_CONCURRENCY, async (name) => {
     const snapshotDir = path.join(paths.fundStateBackupsDir, name);
     const hit = snapshotListingCache.get(snapshotDir);
     if (hit) {
@@ -569,19 +567,19 @@ const getNewestFundStateBackupTimeAsync = async ({ paths: pathOverrides } = {}) 
         if (hit.key === baseKey) {
           const time = Date.parse(hit.entry.createdAt);
           if (Number.isFinite(time)) {
-            candidates.push({ name, snapshotDir, time, cachedHit: hit });
-            continue;
+            return { name, snapshotDir, time, cachedHit: hit };
           }
         }
       } catch {
         snapshotListingCache.delete(snapshotDir);
-        continue;
+        return null;
       }
       snapshotListingCache.delete(snapshotDir);
     }
     const time = await claimedSnapshotTimeAsync(snapshotDir);
-    if (Number.isFinite(time)) candidates.push({ name, snapshotDir, time, cachedHit: null });
-  }
+    return Number.isFinite(time) ? { name, snapshotDir, time, cachedHit: null } : null;
+  });
+  const candidates = resolvedCandidates.filter((candidate) => candidate !== null);
   candidates.sort((a, b) => b.time - a.time);
   for (const { name, snapshotDir, time, cachedHit } of candidates) {
     if (cachedHit) {
@@ -616,12 +614,12 @@ const pruneFundStateBackupsAsync = async (maxBackups, { paths: pathOverrides } =
     : GLOBAL_DEFAULTS.backup.fundStateMaxBackups;
   const names = await listSnapshotNamesAsync(paths);
   evictStaleSnapshotCacheEntries(paths.fundStateBackupsDir, names);
-  const backups = [];
-  for (const name of names) {
-    const entry = await getCachedSnapshotListingAsync(path.join(paths.fundStateBackupsDir, name), name);
-    if (entry) backups.push(entry);
-  }
-  backups.sort(newestSnapshotFirst);
+  const entries = await mapWithConcurrency(
+    names,
+    SNAPSHOT_VALIDATION_CONCURRENCY,
+    (name) => getCachedSnapshotListingAsync(path.join(paths.fundStateBackupsDir, name), name),
+  );
+  const backups = entries.filter((entry) => entry !== null).sort(newestSnapshotFirst);
   let pruned = 0;
   let validCount = backups.length;
   for (const backup of backups.slice(keep)) {
@@ -1035,7 +1033,6 @@ const restoreFundStateBackupAsync = async (snapshotId, exchange, pair, { logger 
 };
 
 module.exports = {
-  isSafeFundStateSegment,
   planAbsentFundStateAsync,
   planStoppedFunds,
   restoredArchiveFunds,

@@ -30,7 +30,7 @@ function ServiceIndicator({ state, label }) {
   const indicator = SERVICE_INDICATORS[state]
   if (!indicator) return null
   return (
-    <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded border text-xs font-medium ${indicator.badge}`}>
+    <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-sm border text-xs font-medium ${indicator.badge}`}>
       <span aria-hidden="true" className={`size-1.5 shrink-0 rounded-full ${indicator.dot}`} />
       <span>{label ?? indicator.label}</span>
     </span>

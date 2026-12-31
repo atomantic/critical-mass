@@ -43,11 +43,11 @@ afterEach(() => {
 describe('state storage owners', () => {
   it('splits every former facade export across the DCA, regime and storage owners without overlap', () => {
     // Only the legacy Simple DCA state reader remains (#2697); its transitions are gone.
-    const dcaExpected = ['createInitialState', 'getStateFile', 'loadState', 'migrateState', 'saveState'];
+    const dcaExpected = ['createInitialState', 'getStateFile', 'loadState', 'loadStateAsync', 'migrateState', 'saveState'];
     const regimeExpected = [
       'LIFECYCLE', 'closeDrainedEmptyPosition',
       'getRegimeStateFile', 'createInitialRegimePositionState', 'createInitialRegimeState', 'loadRegimeState',
-      'loadFundRegimeState', 'loadFundRegimeStateReadOnly', 'loadFundRegimeStateReadOnlySafe', 'evictFundRegimeStateReadOnly', 'loadRegimeStateSafe', 'returnPositionToActive', 'saveFundRegimeState',
+      'loadFundRegimeState', 'loadFundRegimeStateReadOnly', 'loadFundRegimeStateReadOnlySafe', 'loadFundRegimeStateReadOnlySafeAsync', 'evictFundRegimeStateReadOnly', 'loadRegimeStateSafe', 'returnPositionToActive', 'saveFundRegimeState',
     ];
     assert.deepEqual(Object.keys(dcaState).sort(), dcaExpected.sort());
     assert.deepEqual(Object.keys(regimeStateStore).sort(), regimeExpected.sort());

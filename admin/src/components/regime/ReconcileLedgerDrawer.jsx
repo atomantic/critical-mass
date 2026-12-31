@@ -194,7 +194,7 @@ function ReconcileLedgerDrawerBody({
         >
           <span className="flex items-center gap-2 min-w-0">
             <FeedbackIcon tone={feedback.tone} />
-            <span className="break-words">
+            <span className="wrap-break-word">
               {feedback.title ? <strong className="font-semibold">{feedback.title}: </strong> : null}
               {feedback.message}
             </span>

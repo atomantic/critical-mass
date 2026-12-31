@@ -117,7 +117,6 @@ const makeEngine = ({ bodies = [], adapter, executor } = {}) => {
   return eng;
 };
 
-const { deferred } = require('./helpers/deferred');
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
@@ -458,7 +457,8 @@ describe('#196 manualMergeBody — lock acquisition', () => {
     // check-then-set, into the awaited cancelBodyTpOrder call) before letting
     // the second one run — proving the lock acquisition itself serializes
     // concurrent callers, not just that a pre-set flag is honored.
-    const gate = deferred();
+    /** @type {PromiseWithResolvers<void>} */
+    const gate = Promise.withResolvers();
     // A single successful merge cancels BOTH bodies' existing TPs (source and
     // target) before placing one new consolidated TP — so 2 calls is the
     // expected count for exactly one merge. A leaked lock letting the busy
@@ -696,7 +696,8 @@ describe('merge-snapshot sell fill — failed live TP cancellation', () => {
 
 describe('#196 reconcileTick — holds the lock until every dispatched chain settles', () => {
   it('keeps reconcileInProgress true until the slowest pending chain resolves', async () => {
-    const pollDeferred = deferred();
+    /** @type {PromiseWithResolvers<void>} */
+    const pollDeferred = Promise.withResolvers();
     const eng = makeEngine({
       bodies: [], // no body TP polling; the entry-fill poll is the only pending chain
       executor: {
@@ -1265,8 +1266,10 @@ describe('ensureTakeProfitPlaced — yields while a merge, reconcile or fill is 
   beforeEach(() => { placedFor.length = 0; });
 
   it('places no TP for the roll-up source while the merge holds its lock, and only the merged body gets one', async () => {
-    const targetCancel = deferred();
-    const targetCancelStarted = deferred();
+    /** @type {PromiseWithResolvers<void>} */
+    const targetCancel = Promise.withResolvers();
+    /** @type {PromiseWithResolvers<void>} */
+    const targetCancelStarted = Promise.withResolvers();
     const eng = makeEngine({
       bodies: [makeBody('race-src', 50000, 0.01, 'tp-race-src'), makeBody('race-tgt', 51000, 0.02, 'tp-race-tgt')],
       executor: recordingExecutor({
@@ -1338,10 +1341,14 @@ describe('TP safety net and roll-ups across awaits (review round 1)', () => {
   });
 
   it('a merge that starts while the pass awaits body A, and is still running when A returns, gets no TP for its source', async () => {
-    const gateA = deferred();
-    const startedA = deferred();
-    const targetCancel = deferred();
-    const targetCancelStarted = deferred();
+    /** @type {PromiseWithResolvers<void>} */
+    const gateA = Promise.withResolvers();
+    /** @type {PromiseWithResolvers<void>} */
+    const startedA = Promise.withResolvers();
+    /** @type {PromiseWithResolvers<void>} */
+    const targetCancel = Promise.withResolvers();
+    /** @type {PromiseWithResolvers<void>} */
+    const targetCancelStarted = Promise.withResolvers();
     const eng = makeEngine({
       bodies: [makeBody('await-a', 49000, 0.01, null), makeBody('await-src', 50000, 0.01, 'tp-await-src'), makeBody('await-tgt', 51000, 0.02, 'tp-await-tgt')],
       executor: gatedExecutor('await-a', gateA, startedA, {
@@ -1370,8 +1377,10 @@ describe('TP safety net and roll-ups across awaits (review round 1)', () => {
   });
 
   it('a body the merge removed while the pass awaited another body is skipped, not given a TP', async () => {
-    const gateA = deferred();
-    const startedA = deferred();
+    /** @type {PromiseWithResolvers<void>} */
+    const gateA = Promise.withResolvers();
+    /** @type {PromiseWithResolvers<void>} */
+    const startedA = Promise.withResolvers();
     const eng = makeEngine({
       bodies: [makeBody('gone-a', 49000, 0.01, null), makeBody('gone-src', 50000, 0.01, null), makeBody('gone-tgt', 51000, 0.02, 'tp-gone-tgt')],
       executor: gatedExecutor('gone-a', gateA, startedA),
@@ -1391,8 +1400,10 @@ describe('TP safety net and roll-ups across awaits (review round 1)', () => {
   it('a roll-up is refused while a TP placement for its source or target is in flight', async () => {
     for (const held of ['busy-src', 'busy-tgt']) {
       placedFor.length = 0;
-      const gate = deferred();
-      const started = deferred();
+      /** @type {PromiseWithResolvers<void>} */
+      const gate = Promise.withResolvers();
+      /** @type {PromiseWithResolvers<void>} */
+      const started = Promise.withResolvers();
       const src = makeBody('busy-src', 50000, 0.01, held === 'busy-src' ? null : 'tp-busy-src');
       const tgt = makeBody('busy-tgt', 51000, 0.02, held === 'busy-tgt' ? null : 'tp-busy-tgt');
       const eng = makeEngine({ bodies: [src, tgt], executor: gatedExecutor(held, gate, started) });
@@ -1460,7 +1471,8 @@ describe('TP safety net runs after each reconcile pass (#2486)', () => {
 
   it('places a missing TP within one reconcile period while the metrics tick finds the lock held', async (t) => {
     t.mock.timers.enable({ apis: ['setInterval'] });
-    const heldGetOrder = deferred();
+    /** @type {PromiseWithResolvers<void>} */
+    const heldGetOrder = Promise.withResolvers();
     const placedFor = [];
     const eng = makeEngine({
       bodies: [makeBody('held', 50000, 0.01, 'tp-held'), makeBody('bare', 49000, 0.01, null)],
@@ -1502,8 +1514,10 @@ describe('TP safety net runs after each reconcile pass (#2486)', () => {
 
   it('an overlapping metrics-path and reconcile-path call place exactly one TP per body', async (t) => {
     t.mock.timers.enable({ apis: ['setInterval'] });
-    const gate = deferred();
-    const started = deferred();
+    /** @type {PromiseWithResolvers<void>} */
+    const gate = Promise.withResolvers();
+    /** @type {PromiseWithResolvers<void>} */
+    const started = Promise.withResolvers();
     const attempts = [];
     const eng = makeEngine({
       bodies: [makeBody('ov-a', 49000, 0.01, null), makeBody('ov-b', 50000, 0.01, null)],

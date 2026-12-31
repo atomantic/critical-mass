@@ -10,7 +10,7 @@ export default function EntryModeSwitch({ mode, savedMode, override, disabled, o
   return (
     <div className="flex flex-wrap items-center gap-2 text-xs text-gray-400">
       <span>Entry:</span>
-      <div role="group" aria-label="Entry mode" className="inline-flex overflow-hidden rounded">
+      <div role="group" aria-label="Entry mode" className="inline-flex overflow-hidden rounded-sm">
         {Object.entries(LABELS).map(([value, label]) => (
           <Button key={value} aria-pressed={mode === value} disabled={disabled}
             onClick={() => { if (mode !== value) onSelect(value) }}

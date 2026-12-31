@@ -8,7 +8,6 @@ import KeysConfig from '../src/components/KeysConfig'
 import { VolatilityClockCard } from '../src/components/config/RegimeConfigCards'
 import { renderWithToasts } from './renderWithToasts'
 import { jsonReply, mockApi } from './fixtures/vitestApi'
-import { deferred } from './fixtures/deferred'
 
 afterEach(() => {
   cleanup()
@@ -82,7 +81,7 @@ describe('SectionCard heading levels', () => {
 
 describe('AggressivenessPresets heading hierarchy and title', () => {
   it('renders an h1 during loading and an h2 SectionCard once loaded', async () => {
-    const pending = deferred()
+    const pending = Promise.withResolvers()
     mockApi(['GET /api/presets/aggressiveness'], () => pending.promise)
 
     renderWithToasts(<AggressivenessPresets />)
@@ -115,7 +114,7 @@ describe('AggressivenessPresets heading hierarchy and title', () => {
 
 describe('KeysConfig section heading', () => {
   it('renders the exchange API title as an h2 section heading during loading and after load without a duplicate h1', async () => {
-    const pending = deferred()
+    const pending = Promise.withResolvers()
     mockApi(['GET /api/gemini/keys'], () => pending.promise)
 
     renderWithToasts(<KeysConfig exchange="gemini" funds={[]} />)

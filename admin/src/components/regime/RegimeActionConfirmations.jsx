@@ -141,7 +141,7 @@ export const PlaceLadderConfirmation = memo(function PlaceLadderConfirmation({
       onClose={onClose}
       onConfirm={onConfirm}
     >
-      <div className="bg-amber-500/10 border-l-2 border-amber-400 rounded-r p-3 mb-4 flex items-start gap-2.5 text-xs text-gray-200">
+      <div className="bg-amber-500/10 border-l-2 border-amber-400 rounded-r-sm p-3 mb-4 flex items-start gap-2.5 text-xs text-gray-200">
         <AlertTriangle size={16} className="text-amber-400 mt-0.5 shrink-0" />
         <p>
           Existing resting ladder buys will be replaced. Draft settings are saved and match the live engine.

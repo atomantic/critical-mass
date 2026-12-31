@@ -141,7 +141,7 @@ describe('Mobile chrome, placeholder, and offline state polish', () => {
     const wrappedRow = logRegion.querySelector('[data-log-row]')
     expect(wrappedRow.className).not.toContain('whitespace-nowrap')
     expect(wrappedRow.textContent).toContain('/var/log/coinbase-engine.log')
-    expect(wrappedRow.querySelector('.whitespace-pre-wrap.break-words')).toBeTruthy()
+    expect(wrappedRow.querySelector('.whitespace-pre-wrap.wrap-break-word')).toBeTruthy()
     expect(logRegion.querySelector('[data-log-spacer]')).toBeNull()
   })
 

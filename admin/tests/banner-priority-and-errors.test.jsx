@@ -10,7 +10,7 @@ import AddFundModal from '../src/components/AddFundModal'
 import UpDipHeld from '../src/components/updown/UpDipHeld'
 import { BrowserRouter } from '../src/lib/router'
 import { describeMutationFailure } from '../src/utils/apiClient'
-import { tradeEventToToast, isBackgroundSystemSnapshotError } from '../src/utils/tradeEventToToast.mjs'
+import { tradeEventToToast, isBackgroundSystemWarning } from '../src/utils/tradeEventToToast.mjs'
 import { partitionBanners, BANNER_PRIORITY } from '../src/utils/bannerPriority.mjs'
 import { jsonReply, mockApi } from './fixtures/vitestApi'
 import { fakeRealtime } from './fixtures/fakeRealtime'
@@ -284,7 +284,7 @@ describe('background system snapshot error scoping', () => {
       message: 'Fund-state snapshot failed 1 time(s): IPC not connected (coinbase). Next retry in 5 min.',
       data: { kind: 'fundState', failures: 1, error: 'IPC not connected (coinbase)' },
     }
-    expect(isBackgroundSystemSnapshotError(snapshotEvent)).toBe(true)
+    expect(isBackgroundSystemWarning(snapshotEvent)).toBe(true)
     const snapshotToast = tradeEventToToast(snapshotEvent)
     expect(snapshotToast.type).toBe('warning')
     expect(snapshotToast.sticky).toBe(false)
@@ -297,7 +297,7 @@ describe('background system snapshot error scoping', () => {
       exchange: 'system',
       message: 'Fund-state snapshot failed: IPC not connected (coinbase)',
     }
-    expect(isBackgroundSystemSnapshotError(messageOnlySnapshot)).toBe(true)
+    expect(isBackgroundSystemWarning(messageOnlySnapshot)).toBe(true)
 
     // Scheduled full archive backup first routine retry (data.kind === 'archive', failures === 1) routes as a background warning
     const archiveEvent = {
@@ -306,7 +306,7 @@ describe('background system snapshot error scoping', () => {
       message: 'Scheduled backup failed 1 time(s): Engine coinbase is disconnected. Next retry in 5 min.',
       data: { kind: 'archive', failures: 1, error: 'Engine coinbase is disconnected' },
     }
-    expect(isBackgroundSystemSnapshotError(archiveEvent)).toBe(true)
+    expect(isBackgroundSystemWarning(archiveEvent)).toBe(true)
     const archiveToast = tradeEventToToast(archiveEvent)
     expect(archiveToast.type).toBe('warning')
     expect(archiveToast.title).toBe('Scheduled backup warning')
@@ -321,7 +321,7 @@ describe('background system snapshot error scoping', () => {
       message: 'Scheduled backup failed 5 time(s): Engine coinbase is disconnected. Next retry in 1440 min.',
       data: { kind: 'archive', failures: 5, error: 'Engine coinbase is disconnected' },
     }
-    expect(isBackgroundSystemSnapshotError(escalatedArchiveEvent)).toBe(false)
+    expect(isBackgroundSystemWarning(escalatedArchiveEvent)).toBe(false)
     const escalatedArchiveToast = tradeEventToToast(escalatedArchiveEvent)
     expect(escalatedArchiveToast.type).toBe('error')
     expect(escalatedArchiveToast.title).toBe('[system] Error')
@@ -335,7 +335,7 @@ describe('background system snapshot error scoping', () => {
       message: 'Fund-state snapshot failed 5 time(s): disk full. Next retry in 60 min.',
       data: { kind: 'fundState', failures: 5, error: 'disk full', atCap: true },
     }
-    expect(isBackgroundSystemSnapshotError(escalatedSnapshotEvent)).toBe(false)
+    expect(isBackgroundSystemWarning(escalatedSnapshotEvent)).toBe(false)
     const escalatedSnapshotToast = tradeEventToToast(escalatedSnapshotEvent)
     expect(escalatedSnapshotToast.type).toBe('error')
     expect(escalatedSnapshotToast.sticky).not.toBe(false)
@@ -349,7 +349,7 @@ describe('background system snapshot error scoping', () => {
       message: 'Scheduled backup failed 1 time(s): Engine coinbase is disconnected. Next retry in 5 min.',
       data: { kind: 'archive', failures: 1, error: 'Engine coinbase is disconnected', atCap: true },
     }
-    expect(isBackgroundSystemSnapshotError(minIntervalArchiveEvent)).toBe(false)
+    expect(isBackgroundSystemWarning(minIntervalArchiveEvent)).toBe(false)
     const minIntervalArchiveToast = tradeEventToToast(minIntervalArchiveEvent)
     expect(minIntervalArchiveToast.type).toBe('error')
     expect(minIntervalArchiveToast.title).toBe('[system] Error')
@@ -362,14 +362,14 @@ describe('background system snapshot error scoping', () => {
       message: 'Fund-state snapshot failed 1 time(s): disk full. Next retry in 5 min.',
       data: { kind: 'fundState', failures: 1, error: 'disk full', atCap: true },
     }
-    expect(isBackgroundSystemSnapshotError(minIntervalSnapshotEvent)).toBe(false)
+    expect(isBackgroundSystemWarning(minIntervalSnapshotEvent)).toBe(false)
     const minIntervalSnapshotToast = tradeEventToToast(minIntervalSnapshotEvent)
     expect(minIntervalSnapshotToast.type).toBe('error')
     expect(minIntervalSnapshotToast.title).toBe('[system] Error')
     expect(minIntervalSnapshotToast.sticky).not.toBe(false)
 
     // capReached: true alias is also respected even on failure #1
-    expect(isBackgroundSystemSnapshotError({
+    expect(isBackgroundSystemWarning({
       type: 'error',
       exchange: 'system',
       message: 'Fund-state snapshot failed 1 time(s): disk full. Next retry in 5 min.',
@@ -377,13 +377,13 @@ describe('background system snapshot error scoping', () => {
     })).toBe(false)
 
     // Ordinary first-retry (atCap: false) still routes as non-sticky background warning
-    expect(isBackgroundSystemSnapshotError({
+    expect(isBackgroundSystemWarning({
       type: 'error',
       exchange: 'system',
       message: 'Scheduled backup failed 1 time(s): disk full. Next retry in 5 min.',
       data: { kind: 'archive', failures: 1, error: 'disk full', atCap: false },
     })).toBe(true)
-    expect(isBackgroundSystemSnapshotError({
+    expect(isBackgroundSystemWarning({
       type: 'error',
       exchange: 'system',
       message: 'Fund-state snapshot failed 1 time(s): disk full. Next retry in 5 min.',
@@ -396,21 +396,21 @@ describe('background system snapshot error scoping', () => {
       exchange: 'system',
       message: 'Scheduled backup failed 1 time(s): disk full. Next retry in 5 min.',
     }
-    expect(isBackgroundSystemSnapshotError(messageOnlyArchive)).toBe(true)
+    expect(isBackgroundSystemWarning(messageOnlyArchive)).toBe(true)
 
     const messageOnlyArchiveEscalation = {
       type: 'error',
       exchange: 'system',
       message: 'Scheduled backup failed 4 time(s): disk full. Next retry in 1440 min.',
     }
-    expect(isBackgroundSystemSnapshotError(messageOnlyArchiveEscalation)).toBe(false)
+    expect(isBackgroundSystemWarning(messageOnlyArchiveEscalation)).toBe(false)
 
     const messageOnlyArchiveUncounted = {
       type: 'error',
       exchange: 'system',
       message: 'Scheduled backup failed: disk full',
     }
-    expect(isBackgroundSystemSnapshotError(messageOnlyArchiveUncounted)).toBe(false)
+    expect(isBackgroundSystemWarning(messageOnlyArchiveUncounted)).toBe(false)
 
     // Explicit unrelated kind stays a persistent error even if the message mentions "fund-state snapshot"
     const unrelatedKindEvent = {
@@ -419,7 +419,7 @@ describe('background system snapshot error scoping', () => {
       message: 'System service failed: waiting on fund-state snapshot lock',
       data: { kind: 'gateway', failures: 1 },
     }
-    expect(isBackgroundSystemSnapshotError(unrelatedKindEvent)).toBe(false)
+    expect(isBackgroundSystemWarning(unrelatedKindEvent)).toBe(false)
 
     // Generic [system] error without snapshot metadata or label stays a standard error toast
     const genericSystemEvent = {
@@ -427,7 +427,7 @@ describe('background system snapshot error scoping', () => {
       exchange: 'system',
       message: 'IPC not connected (coinbase)',
     }
-    expect(isBackgroundSystemSnapshotError(genericSystemEvent)).toBe(false)
+    expect(isBackgroundSystemWarning(genericSystemEvent)).toBe(false)
     const genericToast = tradeEventToToast(genericSystemEvent)
     expect(genericToast.type).toBe('error')
     expect(genericToast.title).toBe('[system] Error')

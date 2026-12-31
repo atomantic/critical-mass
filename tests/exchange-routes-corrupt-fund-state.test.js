@@ -155,15 +155,20 @@ describe('GET /api/exchanges with a corrupt fund state file', () => {
     writeRegimeStateFile('ETH-USDC', JSON.stringify({ position: { lifecycle: 'active' }, regime: {} }));
     writeRegimeStateFile('BTC-USDC', JSON.stringify({ position: { lifecycle: 'active' }, regime: {} }));
     const app = setup();
-    const readSpy = mock.method(fs, 'readFileSync');
+    const readSpy = mock.method(fs.promises, 'readFile');
+    const syncReadSpy = mock.method(fs, 'readFileSync');
     const stateReads = () => readSpy.mock.calls
+      .filter((call) => String(call.arguments[0]).endsWith('regime-state.json')).length;
+    const syncStateReads = () => syncReadSpy.mock.calls
       .filter((call) => String(call.arguments[0]).endsWith('regime-state.json')).length;
 
     await invokeGet(app, 'GET /api/exchanges');
     const readsAfterFirst = stateReads();
     assert.equal(readsAfterFirst, 2, 'first listing reads each fund state file once');
+    assert.equal(syncStateReads(), 0, 'listing must not use sync readFileSync for regime-state.json');
     await invokeGet(app, 'GET /api/exchanges');
 
     assert.equal(stateReads() - readsAfterFirst, 0, 'second listing must not re-read unchanged state files');
+    assert.equal(syncStateReads(), 0, 'second listing must not use sync readFileSync for regime-state.json');
   });
 });

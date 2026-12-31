@@ -4,7 +4,6 @@ import { act, fireEvent, screen } from '@testing-library/react'
 import ManualTrades from '../src/components/manual-trades/ManualTrades'
 import { inputClassName } from '../src/components/ui/FormControls'
 import { mockApi } from './fixtures/vitestApi'
-import { deferred } from './fixtures/deferred'
 import { renderWithToasts as render } from './renderWithToasts'
 
 
@@ -223,7 +222,7 @@ it('gives the five Manual Trades fields the shared field style', async () => {
 })
 
 it('keeps an import in flight from being submitted again when its order is reopened', async () => {
-  const pending = deferred()
+  const pending = Promise.withResolvers()
   const api = await openImport([sellOrder], { [`POST ${base}/manual-trade${pair}`]: () => pending.promise })
   click('Place Recovery Buy')
   click('Import & Place Buy')
@@ -247,7 +246,7 @@ it('keeps the import draft when the section is collapsed and reopened', async ()
 })
 
 it('reports a recovery that fails while the section is collapsed and keeps its form', async () => {
-  const pending = deferred()
+  const pending = Promise.withResolvers()
   const cancelled = {
     id: 'trade-1', tradeType: 'sell_first', status: 'buy_cancelled', sellOrderId: 'sell-1', sellSize: 0.003,
     buyOrderId: 'buy-1', recoveryAttempts: [], lastCheck: null,
@@ -268,7 +267,7 @@ it('reports a recovery that fails while the section is collapsed and keeps its f
 })
 
 it('keeps the form opened for another order when an earlier import finishes, minus a match it used (#3175)', async () => {
-  const imported = deferred()
+  const imported = Promise.withResolvers()
   const otherSell = { ...sellOrder, orderId: 'sell-order-other', time: '2026-09-01T14:00:00Z' }
   await openImport([buyOrder, otherSell], { [`POST ${base}/manual-trade-buy${pair}`]: () => imported.promise })
   click('Import & Create Body')

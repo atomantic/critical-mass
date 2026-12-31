@@ -24,7 +24,7 @@ export default function CelestialLoadingShell({
       <div className="flex items-center justify-between gap-2 mb-2">
         <div className="text-sm font-medium text-gray-400">Celestial System</div>
         <div aria-hidden="true" className="flex items-center gap-2 text-xs">
-          <span className="inline-block h-3.5 w-14 rounded bg-gray-700/70 motion-safe:animate-pulse" />
+          <span className="inline-block h-3.5 w-14 rounded-sm bg-gray-700/70 motion-safe:animate-pulse" />
           {!compact && (
             <span className={`min-h-11 ${TOUCH_TARGET_RESET} inline-flex items-center px-1.5 py-0.5 text-xs border border-gray-700 rounded-sm bg-gray-700/40 text-transparent select-none motion-safe:animate-pulse`}>
               Pause motion
@@ -59,11 +59,11 @@ export default function CelestialLoadingShell({
       <div aria-hidden="true" className="flex flex-wrap gap-x-3 gap-y-1 mt-2 text-2xs">
         <span className="inline-flex items-center gap-1">
           <span className="w-2 h-2 rounded-full bg-gray-700/70 motion-safe:animate-pulse" />
-          <span className="rounded bg-gray-700/50 text-transparent select-none motion-safe:animate-pulse">sun ×1</span>
+          <span className="rounded-sm bg-gray-700/50 text-transparent select-none motion-safe:animate-pulse">sun ×1</span>
         </span>
         <span className="inline-flex items-center gap-1">
           <span className="w-2 h-2 rounded-full bg-gray-700/70 motion-safe:animate-pulse" />
-          <span className="rounded bg-gray-700/50 text-transparent select-none motion-safe:animate-pulse">planet ×2</span>
+          <span className="rounded-sm bg-gray-700/50 text-transparent select-none motion-safe:animate-pulse">planet ×2</span>
         </span>
       </div>
 
@@ -82,7 +82,7 @@ export default function CelestialLoadingShell({
       {!compact && hasSceneContent && (
         <div aria-hidden="true" className="mt-2 text-xs">
           <div className="mt-1">
-            <span className="inline-block rounded bg-gray-700/50 text-transparent select-none motion-safe:animate-pulse">
+            <span className="inline-block rounded-sm bg-gray-700/50 text-transparent select-none motion-safe:animate-pulse">
               View celestial data
             </span>
           </div>

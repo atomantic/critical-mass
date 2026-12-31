@@ -140,4 +140,86 @@ describe('dry-run and celestial lifecycle structured logging (#253)', () => {
     assert.equal(events[2].context.sourceBodyId, collapseSource.id);
     assert.equal(events[2].context.capitalPercent, 1.5);
   });
+
+  it('logs null capitalPercent and 0% when maxUsdcDeployed <= 0 and skips logging when tier is unchanged', () => {
+    const { events, logger } = createCapturingLogger();
+    const baseBody = {
+      id: 'body-zero-12345678',
+      tier: 'asteroid',
+      assetQty: 0.001,
+      costBasis: 100,
+      avgPrice: 100_000,
+      tpOrderId: null,
+      tpPrice: 0,
+      assetOnOrder: 0,
+      createdAt: Date.now(),
+      lastMergedAt: Date.now(),
+      sourceOrderIds: [],
+      buyOrders: [],
+      mergeCount: 0,
+    };
+
+    mergeIntoBody(
+      baseBody,
+      { totalSize: 0.001, totalValue: 50, totalFees: 0, avgPrice: 50_000 },
+      0,
+      'buy-zero-cap',
+      logger
+    );
+
+    assert.equal(baseBody.tier, 'satellite');
+    assert.equal(events.length, 1);
+    assert.match(events[0].message, /\(0% of capital, \$150\)$/);
+    assert.deepEqual(events[0].context, {
+      bodyId: baseBody.id,
+      orderId: 'buy-zero-cap',
+      oldTier: 'asteroid',
+      newTier: 'satellite',
+      capitalPercent: null,
+      costBasis: 150,
+    });
+
+    // No-op when tier does not change
+    mergeIntoBody(
+      baseBody,
+      { totalSize: 0.0001, totalValue: 10, totalFees: 0, avgPrice: 100_000 },
+      100_000,
+      'buy-same-tier',
+      logger
+    );
+    assert.equal(baseBody.tier, 'satellite');
+    assert.equal(events.length, 1);
+
+    const mergeTarget = {
+      ...baseBody,
+      id: 'body-neg-target12',
+      tier: 'asteroid',
+      costBasis: 100,
+      sourceOrderIds: [],
+      buyOrders: [],
+      mergeCount: 0,
+    };
+    const mergeSource = {
+      ...baseBody,
+      id: 'body-neg-source34',
+      tier: 'satellite',
+      costBasis: 50,
+      sourceOrderIds: [],
+      buyOrders: [],
+      mergeCount: 0,
+    };
+    mergeBodies(mergeTarget, mergeSource, -100, logger);
+
+    assert.equal(mergeTarget.tier, 'satellite');
+    assert.equal(events.length, 2);
+    assert.match(events[1].message, /\(0% of capital, \$150\)$/);
+    assert.deepEqual(events[1].context, {
+      bodyId: mergeTarget.id,
+      sourceBodyId: mergeSource.id,
+      oldTier: 'asteroid',
+      newTier: 'satellite',
+      capitalPercent: null,
+      costBasis: 150,
+    });
+  });
 });

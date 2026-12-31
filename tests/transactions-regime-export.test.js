@@ -1,13 +1,16 @@
 // @ts-check
 const { describe, it, afterEach, mock } = require('node:test');
 const assert = require('node:assert/strict');
+const { EventEmitter } = require('events');
 const fs = require('fs');
 const path = require('path');
 
 const configUtils = require('../src/config/config-utils');
 const { IPC_CHANNELS } = require('../src/ipc/ipc-protocol');
-const { createTransactionsReadView } = require('../src/ledger/transactions-regime-query');
+const { parseFillsQuery, createTransactionsReadView } = require('../src/ledger/transactions-regime-query');
+const { registerRegimeIpcHandlers } = require('../src/ipc/regime-ipc-handlers');
 const {
+  EXPORT_PAGE_SIZE,
   CSV_COLUMNS,
   neutralizeCsvFormula,
   escapeCsvField,
@@ -51,27 +54,46 @@ const setupFsMocks = () => {
   supportConfigDescriptors(USER_CONFIG_FILE);
 };
 
-const createStreamRes = () => {
+/**
+ * @param {{ writeReturn?: boolean | ((chunk: string, writeIndex: number) => boolean) }} [options]
+ */
+const createStreamRes = (options = {}) => {
   /** @type {Record<string, string>} */
   const headers = {};
+  /** @type {string[]} */
   const chunks = [];
-  return {
+  const writeReturn = options.writeReturn ?? true;
+  let writeIndex = 0;
+  return Object.assign(new EventEmitter(), {
     statusCode: 200,
     headers,
+    headersSent: false,
+    destroyed: false,
+    writableEnded: false,
+    closed: false,
     body: null,
     chunks,
     ended: false,
     status(code) { this.statusCode = code; return this; },
     setHeader(name, value) { headers[name.toLowerCase()] = String(value); },
-    json(payload) { this.body = payload; this.ended = true; return this; },
-    write(chunk) { chunks.push(String(chunk)); return true; },
+    json(payload) { this.headersSent = true; this.body = payload; this.ended = true; this.writableEnded = true; return this; },
+    write(chunk) {
+      this.headersSent = true;
+      const text = String(chunk);
+      chunks.push(text);
+      const idx = writeIndex++;
+      return typeof writeReturn === 'function' ? writeReturn(text, idx) : writeReturn;
+    },
     end(chunk) {
+      this.headersSent = true;
       if (chunk !== undefined) chunks.push(String(chunk));
       this.ended = true;
+      this.writableEnded = true;
       return this;
     },
+    destroy() { this.destroyed = true; return this; },
     text() { return chunks.join(''); },
-  };
+  });
 };
 
 describe('transactions export formatting and validation', () => {
@@ -189,53 +211,74 @@ describe('GET /api/:exchange/regime/fills/export', () => {
     feeAsset: 'USDC',
   }));
 
-  it('streams all 250 filtered rows across bounded 100-row IPC pages in CSV and JSON', async () => {
+  it('streams all 2,500 filtered rows across bounded 1,000-row IPC pages in CSV and JSON', async () => {
     setupFsMocks();
-    const view = createTransactionsReadView(() => makeFills(250), () => 'rev-1', 'BTC');
+    const view = createTransactionsReadView(() => makeFills(2500), () => 'rev-1', 'BTC');
     /** @type {Array<Record<string, unknown>>} */
     const ipcCalls = [];
+    let chunksBeforePage1 = 0;
+    let activeRes = null;
     const app = createFakeApp();
     registerRegimeRoutes(app, {
       exchangeIPCMap: {
         coinbase: {
           request: async (channel, payload) => {
             assert.equal(channel, IPC_CHANNELS.REGIME_FILLS);
+            if (payload.page === 1 && activeRes) {
+              chunksBeforePage1 = activeRes.chunks.length;
+            }
             ipcCalls.push(payload);
-            return view.query(payload, 93000);
+            const pageResult = view.query(payload, 93000);
+            assert.ok('cycleIds' in pageResult);
+            assert.deepEqual(pageResult.cycleIds, []);
+            assert.equal('cycleOptionsInfo' in pageResult, false);
+            return pageResult;
           },
         },
       },
     });
 
     const csvRes = createStreamRes();
+    activeRes = csvRes;
     await app.handlers['GET /api/:exchange/regime/fills/export'](
       { params: { exchange: 'coinbase' }, query: { pair: 'BTC-USDC', format: 'csv' }, body: {} },
       csvRes,
     );
     assert.equal(csvRes.statusCode, 200);
+    assert.equal(csvRes.ended, true);
+    assert.equal(csvRes.destroyed, false);
+    assert.ok(chunksBeforePage1 >= 2, 'header and page 0 stream before page 1 is requested');
     assert.equal(csvRes.headers['content-type'], 'text/csv; charset=utf-8');
     assert.match(csvRes.headers['content-disposition'], /^attachment; filename="transactions-coinbase-BTC-USDC-\d{4}-\d{2}-\d{2}\.csv"$/);
     assert.equal(ipcCalls.length, 3);
     assert.equal(ipcCalls[0].page, 0);
-    assert.equal(ipcCalls[0].pageSize, 100);
+    assert.equal(ipcCalls[0].pageSize, EXPORT_PAGE_SIZE);
+    assert.equal(ipcCalls[0].exportMode, true);
     assert.equal(ipcCalls[0].revision, undefined);
     assert.equal(ipcCalls[1].page, 1);
+    assert.equal(ipcCalls[1].pageSize, EXPORT_PAGE_SIZE);
+    assert.equal(ipcCalls[1].exportMode, true);
     assert.equal(ipcCalls[1].revision, 'rev-1');
     assert.equal(ipcCalls[2].page, 2);
     assert.equal(ipcCalls[2].revision, 'rev-1');
 
     const lines = csvRes.text().trimEnd().split('\r\n');
     assert.equal(lines[0], CSV_COLUMNS.join(','));
-    assert.equal(lines.length, 251);
+    assert.equal(lines.length, 2501);
     assert.ok(lines.some(line => line.includes("'=EVIL-ORDER")), 'formula prefix neutralized in exported CSV');
 
     ipcCalls.length = 0;
+    chunksBeforePage1 = 0;
     const jsonRes = createStreamRes();
+    activeRes = jsonRes;
     await app.handlers['GET /api/:exchange/regime/fills/export'](
       { params: { exchange: 'coinbase' }, query: { pair: 'BTC-USDC', format: 'json', side: 'buy', search: '94f2' }, body: {} },
       jsonRes,
     );
     assert.equal(jsonRes.statusCode, 200);
+    assert.equal(jsonRes.ended, true);
+    assert.equal(jsonRes.destroyed, false);
+    assert.ok(chunksBeforePage1 >= 2, 'JSON preamble and page 0 stream before page 1 is requested');
     assert.equal(jsonRes.headers['content-type'], 'application/json; charset=utf-8');
     assert.match(jsonRes.headers['content-disposition'], /^attachment; filename="transactions-coinbase-BTC-USDC-\d{4}-\d{2}-\d{2}\.json"$/);
     const parsed = JSON.parse(jsonRes.text());
@@ -244,16 +287,16 @@ describe('GET /api/:exchange/regime/fills/export', () => {
     assert.equal(parsed.revision, 'rev-1');
     assert.equal(parsed.filters.side, 'buy');
     assert.equal(parsed.filters.search, '94f2');
-    // 125 buys total, minus index 0 ('=EVIL-ORDER') -> 124 matching buys across 2 pages.
-    assert.equal(parsed.total, 124);
-    assert.equal(parsed.fills.length, 124);
+    // 1,250 buys total, minus index 0 ('=EVIL-ORDER') -> 1,249 matching buys across 2 pages (1,000 + 249).
+    assert.equal(parsed.total, 1249);
+    assert.equal(parsed.fills.length, 1249);
     assert.equal(ipcCalls.length, 2);
   });
 
-  it('restarts once on 409 STALE_FILL_REVISION mid-export and returns 409 if revision changes again', async () => {
+  it('aborts the stream on mid-export 409 STALE_FILL_REVISION or IPC error after headers are sent', async () => {
     setupFsMocks();
     let revision = 'rev-1';
-    const view = createTransactionsReadView(() => makeFills(150), () => revision, 'BTC');
+    const view = createTransactionsReadView(() => makeFills(1500), () => revision, 'BTC');
     let calls = 0;
     const app = createFakeApp();
     registerRegimeRoutes(app, {
@@ -261,51 +304,124 @@ describe('GET /api/:exchange/regime/fills/export', () => {
         coinbase: {
           request: async (_channel, payload) => {
             calls++;
-            if (calls === 2) revision = 'rev-2'; // Mutate ledger before page 1 is read
-            return view.query(payload);
+            if (payload.page === 1) revision = 'rev-2'; // Mutate ledger before page 1 is read
+            return view.query(payload, 93000);
           },
         },
       },
     });
 
-    const res = createStreamRes();
+    const jsonRes = createStreamRes();
     await app.handlers['GET /api/:exchange/regime/fills/export'](
       { params: { exchange: 'coinbase' }, query: { pair: 'BTC-USDC', format: 'json' }, body: {} },
-      res,
+      jsonRes,
     );
-    assert.equal(res.statusCode, 200);
-    const parsed = JSON.parse(res.text());
-    assert.equal(parsed.revision, 'rev-2');
-    assert.equal(parsed.fills.length, 150);
-    assert.equal(calls, 4); // attempt 1: page 0 + page 1 (409); attempt 2: page 0 + page 1 (ok)
+    assert.equal(calls, 2);
+    assert.equal(jsonRes.headersSent, true);
+    assert.equal(jsonRes.destroyed, true);
+    assert.equal(jsonRes.ended, false);
+    assert.equal(jsonRes.body, null);
+    assert.ok(!jsonRes.text().endsWith(']}'), 'aborted JSON stream must not write closing trailer');
 
-    // Always stale on page 1 -> fails cleanly with HTTP 409 after 1 retry.
-    const appAlwaysStale = createFakeApp();
-    let revCounter = 0;
-    registerRegimeRoutes(appAlwaysStale, {
+    // Mid-stream IPC disconnect on CSV export also destroys the response cleanly.
+    const appDisconnect = createFakeApp();
+    registerRegimeRoutes(appDisconnect, {
       exchangeIPCMap: {
         coinbase: {
           request: async (_channel, payload) => {
             if (payload.page === 1) {
-              return { success: false, statusCode: 409, code: 'STALE_FILL_REVISION', error: 'Fill history changed' };
+              return { success: false, statusCode: 503, error: 'Engine unavailable' };
             }
             return {
-              fills: makeFills(100),
-              pageInfo: { page: 0, pageCount: 2, total: 150 },
-              summary: { totalBuys: 75, totalSells: 75 },
-              revision: `rev-${++revCounter}`,
+              fills: makeFills(1000),
+              pageInfo: { page: 0, pageCount: 2, total: 1500 },
+              summary: { totalBuys: 750, totalSells: 750 },
+              revision: 'rev-1',
             };
           },
         },
       },
     });
-    const staleRes = createStreamRes();
-    await appAlwaysStale.handlers['GET /api/:exchange/regime/fills/export'](
+    const csvRes = createStreamRes();
+    await appDisconnect.handlers['GET /api/:exchange/regime/fills/export'](
       { params: { exchange: 'coinbase' }, query: { pair: 'BTC-USDC', format: 'csv' }, body: {} },
-      staleRes,
+      csvRes,
     );
-    assert.equal(staleRes.statusCode, 409);
-    assert.equal(staleRes.body.code, 'STALE_FILL_REVISION');
+    assert.equal(csvRes.headersSent, true);
+    assert.equal(csvRes.destroyed, true);
+    assert.equal(csvRes.ended, false);
+    assert.equal(csvRes.body, null);
+
+    // Pre-header failure on page 0 still returns structured HTTP JSON error.
+    const appPage0Fail = createFakeApp();
+    registerRegimeRoutes(appPage0Fail, {
+      exchangeIPCMap: {
+        coinbase: {
+          request: async () => ({ success: false, statusCode: 503, error: 'Engine unavailable' }),
+        },
+      },
+    });
+    const failRes = createStreamRes();
+    await appPage0Fail.handlers['GET /api/:exchange/regime/fills/export'](
+      { params: { exchange: 'coinbase' }, query: { pair: 'BTC-USDC', format: 'csv' }, body: {} },
+      failRes,
+    );
+    assert.equal(failRes.statusCode, 503);
+    assert.equal(failRes.destroyed, false);
+    assert.equal(failRes.ended, true);
+    assert.equal(failRes.body.success, false);
+  });
+
+  it('keeps public GET /api/:exchange/regime/fills capped at 100 rows and ignores untrusted exportMode', async () => {
+    setupFsMocks();
+    const view = createTransactionsReadView(() => makeFills(250), () => 'rev-cap', 'BTC');
+    /** @type {Map<string, Function>} */
+    const ipcHandlers = new Map();
+    registerRegimeIpcHandlers({ onRequest: (ch, fn) => ipcHandlers.set(ch, fn) }, {
+      regimeEngines: new Map(),
+      fundKey: (ex, p) => `${ex}:${p}`,
+      resolvePair: (_ex, p) => p || 'BTC-USDC',
+      getStandaloneLedger: () => ({ getFillPage: (q, price) => view.query(q, price) }),
+      getMarketDataService: () => ({ getMarketState: () => ({ lastPrice: 93000 }) }),
+      parseFillsQuery,
+    });
+    const ipcFillsHandler = ipcHandlers.get(IPC_CHANNELS.REGIME_FILLS);
+    assert.ok(ipcFillsHandler);
+
+    const app = createFakeApp();
+    registerRegimeRoutes(app, {
+      exchangeIPCMap: {
+        coinbase: {
+          request: async (channel, payload, exchange, pair) => {
+            assert.equal(channel, IPC_CHANNELS.REGIME_FILLS);
+            return ipcFillsHandler(payload, exchange, pair);
+          },
+        },
+      },
+    });
+
+    const publicRes = createStreamRes();
+    await app.handlers['GET /api/:exchange/regime/fills'](
+      {
+        params: { exchange: 'coinbase' },
+        query: { pair: 'BTC-USDC', paged: 'true', pageSize: '1000', exportMode: 'true' },
+        body: {},
+      },
+      publicRes,
+    );
+    assert.equal(publicRes.statusCode, 200);
+    assert.equal(publicRes.body.fills.length, 100);
+    assert.equal(publicRes.body.pageInfo.pageCount, 3);
+    assert.ok(publicRes.body.cycleIds.length > 0, 'public /fills retains cycleIds contract');
+
+    // Direct IPC call with string exportMode: 'true' is also clamped to 100.
+    const stringMode = await ipcFillsHandler(
+      { paged: true, pageSize: 1000, exportMode: 'true' },
+      'coinbase',
+      'BTC-USDC',
+    );
+    assert.equal(stringMode.fills.length, 100);
+    assert.equal(stringMode.pageInfo.pageCount, 3);
   });
 
   it('returns HTTP 400 on invalid export query parameters without calling IPC', async () => {
@@ -329,11 +445,11 @@ describe('GET /api/:exchange/regime/fills/export', () => {
     assert.equal(ipcCalled, false);
   });
 
-  it('pins page-0 holdback valuation price across 101 sells when live price shifts 80 -> 40 mid-export', async () => {
+  it('pins page-0 holdback valuation price across 1,001 sells when live price shifts 80 -> 40 mid-export', async () => {
     setupFsMocks();
-    const sells = Array.from({ length: 101 }, (_, i) => ({
-      tradeId: `trd-sell-${String(i).padStart(3, '0')}`,
-      orderId: `ord-sell-${String(i).padStart(3, '0')}`,
+    const sells = Array.from({ length: 1001 }, (_, i) => ({
+      tradeId: `trd-sell-${String(i).padStart(4, '0')}`,
+      orderId: `ord-sell-${String(i).padStart(4, '0')}`,
       timestamp: Date.UTC(2026, 11, 1) + i * 60_000,
       cycleId: 'cyc-holdback',
       side: 'sell',
@@ -364,7 +480,7 @@ describe('GET /api/:exchange/regime/fills/export', () => {
       return app;
     };
 
-    // JSON export: page 0 at price 80, page 1 at price 40 -> all 101 rows valued at 80 (sum 4040 === summary 4040).
+    // JSON export: page 0 at price 80, page 1 at price 40 -> all 1,001 rows valued at 80 (sum 40040 === summary 40040).
     const jsonRes = createStreamRes();
     await createAppWithPriceSequence([80, 40]).handlers['GET /api/:exchange/regime/fills/export'](
       { params: { exchange: 'coinbase' }, query: { pair: 'BTC-USDC', format: 'json', side: 'sell' }, body: {} },
@@ -372,13 +488,13 @@ describe('GET /api/:exchange/regime/fills/export', () => {
     );
     assert.equal(jsonRes.statusCode, 200);
     const parsed = JSON.parse(jsonRes.text());
-    assert.equal(parsed.fills.length, 101);
+    assert.equal(parsed.fills.length, 1001);
     const rowHoldbackSum = parsed.fills.reduce((sum, row) => sum + row.holdbackValue, 0);
-    assert.equal(parsed.summary.totalHoldbackValue, 4040);
-    assert.equal(rowHoldbackSum, 4040);
-    assert.equal(parsed.fills[100].holdbackValue, 40);
+    assert.equal(parsed.summary.totalHoldbackValue, 40040);
+    assert.equal(rowHoldbackSum, 40040);
+    assert.equal(parsed.fills[1000].holdbackValue, 40);
 
-    // CSV export: same price shift 80 -> 40 -> every exported CSV row has holdbackValue = 40 (sum 4040).
+    // CSV export: same price shift 80 -> 40 -> every exported CSV row has holdbackValue = 40 (sum 40040).
     const csvRes = createStreamRes();
     await createAppWithPriceSequence([80, 40]).handlers['GET /api/:exchange/regime/fills/export'](
       { params: { exchange: 'coinbase' }, query: { pair: 'BTC-USDC', format: 'csv', side: 'sell' }, body: {} },
@@ -386,10 +502,10 @@ describe('GET /api/:exchange/regime/fills/export', () => {
     );
     assert.equal(csvRes.statusCode, 200);
     const csvLines = csvRes.text().trimEnd().split('\r\n');
-    assert.equal(csvLines.length, 102);
+    assert.equal(csvLines.length, 1002);
     const holdbackValIdx = CSV_COLUMNS.indexOf('holdbackValue');
     const csvHoldbackSum = csvLines.slice(1).reduce((sum, line) => sum + Number(line.split(',')[holdbackValIdx]), 0);
-    assert.equal(csvHoldbackSum, 4040);
+    assert.equal(csvHoldbackSum, 40040);
 
     // Page 0 without a live price (null) followed by price 40 on page 1 -> all rows stay null matching summary.
     const nullPriceRes = createStreamRes();
@@ -437,5 +553,130 @@ describe('GET /api/:exchange/regime/fills/export', () => {
     const lines = res.text().trimEnd().split('\r\n');
     assert.equal(lines.length, 2);
     assert.ok(lines[1].startsWith('100000000000000000000,ord-legacy,'));
+  });
+
+  it('pauses IPC page fetching while backpressured until drain and cleans up listeners', async () => {
+    setupFsMocks();
+    const view = createTransactionsReadView(() => makeFills(2500), () => 'rev-bp', 'BTC');
+    /** @type {number[]} */
+    const fetchedPages = [];
+    const app = createFakeApp();
+    registerRegimeRoutes(app, {
+      exchangeIPCMap: {
+        coinbase: {
+          request: async (channel, payload) => {
+            assert.equal(channel, IPC_CHANNELS.REGIME_FILLS);
+            fetchedPages.push(payload.page);
+            return view.query(payload, 93000);
+          },
+        },
+      },
+    });
+    const flush = () => new Promise(resolve => setImmediate(resolve));
+
+    // CSV: return false on the first write (header) and on page 1 write (index 2).
+    const csvRes = createStreamRes({ writeReturn: (_chunk, idx) => idx !== 0 && idx !== 2 });
+    const csvDone = app.handlers['GET /api/:exchange/regime/fills/export'](
+      { params: { exchange: 'coinbase' }, query: { pair: 'BTC-USDC', format: 'csv' }, body: {} },
+      csvRes,
+    );
+    await flush();
+    assert.deepEqual(fetchedPages, [0], 'page 1 must not be fetched while first write is backpressured');
+    assert.equal(csvRes.chunks.length, 1);
+    assert.equal(csvRes.listenerCount('drain'), 1);
+    assert.equal(csvRes.listenerCount('close'), 1);
+    assert.equal(csvRes.listenerCount('error'), 1);
+
+    csvRes.emit('drain');
+    await flush();
+    assert.deepEqual(fetchedPages, [0, 1], 'page 2 must not be fetched while page 1 write is backpressured');
+    assert.equal(csvRes.chunks.length, 3);
+    assert.equal(csvRes.listenerCount('drain'), 1);
+    assert.equal(csvRes.listenerCount('close'), 1);
+    assert.equal(csvRes.listenerCount('error'), 1);
+
+    csvRes.emit('drain');
+    await csvDone;
+    assert.deepEqual(fetchedPages, [0, 1, 2]);
+    assert.equal(csvRes.ended, true);
+    assert.equal(csvRes.destroyed, false);
+    assert.equal(csvRes.listenerCount('drain'), 0);
+    assert.equal(csvRes.listenerCount('close'), 0);
+    assert.equal(csvRes.listenerCount('error'), 0);
+    assert.equal(csvRes.text().trimEnd().split('\r\n').length, 2501);
+
+    // JSON: return false on page 0 rows write (index 1).
+    fetchedPages.length = 0;
+    const jsonRes = createStreamRes({ writeReturn: (_chunk, idx) => idx !== 1 });
+    const jsonDone = app.handlers['GET /api/:exchange/regime/fills/export'](
+      { params: { exchange: 'coinbase' }, query: { pair: 'BTC-USDC', format: 'json' }, body: {} },
+      jsonRes,
+    );
+    await flush();
+    assert.deepEqual(fetchedPages, [0], 'page 1 must not be fetched while JSON page 0 write is backpressured');
+    assert.equal(jsonRes.listenerCount('drain'), 1);
+
+    jsonRes.emit('drain');
+    await jsonDone;
+    assert.deepEqual(fetchedPages, [0, 1, 2]);
+    assert.equal(jsonRes.ended, true);
+    assert.equal(jsonRes.listenerCount('drain'), 0);
+    assert.equal(jsonRes.listenerCount('close'), 0);
+    assert.equal(jsonRes.listenerCount('error'), 0);
+    assert.equal(JSON.parse(jsonRes.text()).fills.length, 2500);
+  });
+
+  it('aborts cleanly and removes listeners on connection close or error while backpressured', async () => {
+    setupFsMocks();
+    const view = createTransactionsReadView(() => makeFills(2500), () => 'rev-abort', 'BTC');
+    /** @type {number[]} */
+    const fetchedPages = [];
+    const app = createFakeApp();
+    registerRegimeRoutes(app, {
+      exchangeIPCMap: {
+        coinbase: {
+          request: async (_channel, payload) => {
+            fetchedPages.push(payload.page);
+            return view.query(payload, 93000);
+          },
+        },
+      },
+    });
+    const flush = () => new Promise(resolve => setImmediate(resolve));
+
+    // Close event while backpressured stops before fetching page 1.
+    const closeRes = createStreamRes({ writeReturn: (_chunk, idx) => idx !== 1 });
+    const closeDone = app.handlers['GET /api/:exchange/regime/fills/export'](
+      { params: { exchange: 'coinbase' }, query: { pair: 'BTC-USDC', format: 'csv' }, body: {} },
+      closeRes,
+    );
+    await flush();
+    assert.deepEqual(fetchedPages, [0]);
+    closeRes.closed = true;
+    closeRes.emit('close');
+    await closeDone;
+    assert.deepEqual(fetchedPages, [0], 'subsequent pages must not be fetched after client close');
+    assert.equal(closeRes.ended, false);
+    assert.equal(closeRes.listenerCount('drain'), 0);
+    assert.equal(closeRes.listenerCount('close'), 0);
+    assert.equal(closeRes.listenerCount('error'), 0);
+
+    // Error event while backpressured stops cleanly without writing closing JSON trailer.
+    fetchedPages.length = 0;
+    const errRes = createStreamRes({ writeReturn: (_chunk, idx) => idx !== 1 });
+    const errDone = app.handlers['GET /api/:exchange/regime/fills/export'](
+      { params: { exchange: 'coinbase' }, query: { pair: 'BTC-USDC', format: 'json' }, body: {} },
+      errRes,
+    );
+    await flush();
+    assert.deepEqual(fetchedPages, [0]);
+    errRes.emit('error', new Error('ECONNRESET'));
+    await errDone;
+    assert.deepEqual(fetchedPages, [0], 'subsequent pages must not be fetched after stream error');
+    assert.equal(errRes.ended, false);
+    assert.ok(!errRes.text().endsWith(']}'), 'errored JSON stream must not write closing trailer');
+    assert.equal(errRes.listenerCount('drain'), 0);
+    assert.equal(errRes.listenerCount('close'), 0);
+    assert.equal(errRes.listenerCount('error'), 0);
   });
 });

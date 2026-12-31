@@ -201,7 +201,7 @@ const LogRow = memo(function LogRow({ entry, wrap = false, rowRef }) {
       <span className={isError ? 'text-red-300 shrink-0 select-none' : 'text-gray-400 shrink-0 select-none'}>
         {entry.formattedTime ?? formatDateTime(entry.timestamp, 'logTime')}
       </span>
-      <span className={`${isError ? 'text-red-200' : 'text-gray-300'}${wrap ? ' min-w-0 whitespace-pre-wrap break-words' : ''}`}>
+      <span className={`${isError ? 'text-red-200' : 'text-gray-300'}${wrap ? ' min-w-0 whitespace-pre-wrap wrap-break-word' : ''}`}>
         {entry.line}
       </span>
     </div>

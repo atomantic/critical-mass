@@ -625,15 +625,20 @@ describe('async fund-state snapshot capture, finalization, listing, newest looku
     assert.equal(fs.existsSync(blocked), true);
   });
 
-  it('deduplicates concurrent cold-cache validations and validates candidates sequentially in listFundStateBackupsAsync', async (t) => {
+  it('deduplicates concurrent cold-cache validations and bounds candidate validation concurrency in listFundStateBackupsAsync', async (t) => {
     const fixture = await makeRecoveryFixture(t);
-    // Ensure a third snapshot exists so sequential ordering is exercised across multiple candidates.
-    const third = await createFundStateBackupAsync({ paths: fixture.paths, now: new Date('2026-10-03'), maxBackups: 10 });
-    assert.equal(third.success, true, third.error);
-    // Bump manifest mtimes so snapshotListingCache misses for all three snapshots,
-    // exercising the cold-cache deduplication and sequential validation path.
+    // Create enough snapshots (> 4) so bounded concurrency 4 is actively enforced across candidates.
+    const extraIds = [];
+    for (let day = 3; day <= 6; day++) {
+      const snap = await createFundStateBackupAsync({ paths: fixture.paths, now: new Date(`2026-10-0${day}`), maxBackups: 10 });
+      assert.equal(snap.success, true, snap.error);
+      extraIds.push(snap.snapshotId);
+    }
+    const allIds = [fixture.older.snapshotId, fixture.newer.snapshotId, ...extraIds];
+    // Bump manifest mtimes so snapshotListingCache misses for all snapshots,
+    // exercising the cold-cache deduplication and bounded validation path.
     const bumped = new Date(Date.now() + 2000);
-    for (const id of [fixture.older.snapshotId, fixture.newer.snapshotId, third.snapshotId]) {
+    for (const id of allIds) {
       const manifestPath = path.join(path.dirname(fixture.snapshotDir), id, 'fund-state-manifest.json');
       fs.utimesSync(manifestPath, bumped, bumped);
     }
@@ -666,12 +671,15 @@ describe('async fund-state snapshot capture, finalization, listing, newest looku
 
     assert.deepEqual(b, a);
     assert.deepEqual(c, a);
-    assert.equal(a.length, 3);
-    assert.equal(manifestReads.size, 3);
+    assert.equal(a.length, allIds.length);
+    assert.equal(manifestReads.size, allIds.length);
     for (const [file, count] of manifestReads.entries()) {
       assert.equal(count, 1, `concurrent cold-cache listing should validate ${file} only once`);
     }
-    assert.equal(maxConcurrentManifestReads, 1, 'candidates must be validated sequentially to avoid I/O fan-out');
+    assert.ok(
+      maxConcurrentManifestReads > 1 && maxConcurrentManifestReads <= 4,
+      `candidates must be validated with bounded concurrency 2..4 (got ${maxConcurrentManifestReads})`,
+    );
   });
 
   it('getNewestFundStateBackupTimeAsync skips damaged newer snapshots and avoids sizing', async (t) => {
@@ -804,6 +812,139 @@ describe('async fund-state snapshot capture, finalization, listing, newest looku
     assert.equal(failed.success, false);
     assert.match(failed.error, /Synthetic EIO during copy/);
     assert.deepEqual(fs.readdirSync(path.join(tmpPaths.dataDir, 'backups')), ['fund-state'], 'staging directory must be cleaned up on copy failure');
+  });
+
+  it('bounds concurrent snapshot listing, newest-time lookup, and pruning while preserving ordering and damaged snapshots', async (t) => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-bounded-validation-'));
+    t.after(() => fs.rmSync(tmpRoot, { recursive: true, force: true }));
+    const tmpPaths = { dataDir: path.join(tmpRoot, 'data'), baseConfigFile: path.join(tmpRoot, 'config.json') };
+    const liveDir = path.join(tmpPaths.dataDir, 'coinbase', 'BTC-USDC');
+    writeJson(tmpPaths.baseConfigFile, { exchanges: { coinbase: { pairs: { 'BTC-USDC': {} } } } });
+    writeJson(path.join(liveDir, 'fill-ledger.json'), ledgerOf('bounded-1'));
+    writeJson(path.join(liveDir, 'regime-state.json'), { position: { totalAsset: 0.25 } });
+
+    const baseMs = Date.UTC(2026, 10, 1, 0, 0, 0);
+    const created = [];
+    for (let i = 0; i < 8; i++) {
+      const snap = await createFundStateBackupAsync({ paths: tmpPaths, now: new Date(baseMs + i * 3600_000), maxBackups: 20 });
+      assert.equal(snap.success, true, snap.error);
+      created.push(snap);
+    }
+
+    const snapshotsDir = path.join(tmpPaths.dataDir, 'backups', 'fund-state');
+    // Corrupt the newest snapshot so we also verify damaged-snapshot protection and newest fallback.
+    const damaged = created[created.length - 1];
+    const damagedDir = path.join(snapshotsDir, damaged.snapshotId);
+    fs.writeFileSync(path.join(damagedDir, 'coinbase', 'BTC-USDC', 'fill-ledger.json'), '{corrupt');
+    const validSnapshots = created.slice(0, -1);
+    const expectedNewestFirst = [...validSnapshots].reverse().map((s) => s.snapshotId);
+
+    const bumpManifests = (offsetMs) => {
+      const bumped = new Date(Date.now() + offsetMs);
+      for (const snap of created) {
+        const manifest = path.join(snapshotsDir, snap.snapshotId, 'fund-state-manifest.json');
+        fs.utimesSync(manifest, bumped, bumped);
+      }
+    };
+
+    // 1. Cold-cache listing runs with bounded concurrency (2..4) and deterministic newest-first order.
+    bumpManifests(10_000);
+    const origOpen = fs.promises.open;
+    let activeOpens = 0;
+    let maxConcurrentOpens = 0;
+    const openMock = t.mock.method(fs.promises, 'open', async (file, ...args) => {
+      const fileText = String(file);
+      const idx = created.findIndex((s) => fileText.includes(s.snapshotId));
+      activeOpens++;
+      maxConcurrentOpens = Math.max(maxConcurrentOpens, activeOpens);
+      const delayMs = idx >= 0 ? Math.max(1, (created.length - idx) * 2) : 1;
+      try {
+        await new Promise((resolve) => setTimeout(resolve, delayMs));
+        return await origOpen.call(fs.promises, file, ...args);
+      } finally {
+        activeOpens--;
+      }
+    });
+    const listed = await listFundStateBackupsAsync({ paths: tmpPaths, cached: true });
+    openMock.mock.restore();
+    assert.ok(maxConcurrentOpens > 1 && maxConcurrentOpens <= 4, `expected bounded listing concurrency 2..4 (got ${maxConcurrentOpens})`);
+    assert.deepEqual(listed.map((entry) => entry.snapshotId), expectedNewestFirst);
+
+    // 2. Cold newest-time lookup collects candidate manifests with bounded concurrency and stops at first valid snapshot.
+    bumpManifests(20_000);
+    const origReadFile = fs.promises.readFile;
+    let activeReads = 0;
+    let maxConcurrentReads = 0;
+    const readMock = t.mock.method(fs.promises, 'readFile', async (file, ...args) => {
+      const fileText = String(file);
+      if (fileText.endsWith('fund-state-manifest.json')) {
+        activeReads++;
+        maxConcurrentReads = Math.max(maxConcurrentReads, activeReads);
+        try {
+          await new Promise((resolve) => setTimeout(resolve, 6));
+          return await origReadFile.call(fs.promises, file, ...args);
+        } finally {
+          activeReads--;
+        }
+      }
+      return origReadFile.call(fs.promises, file, ...args);
+    });
+    const validatedIds = new Set();
+    const openTrackMock = t.mock.method(fs.promises, 'open', async (file, ...args) => {
+      const fileText = String(file);
+      const match = created.find((s) => fileText.includes(s.snapshotId));
+      if (match) validatedIds.add(match.snapshotId);
+      return origOpen.call(fs.promises, file, ...args);
+    });
+    const newestTime = await getNewestFundStateBackupTimeAsync({ paths: tmpPaths });
+    readMock.mock.restore();
+    openTrackMock.mock.restore();
+    assert.ok(maxConcurrentReads > 1 && maxConcurrentReads <= 4, `expected bounded manifest scan concurrency 2..4 (got ${maxConcurrentReads})`);
+    assert.equal(newestTime, Date.parse(validSnapshots[validSnapshots.length - 1].createdAt));
+    assert.deepEqual(
+      [...validatedIds].sort(),
+      [damaged.snapshotId, validSnapshots[validSnapshots.length - 1].snapshotId].sort(),
+      'validation stops at the first valid snapshot after rejecting the damaged newer one',
+    );
+
+    // 3. Cold prune resolves listings with bounded concurrency, deletes sequentially, and preserves damaged directories.
+    bumpManifests(30_000);
+    activeOpens = 0;
+    maxConcurrentOpens = 0;
+    const pruneOpenMock = t.mock.method(fs.promises, 'open', async (file, ...args) => {
+      activeOpens++;
+      maxConcurrentOpens = Math.max(maxConcurrentOpens, activeOpens);
+      try {
+        await new Promise((resolve) => setTimeout(resolve, 4));
+        return await origOpen.call(fs.promises, file, ...args);
+      } finally {
+        activeOpens--;
+      }
+    });
+    const origRm = fs.promises.rm;
+    let activeRms = 0;
+    let maxConcurrentRms = 0;
+    const rmMock = t.mock.method(fs.promises, 'rm', async (target, ...args) => {
+      activeRms++;
+      maxConcurrentRms = Math.max(maxConcurrentRms, activeRms);
+      try {
+        await new Promise((resolve) => setTimeout(resolve, 4));
+        return await origRm.call(fs.promises, target, ...args);
+      } finally {
+        activeRms--;
+      }
+    });
+    const pruned = await pruneFundStateBackupsAsync(3, { paths: tmpPaths });
+    pruneOpenMock.mock.restore();
+    rmMock.mock.restore();
+    assert.ok(maxConcurrentOpens > 1 && maxConcurrentOpens <= 4, `expected bounded prune listing concurrency 2..4 (got ${maxConcurrentOpens})`);
+    assert.equal(maxConcurrentRms, 1, 'retention deletion loop must remain sequential');
+    assert.deepEqual(pruned, { pruned: 4, remaining: 3 });
+    assert.equal(fs.existsSync(damagedDir), true, 'damaged snapshot directory must never be deleted');
+    assert.deepEqual(
+      (await listFundStateBackupsAsync({ paths: tmpPaths, cached: true })).map((entry) => entry.snapshotId),
+      expectedNewestFirst.slice(0, 3),
+    );
   });
 
   for (const [label, filename, corrupt] of /** @type {Array<[string, string, (file: string) => void]>} */ ([

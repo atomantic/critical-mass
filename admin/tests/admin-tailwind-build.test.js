@@ -30,6 +30,9 @@ it('compiles the admin stylesheet with responsive layout and accessible control 
   assert.ok(focusOutline?.nodes.some(node => node.name === 'media' && node.params === '(forced-colors: active)'),
     'migrated focus controls retain a forced-colors outline')
   assert.ok(findRule('.rounded-sm'), 'migrated compact controls retain their border radius')
+  assert.ok(findRule('.rounded-r-sm'), 'migrated directional rounded controls retain their right border radius')
+  assert.ok(findRule('.wrap-break-word'), 'migrated word-wrap utility must be generated')
+  assert.ok(findRule('.bg-linear-to-l'), 'migrated linear gradient utility must be generated')
   const invalidBorder = findRule('.aria-invalid\\:border-red-500[aria-invalid="true"]')
   assert.ok(invalidBorder, 'the error border is scoped to aria-invalid="true"')
   assert.equal(declaration(invalidBorder, 'border-color'), 'var(--color-red-500)')

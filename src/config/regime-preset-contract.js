@@ -108,7 +108,6 @@ const isAggressivenessAutoFollowConfigured = (config) => (
 module.exports = {
   DEFAULT_AGGRESSIVENESS_PRESETS,
   presetValueOf,
-  isAggressivenessLevel,
   detectLevelByValues,
   resolveFundAggressivenessLevel,
   isAggressivenessAutoFollowConfigured,
