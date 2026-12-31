@@ -223,6 +223,7 @@ function SentinelDashboardContent() {
   const [activeTab, setActiveTab] = useQueryTab(SENTINEL_TAB_IDS, 'alerts')
   const [filter, setFilter] = useState('all')
   const [searchInput, setSearchInput] = useState('')
+  const searchInputRef = useRef(null)
   const [searchQuery, setSearchQuery] = useState('')
   const [sourceFilter, setSourceFilter] = useState('')
   const [categoryFilter, setCategoryFilter] = useState('')
@@ -645,6 +646,8 @@ function SentinelDashboardContent() {
     setSearchQuery('')
     setSourceFilter('')
     setCategoryFilter('')
+    // The pressed button goes away with the filters, so move focus to a field that stays.
+    searchInputRef.current?.focus()
   }
 
   const handleLoadMore = async () => {
@@ -989,6 +992,7 @@ function SentinelDashboardContent() {
               <h2 className="text-lg font-semibold text-white">Alerts</h2>
               <div className="flex flex-wrap items-center gap-2">
                 <FormInput
+                  ref={searchInputRef}
                   label="Search alerts"
                   labelClassName="sr-only"
                   type="text"
@@ -1103,7 +1107,7 @@ function SentinelDashboardContent() {
                   <EmptyState
                     title={dismissedAlerts.length > 0 ? `No active ${filter} alerts.` : `No ${filter} alerts.`}
                     actionLabel="Show all alerts"
-                    onAction={() => setFilter('all')}
+                    onAction={handleResetFilters}
                   />
                 )
               ) : feeds.length === 0 ? (

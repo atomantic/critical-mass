@@ -8,9 +8,9 @@ import PairMatch from './PairMatch'
 import { truncId } from './tradeRules'
 
 /** Import one unaccounted order as an orphan or as a pair; `panel` comes from useImportPanel. */
-function ImportPanel({ panel, baseCurrency, quoteCurrency }) {
+function ImportPanel({ panel, onCancel, baseCurrency, quoteCurrency }) {
   const { formatMoney, formatPrice } = quoteFormatters(quoteCurrency)
-  const { draft, importError, matchSuggestions, buttonState, close, updateDraft, toggleMatch, editRecoveryPrice, submit } = panel
+  const { draft, importing, importError, matchSuggestions, buttonState, updateDraft, toggleMatch, editRecoveryPrice, submit } = panel
   const { order, importTab, selectedMatch, remainderAsReserves, importMode, recoveryBuyPrice, existingBuyOrderId, createBody, importNote } = draft
   const panelRef = useRef(null)
 
@@ -32,9 +32,10 @@ function ImportPanel({ panel, baseCurrency, quoteCurrency }) {
       ref={panelRef}
       onSubmit={handleSubmit}
       noValidate
+      data-import-order-form={order.orderId}
       className="bg-gray-900/60 rounded-lg p-4 border border-purple-500/30"
     >
-      <h3 className="text-xs font-medium text-purple-400 mb-3" title={order.orderId}>
+      <h3 tabIndex={-1} className="text-xs font-medium text-purple-400 mb-3" title={order.orderId}>
         Import {order.side.toUpperCase()}: {truncId(order.orderId)}
       </h3>
 
@@ -181,14 +182,17 @@ function ImportPanel({ panel, baseCurrency, quoteCurrency }) {
       <div className="flex gap-2">
         <Button
           type="submit"
-          disabled={buttonState.disabled}
+          // A pending submit keeps focus; handleSubmit still ignores it.
+          disabled={buttonState.disabled && !importing}
+          loading={importing}
+          loadingLabel={buttonState.label}
           variant="soft-purple" size="xs" className="font-medium"
         >
           {buttonState.label}
         </Button>
         <Button
           type="button"
-          onClick={close}
+          onClick={onCancel}
           variant="secondary" size="xs"
         >
           Cancel

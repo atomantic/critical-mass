@@ -330,6 +330,7 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
   const [snapshotMap, setSnapshotMap] = useState({})
   const [fleetPrefs, setFleetPrefs] = useState(loadFleetPreferences)
   const [searchQuery, setSearchQuery] = useState('')
+  const searchInputRef = useRef(null)
   const [pendingActions, setPendingActions] = useState({})
   const pendingActionsRef = useRef(new Set())
   const [selectedKeys, setSelectedKeys] = useState(() => new Set())
@@ -382,6 +383,8 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
       ...DEFAULT_FLEET_PREFS,
       viewMode: prev.viewMode,
     }))
+    // The empty state holding the button goes away, so move focus to a field that stays.
+    searchInputRef.current?.focus()
   }, [updateFleetPrefs])
   const lastStatusRefresh = useRef(-Infinity)
   const pending = useRef({})
@@ -1199,6 +1202,7 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
           onTriageFilterChange={handleTriageFilterChange}
           triageCounts={triageCounts}
           searchQuery={searchQuery}
+          searchInputRef={searchInputRef}
           onSearchQueryChange={handleSearchQueryChange}
           exchangeFilter={exchangeFilter}
           onExchangeFilterChange={handleExchangeFilterChange}

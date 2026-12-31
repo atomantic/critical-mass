@@ -8,6 +8,7 @@ import { describeActionFailure } from '../../utils/actionFailure.mjs'
 import { apiPost, describeMutationFailure } from '../../utils/apiClient'
 import { formatOperatorErrorText } from '../../utils/formatOperatorError.mjs'
 import { useOperationLock } from '../../hooks/useOperationLock'
+import { focusIsWithin } from '../../utils/focus.mjs'
 
 function FillRecalculation({
   asset,
@@ -39,6 +40,20 @@ function FillRecalculation({
   const { acquire: acquireRecalcLock, getGeneration, hasLock } = useOperationLock(operationLock, 'recalc')
   const onBusyChangeRef = useRef(onBusyChange)
   const onFeedbackRef = useRef(onFeedback)
+  // The preview replaces the button that opened it, and the reverse on close, so
+  // keyboard focus is handed to the other one once it is on the page.
+  const triggerRef = useRef(null)
+  const titleRef = useRef(null)
+  const previewRef = useRef(null)
+  const [focusRequest, setFocusRequest] = useState(null)
+
+  useEffect(() => {
+    const target = focusRequest?.current
+    // A disabled button cannot take focus; wait for it.
+    if (!target || target.disabled) return
+    setFocusRequest(null)
+    if (document.activeElement === document.body) target.focus()
+  }, [focusRequest, disabled])
 
   const getPreviewGeneration = useCallback(
     () => previewGenerationRef.current + getGeneration(),
@@ -92,6 +107,7 @@ function FillRecalculation({
 
   const closePreview = () => {
     if (recalculatingRef.current) return
+    if (focusIsWithin(previewRef.current)) setFocusRequest(triggerRef)
     hasPreviewRef.current = false
     shownPreviewGenerationRef.current = -1
     setRecalcPreview(null)
@@ -160,12 +176,14 @@ function FillRecalculation({
   }
 
   const handleRecalculatePreview = () => runRecalculate(false, (data, generation) => {
+    if (focusIsWithin(triggerRef.current)) setFocusRequest(titleRef)
     shownPreviewGenerationRef.current = generation
     hasPreviewRef.current = true
     setRecalcPreview(data)
   })
 
   const handleRecalculateApply = () => runRecalculate(true, async () => {
+    if (focusIsWithin(previewRef.current)) setFocusRequest(triggerRef)
     hasPreviewRef.current = false
     shownPreviewGenerationRef.current = -1
     setRecalcPreview(null)
@@ -182,6 +200,7 @@ function FillRecalculation({
       {/* Recalculate Button */}
       {!recalcPreview && (
         <Button
+          ref={triggerRef}
           onClick={handleRecalculatePreview}
           loading={recalculating}
           disabled={disabled}
@@ -198,9 +217,9 @@ function FillRecalculation({
 
       {/* Recalculate Preview Modal */}
       {recalcPreview && (
-        <div className="mt-3 p-3 bg-gray-900 rounded-sm border border-yellow-600/50">
+        <div ref={previewRef} className="mt-3 p-3 bg-gray-900 rounded-sm border border-yellow-600/50">
           <div className="flex items-center justify-between mb-2">
-            <span className="text-sm font-medium text-yellow-400">Recalculate Preview</span>
+            <span ref={titleRef} tabIndex={-1} className="text-sm font-medium text-yellow-400">Recalculate Preview</span>
             <IconButton
               label="Close recalculate preview"
               onClick={closePreview}
