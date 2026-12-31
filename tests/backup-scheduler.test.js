@@ -123,6 +123,76 @@ describe('backup scheduler', () => {
     }
   });
 
+  it('records a published scheduled run as success when retention pruning throws, for archive and fundState', async () => {
+    const backups = {
+      snapshotBackup: async () => ({ success: true, snapshot: { filename: 'archive.zip' } }),
+      finalizeBackup: async () => ({ success: true, filename: 'archive.zip', sizeBytes: 42 }),
+      pruneBackups: async () => { throw new Error('EACCES: old-archive.zip'); },
+      getNewestBackupTimeAsync: async () => null,
+      snapshotFundStateBackupAsync: async () => ({ success: true, snapshot: { snapshotId: 'fund-state-1' } }),
+      finalizeFundStateBackupAsync: async () => ({ success: true, snapshotId: 'fund-state-1', files: 3, funds: [] }),
+      pruneFundStateBackupsAsync: async () => { throw new Error('EPERM: old-snapshot'); },
+      getNewestFundStateBackupTimeAsync: async () => null,
+    };
+    const kindLogs = [];
+    const kinds = createBackupKinds({
+      log: (level, message) => kindLogs.push([level, message]),
+      backups,
+      runBackup: async (name, copy, { finalize } = {}) => {
+        const out = await copy();
+        return out?.success && typeof finalize === 'function' ? finalize(out) : out;
+      },
+    });
+    const config = { enabled: true, intervalMs: 24 * HOUR, fundStateIntervalMs: HOUR, maxBackups: 7, fundStateMaxBackups: 24 };
+    for (const [name, interval] of [['archive', config.intervalMs], ['fundState', config.fundStateIntervalMs]]) {
+      const clock = 1_000_000_000_000;
+      const timers = [];
+      const logs = [];
+      const alerts = [];
+      const scheduler = createBackupScheduler({
+        getConfig: () => config,
+        kinds: { [name]: kinds[name] },
+        now: () => clock,
+        log: (level, message) => logs.push([level, message]),
+        alert: (message, data) => alerts.push([message, data]),
+        setTimer: (fn, ms) => { const t = { fn, ms, live: true }; timers.push(t); return t; },
+        clearTimer: (t) => { t.live = false; },
+      });
+      const flush = () => new Promise((r) => setImmediate(r));
+      scheduler.reschedule();
+      await flush(); // the async newest() lookup arms the timer when it settles
+      const live = () => timers.filter((t) => t.live);
+      const kindLogsBefore = kindLogs.length;
+      live()[0].fn();
+      await flush();
+
+      assert.equal(scheduler.getStatus()[name].consecutiveFailures, 0, `${name}: published run is not a failure`);
+      assert.equal(scheduler.getStatus()[name].lastFailure, null);
+      assert.equal(alerts.length, 0, `${name}: no failure alert`);
+      assert.equal(live().at(-1).ms, interval, `${name}: next run is a full interval away, not a 5-minute retry`);
+      assert.ok(kindLogs.slice(kindLogsBefore).some(([level, message]) => level === 'ERROR' && message.includes('retention pruning failed')), `${name}: prune error is logged`);
+    }
+  });
+
+  it('keeps a scheduled archive successful when pruning rejects with a non-Error value', async () => {
+    const logs = [];
+    const kinds = createBackupKinds({
+      log: (level, message) => logs.push([level, message]),
+      backups: {
+        snapshotBackup: async () => ({ success: true, snapshot: { filename: 'archive.zip' } }),
+        finalizeBackup: async () => ({ success: true, filename: 'archive.zip', sizeBytes: 42 }),
+        pruneBackups: async () => Promise.reject(undefined),
+      },
+      runBackup: async (name, copy, { finalize } = {}) => {
+        const out = await copy();
+        return out?.success && typeof finalize === 'function' ? finalize(out) : out;
+      },
+    });
+    const result = await kinds.archive.run({ includePriceCache: false, maxBackups: 7 });
+    assert.equal(result.success, true);
+    assert.ok(logs.some(([level, message]) => level === 'ERROR' && message.includes('retention pruning failed')));
+  });
+
   it('derives the archive due time from disk, not boot time', () => {
     const h = harness();
     h.state.archiveNewest = h.now() - 23 * HOUR;
