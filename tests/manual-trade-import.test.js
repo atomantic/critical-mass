@@ -1901,6 +1901,67 @@ describe('Manual Trade Import', () => {
       return result.trade.id;
     };
 
+    const seedUnconfirmedBuy = async () => {
+      const adapter = createFakeAdapter({ fillsByOrder: { 'sell-1': sellFills } });
+      const { trade } = await createImporter({ adapter }).importSell({ sellOrderId: 'sell-1' });
+      const intent = store.recordRecoveryIntent(trade.id, { productId: PAIR, size: 0.003, price: 95000 });
+      return { tradeId: trade.id, intent };
+    };
+
+    it('reports a blocked recovery lookup and keeps the intent', async () => {
+      const { tradeId, intent } = await seedUnconfirmedBuy();
+      const adapter = {
+        ...createFakeAdapter(),
+        findOrderByClientOrderId: async () => { throw new Error('503 upstream'); },
+      };
+      const result = await createImporter({ adapter }).checkPendingBuy({ tradeId });
+      const trade = store.getById(tradeId);
+      assert.equal(result.success, false);
+      assert.ok(result.error.includes(intent.clientOrderId));
+      assert.match(result.error, /503 upstream/);
+      assert.equal(trade.lastCheck.error, result.error);
+      assert.deepEqual(trade.recoveryIntent, intent);
+      assert.deepEqual(adapter.calls.getOrder, []);
+      assert.deepEqual(adapter.calls.placeLimitBuy, []);
+    });
+
+    it('returns the release notice when the exchange confirms absence', async () => {
+      const { tradeId, intent } = await seedUnconfirmedBuy();
+      const adapter = { ...createFakeAdapter(), findOrderByClientOrderId: async () => null };
+      const result = await createImporter({ adapter }).checkPendingBuy({ tradeId });
+      assert.equal(result.success, true);
+      assert.equal(result.released, true);
+      assert.ok(result.message.includes(intent.clientOrderId));
+      assert.equal(result.trade.lastCheck.message, result.message);
+      assert.equal(result.trade.recoveryIntent, null);
+      assert.equal(result.trade.status, STATUS.SELL_RECORDED);
+      assert.deepEqual(adapter.calls.getOrder, []);
+      assert.deepEqual(adapter.calls.placeLimitBuy, []);
+    });
+
+    it('adopts and settles the confirmed buy in one check', async () => {
+      const { tradeId, intent } = await seedUnconfirmedBuy();
+      const buyOrderId = 'found-buy';
+      const adapter = {
+        ...createFakeAdapter({
+          fillsByOrder: { [buyOrderId]: buyFills },
+          orders: { [buyOrderId]: { status: 'FILLED', filledSize: 0.003 } },
+        }),
+        findOrderByClientOrderId: async (clientOrderId) => {
+          assert.equal(clientOrderId, intent.clientOrderId);
+          return { orderId: buyOrderId, status: 'FILLED', filledSize: 0.003 };
+        },
+      };
+      const result = await createImporter({ adapter }).checkPendingBuy({ tradeId });
+      assert.equal(result.success, true);
+      assert.equal(result.filled, true);
+      assert.equal(result.trade.status, STATUS.COMPLETED);
+      assert.equal(result.trade.recoveryIntent, null);
+      assert.deepEqual(adapter.calls.getOrder, [buyOrderId]);
+      assert.deepEqual(adapter.calls.placeLimitBuy, []);
+      assert.equal(fillLedger.getFillsForOrder(buyOrderId)[0].sellOrderId, 'sell-1');
+    });
+
     it('completes the trade and pairs the buy fills when the order is FILLED', async () => {
       const adapter = createFakeAdapter({ fillsByOrder: { 'sell-1': sellFills } });
       const tradeId = await seedPendingTrade(adapter);

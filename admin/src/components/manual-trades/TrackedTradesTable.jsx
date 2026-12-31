@@ -10,7 +10,7 @@ import { TablePaginationNav, useTablePagination } from '../ui/TablePagination'
 import { FormInput } from '../ui/FormControls'
 import { quoteFormatters, formatAsset } from '../../utils/format.mjs'
 import { pnlColorClass } from '../../utils/pnlFormat.mjs'
-import { canContinueRecovery, canDeleteTrade, isOutstandingRecovery, isPendingBodyImport, recoveredSize, trackedTradePnl, truncId } from './tradeRules'
+import { canContinueRecovery, canDeleteTrade, isOutstandingRecovery, isPendingBodyImport, isPendingRecoveryIntent, recoveredSize, trackedTradePnl, truncId } from './tradeRules'
 
 const PAGE_SIZE = 10
 
@@ -36,17 +36,20 @@ const STATUS_LABELS = {
   dismissed: 'Dismissed',
 }
 
+function tradeStatusLabel(trade) {
+  if (isPendingRecoveryIntent(trade)) return 'Recovery unconfirmed'
+  if (isPendingBodyImport(trade)) return 'Import unfinished'
+  return STATUS_LABELS[trade.status] || trade.status
+}
+
 function matchesTradeSearch(trade, query) {
   if (!query) return true
-  const statusLabel = isPendingBodyImport(trade)
-    ? 'Import unfinished'
-    : (STATUS_LABELS[trade.status] || trade.status || '')
   const fields = [
     trade.id,
     trade.buyOrderId,
     trade.sellOrderId,
     trade.status,
-    statusLabel,
+    tradeStatusLabel(trade),
     trade.tradeType,
     typeof trade.note === 'string' ? trade.note : '',
   ]
@@ -143,10 +146,17 @@ function TrackedTradesTable({ baseCurrency, quoteCurrency, trades, loaded, loadi
 
                   const { pnl, pnlTitle } = trackedTradePnl(trade)
 
-                  const notice = rowNotices[trade.id] || (isOutstandingRecovery(trade) ? trade.lastCheck : null)
-                  const formOpen = recoveryForm?.tradeId === trade.id
-                  const showRecovery = trade.tradeType === 'sell_first' && (isOutstandingRecovery(trade) || formOpen)
+                  const pendingRecovery = isPendingRecoveryIntent(trade)
                   const pendingImport = isPendingBodyImport(trade)
+                  const canContinue = canContinueRecovery(trade)
+                  const formOpen = canContinue && recoveryForm?.tradeId === trade.id
+                  const outstandingRecovery = isOutstandingRecovery(trade)
+                  const rowNotice = rowNotices[trade.id]
+                  const notice = pendingRecovery && !rowNotice?.error
+                    ? trade.lastCheck
+                    : rowNotice || (outstandingRecovery ? trade.lastCheck : null)
+                  const showRecovery = trade.tradeType === 'sell_first' && (outstandingRecovery || formOpen)
+                  const clientOrderId = pendingRecovery ? trade.recoveryIntent.clientOrderId : null
                   const recovered = recoveredSize(trade)
 
                   return (
@@ -154,12 +164,12 @@ function TrackedTradesTable({ baseCurrency, quoteCurrency, trades, loaded, loadi
                     <tr className="border-t border-gray-700/50 hover:bg-gray-700/30">
                       <td className="px-2 py-1">
                         <StatusBadge
-                          tone={pendingImport ? 'warning' : (STATUS_TONES[trade.status] || 'muted')}
+                          tone={pendingImport || pendingRecovery ? 'warning' : (STATUS_TONES[trade.status] || 'muted')}
                           appearance="soft"
                           size="compact"
                           className="text-2xs"
                         >
-                          {pendingImport ? 'Import unfinished' : STATUS_LABELS[trade.status] || trade.status}
+                          {tradeStatusLabel(trade)}
                         </StatusBadge>
                       </td>
                       <td className="px-2 py-1 text-2xs text-gray-400">
@@ -190,7 +200,7 @@ function TrackedTradesTable({ baseCurrency, quoteCurrency, trades, loaded, loadi
                               {resumingImport === trade.id ? 'Resuming import...' : 'Resume import'}
                             </Button>
                           )}
-                          {(trade.status === 'buy_pending' || trade.status === 'tp_pending') && (
+                          {(pendingRecovery || trade.status === 'buy_pending' || trade.status === 'tp_pending') && (
                             <Button
                               onClick={() => handleCheckStatus(trade.id)}
                               disabled={disabled || Boolean(checking[trade.id])}
@@ -199,7 +209,7 @@ function TrackedTradesTable({ baseCurrency, quoteCurrency, trades, loaded, loadi
                               {checking[trade.id] ? 'Checking...' : 'Check Status'}
                             </Button>
                           )}
-                          {canContinueRecovery(trade) && (
+                          {canContinue && (
                             <>
                               <Button
                                 type="button"
@@ -248,6 +258,9 @@ function TrackedTradesTable({ baseCurrency, quoteCurrency, trades, loaded, loadi
                                 {trade.buyOrderId && <> &middot; buy <span className="font-mono">{truncId(trade.buyOrderId)}</span></>}
                                 {(trade.recoveryAttempts?.length || 0) > 1 && <> &middot; {trade.recoveryAttempts.length} attempts</>}
                               </div>
+                            )}
+                            {clientOrderId && !notice?.error?.includes(clientOrderId) && (
+                              <p className="text-amber-300">The exchange has yet to confirm recovery buy <span className="font-mono">{clientOrderId}</span>.</p>
                             )}
                             {!formOpen && notice?.error && <StatusAlert tone="error" variant="inline">{notice.error}</StatusAlert>}
                             {!notice?.error && notice?.message && <div role="status" className="text-gray-300">{notice.message}</div>}

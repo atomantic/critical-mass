@@ -653,9 +653,9 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
         } catch (err) {
           return { success: false, error: err.message };
         }
-        // A row's Resume action owns only that intent. Do not sweep unrelated
-        // imports or require an exchange lookup before returning its outcome.
-        if (method === 'resumeBodyImport') return importer.resumeBodyImport(parsed?.payload ?? (payload || {}));
+        const input = parsed?.payload ?? (payload || {});
+        // Check and Resume own a single row and return its reconciliation outcome.
+        if (method === 'checkPendingBuy' || method === 'resumeBodyImport') return importer[method](input);
         // Heal body creations a crash or failed publication interrupted (issue
         // #1022) before any new import work. Failures are logged by the importer
         // and leave the intent pending for the next request.
@@ -665,7 +665,7 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
         // exchange holds, release one it positively never received. A failed
         // lookup keeps that sell blocked from placing another buy.
         await importer.recoverPendingRecoveryIntents();
-        return importer[method](parsed?.payload ?? (payload || {}));
+        return importer[method](input);
       });
     });
   };
