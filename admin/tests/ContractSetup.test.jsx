@@ -155,6 +155,54 @@ describe('ContractSetup screenshot request ownership', () => {
     expect(fetch).toHaveBeenCalledWith(expect.stringContaining('/api/updown/screenshot?'), expect.objectContaining({ body: file }))
   })
 
+  it('re-encodes a HEIC screenshot to PNG when the browser can decode it', async () => {
+    const file = new File(['heic'], 'shot.heic', { type: 'image/heic' })
+    const encoded = new Blob(['encoded'], { type: 'image/png' })
+    const createImageBitmap = vi.fn().mockResolvedValue({ width: 8, height: 12, close: vi.fn() })
+    const fetch = vi.fn(async (url) => Response.json(url.endsWith('/providers') ? { success: true, providers: [{ id: 'provider-a', models: ['model-a'] }] } : { success: true, extracted: { target: 222 } }))
+    mockApi(['GET /api/updown/providers', 'POST /api/updown/screenshot?providerId=provider-a&model=model-a'], fetch)
+    vi.stubGlobal('createImageBitmap', createImageBitmap)
+    const getContext = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ drawImage: vi.fn() })
+    const toBlob = vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation((callback) => callback(encoded))
+    try {
+      render(<ContractSetup />)
+      await screen.findByRole('button', { name: 'Drop, paste, or click to upload screenshot' })
+      fireEvent.change(document.querySelector('input[type="file"]'), { target: { files: [file] } })
+      await screen.findByText('$222')
+      expect(createImageBitmap).toHaveBeenCalledWith(file, { imageOrientation: 'from-image' })
+      expect(fetch).toHaveBeenCalledWith(expect.stringContaining('/api/updown/screenshot?'), expect.objectContaining({ body: encoded }))
+    } finally {
+      getContext.mockRestore()
+      toBlob.mockRestore()
+    }
+  })
+
+  it('uploads the original HEIC screenshot when the browser cannot decode it', async () => {
+    const file = new File(['heic'], 'shot.heic', { type: 'image/heic' })
+    vi.stubGlobal('createImageBitmap', vi.fn().mockRejectedValue(new Error('unsupported')))
+    const fetch = vi.fn(async (url) => Response.json(url.endsWith('/providers') ? { success: true, providers: [{ id: 'provider-a', models: ['model-a'] }] } : { success: true, extracted: { target: 222 } }))
+    mockApi(['GET /api/updown/providers', 'POST /api/updown/screenshot?providerId=provider-a&model=model-a'], fetch)
+    render(<ContractSetup />)
+    await screen.findByRole('button', { name: 'Drop, paste, or click to upload screenshot' })
+    fireEvent.change(document.querySelector('input[type="file"]'), { target: { files: [file] } })
+    await screen.findByText('$222')
+    expect(fetch).toHaveBeenCalledWith(expect.stringContaining('/api/updown/screenshot?'), expect.objectContaining({ body: file }))
+  })
+
+  it('never decodes an SVG screenshot in the browser', async () => {
+    const file = new File(['<svg></svg>'], 'shot.svg', { type: 'image/svg+xml' })
+    const createImageBitmap = vi.fn()
+    vi.stubGlobal('createImageBitmap', createImageBitmap)
+    const fetch = vi.fn(async (url) => Response.json(url.endsWith('/providers') ? { success: true, providers: [{ id: 'provider-a', models: ['model-a'] }] } : { success: true, extracted: { target: 222 } }))
+    mockApi(['GET /api/updown/providers', 'POST /api/updown/screenshot?providerId=provider-a&model=model-a'], fetch)
+    render(<ContractSetup />)
+    await screen.findByRole('button', { name: 'Drop, paste, or click to upload screenshot' })
+    fireEvent.change(document.querySelector('input[type="file"]'), { target: { files: [file] } })
+    await screen.findByText('$222')
+    expect(createImageBitmap).not.toHaveBeenCalled()
+    expect(fetch).toHaveBeenCalledWith(expect.stringContaining('/api/updown/screenshot?'), expect.objectContaining({ body: file }))
+  })
+
   it('aborts a pending analysis when provider context changes', async () => {
     const pending = deferred()
     let requestSignal
