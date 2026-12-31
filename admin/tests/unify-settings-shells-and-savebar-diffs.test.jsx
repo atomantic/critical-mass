@@ -1,5 +1,5 @@
 import React from 'react'
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it } from 'vitest'
 import ExchangeKeysPage from '../src/components/ExchangeKeysPage'
 import Providers from '../src/components/ai/Providers'
@@ -13,7 +13,7 @@ import { BrowserRouter } from '../src/lib/router'
 import { jsonReply, mockApi } from './fixtures/vitestApi'
 import { fakeRealtime } from './fixtures/fakeRealtime'
 import { renderWithToasts } from './renderWithToasts'
-import { formatSecretTransition } from '../src/utils/settingsDiff.mjs'
+import { formatSecretTransition, resolveNotificationTokenDraft } from '../src/utils/settingsDiff.mjs'
 
 beforeEach(() => {
   fakeRealtime({ shared: true, startConnected: true })
@@ -151,13 +151,39 @@ describe('Dirty section feedback and redacted SaveBar diffs', () => {
     expect(formatSecretTransition({ hasSaved: false, entered: false, cleared: false })).toBeNull()
   })
 
+  it('normalizes whitespace-only notification token drafts to no change in resolveNotificationTokenDraft', () => {
+    expect(resolveNotificationTokenDraft({ rawToken: '', clearToken: false })).toEqual({
+      mode: 'unchanged',
+      token: undefined,
+      entered: false,
+      cleared: false,
+    })
+    expect(resolveNotificationTokenDraft({ rawToken: '   \t\n ', clearToken: false })).toEqual({
+      mode: 'unchanged',
+      token: undefined,
+      entered: false,
+      cleared: false,
+    })
+    expect(resolveNotificationTokenDraft({ rawToken: '  123456:NEW-TOKEN  ', clearToken: false })).toEqual({
+      mode: 'update',
+      token: '123456:NEW-TOKEN',
+      entered: true,
+      cleared: false,
+    })
+    expect(resolveNotificationTokenDraft({ rawToken: '  ', clearToken: true })).toEqual({
+      mode: 'clear',
+      token: '',
+      entered: false,
+      cleared: true,
+    })
+  })
+
   it('shows amber border, Modified badge, and redacted SaveBar diff rows in KeysConfig', async () => {
     mockApi({
       'GET /api/coinbase/keys': {
         configured: true,
         fields: {
-          apiKeyName: { configured: true, masked: 'orgs/...1234' },
-          privateKey: { configured: false, masked: null },
+          name: true,
         },
       },
     })
@@ -177,37 +203,53 @@ describe('Dirty section feedback and redacted SaveBar diffs', () => {
 
     const diffTray = container.querySelector('[data-save-bar-diff]')
     expect(diffTray).toBeTruthy()
-    expect(diffTray.textContent).toContain('Coinbase · API Key Name')
-    expect(diffTray.textContent).toContain('Configured → Updated')
-    expect(diffTray.textContent).toContain('Coinbase · Private Key')
-    expect(diffTray.textContent).toContain('Not set → Entered')
+    const rows = Array.from(diffTray.querySelectorAll('li'))
+    expect(rows).toHaveLength(2)
+    expect(rows[0].textContent).toContain('Coinbase · API Key Name')
+    expect(rows[0].textContent).toContain('Configured → Updated')
+    expect(rows[1].textContent).toContain('Coinbase · Private Key')
+    expect(rows[1].textContent).toContain('Not set → Entered')
     // Raw secret values must never appear in the diff tray
     expect(diffTray.textContent).not.toContain('super-secret-org-key')
     expect(diffTray.textContent).not.toContain('BEGIN EC PRIVATE KEY')
   })
 
-  it('shows per-card Modified markers and redacted Telegram token diff in NotificationsConfig', async () => {
-    mockApi({
-      'GET /api/notifications/config': {
-        enabled: true,
-        telegram: {
-          botToken: '****1234',
-          chatId: '10001',
-        },
-        digestIntervalMs: 3600000,
-        quietHours: { enabled: false, start: 22, end: 7 },
-        events: {
-          tradeExecuted: true,
-          circuitBreaker: true,
-          authFailure: true,
-          botError: true,
-          digest: true,
-          driftAlert: true,
-        },
+  it('shows per-card Modified markers, redacted Telegram token diff, and sends trimmed token in PUT payload', async () => {
+    const putBodies = []
+    const baseConfig = {
+      enabled: true,
+      telegram: {
+        botToken: '****1234',
+        chatId: '10001',
       },
+      rateLimitMs: 5000,
+      dailySummaryHour: 8,
+      quietHours: { enabled: false, start: 22, end: 7 },
+      events: {
+        tradeExecuted: true,
+        circuitBreaker: true,
+        authFailure: true,
+        botError: true,
+        digest: true,
+        driftAlert: true,
+      },
+    }
+    mockApi({
+      'GET /api/notifications/config': baseConfig,
       'GET /api/notifications/stats': {
         sent: 0,
-        failed: 0,
+        errors: 0,
+        queueDepth: 0,
+        isRunning: true,
+        lastSentAt: null,
+      },
+      'PUT /api/notifications/config': async (req) => {
+        const body = await req.json()
+        putBodies.push(body)
+        return jsonReply({
+          success: true,
+          config: { ...baseConfig, ...body, telegram: { ...baseConfig.telegram, ...body.telegram, botToken: '****9999' } },
+        })
       },
     })
 
@@ -215,7 +257,7 @@ describe('Dirty section feedback and redacted SaveBar diffs', () => {
     const tokenInput = await screen.findByLabelText(/Bot Token/i)
     const chatIdInput = screen.getByLabelText(/Chat ID/i)
 
-    fireEvent.change(tokenInput, { target: { value: '123456:ABCDEF-SECRET-BOT-TOKEN' } })
+    fireEvent.change(tokenInput, { target: { value: '  123456:ABCDEF-SECRET-BOT-TOKEN  ' } })
     fireEvent.change(chatIdInput, { target: { value: '99999' } })
 
     expect(screen.getByText('Modified')).toBeTruthy()
@@ -229,6 +271,130 @@ describe('Dirty section feedback and redacted SaveBar diffs', () => {
     expect(diffTray.textContent).toContain('Connection · Chat ID')
     expect(diffTray.textContent).toContain('10001 → 99999')
     expect(diffTray.textContent).not.toContain('ABCDEF-SECRET-BOT-TOKEN')
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    })
+    expect(putBodies).toHaveLength(1)
+    expect(putBodies[0].telegram).toEqual({
+      chatId: '99999',
+      botToken: '123456:ABCDEF-SECRET-BOT-TOKEN',
+    })
+  })
+
+  it('normalizes whitespace-only Telegram botToken drafts to no change in both preview and PUT payload', async () => {
+    const putBodies = []
+    const baseConfig = {
+      enabled: true,
+      telegram: {
+        botToken: '****1234',
+        chatId: '10001',
+      },
+      rateLimitMs: 5000,
+      dailySummaryHour: 8,
+      quietHours: { enabled: false, start: 22, end: 7 },
+      events: {
+        tradeExecuted: true,
+      },
+    }
+    mockApi({
+      'GET /api/notifications/config': baseConfig,
+      'GET /api/notifications/stats': {
+        sent: 0,
+        errors: 0,
+        queueDepth: 0,
+        isRunning: true,
+        lastSentAt: null,
+      },
+      'PUT /api/notifications/config': async (req) => {
+        const body = await req.json()
+        putBodies.push(body)
+        return jsonReply({
+          success: true,
+          config: { ...baseConfig, ...body, telegram: { ...baseConfig.telegram, ...body.telegram } },
+        })
+      },
+    })
+
+    const { container } = renderWithToasts(<NotificationsConfig />)
+    const tokenInput = await screen.findByLabelText(/Bot Token/i)
+    const chatIdInput = screen.getByLabelText(/Chat ID/i)
+
+    // Typing whitespace alone does not mark the form dirty or show a SaveBar
+    fireEvent.change(tokenInput, { target: { value: ' ' } })
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull()
+    expect(screen.queryByText('Modified')).toBeNull()
+
+    // Changing Chat ID and also entering whitespace in Bot Token lists ONLY Chat ID in diff
+    // and omits telegram.botToken from the PUT payload so the stored token is preserved.
+    fireEvent.change(chatIdInput, { target: { value: '99999' } })
+    fireEvent.change(tokenInput, { target: { value: ' ' } })
+
+    fireEvent.click(screen.getByRole('button', { name: 'View diff' }))
+    const diffTray = container.querySelector('[data-save-bar-diff]')
+    expect(diffTray).toBeTruthy()
+    expect(diffTray.textContent).toContain('Connection · Chat ID')
+    expect(diffTray.textContent).toContain('10001 → 99999')
+    expect(diffTray.textContent).not.toContain('Bot Token')
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    })
+    expect(putBodies).toHaveLength(1)
+    expect(putBodies[0].telegram).toEqual({ chatId: '99999' })
+    expect(putBodies[0].telegram).not.toHaveProperty('botToken')
+  })
+
+  it('keeps staged token clear consistent between diff preview and PUT payload even if whitespace is typed', async () => {
+    const putBodies = []
+    const baseConfig = {
+      enabled: true,
+      telegram: {
+        botToken: '****1234',
+        chatId: '10001',
+      },
+      rateLimitMs: 5000,
+      dailySummaryHour: 8,
+      quietHours: { enabled: false, start: 22, end: 7 },
+      events: {
+        tradeExecuted: true,
+      },
+    }
+    mockApi({
+      'GET /api/notifications/config': baseConfig,
+      'GET /api/notifications/stats': {
+        sent: 0,
+        errors: 0,
+        queueDepth: 0,
+        isRunning: true,
+        lastSentAt: null,
+      },
+      'PUT /api/notifications/config': async (req) => {
+        const body = await req.json()
+        putBodies.push(body)
+        return jsonReply({
+          success: true,
+          config: { ...baseConfig, ...body, telegram: { ...baseConfig.telegram, ...body.telegram } },
+        })
+      },
+    })
+
+    const { container } = renderWithToasts(<NotificationsConfig />)
+    const clearBtn = await screen.findByRole('button', { name: 'Clear token' })
+    fireEvent.click(clearBtn)
+    fireEvent.change(screen.getByLabelText(/Bot Token/i), { target: { value: ' ' } })
+
+    fireEvent.click(screen.getByRole('button', { name: 'View diff' }))
+    const diffTray = container.querySelector('[data-save-bar-diff]')
+    expect(diffTray).toBeTruthy()
+    expect(diffTray.textContent).toContain('Connection · Bot Token')
+    expect(diffTray.textContent).toContain('Configured → Cleared')
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    })
+    expect(putBodies).toHaveLength(1)
+    expect(putBodies[0].telegram).toEqual({ chatId: '10001', botToken: '' })
   })
 
   it('shows amber border, Modified badge, and SaveBar diff in BackupRestore', async () => {

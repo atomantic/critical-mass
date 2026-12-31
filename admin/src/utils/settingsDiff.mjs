@@ -90,6 +90,25 @@ export function computeKeysDiffItems({ exchange, exchangeName, fields = [], stor
 }
 
 /**
+ * Resolve the effective Telegram bot token update from draft state.
+ * Whitespace-only token drafts normalize to no change so dirty detection,
+ * diff preview, test-send, and PUT submission all share one predicate.
+ *
+ * @param {{ rawToken?: string, clearToken?: boolean }} [draft]
+ * @returns {{ mode: 'unchanged' | 'update' | 'clear', token: string | undefined, entered: boolean, cleared: boolean }}
+ */
+export function resolveNotificationTokenDraft(draft) {
+  const normalizedToken = typeof draft?.rawToken === 'string' ? draft.rawToken.trim() : ''
+  if (normalizedToken) {
+    return { mode: 'update', token: normalizedToken, entered: true, cleared: false }
+  }
+  if (draft?.clearToken) {
+    return { mode: 'clear', token: '', entered: false, cleared: true }
+  }
+  return { mode: 'unchanged', token: undefined, entered: false, cleared: false }
+}
+
+/**
  * Compute SaveBar diffItems and per-card dirty flags for NotificationsConfig.
  * Bot tokens are always redacted.
  */
@@ -110,10 +129,11 @@ export function computeNotificationsDiff({ draft, baseline, eventGroups = [] }) 
     })
   }
 
+  const tokenDraft = resolveNotificationTokenDraft(draft)
   const tokenTransition = formatSecretTransition({
     hasSaved: Boolean(baseline.telegram?.botToken),
-    entered: Boolean(draft.rawToken?.trim()),
-    cleared: Boolean(draft.clearToken),
+    entered: tokenDraft.entered,
+    cleared: tokenDraft.cleared,
   })
   if (tokenTransition) {
     dirtySections.connection = true

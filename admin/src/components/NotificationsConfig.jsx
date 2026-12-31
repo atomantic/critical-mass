@@ -6,7 +6,7 @@ import StatusBadge from './ui/StatusBadge'
 import { formatDateTime } from '../utils/format.mjs'
 import { DurationInput, FormCheckbox, FormFieldset, FormInput } from './ui/FormControls'
 import StatusAlert from './ui/StatusAlert'
-import { useDraftConfig } from '../hooks/useDraftConfig'
+import { equalSettings, useDraftConfig } from '../hooks/useDraftConfig'
 import Button from './ui/Button'
 import ToggleSwitch from './ui/ToggleSwitch'
 import { useState, useMemo } from 'react'
@@ -18,7 +18,7 @@ import { useNotify } from './useToast'
 import { LEGACY_NOTIFICATION_EVENT_KEYS, notificationEventGroups } from '../../../shared/notification-events.mjs'
 import { notifications } from '../../../shared/settings-sections.mjs'
 import { formatDurationBound, validateFields, validateNumericField } from '../utils/formValidation.mjs'
-import { computeNotificationsDiff } from '../utils/settingsDiff.mjs'
+import { computeNotificationsDiff, resolveNotificationTokenDraft } from '../utils/settingsDiff.mjs'
 
 // Groups, labels and the legacy keys all come from the shared event catalog.
 const EVENT_GROUPS = notificationEventGroups()
@@ -54,6 +54,15 @@ function validateNotificationsDraft(config) {
 
 // Fields that exist only in the draft; neither is sent to the server as is.
 const DRAFT_ONLY = { rawToken: '', clearToken: false }
+
+const normalizeNotificationsDraft = draft => {
+  if (!draft) return draft
+  const tokenDraft = resolveNotificationTokenDraft(draft)
+  return { ...draft, rawToken: tokenDraft.token ?? '', clearToken: tokenDraft.cleared }
+}
+
+const equalNotificationsDraft = (a, b) =>
+  equalSettings(normalizeNotificationsDraft(a), normalizeNotificationsDraft(b))
 
 const readConfig = async options => {
   const result = await apiGet('/api/notifications/config', options)
@@ -104,7 +113,10 @@ function NotificationsConfig() {
       }
     }
     // An omitted botToken keeps the stored one; an empty string erases it.
-    if (rawToken || clearToken) telegram.botToken = rawToken
+    // Derive token submission from the same predicate as the diff preview so
+    // whitespace-only drafts never overwrite a stored token without preview.
+    const tokenDraft = resolveNotificationTokenDraft({ rawToken, clearToken })
+    if (tokenDraft.token !== undefined) telegram.botToken = tokenDraft.token
     const payload = { ...config, ...(quietHours ? { quietHours } : {}), events, telegram }
     const result = await apiPut('/api/notifications/config', payload)
     if (!result.ok) throw new Error(describeMutationFailure(result, 'Failed to save settings'))
@@ -114,8 +126,13 @@ function NotificationsConfig() {
     return { ...result.data.config, ...DRAFT_ONLY }
   }
 
-  const { draft: config, baseline, setField, dirty, saving, reset, submit } = useDraftConfig({ saved: savedConfig, save: saveConfig })
+  const { draft: config, baseline, setField, dirty, saving, reset, submit } = useDraftConfig({
+    saved: savedConfig,
+    save: saveConfig,
+    equals: equalNotificationsDraft,
+  })
   const rawToken = config?.rawToken || ''
+  const tokenDraft = resolveNotificationTokenDraft(config)
   const { diffItems, dirtySections } = useMemo(
     () => computeNotificationsDiff({ draft: config, baseline, eventGroups: EVENT_GROUPS }),
     [config, baseline],
@@ -130,7 +147,7 @@ function NotificationsConfig() {
     setTesting(true)
     try {
       const result = await apiPost('/api/notifications/test', dirty ? {
-        telegram: { chatId: config.telegram.chatId, ...(rawToken && { botToken: rawToken }) },
+        telegram: { chatId: config.telegram.chatId, ...(tokenDraft.mode === 'update' && { botToken: tokenDraft.token }) },
       } : undefined)
       if (result.ok && result.data?.success) {
         notify('success', 'Test message sent to Telegram!')
@@ -145,7 +162,7 @@ function NotificationsConfig() {
 
   const setRawToken = value => {
     setField('rawToken', value)
-    if (value) setField('clearToken', false)
+    if (value.trim()) setField('clearToken', false)
   }
   const stageTokenRemoval = () => {
     setField('rawToken', '')
@@ -180,8 +197,8 @@ function NotificationsConfig() {
 
   // The saved token as the draft sees it: gone once removal is staged. Send Test
   // is disabled then, because the server would fall back to the stored token.
-  const savedToken = config.clearToken ? '' : config.telegram.botToken
-  const missingCredentials = !config.telegram.chatId || !(rawToken || savedToken)
+  const savedToken = tokenDraft.cleared ? '' : config.telegram.botToken
+  const missingCredentials = !config.telegram.chatId || !(tokenDraft.entered || savedToken)
 
   return (
     <SettingsPageLayout
@@ -343,9 +360,9 @@ function NotificationsConfig() {
                   value={rawToken}
                   onChange={setRawToken}
                   placeholder={savedToken || 'Enter bot token from @BotFather'}
-                  hint={config.clearToken
+                  hint={tokenDraft.cleared
                     ? 'The saved token will be erased when you save. Discard to keep it.'
-                    : savedToken && !rawToken && 'Token configured (masked). Enter a new value to change.'}
+                    : savedToken && !tokenDraft.entered && 'Token configured (masked). Enter a new value to change.'}
                 />
                 {savedToken && (
                   <Button onClick={stageTokenRemoval} variant="quiet-danger" size="sm" className="mt-1">
