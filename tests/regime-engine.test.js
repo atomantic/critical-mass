@@ -479,6 +479,38 @@ describe('updateMetrics marketState retention on empty candles (issue #584)', ()
     // ensureTakeProfitPlaced must have run
     assert.ok(tpPlaced > 0, 'ensureTakeProfitPlaced must be called on fetch failure');
   });
+
+  it('fetches only 1-minute candles, the tail once warm and the whole window again after stop (issue #3628)', async (t) => {
+    const engine = createRegimeEngine('gemini', 'BTC-USD', { dryRun: false, productId: 'BTC-USD' }, {});
+    engine._test.setProductDetails(PRODUCT_DETAILS);
+    engine._test.setOrderExecutor(makeMockExecutor());
+    t.after(() => engine._test.clearTimers());
+
+    const requests = [];
+    engine._test.setAdapter({
+      getCandles: async (_pair, start, end, granularity) => {
+        if (granularity === 'ONE_DAY') return []; // long-term history, not the metrics tick
+        requests.push({ span: end - start, granularity });
+        const newest = Math.floor(end / 60) * 60;
+        return Array.from({ length: 240 }, (_, i) => ({
+          timestamp: (newest - i * 60) * 1000, open: 100, high: 101, low: 99, close: 100, volume: 1,
+        }));
+      },
+    });
+
+    engine._test.setRunning(true);
+    await engine._test.updateMetrics();
+    await engine._test.updateMetrics();
+    assert.ok(engine._getMarketState().atr5m > 0, '5m metrics come from the 1m bars');
+    await engine.stop();
+    engine._test.setRunning(true);
+    await engine._test.updateMetrics();
+
+    assert.deepEqual(requests.map(r => r.granularity), ['ONE_MINUTE', 'ONE_MINUTE', 'ONE_MINUTE']);
+    assert.equal(requests[0].span, 14400);
+    assert.ok(requests[1].span <= 300, `tail only, got ${requests[1].span} s`);
+    assert.equal(requests[2].span, 14400);
+  });
 });
 
 describe('metrics updater tick guard (issue #1497)', () => {

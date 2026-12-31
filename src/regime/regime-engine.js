@@ -44,6 +44,7 @@ const { createSizeOptimizer } = require('./size-optimizer');
 const { createLadderCalculator } = require('./ladder-calculator');
 const { syncLadderStateAfterCancel } = require('./ladder-admission');
 const { applyMarketMetrics, roundAsset, roundUSDC, roundPrice } = require('./volatility-utils');
+const { createRollingCandleWindow } = require('../storage/candle-aggregator');
 const { createMacroRegime } = require('./macro-regime');
 const { createAggressivenessController } = require('./aggressiveness-controller');
 const { applyDerivedRealized } = require('../ledger/fill-ledger-realized');
@@ -558,6 +559,7 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
   };
   let wsFeed = null;
   let metricsInterval = null;
+  const candleWindow = createRollingCandleWindow();
   let reconcileInterval = null;
   // Merge / reconcile / fill / entry / ladder-sweep mutual exclusion lives in
   // engine-locks.js (#580, #766). Fills wait (bounded) for an in-flight merge
@@ -1152,6 +1154,7 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
         clearInterval(metricsInterval);
         metricsInterval = null;
       }
+      candleWindow.reset();
 
       if (reconcileInterval) {
         clearInterval(reconcileInterval);
@@ -1634,20 +1637,13 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
     // candle-endpoint outage never silently disables it.
     refreshDrawdownGuard();
 
-    const now = Math.floor(Date.now() / 1000);
-    const fourHoursAgo = now - 14400;
-
     // Fetch candles with error handling - metrics update is non-critical
-    let candles1m, candles5m;
     let fetchFailed = false;
 
-    await (async () => {
-      // 4 h of 1-minute candles: the volatility baseline's window (#2913).
-      candles1m = await adapter.getCandles(productId, fourHoursAgo, now, 'ONE_MINUTE');
-      candles5m = await adapter.getCandles(productId, fourHoursAgo, now, 'FIVE_MINUTE');
-    })().catch(err => {
+    const { candles1m, candles5m } = await candleWindow.refresh(adapter, productId).catch(err => {
       logger.warn(`⚠️ [${exchange}] Metrics update failed (using cached): ${err.message}`, { error: err.message });
       fetchFailed = true;
+      return { candles1m: [], candles5m: [] };
     });
     lastMetricsFetchFailed = fetchFailed;
 

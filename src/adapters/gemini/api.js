@@ -830,6 +830,9 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep, random = M
     return matching.map(toOrderFill);
   };
 
+  // The newest bar returned is always a finished one, unlike Coinbase and Crypto.com.
+  adapter.closedCandlesOnly = true;
+
   /**
    * Get historical price candles
    * NOTE: Gemini's public candles API only returns ~500 most recent candles

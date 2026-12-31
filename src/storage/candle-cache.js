@@ -7,7 +7,7 @@
  */
 
 const timersPromises = require('node:timers/promises');
-const { createCandleAggregator, floorTimestamp } = require('./candle-aggregator');
+const { createCandleAggregator, aggregateCandles } = require('./candle-aggregator');
 const { createContextLogger } = require('../logger');
 const { CANDLE_FETCH_TIMEOUT_MS } = require('../timing-constants');
 const { mapWithConcurrency } = require('../concurrency');
@@ -109,30 +109,6 @@ const fetchCoinbasePage = async ({ tf, granularity, pageStartMs, pageEndMs }) =>
     volume: c[5],
   }));
   return { candles, fetchedAt, ok: true };
-};
-
-/**
- * Aggregate source candles into larger timeframe buckets by floor-aligning timestamps.
- * @param {Array<{open: number, high: number, low: number, close: number, volume: number, timestamp: number}>} sourceCandles
- * @param {number} targetIntervalMs
- * @returns {Array<{open: number, high: number, low: number, close: number, volume: number, timestamp: number}>}
- */
-const aggregateCandles = (sourceCandles, targetIntervalMs) => {
-  if (!sourceCandles?.length) return [];
-  const buckets = new Map();
-  for (const c of sourceCandles) {
-    const key = floorTimestamp(c.timestamp, targetIntervalMs);
-    const existing = buckets.get(key);
-    if (existing) {
-      if (c.high > existing.high) existing.high = c.high;
-      if (c.low < existing.low) existing.low = c.low;
-      existing.close = c.close;
-      existing.volume += c.volume;
-    } else {
-      buckets.set(key, { open: c.open, high: c.high, low: c.low, close: c.close, volume: c.volume, timestamp: key });
-    }
-  }
-  return [...buckets.values()].sort((a, b) => a.timestamp - b.timestamp);
 };
 
 /**

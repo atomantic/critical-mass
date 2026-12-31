@@ -101,14 +101,13 @@ describe('updateMetrics + regime classification (issue #102)', () => {
     return candles;
   };
 
-  const makeCandleAdapter = (candles1m, candles5m) => ({
-    getCandles: async (_productId, _start, _end, granularity) =>
-      granularity === 'ONE_MINUTE' ? candles1m : candles5m,
+  const makeCandleAdapter = (candles1m) => ({
+    getCandles: async () => candles1m,
   });
 
   it('populates marketState metrics from bare candle arrays (no .candles wrapper)', async () => {
     const svc = createMarketDataService('coinbase');
-    const adapter = makeCandleAdapter(makeCandles(60, 60), makeCandles(48, 300));
+    const adapter = makeCandleAdapter(makeCandles(60, 60));
 
     await svc._test.updateMetrics(adapter, 'BTC-USDC');
 
@@ -123,13 +122,14 @@ describe('updateMetrics + regime classification (issue #102)', () => {
 
   it('derives volBaseline from the 1-minute candles on the vol scale, not from lastPrice (baseline poisoning)', async () => {
     const svc = createMarketDataService('coinbase');
-    const candles1m = makeCandles(240, 60);
+    // One short of the window, so a second ticking over cannot trim the oldest bar.
+    const candles1m = makeCandles(239, 60);
     /** @type {Array<{start: number, end: number, granularity: string}>} */
     const requests = [];
     const adapter = {
       getCandles: async (_productId, start, end, granularity) => {
         requests.push({ start, end, granularity });
-        return granularity === 'ONE_MINUTE' ? [...candles1m] : makeCandles(48, 300);
+        return [...candles1m];
       },
     };
 
@@ -142,18 +142,18 @@ describe('updateMetrics + regime classification (issue #102)', () => {
     assert.ok(first > 0 && first < 100, `volBaseline must be on the realizedVol scale, got ${first}`);
     assert.equal(first, calculateRealizedVol([...candles1m], VOL_BASELINE_WINDOW), 'baseline is the 4 h 1-minute realized vol');
 
-    // The baseline's 4 h window is what the 1-minute fetch asks for (#2913).
-    const oneMinute = requests.find(r => r.granularity === 'ONE_MINUTE');
-    assert.ok(oneMinute, 'updateMetrics must fetch 1-minute candles');
-    assert.equal(oneMinute.end - oneMinute.start, VOL_BASELINE_WINDOW * 60);
+    // The baseline's 4 h window is what the cold 1-minute fetch asks for (#2913).
+    assert.equal(requests[0].end - requests[0].start, VOL_BASELINE_WINDOW * 60);
 
     await svc._test.updateMetrics(adapter, 'BTC-USDC');
     assert.equal(svc._test.marketState.volBaseline, first, 'the same window gives the same baseline');
+    assert.deepEqual(requests.map(r => r.granularity), ['ONE_MINUTE', 'ONE_MINUTE'], '5m is derived, never fetched (#3628)');
+    assert.ok(requests[1].end - requests[1].start <= 300, 'a warm refresh reads only the tail');
   });
 
   it('derives vwapDistance locally as (lastPrice - vwap) / atr1m', async () => {
     const svc = createMarketDataService('coinbase');
-    const adapter = makeCandleAdapter(makeCandles(60, 60), makeCandles(48, 300));
+    const adapter = makeCandleAdapter(makeCandles(60, 60));
     svc._test.marketState.lastPrice = 105;
 
     await svc._test.updateMetrics(adapter, 'BTC-USDC');
@@ -165,32 +165,28 @@ describe('updateMetrics + regime classification (issue #102)', () => {
       `vwapDistance ${ms.vwapDistance} must equal (lastPrice - vwap)/atr1m = ${expected}`);
   });
 
-  it('does NOT update metrics when the 5m candle fetch fails (would zero vwap and misclassify)', async () => {
+  it('keeps the prior metrics when the candle fetch is empty or fails (issue #102)', async () => {
     const svc = createMarketDataService('coinbase');
-    // First, a healthy run to populate metrics.
-    const healthy = makeCandleAdapter(makeCandles(60, 60), makeCandles(48, 300));
+    let reply = async () => makeCandles(60, 60);
+    const adapter = { getCandles: () => reply() };
     svc._test.marketState.lastPrice = 105;
-    await svc._test.updateMetrics(healthy, 'BTC-USDC');
-    const goodVwap = svc._test.marketState.vwap;
-    const goodAtr5m = svc._test.marketState.atr5m;
-    assert.ok(goodVwap > 0 && goodAtr5m > 0, 'precondition: healthy run populated vwap/atr5m');
+    await svc._test.updateMetrics(adapter, 'BTC-USDC');
+    const { vwap, atr5m, atr1m } = svc._test.marketState;
+    assert.ok(vwap > 0 && atr5m > 0 && atr1m > 0, 'precondition: healthy run populated vwap/atr');
 
-    // Now a run where only the 5m fetch fails (returns empty). vwap/atr5m derive
-    // from candles5m — proceeding would zero them while atr1m stays positive,
-    // and the next ticker would classify with vwap=0. The guard must keep the
-    // prior metrics instead (issue #102 / codex review).
-    const partial = {
-      getCandles: async (_p, _s, _e, granularity) =>
-        granularity === 'ONE_MINUTE' ? makeCandles(60, 60) : [],
-    };
-    await svc._test.updateMetrics(partial, 'BTC-USDC');
-    assert.equal(svc._test.marketState.vwap, goodVwap, 'vwap must be preserved, not zeroed, on 5m fetch failure');
-    assert.equal(svc._test.marketState.atr5m, goodAtr5m, 'atr5m must be preserved on 5m fetch failure');
+    for (const broken of [async () => [], async () => { throw new Error('offline'); }]) {
+      reply = broken;
+      await svc._test.updateMetrics(adapter, 'BTC-USDC');
+      assert.deepEqual(
+        [svc._test.marketState.vwap, svc._test.marketState.atr5m, svc._test.marketState.atr1m],
+        [vwap, atr5m, atr1m],
+      );
+    }
   });
 
   it('classifies once per metrics refresh, not per ticker (#3061)', async () => {
     const svc = createMarketDataService('coinbase');
-    const adapter = makeCandleAdapter(makeCandles(60, 60), makeCandles(48, 300));
+    const adapter = makeCandleAdapter(makeCandles(60, 60));
     let classifyCalls = 0;
     svc._test.injectRegimeDetector({
       classify: () => { classifyCalls += 1; return 'HARVEST'; },
@@ -211,7 +207,7 @@ describe('updateMetrics + regime classification (issue #102)', () => {
 
   it('updateMetrics classifies via the REAL regime detector without throwing (no .update())', async () => {
     const svc = createMarketDataService('coinbase');
-    const adapter = makeCandleAdapter(makeCandles(60, 60), makeCandles(48, 300));
+    const adapter = makeCandleAdapter(makeCandles(60, 60));
 
     // Real detector — exposes classify/getMode but NOT update(). The old
     // code called regimeDetector.update(...) which would TypeError inside
@@ -238,7 +234,7 @@ describe('updateMetrics + regime classification (issue #102)', () => {
 
   it('updateMetrics passes the full marketState (with vwap) to classify', async () => {
     const svc = createMarketDataService('coinbase');
-    const adapter = makeCandleAdapter(makeCandles(60, 60), makeCandles(48, 300));
+    const adapter = makeCandleAdapter(makeCandles(60, 60));
 
     let captured = null;
     svc._test.injectRegimeDetector({
@@ -296,15 +292,9 @@ describe('updateMetrics sorts newest-first adapter candles oldest-first (issue #
 
   it('reports UP momentum for a rising series delivered newest-first', async () => {
     const svc = createMarketDataService('coinbase');
-    const oldest1m = risingOldestFirst(60, 60);
-    const oldest5m = risingOldestFirst(48, 300);
     // Deliver newest-first, exactly as the Coinbase/Gemini adapters do.
-    const newestFirst1m = [...oldest1m].reverse();
-    const newestFirst5m = [...oldest5m].reverse();
-    const adapter = {
-      getCandles: async (_p, _s, _e, granularity) =>
-        granularity === 'ONE_MINUTE' ? newestFirst1m : newestFirst5m,
-    };
+    const newestFirst1m = risingOldestFirst(60, 60).reverse();
+    const adapter = { getCandles: async () => newestFirst1m };
 
     await svc._test.updateMetrics(adapter, 'BTC-USDC');
 
@@ -318,21 +308,17 @@ describe('updateMetrics sorts newest-first adapter candles oldest-first (issue #
 
   it('produces identical metrics whether candles arrive oldest- or newest-first', async () => {
     const oldest1m = risingOldestFirst(60, 60);
-    const oldest5m = risingOldestFirst(48, 300);
 
     const svcOldest = createMarketDataService('coinbase');
-    await svcOldest._test.updateMetrics({
-      getCandles: async (_p, _s, _e, g) => (g === 'ONE_MINUTE' ? [...oldest1m] : [...oldest5m]),
-    }, 'BTC-USDC');
+    await svcOldest._test.updateMetrics({ getCandles: async () => [...oldest1m] }, 'BTC-USDC');
 
     const svcNewest = createMarketDataService('coinbase');
-    await svcNewest._test.updateMetrics({
-      getCandles: async (_p, _s, _e, g) => (g === 'ONE_MINUTE' ? [...oldest1m].reverse() : [...oldest5m].reverse()),
-    }, 'BTC-USDC');
+    await svcNewest._test.updateMetrics({ getCandles: async () => [...oldest1m].reverse() }, 'BTC-USDC');
 
-    assert.equal(svcOldest._test.marketState.momentum.direction, svcNewest._test.marketState.momentum.direction);
-    assert.ok(Math.abs(svcOldest._test.marketState.atr1m - svcNewest._test.marketState.atr1m) < 1e-9, 'atr1m order-invariant');
-    assert.ok(Math.abs(svcOldest._test.marketState.recentSwing - svcNewest._test.marketState.recentSwing) < 1e-9, 'recentSwing order-invariant');
+    for (const key of ['momentum', 'atr1m', 'atr5m', 'vwap', 'recentSwing']) {
+      assert.deepEqual(svcNewest._test.marketState[key], svcOldest._test.marketState[key], `${key} order-invariant`);
+    }
+    assert.ok(svcNewest._test.marketState.atr5m > 0 && svcNewest._test.marketState.vwap > 0, 'derived 5m metrics populate');
   });
 });
 
@@ -631,8 +617,8 @@ describe('createMarketDataService: health monitor wiring (issue #228)', () => {
 
     await svc._test.updateMetrics(adapter, 'BTC-USDC');
 
-    assert.equal(monitor.calls.error, 2, 'both the 1m and 5m getCandles calls fail independently');
-    assert.equal(monitor.calls.latency.length, 2);
+    assert.equal(monitor.calls.error, 1, 'one getCandles call per refresh');
+    assert.equal(monitor.calls.latency.length, 1);
 
     svc.stop();
   });
@@ -647,8 +633,8 @@ describe('createMarketDataService: health monitor wiring (issue #228)', () => {
     svc._test.injectHealthMonitor(monitor);
     svc._test.injectAdapter({ getCandles: async () => { throw new Error('adapter unavailable'); } });
 
-    // Each refresh fetches 1m and 5m candles: two refreshes, four errors.
-    for (let i = 0; i < 2; i++) await svc._test.updateMetrics(svc._test.getActiveAdapter(), 'BTC-USDC');
+    // Each refresh makes one candle call: four refreshes, four errors.
+    for (let i = 0; i < 4; i++) await svc._test.updateMetrics(svc._test.getActiveAdapter(), 'BTC-USDC');
 
     assert.equal(svc.getHealthState().healthChecks.restErrorCount, 4);
     // checkHealth() is what actually flips mode to SAFE; recording alone

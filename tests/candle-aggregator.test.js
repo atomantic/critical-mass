@@ -2,7 +2,202 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 
-const { createCandleAggregator, floorTimestamp, TIMEFRAMES } = require('../src/storage/candle-aggregator');
+const {
+  createCandleAggregator, createRollingCandleWindow, aggregateCandles, floorTimestamp, TIMEFRAMES,
+} = require('../src/storage/candle-aggregator');
+
+describe('aggregateCandles', () => {
+  const newestFirst = [
+    { timestamp: 360_000, open: 9, high: 9, low: 9, close: 9, volume: 1 },
+    { timestamp: 120_000, open: 3, high: 8, low: 2, close: 4, volume: 2 },
+    { timestamp: 60_000, open: 1, high: 5, low: 1, close: 2, volume: 3 },
+  ];
+
+  it('takes open from the earliest and close from the latest bar whatever the input order', () => {
+    const before = structuredClone(newestFirst);
+    assert.deepEqual(aggregateCandles(newestFirst, 300_000), [
+      { timestamp: 0, open: 1, high: 8, low: 1, close: 4, volume: 5 },
+      { timestamp: 300_000, open: 9, high: 9, low: 9, close: 9, volume: 1 },
+    ]);
+    assert.deepEqual(newestFirst, before, 'source bars are not modified');
+  });
+});
+
+describe('rolling 1m metrics window (issue #3628)', () => {
+  const MINUTE = 60_000;
+  // 130 s into a 5-minute bucket, so the 4 h window starts mid-bucket.
+  const START_NOW = 1_800_000_000_000 + 130_000;
+
+  /** An exchange that honors start/end unless told to ignore them (Gemini). */
+  const makeExchange = ({ ignoresRange = false } = {}) => {
+    const bars = new Map();
+    const exchange = {
+      /** @type {Array<{start: number, end: number, granularity: string}>} */
+      requests: [],
+      tamper: /** @type {((out: any[]) => any[]) | null} */ (null),
+      fail: false,
+      /** @param {number} from @param {number} to @param {number} [close] */
+      print: (from, to, close = 100) => {
+        for (let t = floorTimestamp(from, MINUTE); t <= to; t += MINUTE) {
+          bars.set(t, { timestamp: t, open: 100, high: Math.max(101, close), low: 99, close, volume: 1 });
+        }
+      },
+      getCandles: async (_productId, start, end, granularity) => {
+        exchange.requests.push({ start, end, granularity });
+        if (exchange.fail) throw new Error('offline');
+        const out = [...bars.values()]
+          .filter(c => ignoresRange || (c.timestamp >= start * 1000 && c.timestamp <= end * 1000))
+          .reverse();
+        return exchange.tamper ? exchange.tamper(out) : out;
+      },
+    };
+    return exchange;
+  };
+
+  const setup = (t, options) => {
+    t.mock.timers.enable({ apis: ['Date'], now: START_NOW });
+    const exchange = makeExchange(options);
+    exchange.print(START_NOW - 24 * 3600_000, START_NOW);
+    return { exchange, window: createRollingCandleWindow() };
+  };
+
+  const advance = (t, exchange, ms, close) => {
+    const from = Date.now();
+    t.mock.timers.setTime(from + ms);
+    exchange.print(from, Date.now(), close);
+  };
+
+  const span = ({ start, end }) => end - start;
+
+  it('reads the whole window once, then only the tail, replacing the forming bar', async (t) => {
+    const { exchange, window } = setup(t);
+    const cold = await window.refresh(exchange, 'BTC-USD');
+    assert.equal(span(exchange.requests[0]), 14400);
+    assert.equal(cold.candles1m.length, 240);
+
+    advance(t, exchange, 60_000, 150);
+    const warm = await window.refresh(exchange, 'BTC-USD');
+    assert.equal(exchange.requests.length, 2);
+    assert.ok(span(exchange.requests[1]) <= 250, `tail only, got ${span(exchange.requests[1])} s`);
+    assert.equal(warm.candles1m.length, 240, 'trimmed back to the window');
+    assert.equal(new Set(warm.candles1m.map(c => c.timestamp)).size, 240, 'no duplicate minute');
+    assert.equal(warm.candles1m.at(-2).close, 150, 'the formerly forming bar was replaced');
+    assert.equal(warm.candles5m.at(-1).close, 150);
+    assert.ok(exchange.requests.every(r => r.granularity === 'ONE_MINUTE'));
+  });
+
+  it('drops the partial leading 5m bucket, as the exchange 5m query does', async (t) => {
+    const { exchange, window } = setup(t);
+    const { candles5m } = await window.refresh(exchange, 'BTC-USD');
+    const windowStart = START_NOW - 14400_000;
+    assert.equal(candles5m[0].timestamp, floorTimestamp(windowStart, 300_000) + 300_000);
+    assert.equal(candles5m[0].volume, 5);
+    assert.equal(candles5m.length, 48);
+  });
+
+  it('omits the unfinished 5m bucket for a feed that publishes only closed bars (Gemini)', async (t) => {
+    const { exchange, window } = setup(t);
+    // The newest closed bar is the minute before the one now forming.
+    const forming = floorTimestamp(START_NOW, MINUTE);
+    exchange.tamper = (out) => out.filter(c => c.timestamp < forming);
+    const adapter = { getCandles: exchange.getCandles, closedCandlesOnly: true };
+    const open = floorTimestamp(START_NOW, 300_000);
+
+    const before = await window.refresh(adapter, 'BTCUSD');
+    assert.equal(before.candles5m.at(-1).timestamp, open - 300_000);
+
+    // Once its fifth minute has closed, the bucket is complete and included.
+    advance(t, exchange, open + 300_000 - START_NOW);
+    exchange.tamper = (out) => out.filter(c => c.timestamp < Date.now());
+    const after = await window.refresh(adapter, 'BTCUSD');
+    assert.equal(after.candles5m.at(-1).timestamp, open);
+    assert.equal(after.candles5m.at(-1).volume, 5);
+  });
+
+  it('trims the whole history Gemini returns to the window, cold and warm', async (t) => {
+    const { exchange, window } = setup(t, { ignoresRange: true });
+    assert.equal((await window.refresh(exchange, 'BTCUSD')).candles1m.length, 240);
+    advance(t, exchange, 60_000);
+    assert.equal((await window.refresh(exchange, 'BTCUSD')).candles1m.length, 240);
+    assert.equal(exchange.requests.length, 2, 'the full reply still joins up as a tail');
+  });
+
+  it('refetches the whole window when the newest bar is over 5 minutes old', async (t) => {
+    const { exchange, window } = setup(t);
+    await window.refresh(exchange, 'BTC-USD');
+    advance(t, exchange, 7 * 60_000);
+    await window.refresh(exchange, 'BTC-USD');
+    assert.deepEqual(exchange.requests.map(span).slice(1), [14400]);
+  });
+
+  /** @type {Array<[string, (out: any[]) => any[]]>} */
+  const brokenTails = [
+    ['has a hole', (out) => out.filter((_, i) => i !== 1)],
+    ['misses the newest held bar', (out) => out.slice(0, 1)],
+  ];
+  for (const [name, tamper] of brokenTails) {
+    it(`refetches the whole window when the tail ${name}`, async (t) => {
+      const { exchange, window } = setup(t);
+      await window.refresh(exchange, 'BTC-USD');
+      advance(t, exchange, 60_000);
+      exchange.tamper = (out) => {
+        exchange.tamper = null;
+        return tamper(out);
+      };
+      const { candles1m } = await window.refresh(exchange, 'BTC-USD');
+      assert.equal(exchange.requests.length, 3);
+      assert.equal(span(exchange.requests[2]), 14400);
+      assert.equal(candles1m.length, 240);
+    });
+  }
+
+  it('reports nothing for an empty or failed fetch and keeps the held bars', async (t) => {
+    const { exchange, window } = setup(t);
+    await window.refresh(exchange, 'BTC-USD');
+    advance(t, exchange, 60_000);
+
+    exchange.tamper = () => [];
+    assert.deepEqual(await window.refresh(exchange, 'BTC-USD'), { candles1m: [], candles5m: [] });
+    exchange.tamper = null;
+    exchange.fail = true;
+    await assert.rejects(window.refresh(exchange, 'BTC-USD'), /offline/);
+    exchange.fail = false;
+
+    const { candles1m } = await window.refresh(exchange, 'BTC-USD');
+    assert.equal(candles1m.length, 240);
+    assert.ok(span(exchange.requests.at(-1)) <= 250, 'still warm');
+  });
+
+  it('hands out copies a consumer cannot use to change the window', async (t) => {
+    const { exchange, window } = setup(t);
+    const first = await window.refresh(exchange, 'BTC-USD');
+    first.candles1m[0].close = -1;
+    first.candles1m.reverse();
+    exchange.tamper = (out) => out.slice(0, 4);
+    const second = await window.refresh(exchange, 'BTC-USD');
+    assert.equal(second.candles1m[0].close, 100);
+    assert.ok(second.candles1m[0].timestamp < second.candles1m[1].timestamp);
+  });
+
+  it('starts cold after reset, an adapter change or a product change', async (t) => {
+    const { exchange, window } = setup(t);
+    await window.refresh(exchange, 'BTC-USD');
+    window.reset();
+    await window.refresh(exchange, 'BTC-USD');
+    await window.refresh(exchange, 'ETH-USD');
+    await window.refresh({ getCandles: exchange.getCandles }, 'ETH-USD');
+    assert.deepEqual(exchange.requests.map(span), [14400, 14400, 14400, 14400]);
+  });
+
+  it('does not store a fetch that finishes after reset', async (t) => {
+    const { exchange, window } = setup(t);
+    const inFlight = window.refresh(exchange, 'BTC-USD');
+    window.reset();
+    await inFlight;
+    await window.refresh(exchange, 'BTC-USD');
+    assert.deepEqual(exchange.requests.map(span), [14400, 14400]);
+  });
+});
 
 // issue #145 — seedCandles set buffers[tf] but never current[tf]. The seed fetch
 // includes the in-progress bucket as a partial candle in the buffer; when the
