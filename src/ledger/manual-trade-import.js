@@ -1553,19 +1553,22 @@ const createManualTradeImporter = ({
     const buyTotals = ingestAdapterFills(fillLedger, /** @type {Object[]} */ (buy.fills), buyOrderId, 'buy', quoteCurrency);
     const sellTotals = ingestAdapterFills(fillLedger, /** @type {Object[]} */ (sell.fills), sellOrderId, 'sell', quoteCurrency);
 
-    // Link buy fills to their sell so the cycle is closed for P&L.
-    fillLedger.annotateFillsByOrderId(buyOrderId, { sellOrderId });
     // A size-mismatched pair (issue #3088): without a consumption record the
     // sell link closes the whole buy and cycle pairing books the unsold
     // remainder as zero-cost reserves. Record that the sell consumed only
     // min(buy, sell), so the remainder stays held open, unless the operator
     // chose to book it as reserves; only a buy larger than its sell has a
-    // remainder to book. Equal sizes keep the plain link.
+    // remainder to book. Equal sizes keep the plain link. This runs before the
+    // sell link is stamped (#3623): the link write persists the ledger, so the
+    // consumption record must already be in that same write.
     const buyRemainder = buyTotals.totalSize - sellTotals.totalSize;
     const keepRemainderAsReserves = remainderAsReserves && buyRemainder > SIZE_EPSILON;
     if (Math.abs(buyRemainder) > SIZE_EPSILON && !keepRemainderAsReserves) {
       fillLedger.recordBuyConsumption(buyOrderId, sellOrderId, Math.min(buyTotals.totalSize, sellTotals.totalSize));
     }
+    // Link buy fills to their sell so the cycle is closed for P&L. This write
+    // persists the ingested fills, the link, and any consumption record together.
+    fillLedger.annotateFillsByOrderId(buyOrderId, { sellOrderId });
     fillLedger.persist();
 
     const avgBuyPrice = averagePrice(buyTotals.totalQuote, buyTotals.totalSize);
