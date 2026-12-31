@@ -38,11 +38,6 @@ jobs:
       # No setup-node: this job installs nothing, and the runner's preinstalled
       # Node only reads package.json's version and runs the dependency-free
       # scripts/release-title.js.
-      - name: Configure git
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-
       - name: Get version from package.json
         id: package-version
         run: |
