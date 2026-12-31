@@ -289,8 +289,8 @@ function NotificationsConfig() {
           <span className="sr-only">Loading notification statistics...</span>
           {Array.from({ length: 4 }, (_, index) => (
             <Card key={index} aria-hidden="true" className="min-h-[86px]">
-              <div className="h-3.5 w-24 rounded bg-gray-700/80 motion-safe:animate-pulse mb-2.5" />
-              <div className="h-7 w-16 rounded bg-gray-700/60 motion-safe:animate-pulse" />
+              <div className="h-3.5 w-24 rounded-sm bg-gray-700/80 motion-safe:animate-pulse mb-2.5" />
+              <div className="h-7 w-16 rounded-sm bg-gray-700/60 motion-safe:animate-pulse" />
             </Card>
           ))}
         </div>

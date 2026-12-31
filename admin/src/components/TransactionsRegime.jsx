@@ -443,29 +443,29 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
             </div>
             <div className="min-w-0">
               <div className="text-xs text-gray-400">{baseCurrency} Bought:</div>
-              <div className="mt-0.5 tabular-nums break-words text-white font-mono">{formatAsset(totalAssetBought)}</div>
+              <div className="mt-0.5 tabular-nums wrap-break-word text-white font-mono">{formatAsset(totalAssetBought)}</div>
             </div>
             <div className="min-w-0">
               <div className="text-xs text-gray-400">{baseCurrency} Sold:</div>
-              <div className="mt-0.5 tabular-nums break-words text-white font-mono">{formatAsset(totalBtcSold)}</div>
+              <div className="mt-0.5 tabular-nums wrap-break-word text-white font-mono">{formatAsset(totalBtcSold)}</div>
             </div>
             <div className="min-w-0">
               <div className="text-xs text-gray-400">Total Fees:</div>
-              <div className="mt-0.5 tabular-nums break-words text-gray-400">{formatMoney(totalFees)}</div>
+              <div className="mt-0.5 tabular-nums wrap-break-word text-gray-400">{formatMoney(totalFees)}</div>
             </div>
             <div className="min-w-0">
               <div className="text-xs text-gray-400">{baseCurrency} Holdback:</div>
-              <div className={`mt-0.5 tabular-nums break-words font-mono ${totalHoldbackBtc < 0 ? 'text-amber-400' : 'text-cyan-400'}`} title={totalHoldbackValue == null ? undefined : `≈${formatMoney(totalHoldbackValue)}`}>
+              <div className={`mt-0.5 tabular-nums wrap-break-word font-mono ${totalHoldbackBtc < 0 ? 'text-amber-400' : 'text-cyan-400'}`} title={totalHoldbackValue == null ? undefined : `≈${formatMoney(totalHoldbackValue)}`}>
                 {totalHoldbackBtc < 0 ? '−' : '+'}{formatAsset(Math.abs(totalHoldbackBtc))}
               </div>
             </div>
             <div className="min-w-0">
               <div className="text-xs text-gray-400">Holdback Value:</div>
-              <div className="mt-0.5 tabular-nums break-words text-cyan-400">{totalHoldbackValue == null ? '—' : formatMoney(totalHoldbackValue)}</div>
+              <div className="mt-0.5 tabular-nums wrap-break-word text-cyan-400">{totalHoldbackValue == null ? '—' : formatMoney(totalHoldbackValue)}</div>
             </div>
             <div className="min-w-0">
               <div className="text-xs text-gray-400">Total P&L:</div>
-              <div className={`mt-0.5 tabular-nums break-words font-medium ${pnlColorClass(totalPnL)}`}>
+              <div className={`mt-0.5 tabular-nums wrap-break-word font-medium ${pnlColorClass(totalPnL)}`}>
                 {formatMoney(totalPnL, { signed: true })}
               </div>
             </div>

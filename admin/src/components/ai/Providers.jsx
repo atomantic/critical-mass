@@ -369,7 +369,7 @@ export default function AIProviders() {
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="text-white font-medium">{sp.name}</span>
-                    <span className="text-xs px-2 py-0.5 rounded bg-purple-500/20 text-purple-400">
+                    <span className="text-xs px-2 py-0.5 rounded-sm bg-purple-500/20 text-purple-400">
                       {PROVIDER_TYPES[sp.type] || sp.type}
                     </span>
                   </div>

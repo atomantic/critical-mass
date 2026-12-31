@@ -127,7 +127,7 @@ export default function AggressivenessControl({ config, baseline, onStagePreset,
               aria-current={isActive ? 'true' : undefined}
               aria-pressed={isStagedLevel || (!baseline && previewLevel === level.id)}
               disabled={!presets}
-              className={`min-w-11 min-h-11 w-full px-2 py-1.5 text-xs font-medium rounded border transition-all ${
+              className={`min-w-11 min-h-11 w-full px-2 py-1.5 text-xs font-medium rounded-sm border transition-all ${
                 isActive ? classes.active : classes.inactive
               } ${!presets ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'}`}
             >

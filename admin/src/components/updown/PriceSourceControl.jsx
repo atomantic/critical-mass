@@ -132,7 +132,7 @@ function PriceSourceControl({ status, onSwitched }) {
           {settingError && showSettingDetails && (
             <div
               id={settingDetailsId}
-              className="mt-2 rounded border border-red-800/60 bg-gray-950/60 px-3 py-2 font-mono text-xs text-red-200 break-words"
+              className="mt-2 rounded-sm border border-red-800/60 bg-gray-950/60 px-3 py-2 font-mono text-xs text-red-200 wrap-break-word"
             >
               {settingError}
             </div>

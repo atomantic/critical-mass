@@ -58,6 +58,36 @@ const CONTRAST_SELECTORS = CONTRAST_PATTERNS.flatMap((pattern) => [
   { selector: `TemplateElement[value.raw=/${pattern}/]`, message: CONTRAST_MESSAGE },
 ]);
 
+// Tailwind CSS v4 renamed these v3 utilities. Bare `rounded` is scoped to class
+// JSX attributes so English prose containing the word "rounded" (e.g. in titles,
+// labels, or copy strings) does not trigger false positives.
+const TAILWIND_V3_CLASS_RULES = [
+  {
+    pattern: '(^|[\\s:])rounded($|\\s)',
+    message: 'Use Tailwind v4 `rounded-sm` instead of deprecated v3 `rounded`',
+    classAttributeOnly: true,
+  },
+  {
+    pattern: '(^|[\\s:])rounded-(t|r|b|l|tl|tr|bl|br|s|e|ss|se|es|ee)($|\\s)',
+    message: 'Use Tailwind v4 `rounded-*-sm` (e.g. `rounded-r-sm`) instead of deprecated bare directional `rounded-*`',
+  },
+  {
+    pattern: '(^|[\\s:])break-words($|\\s)',
+    message: 'Use Tailwind v4 `wrap-break-word` instead of deprecated v3 `break-words`',
+  },
+  {
+    pattern: '(^|[\\s:])bg-gradient-to-(t|tr|r|br|b|bl|l|tl)($|\\s)',
+    message: 'Use Tailwind v4 `bg-linear-to-*` instead of deprecated v3 `bg-gradient-to-*`',
+  },
+];
+const TAILWIND_V3_SELECTORS = TAILWIND_V3_CLASS_RULES.flatMap(({ pattern, message, classAttributeOnly }) => {
+  const prefix = classAttributeOnly ? 'JSXAttribute[name.name=/class/i] ' : '';
+  return [
+    { selector: `${prefix}Literal[value=/${pattern}/]`, message },
+    { selector: `${prefix}TemplateElement[value.raw=/${pattern}/]`, message },
+  ];
+});
+
 const RAW_BUTTON_SELECTORS = [
   { selector: "JSXOpeningElement[name.name='button']", message: 'Use components/ui/Button' },
 ];
@@ -138,14 +168,14 @@ export default [
   {
     files: ['src/**/*.jsx'],
     rules: {
-      'no-restricted-syntax': ['error', ...INTERVAL_SELECTORS, ...CONTRAST_SELECTORS, ...REGIME_DEFAULT_SELECTORS, ...FORMAT_SELECTORS],
+      'no-restricted-syntax': ['error', ...INTERVAL_SELECTORS, ...CONTRAST_SELECTORS, ...TAILWIND_V3_SELECTORS, ...REGIME_DEFAULT_SELECTORS, ...FORMAT_SELECTORS],
     },
   },
   {
     files: ['src/**/*.jsx'],
     ignores: ['src/components/ui/**'],
     rules: {
-      'no-restricted-syntax': ['error', ...INTERVAL_SELECTORS, ...CONTRAST_SELECTORS, ...REGIME_DEFAULT_SELECTORS, ...FORMAT_SELECTORS, ...RAW_BUTTON_SELECTORS, ...RAW_PRIMITIVE_SELECTORS],
+      'no-restricted-syntax': ['error', ...INTERVAL_SELECTORS, ...CONTRAST_SELECTORS, ...TAILWIND_V3_SELECTORS, ...REGIME_DEFAULT_SELECTORS, ...FORMAT_SELECTORS, ...RAW_BUTTON_SELECTORS, ...RAW_PRIMITIVE_SELECTORS],
     },
   },
   {
