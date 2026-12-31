@@ -147,7 +147,8 @@ const homeDir = () => {
 /**
  * Exception text can carry full local paths, which name the operating system
  * account, so local folders are shortened before a message leaves the machine.
- * Only whole path segments match, longest folder first.
+ * Only whole path segments match, so `/home/al` leaves `/home/alice` alone.
+ * Longest folder first.
  * @param {string} text
  * @returns {string}
  */
@@ -158,7 +159,7 @@ const shortenLocalPaths = (text) => [[DATA_DIR, 'data'], [APP_ROOT, '.'], [os.tm
   .sort(([a], [b]) => b.length - a.length)
   .reduce((result, [folder, label]) => {
     const literal = folder.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const wholeSegments = new RegExp(`(?<![\\p{L}\\p{N}_.~-])${literal}(?=$|[/\\s'"\`:;,)\\]}>]|\\.(?:\\s|$))`, 'gu');
+    const wholeSegments = new RegExp(`(?<![\\p{L}\\p{N}_.~-])${literal}(?!\\.?[\\p{L}\\p{N}_-])`, 'gu');
     return result.replace(wholeSegments, () => label);
   }, text);
 

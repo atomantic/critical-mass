@@ -524,8 +524,10 @@ describe('createNotifier() integration (fs-mocked config, stubbed fetch)', () =>
       `${tmp}/scratch`,
       `${home}/notes`,
       `cwd ${home}.`,
+      `glob ${home}* or ${home}— or (${home}|x)`,
       `${home}ice/notes`,
       `${home}.bak/notes`,
+      `${home}-old/notes`,
       `${home}/work${tmp}/a`,
     ].join('\n'));
     assert.deepEqual(text.split('\n').slice(1), [
@@ -533,8 +535,10 @@ describe('createNotifier() integration (fs-mocked config, stubbed fetch)', () =>
       'tmp/scratch',
       '~/notes',
       'cwd ~.',
+      'glob ~* or ~— or (~|x)',
       `${home}ice/notes`,
       `${home}.bak/notes`,
+      `${home}-old/notes`,
       `~/work${tmp}/a`,
     ].map(escapeTelegramMarkdown));
   });
