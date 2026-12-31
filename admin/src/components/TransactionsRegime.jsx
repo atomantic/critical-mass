@@ -511,7 +511,10 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
             showClear={cycleFilter !== 'all'}
             onChange={(value) => {
               setCycleSearch(value)
-              if (value === 'current' || cycleIds.includes(value)) {
+              if (!value.trim() && cycleFilter !== 'all') {
+                setCycleFilter('all')
+                setPage(0)
+              } else if (value === 'current' || cycleIds.includes(value)) {
                 setCycleFilter(value)
                 setPage(0)
               }
