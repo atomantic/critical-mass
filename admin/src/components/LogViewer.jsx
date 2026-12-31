@@ -1210,7 +1210,7 @@ export default function LogViewer({ processName, exchange, pair, engineOffline }
       emitFeedback({
         type: 'error',
         title: 'Copy Failed',
-        message: err?.message || `Failed to copy logs from ${serviceLabel}`,
+        message: formatOperatorErrorText(err?.message) || `Failed to copy logs from ${serviceLabel}`,
       })
     }
   }, [visibleLogs, serviceLabel, emitFeedback])

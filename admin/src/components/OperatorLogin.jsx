@@ -2,13 +2,18 @@ import RetryBanner from './ui/RetryBanner'
 import PageHeader from './ui/PageHeader'
 import Button from './ui/Button'
 import StatusAlert from './ui/StatusAlert'
+import TechnicalDetails from './ui/TechnicalDetails'
 import { FormInput } from './ui/FormControls'
 import { useEffect, useRef, useState } from 'react'
 import { apiGet, apiPost, apiPut, onUnauthorized } from '../utils/apiClient'
-import { formatHttpStatusError } from '../utils/formatOperatorError.mjs'
+import { formatHttpStatusError, formatOperatorErrorText } from '../utils/formatOperatorError.mjs'
 import { pauseRealtimeClient, reconnectRealtimeClient } from '../lib/realtime'
 
-function RecoveryCard({ title, message, onRetry }) {
+const UNREACHABLE_TITLE = "Can't reach the gateway"
+const UNREACHABLE_MESSAGE = 'critical-mass did not respond. Check that it is running, then try again.'
+const INVALID_SESSION_MESSAGE = 'Session probe returned an invalid response. Check the gateway logs and try again.'
+
+function RecoveryCard({ title, message, technicalDetail, onRetry }) {
   return (
     <main className="min-h-dvh bg-gray-950 text-gray-100 flex items-center justify-center px-4">
       <section className="w-full max-w-sm rounded-xl border border-gray-700 bg-gray-900 p-8 text-center shadow-2xl">
@@ -23,6 +28,14 @@ function RecoveryCard({ title, message, onRetry }) {
           buttonVariant="primary"
           size="md"
         />
+        {technicalDetail && (
+          <TechnicalDetails
+            detail={technicalDetail}
+            tone="neutral"
+            className="mt-5 -mx-2 rounded-b-lg"
+            resetKey={`${title}\0${message}\0${technicalDetail}`}
+          />
+        )}
       </section>
     </main>
   )
@@ -37,6 +50,7 @@ export default function OperatorLogin({ children }) {
   const [password, setPassword] = useState('')
   const [confirm, setConfirm] = useState('')
   const [error, setError] = useState('')
+  const [probeError, setProbeError] = useState(null)
   const [fieldErrors, setFieldErrors] = useState({})
   const [submitting, setSubmitting] = useState(false)
   const submittingRef = useRef(false)
@@ -63,13 +77,49 @@ export default function OperatorLogin({ children }) {
     if (sessionProbeRef.current) return sessionProbeRef.current
     setStatus('loading')
     setError('')
+    setProbeError(null)
     setFieldErrors({})
     const probeRequest = (async () => { try {
       const probe = await apiGet('/api/auth/session')
-      if (!probe.ok) throw new Error(formatHttpStatusError(probe.status, { prefix: 'Session check failed' }))
+      if (!probe.ok) {
+        if (probe.status === 0 && probe.data === null) {
+          setProbeError({
+            title: UNREACHABLE_TITLE,
+            message: UNREACHABLE_MESSAGE,
+            technicalDetail: typeof probe.error === 'string' && probe.error.trim() ? probe.error.trim() : '',
+          })
+          setStatus('unreachable')
+          return
+        }
+        if (probe.status > 0 && probe.status < 400 && probe.data === null) {
+          setProbeError({
+            title: 'Session check failed',
+            message: INVALID_SESSION_MESSAGE,
+            technicalDetail: `GET /api/auth/session returned a non-JSON response (HTTP ${probe.status})`,
+          })
+          setStatus('unreachable')
+          return
+        }
+        const rawBodyError = typeof probe.data?.error === 'string' ? probe.data.error.trim() : ''
+        setProbeError({
+          title: 'Session check failed',
+          message: formatHttpStatusError(probe.status, { prefix: 'Session check failed' }),
+          technicalDetail: probe.status > 0
+            ? `HTTP ${probe.status}${rawBodyError ? ` — ${rawBodyError}` : ''}`
+            : rawBodyError,
+        })
+        setStatus('unreachable')
+        return
+      }
       const session = probe.data
-      if (typeof session.required !== 'boolean' || typeof session.authenticated !== 'boolean') {
-        throw new Error('Session probe returned an invalid response')
+      if (typeof session?.required !== 'boolean' || typeof session?.authenticated !== 'boolean') {
+        setProbeError({
+          title: 'Session check failed',
+          message: INVALID_SESSION_MESSAGE,
+          technicalDetail: 'GET /api/auth/session returned an unexpected session payload',
+        })
+        setStatus('unreachable')
+        return
       }
       setRequired(session.required)
       setBootstrapRequired(Boolean(session.bootstrapRequired))
@@ -85,7 +135,14 @@ export default function OperatorLogin({ children }) {
         }
         setStatus('authenticated')
       }
-    } catch {
+    } catch (err) {
+      const rawMessage = typeof err?.message === 'string' ? err.message.trim() : ''
+      const formatted = formatOperatorErrorText(rawMessage)
+      setProbeError({
+        title: UNREACHABLE_TITLE,
+        message: formatted || UNREACHABLE_MESSAGE,
+        technicalDetail: rawMessage && rawMessage !== formatted ? rawMessage : '',
+      })
       setStatus('unreachable')
     } finally {
       sessionProbeRef.current = null
@@ -202,8 +259,9 @@ export default function OperatorLogin({ children }) {
   if (status === 'unreachable') {
     return (
       <RecoveryCard
-        title="Can't reach the gateway"
-        message="critical-mass did not respond. Check that it is running, then try again."
+        title={probeError?.title || UNREACHABLE_TITLE}
+        message={probeError?.message || UNREACHABLE_MESSAGE}
+        technicalDetail={probeError?.technicalDetail}
         onRetry={checkSession}
       />
     )

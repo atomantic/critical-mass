@@ -100,6 +100,57 @@ describe('OperatorLogin recovery', () => {
     expect(screen.getByLabelText('Bootstrap secret')).toBeTruthy()
     expect(screen.getByLabelText('New password')).toBeTruthy()
   })
+
+  it.each([
+    [502, { error: 'proxy error' }, 'Session check failed: the server is temporarily unavailable. Wait a moment and try again.', 'HTTP 502 — proxy error'],
+    [403, { error: 'Origin rejected' }, 'Session check failed: this action is not permitted. Check your access settings and try again.', 'HTTP 403 — Origin rejected'],
+  ])('displays the formatted HTTP %s reason in RecoveryCard with collapsed Technical details', async (status, body, expectedMessage, expectedDetail) => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(Response.json(body, { status }))
+      .mockResolvedValueOnce(sessionResponse())
+    mockApi(['GET /api/auth/session'], fetchMock)
+    render(<OperatorLogin><p>Private controls</p></OperatorLogin>)
+
+    expect(await screen.findByRole('heading', { name: 'Session check failed' })).toBeTruthy()
+    expect(screen.getByRole('alert').textContent).toContain(expectedMessage)
+    expect(screen.queryByText(expectedDetail)).toBeNull()
+
+    const toggle = screen.getByRole('button', { name: 'Technical details' })
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(toggle)
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    expect(screen.getByText(expectedDetail)).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    await screen.findByLabelText('Password')
+  })
+
+  it('distinguishes malformed session responses from network unreachability with Technical details', async () => {
+    mockApi(['GET /api/auth/session'], async () => Response.json({ unexpected: true }))
+    render(<OperatorLogin><p>Private controls</p></OperatorLogin>)
+
+    expect(await screen.findByRole('heading', { name: 'Session check failed' })).toBeTruthy()
+    expect(screen.getByRole('alert').textContent).toContain('Session probe returned an invalid response')
+    expect(screen.queryByText(/unexpected session payload/)).toBeNull()
+
+    const toggle = screen.getByRole('button', { name: 'Technical details' })
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(toggle)
+    expect(screen.getByText(/unexpected session payload/)).toBeTruthy()
+  })
+
+  it('tucks network rejection detail behind collapsed Technical details on the unreachable card', async () => {
+    mockApi(['GET /api/auth/session'], async () => { throw new Error('connection refused') })
+    render(<OperatorLogin><p>Private controls</p></OperatorLogin>)
+
+    expect(await screen.findByRole('heading', { name: "Can't reach the gateway" })).toBeTruthy()
+    expect(screen.queryByText('connection refused')).toBeNull()
+
+    const toggle = screen.getByRole('button', { name: 'Technical details' })
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(toggle)
+    expect(screen.getByText('connection refused')).toBeTruthy()
+  })
 })
 
 describe('OperatorLogin unreadable auth file', () => {

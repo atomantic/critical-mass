@@ -123,4 +123,34 @@ describe('LogViewer error recovery and flush confirmation', () => {
     expect(within(dialog).getByRole('button', { name: 'Flush logs' }).disabled).toBe(true)
     expect(within(dialog).getByRole('alert').textContent).toMatch(/disconnected from the gateway/i)
   })
+
+  it('formats caught clipboard exceptions through formatOperatorErrorText with a plain-language fallback', async () => {
+    const socket = fakeRealtime({ shared: true, startConnected: true, autoConnect: false })
+    const writeText = vi.fn().mockRejectedValueOnce(new Error('IPC connection closed (coinbase)'))
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    })
+
+    renderViewer({ processName: 'critical-mass-coinbase', exchange: 'coinbase' })
+    act(() => {
+      socket.emit('logs:subscribed', { processName: 'critical-mass-coinbase' })
+      socket.emit('logs:line', {
+        processName: 'critical-mass-coinbase',
+        line: 'Engine ready',
+        type: 'stdout',
+        timestamp: '2026-10-20T12:00:00Z',
+      })
+    })
+    await screen.findByText('1 line')
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Copy' }))
+      await Promise.resolve()
+    })
+
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toContain('Coinbase engine is offline')
+    expect(alert.textContent).not.toContain('IPC connection closed (coinbase)')
+  })
 })

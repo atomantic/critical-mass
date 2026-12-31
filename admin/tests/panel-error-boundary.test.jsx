@@ -248,4 +248,29 @@ describe('PanelErrorBoundary', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Technical details' }))
     expect(screen.getByText('Broken for range-1d')).toBeTruthy()
   })
+
+  it('formats raw transport errors via formatOperatorErrorText before displaying them in Technical details', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+
+    function DisconnectedPanel() {
+      throw new Error('IPC not connected (coinbase)')
+    }
+
+    render(
+      <PanelErrorBoundary title="Order book">
+        <DisconnectedPanel />
+      </PanelErrorBoundary>,
+    )
+
+    expect(screen.getByText('Order book unavailable')).toBeTruthy()
+    expect(screen.queryByText(/Coinbase engine is offline/)).toBeNull()
+    expect(screen.queryByText(/IPC not connected/)).toBeNull()
+
+    const toggle = screen.getByRole('button', { name: 'Technical details' })
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(toggle)
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    expect(screen.getByText(/Coinbase engine is offline/)).toBeTruthy()
+    expect(screen.queryByText(/IPC not connected/)).toBeNull()
+  })
 })

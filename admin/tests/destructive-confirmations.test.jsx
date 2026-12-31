@@ -6,6 +6,7 @@ import TradeHistory from '../src/components/updown/TradeHistory'
 import SentinelDashboard from '../src/components/sentinel/Dashboard'
 import AIProviders from '../src/components/ai/Providers'
 import KeysConfig from '../src/components/KeysConfig'
+import DestructiveConfirmation from '../src/components/ui/DestructiveConfirmation'
 import { jsonReply, mockApi } from './fixtures/vitestApi'
 const trade = { id: 7, date: '2026-09-09', direction: 'up', cost: 500, returnAmount: 600 }
 let alerts, writes, fail, failMessage, release, providers
@@ -154,4 +155,46 @@ it.each([['coinbase', 'Coinbase'], ['cryptocom', 'Crypto.com']])('%s uses its di
   expect(screen.getByText(/Every .* fund \(BTCUSD\) uses these keys/)).toBeTruthy()
   expect(screen.getByRole('dialog').textContent).not.toMatch(/Requires Heartbeat/)
   expect(screen.getByRole('button', { name: `Delete ${name} keys` })).toBeTruthy()
+})
+
+it('DestructiveConfirmation formats raw transport errors and hides raw detail behind collapsed Technical details', async () => {
+  render(
+    <DestructiveConfirmation
+      title="Delete Archive"
+      confirmLabel="Delete Archive"
+      onConfirm={async () => { throw new Error('Engine coinbase is disconnected') }}
+      onClose={() => {}}
+    >
+      <p>Delete this archive?</p>
+    </DestructiveConfirmation>,
+  )
+
+  fireEvent.click(screen.getByRole('button', { name: 'Delete Archive' }))
+  const alert = await screen.findByRole('alert')
+  expect(alert.textContent).toContain('Coinbase engine is offline')
+  expect(alert.textContent).not.toContain('Engine coinbase is disconnected')
+
+  const toggle = screen.getByRole('button', { name: 'Technical details' })
+  expect(toggle.getAttribute('aria-expanded')).toBe('false')
+  fireEvent.click(toggle)
+  expect(toggle.getAttribute('aria-expanded')).toBe('true')
+  expect(screen.getByRole('dialog').textContent).toContain('Engine coinbase is disconnected')
+})
+
+it('DestructiveConfirmation omits Technical details when the error message is already plain language', async () => {
+  render(
+    <DestructiveConfirmation
+      title="Delete Archive"
+      confirmLabel="Delete Archive"
+      onConfirm={async () => { throw new Error('Archive is currently locked by another backup') }}
+      onClose={() => {}}
+    >
+      <p>Delete this archive?</p>
+    </DestructiveConfirmation>,
+  )
+
+  fireEvent.click(screen.getByRole('button', { name: 'Delete Archive' }))
+  const alert = await screen.findByRole('alert')
+  expect(alert.textContent).toContain('Archive is currently locked by another backup')
+  expect(screen.queryByRole('button', { name: 'Technical details' })).toBeNull()
 })
