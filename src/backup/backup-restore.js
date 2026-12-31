@@ -390,7 +390,14 @@ const finishRestore = ({ applied, filename, logger, restoredConfig, legacy, drop
     return { success: false, code: applied.code, error: applied.error, rolledBack: applied.rolledBack, ...(applied.recovery ? { recovery: applied.recovery } : {}) };
   }
 
-  return { success: true, filesRestored: applied.filesRestored, configRestored: Boolean(restoredConfig), legacy, droppedFields };
+  return {
+    success: true,
+    filesRestored: applied.filesRestored,
+    configRestored: Boolean(restoredConfig),
+    legacy,
+    droppedFields,
+    warnings: applied.warnings,
+  };
 };
 
 /**
@@ -528,4 +535,4 @@ const applyStagedAsync = async (handle) => {
   }
 };
 
-module.exports = { inspectBackup, stageRestore, applyStagedAsync };
+module.exports = { inspectBackup, stageRestore, applyStagedAsync, finishRestore };

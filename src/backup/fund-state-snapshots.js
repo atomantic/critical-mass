@@ -996,7 +996,9 @@ const stageFundStateRestoreAsync = async (snapshotId, exchange, pair, options) =
 const finalizeFundStateRestoreAsync = async (applied, { snapshotId, exchange, pair, stageDir, resolved }) => {
   if (!applied.success && applied.rolledBack !== false) await fs.promises.rm(stageDir, { recursive: true, force: true });
   if (applied.success && resolved.manifest.placementIntentsCaptured !== true) {
-    return { ...applied, warnings: [`Snapshot ${snapshotId} predates placement-intent capture: any unresolved order POST on ${exchange}/${pair} is NOT recovered. Check the exchange for open or duplicate orders before restarting this fund.`] };
+    // Keep any warning the applier already raised (e.g. an uncleared journal).
+    const predates = `Snapshot ${snapshotId} predates placement-intent capture: any unresolved order POST on ${exchange}/${pair} is NOT recovered. Check the exchange for open or duplicate orders before restarting this fund.`;
+    return { ...applied, warnings: [...(applied.warnings ?? []), predates] };
   }
   return applied;
 };
@@ -1038,4 +1040,5 @@ module.exports = {
   checkFundStateRestorePreconditionsAsync,
   stageMergedPlacementIntentsAsync,
   restoreFundStateBackupAsync,
+  finalizeFundStateRestoreAsync,
 };
