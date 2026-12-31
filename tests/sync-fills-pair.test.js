@@ -246,4 +246,173 @@ describe('getUnaccountedFills size coverage and external orders', () => {
     assert.equal(ledgerCoversExchangeSize(Number.NaN, 1), false);
     assert.equal(ledgerCoversExchangeSize(0.999999996, 1), true);
   });
+
+  it('propagates non-enumerable coveredThrough from adapter fills when present', async ({ mock }) => {
+    const fills = [fill('t-cov', 'order-cov', 0.5)];
+    const coveredThrough = Date.parse('2026-05-04T00:00:00.000Z');
+    Object.defineProperty(fills, 'coveredThrough', { value: coveredThrough });
+    mock.method(fakeCoinbaseAdapter, 'getReconciliationFills', async () => fills);
+
+    const withCovered = await getUnaccountedFills('coinbase', ledgerOf([]), null, {
+      startDate: '2026-05-01T00:00:00Z',
+      pair: 'BTC-USDC',
+    });
+    assert.equal(withCovered.success, true);
+    assert.equal(withCovered.coveredThrough, coveredThrough);
+
+    mock.method(fakeCoinbaseAdapter, 'getReconciliationFills', async () => [fill('t-nocov', 'order-nocov', 0.5)]);
+    const withoutCovered = await getUnaccountedFills('coinbase', ledgerOf([]), null, {
+      startDate: '2026-05-01T00:00:00Z',
+      pair: 'BTC-USDC',
+    });
+    assert.equal(withoutCovered.success, true);
+    assert.equal('coveredThrough' in withoutCovered, false);
+  });
+
+  it('does not let a post-coveredThrough ledger fill mask a missing fill inside the snapshot window', async ({ mock }) => {
+    const t0 = Date.parse('2026-05-03T12:00:00.000Z');
+    const coveredThrough = t0 + 60_000;
+    const missingInSnapshot = fill('t-missing-in-snapshot', 'ord-cutoff', 0.5, { timestamp: t0 });
+    const laterBookedFill = fill('t-later-booked', 'ord-cutoff', 0.5, { timestamp: coveredThrough + 1000 });
+    const exchangeFills = [missingInSnapshot];
+    Object.defineProperty(exchangeFills, 'coveredThrough', { value: coveredThrough });
+    mock.method(fakeCoinbaseAdapter, 'getReconciliationFills', async () => exchangeFills);
+
+    const result = await getUnaccountedFills('coinbase', ledgerOf([laterBookedFill]), null, {
+      startDate: new Date(t0 - 60_000).toISOString(),
+      pair: 'BTC-USDC',
+    });
+
+    assert.equal(result.success, true);
+    assert.equal(result.unaccountedCount, 1);
+    assert.equal(result.unaccountedOrders[0].orderId, 'ord-cutoff');
+    assert.deepEqual(result.unaccountedOrders[0].fills.map(row => row.tradeId), ['t-missing-in-snapshot']);
+  });
+
+  it('bounds size-based coverage by request start when adapter returns a plain array without coveredThrough, while allowing exact tradeId matches and retaining explicit coveredThrough', async ({ mock }) => {
+    const t0 = Date.parse('2026-05-03T12:00:00.000Z');
+    const oldMissingTs = t0 - 2 * 60 * 60 * 1000;
+    mock.method(Date, 'now', () => t0);
+
+    const oldMissing = fill('t-old-missing', 'ord-plain', 0.5, { timestamp: oldMissingTs });
+    const exactMatchAfterStart = fill('t-exact-after', 'ord-exact', 0.5, { timestamp: t0 + 1000 });
+    const ledgerRows = [];
+
+    /** @type {null | (() => void)} */
+    let releaseRead = null;
+    /** @type {null | (() => void)} */
+    let notifyReadStarted = null;
+
+    mock.method(fakeCoinbaseAdapter, 'getReconciliationFills', async () => {
+      await new Promise((resolve) => {
+        releaseRead = () => resolve(undefined);
+        if (notifyReadStarted) notifyReadStarted();
+      });
+      // Plain array (no coveredThrough), snapshot omits the concurrent same-order fill booked while pending.
+      return [oldMissing, exactMatchAfterStart];
+    });
+
+    const readStarted = new Promise((resolve) => { notifyReadStarted = () => resolve(undefined); });
+    const pendingScan = getUnaccountedFills('coinbase', ledgerOf(ledgerRows), null, {
+      startDate: new Date(oldMissingTs - 60_000).toISOString(),
+      pair: 'BTC-USDC',
+    });
+    await readStarted;
+
+    // While the plain-array read is pending, book a newer 0.5 same-order fill at t0 + 1s
+    // (absent from returned snapshot) and an exact tradeId match for ord-exact at t0 + 1s.
+    ledgerRows.push(
+      fill('t-concurrent-new', 'ord-plain', 0.5, { timestamp: t0 + 1000 }),
+      exactMatchAfterStart
+    );
+    /** @type {() => void} */ (releaseRead)();
+
+    const plainResult = await pendingScan;
+    assert.equal(plainResult.success, true);
+    assert.equal('coveredThrough' in plainResult, false);
+    assert.equal(plainResult.unaccountedCount, 1);
+    assert.equal(plainResult.unaccountedOrders[0].orderId, 'ord-plain');
+    assert.deepEqual(plainResult.unaccountedOrders[0].fills.map(row => row.tradeId), ['t-old-missing']);
+
+    // When an adapter explicitly supplies coveredThrough >= t0 + 1s, retain that explicit cutoff.
+    const explicitFills = [oldMissing];
+    Object.defineProperty(explicitFills, 'coveredThrough', { value: t0 + 2000 });
+    mock.method(fakeCoinbaseAdapter, 'getReconciliationFills', async () => explicitFills);
+    const explicitResult = await getUnaccountedFills('coinbase', ledgerOf(ledgerRows), null, {
+      startDate: new Date(oldMissingTs - 60_000).toISOString(),
+      pair: 'BTC-USDC',
+    });
+    assert.equal(explicitResult.success, true);
+    assert.equal(explicitResult.coveredThrough, t0 + 2000);
+    assert.equal(explicitResult.unaccountedCount, 0);
+  });
+
+  it('excludes a concurrent ledger-only same-order fill at the exact request-start millisecond when coveredThrough is omitted, while honoring direct tradeId and explicit coveredThrough inclusively', async ({ mock }) => {
+    const t0 = Date.parse('2026-05-03T12:00:00.000Z');
+    const oldMissingTs = t0 - 2 * 60 * 60 * 1000;
+    mock.method(Date, 'now', () => t0);
+
+    const oldMissing = fill('t-old-missing', 'ord-same-ms', 0.5, { timestamp: oldMissingTs });
+    const exactMatchAtStart = fill('t-exact-same-ms', 'ord-exact-same-ms', 0.5, { timestamp: t0 });
+    const ledgerRows = [];
+
+    /** @type {null | (() => void)} */
+    let releaseRead = null;
+    /** @type {null | (() => void)} */
+    let notifyReadStarted = null;
+
+    mock.method(fakeCoinbaseAdapter, 'getReconciliationFills', async () => {
+      await new Promise((resolve) => {
+        releaseRead = () => resolve(undefined);
+        if (notifyReadStarted) notifyReadStarted();
+      });
+      // Plain array without coveredThrough: omits concurrent same-ms fill on ord-same-ms.
+      return [oldMissing, exactMatchAtStart];
+    });
+
+    const readStarted = new Promise((resolve) => { notifyReadStarted = () => resolve(undefined); });
+    const pendingScan = getUnaccountedFills('coinbase', ledgerOf(ledgerRows), null, {
+      startDate: new Date(oldMissingTs - 60_000).toISOString(),
+      pair: 'BTC-USDC',
+    });
+    await readStarted;
+
+    // Concurrent same-order fill booked at the EXACT request-start millisecond `t0`
+    // (absent from the snapshot) plus an exact tradeId match at `t0`.
+    ledgerRows.push(
+      fill('t-concurrent-same-ms', 'ord-same-ms', 0.5, { timestamp: t0 }),
+      exactMatchAtStart
+    );
+    /** @type {() => void} */ (releaseRead)();
+
+    const plainResult = await pendingScan;
+    assert.equal(plainResult.success, true);
+    assert.equal('coveredThrough' in plainResult, false);
+    assert.equal(plainResult.unaccountedCount, 1);
+    assert.equal(plainResult.unaccountedOrders[0].orderId, 'ord-same-ms');
+    assert.deepEqual(plainResult.unaccountedOrders[0].fills.map(row => row.tradeId), ['t-old-missing']);
+
+    // A ledger fill strictly before request start (t0 - 1 ms) IS counted under plain-array fallback.
+    mock.method(fakeCoinbaseAdapter, 'getReconciliationFills', async () => [oldMissing]);
+    const beforeStartResult = await getUnaccountedFills(
+      'coinbase',
+      ledgerOf([fill('t-synth-before-start', 'ord-same-ms', 0.5, { timestamp: t0 - 1 })]),
+      null,
+      { startDate: new Date(oldMissingTs - 60_000).toISOString(), pair: 'BTC-USDC' }
+    );
+    assert.equal(beforeStartResult.success, true);
+    assert.equal(beforeStartResult.unaccountedCount, 0);
+
+    // An explicit coveredThrough === t0 remains inclusive of fills timestamped at t0.
+    const explicitFills = [oldMissing];
+    Object.defineProperty(explicitFills, 'coveredThrough', { value: t0 });
+    mock.method(fakeCoinbaseAdapter, 'getReconciliationFills', async () => explicitFills);
+    const explicitResult = await getUnaccountedFills('coinbase', ledgerOf(ledgerRows), null, {
+      startDate: new Date(oldMissingTs - 60_000).toISOString(),
+      pair: 'BTC-USDC',
+    });
+    assert.equal(explicitResult.success, true);
+    assert.equal(explicitResult.coveredThrough, t0);
+    assert.equal(explicitResult.unaccountedCount, 0);
+  });
 });

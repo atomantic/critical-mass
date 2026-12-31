@@ -376,6 +376,7 @@
  * @property {string|null} [lifecycleReason]
  * @property {number|null} [lifecycleClosedCycle]
  * @property {boolean} [ledgerDriftAlerted] - A `ledger_drift` alert was sent and the drift has not cleared
+ * @property {FillDriftSweepState|null} [fillDriftSweep] - Persisted incremental ledger-drift sweep cursor; null until first complete sweep
  * @property {number} [ladderLowerBound] - Current ladder lower bound price
  * @property {'ladder'|'reactive'|null} [entryModeOverride] - One-off mode set from the fund page, never saved to config: 'ladder' ends when that ladder's last rung fills or it is cancelled, 'reactive' lasts until the cycle resets
  * @property {boolean} [ladderFallbackOpened] - The cycle's position was opened by a Cash Pacing single order placed instead of a ladder, so the cycle stays in ladder mode; cleared on cycle reset
@@ -734,6 +735,17 @@
  * @property {string[]} orderIds - Up to 20 order ids
  * @property {FillDriftOwn} own
  * @property {number} unknownOrders - Orders whose ownership could not be determined this sweep (retried next sweep)
+ */
+
+/**
+ * Persisted incremental ledger-drift sweep cursor (stored on positionState in
+ * regime-state.json so restarts resume incrementally instead of rescanning full
+ * history).
+ * @typedef {Object} FillDriftSweepState
+ * @property {number|null} engineStartMs - Anchor engineStartTime (ms) covered by this cursor; missing or changed forces a full sweep
+ * @property {number|null} watermarkMs - Covered-through ms timestamp of the last complete sweep
+ * @property {number|null} lastFullSweepAt - Ms timestamp of the last full-history backstop sweep from engineStartTime
+ * @property {number|null} oldestUnresolvedOwnMs - Earliest fill timestamp (ms) among active own/unknown unaccounted orders; null when none
  */
 
 /**

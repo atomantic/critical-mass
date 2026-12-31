@@ -141,6 +141,11 @@ const createInitialRegimePositionState = () => ({
   // Last complete all-time high read {ath, athLastUpdate, productId}, so a
   // restart reads only the daily candles since. Null = read the full history.
   athCache: null,
+  // Persisted incremental drift-sweep cursor {engineStartMs, watermarkMs,
+  // lastFullSweepAt, oldestUnresolvedOwnMs}, so restarts resume incrementally
+  // instead of rescanning full history unless engineStartTime changes. Null
+  // until the first complete sweep.
+  fillDriftSweep: null,
   // Fund lifecycle — see LIFECYCLE constant exported from this module
   lifecycle: LIFECYCLE.ACTIVE,
   lifecycleChangedAt: null,
