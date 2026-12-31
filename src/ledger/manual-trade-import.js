@@ -133,6 +133,12 @@ const ingestAdapterFills = (fillLedger, fills, orderId, defaultSide, quoteCurren
 /** Volume-weighted average price, safe on an empty fill set. */
 const averagePrice = (totalQuote, totalSize) => (totalSize > 0 ? totalQuote / totalSize : 0);
 
+/** Whether a ledger row says a celestial body owns its order. */
+const rowNamesBody = (row) => Boolean(row.bodyId || row.isBodyOwned);
+
+/** Sale ids in a ledger row's consumption record (may include the `__legacy__` seal). */
+const rowConsumers = (row) => Object.keys(row.consumedBy || {});
+
 /** Milliseconds of the first fill, used as the leg's timestamp. */
 const legTimestamp = (fills) => new Date(fills[0].tradeTime).getTime();
 
@@ -308,13 +314,13 @@ const createManualTradeImporter = ({
    */
   const findBuyRowConflict = (buyOrderId, sellOrderId, verb) => {
     for (const row of fillLedger.getFillsForOrder(buyOrderId)) {
-      if (row.bodyId || row.isBodyOwned) {
+      if (rowNamesBody(row)) {
         return `Buy order ${buyOrderId} is owned by celestial body ${row.bodyId || '(unknown)'}; it cannot ${verb} sell ${sellOrderId}`;
       }
       if (row.sellOrderId && row.sellOrderId !== sellOrderId) {
         return `Buy order ${buyOrderId} is already linked to sell ${row.sellOrderId}; it cannot ${verb} sell ${sellOrderId}`;
       }
-      const consumer = Object.keys(row.consumedBy || {}).find((key) => key !== sellOrderId
+      const consumer = rowConsumers(row).find((key) => key !== sellOrderId
         && !(key === LEGACY_CONSUMPTION_KEY && row.sellOrderId === sellOrderId));
       if (consumer) return `Buy order ${buyOrderId} was already consumed by sale ${consumer}; it cannot ${verb} sell ${sellOrderId}`;
     }
@@ -1059,11 +1065,40 @@ const createManualTradeImporter = ({
     return store.withBuyLock(parsed.payload.buyOrderId, () => importBuyLocked(parsed.payload));
   };
 
+  /**
+   * Why a buy-first import would record, or give a body to, asset the ledger
+   * says was sold when no trade record or body accounts for it, or null (issue
+   * #3655): a paired import that linked the ledger but never saved its record.
+   * A dismissed record does not count, as addManualBuy would still return it
+   * and a body would follow. Unreadable regime state fails closed.
+   * @param {string} buyOrderId
+   * @returns {string|null}
+   */
+  const findSoldBuyConflict = (buyOrderId) => {
+    const recorded = store.getAll().some((t) => t.tradeType === 'buy_first' && t.status !== STATUS.DISMISSED && t.buyOrderId === buyOrderId);
+    if (recorded) return null;
+    const rows = fillLedger.getFillsForOrder(buyOrderId);
+    if (rows.some(rowNamesBody)) return null;
+    if (!rows.some((row) => row.sellOrderId || rowConsumers(row).length > 0)) return null;
+    try {
+      if (findPersistedBody(buyOrderId)) return null;
+    } catch (err) {
+      return `Cannot verify body ownership of buy ${buyOrderId}: ${err.message}`;
+    }
+    const sellOrderId = rows.find((row) => row.sellOrderId)?.sellOrderId
+      || rows.flatMap(rowConsumers).find((key) => key !== LEGACY_CONSUMPTION_KEY);
+    const sale = sellOrderId ? `sell ${sellOrderId}` : 'a sale the ledger does not name';
+    return `Buy order ${buyOrderId} was already sold by ${sale}, but no manual trade record was saved for it; it cannot be imported as a buy. Retry the paired import of this buy with its sell`;
+  };
+
+  /** Why this buy cannot be imported as a buy, or null. */
+  const findBuyImportRefusal = (buyOrderId) => store.findBuyImportConflict(buyOrderId) || findSoldBuyConflict(buyOrderId);
+
   const importBuyLocked = async ({ buyOrderId, note, createBody }) => {
     if (fillLedger.getFillsForOrder(buyOrderId).some(isDcaConversionFill)) {
       return fail(`Order ${buyOrderId} was already imported by Convert DCA.`);
     }
-    const owned = store.findBuyImportConflict(buyOrderId);
+    const owned = findBuyImportRefusal(buyOrderId);
     if (owned) return fail(owned);
 
     const { fills: buyFills, error } = await fetchOrderFills(buyOrderId, 'buy');
@@ -1073,8 +1108,8 @@ const createManualTradeImporter = ({
     const invalidBuy = validateAdapterFills(buyFills, buyOrderId, 'buy', quoteCurrency);
     if (invalidBuy) return fail(invalidBuy);
     // Recheck after the await: a recovery placement records its buy id under
-    // the sell's lock only.
-    const claimed = store.findBuyImportConflict(buyOrderId);
+    // the sell's lock only, and a sale can be linked meanwhile.
+    const claimed = findBuyImportRefusal(buyOrderId);
     if (claimed) return fail(claimed);
     const { tradeIds, totalSize, totalQuote } = ingestAdapterFills(fillLedger, /** @type {Object[]} */ (buyFills), buyOrderId, 'buy', quoteCurrency);
     fillLedger.persist();
