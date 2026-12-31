@@ -1,6 +1,5 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
 import React, { useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
@@ -16,7 +15,7 @@ vi.mock('../src/components/LegacyDcaBanner', () => ({ default: () => null }))
 vi.mock('../src/hooks/useTradeEvents', () => ({ useTradeEvents: () => {} }))
 vi.mock('../src/hooks/useRealtimeConnection', () => ({ useRealtimeConnection: () => true }))
 
-const ADMIN_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+const ADMIN_DIR = path.resolve(import.meta.dirname, '..')
 
 beforeEach(() => {
   fakeRealtime({ shared: true, startConnected: true })

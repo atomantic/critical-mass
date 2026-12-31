@@ -1,6 +1,5 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
 import React from 'react'
 import { afterEach, describe, expect, it } from 'vitest'
 import { cleanup, render, screen } from '@testing-library/react'
@@ -66,7 +65,7 @@ function oklchToSrgb(L, C, Hdeg) {
   return [toSrgb(rLin), toSrgb(gLin), toSrgb(bLin)]
 }
 
-const ADMIN_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+const ADMIN_DIR = path.resolve(import.meta.dirname, '..')
 const TAILWIND_THEME_CSS = fs.readFileSync(
   path.join(ADMIN_DIR, 'node_modules/tailwindcss/theme.css'),
   'utf8',
