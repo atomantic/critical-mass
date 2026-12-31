@@ -27,6 +27,26 @@ const endpointOrigin = (endpoint) => {
     return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? parsed.origin : null
   } catch { return null }
 }
+// Delete confirmation copy. A default is the stored activeProvider, which can be a
+// disabled or CLI record; the features run only on an enabled API provider.
+const FEATURES_STOP = 'Sentinel AI classification and UpDown Vision will stop until another enabled API provider is set up.'
+const FEATURES_NEED = 'Sentinel AI classification and UpDown Vision need an enabled API provider to run.'
+function deleteProviderMessage(provider, providers, defaultId) {
+  const { name } = provider
+  const isDefault = provider.id === defaultId
+  const wasServing = provider.type === 'api' && Boolean(provider.enabled)
+  const hasOtherEnabledApi = providers.some(p => p.id !== provider.id && p.type === 'api' && p.enabled)
+  if (isDefault) {
+    return hasOtherEnabledApi
+      ? `This is your default provider. Removing ${name} deletes its saved settings and any API key from Critical Mass, and another enabled API provider will become the default. This can't be undone.`
+      : `This is your default provider. Removing ${name} deletes its saved settings and any API key from Critical Mass. ${wasServing ? FEATURES_STOP : FEATURES_NEED} This can't be undone.`
+  }
+  if (wasServing && !hasOtherEnabledApi) {
+    return `This removes ${name} and any saved API key from Critical Mass. ${FEATURES_STOP} This can't be undone.`
+  }
+  return `This removes ${name} and any saved API key from Critical Mass. Your default provider is unchanged. This can't be undone.`
+}
+
 // Local endpoints (Ollama, LM Studio) authenticate with no key, so only a remote one shows "No key".
 // The whole 127.0.0.0/8 block is loopback, not only 127.0.0.1.
 const isLocalEndpoint = (endpoint) => {
@@ -307,8 +327,7 @@ export default function AIProviders() {
           onClose={() => setDeleteProvider(null)}
           onConfirm={() => handleDelete(deleteProvider)}
         >
-          {deleteProvider.id === activeProviderId ? 'This is your default provider. ' : ''}
-          {`This removes ${deleteProvider.name} and its saved API key from Critical Mass. Features that use it (Sentinel AI classification, UpDown Vision) stop until another provider is set up. This can't be undone.`}
+          {deleteProviderMessage(deleteProvider, providers, providerData?.activeProvider)}
         </DestructiveConfirmation>
       )}
       <PageHeader title="AI Providers" actions={<>
