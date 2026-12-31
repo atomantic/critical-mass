@@ -282,3 +282,49 @@ it('keeps the form opened for another order when an earlier import finishes, min
   expect(screen.getByLabelText('Note (optional)').value).toBe('typed for the sell')
   expect(screen.getByRole('button', { name: 'Select a match' }).disabled).toBe(true)
 })
+
+it('closes the open import when its primary order is successfully dismissed', async () => {
+  const api = await openImport([sellOrder], { [`POST ${base}/dismiss-fills${pair}`]: { success: true } })
+  expect(screen.getByRole('heading', { name: /Import SELL/ })).toBeTruthy()
+  await act(async () => { click('Dismiss') })
+  expect(screen.queryByRole('heading', { name: /Import SELL/ })).toBeNull()
+  expect(posts(api, 'dismiss-fills')).toHaveLength(1)
+})
+
+it('clears a paired match and reserves choice when a completed scan removes the match', async () => {
+  let scans = 0
+  const bigBuy = { ...buyOrder, totalBtc: 1 }
+  const halfSell = { ...sellOrder, totalBtc: 0.5 }
+  const api = await openImport([bigBuy, halfSell], {
+    [`POST ${base}/unaccounted-fills${pair}`]: () => {
+      scans += 1
+      return { success: true, pending: false, unaccountedOrders: scans === 1 ? [bigBuy, halfSell] : [bigBuy] }
+    },
+  })
+  click(/Pair with Match/)
+  click(`Select order ${halfSell.orderId}`)
+  fireEvent.click(screen.getByLabelText('Book the remainder as reserves'))
+  expect(screen.getByRole('button', { name: 'Import Pair' }).disabled).toBe(false)
+
+  await act(async () => { click('Fetch') })
+  expect(screen.getByRole('heading', { name: /Import BUY/ })).toBeTruthy()
+  expect(screen.getByRole('button', { name: 'Select a match' }).disabled).toBe(true)
+  expect(screen.queryByLabelText('Book the remainder as reserves')).toBeNull()
+  expect(posts(api, 'unaccounted-fills')).toHaveLength(2)
+})
+
+it('closes the import when a failed scan clears the primary order list', async () => {
+  let scans = 0
+  await openImport([sellOrder], {
+    [`POST ${base}/unaccounted-fills${pair}`]: () => {
+      scans += 1
+      return scans === 1
+        ? { success: true, pending: false, unaccountedOrders: [sellOrder] }
+        : Response.json({ success: false, error: 'Scan unavailable' }, { status: 503 })
+    },
+  })
+  expect(screen.getByRole('heading', { name: /Import SELL/ })).toBeTruthy()
+  await act(async () => { click('Fetch') })
+  expect(screen.queryByRole('heading', { name: /Import SELL/ })).toBeNull()
+  expect(screen.getByRole('alert').textContent).toMatch(/Scan unavailable/)
+})
