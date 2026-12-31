@@ -2,7 +2,6 @@ const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const { createBackupScheduler, createBackupKinds, MIN_DELAY_MS, FAILURE_RETRY_MS, MAINTENANCE_RETRY_MS } = require('../src/backup/backup-scheduler');
 
-const { deferred } = require('./helpers/deferred');
 
 const HOUR = 3600000;
 const harness = ({ archiveNewest = null, fundNewest = null, runs = {}, config = {} } = {}) => {
@@ -415,7 +414,7 @@ describe('backup scheduler', () => {
   });
 
   it('clears both kinds when disabled, including a run that fails after the switch is turned off', async () => {
-    const gate = deferred();
+    const gate = Promise.withResolvers();
     const h = harness({ runs: { archive: () => gate.promise, fundState: () => ({ success: false, error: 'copy failed' }) } });
     h.scheduler.reschedule();
     const [archive, fund] = h.pending;

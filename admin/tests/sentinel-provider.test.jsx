@@ -402,9 +402,18 @@ describe('SentinelProvider route transitions and announcement ordering', () => {
 
     // Load page 2 on demand.
     fireEvent.click(screen.getByRole('button', { name: 'Load more' }))
-    await screen.findByText('Alert 50')
-    expect(screen.getByText('Showing 100 of 2000 alerts')).toBeTruthy()
+    await screen.findByText('Showing 100 of 2000 alerts')
     expect(api.calls.filter(c => new URL(c.url).pathname === '/api/sentinel/alerts')).toHaveLength(2)
+    // Scroll the virtualized list down to verify page 2 items render on demand.
+    const virtualList = document.querySelector('[data-virtualized-list]')
+    const origRaf = window.requestAnimationFrame
+    window.requestAnimationFrame = (cb) => { cb(0); return 1 }
+    try {
+      fireEvent.scroll(virtualList, { target: { scrollTop: 7000 } })
+    } finally {
+      window.requestAnimationFrame = origRaf
+    }
+    await screen.findByText('Alert 50')
 
     // A changed alertRevision refreshes ONLY the 2 loaded pages (offset=0 and offset=50), not all 40 pages.
     alertRevision = 2

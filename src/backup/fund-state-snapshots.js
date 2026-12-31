@@ -1033,7 +1033,6 @@ const restoreFundStateBackupAsync = async (snapshotId, exchange, pair, { logger 
 };
 
 module.exports = {
-  isSafeFundStateSegment,
   planAbsentFundStateAsync,
   planStoppedFunds,
   restoredArchiveFunds,

@@ -53,7 +53,7 @@ export function isFundSelectable(card) {
   )
 }
 
-export function getFundUnselectableReason(card) {
+function getFundUnselectableReason(card) {
   if (!card) return 'no longer in fleet'
   if (card.lifecycle === 'closed') return 'closed'
   if (card.probeFailed) return 'status probe failed'

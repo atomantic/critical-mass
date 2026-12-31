@@ -62,6 +62,26 @@ function emptySlot(chartIndex, t) {
   }
 }
 
+function slotAt(slots, start, step, t) {
+  return slots[Math.floor((t - start) / step)]
+}
+
+function mergeBarIntoSlot(slots, start, step, bar) {
+  const slot = slotAt(slots, start, step, bar.t)
+  if (!slot) return
+  slot.open ??= bar.open
+  slot.high = slot.high === null ? bar.high : Math.max(slot.high, bar.high)
+  slot.low = slot.low === null ? bar.low : Math.min(slot.low, bar.low)
+  slot.close = bar.close
+  slot.buyVolume += bar.buyVolume
+  slot.sellVolume += bar.sellVolume
+}
+
+function assignIndexToSlot(slots, start, step, point) {
+  const slot = slotAt(slots, start, step, point.t)
+  if (slot) slot.indexValue = point.value
+}
+
 function recomputeSlotRange(slots, firstIdx, lastIdx, start, step, bars, index) {
   for (let i = firstIdx; i <= lastIdx; i++) {
     slots[i] = emptySlot(i, start + i * step)
@@ -71,20 +91,12 @@ function recomputeSlotRange(slots, firstIdx, lastIdx, start, step, bars, index) 
   for (let bi = lowerBoundByT(bars, rangeStart); bi < bars.length; bi++) {
     const bar = bars[bi]
     if (bar.t >= rangeEnd) break
-    const slot = slots[Math.floor((bar.t - start) / step)]
-    if (!slot) continue
-    slot.open ??= bar.open
-    slot.high = slot.high === null ? bar.high : Math.max(slot.high, bar.high)
-    slot.low = slot.low === null ? bar.low : Math.min(slot.low, bar.low)
-    slot.close = bar.close
-    slot.buyVolume += bar.buyVolume
-    slot.sellVolume += bar.sellVolume
+    mergeBarIntoSlot(slots, start, step, bar)
   }
   for (let ii = lowerBoundByT(index, rangeStart); ii < index.length; ii++) {
-    const { t, value } = index[ii]
-    if (t >= rangeEnd) break
-    const slot = slots[Math.floor((t - start) / step)]
-    if (slot) slot.indexValue = value
+    const point = index[ii]
+    if (point.t >= rangeEnd) break
+    assignIndexToSlot(slots, start, step, point)
   }
 }
 
@@ -97,21 +109,8 @@ export function buildSlots({ bars, index, interval, range, nowMs }) {
   const end = Math.max(nowMs, bars.at(-1)?.t ?? 0)
   const start = Math.floor(end / step) * step - (count - 1) * step
   const slots = Array.from({ length: count }, (_, i) => emptySlot(i, start + i * step))
-  const slotFor = (t) => slots[Math.floor((t - start) / step)]
-  for (const bar of bars) {
-    const slot = slotFor(bar.t)
-    if (!slot) continue
-    slot.open ??= bar.open
-    slot.high = slot.high === null ? bar.high : Math.max(slot.high, bar.high)
-    slot.low = slot.low === null ? bar.low : Math.min(slot.low, bar.low)
-    slot.close = bar.close
-    slot.buyVolume += bar.buyVolume
-    slot.sellVolume += bar.sellVolume
-  }
-  for (const { t, value } of index) {
-    const slot = slotFor(t)
-    if (slot) slot.indexValue = value
-  }
+  for (const bar of bars) mergeBarIntoSlot(slots, start, step, bar)
+  for (const point of index) assignIndexToSlot(slots, start, step, point)
   return slots
 }
 

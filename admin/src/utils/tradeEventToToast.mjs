@@ -54,8 +54,6 @@ export function isBackgroundSystemWarning(event) {
   return false
 }
 
-export const isBackgroundSystemSnapshotError = isBackgroundSystemWarning
-
 // Map trade event types to toast types
 export function tradeEventToToast(event) {
   if (isBackgroundSystemWarning(event)) {

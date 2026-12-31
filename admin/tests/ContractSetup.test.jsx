@@ -4,7 +4,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import ContractSetup from '../src/components/updown/ContractSetup'
 import { BrowserRouter } from '../src/lib/router'
 import { mockApi } from './fixtures/vitestApi'
-import { deferred } from './fixtures/deferred'
 
 const render = (component) => renderComponent(component, { wrapper: BrowserRouter })
 
@@ -58,7 +57,7 @@ describe('ContractSetup screenshot request ownership', () => {
     const requests = []
     mockApi(['GET /api/updown/providers', 'POST /api/updown/screenshot?providerId=provider-a&model=model-a'], (url, options = {}) => {
       if (url === '/api/updown/providers') return Promise.resolve(Response.json({ success: true, providers: [{ id: 'provider-a', models: ['model-a', 'model-b'] }] }))
-      const pending = deferred()
+      const pending = Promise.withResolvers()
       requests.push({ ...pending, signal: options.signal })
       return pending.promise
     })
@@ -91,7 +90,7 @@ describe('ContractSetup screenshot request ownership', () => {
     const requests = []
     mockApi(['GET /api/updown/providers', 'POST /api/updown/screenshot?providerId=provider-a&model=model-a'], (url, options = {}) => {
       if (url === '/api/updown/providers') return Promise.resolve(Response.json({ success: true, providers: [{ id: 'provider-a', models: ['model-a', 'model-b'] }] }))
-      const pending = deferred()
+      const pending = Promise.withResolvers()
       requests.push({ ...pending, signal: options.signal })
       return pending.promise
     })
@@ -173,7 +172,7 @@ describe('ContractSetup screenshot request ownership', () => {
   })
 
   it('aborts a pending analysis when provider context changes', async () => {
-    const pending = deferred()
+    const pending = Promise.withResolvers()
     let requestSignal
     mockApi(['GET /api/updown/providers', 'POST /api/updown/screenshot?providerId=provider-a&model=model-a'], (url, options = {}) => {
       if (url === '/api/updown/providers') return Promise.resolve(Response.json({ success: true, providers: [{ id: 'provider-a', models: ['model-a'] }, { id: 'provider-b', models: ['model-b'] }] }))
@@ -370,7 +369,7 @@ describe('ContractSetup failure recovery', () => {
     vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {} })
     const reads = []
     mockApi(['GET /api/updown/providers'], () => {
-      const read = deferred()
+      const read = Promise.withResolvers()
       reads.push(read)
       return read.promise
     })
@@ -479,7 +478,7 @@ describe('ContractSetup screenshot expiry that cannot be read', () => {
 
 describe('ContractSetup draft revision and server readback transitions', () => {
   it('preserves newer edits when a held save resolves and its readback is delivered', async () => {
-    const put = deferred()
+    const put = Promise.withResolvers()
     mockFetchForSave((url) => {
       if (url === '/api/updown/contract') return put.promise
       throw new Error(`unexpected ${url}`)
@@ -566,7 +565,7 @@ describe('ContractSetup draft revision and server readback transitions', () => {
   })
 
   it('never shows Saved for an unsent or modified draft', async () => {
-    const put = deferred()
+    const put = Promise.withResolvers()
     mockFetchForSave((url) => {
       if (url === '/api/updown/contract') return put.promise
       throw new Error(`unexpected ${url}`)
@@ -619,7 +618,7 @@ describe('ContractSetup draft revision and server readback transitions', () => {
   })
 
   it('serializes Save and screenshot Apply through a synchronous write guard, and preserves retry payload on failure', async () => {
-    const put = deferred()
+    const put = Promise.withResolvers()
     const putCalls = []
     mockFetchForSave((url, options) => {
       if (url === '/api/updown/contract') {
@@ -663,7 +662,7 @@ describe('ContractSetup draft revision and server readback transitions', () => {
     ])
     vi.stubGlobal('localStorage', { getItem: key => values.get(key) || null, setItem: (key, value) => values.set(key, value) })
 
-    const put = deferred()
+    const put = Promise.withResolvers()
     const putCalls = []
     mockApi([
       'GET /api/updown/providers',

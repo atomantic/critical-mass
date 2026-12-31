@@ -171,7 +171,7 @@ export default class PanelErrorBoundary extends Component {
           {detailsOpen && (
             <div
               id={this.detailsId}
-              className={`mt-2 pt-2 border-t border-gray-700/60 text-xs font-mono text-gray-400 break-words${compact ? ' max-h-24 overflow-y-auto' : ''}`}
+              className={`mt-2 pt-2 border-t border-gray-700/60 text-xs font-mono text-gray-400 wrap-break-word${compact ? ' max-h-24 overflow-y-auto' : ''}`}
             >
               {errorMessage}
             </div>

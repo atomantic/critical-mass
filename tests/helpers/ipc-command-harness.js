@@ -12,7 +12,6 @@
  */
 const net = require('node:net');
 const { mock } = require('node:test');
-const { performance } = require('node:perf_hooks');
 const { setTimeout: waitForIo } = require('node:timers/promises');
 const { FakeWebSocket, installFakeWebSocket } = require('./fake-websocket');
 

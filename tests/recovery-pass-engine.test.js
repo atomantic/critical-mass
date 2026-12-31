@@ -9,7 +9,6 @@
 // deleted in after().
 const { describe, it, after } = require('node:test');
 const assert = require('node:assert/strict');
-const { deferred } = require('./helpers/deferred');
 
 const { createIsolatedDataDir } = require('./test-data-dir');
 const isolatedData = createIsolatedDataDir('cm-recovery-pass-test');
@@ -247,8 +246,8 @@ describe('recovery pass engine wiring', () => {
 
 describe('auto-collapse through the real engine locks', () => {
   it('serializes manual edits and rechecks the setting before cancelling a merge leg', async () => {
-    const lookupStarted = deferred();
-    const releaseLookup = deferred();
+    const lookupStarted = Promise.withResolvers();
+    const releaseLookup = Promise.withResolvers();
     const cancels = [];
     const planet = trackedBody('planet', 51405, 0.1);
     const small = trackedBody('small', 50000, 0.05);

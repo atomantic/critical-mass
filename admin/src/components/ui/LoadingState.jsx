@@ -33,8 +33,8 @@ export default function LoadingState({
       >
         <span className="sr-only">{message}</span>
         <div aria-hidden="true" className="space-y-2.5">
-          <div className="h-3.5 w-2/5 rounded bg-gray-700/80 motion-safe:animate-pulse" />
-          <div className="h-3 w-1/3 rounded bg-gray-700/60 motion-safe:animate-pulse" />
+          <div className="h-3.5 w-2/5 rounded-sm bg-gray-700/80 motion-safe:animate-pulse" />
+          <div className="h-3 w-1/3 rounded-sm bg-gray-700/60 motion-safe:animate-pulse" />
         </div>
       </Element>
     )
@@ -52,10 +52,10 @@ export default function LoadingState({
             className="bg-gray-800 border border-gray-700 rounded-lg p-4 space-y-2.5"
           >
             <div className="flex items-center justify-between gap-3">
-              <div className="h-3.5 w-1/3 rounded bg-gray-700/80 motion-safe:animate-pulse" />
-              <div className="h-3 w-16 rounded bg-gray-700/60 motion-safe:animate-pulse" />
+              <div className="h-3.5 w-1/3 rounded-sm bg-gray-700/80 motion-safe:animate-pulse" />
+              <div className="h-3 w-16 rounded-sm bg-gray-700/60 motion-safe:animate-pulse" />
             </div>
-            <div className="h-3 w-3/4 rounded bg-gray-700/60 motion-safe:animate-pulse" />
+            <div className="h-3 w-3/4 rounded-sm bg-gray-700/60 motion-safe:animate-pulse" />
           </div>
         ))}
       </Element>

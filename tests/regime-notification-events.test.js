@@ -89,7 +89,6 @@ const evaluateEntry = async (eng) => {
   await eng._test.evaluateEntryTrigger();
 };
 
-const { deferred } = require('./helpers/deferred');
 
 describe('regime engine publishes advertised notification events (issue #1030)', () => {
   it('still publishes a micro-regime transition on the trade bus', (t) => {
@@ -157,7 +156,7 @@ describe('regime engine publishes advertised notification events (issue #1030)',
     });
     const events = captureEvents(t, pair);
     const exec = eng._test.getOrderExecutor();
-    const cancel = deferred();
+    const cancel = Promise.withResolvers();
     exec.cancelAllEntries = () => cancel.promise;
 
     eng._test.healthMonitor.enterSafeMode('ws_disconnected');
@@ -242,7 +241,8 @@ describe('regime engine publishes advertised notification events (issue #1030)',
   it('publishes cycle_reset once for a committed turnover and never for a stale queued reset', async (t) => {
     const { eng, pair } = makeEngine();
     const events = captureEvents(t, pair);
-    const sweeps = [deferred(), deferred()];
+    /** @type {PromiseWithResolvers<void>[]} */
+    const sweeps = [Promise.withResolvers(), Promise.withResolvers()];
     let n = 0;
     const exec = eng._test.getOrderExecutor();
     exec.cancelAllLadderOrders = async () => {

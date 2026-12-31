@@ -241,7 +241,7 @@ function ScorecardPanel({ scorecard, perp: perpOverride, onPerpReset }) {
               return (
                 <div
                   key={tf}
-                  className={`text-center p-1 rounded text-xs ${
+                  className={`text-center p-1 rounded-sm text-xs ${
                     data?.accuracy == null ? 'bg-gray-700/50 text-gray-400'
                     : data.accuracy >= 60 ? 'bg-green-900/40 text-green-400'
                     : data.accuracy >= 50 ? 'bg-yellow-900/40 text-yellow-400'

@@ -20,7 +20,6 @@ const dcaConverter = require('../src/dca-legacy/dca-converter');
 const { registerRegimeIpcHandlers } = require('../src/ipc/regime-ipc-handlers');
 const { createStoppedFundWriteFence } = require('../src/engine/stopped-fund-write-fence');
 const { fundKey, fundLabel, readBooleanFlag } = require('../src/shared-utils');
-const { deferred } = require('./helpers/deferred');
 
 const EXCHANGE = 'coinbase';
 const PAIR = 'BTC-USD';
@@ -186,7 +185,7 @@ describe('regime:convert-dca guards (issue #2100)', () => {
 
     it('refuses while a manual-trade write to the fund awaits the exchange', async () => {
       const h = createHarness();
-      const gate = deferred();
+      const gate = Promise.withResolvers();
       const writing = h.stoppedFundWrites.run(EXCHANGE, PAIR, 'manual trade import', () => gate.promise);
 
       const result = await h.convert({ preview: false }, EXCHANGE, PAIR);

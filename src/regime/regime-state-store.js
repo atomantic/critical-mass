@@ -335,6 +335,29 @@ const loadFundRegimeStateReadOnlySafe = (exchange, pair) => {
   }
 };
 
+/**
+ * Async, non-throwing, cached read-only variant for status listings (GET /api/exchanges).
+ * One corrupt or unreadable fund must not fail the whole listing, so the error
+ * is returned as an operator-facing message instead of thrown. Healthy funds use
+ * the stat-keyed read-only cache. Error results are not cached, so a repaired
+ * file is picked up on the next call.
+ * @param {string} exchange
+ * @param {string} pair
+ * @returns {Promise<{state: Object|null, error: string|null}>}
+ */
+const loadFundRegimeStateReadOnlySafeAsync = async (exchange, pair) => {
+  try {
+    if (!pair) throw new Error('loadFundRegimeStateReadOnlySafeAsync requires an explicit pair');
+    const state = await fundStateStorage.loadRegimeStateReadOnlyAsync(exchange, pair, {
+      createInitialRegimePositionState, createInitialRegimeState,
+      migrateLegacyPositionFields, migrateRegimePosition,
+    });
+    return { state, error: null };
+  } catch (err) {
+    return { state: null, error: err.message };
+  }
+};
+
 /** Drop a fund's read-only cache entry (fund started running or was removed). */
 const evictFundRegimeStateReadOnly = (exchange, pair) =>
   fundStateStorage.evictReadOnlyRegimeState(exchange, pair);
@@ -374,6 +397,7 @@ module.exports = {
   loadFundRegimeState,
   loadFundRegimeStateReadOnly,
   loadFundRegimeStateReadOnlySafe,
+  loadFundRegimeStateReadOnlySafeAsync,
   evictFundRegimeStateReadOnly,
   loadRegimeStateSafe,
   saveFundRegimeState,

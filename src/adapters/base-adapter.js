@@ -52,13 +52,21 @@ const restQueueTiming = new AsyncLocalStorage();
  *   @param {string} orderId - Order ID
  *   @returns {Promise<{orderId: string, productId: string, side: string, status: string, filledSize: number, filledValue: number, averageFilledPrice: number, completionPercentage: number, totalFees: number, createdTime: string}>}
  *
+ * getOrders(orderIds) [optional] - Batch-fetch authoritative order details by ID (e.g. Coinbase)
+ *   @param {string[]} orderIds - Order IDs to fetch
+ *   @returns {Promise<Array<{orderId: string, productId: string, side: string, status: string, filledSize: number, filledValue: number, averageFilledPrice: number, completionPercentage: number, totalFees: number, createdTime: string}>>}
+ *
  * getOpenOrders(productId) - Get all open orders for a product
  *   @param {string} productId - Product ID
  *   @returns {Promise<Array<{orderId: string, productId: string, side: string, status: string, filledSize: number, createdTime: string}>>}
  *
  * cancelOrder(orderId) - Cancel an order
  *   @param {string} orderId - Order ID
- *   @returns {Promise<{success: boolean}>}
+ *   @returns {Promise<{success: boolean, order?: OrderDetails}>}
+ *
+ * cancelOrders(orderIds) [optional] - Batch-cancel multiple orders in one request (e.g. Coinbase)
+ *   @param {string[]} orderIds - Order IDs to cancel
+ *   @returns {Promise<Array<{orderId: string, success: boolean, errorMessage?: string, order?: OrderDetails}>>}
  *
  * getOrderFills(orderId) - Get fills for an order
  *   @param {string} orderId - Order ID

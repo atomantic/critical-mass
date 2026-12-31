@@ -39,7 +39,6 @@ adapters.getAdapter = () => ({ getReconciliationFills: async () => [] });
 const { createRegimeEngine } = require('../src/regime/regime-engine');
 const { createOrderExecutor } = require('../src/engine/order-executor');
 const celestialHierarchy = require('../src/regime/celestial-hierarchy');
-const { deferred } = require('./helpers/deferred');
 
 let pairSeq = 0;
 const nextPair = () => `__test711${String.fromCharCode(97 + pairSeq++)}__`;
@@ -808,7 +807,8 @@ describe('ladder sweeps serialise on the ladder lock (#766)', () => {
   };
 
   it('a TP close that lands mid-rebuild waits for it, then sweeps the ladder it placed', async () => {
-    const placement = deferred();
+    /** @type {PromiseWithResolvers<void>} */
+    const placement = Promise.withResolvers();
     const { eng, calls } = setupSerialEngine({
       fillsByOrder: {
         'tp-a': [rawFill('sell', 'tp-a', 't-sell-a', 0.0099, 52000)],
@@ -861,7 +861,8 @@ describe('ladder sweeps serialise on the ladder lock (#766)', () => {
   });
 
   it('an operator reset ahead of a TP close does not suppress that close accounting', async () => {
-    const cancellation = deferred();
+    /** @type {PromiseWithResolvers<void>} */
+    const cancellation = Promise.withResolvers();
     const { eng, calls } = setupSerialEngine({
       fillsByOrder: { 'tp-a': [rawFill('sell', 'tp-a', 't-sell-a', 0.0099, 52000)] },
       holdCancel: [cancellation],
@@ -899,7 +900,8 @@ describe('ladder sweeps serialise on the ladder lock (#766)', () => {
   });
 
   it('a window buy whose own TP sold while the reset queued stays with that sell in the closing cycle', async () => {
-    const placement = deferred();
+    /** @type {PromiseWithResolvers<void>} */
+    const placement = Promise.withResolvers();
     const fillsByOrder = {
       'tp-a': [rawFill('sell', 'tp-a', 't-sell-a', 0.0099, 52000)],
       'new-rung-1-0': [rawFill('buy', 'new-rung-1-0', 't-new-rung', 0.002, 49000)],
@@ -943,7 +945,8 @@ describe('ladder sweeps serialise on the ladder lock (#766)', () => {
   });
 
   it('a window buy whose TP only partly sold (body still open) is carried into the new cycle', async () => {
-    const placement = deferred();
+    /** @type {PromiseWithResolvers<void>} */
+    const placement = Promise.withResolvers();
     const fillsByOrder = {
       'tp-a': [rawFill('sell', 'tp-a', 't-sell-a', 0.0099, 52000)],
       'new-rung-1-0': [rawFill('buy', 'new-rung-1-0', 't-w', 0.002, 49000)],
@@ -1002,7 +1005,8 @@ describe('ladder sweeps serialise on the ladder lock (#766)', () => {
   });
 
   it('a second TP close queued behind the same rebuild does not close the cycle the first reset opened', async () => {
-    const placement = deferred();
+    /** @type {PromiseWithResolvers<void>} */
+    const placement = Promise.withResolvers();
     const fillsByOrder = {
       'tp-a': [rawFill('sell', 'tp-a', 't-sell-a', 0.0099, 52000)],
       'new-rung-1-0': [rawFill('buy', 'new-rung-1-0', 't-w1', 0.002, 49000)],
@@ -1201,7 +1205,8 @@ describe('ladder sweeps serialise on the ladder lock (#766)', () => {
   });
 
   it('an operator cycle reset refuses while a ladder sweep is in flight', async () => {
-    const placement = deferred();
+    /** @type {PromiseWithResolvers<void>} */
+    const placement = Promise.withResolvers();
     const { eng, calls } = setupSerialEngine({ holdPlace: [placement] });
     const ledger = eng.getFillLedger();
     const cycle = ledger.startNewCycle();
@@ -1258,7 +1263,8 @@ describe('ladder sweeps serialise on the ladder lock (#766)', () => {
   });
 
   it('two resets that both timed out on the ladder lock turn the cycle over once', async () => {
-    const sweeps = [deferred(), deferred()];
+    /** @type {PromiseWithResolvers<void>[]} */
+    const sweeps = [Promise.withResolvers(), Promise.withResolvers()];
     let n = 0;
     const eng = makeEngine({
       executor: {
@@ -1288,7 +1294,8 @@ describe('ladder sweeps serialise on the ladder lock (#766)', () => {
   });
 
   it('a close reset on a later cycle does not suppress an earlier timed-out close', async () => {
-    const sweeps = [deferred(), deferred(), deferred()];
+    /** @type {PromiseWithResolvers<void>[]} */
+    const sweeps = [Promise.withResolvers(), Promise.withResolvers(), Promise.withResolvers()];
     let sweepCount = 0;
     const eng = makeEngine({
       executor: {
@@ -1328,7 +1335,8 @@ describe('ladder sweeps serialise on the ladder lock (#766)', () => {
   });
 
   it('a rebuild requested mid-reset runs after the reset instead of refusing or interleaving', async () => {
-    const sweep = deferred();
+    /** @type {PromiseWithResolvers<void>} */
+    const sweep = Promise.withResolvers();
     const { eng, calls } = setupSerialEngine({ holdCancel: [sweep] });
     const ledger = eng.getFillLedger();
     const closingCycle = ledger.startNewCycle();
@@ -1354,7 +1362,8 @@ describe('ladder sweeps serialise on the ladder lock (#766)', () => {
   });
 
   it('cancelLadder waits for an in-flight rebuild, then cancels the ladder it placed', async () => {
-    const placement = deferred();
+    /** @type {PromiseWithResolvers<void>} */
+    const placement = Promise.withResolvers();
     const { eng, calls } = setupSerialEngine({ holdPlace: [placement] });
     const pos = eng._getPositionState();
     pos.ladderActive = true;
@@ -1377,7 +1386,8 @@ describe('ladder sweeps serialise on the ladder lock (#766)', () => {
   });
 
   it('tick-driven ladder placement skips while a rebuild owns the ladder', async () => {
-    const placement = deferred();
+    /** @type {PromiseWithResolvers<void>} */
+    const placement = Promise.withResolvers();
     const { eng, calls } = setupSerialEngine({ holdPlace: [placement] });
     const pos = eng._getPositionState();
     pos.ladderActive = true;
@@ -1392,5 +1402,86 @@ describe('ladder sweeps serialise on the ladder lock (#766)', () => {
     placement.resolve();
     assert.equal((await rebuild).success, true);
     assert.equal(pos.ladderActive, true);
+  });
+});
+
+describe('resetCycle — late/unobserved partial and full fills at cycle boundary', () => {
+  it('preserves authoritative terminal details when cancel acks succeed and open snapshot is empty (no WS/partial signal yet)', async () => {
+    const pair = nextPair();
+    const fillsByOrder = {
+      'cb-partial': [rawFill('buy', 'cb-partial', 't-cb-partial', 0.002, 49000)],
+      'cb-full': [rawFill('buy', 'cb-full', 't-cb-full', 0.01, 48000)],
+    };
+    const getOrderCalls = [];
+    const adapter = exchangeAdapterFixture({
+      cancelOrders: async (orderIds) => orderIds.map((orderId) => ({ orderId, success: true })),
+      cancelOrder: async () => ({ success: true }),
+      getOpenOrders: async () => [],
+      getOrder: async (orderId) => {
+        getOrderCalls.push(orderId);
+        if (orderId === 'cb-full') {
+          return {
+            orderId,
+            productId: pair,
+            side: 'BUY',
+            status: 'FILLED',
+            filledSize: 0.01,
+            filledValue: 480,
+            averageFilledPrice: 48000,
+            completionPercentage: 100,
+            totalFees: 0,
+            createdTime: '2026-01-01T00:00:00.000Z',
+          };
+        }
+        return {
+          orderId,
+          productId: pair,
+          side: 'BUY',
+          status: 'CANCELLED',
+          filledSize: 0.002,
+          filledValue: 98,
+          averageFilledPrice: 49000,
+          completionPercentage: 20,
+          totalFees: 0,
+          createdTime: '2026-01-01T00:00:00.000Z',
+        };
+      },
+      getOrderFills: async (orderId) => fillsByOrder[orderId] || [],
+      placeLimitSell: async () => ({ success: true, orderId: 'tp-cb-partial', status: 'OPEN', clientOrderId: 'cid-tp', baseSize: 0.002, limitPrice: 51000 }),
+    });
+
+    const eng = createRegimeEngine('coinbase', pair, { dryRun: false, productId: pair }, {});
+    engines.push(eng);
+    eng._test.setRunning(true);
+    eng._test.setProductDetails(PRODUCT_DETAILS);
+    eng._test.setAdapter(adapter);
+
+    const exec = createOrderExecutor('coinbase', {
+      entryOffsetBps: 10,
+      entryMaxRetries: 3,
+      orderStaleMs: 30000,
+    }, adapter, pair, {
+      onFillDetected: async (orderId, status) => eng._test.handleOrderFill({ ...status, orderId }),
+    }, pair);
+    eng._test.setOrderExecutor(exec);
+
+    const ledger = eng.getFillLedger();
+    const closingCycle = ledger.startNewCycle();
+    const pos = eng._getPositionState();
+    pos.activeCycleId = closingCycle;
+    pos.ladderActive = true;
+
+    exec.restorePendingOrder('cb-full', { type: 'ladder_entry', price: 48000, size: 0.01, sizeUsdc: 480, ladderIndex: 0, placedAt: Date.now() });
+    exec.restorePendingOrder('cb-partial', { type: 'ladder_entry', price: 49000, size: 0.01, sizeUsdc: 490, ladderIndex: 1, placedAt: Date.now() });
+
+    await eng._test.resetCycle();
+
+    assert.deepEqual(getOrderCalls.sort(), ['cb-full', 'cb-partial'], 'must fetch authoritative details for both rungs despite empty getOpenOrders');
+    assert.deepEqual(exec.getPendingLadderOrders().map((o) => o.orderId), ['cb-full'], 'full fill must remain tracked for polling/accounting');
+    assert.equal(pos.cycleBuys, 1, 'canceled partial fill must be booked once into the new cycle');
+    const partialRows = ledger.getFillsForOrder('cb-partial');
+    assert.equal(partialRows.length, 1, 'canceled partial fill must be ingested once in the fill ledger');
+    assert.notEqual(partialRows[0].cycleId, closingCycle, 'mid-cancel partial fill must be tagged with the new cycle');
+    exec.clearTimers();
   });
 });

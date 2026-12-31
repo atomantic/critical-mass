@@ -18,14 +18,15 @@ import WorkspaceTabs from '../ui/WorkspaceTabs'
 import { DARK_SURFACE_TOKENS } from '../ui/contrastTokens.mjs'
 import ScrollableTableRegion from '../ui/ScrollableTableRegion'
 import InfoTooltip from '../ui/InfoTooltip'
+import VirtualizedList from '../ui/VirtualizedList'
 import useServiceAction from '../../hooks/useServiceAction'
-import { useEffect, useId, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useOwnedResource } from '../../hooks/useOwnedResource'
 import { useRealtimeConnection } from '../../hooks/useRealtimeConnection'
 import { useDraftConfig } from '../../hooks/useDraftConfig'
 import { useMutationLocks } from '../../hooks/useMutationLocks'
-import { apiFetch, apiGet, apiPost, apiPut, apiDelete, describeMutationFailure } from '../../utils/apiClient'
-import { describeActionFailure } from '../../utils/actionFailure.mjs'
+import { apiGet, apiPost, apiPut, apiDelete, describeMutationFailure } from '../../utils/apiClient'
+import { loadAlertPages } from '../../utils/pagedAlerts'
 import { formatOperatorErrorText, formatOperatorReason } from '../../utils/formatOperatorError.mjs'
 import { useNotify } from '../useToast'
 import { arbitrage as arbitrageSection } from '../../../../shared/settings-sections.mjs'
@@ -37,7 +38,6 @@ const ROOM = 'arbitrage'
 // rendering the old table.
 const DASHBOARD_VERSION = 5
 const ALERT_PAGE_LIMIT = 500
-const ALERT_RELOAD_CONCURRENCY = 4
 const MONITOR_EVENTS = ['arbitrage:status']
 // Ongoing open-alert measurements and cross-client dismiss/clear/retention/restore
 // broadcast `arbitrage:status` without `arbitrage:alert`, so keep status-triggered
@@ -88,24 +88,6 @@ const SETTINGS_FIELDS = [
   { key: 'maxAlerts', label: 'Max alerts retained' },
 ]
 
-async function fetchAlertPage(offset, options) {
-  let res
-  try {
-    res = await apiFetch(alertPageUrl(offset), { method: 'GET', signal: options?.signal })
-  } catch (err) {
-    if (err?.name === 'AbortError') throw err
-    return { ok: false, status: 0, data: null, error: err?.message || 'Network error' }
-  }
-  if (options?.signal?.aborted) {
-    throw Object.assign(new Error('Aborted'), { name: 'AbortError' })
-  }
-  const data = await res.json().catch(() => null)
-  const status = typeof res.status === 'number' ? res.status : (res.ok ? 200 : 0)
-  const ok = res.ok && data?.success !== false && data !== null
-  if (ok) return { ok, status, data, error: null }
-  return { ok, status, data, error: describeActionFailure(res.ok && data === null ? 0 : status, data) }
-}
-
 // Only treat a multi-page read as belonging to a known revision when every page
 // carries the exact same valid integer token; mixed revisions (including server
 // restarts like 10 -> 1) or missing tokens record null so the next status event
@@ -117,73 +99,25 @@ const consistentRevision = (current, candidate) => (
 )
 
 async function readAlertPages(options, pageCount) {
-  const first = await fetchAlertPage(0, options)
-  if (!first.ok) return first
-  const firstItems = Array.isArray(first.data?.items) ? first.data.items : []
-  const total = first.data?.total ?? firstItems.length
-  const pageSize = firstItems.length
-  const targetPages = pageSize > 0
-    ? Math.min(pageCount, Math.ceil(total / pageSize))
-    : 1
-  let alertRevision = Number.isInteger(first.data?.alertRevision) ? first.data.alertRevision : null
-
-  const pages = [firstItems]
-  if (targetPages > 1) {
-    const offsets = []
-    for (let page = 1; page < targetPages; page++) {
-      const offset = page * pageSize
-      if (offset >= total) break
-      offsets.push(offset)
-    }
-    if (offsets.length > 0) {
-      const results = new Array(offsets.length)
-      let nextIndex = 0
-      let failure = null
-      const worker = async () => {
-        while (!failure && !options?.signal?.aborted) {
-          const index = nextIndex
-          if (index >= offsets.length) break
-          nextIndex += 1
-          const result = await fetchAlertPage(offsets[index], options)
-          if (!result.ok) {
-            if (!failure) failure = result
-            return
-          }
-          results[index] = result.data
-        }
-      }
-      const workers = Array.from(
-        { length: Math.min(ALERT_RELOAD_CONCURRENCY, offsets.length) },
-        worker,
-      )
-      await Promise.all(workers)
-      if (options?.signal?.aborted) {
-        const error = new Error('Aborted')
-        error.name = 'AbortError'
-        throw error
-      }
-      if (failure) return failure
-      for (const data of results) {
-        if (!data) {
-          alertRevision = null
-          continue
-        }
-        pages.push(Array.isArray(data.items) ? data.items : [])
-        alertRevision = consistentRevision(alertRevision, data.alertRevision)
-      }
-    }
-  }
-
-  const alertsById = new Map()
-  for (const items of pages) {
-    for (const alert of items) alertsById.set(alert.id, alert)
-  }
+  let alertRevision = null
+  const loaded = await loadAlertPages({
+    pageUrl: alertPageUrl,
+    pageCount,
+    requestOptions: options,
+    onFirstPage: (data) => {
+      alertRevision = Number.isInteger(data?.alertRevision) ? data.alertRevision : null
+    },
+    onPage: (data) => {
+      alertRevision = data ? consistentRevision(alertRevision, data.alertRevision) : null
+    },
+  })
+  if (!loaded.ok) return loaded
   return {
     ok: true,
     data: {
-      alerts: [...alertsById.values()],
-      alertTotal: total,
-      loadedPages: Math.max(1, targetPages),
+      alerts: loaded.data.items,
+      alertTotal: loaded.data.total,
+      loadedPages: loaded.data.loadedPages,
       alertRevision,
     },
   }
@@ -204,7 +138,7 @@ async function readMonitor(options) {
   }
 }
 
-function OpportunityCard({ alert, onDismiss, dismissing = false }) {
+export const OpportunityCard = memo(function OpportunityCard({ alert, onDismiss, dismissing = false }) {
   const m = alert.current || {}
   const home = m.home ?? DEFAULT_HOME_CURRENCY
   const isOpportunity = alert.type === 'opportunity'
@@ -261,9 +195,9 @@ function OpportunityCard({ alert, onDismiss, dismissing = false }) {
       </div>
     </div>
   )
-}
+})
 
-function VenueCard({ venue, status, alertBps, monitorEnabled = true }) {
+export const VenueCard = memo(function VenueCard({ venue, status, alertBps, monitorEnabled = true }) {
   const headingId = useId()
   const analysis = venue?.analysis
   const home = analysis?.home ?? DEFAULT_HOME_CURRENCY
@@ -408,7 +342,9 @@ function VenueCard({ venue, status, alertBps, monitorEnabled = true }) {
       )}
     </Card>
   )
-}
+})
+
+const EMPTY_VALIDATION_ERRORS = {}
 
 const SETTINGS_RULES = Object.fromEntries(
   SETTINGS_FIELDS.map(({ key }) => [key, arbitrageSection.schema[key]]),
@@ -560,7 +496,7 @@ export default function ArbitrageDashboard() {
   }, [])
 
   const loadError = monitorError || (activeTab === 'monitor' ? alertsError : null)
-  const refreshAll = () => Promise.all([reloadMonitor(), reloadAlerts()])
+  const refreshAll = useCallback(() => Promise.all([reloadMonitor(), reloadAlerts()]), [reloadMonitor, reloadAlerts])
   const retryLoad = () => Promise.all([
     monitorError ? reloadMonitor() : Promise.resolve(null),
     alertsError && activeTab === 'monitor' ? reloadAlerts() : Promise.resolve(null),
@@ -573,7 +509,7 @@ export default function ArbitrageDashboard() {
     const epoch = alertsReloadEpochRef.current
     setLoadingMore(true)
     try {
-      const result = await fetchAlertPage(alerts.length, { signal: controller.signal })
+      const result = await apiGet(alertPageUrl(alerts.length), { signal: controller.signal, throwIfAborted: true })
       if (controller.signal.aborted || loadMoreControllerRef.current !== controller || alertsReloadEpochRef.current !== epoch) return
       if (!result.ok) {
         notify('error', describeMutationFailure(result, 'Could not load more alerts'))
@@ -638,11 +574,11 @@ export default function ArbitrageDashboard() {
     }
   }
 
-  const handleDismiss = (id) => runLocked(`dismiss:${id}`, async () => {
+  const handleDismiss = useCallback((id) => runLocked(`dismiss:${id}`, async () => {
     const result = await apiPost(`/api/arbitrage/dismiss/${encodeURIComponent(id)}`)
     if (!result.ok) notify('error', describeMutationFailure(result, 'Could not dismiss'))
     await refreshAll()
-  })
+  }), [runLocked, notify, refreshAll])
 
   const handleClearHistory = () => runLocked('clear-history', async () => {
     setClearHistoryError('')
@@ -696,15 +632,24 @@ export default function ArbitrageDashboard() {
     return baseline
   }
 
-  const { draft, baseline, dirty, saving, setField, reset, submit } = useDraftConfig({ saved: settingsDraft(config), save: saveSettings })
-  const allValidationErrors = validateArbitrageDraft(draft, baseline)
+  const savedSettings = useMemo(() => settingsDraft(config), [config])
+  const { draft, baseline, dirty, saving, setField, reset, submit } = useDraftConfig({ saved: savedSettings, save: saveSettings })
+  const allValidationErrors = useMemo(
+    () => (activeTab === 'settings' ? validateArbitrageDraft(draft, baseline) : EMPTY_VALIDATION_ERRORS),
+    [activeTab, draft, baseline],
+  )
   const settingsHome = draft && !allValidationErrors.homeCurrency ? draft.homeCurrency : baseline?.homeCurrency
   const settingsUnit = !settingsHome || settingsHome === 'USD' ? '$' : settingsHome
-  const validationErrors = Object.fromEntries(
-    Object.entries(allValidationErrors).filter(([key]) => (
-      key === 'pollIntervalMs' || key === 'referenceFxRefreshMs' || attemptedSave || touched.has(key)
-    )),
-  )
+  const validationErrors = useMemo(() => {
+    if (activeTab !== 'settings') return EMPTY_VALIDATION_ERRORS
+    const entries = Object.entries(allValidationErrors)
+    if (entries.length === 0) return EMPTY_VALIDATION_ERRORS
+    return Object.fromEntries(
+      entries.filter(([key]) => (
+        key === 'pollIntervalMs' || key === 'referenceFxRefreshMs' || attemptedSave || touched.has(key)
+      )),
+    )
+  }, [activeTab, allValidationErrors, attemptedSave, touched])
   const hasVisibleErrors = Object.keys(validationErrors).length > 0
   const markTouched = key => {
     setTouched(prev => (prev.has(key) ? prev : new Set(prev).add(key)))
@@ -743,12 +688,48 @@ export default function ArbitrageDashboard() {
   }
 
   // Dismissed alerts drop out of both lists; one collapsed toggle brings them back.
-  const visible = (alerts || []).filter(a => !a.dismissed)
-  const dismissed = (alerts || []).filter(a => a.dismissed)
-  const openAlerts = visible.filter(a => a.status === 'open')
-  const openOpportunities = openAlerts.filter(a => a.type === 'opportunity')
-  const openDislocations = openAlerts.filter(a => a.type === 'dislocation')
-  const history = visible.filter(a => a.status !== 'open')
+  const {
+    openOpportunities,
+    openDislocations,
+    history,
+    dismissed,
+    hasClearableHistory,
+  } = useMemo(() => {
+    const nextOpenOpportunities = []
+    const nextOpenDislocations = []
+    const nextHistory = []
+    const nextDismissed = []
+    let dismissedClosedCount = 0
+    if (Array.isArray(alerts)) {
+      for (let i = 0; i < alerts.length; i += 1) {
+        const alert = alerts[i]
+        if (alert.dismissed) {
+          nextDismissed.push(alert)
+          if (alert.status !== 'open') dismissedClosedCount += 1
+        } else if (alert.status === 'open') {
+          if (alert.type === 'opportunity') nextOpenOpportunities.push(alert)
+          else if (alert.type === 'dislocation') nextOpenDislocations.push(alert)
+        } else {
+          nextHistory.push(alert)
+        }
+      }
+    }
+    return {
+      openOpportunities: nextOpenOpportunities,
+      openDislocations: nextOpenDislocations,
+      history: nextHistory,
+      dismissed: nextDismissed,
+      hasClearableHistory: nextHistory.length + dismissedClosedCount > 0,
+    }
+  }, [alerts])
+
+  const renderOpportunityCard = useCallback((alert) => (
+    <OpportunityCard alert={alert} onDismiss={handleDismiss} dismissing={isBusy(`dismiss:${alert.id}`)} />
+  ), [handleDismiss, isBusy])
+
+  const renderDismissedCard = useCallback((alert) => (
+    <OpportunityCard alert={alert} onDismiss={handleDismiss} />
+  ), [handleDismiss])
   const enabled = Boolean(config?.enabled)
   const openOpportunityCount = activeTab === 'monitor' && alerts
     ? openOpportunities.length
@@ -879,7 +860,11 @@ export default function ArbitrageDashboard() {
                   <p className="text-sm text-gray-400">No executable cross-pair opportunities right now.</p>
                 )
               )}
-              {openOpportunities.map(a => <OpportunityCard key={a.id} alert={a} onDismiss={handleDismiss} dismissing={isBusy(`dismiss:${a.id}`)} />)}
+              <VirtualizedList
+                items={openOpportunities}
+                renderItem={renderOpportunityCard}
+                ariaLabel="Open opportunities"
+              />
             </section>
           </PanelErrorBoundary>
 
@@ -891,12 +876,12 @@ export default function ArbitrageDashboard() {
                 {Array.from({ length: 4 }, (_, index) => (
                   <div key={index} aria-hidden="true" className="bg-gray-800 rounded-lg p-4 border border-gray-700 space-y-4">
                     <div className="flex items-center justify-between gap-2">
-                      <div className="h-4 w-28 rounded bg-gray-700/80 motion-safe:animate-pulse" />
-                      <div className="h-3 w-20 rounded bg-gray-700/70 motion-safe:animate-pulse" />
+                      <div className="h-4 w-28 rounded-sm bg-gray-700/80 motion-safe:animate-pulse" />
+                      <div className="h-3 w-20 rounded-sm bg-gray-700/70 motion-safe:animate-pulse" />
                     </div>
                     <div className="space-y-2.5">
-                      <div className="h-3.5 w-full rounded bg-gray-700/70 motion-safe:animate-pulse" />
-                      <div className="h-3.5 w-5/6 rounded bg-gray-700/60 motion-safe:animate-pulse" />
+                      <div className="h-3.5 w-full rounded-sm bg-gray-700/70 motion-safe:animate-pulse" />
+                      <div className="h-3.5 w-5/6 rounded-sm bg-gray-700/60 motion-safe:animate-pulse" />
                     </div>
                   </div>
                 ))}
@@ -923,7 +908,11 @@ export default function ArbitrageDashboard() {
               <section className="space-y-3">
                 <h2 className="text-sm font-semibold text-gray-300">Watch only ({openDislocations.length})</h2>
                 <p className="text-xs text-gray-400">Pairs with no round trip on their exchange whose book is still tight. Informational, not actionable.</p>
-                {openDislocations.map(a => <OpportunityCard key={a.id} alert={a} onDismiss={handleDismiss} dismissing={isBusy(`dismiss:${a.id}`)} />)}
+                <VirtualizedList
+                  items={openDislocations}
+                  renderItem={renderOpportunityCard}
+                  ariaLabel="Watch-only dislocations"
+                />
               </section>
             </PanelErrorBoundary>
           )}
@@ -945,11 +934,15 @@ export default function ArbitrageDashboard() {
             <section className="space-y-3">
               <div className="flex items-center justify-between">
                 <h2 className="text-lg font-semibold text-white">History</h2>
-                {history.length + dismissed.filter(a => a.status !== 'open').length > 0 && <Button onClick={() => { setClearHistoryError(''); setClearHistoryOpen(true) }} disabled={isBusy('clear-history')} variant="quiet-danger" size="xs" touchTarget="always">Clear history</Button>}
+                {hasClearableHistory && <Button onClick={() => { setClearHistoryError(''); setClearHistoryOpen(true) }} disabled={isBusy('clear-history')} variant="quiet-danger" size="xs" touchTarget="always">Clear history</Button>}
               </div>
               {!alerts && !alertsError && <LoadingState variant="list" rows={2} message="Loading alert history..." />}
               {alerts && history.length === 0 && <p className="text-sm text-gray-400">No closed alerts yet.</p>}
-              {history.map(a => <OpportunityCard key={a.id} alert={a} onDismiss={handleDismiss} dismissing={isBusy(`dismiss:${a.id}`)} />)}
+              <VirtualizedList
+                items={history}
+                renderItem={renderOpportunityCard}
+                ariaLabel="Alert history"
+              />
               {alerts && alertTotal > alerts.length && (
                 <div className="flex flex-wrap items-center gap-3">
                   <span className="text-sm text-gray-400">Showing {alerts.length} of {alertTotal} alerts</span>
@@ -968,7 +961,13 @@ export default function ArbitrageDashboard() {
                 <Button onClick={() => setShowDismissed(v => !v)} aria-expanded={showDismissed} variant="quiet" size="xs" touchTarget="always">
                   {showDismissed ? 'Hide' : 'Show'} {plural(dismissed.length, 'dismissed alert')}
                 </Button>
-                {showDismissed && dismissed.map(a => <OpportunityCard key={a.id} alert={a} onDismiss={handleDismiss} />)}
+                {showDismissed && (
+                  <VirtualizedList
+                    items={dismissed}
+                    renderItem={renderDismissedCard}
+                    ariaLabel="Dismissed alerts"
+                  />
+                )}
               </section>
             </PanelErrorBoundary>
           )}
@@ -1074,8 +1073,8 @@ export default function ArbitrageDashboard() {
                     <span className="sr-only">Loading alert settings...</span>
                     {Array.from({ length: SETTINGS_FIELDS.length + 4 }, (_, index) => (
                       <div key={index} aria-hidden="true" className="space-y-2">
-                        <div className="h-3 w-32 rounded bg-gray-700/80 motion-safe:animate-pulse" />
-                        <div className="h-9 w-full rounded bg-gray-700/60 border border-gray-700 motion-safe:animate-pulse" />
+                        <div className="h-3 w-32 rounded-sm bg-gray-700/80 motion-safe:animate-pulse" />
+                        <div className="h-9 w-full rounded-sm bg-gray-700/60 border border-gray-700 motion-safe:animate-pulse" />
                       </div>
                     ))}
                   </div>

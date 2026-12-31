@@ -3,6 +3,7 @@ import { isActiveSentinelAlert, SENTINEL_ACTIVE_WINDOW_MS } from '../../../../sh
 import { useOwnedResource } from '../../hooks/useOwnedResource'
 import { getRealtimeClient } from '../../lib/realtime'
 import { apiGet } from '../../utils/apiClient'
+import { loadAlertPages } from '../../utils/pagedAlerts'
 import {
   ACTIVE_BANNER_ALERTS_URL,
   ACTIVE_CRITICAL_BANNER_ALERTS_URL,
@@ -15,7 +16,6 @@ import {
 } from './SentinelContext'
 
 const EMPTY_ALERTS = []
-const ALERT_RELOAD_CONCURRENCY = 4
 
 const filterBannerAlerts = (items, statusData) => {
   if (statusData?.config?.enabled === false) return EMPTY_ALERTS
@@ -73,83 +73,54 @@ const computeDerivedBannerCounts = (derived, statusData) => {
 }
 
 async function fetchAlertPages(options, pageCount) {
-  const first = await apiGet(alertPageUrl(0), options)
-  if (!first.ok || !Array.isArray(first.data?.items)) return { ...first, ok: false }
-  const firstItems = first.data.items
-  let totalKnown = Number.isSafeInteger(first.data.total) && first.data.total >= firstItems.length
-  const total = totalKnown ? first.data.total : firstItems.length
-  const firstRevision = Number.isSafeInteger(first.data.alertRevision) ? first.data.alertRevision : null
-  const firstEpoch = typeof first.data.alertEpoch === 'string' ? first.data.alertEpoch : null
-  let snapshotRevision = firstRevision
-  let snapshotEpoch = firstEpoch
-  const pageSize = firstItems.length
-  const targetPages = pageSize > 0
-    ? Math.min(pageCount, Math.ceil(total / pageSize))
-    : 1
+  let totalKnown = false
+  let total = 0
+  let firstRevision = null
+  let firstEpoch = null
+  let snapshotRevision = null
+  let snapshotEpoch = null
 
-  const pages = [firstItems]
-  if (targetPages > 1) {
-    const offsets = []
-    for (let page = 1; page < targetPages; page++) {
-      const offset = page * pageSize
-      if (offset >= total) break
-      offsets.push(offset)
-    }
-    if (offsets.length > 0) {
-      const results = new Array(offsets.length)
-      let nextIndex = 0
-      let failure = null
-      const worker = async () => {
-        while (!failure && !options?.signal?.aborted) {
-          const index = nextIndex
-          if (index >= offsets.length) break
-          nextIndex += 1
-          const result = await apiGet(alertPageUrl(offsets[index]), options)
-          if (!result.ok || !Array.isArray(result.data?.items)) {
-            if (!failure) failure = { ...result, ok: false }
-            return
-          }
-          if (result.data.total !== total) totalKnown = false
-          const revision = Number.isSafeInteger(result.data.alertRevision) ? result.data.alertRevision : null
-          const epoch = typeof result.data.alertEpoch === 'string' ? result.data.alertEpoch : null
-          if (revision !== firstRevision || epoch !== firstEpoch) {
-            totalKnown = false
-            snapshotRevision = null
-            snapshotEpoch = null
-          }
-          results[index] = result.data.items
-        }
+  const loaded = await loadAlertPages({
+    pageUrl: alertPageUrl,
+    pageCount,
+    requestOptions: options,
+    validatePage: (result) => (
+      result.ok && Array.isArray(result.data?.items)
+        ? result
+        : { ...result, ok: false }
+    ),
+    getTotal: (data, items) => {
+      totalKnown = Number.isSafeInteger(data.total) && data.total >= items.length
+      total = totalKnown ? data.total : items.length
+      return total
+    },
+    onFirstPage: (data) => {
+      firstRevision = Number.isSafeInteger(data.alertRevision) ? data.alertRevision : null
+      firstEpoch = typeof data.alertEpoch === 'string' ? data.alertEpoch : null
+      snapshotRevision = firstRevision
+      snapshotEpoch = firstEpoch
+    },
+    onPage: (data) => {
+      if (data.total !== total) totalKnown = false
+      const revision = Number.isSafeInteger(data.alertRevision) ? data.alertRevision : null
+      const epoch = typeof data.alertEpoch === 'string' ? data.alertEpoch : null
+      if (revision !== firstRevision || epoch !== firstEpoch) {
+        totalKnown = false
+        snapshotRevision = null
+        snapshotEpoch = null
       }
-      const workers = Array.from(
-        { length: Math.min(ALERT_RELOAD_CONCURRENCY, offsets.length) },
-        worker,
-      )
-      await Promise.all(workers)
-      if (options?.signal?.aborted) {
-        const error = new Error('Aborted')
-        error.name = 'AbortError'
-        throw error
-      }
-      if (failure) return failure
-      for (const items of results) {
-        if (items) pages.push(items)
-      }
-    }
-  }
-
-  const alertsById = new Map()
-  for (const items of pages) {
-    for (const alert of items) alertsById.set(alert.id, alert)
-  }
+    },
+  })
+  if (!loaded.ok) return loaded
   return {
     ok: true,
     data: {
-      items: [...alertsById.values()],
-      total,
+      items: loaded.data.items,
+      total: loaded.data.total,
       totalKnown,
       snapshotRevision,
       snapshotEpoch,
-      loadedPages: Math.max(1, targetPages),
+      loadedPages: loaded.data.loadedPages,
     },
   }
 }
