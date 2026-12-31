@@ -39,6 +39,22 @@ describe('operator-held Up contract', () => {
     assert.equal(held.getStatus(latest(61300)), null);
   });
 
+  it('quarantines corrupt held-contract state before a synchronous read or write can replace it', () => {
+    const errors = [];
+    const held = createUpDipHeld({
+      statePath, readJSON, writeJSON: (p, d) => fs.writeFileSync(p, JSON.stringify(d)),
+      getCandles: () => [], getHalfSpread: () => 0,
+      logger: { warn: () => {}, error: (...args) => errors.push(args) },
+    });
+    const corrupt = '{broken held state';
+    fs.writeFileSync(statePath, corrupt);
+    assert.equal(held.getStatus(latest(61300)), null);
+    const quarantined = fs.readdirSync(dir).find((name) => name.startsWith('held.json.corrupt-'));
+    assert.ok(quarantined);
+    assert.equal(fs.readFileSync(path.join(dir, quarantined), 'utf8'), corrupt);
+    assert.equal(errors.length, 1);
+  });
+
   it('accepts the configured weekly expiry date and preserves the tracked fill on a mismatch', () => {
     const held = make();
     assert.equal(held.set({ ...BUY, expiry: EXPIRY + MIN }).error, undefined);

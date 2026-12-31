@@ -293,6 +293,63 @@ describe('gateway async cached reads', () => {
       fs.rmSync(statePath);
       assert.equal(await held.getStatusAsync(latest), null);
     });
+
+    it('does not publish a read that overlaps a synchronous held-contract write', async (t) => {
+      const statePath = path.join(tmpDir, 'up-dip-held-race.json');
+      const oldHeld = { ...BUY_HELD, openedAt: NOW, contract: { floor: 60200, ceiling: 62200, range: 2000, maxPayout: 1000, expiry: NOW + 60_000 } };
+      fs.writeFileSync(statePath, JSON.stringify({ held: oldHeld }));
+      const held = createUpDipHeld({ statePath, readJSON, writeJSON, getCandles: () => [], getHalfSpread: () => 0, clock: () => NOW });
+      let releaseRead;
+      let sawRead;
+      let delayed = false;
+      const readStarted = new Promise((resolve) => { sawRead = resolve; });
+      const originalRead = fs.promises.readFile.bind(fs.promises);
+      t.mock.method(fs.promises, 'readFile', async (...args) => {
+        if (args[0] !== statePath || delayed) return originalRead(...args);
+        delayed = true;
+        sawRead();
+        await new Promise((resolve) => { releaseRead = resolve; });
+        return JSON.stringify({ held: oldHeld });
+      });
+      const latest = { at: NOW, features: { price: 61375 } };
+      const pending = held.getStatusAsync(latest);
+      await readStarted;
+      held.set({ ...BUY_HELD, cost: 761.99 });
+      releaseRead();
+      const status = await pending;
+      assert.equal(status.cost, 761.99, 'a stale in-flight read must not be returned after a write');
+      assert.equal((await held.getStatusAsync(latest)).cost, 761.99, 'the stale read must not populate cache');
+    });
+
+    it('detects an equal-size replacement with a new inode', async () => {
+      const statePath = path.join(tmpDir, 'up-dip-held-inode.json');
+      const first = { ...BUY_HELD, openedAt: NOW, contract: { floor: 60200, ceiling: 62200, range: 2000, maxPayout: 1000, expiry: NOW + 60_000 } };
+      const second = { ...first, cost: 752.99 };
+      const firstBytes = JSON.stringify({ held: first });
+      const secondBytes = JSON.stringify({ held: second });
+      assert.equal(firstBytes.length, secondBytes.length);
+      fs.writeFileSync(statePath, firstBytes);
+      const held = createUpDipHeld({ statePath, readJSON, writeJSON, getCandles: () => [], getHalfSpread: () => 0, clock: () => NOW });
+      const latest = { at: NOW, features: { price: 61375 } };
+      assert.equal((await held.getStatusAsync(latest)).cost, first.cost);
+      const replacement = `${statePath}.replacement`;
+      fs.writeFileSync(replacement, secondBytes);
+      fs.renameSync(replacement, statePath);
+      assert.equal((await held.getStatusAsync(latest)).cost, second.cost);
+    });
+
+    it('leaves corrupt async state in place and logs once for its signature', async () => {
+      const statePath = path.join(tmpDir, 'up-dip-held-corrupt.json');
+      const errors = [];
+      fs.writeFileSync(statePath, '{broken');
+      const held = createUpDipHeld({ statePath, readJSON, writeJSON, getCandles: () => [], getHalfSpread: () => 0, clock: () => NOW, logger: { warn: () => {}, error: (...args) => errors.push(args) } });
+      const latest = { at: NOW, features: { price: 61375 } };
+      assert.equal(await held.getStatusAsync(latest), null);
+      assert.equal(await held.getStatusAsync(latest), null);
+      assert.equal(fs.readFileSync(statePath, 'utf8'), '{broken');
+      assert.equal(fs.readdirSync(tmpDir).some((name) => name.startsWith('up-dip-held-corrupt.json.corrupt-')), false);
+      assert.equal(errors.length, 1);
+    });
   });
 
   describe('source-switch readLastArchiveAsync', () => {
