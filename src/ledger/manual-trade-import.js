@@ -1167,13 +1167,14 @@ const createManualTradeImporter = ({
       // buySize counts only once a body is linked: a BUY_RECORDED record holds
       // the exchange total from before any extend ran, so trusting it would
       // skip the extend a failed attempt still owes (#3619). A sold body cannot
-      // be extended, so there the sale's consumption record says how much of
-      // this buy it held (a sale with no record closed the whole buy).
+      // be extended, so there only the sale's consumption record proves how much
+      // of this buy it held. With no record the buy stays retryable: a fill may
+      // have arrived after the sale, and engine start records legacy closures.
       const fullQty = orderRows.reduce((sum, r) => sum + r.size, 0);
       const fullQuote = orderRows.reduce((sum, r) => sum + r.quoteAmount, 0);
       let priorRecordedQty = trade.buySize || 0;
       if (trade.status === STATUS.BUY_RECORDED) {
-        priorRecordedQty = retired ? (fillLedger.getBuyOrderConsumption(buyOrderId)?.consumedQty ?? fullQty) : 0;
+        priorRecordedQty = retired ? (fillLedger.getBuyOrderConsumption(buyOrderId)?.consumedQty ?? 0) : 0;
       }
       const refreshTradeTotals = () => store.refreshBuyTotals(trade.id, {
         buyPrice: averagePrice(fullQuote, fullQty), buySize: fullQty,

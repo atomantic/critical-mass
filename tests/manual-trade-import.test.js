@@ -3202,8 +3202,9 @@ describe('Manual Trade Import', () => {
         stampEngineFill('engine-body');
         saveEngineBody('engine-body');
         await failFirstExtend();
-        fillLedger.recordBuyConsumption('buy-1', 'tp-1', soldQty);
-        fillLedger.ingestFill({ tradeId: 'tp-1-fill', orderId: 'tp-1', side: 'sell', size: soldQty, price: 110000, netFee: 0 }, null, { skipPersist: true, cycleId: null });
+        if (soldQty !== null) fillLedger.recordBuyConsumption('buy-1', 'tp-1', soldQty);
+        else fillLedger.annotateFillsByOrderId('buy-1', { sellOrderId: 'tp-1' });
+        fillLedger.ingestFill({ tradeId: 'tp-1-fill', orderId: 'tp-1', side: 'sell', size: soldQty ?? first.size, price: 110000, netFee: 0 }, null, { skipPersist: true, cycleId: null });
         fillLedger.annotateFillsByOrderId('tp-1', { bodyId: 'engine-body', isBodyOwned: true, bodyPnl: 5 });
         fillLedger.persist();
         fs.rmSync(path.join(fundPaths.resolveFundDataDir(EXCHANGE, PAIR), 'regime-state.json'));
@@ -3223,6 +3224,16 @@ describe('Manual Trade Import', () => {
         await failThenRetire(first.size);
 
         const retried = await createImporter({ adapter: adapterFor() }).importBuy({ buyOrderId: 'buy-1' });
+
+        assert.equal(retried.success, false);
+        assert.equal(store.getAll()[0].status, STATUS.BUY_RECORDED);
+      });
+
+      it('keeps a late fill retryable when the sale left no consumption record', async () => {
+        await failThenRetire(null);
+        const late = { ...second, tradeId: 'late-fill', tradeTime: '2026-09-02T12:00:00.000Z' };
+
+        const retried = await createImporter({ adapter: adapterFor([...buyFills, late]) }).importBuy({ buyOrderId: 'buy-1' });
 
         assert.equal(retried.success, false);
         assert.equal(store.getAll()[0].status, STATUS.BUY_RECORDED);
