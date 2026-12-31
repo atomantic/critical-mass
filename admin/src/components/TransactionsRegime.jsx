@@ -82,6 +82,7 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
   const { addToast } = useToast()
   const cycleFilterId = useId()
   const idSearchInputId = useId()
+  const idSearchRef = useRef(null)
   const fromDateId = useId()
   const toDateId = useId()
   const exportMenuRef = useRef(null)
@@ -348,7 +349,8 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
     }
   }, [exportDisabled, exportingFormat, pair, filter, cycleFilter, sortField, sortDir, settledIdSearch, fromDate, toDate, exchange])
 
-  const hasActiveFilters = filter !== 'all' || cycleFilter !== 'all' || Boolean(settledIdSearch) || Boolean(fromDate) || Boolean(toDate)
+  // The typed ID counts too, so Reset appears before the debounce settles.
+  const hasActiveFilters = filter !== 'all' || cycleFilter !== 'all' || Boolean(idSearch.trim()) || Boolean(settledIdSearch) || Boolean(fromDate) || Boolean(toDate)
   const resetFilters = () => {
     setFilter('all')
     setCycleFilter('all')
@@ -490,6 +492,7 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
         <div className="flex items-center gap-1.5">
           <label htmlFor={idSearchInputId} className="sr-only">Order or Trade ID</label>
           <ClearableFilterInput
+            ref={idSearchRef}
             id={idSearchInputId}
             aria-label="Order or Trade ID"
             maxLength={200}
@@ -582,6 +585,20 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
             className={`${inputClassName('compact')} font-mono text-xs min-h-11 md:pointer-fine:min-h-10`}
           />
         </div>
+
+        {hasActiveFilters && (
+          <Button
+            variant="secondary"
+            size="compact-xs"
+            onClick={() => {
+              resetFilters()
+              // This button unmounts once the filters clear, so move focus to a field that stays.
+              idSearchRef.current?.focus()
+            }}
+          >
+            Reset filters
+          </Button>
+        )}
 
         <div className="ml-auto flex items-center gap-3 text-gray-400 text-sm">
           {reloading && (

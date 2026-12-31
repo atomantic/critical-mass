@@ -388,9 +388,15 @@ function ManualTrades({
                 </tr>
               </thead>
               <tbody>
-                {unaccountedOrders.map((order) => (
-                  <tr key={order.orderId} className="border-t border-gray-700/50 hover:bg-gray-700/30">
-                    <td className="px-2 py-1 font-mono text-gray-400">{truncId(order.orderId)}</td>
+                {unaccountedOrders.map((order) => {
+                  const isOpen = importPanel.draft?.order.orderId === order.orderId
+                  return (
+                  <tr
+                    key={order.orderId}
+                    aria-current={isOpen ? 'true' : undefined}
+                    className={`border-t border-gray-700/50 ${isOpen ? 'bg-purple-600/20' : 'hover:bg-gray-700/30'}`}
+                  >
+                    <td className="px-2 py-1 font-mono text-gray-400" title={order.orderId}>{truncId(order.orderId)}</td>
                     <td className={`px-2 py-1 font-medium ${order.side === 'sell' ? 'text-red-400' : 'text-green-400'}`}>
                       {order.side.toUpperCase()}
                     </td>
@@ -415,7 +421,8 @@ function ManualTrades({
                       </Button>
                     </td>
                   </tr>
-                ))}
+                  )
+                })}
               </tbody>
             </table>
           </ScrollableTableRegion>

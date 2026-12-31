@@ -2,7 +2,7 @@ import { quoteFormatters, formatAsset } from '../../utils/format.mjs'
 import Button from '../ui/Button'
 import IconButton from '../ui/IconButton'
 import ScrollableTableRegion from '../ui/ScrollableTableRegion'
-import { memo, useCallback, useEffect, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useId, useRef, useState } from 'react'
 import { plural } from '../../utils/plural.mjs'
 import { describeActionFailure } from '../../utils/actionFailure.mjs'
 import { apiPost, describeMutationFailure } from '../../utils/apiClient'
@@ -26,6 +26,7 @@ function FillRecalculation({
   const [recalculating, setRecalculating] = useState(false)
   const [recalcPreview, setRecalcPreview] = useState(null)
   const [previewInvalidated, setPreviewInvalidated] = useState(false)
+  const completedCyclesHeadingId = useId()
   const recalculatingRef = useRef(false)
   const previewInFlightRef = useRef(false)
   const previewInFlightGenerationRef = useRef(-1)
@@ -265,12 +266,17 @@ function FillRecalculation({
 
           {recalcPreview.cycleDetails?.length > 0 && (
             <div className="mb-3">
-              <div className="text-xs text-gray-400 mb-1">Completed Cycles:</div>
-              {recalcPreview.cycleDetails.map((cycle, i) => (
-                <div key={i} className="text-xs text-gray-400 pl-2">
-                  {cycle.cycleId?.replace('cycle-', '#')} - {plural(cycle.buys, "buy")}, P&L: {formatMoney(cycle.pnl)}, holdback: {formatAsset(cycle.holdbackAsset)} {asset}
-                </div>
-              ))}
+              <h4 id={completedCyclesHeadingId} className="text-xs text-gray-400 mb-1">
+                Completed Cycles ({recalcPreview.cycleDetails.length}):
+              </h4>
+              {/* Long histories scroll here so Apply Changes and Cancel stay in reach. */}
+              <ScrollableTableRegion overflow="y" aria-labelledby={completedCyclesHeadingId} className="max-h-48">
+                {recalcPreview.cycleDetails.map((cycle, i) => (
+                  <div key={i} className="text-xs text-gray-400 pl-2">
+                    {cycle.cycleId?.replace('cycle-', '#')} - {plural(cycle.buys, "buy")}, P&L: {formatMoney(cycle.pnl)}, holdback: {formatAsset(cycle.holdbackAsset)} {asset}
+                  </div>
+                ))}
+              </ScrollableTableRegion>
             </div>
           )}
 
