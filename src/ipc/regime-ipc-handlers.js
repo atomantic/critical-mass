@@ -4,7 +4,8 @@
  *
  * Registers the gateway -> engine `regime:*` request channels (status, pause,
  * resume, close, reopen, ladder, rollup, body TP, config, fills,
- * dry-run, unaccounted fills, manual trades, dismiss fills, convert DCA) on an
+ * dry-run, unaccounted fills, manual trades, dismiss fills, convert DCA, fund
+ * removed) on an
  * engine process's IPC server. Extracted verbatim from
  * engines/exchange-engine.js (issue #1325), following the same pattern as
  * registerEngineLifecycleHandlers / registerEngineRecalculateHandler /
@@ -22,6 +23,7 @@ const { resolveDepositedCapital, recordCapitalChange } = require('../ledger/depo
 const { IPC_CHANNELS } = require('./ipc-protocol');
 const { parseAggregateQuery } = require('../ledger/transactions-regime-query');
 const { DATA_DIR } = require('../config/paths');
+const { PAIR_RE } = require('../config/config-schema');
 const { hasRestoreForExchange: hasRestoreJournal } = require('../backup/restore-apply');
 const { hasPendingDcaImport } = require('../dca-legacy/dca-conversion-transaction');
 const placementIntentStorage = require('../storage/placement-intent-storage');
@@ -68,6 +70,7 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
     LIFECYCLE, saveRegimeRunningFlag, readBooleanFlag, parseFillsQuery,
     createManualTradeImporter,
     stoppedFundWrites, invalidateStandaloneLedger,
+    cleanupClosedFund = async () => {}, startPassiveMarketData = () => {},
     isStartInFlight, isStopInFlight = () => false, isDcaImportPending = hasPendingDcaImport,
     hasRestoreForExchange = (exchange) => hasRestoreJournal(DATA_DIR, exchange),
     isDryRunFund = configUtils.isDryRunFund,
@@ -146,6 +149,10 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
     if (dryRun) dryRunState.forceSave(exchange, closedState, pair);
     else saveFundRegimeState(exchange, pair, closedState);
     saveRegimeRunningFlag(exchange, pair, false);
+    // Not awaited: the status reply does not wait on the chart flush.
+    cleanupClosedFund(exchange, pair).catch((err) => {
+      logger(exchange, pair).warn(`⚠️ [${fundLabel(exchange, pair)}] Closed fund cleanup failed: ${err.message}`, { error: err.message });
+    });
     ioProxy?.emit('regime:closed', {
       exchange,
       pair,
@@ -353,7 +360,22 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
       pair: resolvedPair,
       isDryRun: Boolean(getFundConfig(exchange, resolvedPair)?.dryRun),
     });
+    // A closed fund has no market data service; give the reopened one a price again.
+    startPassiveMarketData(exchange, resolvedPair);
     return { success: true, exchange, pair: resolvedPair, lifecycle: LIFECYCLE.ACTIVE };
+  });
+
+  // The gateway has already removed the fund from config, so only the pair's
+  // syntax (it becomes a path) can be checked, not `resolvePair`.
+  ipcServer.onRequest(IPC_CHANNELS.REGIME_FUND_REMOVED, async (payload, exchange, pair) => {
+    if (typeof pair !== 'string' || !PAIR_RE.test(pair)) {
+      return { success: false, statusCode: 400, error: 'Invalid pair' };
+    }
+    if (regimeEngines.has(fundKey(exchange, pair))) {
+      return { success: false, statusCode: 409, exchange, pair, error: 'Regime engine is running for this fund' };
+    }
+    await cleanupClosedFund(exchange, pair);
+    return { success: true, exchange, pair };
   });
 
   onRunningEngine(IPC_CHANNELS.REGIME_RESUME_DRAWDOWN, (engine) => engine.forceResumeDrawdown());

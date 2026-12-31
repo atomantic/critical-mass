@@ -39,6 +39,7 @@ const IPC_CHANNELS = Object.freeze({
   REGIME_DRY_RUN_RESET: 'regime:dry-run-reset',
   REGIME_FILLS: 'regime:fills',
   REGIME_FILLS_CYCLES: 'regime:fills:cycles',
+  REGIME_FUND_REMOVED: 'regime:fund-removed',
   REGIME_MANUAL_TRADE: 'regime:manual-trade',
   REGIME_MANUAL_TRADE_BUY: 'regime:manual-trade-buy',
   REGIME_MANUAL_TRADE_CHECK: 'regime:manual-trade-check',
