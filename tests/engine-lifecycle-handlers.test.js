@@ -18,6 +18,7 @@ const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 
 const { registerEngineLifecycleHandlers } = require('../src/engine/engine-lifecycle-handlers');
+const { interpretFundReply } = require('../src/gateway/runtime-health');
 const { createEngineShutdown } = require('../src/engine/engine-shutdown');
 const { fundKey, fundLabel } = require('../src/shared-utils');
 const { LIFECYCLE } = require('../src/regime/regime-state-store');
@@ -399,6 +400,31 @@ describe('engine-lifecycle-handlers', () => {
       assert.equal(h.regimeEngines.has(fundKey(EXCHANGE, PAIR_A)), false);
       assert.equal(h.runningFlags.get(fundKey(EXCHANGE, PAIR_A)), false);
       assert.equal(countOf(h.calls, 'startMarketDataService', PAIR_A), 1);
+    });
+
+    it('keeps an already-stopped fund stopped when a second regime:stop arrives', async () => {
+      const h = createHarness();
+      h.engineFactories.set(fundKey(EXCHANGE, PAIR_A), () => createFakeEngine(h.calls, EXCHANGE, PAIR_A));
+      assert.equal((await h.start({}, EXCHANGE, PAIR_A)).success, true);
+      assert.equal((await h.stop({}, EXCHANGE, PAIR_A)).success, true);
+
+      const second = await h.stop({}, EXCHANGE, PAIR_A);
+
+      assert.deepEqual(second, { success: false, error: 'Regime engine not running for this fund' });
+      assert.deepEqual(h.getStartStatus(EXCHANGE, PAIR_A), { state: 'stopped', error: null, nextRetryAt: null });
+      const health = interpretFundReply({ success: true, status: { health: { mode: 'STOPPED' }, isRunning: false }, startup: h.getStartStatus(EXCHANGE, PAIR_A) });
+      assert.equal(health.status, 'stopped');
+      assert.equal(health.startup.state, 'stopped');
+    });
+
+    it('keeps a running fund running and records no startup error when its engine fails to stop', async () => {
+      const h = createHarness();
+      h.engineFactories.set(fundKey(EXCHANGE, PAIR_A), () => createFakeEngine(h.calls, EXCHANGE, PAIR_A, { stopResult: { error: 'flush failed' } }));
+      assert.equal((await h.start({}, EXCHANGE, PAIR_A)).success, true);
+
+      assert.deepEqual(await h.stop({}, EXCHANGE, PAIR_A), { success: false, error: 'flush failed' });
+      assert.equal(h.getStartStatus(EXCHANGE, PAIR_A).state, 'running');
+      assert.equal(h.getStartStatus(EXCHANGE, PAIR_A).error, null);
     });
 
     for (const [label, makeStopBehavior] of /** @type {const} */ ([
