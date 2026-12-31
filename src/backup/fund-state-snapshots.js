@@ -635,10 +635,11 @@ const pruneFundStateBackupsAsync = async (maxBackups, { paths: pathOverrides } =
     try {
       await fs.promises.rm(targetDir, { recursive: true, force: true });
     } catch (err) {
-      // A partly removed directory must be re-validated on the next listing, not served from cache.
-      // It stays valid and counted in `remaining`; older snapshots behind it still get pruned.
+      // rm may have removed files before failing: drop the cached listing and count the
+      // snapshot in `remaining` only if it still validates. Older snapshots behind it still get pruned.
       snapshotListingCache.delete(targetDir);
       pruneLogger.error(`🗑️ Could not prune fund-state snapshot ${targetDir}: ${err.message}`, { snapshotId: backup.snapshotId });
+      if (!(await validateFundStateSnapshotAsync(targetDir, backup.snapshotId)).ok) validCount--;
       continue;
     }
     snapshotListingCache.delete(targetDir);
