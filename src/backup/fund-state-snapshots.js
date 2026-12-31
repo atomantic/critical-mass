@@ -664,16 +664,27 @@ const pruneFundStateBackupsAsync = async (maxBackups, { paths: pathOverrides } =
  * validate fund segments, check pending DCA imports before and after copying,
  * and copy captured per-fund files into a staging directory with async file I/O.
  * This is the only phase that needs live engines paused.
- * @param {{paths?: {dataDir?: string, baseConfigFile?: string}, now?: Date}} [options]
+ * @param {{paths?: {dataDir?: string, baseConfigFile?: string}, now?: Date, fund?: {exchange: string, pair: string} | null}} [options]
  * @returns {Promise<{success: true, snapshot: FundStateSnapshotHandle | null, createdAt?: string, funds?: Array<Object>, files?: number, pruned?: number} | {success: false, error: string, code?: string}>}
  */
-const snapshotFundStateBackupAsync = async ({ paths: pathOverrides, now = new Date() } = {}) => {
+const snapshotFundStateBackupAsync = async ({ paths: pathOverrides, now = new Date(), fund = null } = {}) => {
   const paths = resolvePaths(pathOverrides);
+  if (fund !== null && fund !== undefined) {
+    if (!isSafeFundStateSegment(fund.exchange) || !isSafeFundStateSegment(fund.pair)) {
+      return { success: false, code: 'invalid-fund', error: 'Invalid fund identity' };
+    }
+  }
   const effective = readEffectiveConfig(paths);
   if (!effective.ok) return { success: false, error: effective.error };
   if (!(now instanceof Date) || Number.isNaN(now.getTime())) return { success: false, error: 'Invalid snapshot time' };
 
-  const identities = configuredFundIdentities(effective.config);
+  const allIdentities = configuredFundIdentities(effective.config);
+  const identities = fund
+    ? allIdentities.filter(({ exchange, pair }) => exchange === fund.exchange && pair === fund.pair)
+    : allIdentities;
+  if (fund && identities.length === 0) {
+    return { success: false, code: 'fund-not-found', error: `Configured fund not found: ${fund.exchange}/${fund.pair}` };
+  }
   const unsafe = identities.find(({ exchange, pair }) => !isSafeFundStateSegment(exchange) || !isSafeFundStateSegment(pair));
   if (unsafe) return { success: false, error: `Cannot snapshot unsafe fund path ${unsafe.exchange}/${unsafe.pair}` };
 

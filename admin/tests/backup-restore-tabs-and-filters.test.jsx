@@ -55,7 +55,7 @@ beforeEach(() => {
 })
 
 describe('BackupRestore tabs, fund filter, grouping, pagination, and URL params', () => {
-  it('renders three WorkspaceTabs with count badges and header Create Backup Now button', async () => {
+  it('renders three WorkspaceTabs with count badges and header Create Full Archive button', async () => {
     mountPage()
     const tablist = await screen.findByRole('tablist', { name: 'Backup sections' })
     const snapshotsTab = within(tablist).getByRole('tab', { name: /Fund-State Snapshots/ })
@@ -68,7 +68,7 @@ describe('BackupRestore tabs, fund filter, grouping, pagination, and URL params'
     expect(settingsTab.getAttribute('aria-selected')).toBe('false')
 
     const header = screen.getByRole('banner')
-    expect(within(header).getByRole('button', { name: 'Create Backup Now' })).toBeTruthy()
+    expect(within(header).getByRole('button', { name: 'Create Full Archive' })).toBeTruthy()
   })
 
   it('keeps scheduler failure banner visible above the tab bar on every tab', async () => {
@@ -94,19 +94,22 @@ describe('BackupRestore tabs, fund filter, grouping, pagination, and URL params'
     expect(firstRowToggle.textContent).toContain('2 funds')
     expect(screen.queryByRole('button', { name: ROW_FUND_RESTORE })).toBeNull()
 
-    // Expand the first row: both funds are visible before filtering
+    // Expand the first row: both funds are visible as clickable links before filtering
     fireEvent.click(firstRowToggle)
     expect(firstRowToggle.getAttribute('aria-expanded')).toBe('true')
     expect(screen.getAllByRole('button', { name: ROW_FUND_RESTORE })).toHaveLength(2)
-    expect(screen.getByText(/coinbase · BTC-USD · 4 files/)).toBeTruthy()
-    expect(screen.getByText(/kraken · SOL-USD · 2 files/)).toBeTruthy()
+    expect(screen.getByRole('link', { name: 'coinbase · BTC-USD' }).getAttribute('href')).toBe('/coinbase/BTC-USD')
+    expect(screen.getByRole('link', { name: 'kraken · SOL-USD' }).getAttribute('href')).toBe('/kraken/SOL-USD')
+    expect(screen.getByText('4 files')).toBeTruthy()
+    expect(screen.getByText('2 files')).toBeTruthy()
 
-    // Select a single fund: hides restore buttons for all other funds and updates URL
+    // Select a single fund: hides restore buttons for all other funds, shows Back link, and updates URL
     const fundSelect = screen.getByLabelText('Fund')
     fireEvent.change(fundSelect, { target: { value: 'coinbase/BTC-USD' } })
     expect(screen.getAllByRole('button', { name: ROW_FUND_RESTORE })).toHaveLength(1)
-    expect(screen.getByText(/coinbase · BTC-USD · 4 files/)).toBeTruthy()
-    expect(screen.queryByText(/kraken · SOL-USD · 2 files/)).toBeNull()
+    expect(screen.getByRole('link', { name: 'Back to coinbase · BTC-USD' }).getAttribute('href')).toBe('/coinbase/BTC-USD')
+    expect(screen.getByRole('link', { name: 'coinbase · BTC-USD' }).getAttribute('href')).toBe('/coinbase/BTC-USD')
+    expect(screen.queryByRole('link', { name: 'kraken · SOL-USD' })).toBeNull()
     expect(window.location.search).toBe('?fund=coinbase%2FBTC-USD')
   })
 
@@ -262,8 +265,9 @@ describe('BackupRestore tabs, fund filter, grouping, pagination, and URL params'
 
     fireEvent.click(screen.getByRole('button', { name: /2026-12-28T24-00-00Z/ }))
     expect(screen.getAllByRole('button', { name: ROW_FUND_RESTORE })).toHaveLength(1)
-    expect(screen.getByText(/kraken · SOL-USD · 2 files/)).toBeTruthy()
-    expect(screen.queryByText(/coinbase · BTC-USD · 4 files/)).toBeNull()
+    expect(screen.getByRole('link', { name: 'Back to kraken · SOL-USD' }).getAttribute('href')).toBe('/kraken/SOL-USD')
+    expect(screen.getByRole('link', { name: 'kraken · SOL-USD' }).getAttribute('href')).toBe('/kraken/SOL-USD')
+    expect(screen.queryByRole('link', { name: 'coinbase · BTC-USD' })).toBeNull()
   })
 
   it('names each row action after its fund and snapshot or archive in both groupings', async () => {
@@ -320,5 +324,139 @@ describe('BackupRestore tabs, fund filter, grouping, pagination, and URL params'
     fireEvent.click(screen.getByRole('tab', { name: /Settings/ }))
     expect(screen.getByLabelText('Max Backups').value).toBe('12')
     expect(screen.getByRole('button', { name: 'Save Settings' })).toBeTruthy()
+  })
+
+  it('links fund labels in By fund view directly to /{exchange}/{pair}', async () => {
+    mountPage('/backups', { ...DEFAULT_PAYLOAD, fundStateBackups: makeSnapshots(2) })
+    await screen.findByRole('button', { name: /2026-12-28T02-00-00Z/ })
+    fireEvent.click(screen.getByRole('button', { name: 'By fund' }))
+
+    expect(screen.getByRole('link', { name: 'coinbase · BTC-USD' }).getAttribute('href')).toBe('/coinbase/BTC-USD')
+    expect(screen.getByRole('link', { name: 'kraken · SOL-USD' }).getAttribute('href')).toBe('/kraken/SOL-USD')
+  })
+
+  it('triggers single-fund and all-fund on-demand snapshots via POST /api/backups/fund-state and refreshes the list', async () => {
+    window.history.replaceState({}, '', '/backups?tab=snapshots&fund=coinbase/BTC-USD')
+    const snapshots = makeSnapshots(1)
+    const posts = []
+    mockApi(['GET /api/backups', 'POST /api/backups/fund-state'], async (url, options = {}) => {
+      if (options.method === 'POST') {
+        const body = options.body ? JSON.parse(options.body) : {}
+        posts.push(body)
+        const nextSnap = {
+          snapshotId: `fund-state-manual-${posts.length}`,
+          createdAt: '2026-12-29T00:00:00Z',
+          sizeBytes: 9_200,
+          placementIntentsCaptured: true,
+          funds: [{ exchange: 'coinbase', pair: 'BTC-USD', files: ['regime-state.json', 'fill-ledger.json'] }],
+        }
+        snapshots.unshift(nextSnap)
+        return jsonReply({ success: true, ...nextSnap, files: 2 })
+      }
+      return jsonReply({ ...DEFAULT_PAYLOAD, fundStateBackups: [...snapshots] })
+    })
+
+    render(
+      <BrowserRouter>
+        <BackupRestore />
+      </BrowserRouter>,
+    )
+
+    const snapFundBtn = await screen.findByRole('button', { name: 'Snapshot Fund' })
+    fireEvent.click(snapFundBtn)
+    expect(await screen.findByRole('button', { name: /fund-state-manual-1/ })).toBeTruthy()
+    expect(posts[0]).toEqual({ exchange: 'coinbase', pair: 'BTC-USD' })
+
+    fireEvent.change(screen.getByLabelText('Fund'), { target: { value: '' } })
+    const snapAllBtn = screen.getByRole('button', { name: 'Snapshot All Funds' })
+    fireEvent.click(snapAllBtn)
+    expect(await screen.findByRole('button', { name: /fund-state-manual-2/ })).toBeTruthy()
+    expect(posts[1]).toEqual({})
+  })
+
+  it('offers Snapshot Now and Backup Settings in the empty state when scheduled backups are off', async () => {
+    const posts = []
+    mockApi(['GET /api/backups', 'POST /api/backups/fund-state'], async (url, options = {}) => {
+      if (options.method === 'POST') {
+        posts.push(url)
+        return jsonReply({
+          success: true,
+          snapshotId: 'fund-state-empty-1',
+          createdAt: '2026-12-29T00:00:00Z',
+          sizeBytes: 2_048,
+          files: 2,
+          funds: [{ exchange: 'coinbase', pair: 'BTC-USD', files: ['regime-state.json', 'fill-ledger.json'] }],
+        })
+      }
+      return jsonReply({
+        ...DEFAULT_PAYLOAD,
+        config: { ...DEFAULT_PAYLOAD.config, enabled: false },
+        fundStateBackups: [],
+      })
+    })
+
+    render(
+      <BrowserRouter>
+        <BackupRestore />
+      </BrowserRouter>,
+    )
+
+    const snapshotNowBtn = await screen.findByRole('button', { name: 'Snapshot Now' })
+    const settingsBtn = screen.getByRole('button', { name: 'Backup Settings' })
+    fireEvent.click(snapshotNowBtn)
+    expect(posts).toEqual(['/api/backups/fund-state'])
+
+    fireEvent.click(settingsBtn)
+    expect(screen.getByRole('tab', { name: 'Settings' }).getAttribute('aria-selected')).toBe('true')
+  })
+
+  it('renders a persistent inline post-restore banner with Start Fund, Open Fund Dashboard, placement-intent warning, and Dismiss', async () => {
+    window.history.replaceState({}, '', '/backups?tab=snapshots&fund=coinbase/BTC-USD')
+    const startCalls = []
+    mockApi([
+      'GET /api/backups',
+      'POST /api/backups/fund-state/snap-old/coinbase/BTC-USD/restore',
+      'POST /api/coinbase/regime/start?pair=BTC-USD',
+    ], async (url, options = {}) => {
+      if (String(url).includes('/restore')) {
+        return jsonReply({ success: true, filesRestored: 4 })
+      }
+      if (String(url).includes('/regime/start')) {
+        startCalls.push(String(url))
+        return jsonReply({ success: true, status: { isRunning: true } })
+      }
+      return jsonReply({
+        ...DEFAULT_PAYLOAD,
+        fundStateBackups: [{
+          snapshotId: 'snap-old',
+          createdAt: '2026-12-28T10:00:00Z',
+          sizeBytes: 18_400,
+          placementIntentsCaptured: false,
+          funds: [{ exchange: 'coinbase', pair: 'BTC-USD', files: ['regime-state.json', 'fill-ledger.json'] }],
+        }],
+      })
+    })
+
+    render(
+      <BrowserRouter>
+        <BackupRestore />
+      </BrowserRouter>,
+    )
+
+    fireEvent.click(await screen.findByRole('button', { name: /snap-old/ }))
+    fireEvent.click(screen.getByRole('button', { name: ROW_FUND_RESTORE }))
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Restore Fund State' }))
+
+    expect(await screen.findByText(/The fund is stopped until you start it\./)).toBeTruthy()
+    expect(screen.getByText(/Check the exchange for open or duplicate orders before clicking Start Fund\./)).toBeTruthy()
+    expect(screen.getByRole('link', { name: 'Open Fund Dashboard' }).getAttribute('href')).toBe('/coinbase/BTC-USD')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Start Fund' }))
+    expect(await screen.findByText(/after restoring/)).toBeTruthy()
+    expect(startCalls).toEqual(['/api/coinbase/regime/start?pair=BTC-USD'])
+    expect(screen.queryByRole('button', { name: 'Start Fund' })).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss restore banner' }))
+    expect(screen.queryByRole('link', { name: 'Open Fund Dashboard' })).toBeNull()
   })
 })

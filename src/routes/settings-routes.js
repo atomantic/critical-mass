@@ -8,16 +8,20 @@ const {
   snapshotBackup,
   finalizeBackup,
   createBackup,
+  snapshotFundStateBackupAsync,
+  finalizeFundStateBackupAsync,
   listBackups,
   listFundStateBackupsAsync,
   deleteBackupAsync,
   pruneBackups,
+  pruneFundStateBackupsAsync,
   applyStagedAsync,
   restoreFundStateBackupAsync,
   stageRestore,
   checkFundStateRestorePreconditionsAsync,
   inspectBackup,
 } = require('../backup/backup-service');
+const { isSafeFundStateSegment } = require('../backup/fund-state-snapshots');
 const { createContextLogger } = require('../logger');
 const { resetNotifierStateCache } = require('../gateway/daily-summary');
 const { performRestore } = require('../backup/restore-coordinator');
@@ -43,10 +47,10 @@ const settingsLogger = (route) => createContextLogger({
 
 /**
  * @param {import('./route-utils').RouteRegistrar} app
- * @param {{notifier: Object, exchangeIPCMap: Object, rescheduleBackupTimer: Function, runBackup: Function, getGatewayWriters?: () => ReturnType<typeof import('../gateway/gateway-features').createGatewayWriters>, candleCache?: Object, getBackupSchedulerStatus?: Function, clearBackupFailure?: () => void, createRecoveryPoint?: () => Promise<{success: boolean, filename?: string, error?: string}>, stageRestore?: Function, applyStaged?: Function}} deps
+ * @param {{notifier: Object, exchangeIPCMap: Object, rescheduleBackupTimer: Function, runBackup: Function, getGatewayWriters?: () => ReturnType<typeof import('../gateway/gateway-features').createGatewayWriters>, candleCache?: Object, getBackupSchedulerStatus?: Function, clearBackupFailure?: () => void, clearFundStateBackupFailure?: () => void, createRecoveryPoint?: () => Promise<{success: boolean, filename?: string, error?: string}>, stageRestore?: Function, applyStaged?: Function}} deps
  */
 module.exports = (app, deps) => {
-  const { notifier, exchangeIPCMap, rescheduleBackupTimer, candleCache, runBackup, getBackupSchedulerStatus, clearBackupFailure } = deps;
+  const { notifier, exchangeIPCMap, rescheduleBackupTimer, candleCache, runBackup, getBackupSchedulerStatus, clearBackupFailure, clearFundStateBackupFailure } = deps;
   // Both restore paths archive the live data after draining the affected writers, before
   // replacing it, so a wrong restore can be undone from the Backups page.
   // Not pruned here: the next scheduled backup applies the retention count.
@@ -228,6 +232,106 @@ module.exports = (app, deps) => {
     }
 
     clearBackupFailure?.();
+    res.json(result);
+  }));
+
+  app.post('/api/backups/fund-state', asyncRoute(async (req, res) => {
+    const logger = settingsLogger('/api/backups/fund-state');
+    const rawExchange = req.body?.exchange;
+    const rawPair = req.body?.pair;
+    const hasExchange = rawExchange !== undefined && rawExchange !== null && rawExchange !== '';
+    const hasPair = rawPair !== undefined && rawPair !== null && rawPair !== '';
+    if (hasExchange !== hasPair) {
+      return res.status(400).json({
+        success: false,
+        code: 'invalid-fund',
+        error: 'Both exchange and pair must be provided for a single-fund snapshot',
+      });
+    }
+
+    /** @type {{exchange: string, pair: string} | null} */
+    let targetFund = null;
+    if (hasExchange && hasPair) {
+      const exchange = typeof rawExchange === 'string' ? rawExchange.trim() : '';
+      const pair = typeof rawPair === 'string' ? rawPair.trim() : '';
+      if (!isSafeFundStateSegment(exchange) || !isSafeFundStateSegment(pair)) {
+        return res.status(400).json({
+          success: false,
+          code: 'invalid-fund',
+          error: 'Invalid exchange or pair',
+        });
+      }
+      targetFund = { exchange, pair };
+    }
+
+    const config = getBackupConfig();
+    logger.info(
+      targetFund
+        ? `ℹ️ 💾 Manual fund-state snapshot triggered for ${targetFund.exchange}/${targetFund.pair}`
+        : 'ℹ️ 💾 Manual fund-state snapshot triggered for all funds',
+      {
+        action: 'create-fund-state-snapshot',
+        ...(targetFund ? { exchange: targetFund.exchange, pair: targetFund.pair } : {}),
+      },
+    );
+
+    const result = await runBackup(
+      targetFund ? `manual fund state (${targetFund.exchange}/${targetFund.pair})` : 'manual fund state',
+      () => snapshotFundStateBackupAsync(targetFund ? { fund: targetFund } : {}),
+      {
+        stopGatewayWriters: false,
+        ...(targetFund ? { exchanges: [targetFund.exchange] } : {}),
+        finalize: async (snapped) => {
+          if (!snapped.snapshot) return snapped;
+          const published = await finalizeFundStateBackupAsync(snapped.snapshot);
+          if (!published.success) return published;
+
+          logger.info(
+            `ℹ️ 💾 Manual fund-state snapshot created: ${published.snapshotId} (${published.files} files, ${published.funds?.length || 0} funds)`,
+            {
+              action: 'create-fund-state-snapshot',
+              snapshotId: published.snapshotId,
+              files: published.files,
+              funds: published.funds?.length || 0,
+            },
+          );
+
+          // Single-fund on-demand snapshots must not silently prune away older
+          // multi-fund scheduled snapshots for other funds.
+          if (targetFund) return published;
+
+          try {
+            const pruneResult = await pruneFundStateBackupsAsync(config.fundStateMaxBackups);
+            if (pruneResult.pruned > 0) {
+              logger.info(`ℹ️ 💾 Pruned ${pruneResult.pruned} old fund-state snapshots, ${pruneResult.remaining} remaining`, {
+                action: 'prune-fund-state-snapshots',
+                pruned: pruneResult.pruned,
+                remaining: pruneResult.remaining,
+              });
+            }
+            return { ...published, pruned: pruneResult.pruned, remaining: pruneResult.remaining };
+          } catch (err) {
+            logger.error(`❌ 💾 Fund-state snapshot created but retention pruning failed: ${err.message}`, {
+              action: 'prune-fund-state-snapshots',
+            });
+            return published;
+          }
+        },
+      },
+    );
+
+    if (!result.success) {
+      const status = result.code === 'invalid-fund'
+        ? 400
+        : result.code === 'fund-not-found'
+          ? 404
+          : ['maintenance-in-progress', 'writers-not-quiesced', 'dca-import-pending'].includes(result.code)
+            ? 409
+            : 500;
+      return res.status(status).json(result);
+    }
+
+    if (!targetFund) clearFundStateBackupFailure?.();
     res.json(result);
   }));
 

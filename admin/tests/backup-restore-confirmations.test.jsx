@@ -427,7 +427,7 @@ it('a later clean backup dismisses the earlier sticky engine-status warning', as
   ]
   writeResponse = () => backupResponses.shift()
   render(<BackupRestore />)
-  const create = await screen.findByRole('button', { name: /Create Backup Now/ })
+  const create = await screen.findByRole('button', { name: /Create Full Archive/ })
   fireEvent.click(create)
   expect(await screen.findByText(/Check engine status before resuming trading/)).toBeTruthy()
   fireEvent.click(create)

@@ -323,6 +323,194 @@ describe('GET /api/backups async fund-state listing', () => {
   });
 });
 
+describe('POST /api/backups/fund-state', () => {
+  afterEach(() => {
+    mock.restoreAll();
+    configUtils._resetConfigCacheForTests();
+  });
+
+  const makeEngineIpc = (calls, name) => ({
+    isConnected: () => true,
+    request: async (channel, payload) => {
+      calls.push({ exchange: name, channel, payload });
+      if (channel === 'engine:maintenance') return { success: true, maintenance: payload };
+      if (channel === 'engine:backup-pause') return { success: true, quiesced: true };
+      return { success: true };
+    },
+  });
+
+  it('pauses only the target exchange for a single-fund snapshot and does not prune other snapshots', async () => {
+    const { loadWithFakes } = require('./helpers/module-fakes');
+    const { createGatewayBackupRunner } = require('../src/backup/backup-coordinator');
+    const ipcCalls = [];
+    const snapshotCalls = [];
+    let pruneCalls = 0;
+    let clearedFailure = 0;
+
+    const exchangeIPCMap = {
+      coinbase: makeEngineIpc(ipcCalls, 'coinbase'),
+      gemini: makeEngineIpc(ipcCalls, 'gemini'),
+    };
+    const runBackup = createGatewayBackupRunner({
+      exchangeIPCMap,
+      featureWriters: () => [],
+      configuredExchanges: () => ['coinbase', 'gemini'],
+      drainWrites: async () => ({ drained: true, pending: [] }),
+    });
+
+    const registerRoutes = loadWithFakes('routes/settings-routes', {
+      'backup/backup-service': (actual) => ({
+        ...actual,
+        snapshotFundStateBackupAsync: async (opts) => {
+          snapshotCalls.push(opts);
+          return {
+            success: true,
+            snapshot: { snapshotId: 'fund-state-single-1' },
+          };
+        },
+        finalizeFundStateBackupAsync: async () => ({
+          success: true,
+          snapshotId: 'fund-state-single-1',
+          createdAt: '2026-12-30T00:00:00.000Z',
+          funds: [{ exchange: 'coinbase', pair: 'BTC-USDC', files: ['fill-ledger.json'] }],
+          files: 1,
+          sizeBytes: 1234,
+        }),
+        pruneFundStateBackupsAsync: async () => {
+          pruneCalls++;
+          return { pruned: 0, remaining: 1 };
+        },
+      }),
+      'config/config-utils': (actual) => ({
+        ...actual,
+        getBackupConfig: () => BASE_CONFIG.global.backup,
+      }),
+    });
+
+    const app = createFakeApp();
+    registerRoutes(app, {
+      runBackup,
+      notifier: {},
+      exchangeIPCMap,
+      rescheduleBackupTimer: () => {},
+      clearFundStateBackupFailure: () => { clearedFailure++; },
+    });
+
+    const res = await invoke(app, 'POST /api/backups/fund-state', {
+      body: { exchange: 'coinbase', pair: 'BTC-USDC' },
+    });
+    assert.equal(res.statusCode, 200, JSON.stringify(res.body));
+    assert.equal(res.body.success, true);
+    assert.equal(res.body.snapshotId, 'fund-state-single-1');
+    assert.deepEqual(snapshotCalls, [{ fund: { exchange: 'coinbase', pair: 'BTC-USDC' } }]);
+    assert.equal(pruneCalls, 0, 'single-fund on-demand snapshot must not prune older multi-fund snapshots');
+    assert.equal(clearedFailure, 0, 'single-fund snapshot does not clear global scheduled fundState failure');
+    assert.deepEqual(
+      [...new Set(ipcCalls.map((c) => c.exchange))],
+      ['coinbase'],
+      'only the target exchange should be paused',
+    );
+  });
+
+  it('captures all funds, prunes retention, and clears fundState failure when exchange and pair are omitted', async () => {
+    const { loadWithFakes } = require('./helpers/module-fakes');
+    const { createGatewayBackupRunner } = require('../src/backup/backup-coordinator');
+    const ipcCalls = [];
+    const snapshotCalls = [];
+    const pruneArgs = [];
+    let clearedFailure = 0;
+
+    const exchangeIPCMap = {
+      coinbase: makeEngineIpc(ipcCalls, 'coinbase'),
+      gemini: makeEngineIpc(ipcCalls, 'gemini'),
+    };
+    const runBackup = createGatewayBackupRunner({
+      exchangeIPCMap,
+      featureWriters: () => [],
+      configuredExchanges: () => ['coinbase', 'gemini'],
+      drainWrites: async () => ({ drained: true, pending: [] }),
+    });
+
+    const registerRoutes = loadWithFakes('routes/settings-routes', {
+      'backup/backup-service': (actual) => ({
+        ...actual,
+        snapshotFundStateBackupAsync: async (opts) => {
+          snapshotCalls.push(opts);
+          return { success: true, snapshot: { snapshotId: 'fund-state-all-1' } };
+        },
+        finalizeFundStateBackupAsync: async () => ({
+          success: true,
+          snapshotId: 'fund-state-all-1',
+          createdAt: '2026-12-30T00:00:00.000Z',
+          funds: [
+            { exchange: 'coinbase', pair: 'BTC-USDC', files: ['fill-ledger.json'] },
+            { exchange: 'gemini', pair: 'SOL-USD', files: ['fill-ledger.json'] },
+          ],
+          files: 2,
+          sizeBytes: 2468,
+        }),
+        pruneFundStateBackupsAsync: async (max) => {
+          pruneArgs.push(max);
+          return { pruned: 1, remaining: 24 };
+        },
+      }),
+      'config/config-utils': (actual) => ({
+        ...actual,
+        getBackupConfig: () => BASE_CONFIG.global.backup,
+      }),
+    });
+
+    const app = createFakeApp();
+    registerRoutes(app, {
+      runBackup,
+      notifier: {},
+      exchangeIPCMap,
+      rescheduleBackupTimer: () => {},
+      clearFundStateBackupFailure: () => { clearedFailure++; },
+    });
+
+    const res = await invoke(app, 'POST /api/backups/fund-state', { body: {} });
+    assert.equal(res.statusCode, 200, JSON.stringify(res.body));
+    assert.equal(res.body.success, true);
+    assert.equal(res.body.snapshotId, 'fund-state-all-1');
+    assert.deepEqual(snapshotCalls, [{}]);
+    assert.deepEqual(pruneArgs, [24]);
+    assert.equal(clearedFailure, 1);
+    assert.deepEqual([...new Set(ipcCalls.map((c) => c.exchange))].sort(), ['coinbase', 'gemini']);
+  });
+
+  it('validates partial/unsafe parameters with 400 and maps fund-not-found (404) and lock/DCA conflicts (409)', async () => {
+    const { loadWithFakes } = require('./helpers/module-fakes');
+    /** @type {{success: boolean, code?: string, error?: string}} */
+    let runResult = { success: false, code: 'fund-not-found', error: 'Configured fund not found: coinbase/DOGE-USD' };
+    const registerRoutes = loadWithFakes('routes/settings-routes', {
+      'config/config-utils': (actual) => ({
+        ...actual,
+        getBackupConfig: () => BASE_CONFIG.global.backup,
+      }),
+    });
+    const app = createFakeApp();
+    registerRoutes(app, {
+      runBackup: async () => runResult,
+      notifier: {},
+      exchangeIPCMap: {},
+      rescheduleBackupTimer: () => {},
+    });
+
+    assert.equal((await invoke(app, 'POST /api/backups/fund-state', { body: { exchange: 'coinbase' } })).statusCode, 400);
+    assert.equal((await invoke(app, 'POST /api/backups/fund-state', { body: { pair: 'BTC-USDC' } })).statusCode, 400);
+    assert.equal((await invoke(app, 'POST /api/backups/fund-state', { body: { exchange: '../etc', pair: 'BTC-USDC' } })).statusCode, 400);
+
+    assert.equal((await invoke(app, 'POST /api/backups/fund-state', { body: { exchange: 'coinbase', pair: 'DOGE-USD' } })).statusCode, 404);
+
+    runResult = { success: false, code: 'maintenance-in-progress', error: 'Another maintenance operation is in progress' };
+    assert.equal((await invoke(app, 'POST /api/backups/fund-state', { body: {} })).statusCode, 409);
+
+    runResult = { success: false, code: 'dca-import-pending', error: 'Pending DCA import' };
+    assert.equal((await invoke(app, 'POST /api/backups/fund-state', { body: { exchange: 'coinbase', pair: 'BTC-USDC' } })).statusCode, 409);
+  });
+});
+
 describe('POST /api/backups/:filename/restore notifier cache invalidation', () => {
   const { STATE_FILE, readNotifierState, updateNotifierState, flushNotifierState, resetNotifierStateCache } = require('../src/gateway/daily-summary');
 

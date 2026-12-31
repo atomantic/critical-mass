@@ -952,3 +952,83 @@ describe('single-fund restore clears the running flag (#3614)', () => {
     assert.equal(fs.readFileSync(flag('ETH-USDC'), 'utf8'), siblingFlag);
   });
 });
+
+describe('single-fund on-demand snapshots', () => {
+  const { JOURNAL_FILENAME } = require('../src/dca-legacy/dca-conversion-transaction');
+
+  const makeScopedFixture = (t) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-single-fund-snap-'));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const fixtureDataDir = path.join(dir, 'data');
+    const fixtureBaseConfig = path.join(dir, 'config.json');
+    const fixturePaths = { dataDir: fixtureDataDir, baseConfigFile: fixtureBaseConfig };
+    writeJson(fixtureBaseConfig, {
+      exchanges: {
+        coinbase: { pairs: { 'BTC-USDC': { productId: 'BTC-USDC' }, 'ETH-USDC': { productId: 'ETH-USDC' } } },
+        gemini: { pairs: { 'SOL-USD': { productId: 'SOLUSD' } } },
+      },
+    });
+    writeJson(path.join(fixtureDataDir, 'coinbase', 'BTC-USDC', 'fill-ledger.json'), ledgerOf('btc-1'));
+    writeJson(path.join(fixtureDataDir, 'coinbase', 'ETH-USDC', 'fill-ledger.json'), ledgerOf('eth-1'));
+    writeJson(path.join(fixtureDataDir, 'gemini', 'SOL-USD', 'fill-ledger.json'), ledgerOf('sol-1'));
+    return { fixtureDataDir, fixturePaths };
+  };
+
+  it('captures and finalizes only the requested fund with placementIntentsCaptured: true', async (t) => {
+    const { fixturePaths } = makeScopedFixture(t);
+    const snapped = await snapshotFundStateBackupAsync({
+      paths: fixturePaths,
+      now: new Date('2026-10-15T00:00:00.000Z'),
+      fund: { exchange: 'coinbase', pair: 'BTC-USDC' },
+    });
+    assert.equal(snapped.success, true);
+    assert.ok(snapped.snapshot);
+    const finalized = await finalizeFundStateBackupAsync(snapped.snapshot);
+    assert.equal(finalized.success, true);
+    assert.deepEqual(finalized.funds, [{ exchange: 'coinbase', pair: 'BTC-USDC', files: ['fill-ledger.json'] }]);
+
+    const listed = await listFundStateBackupsAsync({ paths: fixturePaths });
+    assert.equal(listed.length, 1);
+    assert.equal(listed[0].placementIntentsCaptured, true);
+    assert.deepEqual(listed[0].funds, [{ exchange: 'coinbase', pair: 'BTC-USDC', files: ['fill-ledger.json'] }]);
+  });
+
+  it('rejects unsafe fund path segments and unconfigured funds', async (t) => {
+    const { fixturePaths } = makeScopedFixture(t);
+    const badPath = await snapshotFundStateBackupAsync({
+      paths: fixturePaths,
+      fund: { exchange: '../etc', pair: 'BTC-USDC' },
+    });
+    assert.equal(badPath.success, false);
+    assert.equal(badPath.code, 'invalid-fund');
+
+    const missing = await snapshotFundStateBackupAsync({
+      paths: fixturePaths,
+      fund: { exchange: 'coinbase', pair: 'DOGE-USD' },
+    });
+    assert.equal(missing.success, false);
+    assert.equal(missing.code, 'fund-not-found');
+  });
+
+  it('refuses when the target fund has a pending DCA import journal but allows clean sibling funds', async (t) => {
+    const { fixtureDataDir, fixturePaths } = makeScopedFixture(t);
+    writeJson(path.join(fixtureDataDir, 'coinbase', 'BTC-USDC', JOURNAL_FILENAME), { pending: true });
+
+    const refused = await snapshotFundStateBackupAsync({
+      paths: fixturePaths,
+      fund: { exchange: 'coinbase', pair: 'BTC-USDC' },
+    });
+    assert.equal(refused.success, false);
+    assert.equal(refused.code, 'dca-import-pending');
+
+    const sibling = await snapshotFundStateBackupAsync({
+      paths: fixturePaths,
+      fund: { exchange: 'gemini', pair: 'SOL-USD' },
+    });
+    assert.equal(sibling.success, true);
+    assert.ok(sibling.snapshot);
+    const finalized = await finalizeFundStateBackupAsync(sibling.snapshot);
+    assert.equal(finalized.success, true);
+    assert.deepEqual(finalized.funds, [{ exchange: 'gemini', pair: 'SOL-USD', files: ['fill-ledger.json'] }]);
+  });
+});
