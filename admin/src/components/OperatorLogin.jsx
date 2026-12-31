@@ -6,7 +6,7 @@ import TechnicalDetails from './ui/TechnicalDetails'
 import { FormInput } from './ui/FormControls'
 import { useEffect, useRef, useState } from 'react'
 import { apiGet, apiPost, apiPut, onUnauthorized } from '../utils/apiClient'
-import { formatHttpStatusError, scrubOperatorErrorText } from '../utils/formatOperatorError.mjs'
+import { formatHttpStatusError } from '../utils/formatOperatorError.mjs'
 import { pauseRealtimeClient, reconnectRealtimeClient } from '../lib/realtime'
 
 const UNREACHABLE_TITLE = "Can't reach the gateway"
@@ -24,6 +24,31 @@ const PRE_AUTH_STATUS_REASONS = {
   502: 'Bad Gateway',
   503: 'Service Unavailable',
   504: 'Gateway Timeout',
+}
+
+// Pre-auth sign-in/bootstrap must never reflect arbitrary response bodies (4xx/5xx or proxy pages).
+// Only exact, known gateway validation strings are allowlisted; everything else maps to a fixed status message.
+const PRE_AUTH_ALLOWED_SIGNIN_ERRORS = new Set([
+  'Wrong password',
+  'Invalid operator password',
+  'Password is required',
+  'Password must be at least 8 characters',
+  'Password is too long',
+  'Operator setup is required',
+  'Initial operator setup requires loopback access or a valid bootstrap secret',
+  'Request origin is not authorized',
+  'Too many authentication attempts; retry later',
+  'Operator password changed; retry with current credentials',
+])
+
+function formatPreAuthSignInError(status, rawError, { bootstrapRequired }) {
+  const candidate = typeof rawError === 'string' ? rawError.trim() : ''
+  if (status >= 400 && status < 500 && candidate && PRE_AUTH_ALLOWED_SIGNIN_ERRORS.has(candidate)) {
+    return candidate
+  }
+  if (bootstrapRequired) return 'Operator setup failed.'
+  if (status === 401) return 'That password was not accepted.'
+  return formatHttpStatusError(status, { prefix: 'Sign-in failed' })
 }
 
 function formatPreAuthHttpDetail(status) {
@@ -227,13 +252,8 @@ export default function OperatorLogin({ children }) {
         setError('Could not reach the gateway. Your password was not checked — try again.')
         return
       }
-      const fallback = bootstrapRequired
-        ? 'Operator setup failed.'
-        : result.status === 401
-          ? 'That password was not accepted.'
-          : formatHttpStatusError(result.status, { prefix: 'Sign-in failed' })
-      // Pre-auth: never reflect arbitrary 5xx/proxy bodies; scrub 4xx gateway validation messages.
-      const message = (result.status >= 400 && result.status < 500 ? scrubOperatorErrorText(result.data?.error) : '') || fallback
+      // Pre-auth: never reflect arbitrary 4xx/5xx or proxy response bodies; use fixed/allowlisted status copy.
+      const message = formatPreAuthSignInError(result.status, result.data?.error, { bootstrapRequired })
       const rejectField = (field, id) => {
         rejectedFieldRef.current = id
         setFieldErrors({ [field]: message })

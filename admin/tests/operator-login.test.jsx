@@ -198,6 +198,38 @@ describe('OperatorLogin recovery', () => {
     expect(document.body.textContent).not.toContain(fabricatedBearer)
     expect(document.body.textContent).not.toContain(fabricatedSecret)
   })
+
+  it('uses fixed pre-auth status copy on fabricated 403 sign-in responses without exposing Cookie headers or EC PRIVATE KEY PEM blocks', async () => {
+    const firstCookie = 'fab-cookie-one-111'
+    const secondCookie = 'fab-cookie-two-222'
+    const setCookieVal = 'fab-set-cookie-333'
+    const pemLine1 = 'MHcCAQEEIFabricatedEcPrivateKeyPayloadLine1'
+    const pemLine2 = 'FabricatedEcPrivateKeyPayloadLine2=='
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(sessionResponse())
+      .mockResolvedValueOnce(Response.json({
+        error: [
+          `Upstream 403 Forbidden`,
+          `Cookie: cm_session=${firstCookie}; cm_csrf=${secondCookie}`,
+          `Set-Cookie: cm_session=${setCookieVal}; Path=/; HttpOnly; SameSite=Strict`,
+          '-----BEGIN EC PRIVATE KEY-----',
+          pemLine1,
+          pemLine2,
+          '-----END EC PRIVATE KEY-----',
+        ].join('\n'),
+      }, { status: 403 }))
+    mockApi(['GET /api/auth/session', 'POST /api/auth/session'], fetchMock)
+    render(<OperatorLogin><p>Private controls</p></OperatorLogin>)
+
+    fireEvent.change(await screen.findByLabelText('Password'), { target: { value: 'test-pass' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in' }))
+
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toBe('Sign-in failed: this action is not permitted. Check your access settings and try again.')
+    for (const leaked of [firstCookie, secondCookie, setCookieVal, pemLine1, pemLine2, 'BEGIN EC PRIVATE KEY', 'END EC PRIVATE KEY', 'Upstream 403']) {
+      expect(document.body.textContent).not.toContain(leaked)
+    }
+  })
 })
 
 describe('OperatorLogin unreadable auth file', () => {

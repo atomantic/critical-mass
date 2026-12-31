@@ -90,6 +90,57 @@ describe('formatOperatorError, formatOperatorReason, and formatOperatorAction', 
     expect(scrubOperatorErrorText('Token expired')).toBe('Token expired')
   })
 
+  it('strips complete Cookie/Set-Cookie headers and multiline or truncated private-key PEM blocks before generic redaction', () => {
+    const payload = [
+      'Upstream 403 from proxy',
+      'Cookie: cm_session=fab-cookie-first-111; cm_csrf=fab-cookie-second-222; extra=fab-cookie-third-333',
+      'Set-Cookie: cm_session=fab-setcookie-444; Path=/; HttpOnly; SameSite=Strict',
+      '{"Cookie": "a=fab-json-cookie-1; b=fab-json-cookie-2", "Set-Cookie": "c=fab-json-setcookie-3; HttpOnly", "status": 403}',
+      '-----BEGIN EC PRIVATE KEY-----',
+      'MHcCAQEEIFabricatedEcPrivateKeyBodyLine1',
+      'FabricatedEcPrivateKeyBodyLine2==',
+      '-----END EC PRIVATE KEY-----',
+      '-----BEGIN RSA PRIVATE KEY-----',
+      'MIIEowIBAAKCAQEAfabricatedRsaKeyLine1',
+      '-----END RSA PRIVATE KEY-----',
+      'Tail diagnostics preserved',
+    ].join('\n')
+
+    const scrubbed = scrubOperatorErrorText(payload)
+    for (const leaked of [
+      'fab-cookie-first-111',
+      'fab-cookie-second-222',
+      'fab-cookie-third-333',
+      'fab-setcookie-444',
+      'fab-json-cookie-1',
+      'fab-json-cookie-2',
+      'fab-json-setcookie-3',
+      'MHcCAQEEIFabricatedEcPrivateKeyBodyLine1',
+      'FabricatedEcPrivateKeyBodyLine2==',
+      'MIIEowIBAAKCAQEAfabricatedRsaKeyLine1',
+      'BEGIN EC PRIVATE KEY',
+      'END EC PRIVATE KEY',
+      'BEGIN RSA PRIVATE KEY',
+      'END RSA PRIVATE KEY',
+    ]) {
+      expect(scrubbed).not.toContain(leaked)
+    }
+    expect(scrubbed).toContain('Cookie: [REDACTED]')
+    expect(scrubbed).toContain('Set-Cookie: [REDACTED]')
+    expect(scrubbed).toContain('"Cookie": "[REDACTED]"')
+    expect(scrubbed).toContain('"Set-Cookie": "[REDACTED]"')
+    expect(scrubbed).toContain('"status": 403')
+    expect(scrubbed).toContain('Tail diagnostics preserved')
+
+    // Truncated PEM private-key blocks without an END marker are also stripped completely
+    const truncated = scrubOperatorErrorText('Key load failed:\n-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcw')
+    expect(truncated).toBe('Key load failed:\n[REDACTED]')
+    expect(truncated).not.toContain('MIIEvQIBADAN')
+
+    // Prose mentioning cookie without header/assignment syntax is preserved
+    expect(scrubOperatorErrorText('Session cookie expired. Sign in again.')).toBe('Session cookie expired. Sign in again.')
+  })
+
   it('translates known backend reason tokens and humanizes unknown underscore/kebab tokens safely', () => {
     expect(formatOperatorReason('ipc-timeout')).toBe('did not respond in time')
     expect(formatOperatorReason('no-ack')).toBe('did not confirm shutdown')
