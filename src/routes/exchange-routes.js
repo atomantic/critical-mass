@@ -28,6 +28,7 @@ const {
 const { createContextLogger } = require('../logger');
 const { shouldAutoResumeRegime, shouldAutoResumeRegimeAsync } = require('../shared-utils');
 const { isPlainObject, isFiniteNumber } = require('../value-guards');
+const { mapWithConcurrency } = require('../concurrency');
 const { validateConfigUpdate } = require('../schema-validate');
 const { validateAndSanitizeRegimeConfig } = require('../config/config-validator');
 const { EXCHANGE_CONFIG_SCHEMA } = require('../config/settings/exchange');
@@ -123,29 +124,6 @@ const readCachedCandles = (candleCache, exchange, productId, granularity, limitP
 };
 
 const EXCHANGES_READ_CONCURRENCY = 6;
-
-/**
- * Map over `items` with bounded concurrency while preserving input order.
- * @template T, R
- * @param {T[]} items
- * @param {number} limit
- * @param {(item: T, index: number) => Promise<R>} fn
- * @returns {Promise<R[]>}
- */
-const mapWithConcurrency = async (items, limit, fn) => {
-  if (items.length === 0) return [];
-  /** @type {R[]} */
-  const results = new Array(items.length);
-  let nextIndex = 0;
-  const workerCount = Math.min(Math.max(1, limit), items.length);
-  await Promise.all(Array.from({ length: workerCount }, async () => {
-    while (nextIndex < items.length) {
-      const index = nextIndex++;
-      results[index] = await fn(items[index], index);
-    }
-  }));
-  return results;
-};
 
 /**
  * @param {import('./route-utils').RouteRegistrar} app

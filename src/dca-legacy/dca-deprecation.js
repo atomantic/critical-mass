@@ -6,6 +6,7 @@ const { getConfiguredFunds, getGlobalConfig } = require('../config/config-utils'
 const { resolveFundDataDir } = require('../config/fund-paths');
 const { log: writeLog } = require('../logger');
 const { fundLabel } = require('../shared-utils');
+const { mapWithConcurrency } = require('../concurrency');
 const { PLACEMENT_INTENTS_FILENAME, parsePlacementIntentsDocument } = require('../storage/placement-intent-document');
 const { LEGACY_DCA_ORDER_STATUSES, countLegacyDcaRecords, hasLegacyDcaRecords, isDcaPlacementIntent } = require('../../shared/legacy-dca.mjs');
 
@@ -254,10 +255,6 @@ const inventoryLegacyDcaAsync = async ({
   concurrency = DEFAULT_INVENTORY_CONCURRENCY,
 } = {}) => {
   if (configuredFunds.length === 0) return [];
-  /** @type {(LegacyDcaEntry | null)[]} */
-  const slots = new Array(configuredFunds.length).fill(null);
-  let nextIndex = 0;
-  const workerCount = Math.min(Math.max(1, concurrency), configuredFunds.length);
 
   const inspectFund = async (/** @type {Fund} */ { exchange, pair }) => {
     const label = fundLabel(exchange, pair);
@@ -296,12 +293,7 @@ const inventoryLegacyDcaAsync = async ({
     return hasLegacyDcaRecords(entry) ? entry : null;
   };
 
-  await Promise.all(Array.from({ length: workerCount }, async () => {
-    while (nextIndex < configuredFunds.length) {
-      const idx = nextIndex++;
-      slots[idx] = await inspectFund(configuredFunds[idx]);
-    }
-  }));
+  const slots = await mapWithConcurrency(configuredFunds, concurrency, inspectFund);
 
   /** @type {LegacyDcaEntry[]} */
   const entries = [];
