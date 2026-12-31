@@ -3230,7 +3230,7 @@ describe('Manual Trade Import', () => {
       });
 
       const late = { ...second, tradeId: 'late-fill', tradeTime: '2026-09-02T12:00:00.000Z' };
-      for (const [name, fills] of [['the recorded fills', buyFills], ['a late fill', [...buyFills, late]]]) {
+      for (const { name, fills } of [{ name: 'the recorded fills', fills: buyFills }, { name: 'a late fill', fills: [...buyFills, late] }]) {
         it(`keeps ${name} retryable when the sale left no consumption record`, async () => {
           await failThenRetire(null);
 
