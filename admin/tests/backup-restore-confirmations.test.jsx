@@ -345,8 +345,7 @@ it('says which global settings a compatible archive replaces and what it keeps',
   await openArchivesTab()
   fireEvent.click(await screen.findByRole('button', { name: ROW_RESTORE }))
   const dialog = await screen.findByRole('dialog')
-  expect(await within(dialog).findByText(/replaces the fund configuration and portable global settings/)).toBeTruthy()
-  expect(within(dialog).getByText(/This machine keeps its credentials, notifications, and Sentinel settings\./)).toBeTruthy()
+  expect(await within(dialog).findByText('The archive replaces the fund configuration and portable global settings (backups, aggressiveness presets, UpDown, Arbitrage). This machine keeps its credentials, notifications, and Sentinel settings.')).toBeTruthy()
 })
 
 it.each([
@@ -373,6 +372,7 @@ it('a legacy archive that unexpectedly carries a funds array still renders no fu
   fireEvent.click(await screen.findByRole('button', { name: ROW_RESTORE }))
   const dialog = await screen.findByRole('dialog')
   expect(await within(dialog).findByText(/restores data files only/)).toBeTruthy()
+  expect(within(dialog).queryByText(/replaces the fund configuration/)).toBeNull()
   expect(within(dialog).queryByText(/This archive restores/)).toBeNull()
   expect(within(dialog).queryByText('coinbase/ETH-USDC · dry-run')).toBeNull()
 })

@@ -753,7 +753,7 @@ function BackupRestore() {
               announce themselves, so they stay outside to avoid reading twice. */}
           <div aria-live="polite" className="space-y-2">
             {compatibility?.legacy && <p>This legacy archive restores data files only and keeps the current fund configuration.</p>}
-            {compatibility?.compatible && !compatibility.legacy && <p>The archive replaces the fund configuration and portable global settings (scheduler interval, Simple DCA, backups, aggressiveness presets, UpDown, Arbitrage). This machine keeps its credentials, notifications, and Sentinel settings.</p>}
+            {compatibility?.compatible && !compatibility.legacy && <p>The archive replaces the fund configuration and portable global settings (backups, aggressiveness presets, UpDown, Arbitrage). This machine keeps its credentials, notifications, and Sentinel settings.</p>}
             {compatibility?.compatible && !compatibility.legacy && Array.isArray(compatibility.funds) && (
               compatibility.funds.length > 0 ? (
                 <div>
