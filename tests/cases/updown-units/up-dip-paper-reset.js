@@ -64,6 +64,30 @@ describe('up-dip paper reset', () => {
     assert.equal(JSON.parse(fs.readFileSync(archivePath, 'utf8')).state.cycles.length, 0);
   });
 
+  it('rejects overlapping resets across both writer flushes and releases after failure', async () => {
+    let holdFlushes = true;
+    const waiting = [];
+    const asyncJsonWriter = {
+      enqueue: () => {},
+      flush: () => holdFlushes ? new Promise((resolve, reject) => waiting.push({ resolve, reject })) : Promise.resolve(),
+    };
+    const paper = open({ asyncJsonWriter });
+    const reset = paper.reset({ now: NOW });
+    assert.equal(waiting.length, 1, 'the first flush has started');
+    assert.throws(() => paper.reset({ now: NOW + 1000 }), { code: 'UPDOWN_RESET_BUSY' });
+
+    waiting[0].resolve();
+    await Promise.resolve();
+    assert.equal(waiting.length, 2, 'the archive write completed and the second flush has started');
+    assert.throws(() => paper.reset({ now: NOW + 1000 }), { code: 'UPDOWN_RESET_BUSY' });
+    waiting[1].reject(new Error('flush failed'));
+    await assert.rejects(Promise.resolve(reset), /flush failed/);
+
+    holdFlushes = false;
+    const retried = await paper.reset({ now: NOW + 1000 });
+    assert.equal(retried.summary.closedCycles, 0, 'the failed reset left its in-memory book resettable');
+  });
+
   it('keeps the raw bytes of an unreadable book', () => {
     fs.writeFileSync(statePath, '{half a fi');
     const paper = open({ logger: { warn: () => {} } });

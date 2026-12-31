@@ -1237,7 +1237,7 @@ const createScorecard = ({ io, lastPriceFn, contractFn, getContractHalfSpread, r
    * Prune scorecard JSONL files older than retentionDays
    * @param {number} [retentionDays=SCORECARD_RETENTION_DAYS] - Number of days to keep
    */
-  const pruneHistory = async (retentionDays = SCORECARD_RETENTION_DAYS) => {
+  const pruneHistory = (retentionDays = SCORECARD_RETENTION_DAYS, generation = lifecycleGeneration) => trackPendingWrite(JOURNAL_WRITE_LABEL, async () => {
     if (!existsSync(scorecardDir)) return
     const files = await readdir(scorecardDir)
     const jsonlFiles = files.filter(f => f.endsWith('.jsonl')).sort()
@@ -1247,6 +1247,9 @@ const createScorecard = ({ io, lastPriceFn, contractFn, getContractHalfSpread, r
     let deleted = 0
     const failures = []
     for (const file of toDelete) {
+      // A stop or source switch invalidates the sweep. Check before each unlink
+      // so a stopped prune cannot continue deleting files after an in-flight unlink.
+      if (!running || generation !== lifecycleGeneration) break
       try {
         await unlinkFile(path.join(scorecardDir, file))
         deleted++
@@ -1263,7 +1266,7 @@ const createScorecard = ({ io, lastPriceFn, contractFn, getContractHalfSpread, r
     if (failures.length > 0) {
       throw new Error(`failed to delete ${failures.length} scorecard file(s): ${failures.join('; ')}`)
     }
-  }
+  })
 
   const start = async (computeSignals) => {
     if (running) {
@@ -1318,7 +1321,7 @@ const createScorecard = ({ io, lastPriceFn, contractFn, getContractHalfSpread, r
     }, SAMPLE_INTERVAL_MS)
 
     // Daily prune of old scorecard files (every 24h)
-    pruneTimer = setInterval(() => pruneHistory(SCORECARD_RETENTION_DAYS).catch(err => retentionLogger.warn(`⚠️ 📊 Scorecard prune failed err=${err.message}`, { action: 'prune', error: err.message })), 24 * 60 * 60 * 1000)
+    pruneTimer = setInterval(() => pruneHistory(SCORECARD_RETENTION_DAYS, generation).catch(err => retentionLogger.warn(`⚠️ 📊 Scorecard prune failed err=${err.message}`, { action: 'prune', error: err.message })), 24 * 60 * 60 * 1000)
 
     scorecardLogger.info('ℹ️ 📊 Scorecard started interval=60s windows=[1m,5m,15m,1h] primary=[1m,5m] upOnly=true', {
       action: 'start',
