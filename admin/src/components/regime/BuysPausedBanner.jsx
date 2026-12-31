@@ -26,12 +26,13 @@ function BuysPausedBanner({ buysPaused, cycleBuys, maxCycleBuys, isRunning, isDr
       {isRunning && !isDrainingOrClosed && (
         <Button
           onClick={onResetCycle}
-          disabled={resettingCycle}
+          loading={resettingCycle}
+          loadingLabel="Resetting…"
           variant="warning"
           size="compact-xs"
           className="shrink-0 self-start sm:self-auto font-medium"
         >
-          {resettingCycle ? 'Resetting…' : 'Reset cycle & resume buying'}
+          Reset cycle & resume buying
         </Button>
       )}
     </StatusAlert>

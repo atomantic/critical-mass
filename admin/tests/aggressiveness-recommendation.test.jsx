@@ -1,5 +1,5 @@
 import React from 'react'
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import LongTermBiasPanel from '../src/components/regime/LongTermBiasPanel'
 import AggressivenessControl from '../src/components/regime/AggressivenessControl'
@@ -87,6 +87,23 @@ describe('recommendation panel', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Apply Suggested (Conservative)' }))
     await waitFor(() => expect(props.onConfigUpdate).toHaveBeenCalled())
     expect(JSON.parse(puts(fetchMock)[0][1].body)).toEqual({ regime: { aggressiveness: 'conservative', kFactor: 0.8 } })
+  })
+
+  it('keeps Apply Suggested focused and sends one save while it runs (#3727)', async () => {
+    const save = Promise.withResolvers()
+    const fetchMock = mockApi(['PUT /api/coinbase/config?pair=BTC-USDC'], () => save.promise).fetch
+    render(<LongTermBiasPanel {...baseProps()} />)
+    const apply = screen.getByRole('button', { name: 'Apply Suggested (Conservative)' })
+    apply.focus()
+    fireEvent.click(apply)
+    fireEvent.click(apply)
+    expect(apply.textContent).toBe('Applying…')
+    expect(apply.disabled).toBe(false)
+    expect(apply.getAttribute('aria-disabled')).toBe('true')
+    await act(async () => { save.resolve(jsonReply({ success: false, errors: ['bad'] }, 400)) })
+    expect(puts(fetchMock)).toHaveLength(1)
+    expect(apply.getAttribute('aria-disabled')).toBeNull()
+    expect(document.activeElement).toBe(apply)
   })
 
   it('hides Apply Suggested while Auto-follow is on', () => {

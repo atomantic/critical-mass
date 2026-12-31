@@ -18,13 +18,11 @@ function TpEditDialog({ tp, setTp, busy, error = '', onSubmit, onClearManual, pr
   const close = () => setTp(null)
   const pctVal = parseFloat(tp.inputValue)
   const pctInvalid = !tp.inputValue || !Number.isFinite(pctVal) || pctVal <= 0
-  const pctDisabled = busy || pctInvalid
   const pctError = pctInvalid ? 'Enter a percentage greater than 0.' : ''
 
   const minPrice = tp.avgPrice || 0
   const priceVal = parseFloat(tp.priceValue)
   const priceInvalid = !tp.priceValue || !Number.isFinite(priceVal) || priceVal <= minPrice
-  const priceDisabled = busy || priceInvalid
   const priceError = priceInvalid
     ? (tp.avgPrice
       ? `Enter a price above average cost (${formatQuotePrice(tp.avgPrice, quoteCurrency)}).`
@@ -68,9 +66,9 @@ function TpEditDialog({ tp, setTp, busy, error = '', onSubmit, onClearManual, pr
             suffix="%"
             step="any"
             min="0"
-            disabled={busy}
+            readOnly={busy}
             error={pctError}
-            controlClassName="min-h-11 md:pointer-fine:min-h-0 font-mono disabled:opacity-50 disabled:cursor-not-allowed"
+            controlClassName="min-h-11 md:pointer-fine:min-h-0 font-mono"
             value={tp.inputValue}
             onChange={(value) => {
               const pct = parseFloat(value)
@@ -79,7 +77,7 @@ function TpEditDialog({ tp, setTp, busy, error = '', onSubmit, onClearManual, pr
                 : tp.priceValue
               setTp(prev => ({ ...prev, inputValue: value, priceValue: newPrice }))
             }}
-            onKeyDown={(e) => { if (e.key === 'Enter' && !pctDisabled) onSubmit('pct') }}
+            onKeyDown={(e) => { if (e.key === 'Enter' && !busy && !pctInvalid) onSubmit('pct') }}
             data-dialog-initial-focus
             autoFocus
           />
@@ -102,9 +100,9 @@ function TpEditDialog({ tp, setTp, busy, error = '', onSubmit, onClearManual, pr
             prefix={isUsdQuote(quoteCurrency) ? '$' : quoteCurrency}
             step="any"
             min="0"
-            disabled={busy}
+            readOnly={busy}
             error={priceError}
-            controlClassName="min-h-11 md:pointer-fine:min-h-0 font-mono disabled:opacity-50 disabled:cursor-not-allowed"
+            controlClassName="min-h-11 md:pointer-fine:min-h-0 font-mono"
             value={tp.priceValue}
             onChange={(value) => {
               const price = parseFloat(value)
@@ -113,7 +111,7 @@ function TpEditDialog({ tp, setTp, busy, error = '', onSubmit, onClearManual, pr
                 : tp.inputValue
               setTp(prev => ({ ...prev, priceValue: value, inputValue: newPct }))
             }}
-            onKeyDown={(e) => { if (e.key === 'Enter' && !priceDisabled) onSubmit('price') }}
+            onKeyDown={(e) => { if (e.key === 'Enter' && !busy && !priceInvalid) onSubmit('price') }}
             data-dialog-initial-focus
             autoFocus
           />
@@ -139,7 +137,7 @@ function TpEditDialog({ tp, setTp, busy, error = '', onSubmit, onClearManual, pr
       />
       {tp.targetMode === 'manual' && (
         <div className="mt-3">
-          <Button variant="secondary" size="compact-xs" onClick={onClearManual} disabled={busy}>
+          <Button variant="secondary" size="compact-xs" onClick={onClearManual} loading={busy} loadingLabel="Use automatic target">
             Use automatic target
           </Button>
           <p className="text-gray-400 text-xs mt-1">Hands this sell back to the engine.</p>
@@ -156,18 +154,22 @@ function TpEditDialog({ tp, setTp, busy, error = '', onSubmit, onClearManual, pr
         {tp.mode === 'pct' ? (
           <Button variant="accent"
             onClick={() => onSubmit('pct')}
-            disabled={pctDisabled}
+            loading={busy}
+            loadingLabel="Placing..."
+            disabled={pctInvalid}
             aria-describedby={pctInvalid ? 'tp-edit-pct-input-error' : undefined}
           >
-            {busy ? 'Placing...' : 'Set TP%'}
+            Set TP%
           </Button>
         ) : (
           <Button variant="accent"
             onClick={() => onSubmit('price')}
-            disabled={priceDisabled}
+            loading={busy}
+            loadingLabel="Placing..."
+            disabled={priceInvalid}
             aria-describedby={priceInvalid ? 'tp-edit-price-input-error' : undefined}
           >
-            {busy ? 'Placing...' : 'Set Price'}
+            Set Price
           </Button>
         )}
       </div>

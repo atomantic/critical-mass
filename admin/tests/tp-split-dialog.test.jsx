@@ -62,6 +62,24 @@ describe('TpSplitDialog', () => {
     expect(within(dialog).getByRole('button', { name: 'Split TP' }).disabled).toBe(true)
   })
 
+  it('keeps Split TP focusable and inert while the split runs (#3727)', async () => {
+    const onConfirm = vi.fn()
+    const props = { split: { bodyId: 'body-abc', bodyLabel: 'abc' }, exchange: 'coinbase', pairQuery: '?pair=BTC-USDC', onClose: vi.fn(), onConfirm }
+    const view = open(props)
+    await screen.findByText('New TP (cheaper buys)')
+    screen.getByRole('button', { name: 'Split TP' }).focus()
+    view.rerender(<TpSplitDialog {...props} busy />)
+    const splitting = screen.getByRole('button', { name: 'Splitting...' })
+    expect(splitting.disabled).toBe(false)
+    expect(splitting.getAttribute('aria-disabled')).toBe('true')
+    expect(document.activeElement).toBe(splitting)
+    fireEvent.click(splitting)
+    fireEvent.click(splitting)
+    expect(onConfirm).not.toHaveBeenCalled()
+    view.rerender(<TpSplitDialog {...props} error="Exchange rejected the split" />)
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Split TP' }))
+  })
+
   it('shows the engine refusal when the preview fails', async () => {
     apiGet.mockResolvedValue({ ok: false, status: 409, error: 'This TP covers a single buy — nothing to split' })
     open()

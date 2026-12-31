@@ -304,10 +304,12 @@ function ManualTrades({
           />
           <Button
             onClick={fetchUnaccounted}
-            disabled={disabled || loading || !startDate}
+            loading={loading}
+            loadingLabel="Fetching..."
+            disabled={disabled || !startDate}
             variant="soft-purple" size="xs" className="font-medium"
           >
-            {loading ? 'Fetching...' : 'Fetch'}
+            Fetch
           </Button>
           {loading && (
             <span className="text-xs text-gray-400" role="status" aria-live="polite">{describeScanProgress(scanProgress)}</span>

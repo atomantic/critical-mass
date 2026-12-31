@@ -195,11 +195,12 @@ function LongTermBiasPanel({ aggressiveness, isRunning, bias, config, presets, p
                   <Button
                     type="button"
                     onClick={handleApplySuggested}
-                    disabled={applying}
+                    loading={applying}
+                    loadingLabel="Applying…"
                     title={`Apply ${recommendedLabel} preset to ${exchange}`}
                     variant="outline" size="micro" className={`w-full font-medium border ${style.border} ${style.text}`}
                   >
-                    {applying ? 'Applying…' : `Apply Suggested (${recommendedLabel})`}
+                    Apply Suggested ({recommendedLabel})
                   </Button>
                   <div className="text-2xs text-gray-400 text-center">Saves immediately</div>
                 </div>

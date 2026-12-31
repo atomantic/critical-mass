@@ -89,7 +89,7 @@ function CapitalAdjust({ apy, exchange, pairQuery, fetchConfig, fetchStatus, add
         <input
           id={capitalAdjustInputId}
           type="number"
-          className={`${inputClassName('compact')} w-24 font-mono`}
+          className={`${inputClassName('compact')} w-24 font-mono read-only:opacity-70 read-only:cursor-not-allowed`}
           title={overMax > 0
             ? `Open position is ${formatMoney(overMax)} above max. The typed available is what remains after that gap is covered.`
             : undefined}
@@ -100,16 +100,17 @@ function CapitalAdjust({ apy, exchange, pairQuery, fetchConfig, fetchStatus, add
             if (e.key === 'Escape' && !capitalAdjusting && !adjustingRef.current) closeEditor()
           }}
           autoFocus
-          disabled={capitalAdjusting}
+          readOnly={capitalAdjusting}
         />
         <IconButton
           onClick={handleCapitalAdjust}
-          disabled={capitalAdjusting}
+          loading={capitalAdjusting}
+          loadingLabel="..."
           variant="quiet-success" size="icon"
           title="Apply"
           label={capitalAdjusting ? 'Applying capital adjustment' : 'Apply capital adjustment'}
         >
-          {capitalAdjusting ? '...' : '✓'}
+          ✓
         </IconButton>
         <IconButton
           onClick={closeEditor}

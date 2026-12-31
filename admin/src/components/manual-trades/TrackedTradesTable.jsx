@@ -100,10 +100,11 @@ function TrackedTradesTable({ baseCurrency, quoteCurrency, trades, loaded, loadi
           )}
           <Button
             onClick={onRefresh}
-            disabled={loading}
+            loading={loading}
+            loadingLabel="..."
             variant="secondary" size="micro"
           >
-            {loading ? '...' : 'Refresh'}
+            Refresh
           </Button>
         </div>
       </div>
@@ -203,10 +204,12 @@ function TrackedTradesTable({ baseCurrency, quoteCurrency, trades, loaded, loadi
                           {(pendingRecovery || trade.status === 'buy_pending' || trade.status === 'tp_pending') && (
                             <Button
                               onClick={() => handleCheckStatus(trade.id)}
-                              disabled={disabled || Boolean(checking[trade.id])}
+                              loading={Boolean(checking[trade.id])}
+                              loadingLabel="Checking..."
+                              disabled={disabled}
                               variant="soft-warning" size="micro"
                             >
-                              {checking[trade.id] ? 'Checking...' : 'Check Status'}
+                              Check Status
                             </Button>
                           )}
                           {canContinue && (
