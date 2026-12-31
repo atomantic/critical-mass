@@ -20,6 +20,9 @@ const { PLACEMENT_INTENTS_FILENAME, parsePlacementIntentsDocument, assertPlaceme
 const { ensureBackupsDirAsync, FUND_STATE_MANIFEST_FILENAME, readEffectiveConfig, resolvePaths, RETIRED_FUND_STATE_FILENAMES, SILENT_LOGGER } = require('./backup-common');
 const { NON_EXCHANGE_DIRS } = require('./backup-layout-translation');
 const { mapWithConcurrency } = require('../concurrency');
+const { createContextLogger } = require('../logger');
+
+const pruneLogger = createContextLogger({ module: 'fund-state-snapshots', operation: 'prune' });
 
 const FUND_STATE_MANIFEST_VERSION = 1;
 // manual-trades.json names the sell and recovery-buy pairs the manual trade
@@ -629,7 +632,15 @@ const pruneFundStateBackupsAsync = async (maxBackups, { paths: pathOverrides } =
       validCount--;
       continue;
     }
-    await fs.promises.rm(targetDir, { recursive: true, force: true });
+    try {
+      await fs.promises.rm(targetDir, { recursive: true, force: true });
+    } catch (err) {
+      // A partly removed directory must be re-validated on the next listing, not served from cache.
+      // It stays valid and counted in `remaining`; older snapshots behind it still get pruned.
+      snapshotListingCache.delete(targetDir);
+      pruneLogger.error(`🗑️ Could not prune fund-state snapshot ${targetDir}: ${err.message}`, { snapshotId: backup.snapshotId });
+      continue;
+    }
     snapshotListingCache.delete(targetDir);
     pruned++;
   }

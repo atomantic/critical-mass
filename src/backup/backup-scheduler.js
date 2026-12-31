@@ -5,6 +5,16 @@ const FAILURE_RETRY_MS = 5 * 60_000;
 const MAINTENANCE_RETRY_MS = 60_000;
 const MAX_TIMER_MS = 2 ** 31 - 1;
 
+// Retention runs after the backup is published: a prune failure is logged and never fails the run.
+const pruneAfterPublish = async (log, label, prune) => {
+  try {
+    return await prune();
+  } catch (err) {
+    log('ERROR', `💾 ${label} retention pruning failed; the new backup was kept: ${err.message}`);
+    return { pruned: 0, remaining: null };
+  }
+};
+
 // Full archives quiesce gateway writers. Fund-state snapshots cover per-fund
 // files and leave the gateway producers running.
 const createBackupKinds = ({ runBackup, log, backups = backupService }) => ({
@@ -23,7 +33,7 @@ const createBackupKinds = ({ runBackup, log, backups = backupService }) => ({
             const result = await backups.finalizeBackup(snapped.snapshot);
             if (!result.success) return result;
             log('INFO', `💾 Scheduled backup created: ${result.filename} (${(result.sizeBytes / 1024 / 1024).toFixed(1)} MB)`);
-            const pruneResult = await backups.pruneBackups(config.maxBackups);
+            const pruneResult = await pruneAfterPublish(log, 'Full archive', () => backups.pruneBackups(config.maxBackups));
             if (pruneResult.pruned > 0) {
               log('INFO', `💾 Pruned ${pruneResult.pruned} old backups, ${pruneResult.remaining} remaining`);
             }
@@ -50,7 +60,7 @@ const createBackupKinds = ({ runBackup, log, backups = backupService }) => ({
           const result = await backups.finalizeFundStateBackupAsync(snapped.snapshot);
           if (!result.success) return result;
           log('INFO', `💾 Fund-state snapshot created: ${result.snapshotId} (${result.files} files, ${result.funds.length} funds)`);
-          const pruneResult = await backups.pruneFundStateBackupsAsync(config.fundStateMaxBackups);
+          const pruneResult = await pruneAfterPublish(log, 'Fund-state', () => backups.pruneFundStateBackupsAsync(config.fundStateMaxBackups));
           if (pruneResult.pruned > 0) {
             log('INFO', `💾 Pruned ${pruneResult.pruned} old fund-state snapshots, ${pruneResult.remaining} remaining`);
           }

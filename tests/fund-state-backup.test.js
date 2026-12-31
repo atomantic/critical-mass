@@ -595,6 +595,32 @@ describe('async fund-state snapshot capture, finalization, listing, newest looku
     assert.equal(fs.existsSync(path.join(path.dirname(fixture.snapshotDir), finalized.snapshotId)), true);
   });
 
+  it('keeps pruning older snapshots when one snapshot directory cannot be removed', async (t) => {
+    const fixture = await makeRecoveryFixture(t);
+    const third = await createFundStateBackupAsync({ paths: fixture.paths, now: new Date('2026-10-03'), maxBackups: 10 });
+    assert.equal(third.success, true, third.error);
+    const snapshotsRoot = path.join(fixture.paths.dataDir, 'backups', 'fund-state');
+    const blocked = path.join(snapshotsRoot, fixture.newer.snapshotId);
+    const origRm = fs.promises.rm;
+    t.mock.method(fs.promises, 'rm', async (target, ...args) => {
+      if (String(target) === blocked) throw Object.assign(new Error('EPERM: operation not permitted'), { code: 'EPERM' });
+      return origRm.call(fs.promises, target, ...args);
+    });
+
+    // Keep the newest; `newer` is first in line for removal and fails, `older` behind it must still go.
+    const pruned = await pruneFundStateBackupsAsync(1, { paths: fixture.paths });
+    assert.deepEqual(pruned, { pruned: 1, remaining: 2 }, 'the undeletable snapshot still counts toward remaining');
+    assert.equal(fs.existsSync(path.join(snapshotsRoot, fixture.older.snapshotId)), false);
+    assert.equal(fs.existsSync(blocked), true);
+    const listed = await listFundStateBackupsAsync({ paths: fixture.paths, cached: true });
+    assert.deepEqual(listed.map(({ snapshotId }) => snapshotId).sort(), [third.snapshotId, fixture.newer.snapshotId].sort());
+
+    // Once removal works again, the same snapshot is pruned on the next run.
+    t.mock.restoreAll();
+    assert.deepEqual(await pruneFundStateBackupsAsync(1, { paths: fixture.paths }), { pruned: 1, remaining: 1 });
+    assert.equal(fs.existsSync(blocked), false);
+  });
+
   it('deduplicates concurrent cold-cache validations and validates candidates sequentially in listFundStateBackupsAsync', async (t) => {
     const fixture = await makeRecoveryFixture(t);
     // Ensure a third snapshot exists so sequential ordering is exercised across multiple candidates.
