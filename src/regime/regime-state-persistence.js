@@ -321,8 +321,9 @@ const createEngineStatePersistence = ({
 
   /**
    * Save live state to disk (for faster recovery on restarts)
+   * @param {{force?: boolean}} [options] - `force` writes even when nothing changed (shutdown)
    */
-  const saveLiveState = () => {
+  const saveLiveState = ({ force = false } = {}) => {
     if (isDryRun || deferredByBackup()) return;
 
     persistEpisodeState();
@@ -345,7 +346,7 @@ const createEngineStatePersistence = ({
     pruneCompletedMergeTps(completedMergeTpOrders);
     const completedMergeTps = serializeCompletedMergeTps(completedMergeTpOrders, positionState.celestialBodies || []);
     const position = { ...positionState, completedMergeTps: completedMergeTps.length ? completedMergeTps : undefined };
-    saveFundRegimeState(exchange, pair, { position, regime: regimeState, tpOptimizer: tpOptimizerState, sizeOptimizer: sizeOptimizerState });
+    saveFundRegimeState(exchange, pair, { position, regime: regimeState, tpOptimizer: tpOptimizerState, sizeOptimizer: sizeOptimizerState }, { force });
   };
 
   /**

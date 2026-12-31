@@ -18,6 +18,7 @@ const fs = require('fs');
 const path = require('path');
 const { resolveFundDataDir, getFundDataDir } = require('../config/fund-paths');
 const { atomicWriteSync } = require('../storage/durable-write');
+const { statSignature } = require('../storage/fund-state-storage');
 const { quarantineFile } = require('../storage/state-file-quarantine');
 const { fundKey: composeFundKey } = require('../shared-utils');
 const { createContextLogger } = require('../logger');
@@ -32,6 +33,13 @@ let pendingSave = null;
 let lastSaveTime = 0;
 /** @type {Map<string, {exchange: string, pair: string|undefined, state: DryRunStateSnapshot}>} */
 const pendingStates = new Map();
+/**
+ * What this process last saved to each state file (`body` leaves out
+ * `savedAt`), so an unchanged periodic save skips the synchronous fsynced
+ * write (#3632).
+ * @type {Map<string, {signature: string, body: string}>}
+ */
+const lastSaved = new Map();
 
 /**
  * @typedef {Object} DryRunExecutorState
@@ -156,6 +164,8 @@ const readFundStateFile = (stateFile, key, logger) => {
  */
 const writeFundStateFile = (exchange, pair, state = null) => {
   const stateFile = path.join(getFundDataDir(exchange, pair), STATE_FILENAME);
+  // Forgotten first: after a clear or a failed write the next save must write.
+  lastSaved.delete(stateFile);
   atomicWriteSync(stateFile, serializeFundState(state));
   peekCache.delete(stateFile);
   return stateFile;
@@ -165,17 +175,27 @@ const writeFundStateFile = (exchange, pair, state = null) => {
  * Flush every queued fund in `pendingStates` to its own file, stamping each
  * with `now`, then empty the queue. Shared by the debounce timer, the immediate
  * save branch, and forceSave so none of them can strand a fund that was queued
- * by an earlier debounced call (#159).
- * @returns {number} how many funds were flushed
+ * by an earlier debounced call (#159). A fund whose file already holds the same
+ * state is skipped and keeps its older `savedAt`.
+ * @param {{force?: boolean}} [options] - `force` writes unchanged funds too
+ * @returns {string[]} keys of the funds written
  */
-const flushPendingStates = () => {
+const flushPendingStates = ({ force = false } = {}) => {
   const now = Date.now();
-  const fundCount = pendingStates.size;
-  for (const { exchange, pair, state } of pendingStates.values()) {
+  const written = [];
+  for (const [key, { exchange, pair, state }] of pendingStates) {
+    const stateFile = getStateFile(exchange, pair);
+    const body = JSON.stringify({ ...state, savedAt: undefined });
+    const saved = lastSaved.get(stateFile);
+    if (!force && saved?.body === body && saved.signature === statSignature(stateFile)) continue;
+
     writeFundStateFile(exchange, pair, { ...state, savedAt: now });
+    const signature = statSignature(stateFile);
+    if (signature !== null) lastSaved.set(stateFile, { signature, body });
+    written.push(key);
   }
   pendingStates.clear();
-  return fundCount;
+  return written;
 };
 
 /**
@@ -279,7 +299,7 @@ const saveState = (exchange, exchangeState, pair) => {
         // fund in it (#532). Unwritten funds stay queued for the next save.
         let fundCount;
         try {
-          fundCount = flushPendingStates();
+          fundCount = flushPendingStates().length;
         } catch (err) {
           dryRunStateLogger.error(`❌ Debounced dry-run state save failed: ${err.message}`, {
             saveMode: 'debounced',
@@ -287,6 +307,7 @@ const saveState = (exchange, exchangeState, pair) => {
           });
           return;
         }
+        if (fundCount === 0) return;
         lastSaveTime = Date.now();
         dryRunStateLogger.info(`💾 Dry-run state saved for ${fundCount} fund(s)`, {
           fundCount,
@@ -296,8 +317,6 @@ const saveState = (exchange, exchangeState, pair) => {
     }
     return;
   }
-
-  lastSaveTime = now;
 
   // Cancel any scheduled debounce flush: we're about to write synchronously, so
   // a stale timer would later flush an emptied pendingStates map (a no-op) while
@@ -310,8 +329,12 @@ const saveState = (exchange, exchangeState, pair) => {
   // Flush EVERY queued fund (this one is already queued above), not just the
   // current key. Clearing pendingStates without writing them — the old behavior —
   // dropped any fund queued by an earlier debounced call (issue #159).
-  const fundCount = flushPendingStates();
-  logger.info(`💾 [${key}] Dry-run state saved (${fundCount} fund(s))`, {
+  const written = flushPendingStates();
+  const fundCount = written.length;
+  if (fundCount === 0) return;
+  lastSaveTime = now;
+  const subject = written.includes(key) ? `[${key}] Dry-run state saved` : 'Dry-run state saved for';
+  logger.info(`💾 ${subject} (${fundCount} fund(s))`, {
     fundKey: key,
     stateFile: getStateFile(exchange, pair),
     fundCount,
@@ -359,7 +382,7 @@ const forceSave = (exchange, exchangeState, pair) => {
   // timer above would otherwise strand any fund queued by an earlier debounced
   // call (issue #159). Setting it last lets it win over any stale queued entry.
   pendingStates.set(key, { exchange, pair, state: exchangeState });
-  flushPendingStates();
+  flushPendingStates({ force: true });
   logger.info(`💾 [${key}] Dry-run state force saved`, {
     fundKey: key,
     stateFile: getStateFile(exchange, pair),

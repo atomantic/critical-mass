@@ -25,6 +25,9 @@ const {
 const { registerEngineBackupHandlers } = require('../src/engine/engine-backup-window');
 const { createEngineStopAllHandler } = require('../src/engine/engine-stop-all');
 const { createEngineShutdown } = require('../src/engine/engine-shutdown');
+const {
+  saveFundRegimeState, getRegimeStateFile, loadRegimeStateReadOnly,
+} = require('../src/storage/fund-state-storage');
 const em = require('../src/engine/engine-maintenance');
 const { deferred } = require('./helpers/deferred');
 
@@ -273,5 +276,56 @@ describe('async chart and candle cache writes', () => {
     assert.equal(await shutdownPromise, 0);
     assert.deepEqual(shutdownEvents, ['buffers-start', 'buffers-done', 'ipc-flush', 'ipc-stop']);
     assert.equal(exitCode, 0);
+  });
+});
+
+describe('unchanged live state saves are not rewritten (#3632)', () => {
+  const PAIR = '__skip3632__';
+  const bundle = (cycleBuys = 1) => ({ position: { cycleBuys }, regime: { mode: 'HARVEST' } });
+
+  it('writes only when the payload or the file changed, or when forced', (t) => {
+    const save = (b = bundle(), options) => saveFundRegimeState('coinbase', PAIR, b, options);
+    const file = getRegimeStateFile('coinbase', PAIR);
+    const rename = fs.renameSync;
+    let writes = 0;
+    let failWrite = false;
+    t.mock.method(fs, 'renameSync', (from, to) => {
+      rename(from, to);
+      if (to !== file) return;
+      writes++;
+      if (failWrite) throw new Error('simulated EIO');
+    });
+    const expectWrites = (expected, run, message) => {
+      writes = 0;
+      run();
+      assert.equal(writes, expected, message);
+    };
+    const onDisk = () => JSON.parse(fs.readFileSync(file, 'utf8')).position.cycleBuys;
+
+    expectWrites(1, () => save(), 'first save');
+    expectWrites(0, () => save(), 'identical payload is skipped');
+    expectWrites(1, () => save(bundle(), { force: true }), 'force writes');
+    expectWrites(1, () => save(bundle(2)), 'changed payload');
+
+    fs.rmSync(file);
+    expectWrites(1, () => save(bundle(2)), 'removed file');
+
+    // An edit that was also read back (status, SIGUSR1) is still overwritten.
+    fs.writeFileSync(file, JSON.stringify(bundle(9)));
+    loadRegimeStateReadOnly('coinbase', PAIR, {
+      createInitialRegimePositionState: () => ({}), createInitialRegimeState: () => ({}),
+      migrateLegacyPositionFields: () => {}, migrateRegimePosition: () => {},
+    });
+    expectWrites(1, () => save(bundle(2)), 'externally edited file');
+    assert.equal(onDisk(), 2);
+
+    fs.writeFileSync(file, '{ damaged');
+    expectWrites(1, () => save(bundle(2)), 'damaged file is quarantined, then rewritten');
+    assert.ok(fs.readdirSync(path.dirname(file)).some(name => name.includes('corrupt')), 'quarantine copy kept');
+
+    failWrite = true;
+    assert.throws(() => save(bundle(3)), /simulated EIO/);
+    failWrite = false;
+    expectWrites(1, () => save(bundle(3)), 'a failed write is retried');
   });
 });
