@@ -9,9 +9,9 @@ const {
 } = require('../config/config-utils');
 const { IPC_CHANNELS, IPC_ERROR_CODE } = require('../ipc/ipc-protocol');
 const { validateAndSanitizeRegimeConfig } = require('../config/config-validator');
-const { presetValueMatches } = require('../../shared/regime-fields.mjs');
+const { willSaveDisableAutoFollow } = require('../../shared/regime-fields.mjs');
 const { shouldAutoResumeRegime } = require('../shared-utils');
-const { PRESET_KEYS, presetValueOf, detectLevelByValues } = require('../config/regime-preset-contract');
+const { detectLevelByValues } = require('../config/regime-preset-contract');
 
 // These fields belong to the fund block, but are also part of the engine view.
 const FUND_LEVEL_FIELDS = ['dryRun', 'productId'];
@@ -19,16 +19,6 @@ const FUND_LEVEL_FIELDS = ['dryRun', 'productId'];
 const DRY_RUN_WHILE_RUNNING_ERROR = 'Stop the fund before changing Dry Run. The mode is chosen when the engine starts.';
 
 const AUTO_FOLLOW_NEEDS_LEVEL_ERROR = 'Apply an aggressiveness level before turning on Auto-follow.';
-
-/** Whether a save moves the level label or any preset value off the fund's current config. */
-const changesAggressiveness = (current, save) => {
-  if (Object.hasOwn(save, 'aggressiveness') && save.aggressiveness !== current.aggressiveness) return true;
-  return PRESET_KEYS.some((key) => {
-    if (!Object.hasOwn(save, key)) return false;
-    const before = presetValueOf(current, key);
-    return typeof before !== 'number' || typeof save[key] !== 'number' || !presetValueMatches(key, save[key], before);
-  });
-};
 
 /** Whether a save moves the fund between paper and live. */
 const changesDryRun = (exchange, pair, save) => Object.hasOwn(save, 'dryRun')
@@ -47,8 +37,7 @@ const applyAutoFollowRules = (exchange, pair, regimeUpdates) => {
     const level = detectLevelByValues(merged, getAggressivenessPresets());
     if (!level) return [AUTO_FOLLOW_NEEDS_LEVEL_ERROR];
     if (level !== merged.aggressiveness) regimeUpdates.aggressiveness = level;
-  } else if (!Object.hasOwn(regimeUpdates, 'aggressivenessAutoFollow')
-    && current.aggressivenessAutoFollow === true && changesAggressiveness(current, regimeUpdates)) {
+  } else if (willSaveDisableAutoFollow(current, regimeUpdates)) {
     regimeUpdates.aggressivenessAutoFollow = false;
   }
   return [];
