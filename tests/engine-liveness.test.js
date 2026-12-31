@@ -16,7 +16,7 @@ const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const net = require('net');
 
-const { checkGatewayStopped, claimGatewayListeners, isPortListening } = require('../src/engine/engine-liveness');
+const { checkGatewayStopped, claimGatewayListeners, checkExchangeEngineStopped, claimExchangeEnginePort, isPortListening } = require('../src/engine/engine-liveness');
 
 describe('isPortListening', () => {
   it('detects a listening socket and reports a closed port as free', async () => {
@@ -89,6 +89,74 @@ describe('claimGatewayListeners', () => {
       await /** @type {{release: () => Promise<void>}} */ (again).release();
     } finally {
       if (saved === undefined) delete process.env.PORT; else process.env.PORT = saved;
+    }
+  });
+});
+
+describe('checkExchangeEngineStopped', () => {
+  const listenOn = async () => {
+    const server = net.createServer();
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(undefined)));
+    return { server, port: /** @type {import('net').AddressInfo} */ (server.address()).port };
+  };
+  it('refuses while the env-configured or the registered IPC port accepts connections, and is safe when both are free', async () => {
+    const saved = process.env.GEMINI_IPC_PORT;
+    const env = await listenOn();
+    const registered = await listenOn();
+    try {
+      process.env.GEMINI_IPC_PORT = String(env.port);
+      const fromEnv = await checkExchangeEngineStopped('gemini', { defaultPort: registered.port });
+      assert.equal(fromEnv.safe, false, 'the env port is probed');
+      assert.match(fromEnv.reason, new RegExp(`gemini engine is accepting connections on 127\\.0\\.0\\.1:${env.port}`));
+
+      await new Promise((resolve) => env.server.close(resolve));
+      const fromDefault = await checkExchangeEngineStopped('gemini', { defaultPort: registered.port });
+      assert.equal(fromDefault.safe, false, 'the registered default is probed too');
+      assert.match(fromDefault.reason, new RegExp(`:${registered.port}`));
+
+      await new Promise((resolve) => registered.server.close(resolve));
+      assert.equal((await checkExchangeEngineStopped('gemini', { defaultPort: registered.port })).safe, true, 'both ports closed is safe');
+    } finally {
+      if (env.server.listening) env.server.close();
+      if (registered.server.listening) registered.server.close();
+      if (saved === undefined) delete process.env.GEMINI_IPC_PORT; else process.env.GEMINI_IPC_PORT = saved;
+    }
+  });
+
+  it('rejects an unknown exchange name', async () => {
+    await assert.rejects(checkExchangeEngineStopped('binance'), /unknown exchange "binance"/);
+  });
+});
+
+describe('claimExchangeEnginePort', () => {
+  it('holds the engine IPC port so a starting engine cannot bind it, until released', async () => {
+    const saved = process.env.CRYPTOCOM_IPC_PORT;
+    const probe = net.createServer();
+    await new Promise((resolve) => probe.listen(0, '127.0.0.1', () => resolve(undefined)));
+    const port = /** @type {import('net').AddressInfo} */ (probe.address()).port;
+    await new Promise((resolve) => probe.close(resolve));
+    try {
+      process.env.CRYPTOCOM_IPC_PORT = String(port);
+      const claim = await claimExchangeEnginePort('cryptocom', { defaultPort: port });
+      assert.equal(claim.claimed, true);
+
+      const engine = net.createServer();
+      const bindError = await new Promise((resolve) => {
+        engine.once('error', resolve);
+        engine.listen(port, '127.0.0.1', () => resolve(null));
+      });
+      assert.equal(/** @type {any} */ (bindError)?.code, 'EADDRINUSE', 'an engine binding mid-command fails its bind');
+
+      const second = await claimExchangeEnginePort('cryptocom', { defaultPort: port });
+      assert.equal(second.claimed, false);
+      assert.match(/** @type {{reason: string}} */ (second).reason, /the cryptocom engine \(or another CLI write\) holds 127\.0\.0\.1:/);
+
+      await /** @type {{release: () => Promise<void>}} */ (claim).release();
+      const again = await claimExchangeEnginePort('cryptocom', { defaultPort: port });
+      assert.equal(again.claimed, true, 'release frees the port');
+      await /** @type {{release: () => Promise<void>}} */ (again).release();
+    } finally {
+      if (saved === undefined) delete process.env.CRYPTOCOM_IPC_PORT; else process.env.CRYPTOCOM_IPC_PORT = saved;
     }
   });
 });

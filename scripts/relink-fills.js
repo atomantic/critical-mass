@@ -8,10 +8,16 @@
  *   node scripts/relink-fills.js <exchange> <pair> <baseAsset> --apply    write
  *   ... --collapse   also fold the whole history into one closed cycle
  *
- * Stop the fund's engine before --apply (gateway first, as in UPGRADE.md): a
- * running engine holds the ledger in memory and will overwrite the file.
- * --apply copies the ledger beside itself first and refuses a plan that does
- * not close.
+ * Preview only reads, and runs while engines are live. --apply refuses unless
+ * the exchange's engine is stopped: a running engine holds the ledger in memory
+ * and overwrites the file on its next save (stop it first, following UPGRADE.md).
+ * The check and the port claim run before the ledger and fund state are read,
+ * and the claim is held until the write finishes, so the plan is built from the
+ * file it replaces. --apply copies the ledger beside itself first and refuses a
+ * plan that does not close.
+ *
+ * Exit codes: 0 done, 1 refused (engine live, port held, plan does not close,
+ * collapse not possible), 2 usage or unknown exchange.
  */
 // First: a data directory set only in .env must apply before any module resolves paths.
 require('../src/runtime-env').loadRuntimeEnv();
@@ -21,14 +27,16 @@ const { atomicWriteSync } = require('../src/storage/durable-write');
 const { planRelink } = require('../src/ledger/fill-relink');
 const { compareCycleIds } = require('../shared/cycle-pairing.mjs');
 const { loadFundRegimeStateReadOnly } = require('../src/regime/regime-state-store');
+const { checkExchangeEngineStopped, claimExchangeEnginePort } = require('../src/engine/engine-liveness');
+const exchanges = require('../src/config/exchanges');
 
-const main = () => {
-  const [exchange, pair, baseAsset, ...flags] = process.argv.slice(2);
-  if (!exchange || !pair || !baseAsset || flags.some(f => f !== '--apply' && f !== '--collapse')) {
-    console.error('usage: node scripts/relink-fills.js <exchange> <pair> <baseAsset> [--collapse] [--apply]');
-    process.exit(2);
-  }
-  const apply = flags.includes('--apply');
+/**
+ * Preview or write one fund's relink. With `apply`, the caller already holds
+ * the exchange engine's IPC port.
+ * @param {{exchange: string, pair: string, baseAsset: string, flags: string[], apply: boolean}} options
+ * @returns {number} exit code
+ */
+const relink = ({ exchange, pair, baseAsset, flags, apply }) => {
   const file = getFillLedgerPath(exchange, pair);
   const fills = JSON.parse(fs.readFileSync(file, 'utf8'));
   // The bodies say how much is really held; the ledger may hold more open.
@@ -44,7 +52,7 @@ const main = () => {
     const carriedCycleId = `cycle-${activeNumber - 1}`;
     if (!closedCycleId || !(activeNumber > 2) || carriedCycleId === closedCycleId) {
       console.error('Cannot collapse: the fund needs a numbered active cycle with at least two older cycles.');
-      process.exit(1);
+      return 1;
     }
     collapse = { closedCycleId, carriedCycleId, openCycleId };
   }
@@ -65,18 +73,59 @@ const main = () => {
     for (const s of plan.shortSales) console.log(`    sale ${s.orderId} short ${s.qty}`);
   }
 
-  if (apply) {
-    if (!plan.closes) {
-      console.error('Refusing to apply a plan that does not close.');
-      process.exit(1);
-    }
-    const backup = `${file}.backup-relink-${Date.now()}`;
-    fs.copyFileSync(file, backup);
-    atomicWriteSync(file, JSON.stringify(plan.rows));
-    console.log(`Applied. Previous ledger kept at ${backup}`);
-  } else {
+  if (!apply) {
     console.log('Preview only. Nothing was written.');
+    return 0;
+  }
+  if (!plan.closes) {
+    console.error('Refusing to apply a plan that does not close.');
+    return 1;
+  }
+  const backup = `${file}.backup-relink-${Date.now()}`;
+  fs.copyFileSync(file, backup);
+  atomicWriteSync(file, JSON.stringify(plan.rows));
+  console.log(`Applied. Previous ledger kept at ${backup}`);
+  return 0;
+};
+
+/**
+ * @param {{argv?: string[], defaultPort?: number}} [options] - argv defaults to the command line; defaultPort overrides the exchange's registered IPC port (tests)
+ * @returns {Promise<number>} exit code
+ */
+const main = async ({ argv = process.argv.slice(2), defaultPort } = {}) => {
+  const [exchange, pair, baseAsset, ...flags] = argv;
+  if (!exchange || !pair || !baseAsset || flags.some(f => f !== '--apply' && f !== '--collapse')) {
+    console.error('usage: node scripts/relink-fills.js <exchange> <pair> <baseAsset> [--collapse] [--apply]');
+    return 2;
+  }
+  if (!exchanges.some(e => e.name === exchange)) {
+    console.error(`unknown exchange "${exchange}": expected ${exchanges.map(e => e.name).join(', ')}`);
+    return 2;
+  }
+  const options = { exchange, pair, baseAsset, flags };
+  if (!flags.includes('--apply')) return relink({ ...options, apply: false });
+
+  const stopped = await checkExchangeEngineStopped(exchange, { defaultPort });
+  if (!stopped.safe) {
+    console.error(`Refusing --apply: ${stopped.reason}. Stop the ${exchange} engine first (UPGRADE.md).`);
+    return 1;
+  }
+  const claim = await claimExchangeEnginePort(exchange, { defaultPort });
+  if (claim.claimed === false) {
+    console.error(`Refusing --apply: ${claim.reason}`);
+    return 1;
+  }
+  try {
+    return relink({ ...options, apply: true });
+  } finally {
+    await claim.release();
   }
 };
 
-if (require.main === module) main();
+if (require.main === module) {
+  main().then((code) => {
+    process.exitCode = code;
+  });
+}
+
+module.exports = { main };

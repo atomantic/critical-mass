@@ -122,6 +122,12 @@ node scripts/relink-fills.js <exchange> <pair> <baseAsset> --apply   # engine st
 node scripts/relink-fills.js <exchange> <pair> <baseAsset> --collapse [--apply]
 ```
 
+`--apply` refuses (exit 1) while the exchange engine accepts connections on
+its IPC port (its env `*_IPC_PORT` or the registered default). It holds that
+port until the write finishes, so an engine started during the write cannot
+bind it, and the plan is built from the ledger it replaces. Preview never
+checks or holds the port, so it works with engines live.
+
 Two cases go beyond that rule. Where the ledger holds more quantity open
 than the bodies do (a sale reduced its body but recorded no consumption), a
 short sale takes that excess, so the ledger's open quantity comes back to the
