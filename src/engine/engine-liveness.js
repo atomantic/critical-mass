@@ -23,7 +23,7 @@ const net = require('net');
 
 const { resolveListenHosts } = require('../gateway/gateway-listen');
 const { PORTS } = require('../../ecosystem.config.cjs');
-const exchanges = require('../config/exchanges');
+const { resolveIpcPort, IPC_PORT_DEFAULT } = require('./ipc-port-defaults');
 
 const RUNNING_FLAG = 'regime-engine-running.json';
 const LOOPBACK = '127.0.0.1';
@@ -107,7 +107,7 @@ const holdListeners = async (hosts, ports, holder) => {
           claimed: false,
           reason: err.code === 'EADDRINUSE'
             ? `${holder} (or another CLI write) holds ${host}:${port}`
-            : `cannot claim the ${holder} address ${host}:${port} (${err.code || err.message})`,
+            : `cannot claim ${holder} address ${host}:${port} (${err.code || err.message})`,
         };
       }
       // Never keep the CLI alive on its own; work in flight does that.
@@ -161,29 +161,14 @@ const claimGatewayListeners = ({ defaultPort = PORTS.API, hosts = resolveListenH
   holdListeners(hosts, gatewayPorts(defaultPort), 'the gateway');
 
 /**
- * The registered entry for an exchange name (src/config/exchanges.js).
- * @param {string} exchange
- * @returns {{name: string, ipcPort: number, portEnv: string}}
- */
-const exchangeEntry = (exchange) => {
-  const entry = exchanges.find(e => e.name === exchange);
-  if (!entry) throw new Error(`unknown exchange "${exchange}"`);
-  return entry;
-};
-
-/**
- * The IPC ports one exchange engine can bind on loopback: `*_IPC_PORT` when set
- * to a positive integer (the engine's resolveIpcPort reads the same variable and
- * parses it the same way), plus the registered default. PM2 starts the engine
- * on the registered default, so that is the port a managed engine holds.
+ * The IPC ports one exchange engine can bind on loopback: the port the engine
+ * resolves (`*_IPC_PORT`, else the registered default) plus the registered
+ * default, which is the one PM2 starts it on.
  * @param {string} exchange
  * @param {number} defaultPort
  * @returns {number[]}
  */
-const exchangePorts = (exchange, defaultPort) => {
-  const { portEnv } = exchangeEntry(exchange);
-  return validPorts(parseInt(process.env[portEnv] || '', 10), defaultPort);
-};
+const exchangePorts = (exchange, defaultPort) => validPorts(resolveIpcPort(exchange), defaultPort);
 
 /**
  * Is the exchange's engine down? An engine binds its IPC port on 127.0.0.1
@@ -196,7 +181,7 @@ const exchangePorts = (exchange, defaultPort) => {
  * @param {{defaultPort?: number}} [options] - defaultPort overrides the registered port (tests)
  * @returns {Promise<{safe: boolean, reason: string}>}
  */
-const checkExchangeEngineStopped = async (exchange, { defaultPort = exchangeEntry(exchange).ipcPort } = {}) => {
+const checkExchangeEngineStopped = async (exchange, { defaultPort = IPC_PORT_DEFAULT[exchange] } = {}) => {
   const ports = exchangePorts(exchange, defaultPort);
   const listener = await findListener([LOOPBACK], ports);
   if (listener) {
@@ -214,7 +199,7 @@ const checkExchangeEngineStopped = async (exchange, { defaultPort = exchangeEntr
  * @param {{defaultPort?: number}} [options] - defaultPort overrides the registered port (tests)
  * @returns {Promise<{claimed: true, release: () => Promise<void>} | {claimed: false, reason: string}>}
  */
-const claimExchangeEnginePort = (exchange, { defaultPort = exchangeEntry(exchange).ipcPort } = {}) =>
+const claimExchangeEnginePort = (exchange, { defaultPort = IPC_PORT_DEFAULT[exchange] } = {}) =>
   holdListeners([LOOPBACK], exchangePorts(exchange, defaultPort), `the ${exchange} engine`);
 
 module.exports = {

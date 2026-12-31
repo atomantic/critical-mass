@@ -5,8 +5,8 @@
 // so --apply must refuse while the engine's loopback IPC port answers, and hold
 // the port until the write is done. Preview keeps working with engines live.
 //
-// This machine runs live engines on the registered IPC ports (5572-5574), so no
-// case depends on those being free or busy. Both the env port and the registered
+// Live engines may hold the registered IPC ports (5572-5574) while tests run, so
+// no case depends on those being free or busy. Both the env port and the registered
 // default are ephemeral ports. In-process cases inject the registered default via
 // main({ defaultPort }); child-process cases only cover refusals, preview and
 // usage, which do not depend on the default.
