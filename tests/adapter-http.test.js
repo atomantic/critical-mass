@@ -275,3 +275,80 @@ describe('createExchangeRequester caller cancellation', () => {
     });
   }
 });
+
+describe('createExchangeRequester never follows redirects', () => {
+  const requester = (buildRequest) => createExchangeRequester({
+    label: 'Test',
+    buildRequest,
+    isPlacement: () => false,
+    clientOrderIdOf: () => '',
+    classifyAck: () => true,
+    toApiError: (response) => response.ok ? null : Object.assign(new Error(`HTTP ${response.status}`), { status: response.status }),
+    retryPolicy: () => null,
+  });
+
+  it('passes redirect manual to fetch even when buildRequest asks to follow', async (t) => {
+    const fetch = t.mock.method(global, 'fetch', async () => Response.json({}));
+    await requester(() => ({ url: 'http://test.invalid/', options: { redirect: 'follow' } }))({ method: 'GET', path: '/', endpoint: '/' });
+    assert.equal(fetch.mock.calls[0].arguments[1].redirect, 'manual');
+  });
+});
+
+for (const exchange of balanceCases) {
+  describe(`${exchange.name} private requests do not follow a 3xx redirect`, () => {
+    const makeAdapter = () => {
+      const adapter = exchange.create(null, { sleep: async () => {}, random: () => 0 });
+      adapter.loadCredentials = () => ({ apiKey: 'test', apiSecret: exchange.apiSecret });
+      return adapter;
+    };
+    for (const status of [301, 302, 307, 308]) {
+      it(`rejects a ${status} with its Location as one fetch, with the status`, async (t) => {
+        const fetch = t.mock.method(global, 'fetch', async () => new Response(null, {
+          status,
+          headers: { Location: 'https://redirect.invalid/elsewhere' },
+        }));
+        await assert.rejects(makeAdapter().getAccountBalance('BTC'), { status });
+        assert.equal(fetch.mock.callCount(), 1);
+        assert.equal(fetch.mock.calls[0].arguments[1].redirect, 'manual');
+      });
+    }
+  });
+}
+
+describe('createExchangeRequester against real local servers', () => {
+  const { createServer } = require('node:http');
+  const listen = (handler) => new Promise((resolve) => {
+    const server = createServer(handler);
+    server.listen(0, '127.0.0.1', () => resolve(server));
+  });
+  const close = (server) => new Promise((resolve) => server.close(resolve));
+
+  for (const status of [302, 307]) {
+    it(`does not send a ${status} follow-up to the redirect target`, async () => {
+      let targetHits = 0;
+      const target = await listen((_req, res) => { targetHits++; res.writeHead(200); res.end('{}'); });
+      const first = await listen((_req, res) => {
+        res.writeHead(status, { Location: `http://127.0.0.1:${target.address().port}/landed` });
+        res.end();
+      });
+      try {
+        const request = createExchangeRequester({
+          label: 'Test',
+          buildRequest: () => ({
+            url: `http://127.0.0.1:${first.address().port}/private`,
+            options: { method: 'POST', headers: { 'X-GEMINI-APIKEY': 'secret' }, body: '{"sig":"x"}' },
+          }),
+          isPlacement: () => false,
+          clientOrderIdOf: () => '',
+          classifyAck: () => true,
+          toApiError: (response) => response.ok ? null : Object.assign(new Error(`HTTP ${response.status}`), { status: response.status }),
+          retryPolicy: () => null,
+        });
+        await assert.rejects(request({ method: 'POST', path: '/private', endpoint: '/private' }), { status });
+        assert.equal(targetHits, 0);
+      } finally {
+        await Promise.all([close(first), close(target)]);
+      }
+    });
+  }
+});
