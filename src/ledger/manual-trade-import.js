@@ -1123,9 +1123,12 @@ const createManualTradeImporter = ({
       // body was committed before reporting success; otherwise fail
       // retryably rather than claim managed inventory and a pending TP that
       // nothing owns (issue #1022).
-      if (existingTrade && trade.bodyIntent?.phase !== INTENT_PHASE.COMMITTED) {
+      let retired = false;
+      if (trade.bodyIntent?.phase !== INTENT_PHASE.COMMITTED) {
         const committed = findCommittedBody(buyOrderId, currentBodyId);
-        if (!committed) {
+        // A first import has made no claim yet, so it is not refused here:
+        // the extend below fails on its own if the body is missing.
+        if (!committed && existingTrade) {
           log.warn(`⚠️ [${exchange}] Manual buy import: buy ${buyOrderId} claims body ${currentBodyId || '(none)'} but no committed body or retirement evidence exists — refusing to report it imported`, {
             bodyId: currentBodyId,
             buyOrderId,
@@ -1134,7 +1137,10 @@ const createManualTradeImporter = ({
         }
         // A live body on disk is the authoritative owner — a merge survivor
         // replaces whatever stale id the ledger or trade record still names.
-        currentBodyId = committed.live ? committed.bodyId : (currentBodyId || committed.bodyId);
+        if (committed) {
+          currentBodyId = committed.live ? committed.bodyId : (currentBodyId || committed.bodyId);
+          retired = !committed.live;
+        }
       }
       // The buy order may have still been FILLING when the body above was
       // created — ingestAdapterFills already wrote any fills that arrived
@@ -1157,8 +1163,23 @@ const createManualTradeImporter = ({
       // Such a row would already show a bodyId despite the body never
       // having actually absorbed it, and the old unlinked-row check would
       // have taken the fast path below and hidden the gap for good.
+      //
+      // buySize counts only once a body is linked: a BUY_RECORDED record holds
+      // the exchange total from before any extend ran, so trusting it would
+      // skip the extend a failed attempt still owes (#3619). A sold body cannot
+      // be extended, so there only the sale's consumption record proves how much
+      // of this buy it held. With no record the buy stays retryable: a fill may
+      // have arrived after the sale, and engine start records legacy closures.
       const fullQty = orderRows.reduce((sum, r) => sum + r.size, 0);
-      const priorRecordedQty = existingTrade ? (existingTrade.buySize || 0) : 0;
+      const fullQuote = orderRows.reduce((sum, r) => sum + r.quoteAmount, 0);
+      let priorRecordedQty = trade.buySize || 0;
+      if (trade.status === STATUS.BUY_RECORDED) {
+        priorRecordedQty = retired ? (fillLedger.getBuyOrderConsumption(buyOrderId)?.consumedQty ?? 0) : 0;
+      }
+      const refreshTradeTotals = () => store.refreshBuyTotals(trade.id, {
+        buyPrice: averagePrice(fullQuote, fullQty), buySize: fullQty,
+        buyQuoteAmount: fullQuote, buyFillTradeIds: orderRows.map(row => row.tradeId),
+      });
 
       const linkTrade = () => {
         if (currentBodyId && (currentBodyId !== trade.bodyId || trade.bodyIntent?.phase !== INTENT_PHASE.COMMITTED)) {
@@ -1171,11 +1192,7 @@ const createManualTradeImporter = ({
         // Identity/economic replacement can change cost without new inventory.
         // The ledger's durable journal already reconciled the body; refresh the
         // import record from its full totals, including unresolved coverage.
-        const fullQuote = orderRows.reduce((sum, row) => sum + row.quoteAmount, 0);
-        store.refreshBuyTotals(trade.id, {
-          buyPrice: averagePrice(fullQuote, fullQty), buySize: fullQty,
-          buyQuoteAmount: fullQuote, buyFillTradeIds: orderRows.map(row => row.tradeId),
-        });
+        refreshTradeTotals();
         log.info(`ℹ️ 📦 [${exchange}] Manual buy import: buy ${buyOrderId} already has body ${currentBodyId} — skipping duplicate body creation`, {
           bodyId: currentBodyId,
           buyOrderId,
@@ -1201,7 +1218,6 @@ const createManualTradeImporter = ({
       // summed gross adapter commission while this summed net-of-rebate ledger
       // fee, so a shortfall computed as `totals.costBasis - recorded.cost`
       // could absorb that mismatch and go negative on a tiny extra fill.
-      const fullQuote = orderRows.reduce((sum, r) => sum + r.quoteAmount, 0);
       const fullCostBasis = orderRows.reduce((sum, r) => sum + r.quoteAmount + quoteFeeOf(r, baseCurrency), 0);
       const filledAt = Math.max(...orderRows.map((row) => row.timestamp || 0));
       const totals = { assetQty: fullQty, costBasis: fullCostBasis, avgPrice: averagePrice(fullQuote, fullQty), filledAt };
@@ -1235,23 +1251,16 @@ const createManualTradeImporter = ({
         return fail(`Failed to extend body ${currentBodyId} with ${growthQty} additional fill(s) for buy ${buyOrderId}: ${extended.error || 'body not found'}`);
       }
 
-      // Extend succeeded — NOW link the new rows to the body's current
-      // (post-merge-aware) id, keep the trade record's own bodyId pointer in
-      // sync, and refresh its recorded buy totals to the FULL current fill
-      // set (totalSize/totalQuote/avgBuyPrice/tradeIds, computed above from
-      // every fill fetched this call) instead of leaving them stuck at
-      // whatever partial amount was known when the trade was first created
-      // (issue #726). Refreshing buySize is also what makes
-      // the durable gate above work on the NEXT retry.
+      // Extend succeeded — NOW link the new rows to the body that absorbed
+      // them, keep the trade record's own bodyId pointer in sync, and refresh
+      // its recorded buy totals to every ledger row of the order (issue #726).
+      // Refreshing buySize is also what makes the durable gate above work on
+      // the NEXT retry.
+      currentBodyId = extended.bodyId || currentBodyId;
       fillLedger.annotateFillsByOrderId(buyOrderId, { bodyId: currentBodyId, isBodyOwned: true, isSatellite: true, bodyTier: extended.tier });
       fillLedger.persist();
       linkTrade();
-      store.refreshBuyTotals(trade.id, {
-        buyPrice: avgBuyPrice,
-        buySize: totalSize,
-        buyQuoteAmount: totalQuote,
-        buyFillTradeIds: tradeIds,
-      });
+      refreshTradeTotals();
       log.info(`ℹ️ 📦 [${exchange}] Manual buy import: buy ${buyOrderId} extended body ${currentBodyId} with ${growthQty} additional fill(s) instead of creating a duplicate${extended.needsTpReprice ? ' (TP reprice deferred to next engine start)' : ''}`, {
         bodyId: currentBodyId,
         buyOrderId,
