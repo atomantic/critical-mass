@@ -42,7 +42,12 @@ describe('withAbortTimeout', () => {
       () => withAbortTimeout(async (signal) => {
         await new Promise((r) => setTimeout(r, 5));
         // Body-read stand-in that only ends when the deadline aborts it.
-        await new Promise((_, reject) => signal.addEventListener('abort', () => reject(new Error('body stalled'))));
+        await new Promise((_, reject) => {
+          const onAbort = () => reject(new Error('body stalled'));
+          // On a busy machine the deadline can pass before this line runs.
+          if (signal.aborted) onAbort();
+          else signal.addEventListener('abort', onAbort);
+        });
       }, { timeoutMs: 30 }),
       { message: 'body stalled' },
     );
