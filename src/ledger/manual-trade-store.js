@@ -253,6 +253,52 @@ const createManualTradeStore = (exchange, pair) => {
     atomicWriteSync(filePath, JSON.stringify(data, null, 2));
   };
 
+  /**
+   * Deep copy of every in-memory store field, plus the live trade objects the
+   * copies belong to, so a failed mutation can be undone in place.
+   */
+  const captureState = () => ({
+    trades: Array.from(trades.entries(), ([id, trade]) => ({ id, trade, copy: structuredClone(trade) })),
+    dismissed: Array.from(dismissedFillOrderIds),
+    external: Array.from(externalOrders.entries(), ([orderId, row]) => ({ orderId, row: structuredClone(row) })),
+  });
+
+  /**
+   * Put the store back to a captured state. Each trade object keeps its
+   * identity, because callers hold trade references across the write.
+   * @param {ReturnType<typeof captureState>} snapshot
+   */
+  const restoreState = (snapshot) => {
+    trades.clear();
+    for (const { id, trade, copy } of snapshot.trades) {
+      for (const key of Object.keys(trade)) delete (/** @type {Record<string, unknown>} */ (trade))[key];
+      Object.assign(trade, copy);
+      trades.set(id, trade);
+    }
+    dismissedFillOrderIds.clear();
+    for (const id of snapshot.dismissed) dismissedFillOrderIds.add(id);
+    externalOrders.clear();
+    for (const { orderId, row } of snapshot.external) externalOrders.set(orderId, row);
+  };
+
+  /**
+   * Run a mutation that ends in persist(). If anything throws, including a
+   * failed write, the in-memory store is restored to its pre-call state and the
+   * error is rethrown, so the cache never diverges from manual-trades.json.
+   * @template T
+   * @param {() => T} mutate
+   * @returns {T}
+   */
+  const mutateAndPersist = (mutate) => {
+    const snapshot = captureState();
+    try {
+      return mutate();
+    } catch (err) {
+      restoreState(snapshot);
+      throw err;
+    }
+  };
+
   /** @type {Map<string, Promise<void>>} */
   const orderLocks = new Map();
 
@@ -328,7 +374,7 @@ const createManualTradeStore = (exchange, pair) => {
    * @param {ManualTrade} trade
    * @param {{sellPrice:number, sellSize:number, sellQuoteAmount:number, sellTimestamp:number, sellFillTradeIds:string[]}} totals
    */
-  const refreshSellTotals = (trade, { sellPrice, sellSize, sellQuoteAmount, sellTimestamp, sellFillTradeIds }) => {
+  const refreshSellTotals = (trade, { sellPrice, sellSize, sellQuoteAmount, sellTimestamp, sellFillTradeIds }) => mutateAndPersist(() => {
     if (trade.tradeType !== 'sell_first' || trade.status === STATUS.DISMISSED) return;
     const recordedSize = trade.sellSize || 0;
     if (!(sellSize > recordedSize + SIZE_EPSILON)) return;
@@ -341,7 +387,7 @@ const createManualTradeStore = (exchange, pair) => {
       trade.lastCheck = { at: now, error: null, message: `Sell grew from ${recordedSize} to ${sellSize}; ${getUncoveredSize(trade)} still to recover` };
     }
     persist();
-  };
+  });
 
   /**
    * Build a new ManualTrade record with shared defaults, store it, and persist.
@@ -354,7 +400,7 @@ const createManualTradeStore = (exchange, pair) => {
    * @param {Pick<ManualTrade, 'recoveryAttempts'|'lastCheck'|'recoveryIntent'|'recoveryIntentSeq'>} [params.extra]
    * @returns {ManualTrade}
    */
-  const insertTradeRecord = ({ status, tradeType, sell, buy, note, extra }) => {
+  const insertTradeRecord = ({ status, tradeType, sell, buy, note, extra }) => mutateAndPersist(() => {
     const now = Date.now();
     /** @type {ManualTrade} */
     const trade = {
@@ -384,7 +430,7 @@ const createManualTradeStore = (exchange, pair) => {
     trades.set(trade.id, trade);
     persist();
     return trade;
-  };
+  });
 
   /**
    * Add a manual sell trade, or refresh the one already recorded for the order
@@ -490,7 +536,7 @@ const createManualTradeStore = (exchange, pair) => {
    * @param {string} [note]
    * @returns {ManualTrade}
    */
-  const addPairedTrade = (buyData, sellData, note) => {
+  const addPairedTrade = (buyData, sellData, note) => mutateAndPersist(() => {
     // Last line of defense (issue #1802): importPair checks this before any
     // ledger write, so reaching it with a conflict is a caller bug.
     const conflict = findPairConflict(buyData.buyOrderId, sellData.sellOrderId);
@@ -543,7 +589,7 @@ const createManualTradeStore = (exchange, pair) => {
       buy: buyData,
       note,
     });
-  };
+  });
 
   /**
    * Refresh a buy-first trade's recorded fill totals to match a fuller fill
@@ -557,7 +603,7 @@ const createManualTradeStore = (exchange, pair) => {
    * @param {{buyPrice:number, buySize:number, buyQuoteAmount:number, buyFillTradeIds:string[]}} totals
    * @returns {ManualTrade|null}
    */
-  const refreshBuyTotals = (tradeId, totals) => {
+  const refreshBuyTotals = (tradeId, totals) => mutateAndPersist(() => {
     const trade = trades.get(tradeId);
     if (!trade) return null;
 
@@ -569,7 +615,7 @@ const createManualTradeStore = (exchange, pair) => {
 
     persist();
     return trade;
-  };
+  });
 
   /**
    * Durably record the body a buy-first import is about to publish (issue
@@ -620,7 +666,7 @@ const createManualTradeStore = (exchange, pair) => {
    * @param {string} bodyId
    * @returns {ManualTrade|null}
    */
-  const markTpPlaced = (tradeId, bodyId) => {
+  const markTpPlaced = (tradeId, bodyId) => mutateAndPersist(() => {
     const trade = trades.get(tradeId);
     if (!trade) return null;
     if (trade.status === STATUS.COMPLETED) return trade;
@@ -639,7 +685,7 @@ const createManualTradeStore = (exchange, pair) => {
 
     persist();
     return trade;
-  };
+  });
 
   /**
    * Record a buy-first trade's closing TP fills and status in one write.
@@ -716,7 +762,7 @@ const createManualTradeStore = (exchange, pair) => {
    * @param {string} [message] - Recorded as the trade's lastCheck when given
    * @returns {ManualTrade|null}
    */
-  const releaseRecoveryIntent = (tradeId, message) => {
+  const releaseRecoveryIntent = (tradeId, message) => mutateAndPersist(() => {
     const trade = trades.get(tradeId);
     if (!trade) return null;
 
@@ -727,7 +773,7 @@ const createManualTradeStore = (exchange, pair) => {
 
     persist();
     return trade;
-  };
+  });
 
   /**
    * Record a recovery buy order (newly placed, or adopted by client order id)
@@ -740,7 +786,7 @@ const createManualTradeStore = (exchange, pair) => {
    * @param {number} buySize - BTC quantity
    * @returns {ManualTrade|null}
    */
-  const recordRecoveryBuy = (tradeId, buyOrderId, buyPrice, buySize) => {
+  const recordRecoveryBuy = (tradeId, buyOrderId, buyPrice, buySize) => mutateAndPersist(() => {
     const trade = trades.get(tradeId);
     if (!trade) return null;
 
@@ -758,7 +804,7 @@ const createManualTradeStore = (exchange, pair) => {
 
     persist();
     return trade;
-  };
+  });
 
   /**
    * Link an existing buy order (already placed on exchange) as the trade's
@@ -767,7 +813,7 @@ const createManualTradeStore = (exchange, pair) => {
    * @param {string} buyOrderId - Exchange order ID
    * @returns {ManualTrade|null}
    */
-  const linkExistingBuy = (tradeId, buyOrderId) => {
+  const linkExistingBuy = (tradeId, buyOrderId) => mutateAndPersist(() => {
     const trade = trades.get(tradeId);
     if (!trade) return null;
 
@@ -780,7 +826,7 @@ const createManualTradeStore = (exchange, pair) => {
 
     persist();
     return trade;
-  };
+  });
 
   /**
    * Close the trade's live recovery attempt with the executions the exchange
@@ -799,7 +845,7 @@ const createManualTradeStore = (exchange, pair) => {
    * @param {string} [result.message] - Recorded as the trade's lastCheck
    * @returns {ManualTrade|null}
    */
-  const settleRecoveryAttempt = (tradeId, { outcome, exchangeStatus, filledSize, filledQuote, fillTradeIds, completesRecovery = false, message = '' }) => {
+  const settleRecoveryAttempt = (tradeId, { outcome, exchangeStatus, filledSize, filledQuote, fillTradeIds, completesRecovery = false, message = '' }) => mutateAndPersist(() => {
     const trade = trades.get(tradeId);
     if (!trade) return null;
     normalizeRecoveryAttempts(trade);
@@ -823,7 +869,7 @@ const createManualTradeStore = (exchange, pair) => {
 
     persist();
     return trade;
-  };
+  });
 
   /**
    * Record the outcome of a status check or recovery operation that did not
@@ -832,25 +878,25 @@ const createManualTradeStore = (exchange, pair) => {
    * @param {{error?: string|null, message?: string}} check
    * @returns {ManualTrade|null}
    */
-  const recordCheck = (tradeId, { error = null, message = '' }) => {
+  const recordCheck = (tradeId, { error = null, message = '' }) => mutateAndPersist(() => {
     const trade = trades.get(tradeId);
     if (!trade) return null;
 
     trade.lastCheck = { at: Date.now(), error, message };
     persist();
     return trade;
-  };
+  });
 
   /**
    * Dismiss fill order IDs from unaccounted fills view
    * @param {string[]} orderIds
    */
-  const dismissFills = (orderIds) => {
+  const dismissFills = (orderIds) => mutateAndPersist(() => {
     for (const id of orderIds) {
       dismissedFillOrderIds.add(id);
     }
     persist();
-  };
+  });
 
   /**
    * Restore dismissed fill order IDs, so the next unaccounted-fills scan and
