@@ -372,6 +372,19 @@ fs.rmSync = (target, options) => {
     h.assertNothingLeft(1);
   });
 
+  it('audit: a first signal during cleanup still reports an interrupted run', async t => {
+    const h = harness(t, { mode: 'partial-port', holdOnStop: true });
+    const viteBin = path.join(h.root, 'failing-build.cjs');
+    fs.writeFileSync(viteBin, 'process.exit(1);');
+    const run = h.start(AUDIT, [[], { fixtureOptions: { viteBin } }]);
+    await run.reached(h.release + '.term'); // the run has ended and is stopping Chrome
+    run.child.kill('SIGINT');
+    fs.writeFileSync(h.release, '');
+    assert.deepEqual(await run.exit, [exitCode('SIGINT'), null], run.output());
+    assert.match(run.output(), /interrupted by SIGINT/);
+    h.assertNothingLeft(2);
+  });
+
   for (const [step, signal, chrome, children] of [
     ['Chrome startup', 'SIGINT', { mode: 'hang' }, 2],
     ['the scenario, with the gateway running', 'SIGTERM', { mode: 'hang-call', hangOn: 'Runtime.evaluate' }, 3],

@@ -103,10 +103,11 @@ async function main(argv = process.argv.slice(2), { fixtureOptions = {} } = {}) 
     output = { verdict: 'UNVERIFIED', reasons: ['isolated browser scenario unavailable or incomplete'], stage: fixture ? 'scenario' : browser ? 'fixture' : 'browser' };
     const safeReasons = ['fixture UI build failed', 'isolated gateway exited', 'isolated gateway startup timed out', 'fixture enrollment failed', 'invalid idle duration', 'unsupported argument', 'browser content did not become useful before the deadline'];
     if (safeReasons.includes(error.message) || error.message.startsWith('Chrome unavailable;')) output.reasons = [error.message];
-    if (interrupt.received) output.reasons = [`interrupted by ${interrupt.received}`];
   } finally {
     const cleanup = await Promise.allSettled([browser?.stop(), fixture?.stop()]);
     if (cleanup.some(result => result.status === 'rejected')) output = { verdict: 'UNVERIFIED', reasons: ['fixture cleanup incomplete'] };
+    // Read after cleanup: a signal may arrive while it runs, after the scenario already passed.
+    else if (interrupt.received) output = { ...output, verdict: 'UNVERIFIED', reasons: [`interrupted by ${interrupt.received}`] };
     interrupt.release();
   }
   console.log(JSON.stringify(output, null, 2));

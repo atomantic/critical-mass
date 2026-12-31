@@ -118,6 +118,8 @@ describe('perf-cdp startChrome hardening', () => {
 });
 
 describe('perf-cdp startChrome abort', { skip: process.platform === 'win32' }, () => {
+  // An abort that is ignored must fail here, so the teardown hook can kill the stub.
+  const bounded = { timeout: 20000 };
   function setup(t, mode, extra = {}) {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-perf-cdp-test-'));
     const stateFile = path.join(root, 'state.json');
@@ -142,7 +144,7 @@ describe('perf-cdp startChrome abort', { skip: process.platform === 'win32' }, (
   }
 
   for (const [step, mode] of [['port polling', 'hang'], ['the /json/new fetch', 'hang-json'], ['the WebSocket open', 'hang-upgrade']]) {
-    it(`reaps the process group and profile when aborted during ${step}`, async t => {
+    it(`reaps the process group and profile when aborted during ${step}`, bounded, async t => {
       const { stub, hung, assertReaped } = setup(t, mode);
       const controller = new AbortController();
       const started = assert.rejects(
@@ -156,7 +158,7 @@ describe('perf-cdp startChrome abort', { skip: process.platform === 'win32' }, (
     });
   }
 
-  it('rejects pending and later calls on abort, leaving stop() to reap', async t => {
+  it('rejects pending and later calls on abort, leaving stop() to reap', bounded, async t => {
     const { stub, hung, assertReaped } = setup(t, 'hang-call', { hangOn: 'Runtime.evaluate' });
     const controller = new AbortController();
     const browser = await startChrome(stub, { signal: controller.signal });
