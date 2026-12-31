@@ -282,6 +282,56 @@ describe('createTradeLog', () => {
     await assert.rejects(() => asyncLog.snapshotAsync(), /corrupted.*recovery file may exist/);
   });
 
+  it('invalidates cache when a same-length backup atomically replaces the file between write completion and post-write stat', async (t) => {
+    const asyncLog = createTradeLog({ path: file, writeJSONAsync });
+    const trade = await asyncLog.add({ cost: 100, returnAmount: 150, direction: 'up', note: 'AAAA', exitTime: null });
+    const initialRaw = fs.readFileSync(file, 'utf8');
+    const restoredRaw = initialRaw.replace('"note": "AAAA"', '"note": "BBBB"');
+    assert.notEqual(restoredRaw, initialRaw);
+
+    const origStat = fs.promises.stat;
+    const { promise: statPaused, resolve: markStatPaused } = Promise.withResolvers();
+    const { promise: releaseStat, resolve: allowStatFinish } = Promise.withResolvers();
+    let intercepted = false;
+
+    t.mock.method(fs.promises, 'stat', async (p, ...args) => {
+      if (!intercepted && p === file && fs.readFileSync(file, 'utf8').includes('"note": "CCCC"')) {
+        intercepted = true;
+        markStatPaused();
+        await releaseStat;
+      }
+      return origStat.call(fs.promises, p, ...args);
+    });
+
+    const editPromise = asyncLog.update(trade.id, { note: 'CCCC' });
+    await statPaused;
+
+    // Atomically replace with a same-length restored backup (BBBB instead of CCCC) before post-write stat runs.
+    const writtenRaw = fs.readFileSync(file, 'utf8');
+    assert.equal(Buffer.byteLength(restoredRaw, 'utf8'), Buffer.byteLength(writtenRaw, 'utf8'));
+    const backupTmp = path.join(dir, 'restored-backup.tmp');
+    fs.writeFileSync(backupTmp, restoredRaw);
+    fs.renameSync(backupTmp, file);
+
+    allowStatFinish();
+    await editPromise;
+
+    // Cache must NOT associate the restored inode with stale CCCC data/revision.
+    const snap = await asyncLog.snapshotAsync();
+    assert.equal(snap.trades[0].note, 'BBBB');
+    assert.equal(snap.revision, sha16(restoredRaw));
+
+    // A subsequent unrelated direction update must preserve the restored BBBB note.
+    const afterDirectionEdit = await asyncLog.update(trade.id, { direction: 'down' });
+    assert.equal(afterDirectionEdit.direction, 'down');
+    assert.equal(afterDirectionEdit.note, 'BBBB');
+    const finalSnap = await asyncLog.snapshotAsync();
+    assert.equal(finalSnap.trades[0].note, 'BBBB');
+    assert.equal(finalSnap.trades[0].direction, 'down');
+    assert.equal(finalSnap.revision, sha16(fs.readFileSync(file, 'utf8')));
+    assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).trades[0].note, 'BBBB');
+  });
+
   it('single-pass summarize() preserves all 12 fields, rounding, null win rates, fees, and APP_SOURCE count', () => {
     assert.deepEqual(log.summarize([]), {
       totalCost: 0,

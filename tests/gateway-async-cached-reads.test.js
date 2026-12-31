@@ -678,5 +678,83 @@ describe('gateway async cached reads', () => {
       assert.equal(warmAfterRestore.body.revision, afterRestore.body.revision);
       assert.equal(readSpy.mock.callCount(), 1);
     });
+
+    it('preserves a same-length atomically restored backup that lands between write completion and post-write stat', async (t) => {
+      const tradesPath = path.join(tmpDir, 'updown-trades.json');
+      const tradeLog = createTradeLog({ path: tradesPath, writeJSONAsync });
+      const app = createFakeApp();
+      registerUpdownRoutes(app, {
+        updownService: { getTradeContext: () => ({}), getStatus: () => ({ priceSource: 'coinbase', stateSource: 'coinbase' }) },
+        tradeLog,
+        visionClient: /** @type {any} */ ({}),
+        readScorecardAnalysis: /** @type {any} */ (async () => ({})),
+        DATA_DIR: tmpDir,
+        providers: createProviderStore({ dataDir: tmpDir }),
+      });
+
+      const addRes = await invoke(app, 'POST /api/updown/trades', {
+        body: { cost: 100, returnAmount: 150, direction: 'up', note: 'AAAA' },
+      });
+      assert.equal(addRes.statusCode, 200);
+      const id = addRes.body.trade.id;
+
+      const initialRaw = fs.readFileSync(tradesPath, 'utf8');
+      const restoredRaw = initialRaw.replace('"note": "AAAA"', '"note": "BBBB"');
+      const restoredRevision = crypto.createHash('sha256').update(restoredRaw).digest('hex').slice(0, 16);
+
+      const origStat = fs.promises.stat;
+      /** @type {PromiseWithResolvers<void>} */
+      const { promise: statPaused, resolve: markStatPaused } = Promise.withResolvers();
+      /** @type {PromiseWithResolvers<void>} */
+      const { promise: releaseStat, resolve: allowStatFinish } = Promise.withResolvers();
+      let intercepted = false;
+
+      t.mock.method(fs.promises, 'stat', async (p, ...args) => {
+        if (!intercepted && p === tradesPath && fs.readFileSync(tradesPath, 'utf8').includes('"note": "CCCC"')) {
+          intercepted = true;
+          markStatPaused();
+          await releaseStat;
+        }
+        return origStat.call(fs.promises, p, ...args);
+      });
+
+      const putNotePromise = invoke(app, 'PUT /api/updown/trades/:id', {
+        params: { id: String(id) },
+        body: { note: 'CCCC' },
+      });
+      await statPaused;
+
+      // Atomically replace tradesPath with a same-length restored backup (BBBB) before post-write stat runs.
+      const writtenRaw = fs.readFileSync(tradesPath, 'utf8');
+      assert.equal(Buffer.byteLength(restoredRaw, 'utf8'), Buffer.byteLength(writtenRaw, 'utf8'));
+      const backupTmp = path.join(tmpDir, 'restored-backup.tmp');
+      fs.writeFileSync(backupTmp, restoredRaw);
+      fs.renameSync(backupTmp, tradesPath);
+
+      allowStatFinish();
+      const putNoteRes = await putNotePromise;
+      assert.equal(putNoteRes.statusCode, 200);
+
+      // GET must observe the restored BBBB note and its exact revision (not stale CCCC).
+      const getAfterRestore = await assertNoSyncFs(t, () => invoke(app, 'GET /api/updown/trades'));
+      assert.equal(getAfterRestore.statusCode, 200);
+      assert.equal(getAfterRestore.body.items[0].note, 'BBBB');
+      assert.equal(getAfterRestore.body.revision, restoredRevision);
+
+      // A subsequent unrelated direction update must preserve the restored BBBB note.
+      const putDirRes = await assertNoSyncFs(t, () => invoke(app, 'PUT /api/updown/trades/:id', {
+        params: { id: String(id) },
+        body: { direction: 'down' },
+      }));
+      assert.equal(putDirRes.statusCode, 200);
+      assert.equal(putDirRes.body.trade.direction, 'down');
+      assert.equal(putDirRes.body.trade.note, 'BBBB');
+
+      const finalGet = await assertNoSyncFs(t, () => invoke(app, 'GET /api/updown/trades'));
+      assert.equal(finalGet.statusCode, 200);
+      assert.equal(finalGet.body.items[0].direction, 'down');
+      assert.equal(finalGet.body.items[0].note, 'BBBB');
+      assert.equal(JSON.parse(fs.readFileSync(tradesPath, 'utf8')).trades[0].note, 'BBBB');
+    });
   });
 });

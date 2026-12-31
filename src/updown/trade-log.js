@@ -17,7 +17,7 @@ const hashRevision = (content) => crypto.createHash('sha256').update(content).di
 const EMPTY_REVISION = hashRevision('[]');
 
 /**
- * @param {{ path: string, writeJSON?: (path: string, data: any) => void | Promise<void>, writeJSONAsync?: (path: string, data: any) => Promise<void> }} deps
+ * @param {{ path: string, writeJSON?: (path: string, data: any) => void | Promise<any>, writeJSONAsync?: (path: string, data: any) => Promise<any> }} deps
  */
 const createTradeLog = ({ path: tradesPath, writeJSON, writeJSONAsync }) => {
   const persist = writeJSONAsync ?? writeJSON ?? defaultWriteJSONAsync;
@@ -168,35 +168,57 @@ const createTradeLog = ({ path: tradesPath, writeJSON, writeJSONAsync }) => {
   };
 
   /**
-   * Persist `nextData` and populate `cache` directly from the post-write stat
-   * when the on-disk byte length matches pretty-printed JSON (`writeJSONAsync`).
-   * Custom compact writers fall back to `cache = null` so the next read hashes
-   * the exact on-disk bytes.
+   * Persist `nextData` and populate `cache` directly only when the default
+   * atomic writer (`writeJSONAsync`) returned the published file's `fs.Stats`
+   * and the post-write `stat(tradesPath)` proves `tradesPath` still resolves
+   * to that exact published inode (same `dev`, `ino`, `size`, `mtimeMs`).
+   * Custom writers or interleaved external replacements clear `cache = null`
+   * so the next read re-reads and hashes the on-disk bytes.
    * @param {{ trades: any[], nextId: number }} nextData
    */
   const persistAndRefreshCache = async (nextData) => {
     const epoch = ++writeEpoch;
     inFlight = null;
+    let publishedStat;
     try {
-      await persist(tradesPath, nextData);
+      publishedStat = await persist(tradesPath, nextData);
     } catch (err) {
       cache = null;
       throw err;
     }
-    const serializedData = JSON.stringify(nextData, null, 2);
-    try {
-      const stat = await fs.promises.stat(tradesPath);
-      if (writeEpoch === epoch && stat.size === Buffer.byteLength(serializedData, 'utf8')) {
-        cache = {
-          signature: fileSignature(stat),
-          data: nextData,
-          revision: hashRevision(serializedData),
-          summary: null,
-        };
-        return;
+    if (
+      writeEpoch === epoch &&
+      persist === defaultWriteJSONAsync &&
+      publishedStat &&
+      typeof publishedStat.dev === 'number' &&
+      typeof publishedStat.ino === 'number' &&
+      publishedStat.ino > 0 &&
+      typeof publishedStat.size === 'number' &&
+      typeof publishedStat.mtimeMs === 'number'
+    ) {
+      const serializedData = JSON.stringify(nextData, null, 2);
+      if (publishedStat.size === Buffer.byteLength(serializedData, 'utf8')) {
+        try {
+          const stat = await fs.promises.stat(tradesPath);
+          if (
+            writeEpoch === epoch &&
+            stat.dev === publishedStat.dev &&
+            stat.ino === publishedStat.ino &&
+            stat.size === publishedStat.size &&
+            stat.mtimeMs === publishedStat.mtimeMs
+          ) {
+            cache = {
+              signature: fileSignature(stat),
+              data: nextData,
+              revision: hashRevision(serializedData),
+              summary: null,
+            };
+            return;
+          }
+        } catch {
+          // Missing file (e.g. virtual-fs test mocks) or transient stat error: clear cache.
+        }
       }
-    } catch {
-      // Missing file (e.g. virtual-fs test mocks) or transient stat error: clear cache.
     }
     if (writeEpoch === epoch) cache = null;
   };
