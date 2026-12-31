@@ -428,10 +428,12 @@ const getConfiguredExchanges = () => {
 const applyFundBlockMutation = (exchange, pair, mutator) => (config) => {
   if (!config.exchanges) config.exchanges = {};
 
-  // Seed DEFAULTS for brand-new exchange entries (preserves legacy behavior:
-  // creating a new exchange block starts from DEFAULTS).
   const isNew = !config.exchanges[exchange];
-  const block = isNew ? { ...DEFAULTS } : config.exchanges[exchange];
+  // A new exchange holds only the requested fund. The default pair keeps the
+  // flat DEFAULTS-seeded layout; normalizing that seed for any other pair would
+  // also create a DEFAULTS.productId fund (#3663).
+  const seed = pair === DEFAULTS.productId ? { ...DEFAULTS } : { pairs: { [pair]: { productId: pair } } };
+  const block = /** @type {Record<string, any>} */ (isNew ? seed : config.exchanges[exchange]);
 
   // If the block is in legacy flat form AND the target pair is the legacy
   // pair (or no pairs map exists yet), update in place to avoid converting
@@ -459,8 +461,9 @@ const applyFundBlockMutation = (exchange, pair, mutator) => (config) => {
  * @param {string} exchange
  * @param {string} pair - Pair name
  * @param {(fundBlock: Object, isNewExchange: boolean) => Object} mutator -
- *   Receives the current fund block (DEFAULTS-seeded when the exchange entry
- *   is brand-new) and returns its full replacement.
+ *   Receives the current fund block and returns its full replacement. When the
+ *   exchange entry is brand-new that block is DEFAULTS for DEFAULTS.productId,
+ *   otherwise only `{ productId: pair }`.
  * @returns {MultiExchangeConfig} Updated full configuration
  */
 const mutateFundBlock = (exchange, pair, mutator) => mutateConfig(applyFundBlockMutation(exchange, pair, mutator));

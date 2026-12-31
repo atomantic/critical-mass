@@ -69,7 +69,7 @@ const EXCHANGE_FIELD_CONFIGS = {
   },
 }
 
-function KeysConfig({ exchange, funds = [], onSave }) {
+function KeysConfig({ exchange, funds = [], onSave, onDelete }) {
   // Local edit state — what the operator is typing. The server never echoes back
   // secret values, so this always starts blank regardless of stored state.
   const [keys, setKeys] = useState({})
@@ -236,7 +236,7 @@ function KeysConfig({ exchange, funds = [], onSave }) {
       focusFirstFieldAfterDeleteRef.current = true
       notify('success', 'API keys deleted successfully!')
       await fetchKeys()
-      onSave?.()
+      onDelete?.()
     } finally {
       writePendingRef.current = false
       setWritePending(false)

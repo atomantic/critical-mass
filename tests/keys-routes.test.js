@@ -55,9 +55,30 @@ describe('API key routes', () => {
   // re-register it on the app (the later registration replaces the handler). The
   // productId must differ from the default test config so the assertions prove the
   // mock was used.
-  const withFundConfig = (app, productId) => {
-    mock.method(require('../src/config/config-utils'), 'getFundConfig', () => ({ productId }));
+  const withFundConfig = (app, productId) => withExchangeFunds(app, [productId]);
+
+  // Stubs the configured funds on the exchange (getFundsForExchange) and the fund
+  // config the route reads (getFundConfig). With no funds, getFundConfig reports the
+  // global BTC-USDC default, which the route must ignore (issue #3664).
+  const withExchangeFunds = (app, productIds) => {
+    const configUtils = require('../src/config/config-utils');
+    mock.method(configUtils, 'getFundsForExchange', () => productIds);
+    mock.method(configUtils, 'getFundConfig', () => ({ productId: productIds[0] ?? 'BTC-USDC' }));
     getRegisterKeysRoutes()(app, { writeJSON: () => {} });
+  };
+
+  // Stubs the exchange adapter and records the currency each balance query asks for.
+  const stubBalanceQuery = () => {
+    /** @type {string[]} */
+    const requested = [];
+    mock.method(require('../src/adapters'), 'getAdapter', () => ({
+      hasValidKeys: () => true,
+      getAccountBalance: async (currency) => {
+        requested.push(currency);
+        return { currency, amount: 1 };
+      },
+    }));
+    return requested;
   };
 
   beforeEach(() => {
@@ -627,6 +648,61 @@ describe('API key routes', () => {
 
       assert.equal(res.body.exchange, 'crypto.com');
       assert.equal(res.body.quoteCurrency, 'USDC');
+    });
+
+    // Issue #3664: with no fund on the exchange, the test must use that exchange's
+    // native quote currency and must not borrow the global BTC-USDC default.
+    for (const [exchange, currency] of [['coinbase', 'USDC'], ['gemini', 'USD'], ['cryptocom', 'USD']]) {
+      it(`uses ${currency} and names no pair with no fund on ${exchange} (issue #3664)`, async () => {
+        const app = createFakeApp();
+        withExchangeFunds(app, []);
+        const requested = stubBalanceQuery();
+
+        const res = await invoke(app, 'POST /api/:exchange/test-connection', { params: { exchange } });
+
+        assert.equal(res.statusCode, 200);
+        assert.deepEqual(requested, [currency]);
+        assert.equal(res.body.quoteCurrency, currency);
+        assert.equal(res.body.productId, '');
+      });
+    }
+
+    it('reports USD for a gemini fund quoted in USDC and keeps its productId (issue #3664)', async () => {
+      const app = createFakeApp();
+      withExchangeFunds(app, ['BTCUSDC']);
+      const requested = stubBalanceQuery();
+
+      const res = await invoke(app, 'POST /api/:exchange/test-connection', {
+        params: { exchange: 'gemini' },
+      });
+
+      assert.equal(res.statusCode, 200);
+      assert.deepEqual(requested, ['USD']);
+      assert.equal(res.body.quoteCurrency, 'USD');
+      assert.equal(res.body.productId, 'BTCUSDC');
+    });
+
+    it('keeps the configured fund productId and quote for existing funds (issue #3664)', async () => {
+      const cases = [
+        { exchange: 'coinbase', productId: 'DOGE-USDC', currency: 'USDC' },
+        { exchange: 'gemini', productId: 'BTCUSD', currency: 'USD' },
+        { exchange: 'cryptocom', productId: 'CRO_USD', currency: 'USD' },
+      ];
+      for (const { exchange, productId, currency } of cases) {
+        const app = createFakeApp();
+        withExchangeFunds(app, [productId]);
+        const requested = stubBalanceQuery();
+
+        const res = await invoke(app, 'POST /api/:exchange/test-connection', {
+          params: { exchange },
+        });
+
+        assert.equal(res.statusCode, 200, exchange);
+        assert.deepEqual(requested, [currency], exchange);
+        assert.equal(res.body.quoteCurrency, currency, exchange);
+        assert.equal(res.body.productId, productId, exchange);
+        mock.restoreAll();
+      }
     });
   });
 

@@ -203,9 +203,11 @@ const createGateway = () => {
     if (!/^[a-z0-9_-]+$/.test(exchange)) {
       return res.status(400).json({ success: false, error: `Invalid exchange name: ${exchange}` });
     }
-    const configuredExchanges = getConfiguredExchanges();
-    if (!configuredExchanges.includes(exchange)) {
-      return res.status(400).json({ success: false, error: `Unknown exchange: ${exchange}. Configured: ${configuredExchanges.join(', ')}` });
+    // Supported exchanges pass before they are configured, so keys and a first
+    // fund can be added; configured names cover custom configs.
+    const knownExchanges = new Set([...exchanges.map(({ name }) => name), ...getConfiguredExchanges()]);
+    if (!knownExchanges.has(exchange)) {
+      return res.status(400).json({ success: false, error: `Unknown exchange: ${exchange}. Supported: ${[...knownExchanges].join(', ')}` });
     }
     next();
   });
