@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
 const { instrument, auditOutcome, main } = require('../scripts/perf-browser-audit');
 const { aggregate } = require('../scripts/lib/perf-metrics');
+const { waitForFile } = require('./helpers/marker-file');
 
 function driver() {
   const browser = new EventEmitter();
@@ -163,4 +164,239 @@ describe('real disposable browser fixture', () => {
     assert.equal(fs.existsSync(dir), false);
   });
 
+  it('stops the in-flight UI build and removes its copy when aborted', async t => {
+    const fs = require('node:fs');
+    const os = require('node:os');
+    const path = require('node:path');
+    const { startBrowserFixture } = require('../scripts/lib/perf-browser-fixture');
+    const { isProcessRunning } = require('../scripts/lib/process-group');
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-perf-build-test-'));
+    let pid;
+    t.after(() => {
+      if (pid && isProcessRunning(pid)) process.kill(pid, 'SIGKILL');
+      fs.rmSync(root, { recursive: true, force: true });
+    });
+    const marker = path.join(root, 'building');
+    const viteBin = hangingBuild(root, marker);
+    const mkdtemp = fs.mkdtempSync;
+    let dir;
+    t.mock.method(fs, 'mkdtempSync', function (...args) {
+      dir = mkdtemp.apply(this, args);
+      return dir;
+    });
+    const controller = new AbortController();
+    const started = assert.rejects(startBrowserFixture({ viteBin, signal: controller.signal }), { name: 'AbortError' });
+    pid = Number(await waitForFile(marker));
+    controller.abort();
+    await started;
+    assert.equal(isProcessRunning(pid), false);
+    assert.equal(fs.existsSync(dir), false);
+  });
+
+  it('stops a gateway that just started and removes its copy when aborted', async t => {
+    const fs = require('node:fs');
+    const { startBrowserFixture } = require('../scripts/lib/perf-browser-fixture');
+    const mkdtemp = fs.mkdtempSync;
+    let dir;
+    t.mock.method(fs, 'mkdtempSync', function (...args) {
+      dir = mkdtemp.apply(this, args);
+      return dir;
+    });
+    const controller = new AbortController();
+    const realFetch = globalThis.fetch;
+    let sessionUrl;
+    t.mock.method(globalThis, 'fetch', async (url, init) => {
+      const response = await realFetch(url, init);
+      if (response.ok) { sessionUrl = url; controller.abort(); }
+      return response;
+    });
+    await assert.rejects(startBrowserFixture({ ...options, signal: controller.signal }), { name: 'AbortError' });
+    await assert.rejects(realFetch(sessionUrl), 'the gateway must no longer listen');
+    assert.equal(fs.existsSync(dir), false);
+  });
+});
+
+/** A stand-in Vite CLI that reports its pid and never finishes. */
+function hangingBuild(root, marker) {
+  const fs = require('node:fs');
+  const script = require('node:path').join(root, 'hanging-build.cjs');
+  fs.writeFileSync(script, `const fs = require('node:fs');
+fs.writeFileSync(${JSON.stringify(marker + '.tmp')}, String(process.pid));
+fs.renameSync(${JSON.stringify(marker + '.tmp')}, ${JSON.stringify(marker)});
+setInterval(() => {}, 1000);
+`);
+  return script;
+}
+
+// The entry scripts run in their own process, so a real signal reaches their handlers.
+describe('harness entry scripts on a termination signal', { skip: process.platform === 'win32' }, () => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const { spawn } = require('node:child_process');
+  const { once } = require('node:events');
+  const { isProcessRunning } = require('../scripts/lib/process-group');
+  const { createStubChrome } = require('./helpers/stub-chrome');
+  const SMOKE = require.resolve('../scripts/admin-react19-browser-smoke');
+  const AUDIT = require.resolve('../scripts/perf-browser-audit');
+
+  /**
+   * Run `main(...args)` of an entry script with a private TMPDIR and a stub
+   * Chrome, recording the pid of every child it spawns.
+   */
+  function harness(t, chrome) {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-signal-test-'));
+    const tmp = path.join(root, 'tmp');
+    fs.mkdirSync(tmp);
+    const pidFile = path.join(root, 'pids');
+    fs.writeFileSync(pidFile, '');
+    const marker = path.join(root, 'hung');
+    const release = path.join(root, 'release');
+    const stub = createStubChrome(root, {
+      stateFile: path.join(root, 'state.json'), markerFile: marker, ...chrome,
+      ...(chrome.holdOnStop ? { releaseFile: release } : {}),
+    });
+    let child;
+    let output = '';
+    const pids = () => {
+      const spawned = fs.readFileSync(pidFile, 'utf8').split('\n').filter(Boolean).map(Number);
+      // The stub's helper is a grandchild, known only from its marker.
+      if (fs.existsSync(marker) && chrome.mode.startsWith('hang')) {
+        const { helperPid } = JSON.parse(fs.readFileSync(marker, 'utf8'));
+        if (helperPid) spawned.push(helperPid);
+      }
+      return spawned;
+    };
+    t.after(async () => {
+      if (child && child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+      for (const pid of pids()) if (isProcessRunning(pid)) process.kill(pid, 'SIGKILL');
+      fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    });
+    return {
+      root, marker, release,
+      start(script, args, chromePath = stub, preamble = '') {
+        const runner = path.join(root, 'runner.cjs');
+        fs.writeFileSync(runner, `const fs = require('node:fs');
+const childProcess = require('node:child_process');
+const spawn = childProcess.spawn;
+childProcess.spawn = (...args) => {
+  const child = spawn(...args);
+  if (child.pid) fs.appendFileSync(${JSON.stringify(pidFile)}, child.pid + '\\n');
+  return child;
+};${preamble}
+require(${JSON.stringify(script)}).main(...${JSON.stringify(args)}).then(code => { process.exitCode = code; });
+`);
+        child = spawn(process.execPath, [runner], {
+          env: { ...process.env, TMPDIR: tmp, CM_PERF_CHROME: chromePath }, stdio: ['ignore', 'pipe', 'pipe'],
+        });
+        for (const stream of [child.stdout, child.stderr]) stream.on('data', chunk => { output += chunk; });
+        // Bounded, so a script that ignores the signal fails here and the hook below kills it.
+        const exit = once(child, 'close', { signal: AbortSignal.timeout(30000) });
+        return {
+          child, exit,
+          reached: file => waitForFile(file, () => (child.exitCode !== null ? `script exited ${child.exitCode}: ${output}` : null)),
+          output: () => output,
+        };
+      },
+      assertNothingLeft(expectedChildren) {
+        const owned = pids();
+        assert.ok(owned.length >= expectedChildren, `expected ${expectedChildren} recorded processes, got ${owned.length}`);
+        assert.deepEqual(owned.filter(isProcessRunning), [], 'no child process may survive');
+        assert.deepEqual(fs.readdirSync(tmp).filter(name => name.startsWith('cm-')), [], 'no temp directory may survive');
+      },
+    };
+  }
+
+  const exitCode = signal => 128 + os.constants.signals[signal];
+  const quickBuild = root => {
+    const script = path.join(root, 'quick-build.cjs');
+    fs.writeFileSync(script, '');
+    return script;
+  };
+
+  it('smoke: cleans up when interrupted during the UI build', async t => {
+    const h = harness(t, { mode: 'hang' });
+    const run = h.start(SMOKE, [{ buildScript: hangingBuild(h.root, h.marker) }]);
+    await run.reached(h.marker);
+    run.child.kill('SIGINT');
+    assert.deepEqual(await run.exit, [exitCode('SIGINT'), null], run.output());
+    h.assertNothingLeft(1);
+  });
+
+  for (const [step, signal, chrome] of [
+    ['Chrome startup', 'SIGTERM', { mode: 'hang' }],
+    ['a DevTools call', 'SIGHUP', { mode: 'hang-call', hangOn: 'Page.navigate' }],
+  ]) {
+    it(`smoke: cleans up when interrupted during ${step}`, async t => {
+      const h = harness(t, chrome);
+      const run = h.start(SMOKE, [{ buildScript: quickBuild(h.root) }]);
+      await run.reached(h.marker);
+      run.child.kill(signal);
+      assert.deepEqual(await run.exit, [exitCode(signal), null], run.output());
+      h.assertNothingLeft(3);
+    });
+  }
+
+  it('smoke: a second signal does not cut cleanup short', async t => {
+    const h = harness(t, { mode: 'hang', holdOnStop: true });
+    const run = h.start(SMOKE, [{ buildScript: quickBuild(h.root) }]);
+    await run.reached(h.marker);
+    run.child.kill('SIGINT');
+    await run.reached(h.release + '.term'); // cleanup is now waiting on Chrome
+    run.child.kill('SIGTERM');
+    run.child.kill('SIGINT');
+    fs.writeFileSync(h.release, '');
+    assert.deepEqual(await run.exit, [exitCode('SIGINT'), null], run.output());
+    h.assertNothingLeft(3);
+  });
+
+  it('smoke: an interrupted run still reports a temp directory it could not remove', async t => {
+    const h = harness(t, { mode: 'hang' });
+    const run = h.start(SMOKE, [{ buildScript: hangingBuild(h.root, h.marker) }], undefined, `
+const rmSync = fs.rmSync;
+fs.rmSync = (target, options) => {
+  if (String(target).includes('cm-react19-smoke-')) throw new Error('synthetic removal failure');
+  return rmSync(target, options);
+};`);
+    await run.reached(h.marker);
+    run.child.kill('SIGINT');
+    assert.deepEqual(await run.exit, [exitCode('SIGINT'), null], run.output());
+    assert.match(run.output(), /Smoke fixture cleanup failed[\s\S]*synthetic removal failure/);
+  });
+
+  it('smoke: an ordinary failure still exits 1 with its message', async t => {
+    const h = harness(t, { mode: 'hang' });
+    const run = h.start(SMOKE, [{ buildScript: quickBuild(h.root) }], path.join(h.root, 'no-chrome'));
+    assert.deepEqual(await run.exit, [1, null]);
+    assert.match(run.output(), /Chrome unavailable;/);
+    h.assertNothingLeft(1);
+  });
+
+  it('audit: a first signal during cleanup still reports an interrupted run', async t => {
+    const h = harness(t, { mode: 'partial-port', holdOnStop: true });
+    const viteBin = path.join(h.root, 'failing-build.cjs');
+    fs.writeFileSync(viteBin, 'process.exit(1);');
+    const run = h.start(AUDIT, [[], { fixtureOptions: { viteBin } }]);
+    await run.reached(h.release + '.term'); // the run has ended and is stopping Chrome
+    run.child.kill('SIGINT');
+    fs.writeFileSync(h.release, '');
+    assert.deepEqual(await run.exit, [exitCode('SIGINT'), null], run.output());
+    assert.match(run.output(), /interrupted by SIGINT/);
+    h.assertNothingLeft(2);
+  });
+
+  for (const [step, signal, chrome, children] of [
+    ['Chrome startup', 'SIGINT', { mode: 'hang' }, 2],
+    ['the scenario, with the gateway running', 'SIGTERM', { mode: 'hang-call', hangOn: 'Runtime.evaluate' }, 3],
+  ]) {
+    it(`audit: cleans up when interrupted during ${step}`, async t => {
+      const h = harness(t, chrome);
+      const run = h.start(AUDIT, [[], { fixtureOptions: { fills: 300, buildUi: false } }]);
+      await run.reached(h.marker);
+      run.child.kill(signal);
+      assert.deepEqual(await run.exit, [exitCode(signal), null], run.output());
+      assert.match(run.output(), new RegExp(`interrupted by ${signal}`));
+      h.assertNothingLeft(children);
+    });
+  }
 });
