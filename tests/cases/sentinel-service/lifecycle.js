@@ -226,7 +226,7 @@ describe('Sentinel seen-item pruning (issue #1403)', () => {
       getSentinelConfig: () => config,
       fetchAllFeeds,
     });
-    return { service, writes };
+    return { service, writes, config };
   };
   const item = (guid, source) => ({
     guid, title: 'Trading halt', description: 'halt', source,
@@ -273,6 +273,88 @@ describe('Sentinel seen-item pruning (issue #1403)', () => {
     };
     await service.forcePoll();
     assert.deepEqual(service.getAlerts().map(alert => alert.source), ['A']);
+  });
+
+  const noItems = async () => ({ items: [], enabled: 1, succeeded: 1, failed: 0, failures: [] });
+
+  it('prunes expired seen items of a feed removed from config during a poll', async () => {
+    const old = Date.now() - 8 * DAY;
+    const saved = {
+      alerts: [],
+      seenGuids: { gone: { ts: old, source: 'C' }, listed: { ts: old, source: 'A' } },
+      lastSuccessfulFetchAt: new Date().toISOString(),
+    };
+    const { service, writes } = mk([{ name: 'A' }], saved, noItems);
+    await service.forcePoll();
+    const seen = writes.at(-1).seenGuids;
+    assert.equal(seen.gone, undefined);
+    assert.equal(seen.listed, undefined);
+    assert.equal(service.getStatus().seenItems, 0);
+  });
+
+  it('prunes expired seen items of removed feeds on applyConfig and persists the change', async () => {
+    const old = Date.now() - 8 * DAY;
+    const saved = {
+      alerts: [],
+      seenGuids: { gone: { ts: old, source: 'C' }, other: { ts: old, source: 'D' }, fresh: { ts: Date.now() - DAY, source: 'C' } },
+      lastSuccessfulFetchAt: new Date().toISOString(),
+    };
+    const { service, writes, config } = mk([{ name: 'A' }], saved, noItems);
+    config.feeds = [{ name: 'A' }];
+    service.applyConfig();
+    const seen = writes.at(-1).seenGuids;
+    assert.equal(seen.gone, undefined);
+    assert.equal(seen.other, undefined);
+    assert.ok(seen.fresh, 'entries under 7 days stay');
+    assert.equal(service.getStatus().running, false);
+  });
+
+  it('prunes removed-feed items on applyConfig when the last feed is removed', async () => {
+    const old = Date.now() - 8 * DAY;
+    const saved = {
+      alerts: [],
+      seenGuids: { gone: { ts: old, source: 'A' } },
+      lastSuccessfulFetchAt: new Date().toISOString(),
+    };
+    const { service, writes, config } = mk([{ name: 'A' }], saved, noItems);
+    config.feeds = [];
+    service.applyConfig();
+    assert.equal(writes.at(-1).seenGuids.gone, undefined);
+    assert.equal(Object.keys(writes.at(-1).seenGuids).length, 0);
+  });
+
+  it('prunes removed-feed items on applyConfig while the service is disabled', async () => {
+    const old = Date.now() - 8 * DAY;
+    const saved = {
+      alerts: [],
+      seenGuids: { gone: { ts: old, source: 'C' } },
+      lastSuccessfulFetchAt: new Date().toISOString(),
+    };
+    const { service, writes, config } = mk([{ name: 'A' }], saved, noItems);
+    config.enabled = false;
+    config.feeds = [{ name: 'A' }];
+    service.applyConfig();
+    assert.equal(writes.at(-1).seenGuids.gone, undefined);
+  });
+
+  it('keeps expired items of configured, failing, and legacy entries on applyConfig', async () => {
+    const old = Date.now() - 8 * DAY;
+    const saved = {
+      alerts: [],
+      seenGuids: {
+        failing: { ts: old, source: 'B' },
+        disabled: { ts: old, source: 'D' },
+        legacy: old,
+      },
+      lastSuccessfulFetchAt: new Date().toISOString(),
+    };
+    const { service, writes, config } = mk([{ name: 'A' }, { name: 'B' }, { name: 'D', enabled: false }], saved, noItems);
+    config.feeds = [{ name: 'A' }, { name: 'B' }, { name: 'D', enabled: false }];
+    service.applyConfig();
+    const seen = writes.at(-1).seenGuids;
+    assert.ok(seen.failing, 'a configured feed keeps its entries');
+    assert.ok(seen.disabled, 'a configured but disabled feed keeps its entries');
+    assert.ok(seen.legacy, 'entries with no recorded feed are kept outside a poll');
   });
 });
 
