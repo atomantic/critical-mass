@@ -73,6 +73,16 @@ const isQuietHours = (quietHours, now = new Date()) => {
   return hour >= start && hour < end;
 };
 
+/** @returns {boolean} Whether both Telegram credentials are set. */
+const hasCredentials = (telegram) => Boolean(telegram.botToken && telegram.chatId);
+
+/**
+ * Whether anything may be sent: notifications are on and Telegram is configured.
+ * @param {Object} config - Full notification config (`getNotificationConfig()` shape)
+ * @returns {boolean}
+ */
+const canSend = (config) => config.enabled && hasCredentials(config.telegram);
+
 /**
  * Whether the operator wants this event type at all, now or in the quiet-hours
  * digest.
@@ -81,8 +91,7 @@ const isQuietHours = (quietHours, now = new Date()) => {
  * @returns {boolean}
  */
 const isEventEnabled = (config, eventType) => {
-  if (!config.enabled) return false;
-  if (!config.telegram.botToken || !config.telegram.chatId) return false;
+  if (!canSend(config)) return false;
 
   const switchKey = resolveNotificationEventKey(eventType);
 
@@ -269,6 +278,10 @@ const createNotifier = ({ sleep = defaultSleep, onStatsChanged = () => {}, reque
    * @returns {Promise<{ok: boolean, retryable?: boolean, retryAfterMs?: number, plainTextRetry?: boolean, status?: number|string, desc?: string}>}
    */
   const attemptTelegramSend = async (text, markdown, telegram = config.telegram) => {
+    // Credentials can be cleared while a batch or digest is still being sent.
+    if (!hasCredentials(telegram)) {
+      return { ok: false, status: 'not-configured', desc: 'Bot token or chat ID is not set', retryable: false };
+    }
     // The token shows up raw, percent-encoded, and in the URL form (encoded, with
     // the ':' after the bot id restored). Failure text is scrubbed of all three.
     const encodedToken = encodeURIComponent(telegram.botToken);
@@ -631,7 +644,7 @@ const createNotifier = ({ sleep = defaultSleep, onStatsChanged = () => {}, reque
    * Build and send daily summary
    */
   const sendDailySummary = async () => {
-    if (!config.enabled || !config.telegram.botToken || !config.telegram.chatId) return true;
+    if (!canSend(config)) return true;
 
     const date = new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
     const summary = await buildDailySummary({ requestStatus, logger: notifierLogger });
@@ -666,7 +679,7 @@ const createNotifier = ({ sleep = defaultSleep, onStatsChanged = () => {}, reque
       return;
     }
 
-    if (!config.telegram.botToken || !config.telegram.chatId) {
+    if (!hasCredentials(config.telegram)) {
       notifierLogger.info('ℹ️ 📨 Notifications enabled but Telegram not configured', {
         action: 'start',
         transport: 'telegram',
@@ -713,9 +726,9 @@ const createNotifier = ({ sleep = defaultSleep, onStatsChanged = () => {}, reque
     }
 
     // Held messages stay saved for the next start; switching notifications off
-    // discards them.
+    // or clearing the Telegram credentials discards them.
     clearQuietTimer();
-    if (!config.enabled && held.length > 0) {
+    if (!canSend(config) && held.length > 0) {
       held = [];
       heldDropped = 0;
       persistHeld();
@@ -778,7 +791,7 @@ const createNotifier = ({ sleep = defaultSleep, onStatsChanged = () => {}, reque
 
     if (config.enabled && !wasRunning) {
       start();
-    } else if (!config.enabled && wasRunning) {
+    } else if (!canSend(config) && wasRunning) {
       stop();
     } else if (wasRunning) {
       // Already running: `start()` only re-subscribes/reschedules on an
@@ -802,7 +815,7 @@ const createNotifier = ({ sleep = defaultSleep, onStatsChanged = () => {}, reque
   const sendTest = (draft) => trackSend((async () => {
     const telegram = { ...getNotificationConfig().telegram, ...draft };
 
-    if (!telegram.botToken || !telegram.chatId) {
+    if (!hasCredentials(telegram)) {
       return { success: false, error: 'Bot token and chat ID are required' };
     }
 

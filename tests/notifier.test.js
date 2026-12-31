@@ -1228,6 +1228,62 @@ describe('createNotifier() integration (fs-mocked config, stubbed fetch)', () =>
     assert.equal(notifier.getStats().queueDepth, 0);
   });
 
+  // issue #3725 — clearing the Telegram credentials with notifications left on.
+  for (const field of ['botToken', 'chatId']) {
+    it(`discards held events and sends nothing once ${field} is cleared, until it is saved again (#3725)`, async (t) => {
+      enableNightTimers(t);
+      setupFsMocks(QUIET_CONFIG);
+      keepStateFileReal();
+      const calls = stubFetch();
+      notifier = createNotifier();
+      notifier.start();
+      emit('buy_filled', 'HELD-BEFORE-CLEAR');
+
+      // Quiet hours are over too, so a notifier still running would send the digest now.
+      setupFsMocks({ ...RUNNING_CONFIG, telegram: { ...RUNNING_CONFIG.telegram, [field]: '' } });
+      keepStateFileReal();
+      notifier.updateConfig();
+      await notifier.stop();
+      assert.equal(calls.length, 0);
+      assert.equal(notifier.getStats().isRunning, false);
+      assert.deepEqual(JSON.parse(fs.readFileSync(STATE_FILE, 'utf8')).held, []);
+
+      setupFsMocks(RUNNING_CONFIG);
+      keepStateFileReal();
+      notifier.updateConfig();
+      emit('buy_filled', 'AFTER-SAVE');
+      t.mock.timers.tick(RUNNING_CONFIG.rateLimitMs);
+      await flushMicrotasks();
+      assert.equal(calls.length, 1);
+      assert.match(calls[0].body.text, /AFTER-SAVE/);
+      assert.doesNotMatch(calls[0].body.text, /HELD-BEFORE-CLEAR/);
+    });
+  }
+
+  it('makes no further request for a digest in flight or a queued event when the credentials are cleared (#3725)', async (t) => {
+    enableNightTimers(t);
+    setupFsMocks(QUIET_CONFIG);
+    // Only the first request hangs, so an unwanted later one fails the count instead of the run.
+    const first = Promise.withResolvers();
+    let requests = 0;
+    const calls = stubFetch(() => (requests++ === 0 ? first.promise : Promise.resolve(Response.json({}))));
+    notifier = createNotifier();
+    notifier.start();
+    emit('buy_filled', 'a'.repeat(2500));
+    emit('buy_filled', 'b'.repeat(2500));
+    t.mock.timers.tick(5 * HOUR_MS);
+    await flushMicrotasks();
+    assert.equal(calls.length, 1, 'the first digest batch is in flight');
+    emit('buy_filled', 'QUEUED');
+
+    setupFsMocks({ ...RUNNING_CONFIG, telegram: { botToken: '', chatId: '' } });
+    notifier.updateConfig();
+    first.resolve(Response.json({}));
+    await notifier.stop();
+    assert.equal(calls.length, 1);
+    assert.equal(notifier.getStats().queueDepth, 0);
+  });
+
   it('keeps the digest until Telegram accepts it', async (t) => {
     enableNightTimers(t);
     setupFsMocks(QUIET_CONFIG);
