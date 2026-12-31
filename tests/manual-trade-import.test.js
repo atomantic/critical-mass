@@ -977,6 +977,144 @@ describe('Manual Trade Import', () => {
     });
   });
 
+  describe('importBuy of a buy the ledger already sold, with no trade record (#3655)', () => {
+    const fill = (id, side, size) => [makeFill({ tradeId: `${id}-fill`, side, price: side === 'buy' ? 90000 : 100000, size })];
+    const orders = { 'sell-1': { status: 'FILLED', side: 'sell' } };
+    const adapterFor = (sellSize = 0.004) => createFakeAdapter({
+      fillsByOrder: { 'buy-1': fill('buy-1', 'buy', 0.004), 'sell-1': fill('sell-1', 'sell', sellSize) },
+      orders,
+    });
+    const pairIds = { buyOrderId: 'buy-1', sellOrderId: 'sell-1' };
+    const ledgerFile = () => path.join(fundPaths.resolveFundDataDir(EXCHANGE, PAIR), 'fill-ledger.json');
+    const readLedgerBytes = () => fs.readFileSync(ledgerFile(), 'utf8');
+
+    /** A paired import that links the ledger, then fails to save its record. */
+    const failPairedImport = async (sellSize) => {
+      const addPairedTrade = store.addPairedTrade;
+      const records = store.getAll().length;
+      store.addPairedTrade = () => {
+        store.addPairedTrade = addPairedTrade;
+        throw new Error('ENOSPC');
+      };
+      await assert.rejects(createImporter({ adapter: adapterFor(sellSize) }).importPair(pairIds), /ENOSPC/);
+      assert.equal(fillLedger.getFillsForOrder('buy-1')[0].sellOrderId, 'sell-1');
+      assert.equal(store.getAll().length, records);
+    };
+
+    /** Import the buy and record what it injected. */
+    const importBuy = async ({ createBody = true, adapter = adapterFor() } = {}) => {
+      const injected = [];
+      const injectBody = async (body) => { injected.push(body); return { success: true }; };
+      const result = await createImporter({ adapter, injectBody }).importBuy({ buyOrderId: 'buy-1', createBody });
+      return { result, injected };
+    };
+
+    const assertRefused = async (options) => {
+      const before = { ledger: readLedgerBytes(), trades: readManualTradesFile() };
+      const { result, injected } = await importBuy(options);
+      assert.equal(result.success, false);
+      assert.match(result.error, /already sold by sell sell-1\b.*[Rr]etry the paired import/);
+      assert.doesNotMatch(result.error, /__legacy__/);
+      assert.deepEqual(injected, []);
+      assert.deepEqual(readManualTradesFile(), before.trades);
+      assert.equal(readLedgerBytes(), before.ledger);
+    };
+
+    const seedBuyRows = (annotation) => {
+      fillLedger.ingestFill({ ...fill('buy-1', 'buy', 0.004)[0], orderId: 'buy-1' }, null, { cycleId: null });
+      if (annotation) fillLedger.annotateFillsByOrderId('buy-1', annotation);
+      fillLedger.persist();
+    };
+
+    for (const createBody of [true, false]) {
+      it(`refuses the buy after a failed paired import (createBody: ${createBody})`, async () => {
+        await failPairedImport();
+        await assertRefused({ createBody });
+      });
+    }
+
+    it('refuses the buy after a failed size-mismatched paired import', async () => {
+      await failPairedImport(0.002);
+      assert.deepEqual(fillLedger.getFillsForOrder('buy-1')[0].consumedBy, { 'sell-1': 0.002 });
+      await assertRefused();
+    });
+
+    it('names the sell, not the legacy seal', async () => {
+      seedBuyRows({ sellOrderId: 'sell-1', consumedBy: { __legacy__: 0.004 } });
+      await assertRefused();
+    });
+
+    it('refuses a sale link that appears while the fills are being fetched', async () => {
+      seedBuyRows();
+      const base = adapterFor();
+      let linked;
+      const adapter = {
+        ...base,
+        getOrderFills: async (orderId) => {
+          fillLedger.annotateFillsByOrderId(orderId, { sellOrderId: 'sell-1' });
+          fillLedger.persist();
+          linked = readLedgerBytes();
+          return [...await base.getOrderFills(orderId), makeFill({ orderId, productId: PAIR, tradeId: 'late-fill' })];
+        },
+      };
+      const { result, injected } = await importBuy({ adapter });
+      assert.equal(result.success, false);
+      assert.match(result.error, /already sold by sell sell-1\b/);
+      assert.deepEqual(injected, []);
+      assert.equal(store.getAll().length, 0);
+      assert.equal(readLedgerBytes(), linked);
+    });
+
+    it('fails closed when body ownership cannot be read', async () => {
+      await failPairedImport();
+      fs.writeFileSync(path.join(fundPaths.resolveFundDataDir(EXCHANGE, PAIR), 'regime-state.json'), '{not json');
+      const before = readLedgerBytes();
+      const { result, injected } = await importBuy();
+      assert.equal(result.success, false);
+      assert.match(result.error, /Cannot verify body ownership of buy buy-1/);
+      assert.deepEqual(injected, []);
+      assert.equal(store.getAll().length, 0);
+      assert.equal(readLedgerBytes(), before);
+    });
+
+    it('saves the record when the same paired import is retried', async () => {
+      await failPairedImport(0.002);
+      const result = await createImporter({ adapter: adapterFor(0.002) }).importPair(pairIds);
+      assert.equal(result.success, true, result.error);
+      assert.equal(result.trade.status, STATUS.COMPLETED);
+      assert.equal(readManualTradesFile().trades.length, 1);
+    });
+
+    it('does not let a dismissed buy record give a body to sold asset', async () => {
+      assert.equal((await importBuy({ createBody: false })).result.success, true);
+      // DISMISSED survives only as legacy persisted state; seed it on the live record.
+      store.getAll()[0].status = STATUS.DISMISSED;
+      store.persist();
+      await failPairedImport();
+      await assertRefused();
+    });
+
+    it('still retries an existing buy record whose rows carry a sale link', async () => {
+      assert.equal((await importBuy({ createBody: false })).result.success, true);
+      fillLedger.annotateFillsByOrderId('buy-1', { sellOrderId: 'sell-1' });
+      fillLedger.persist();
+      const { result, injected } = await importBuy();
+      assert.equal(result.success, true, result.error);
+      assert.equal(injected.length, 1);
+    });
+
+    it('still imports the record of a body-owned buy that was sold and closed', async () => {
+      seedBuyRows({ bodyId: 'closed-body', isBodyOwned: true, sellOrderId: 'tp-1', consumedBy: { 'tp-1': 0.004 } });
+      fillLedger.ingestFill({ ...fill('tp-1', 'sell', 0.004)[0], orderId: 'tp-1' }, null, { cycleId: null });
+      fillLedger.annotateFillsByOrderId('tp-1', { bodyId: 'closed-body', bodyPnl: 40 });
+      fillLedger.persist();
+      const { result, injected } = await importBuy();
+      assert.equal(result.success, true, result.error);
+      assert.equal(result.alreadyImported, true);
+      assert.deepEqual(injected, []);
+    });
+  });
+
   // -----------------------------------------------------------------------
   // importPair — fetch both legs before ingesting either
   // -----------------------------------------------------------------------
