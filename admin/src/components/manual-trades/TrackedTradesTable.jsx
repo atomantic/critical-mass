@@ -56,7 +56,7 @@ function matchesTradeSearch(trade, query) {
 /** The tracked manual trades; `actions` comes from useTradeActions. */
 function TrackedTradesTable({ baseCurrency, quoteCurrency, trades, loaded, loading, error, onRefresh, actions, disabled = false }) {
   const {
-    checking, rowNotices, recoveryForm, setRecoveryForm, recovering, resumingImport,
+    checking, rowNotices, recoveryForm, setRecoveryForm, editRecoveryValue, recovering, resumingImport,
     handleResumeImport, handleCheckStatus, openRecoveryForm, handleContinueRecovery,
     confirmingDelete, setConfirmingDelete, deleting, handleDelete,
   } = actions
@@ -117,7 +117,7 @@ function TrackedTradesTable({ baseCurrency, quoteCurrency, trades, loaded, loadi
         <p className="text-xs text-gray-400">No manual trades match &ldquo;{searchQuery.trim()}&rdquo;.</p>
       ) : (
         <>
-          <ScrollableTableRegion aria-label="Tracked manual trades">
+          <ScrollableTableRegion aria-label="Tracked manual trades" className="@container">
             <table className="w-full text-xs">
               <caption className="sr-only">Tracked manual trades</caption>
               <thead>
@@ -180,103 +180,115 @@ function TrackedTradesTable({ baseCurrency, quoteCurrency, trades, loaded, loadi
                         {note || '-'}
                       </td>
                       <td className="px-2 py-1">
-                        {pendingImport && (
-                          <Button type="button" onClick={() => handleResumeImport(trade.id)}
-                            disabled={disabled || Boolean(resumingImport)}
-                            title={resumingImport && resumingImport !== trade.id ? 'Another import is being resumed' : 'Finish creating the body for this recorded buy'}
-                            variant="soft-purple" size="xs" touchTarget="always">
-                            {resumingImport === trade.id ? 'Resuming import...' : 'Resume import'}
-                          </Button>
-                        )}
-                        {(trade.status === 'buy_pending' || trade.status === 'tp_pending') && (
-                          <Button
-                            onClick={() => handleCheckStatus(trade.id)}
-                            disabled={disabled || Boolean(checking[trade.id])}
-                            variant="soft-warning" size="micro"
-                          >
-                            {checking[trade.id] ? 'Checking...' : 'Check Status'}
-                          </Button>
-                        )}
-                        {canContinueRecovery(trade) && (
-                          <span className="flex gap-1">
+                        {/* No wrapping: the table would shrink this cell and stack the buttons. */}
+                        <div className="flex items-center gap-1 whitespace-nowrap">
+                          {pendingImport && (
+                            <Button type="button" onClick={() => handleResumeImport(trade.id)}
+                              disabled={disabled || Boolean(resumingImport)}
+                              title={resumingImport && resumingImport !== trade.id ? 'Another import is being resumed' : 'Finish creating the body for this recorded buy'}
+                              variant="soft-purple" size="xs" touchTarget="always">
+                              {resumingImport === trade.id ? 'Resuming import...' : 'Resume import'}
+                            </Button>
+                          )}
+                          {(trade.status === 'buy_pending' || trade.status === 'tp_pending') && (
+                            <Button
+                              onClick={() => handleCheckStatus(trade.id)}
+                              disabled={disabled || Boolean(checking[trade.id])}
+                              variant="soft-warning" size="micro"
+                            >
+                              {checking[trade.id] ? 'Checking...' : 'Check Status'}
+                            </Button>
+                          )}
+                          {canContinueRecovery(trade) && (
+                            <>
+                              <Button
+                                type="button"
+                                onClick={() => openRecoveryForm(trade, 'retry')}
+                                disabled={disabled}
+                                variant="soft-purple" size="micro"
+                              >
+                                Retry recovery
+                              </Button>
+                              <Button
+                                type="button"
+                                onClick={() => openRecoveryForm(trade, 'link')}
+                                disabled={disabled}
+                                variant="soft-primary" size="micro"
+                              >
+                                Link replacement
+                              </Button>
+                            </>
+                          )}
+                          {canDeleteTrade(trade) && (
                             <Button
                               type="button"
-                              onClick={() => openRecoveryForm(trade, 'retry')}
-                              disabled={disabled}
-                              variant="soft-purple" size="micro"
+                              onClick={() => setConfirmingDelete(trade.id)}
+                              disabled={disabled || deleting !== null}
+                              variant="secondary"
+                              size="micro"
                             >
-                              Retry recovery
+                              Delete
                             </Button>
-                            <Button
-                              type="button"
-                              onClick={() => openRecoveryForm(trade, 'link')}
-                              disabled={disabled}
-                              variant="soft-primary" size="micro"
-                            >
-                              Link replacement
-                            </Button>
-                          </span>
-                        )}
-                        {canDeleteTrade(trade) && (
-                          <Button
-                            type="button"
-                            onClick={() => setConfirmingDelete(trade.id)}
-                            disabled={disabled || deleting !== null}
-                            variant="secondary"
-                            size="micro"
-                            className="ml-1"
-                          >
-                            Delete
-                          </Button>
-                        )}
+                          )}
+                        </div>
                       </td>
                     </tr>
                     {(showRecovery || pendingImport || notice) && (
                       <tr className="bg-gray-900/30">
                         <td colSpan={9} className="px-2 pb-2 text-2xs text-gray-300">
-                          {pendingImport && <p className="text-amber-300 break-all">
-                            This buy was recorded, but its body import did not finish. Resume the existing import to finish linking or creating the body; this may place its take-profit sell.
-                            {' '}Buy {trade.buyOrderId} &middot; body {trade.bodyIntent.bodyId}
-                          </p>}
-                          {showRecovery && (
-                            <div>
-                              Recovered {formatAsset(recovered)} of {formatAsset(trade.sellSize || 0)}
-                              {trade.buyOrderId && <> &middot; buy <span className="font-mono">{truncId(trade.buyOrderId)}</span></>}
-                              {(trade.recoveryAttempts?.length || 0) > 1 && <> &middot; {trade.recoveryAttempts.length} attempts</>}
-                            </div>
-                          )}
-                          {!formOpen && notice?.error && <StatusAlert tone="error" variant="inline">{notice.error}</StatusAlert>}
-                          {!notice?.error && notice?.message && <div role="status" className="text-gray-300">{notice.message}</div>}
-                          {formOpen && (
-                            <div className="mt-1 flex flex-wrap items-end gap-2">
-                              <FormInput
-                                id={`recovery-${trade.id}`}
-                                label={recoveryForm.mode === 'retry' ? `Recovery Buy Limit Price (${quoteCurrency})` : 'Replacement Buy Order ID'}
-                                type={recoveryForm.mode === 'retry' ? 'number' : 'text'}
-                                rawNumber
-                                value={recoveryForm.value}
-                                onChange={(value) => setRecoveryForm(prev => ({ ...prev, value }))}
-                                error={notice?.error || undefined}
-                                errorRole="alert"
-                                controlClassName="font-mono"
-                              />
-                              <Button
-                                type="button"
-                                onClick={handleContinueRecovery}
-                                disabled={disabled || recovering[trade.id] || !recoveryForm.value.trim()}
-                                variant="soft-purple" size="xs" className="font-medium"
+                          {/* Sized from the scroll region (@container), so it stays in view while the table scrolls sideways, and clear of the region's faded right edge. */}
+                          <div className="sticky left-0 w-[calc(100cqw-2rem)] wrap-anywhere">
+                            {pendingImport && <p className="text-amber-300">
+                              This buy was recorded, but its body import did not finish. Resume the existing import to finish linking or creating the body; this may place its take-profit sell.
+                              {' '}Buy {trade.buyOrderId} &middot; body {trade.bodyIntent.bodyId}
+                            </p>}
+                            {showRecovery && (
+                              <div>
+                                Recovered {formatAsset(recovered)} of {formatAsset(trade.sellSize || 0)}
+                                {trade.buyOrderId && <> &middot; buy <span className="font-mono">{truncId(trade.buyOrderId)}</span></>}
+                                {(trade.recoveryAttempts?.length || 0) > 1 && <> &middot; {trade.recoveryAttempts.length} attempts</>}
+                              </div>
+                            )}
+                            {!formOpen && notice?.error && <StatusAlert tone="error" variant="inline">{notice.error}</StatusAlert>}
+                            {!notice?.error && notice?.message && <div role="status" className="text-gray-300">{notice.message}</div>}
+                            {formOpen && (
+                              // noValidate: the price input is type="number" with the default step, so the browser would block decimals before our own check runs.
+                              <form
+                                noValidate
+                                className="mt-1 flex flex-wrap items-end gap-2"
+                                onSubmit={(event) => {
+                                  event.preventDefault()
+                                  handleContinueRecovery()
+                                }}
                               >
-                                {recovering[trade.id] ? 'Submitting...' : recoveryForm.mode === 'retry' ? 'Place Recovery Buy' : 'Link Buy'}
-                              </Button>
-                              <Button
-                                type="button"
-                                onClick={() => setRecoveryForm(null)}
-                                variant="secondary" size="xs"
-                              >
-                                Cancel
-                              </Button>
-                            </div>
-                          )}
+                                <FormInput
+                                  id={`recovery-${trade.id}`}
+                                  label={recoveryForm.mode === 'retry' ? `Recovery Buy Limit Price (${quoteCurrency})` : 'Replacement Buy Order ID'}
+                                  type={recoveryForm.mode === 'retry' ? 'number' : 'text'}
+                                  rawNumber
+                                  value={recoveryForm.value}
+                                  onChange={editRecoveryValue}
+                                  error={notice?.error || undefined}
+                                  errorRole="alert"
+                                  controlClassName="font-mono"
+                                />
+                                <Button
+                                  type="submit"
+                                  disabled={disabled || recovering[trade.id] || !recoveryForm.value.trim()}
+                                  variant="soft-purple" size="xs" className="font-medium"
+                                >
+                                  {recovering[trade.id] ? 'Submitting...' : recoveryForm.mode === 'retry' ? 'Place Recovery Buy' : 'Link Buy'}
+                                </Button>
+                                <Button
+                                  type="button"
+                                  onClick={() => setRecoveryForm(null)}
+                                  variant="secondary" size="xs"
+                                >
+                                  Cancel
+                                </Button>
+                              </form>
+                            )}
+                          </div>
                         </td>
                       </tr>
                     )}
