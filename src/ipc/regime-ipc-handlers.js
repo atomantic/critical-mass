@@ -85,8 +85,8 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
   /**
    * Register a handler that needs a running regime engine. Resolves the pair,
    * refuses while a stop is in flight, replies "not running" when no engine is
-   * registered, otherwise runs `run`
-   * and merges its result into a reply carrying exchange, pair and status.
+   * registered, otherwise runs `run` and merges its result into a reply
+   * carrying exchange, pair and status.
    * @param {string} channel
    * @param {(engine: any, payload: any) => any} run
    */
