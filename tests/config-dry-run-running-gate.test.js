@@ -1,10 +1,10 @@
 // @ts-check
 /**
  * PUT /api/:exchange/config refuses a Dry Run change while the fund is flagged
- * running (#2638). The engine picks its paper or live executor when it starts,
+ * running (#2638), starting or stopping (#3675). The engine picks its paper or live executor when it starts,
  * so the mode may only change while the fund is stopped. The refusal comes
- * before any write: the config file stays byte-identical and no engine request
- * is sent.
+ * before any write: the config file stays byte-identical. A running flag refuses
+ * without an engine request; a start or stop in flight is the engine's answer.
  *
  * Real files in a private directory under the test wrapper's temp root; no
  * engine, exchange or live configuration is used.
@@ -21,6 +21,12 @@ const { invalidateConfigCache } = require('../src/config/config-utils');
 const { CONFIG_FORMAT_KEY, CONFIG_FORMAT_VERSION } = require('../src/config/config-schema');
 const { saveRegimeRunningFlag, shouldAutoResumeRegime } = require('../src/shared-utils');
 const registerExchangeRoutes = require('../src/routes/exchange-routes');
+const { registerRegimeIpcHandlers } = require('../src/ipc/regime-ipc-handlers');
+const { IPC_CHANNELS, IPC_ERROR_CODE } = require('../src/ipc/ipc-protocol');
+const {
+  createInitialRegimePositionState, createInitialRegimeState, saveFundRegimeState, loadFundRegimeState,
+} = require('../src/regime/regime-state-store');
+const dryRunState = require('../src/engine/dry-run-state');
 const { createFakeApp, invoke } = require('./helpers/route-harness');
 
 const REGIME_PAIR = 'BTC-USDC';
@@ -121,6 +127,126 @@ describe('Dry Run changes only while the fund is stopped (#2638)', () => {
     assert.equal(res.body.config.dryRun, false);
     assert.equal(stored()[REGIME_PAIR].dryRun, false);
   });
+
+  // The gateway route against the real engine-side handler, as the two processes
+  // run it, minus the socket.
+  const connectEngine = (deps = {}) => {
+    const handlers = new Map();
+    const regimeEngines = new Map();
+    registerRegimeIpcHandlers({ onRequest: (channel, handler) => handlers.set(channel, handler) }, {
+      regimeEngines,
+      resolvePair: (_exchange, pair) => pair,
+      fundKey: (exchange, pair) => `${exchange}/${pair}`,
+      fundLabel: (exchange, pair) => `${exchange}/${pair}`,
+      logger: () => ({ info: () => {}, warn: () => {}, error: () => {} }),
+      isStartInFlight: () => false,
+      ...deps,
+    });
+    app = createFakeApp();
+    registerExchangeRoutes(app, {
+      exchangeIPCMap: {
+        coinbase: {
+          request: async (channel, payload, exchange, pair) => {
+            calls.push([channel, payload]);
+            return handlers.get(channel)(payload, exchange, pair);
+          },
+        },
+      },
+    });
+    return regimeEngines;
+  };
+
+  for (const registered of [false, true]) {
+    for (const [label, body] of [
+      ['a Dry Run change', { dryRun: false }],
+      ['a Dry Run change with other settings', { dryRun: false, regime: { baseSizeUsdc: 25 } }],
+      ['a Dry Run change with a capital change', { dryRun: false, regime: { depositedCapital: 900 } }],
+    ]) {
+      it(`answers 409 to ${label} during a start ${registered ? 'after' : 'before'} the engine is registered, writing nothing (#3675)`, async () => {
+        const regimeEngines = connectEngine({ isStartInFlight: () => true });
+        if (registered) {
+          regimeEngines.set(`coinbase/${REGIME_PAIR}`, { isDryRun: true, updateConfig: () => assert.fail('nothing may apply') });
+        }
+        const before = fs.readFileSync(configFile);
+
+        const res = await put(REGIME_PAIR, body);
+
+        assert.equal(res.statusCode, 409, JSON.stringify(res.body));
+        assert.deepEqual(res.body, { success: false, error: DRY_RUN_ERROR });
+        assert.ok(fs.readFileSync(configFile).equals(before), 'the config file must not change');
+        assert.deepEqual(calls, [[IPC_CHANNELS.REGIME_UPDATE_CONFIG, { dryRun: false }]]);
+      });
+    }
+  }
+
+  it('answers 409 with the stopping message while a stop is in flight, writing nothing (#3675)', async () => {
+    connectEngine({ isStopInFlight: () => true });
+    const before = fs.readFileSync(configFile);
+
+    const res = await put(REGIME_PAIR, { dryRun: false });
+
+    assert.equal(res.statusCode, 409, JSON.stringify(res.body));
+    assert.equal(res.body.success, false);
+    assert.match(res.body.error, /Regime engine is stopping/);
+    assert.ok(fs.readFileSync(configFile).equals(before), 'the config file must not change');
+  });
+
+  it('saves a Dry Run change on a stopped fund through the engine handler', async () => {
+    connectEngine();
+
+    const res = await put(REGIME_PAIR, { dryRun: false });
+
+    assert.equal(res.statusCode, 200, JSON.stringify(res.body));
+    assert.equal(stored()[REGIME_PAIR].dryRun, false);
+  });
+
+  it('puts capital sent with a Dry Run change into the newly selected mode', async () => {
+    const position = () => ({ ...createInitialRegimePositionState(), depositedCapital: 500, originalCapital: 500 });
+    saveFundRegimeState('coinbase', REGIME_PAIR, { position: position(), regime: createInitialRegimeState() });
+    dryRunState.forceSave('coinbase', {
+      isDryRun: true, position: position(),
+      executor: { pendingOrders: [], filledOrders: [], simulatedTotalBought: 0, simulatedTotalSold: 0, orderIdCounter: 1 },
+    }, REGIME_PAIR);
+    connectEngine();
+
+    const res = await put(REGIME_PAIR, { dryRun: false, regime: { depositedCapital: 900 } });
+
+    assert.equal(res.statusCode, 200, JSON.stringify(res.body));
+    assert.equal(stored()[REGIME_PAIR].dryRun, false);
+    assert.equal(loadFundRegimeState('coinbase', REGIME_PAIR).position.depositedCapital, 900);
+    assert.equal(dryRunState.peekState('coinbase', REGIME_PAIR).position.depositedCapital, 500);
+  });
+
+  const failingEngine = (code) => {
+    app = createFakeApp();
+    registerExchangeRoutes(app, {
+      exchangeIPCMap: { coinbase: { request: async () => { throw Object.assign(new Error('no answer'), { code }); } } },
+    });
+  };
+
+  it('still saves a Dry Run change when the engine is unreachable', async () => {
+    failingEngine(IPC_ERROR_CODE.TRANSPORT);
+
+    const res = await put(REGIME_PAIR, { dryRun: false });
+
+    assert.equal(res.statusCode, 503, JSON.stringify(res.body));
+    assert.equal(res.body.persisted, true);
+    assert.equal(stored()[REGIME_PAIR].dryRun, false);
+  });
+
+  for (const code of [IPC_ERROR_CODE.TIMEOUT, IPC_ERROR_CODE.HANDLER]) {
+    it(`writes no Dry Run change when the engine is up but fails with ${code} (#3675)`, async () => {
+      failingEngine(code);
+      const before = fs.readFileSync(configFile);
+
+      const res = await put(REGIME_PAIR, { dryRun: false });
+
+      assert.equal(res.statusCode, 503, JSON.stringify(res.body));
+      assert.equal(res.body.persisted, false);
+      assert.equal(res.body.error, 'Nothing was saved because the engine did not confirm the change: no answer');
+      assert.ok(fs.readFileSync(configFile).equals(before), 'the config file must not change');
+    });
+  }
 
   it('never blocks a Simple DCA fund, which has no regime running flag', async () => {
     markRunning(REGIME_PAIR); // another fund running on the same exchange does not matter

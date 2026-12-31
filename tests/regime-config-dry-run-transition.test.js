@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const { registerRegimeIpcHandlers } = require('../src/ipc/regime-ipc-handlers');
 const { IPC_CHANNELS } = require('../src/ipc/ipc-protocol');
 
-const setup = (engine) => {
+const setup = (engine, deps = {}) => {
   const handlers = new Map();
   const regimeEngines = new Map();
   if (engine) regimeEngines.set('coinbase/BTC-USDC', engine);
@@ -15,6 +15,7 @@ const setup = (engine) => {
     regimeEngines,
     resolvePair: (_exchange, pair) => pair,
     fundKey: (exchange, pair) => `${exchange}/${pair}`,
+    ...deps,
   });
   return handlers.get(IPC_CHANNELS.REGIME_UPDATE_CONFIG);
 };
@@ -69,6 +70,22 @@ describe('regime dry-run config transitions', () => {
 
   it('accepts the persisted mode when no engine is running', async () => {
     const update = setup(null);
+
+    const result = await update({ dryRun: true }, 'coinbase', 'BTC-USDC');
+
+    assert.deepEqual(result, { success: true, applied: true });
+  });
+
+  it('refuses a mode change while a start has not yet registered its engine (#3675)', async () => {
+    const update = setup(null, { isStartInFlight: () => true, isDryRunFund: () => true });
+
+    const result = await update({ dryRun: false, depositedCapital: 100 }, 'coinbase', 'BTC-USDC');
+
+    assert.deepEqual(result, { success: false, applied: false, error: 'Dry Run can only change while the fund is stopped' });
+  });
+
+  it('accepts a repeat of the saved mode while a start is in flight (#3675)', async () => {
+    const update = setup(null, { isStartInFlight: () => true, isDryRunFund: () => true });
 
     const result = await update({ dryRun: true }, 'coinbase', 'BTC-USDC');
 

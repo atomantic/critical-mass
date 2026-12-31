@@ -535,6 +535,13 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
     if (refused) return { ...refused, applied: false };
     const engine = regimeEngines.get(fundKey(exchange, resolvedPair));
     if (!engine) {
+      // A start in flight has already read its mode, or is about to. The gateway
+      // asks before it writes, so refuse a change here; a repeat of the saved
+      // value changes nothing and is accepted.
+      if (payload && Object.hasOwn(payload, 'dryRun') && isStartInFlight?.(exchange, resolvedPair)
+        && payload.dryRun !== isDryRunFund(exchange, resolvedPair)) {
+        return { success: false, applied: false, error: 'Dry Run can only change while the fund is stopped' };
+      }
       if (payload && Object.hasOwn(payload, 'depositedCapital') && payload.depositedCapital !== undefined) {
         return persistStoppedDepositedCapital(exchange, resolvedPair, payload);
       }

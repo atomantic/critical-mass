@@ -37,6 +37,7 @@ const fundPaths = require('../src/config/fund-paths');
 const adapters = require('../src/adapters');
 const registerExchangeRoutes = require('../src/routes/exchange-routes');
 const { createFakeApp, invoke } = require('./helpers/route-harness');
+const { IPC_ERROR_CODE } = require('../src/ipc/ipc-protocol');
 
 const BASE_CONFIG_FILE = path.join(__dirname, '..', 'config.json');
 const USER_CONFIG_FILE = path.join(configDataDir, 'config.json');
@@ -833,8 +834,10 @@ describe('fund lifecycle routes', () => {
       assert.equal(after.body.dryRun, true, 'dryRun change must persist to disk');
     });
 
-    it('reports 503 and persisted:true/applied:false when the live engine rejects the dryRun change', async () => {
-      const { app } = setup(() => Promise.reject(new Error('engine unavailable')));
+    it('reports 503 and persisted:true/applied:false when the live engine is unreachable for a dryRun change', async () => {
+      // The code `ipc-client.js` gives when the engine is down.
+      const down = Object.assign(new Error('engine unavailable'), { code: IPC_ERROR_CODE.TRANSPORT });
+      const { app } = setup(() => Promise.reject(down));
 
       const res = await invoke(app, 'PUT /api/:exchange/config', {
         params: { exchange: 'coinbase' },
