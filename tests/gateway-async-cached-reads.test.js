@@ -3,6 +3,7 @@
 
 const { describe, it, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
+const crypto = require('crypto');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -10,7 +11,9 @@ const path = require('path');
 const { createUpDipPaper } = require('../src/updown/up-dip-paper');
 const { createAppQuotes } = require('../src/updown/app-quotes');
 const { createUpDipHeld } = require('../src/updown/up-dip-held');
+const { createTradeLog } = require('../src/updown/trade-log');
 const { readLastArchive, readLastArchiveAsync, archiveAndReset } = require('../src/updown/source-switch');
+const { writeJSONAsync } = require('../src/shared-utils');
 const { createProviderStore } = require('../src/ai/provider-store');
 const registerUpdownRoutes = require('../src/routes/updown-routes');
 const registerAiRoutes = require('../src/routes/ai-routes');
@@ -602,6 +605,78 @@ describe('gateway async cached reads', () => {
         stateSource: 'coinbase',
         lastArchive: { from: 'coinbase', to: 'cryptocom', archivedAt: 4200 },
       });
+    });
+  });
+
+  describe('GET /api/updown/trades and PUT /api/updown/trades/:id async cached reads', () => {
+    it('serves post-write GET/PUT with zero sync fs calls, reuses cache without disk re-reads, and invalidates on external restore', async (t) => {
+      const tradesPath = path.join(tmpDir, 'updown-trades.json');
+      const tradeLog = createTradeLog({ path: tradesPath, writeJSONAsync });
+      const app = createFakeApp();
+      registerUpdownRoutes(app, {
+        updownService: { getTradeContext: () => ({}), getStatus: () => ({ priceSource: 'coinbase', stateSource: 'coinbase' }) },
+        tradeLog,
+        visionClient: /** @type {any} */ ({}),
+        readScorecardAnalysis: /** @type {any} */ (async () => ({})),
+        DATA_DIR: tmpDir,
+        providers: createProviderStore({ dataDir: tmpDir }),
+      });
+
+      const addRes = await invoke(app, 'POST /api/updown/trades', {
+        body: { cost: 100, returnAmount: 150, direction: 'up', note: 'initial' },
+      });
+      assert.equal(addRes.statusCode, 200);
+      const id = addRes.body.trade.id;
+
+      const readSpy = t.mock.method(fs.promises, 'readFile');
+      const diskRev1 = crypto.createHash('sha256').update(fs.readFileSync(tradesPath, 'utf8')).digest('hex').slice(0, 16);
+
+      // Post-add GET hits refreshed cache with zero sync fs and zero readFile calls.
+      const get1 = await assertNoSyncFs(t, () => invoke(app, 'GET /api/updown/trades'));
+      assert.equal(get1.statusCode, 200);
+      assert.equal(get1.body.items.length, 1);
+      assert.equal(get1.body.revision, diskRev1);
+      assert.equal(readSpy.mock.callCount(), 0);
+
+      // PUT uses getAsync() + update() with zero sync fs and keeps cache warm.
+      const putRes = await assertNoSyncFs(t, () => invoke(app, 'PUT /api/updown/trades/:id', {
+        params: { id: String(id) },
+        body: { returnAmount: 180, note: 'edited' },
+      }));
+      assert.equal(putRes.statusCode, 200);
+      assert.equal(putRes.body.trade.pnl, 80);
+      assert.equal(readSpy.mock.callCount(), 0);
+
+      const diskRev2 = crypto.createHash('sha256').update(fs.readFileSync(tradesPath, 'utf8')).digest('hex').slice(0, 16);
+      const get2 = await assertNoSyncFs(t, () => invoke(app, 'GET /api/updown/trades'));
+      assert.equal(get2.statusCode, 200);
+      assert.equal(get2.body.items[0].note, 'edited');
+      assert.equal(get2.body.summary.totalPnl, 80);
+      assert.equal(get2.body.revision, diskRev2);
+      assert.notEqual(get2.body.revision, get1.body.revision);
+      assert.equal(readSpy.mock.callCount(), 0);
+
+      // External backup restore invalidates cache and triggers exactly one async readFile.
+      const restored = {
+        trades: [
+          { id: 1, date: '2026-03-01', cost: 100, returnAmount: 180, pnl: 80, direction: 'up', note: 'edited' },
+          { id: 2, date: '2026-03-02', cost: 50, returnAmount: 30, pnl: -20, direction: 'down', note: 'restored' },
+        ],
+        nextId: 3,
+      };
+      fs.writeFileSync(tradesPath, JSON.stringify(restored, null, 2));
+      bumpMtime(tradesPath);
+
+      const afterRestore = await assertNoSyncFs(t, () => invoke(app, 'GET /api/updown/trades'));
+      assert.equal(afterRestore.statusCode, 200);
+      assert.equal(afterRestore.body.items.length, 2);
+      assert.equal(afterRestore.body.summary.totalPnl, 60);
+      assert.equal(readSpy.mock.callCount(), 1);
+
+      // Warm read after restore hits cache again.
+      const warmAfterRestore = await assertNoSyncFs(t, () => invoke(app, 'GET /api/updown/trades'));
+      assert.equal(warmAfterRestore.body.revision, afterRestore.body.revision);
+      assert.equal(readSpy.mock.callCount(), 1);
     });
   });
 });
