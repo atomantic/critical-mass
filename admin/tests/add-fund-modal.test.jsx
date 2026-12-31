@@ -215,6 +215,19 @@ it('closes immediately on Escape or backdrop click when unmodified, and prompts 
   expect(screen.queryByRole('dialog')).toBeNull()
 })
 
+it('does not say keys are missing when the key check itself fails', async () => {
+  mockApi({
+    'GET /api/coinbase/keys': () => Response.json({ error: 'Keys store offline' }, { status: 500 }),
+    'GET /api/presets/aggressiveness': { presets: TEST_PRESETS },
+  })
+  render(<AddFundModal open exchanges={[{ name: 'coinbase' }]} onClose={vi.fn()} onCreated={vi.fn()} />)
+
+  expect(await screen.findByText('Unavailable')).toBeTruthy()
+  fireEvent.click(screen.getByLabelText(/Start in dry-run mode/))
+  expect(screen.queryByText(/requires configured Coinbase API keys/)).toBeNull()
+  expect(screen.queryByRole('link', { name: 'Configure Coinbase keys' })).toBeNull()
+})
+
 it('restores focus to the active input when a delayed API error clears submitting state', async () => {
   mockApi({
     'GET /api/coinbase/keys': { configured: true },
@@ -234,7 +247,7 @@ it('restores focus to the active input when a delayed API error clears submittin
   await waitFor(() => { expect(document.activeElement).toBe(pairInput) })
 })
 
-it('shows exchange key readiness, warns on live mode without keys, and submits the chosen aggressiveness preset in regime', async () => {
+it('shows exchange key readiness, warns in dry-run and live mode without keys, and submits the chosen aggressiveness preset in regime', async () => {
   const presets = {
     conservative: { kFactor: 0.8, minIntervalMs: 180000 },
     moderate: { kFactor: 0.65, minIntervalMs: 120000 },
@@ -260,10 +273,16 @@ it('shows exchange key readiness, warns on live mode without keys, and submits t
   expect(await screen.findByText('Not configured')).toBeTruthy()
   expect(screen.getByRole('link', { name: 'Configure keys' }).getAttribute('href')).toBe('/keys/coinbase')
 
-  // Unchecking dry-run shows a live-mode warning when keys are not configured
+  // The missing-keys warning shows in dry-run mode (checked by default), since the engine refuses to start either mode without keys
+  const missingKeysCopy = 'Starting a Coinbase fund requires configured Coinbase API keys, including in dry-run mode.'
+  expect((await screen.findByRole('alert')).textContent).toContain(missingKeysCopy)
+  expect(screen.getByRole('link', { name: 'Configure Coinbase keys' })).toBeTruthy()
+
+  // Unchecking dry-run keeps the same warning in live mode
   const dryRunCheckbox = screen.getByLabelText(/Start in dry-run mode/)
   fireEvent.click(dryRunCheckbox)
-  expect((await screen.findByRole('alert')).textContent).toContain('Live mode requires configured Coinbase API keys')
+  expect(dryRunCheckbox.checked).toBe(false)
+  expect((await screen.findByRole('alert')).textContent).toContain(missingKeysCopy)
 
   // Switching to Gemini updates key readiness to Configured and clears the warning
   fireEvent.change(screen.getByLabelText('Exchange'), { target: { value: 'gemini' } })
@@ -425,7 +444,7 @@ it('saves edited draft fields to sessionStorage and navigates directly to Exchan
   fireEvent.click(screen.getByRole('button', { name: 'Aggressive' }))
   fireEvent.click(screen.getByLabelText(/Start in dry-run mode/))
 
-  // Clicking Configure Coinbase keys in the live-mode warning saves the draft and navigates directly.
+  // Clicking Configure Coinbase keys in the missing-keys warning saves the draft and navigates directly.
   const configureExchangeLink = screen.getByRole('link', { name: 'Configure Coinbase keys' })
   expect(configureExchangeLink.getAttribute('href')).toBe('/keys/coinbase?returnTo=%2Fcoinbase%2FBTC-USDC&resume=add-fund')
   fireEvent.click(configureExchangeLink)
