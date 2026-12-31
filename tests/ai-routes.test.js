@@ -491,6 +491,30 @@ describe('owned AI provider routes', () => {
     assert.equal((await api('/api/providers/fixture/refresh-models', { method: 'POST' })).json.error, `Model refresh failed: ${expected}`);
   });
 
+  it('scrubs a whitespace-padded key that the upstream echoes trimmed, from responses and logs', async () => {
+    const paddedKey = '  nvapi-fixture-padded  ';
+    providerFetch = async () => { throw new Error('Invalid key nvapi-fixture-padded'); };
+    await api('/api/providers', { method: 'POST', body: apiProvider({ apiKey: paddedKey }) });
+    const logged = [];
+    const originalError = console.error;
+    const originalWarn = console.warn;
+    console.error = (...args) => logged.push(args.map(String).join(' '));
+    console.warn = (...args) => logged.push(args.map(String).join(' '));
+    let responses;
+    try {
+      responses = [
+        await api('/api/providers/fixture/test', { method: 'POST' }),
+        await api('/api/providers/fixture/refresh-models', { method: 'POST' }),
+        await api('/api/providers/probe', { method: 'POST', body: { endpoint: `${provider.origin}/v1`, apiKey: paddedKey } }),
+      ];
+    } finally {
+      console.error = originalError;
+      console.warn = originalWarn;
+    }
+    for (const response of responses) assert.ok(!response.text.includes('nvapi-fixture-padded'), response.text);
+    assert.ok(!logged.join('\n').includes('nvapi-fixture-padded'));
+  });
+
   // Generate responses on demand: no huge preallocated body and no real provider.
   const chunkBytes = 1024 * 1024;
   const oversizedResponse = (payload, { status = 200, type = 'text/event-stream', tail = '' } = {}) => {

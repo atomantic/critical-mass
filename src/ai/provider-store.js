@@ -215,7 +215,7 @@ const createProviderStore = ({ dataDir, fetchImpl, samplesFile = DEFAULT_SAMPLES
     const rawKey = typeof apiKey === 'string' ? apiKey : '';
     const trimmedKey = rawKey.trim();
     if ((rawKey && model.includes(rawKey)) || (trimmedKey && model.includes(trimmedKey))) return true;
-    return scrubSecretText(model, [rawKey, trimmedKey]) !== model;
+    return scrubSecretText(model, [rawKey]) !== model;
   };
 
   const fetchModels = async (provider) => {

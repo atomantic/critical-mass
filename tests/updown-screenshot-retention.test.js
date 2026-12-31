@@ -140,6 +140,30 @@ describe('POST /api/updown/screenshot transient storage (issue #286)', () => {
     });
     assertNoRetainedScreenshots(dataDir);
   });
+
+  it('scrubs a whitespace-padded key that the upstream echoes trimmed, from the response and logs', async (t) => {
+    const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'critical-mass-updown-'));
+    t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
+    const paddedKey = '  fixture-padded-vision-key  ';
+    const handler = registerRoute(dataDir, {
+      provider: { ...validProvider, apiKey: paddedKey },
+      fetchImpl: async () => Response.json({ error: 'Rejected fixture-padded-vision-key' }, { status: 401 }),
+    });
+    const logged = [];
+    const originalError = console.error;
+    const originalWarn = console.warn;
+    console.error = (...args) => logged.push(args.map(String).join(' '));
+    console.warn = (...args) => logged.push(args.map(String).join(' '));
+    const res = createRes();
+    try {
+      await handler(createReq(), res);
+    } finally {
+      console.error = originalError;
+      console.warn = originalWarn;
+    }
+    assert.ok(!JSON.stringify(res.body).includes('fixture-padded-vision-key'));
+    assert.ok(!logged.join('\n').includes('fixture-padded-vision-key'));
+  });
 });
 
 describe('app quotes', () => {

@@ -21,9 +21,16 @@ const MAX_RESPONSE_BYTES = 20 * 1024 * 1024;
 const scrubSecretText = (text, secrets = []) => {
   if (typeof text !== 'string') return '';
   let scrubbed = text;
-  const literals = secrets.flatMap((secret) => typeof secret === 'string' && secret.length >= 4
-    ? [secret, JSON.stringify(secret).slice(1, -1)]
-    : []);
+  const literals = secrets.flatMap((secret) => {
+    if (typeof secret !== 'string') return [];
+    const trimmed = secret.trim();
+    // Upstreams echo the key as sent (Fetch trims header whitespace) or URL-encoded.
+    const variants = [secret, trimmed].flatMap((base) => {
+      if (!base) return [];
+      try { return [base, encodeURIComponent(base)]; } catch { return [base]; } // lone surrogate
+    });
+    return variants.flatMap((value) => (value.length >= 4 ? [value, JSON.stringify(value).slice(1, -1)] : []));
+  });
   if (literals.length) {
     const pattern = [...new Set([REDACTED, ...literals])]
       .sort((a, b) => b.length - a.length)
