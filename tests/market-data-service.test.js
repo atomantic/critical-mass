@@ -502,6 +502,178 @@ describe('stopped-fund status stream with an unreadable regime-state.json', () =
 });
 
 // ---------------------------------------------------------------------------
+// Dry-run funds never read the live regime-state.json (issue #3631)
+// ---------------------------------------------------------------------------
+// A stopped dry-run fund's status comes from dry-run-state.json, so start() and
+// the 1 Hz status tick must not open the live regime-state.json. A corrupt live
+// file must not pause a dry-run status stream.
+describe('stopped dry-run fund status ignores the live regime-state.json (issue #3631)', () => {
+  const fs = require('fs');
+  const os = require('os');
+  const path = require('path');
+  const fundPaths = require('../src/config/fund-paths');
+  const configUtils = require('../src/config/config-utils');
+  const dryRunState = require('../src/engine/dry-run-state');
+  const regimeStateStore = require('../src/regime/regime-state-store');
+  const MDS_PATH = require.resolve('../src/engine/market-data-service');
+  const STUBBED = {
+    adapters: require.resolve('../src/adapters'),
+    wsFeed: require.resolve('../src/websocket-feed'),
+    regimeStateStore: require.resolve('../src/regime/regime-state-store'),
+    health: require.resolve('../src/engine/health-monitor'),
+  };
+  const EXCHANGE = 'coinbase';
+  const PAIR = 'BTC-USD';
+  const TP = 'tp-3631';
+  const originalDir = fundPaths.getExchangeDataDir;
+  const originalIsDryRunFund = configUtils.isDryRunFund;
+
+  /** @type {Record<string, any>} */
+  let savedCache;
+  /** @type {any} */
+  let mds;
+  /** @type {boolean} */
+  let fundDryRun;
+  /** @type {number} */
+  let liveReads;
+  /** @type {string} */
+  let root;
+  /** @type {string} */
+  let liveStateFile;
+
+  const liveStateWithTp = () => JSON.stringify({
+    position: {
+      ...regimeStateStore.createInitialRegimePositionState(),
+      celestialBodies: [{ id: 'body-1', tier: 'MOON', tpOrderId: TP, tpPrice: 110, assetOnOrder: 0.9, assetQty: 1, costBasis: 100, avgPrice: 100 }],
+    },
+    regime: regimeStateStore.createInitialRegimeState(),
+  });
+
+  beforeEach(() => {
+    root = fs.mkdtempSync(path.join(os.tmpdir(), 'mds-3631-'));
+    fundPaths.getExchangeDataDir = (exchange) => {
+      const dir = path.join(root, exchange);
+      fs.mkdirSync(dir, { recursive: true });
+      return dir;
+    };
+    liveStateFile = regimeStateStore.getRegimeStateFile(EXCHANGE, PAIR);
+    fundDryRun = true;
+    liveReads = 0;
+
+    savedCache = {};
+    for (const p of [...Object.values(STUBBED), MDS_PATH]) savedCache[p] = require.cache[p];
+    const adapter = {
+      loadCredentials: () => ({ apiKey: 'k', apiSecret: 's' }),
+      getCandles: async () => [],
+    };
+    const realAdapters = require('../src/adapters');
+    const realHealth = require('../src/engine/health-monitor');
+    /** @param {string} p @param {any} exports */
+    const stub = (p, exports) => { require.cache[p] = /** @type {any} */ ({ id: p, filename: p, loaded: true, exports }); };
+    stub(STUBBED.adapters, { ...realAdapters, isSupported: () => true, getAdapter: () => adapter });
+    stub(STUBBED.health, { ...realHealth, instrumentAdapterForHealth: (/** @type {any} */ a) => a });
+    stub(STUBBED.wsFeed, { createWebSocketFeed: () => ({ connect: () => {}, disconnect: () => {} }) });
+    stub(STUBBED.regimeStateStore, { ...regimeStateStore, loadFundRegimeStateReadOnly: (/** @type {string} */ ex, /** @type {string} */ p) => {
+      liveReads += 1;
+      return regimeStateStore.loadFundRegimeStateReadOnly(ex, p);
+    } });
+    // market-data-service destructures isDryRunFund at load, so the fake is in
+    // place before the fresh require.
+    configUtils.isDryRunFund = () => fundDryRun;
+    delete require.cache[MDS_PATH];
+    mds = require('../src/engine/market-data-service');
+  });
+
+  afterEach(() => {
+    mds.stopAllMarketDataServices();
+    configUtils.isDryRunFund = originalIsDryRunFund;
+    for (const [p, entry] of Object.entries(savedCache)) {
+      if (entry) require.cache[p] = entry;
+      else delete require.cache[p];
+    }
+    fundPaths.getExchangeDataDir = originalDir;
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  const saveDryRunState = () => dryRunState.forceSave(EXCHANGE, {
+    isDryRun: true,
+    executor: /** @type {any} */ ({ pendingOrders: [] }),
+    position: { ...regimeStateStore.createInitialRegimePositionState(), totalAsset: 0.5 },
+  }, PAIR);
+
+  it('start() does not read regime-state.json for a stopped dry-run fund, even when the file is corrupt', async (t) => {
+    fs.mkdirSync(path.dirname(liveStateFile), { recursive: true });
+    fs.writeFileSync(liveStateFile, '{ not valid json');
+    const svc = mds.createMarketDataService(EXCHANGE, PAIR);
+    // start() arms a metrics interval; stop it so the test process can exit.
+    t.after(() => svc.stop());
+
+    assert.deepEqual(await svc.start(), { success: true });
+    assert.equal(liveReads, 0);
+  });
+
+  it('the 1 Hz status stream reads no live regime state for a dry-run fund and keeps emitting beside a corrupt regime-state.json', (t) => {
+    saveDryRunState();
+    fs.mkdirSync(path.dirname(liveStateFile), { recursive: true });
+    fs.writeFileSync(liveStateFile, '{ not valid json');
+    let now = 1_000_000;
+    t.mock.method(Date, 'now', () => now);
+    const svc = mds.createMarketDataService(EXCHANGE, PAIR);
+    const emitted = [];
+    svc.setOnStatusUpdate((/** @type {any} */ status) => emitted.push(status));
+
+    assert.doesNotThrow(() => svc._test.handleTicker({ price: 100, bid: 99.9, ask: 100.1 }));
+    now += 2000;
+    svc._test.handleTicker({ price: 101, bid: 100.9, ask: 101.1 });
+
+    assert.equal(emitted.length, 2, 'the dry-run status keeps flowing');
+    assert.equal(emitted[1].isDryRun, true);
+    assert.equal(liveReads, 0);
+  });
+
+  it('a live fund still reads and tracks its persisted orders on start and on the status tick', (t) => {
+    fundDryRun = false;
+    fs.mkdirSync(path.dirname(liveStateFile), { recursive: true });
+    fs.writeFileSync(liveStateFile, liveStateWithTp());
+    let now = 1_000_000;
+    t.mock.method(Date, 'now', () => now);
+    const svc = mds.createMarketDataService(EXCHANGE, PAIR);
+    const emitted = [];
+    svc.setOnStatusUpdate((/** @type {any} */ status) => emitted.push(status));
+
+    svc._test.handleTicker({ price: 100, bid: 99.9, ask: 100.1 });
+    assert.equal(emitted.length, 1);
+    assert.ok(liveReads >= 1);
+    assert.deepEqual(svc.getOpenOrders().map((/** @type {any} */ o) => o.orderId), [TP]);
+  });
+
+  it('switching live to dry-run drops the tracked live orders, and switching back reloads them on the next tick', (t) => {
+    fundDryRun = false;
+    fs.mkdirSync(path.dirname(liveStateFile), { recursive: true });
+    fs.writeFileSync(liveStateFile, liveStateWithTp());
+    let now = 1_000_000;
+    t.mock.method(Date, 'now', () => now);
+    const svc = mds.createMarketDataService(EXCHANGE, PAIR);
+    svc.setOnStatusUpdate(() => {});
+    svc._test.handleTicker({ price: 100, bid: 99.9, ask: 100.1 });
+    assert.deepEqual(svc.getOpenOrders().map((/** @type {any} */ o) => o.orderId), [TP]);
+
+    fundDryRun = true;
+    now += 2000;
+    liveReads = 0;
+    svc._test.handleTicker({ price: 100, bid: 99.9, ask: 100.1 });
+    assert.deepEqual(svc.getOpenOrders(), [], 'a dry-run fund shows no live tracked orders');
+    assert.equal(liveReads, 0);
+
+    fundDryRun = false;
+    now += 1000;
+    svc._test.handleTicker({ price: 100, bid: 99.9, ask: 100.1 });
+    assert.deepEqual(svc.getOpenOrders().map((/** @type {any} */ o) => o.orderId), [TP],
+      'the next live tick reloads the orders without waiting out the 10s cache');
+  });
+});
+
+// ---------------------------------------------------------------------------
 // Health-monitor instrumentation (issue #228 — follow-up to #211/#225, which
 // wired recordRestError/recordRateLimit/recordRestLatency into regime-engine.js
 // but left market-data-service.js uninstrumented).
