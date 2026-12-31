@@ -96,7 +96,13 @@ it('lets a supported exchange missing from the config be onboarded and refuses u
     for (const [method, route, body] of /** @type {Array<[string, string, object?]>} */ ([
       ['GET', 'keys'], ['PUT', 'keys', keys], ['POST', 'test-connection'], ['DELETE', 'keys'],
     ])) {
-      assert.equal((await call(method, `${exchange}/${route}`, body)).status, 200, `${method} ${exchange}/${route}`);
+      const response = await call(method, `${exchange}/${route}`, body);
+      assert.equal(response.status, 200, `${method} ${exchange}/${route}`);
+      // With no fund to name, the result uses the exchange's own quote currency (#3664).
+      if (route === 'test-connection') {
+        assert.equal(response.body.quoteCurrency, 'USD', exchange);
+        assert.equal(response.body.productId, '', exchange);
+      }
     }
 
     // Fund-scoped routes still need a configured fund and must not create one.
