@@ -6,12 +6,24 @@
 const fs = require('fs');
 const { getExchangeKeysPath } = require('../config/fund-paths');
 const { createContextLogger } = require('../logger');
-const { getQuoteCurrency, getFundConfig } = require('../config/config-utils');
+const { getQuoteCurrency, getFundConfig, getFundsForExchange } = require('../config/config-utils');
 const { validateCoinbaseKeys, validateStandardExchangeKeys } = require('../adapters/key-validation');
 const { parseSigningKey } = require('../adapters/coinbase/auth');
 const { asyncRoute } = require('./route-utils');
 
 const MAX_CREDENTIAL_LENGTH = 16 * 1024;
+
+// Which quote currency a test-connection balance query uses (issue #3664). With a
+// configured fund, that fund's pair decides. With none, the global fund default
+// (BTC-USDC) would be wrong for other exchanges, so use the exchange's native quote.
+// Gemini's adapter reads USD for a USDC request, so report USD for it.
+function resolveTestQuote(exchange) {
+  const hasFund = getFundsForExchange(exchange).length > 0;
+  const productId = hasFund ? getFundConfig(exchange).productId || '' : '';
+  let quoteCurrency = productId ? getQuoteCurrency(productId) : (exchange === 'coinbase' ? 'USDC' : 'USD');
+  if (exchange === 'gemini' && quoteCurrency === 'USDC') quoteCurrency = 'USD';
+  return { productId, quoteCurrency };
+}
 
 function parseKeys(exchange, body) {
   let keysData;
@@ -164,9 +176,7 @@ module.exports = (app, deps) => {
     } else {
       adapter = getAdapter(exchange);
     }
-    const exchangeConfig = getFundConfig(exchange);
-    const productId = exchangeConfig.productId || '';
-    const quoteCurrency = getQuoteCurrency(productId);
+    const { productId, quoteCurrency } = resolveTestQuote(exchange);
 
     if (draft === undefined && !adapter.hasValidKeys()) {
       return res.status(400).json({ success: false, exchange, error: 'API keys not configured or invalid. Please save valid API keys first.' });
