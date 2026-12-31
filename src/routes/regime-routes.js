@@ -27,6 +27,7 @@ const {
 } = require('./route-utils');
 const { IPC_CHANNELS, IPC_ERROR_CODE } = require('../ipc/ipc-protocol');
 const { LADDER_WAIT_MS, FILL_DRAIN_MS } = require('../engine/engine-locks');
+const { parseExpectedDryRun } = require('../engine/expected-dry-run');
 
 /**
  * IPC deadlines for commands whose engine-side work is a sequence of exchange
@@ -73,19 +74,6 @@ const parseExpectedLifecycle = (raw) => {
     return { value: null, error: "expectedLifecycle must be 'draining' or 'closed'" };
   }
   return { value: trimmed, error: null };
-};
-
-/**
- * Parse and validate an optional `expectedDryRun` boolean precondition.
- * @param {unknown} raw
- * @returns {{ value: boolean|null, error: string|null }}
- */
-const parseExpectedDryRun = (raw) => {
-  if (raw === undefined || raw === null) return { value: null, error: null };
-  if (typeof raw !== 'boolean') {
-    return { value: null, error: 'expectedDryRun must be a boolean' };
-  }
-  return { value: raw, error: null };
 };
 
 /**
@@ -187,6 +175,17 @@ const rejectRequest = (message) => ({ [REJECT]: message });
 
 /** @param {unknown} bodyId */
 const trimBodyId = (bodyId) => typeof bodyId === 'string' ? bodyId.trim() : '';
+
+/**
+ * Build the IPC payload for single-fund lifecycle requests that accept an
+ * optional `expectedDryRun` precondition (start/stop).
+ * @param {import('express').Request} req
+ */
+const expectedDryRunPayload = (req) => {
+  const parsed = parseExpectedDryRun(req.body?.expectedDryRun);
+  if (parsed.error) return rejectRequest(parsed.error);
+  return parsed.value !== null ? { expectedDryRun: parsed.value } : {};
+};
 
 const validatedPayload = (parse, getPayload = (req) => req.body) => (req) => {
   const { payload, error } = parse(getPayload(req));
@@ -331,21 +330,13 @@ module.exports = (app, deps) => {
   app.post('/api/:exchange/regime/start', proxyRegime(IPC_CHANNELS.REGIME_START, {
     timeoutMs: LIFECYCLE_TIMEOUT_MS,
     limitByExchange: true,
-    payload: (req) => {
-      const parsed = parseExpectedDryRun(req.body?.expectedDryRun);
-      if (parsed.error) return rejectRequest(parsed.error);
-      return parsed.value !== null ? { expectedDryRun: parsed.value } : {};
-    },
+    payload: expectedDryRunPayload,
   }));
 
   app.post('/api/:exchange/regime/stop', proxyRegime(IPC_CHANNELS.REGIME_STOP, {
     timeoutMs: LIFECYCLE_TIMEOUT_MS,
     limitByExchange: true,
-    payload: (req) => {
-      const parsed = parseExpectedDryRun(req.body?.expectedDryRun);
-      if (parsed.error) return rejectRequest(parsed.error);
-      return parsed.value !== null ? { expectedDryRun: parsed.value } : {};
-    },
+    payload: expectedDryRunPayload,
   }));
 
   // Batch lifecycle control across mixed exchanges with shared per-exchange concurrency.

@@ -28,6 +28,11 @@ const { hasPendingDcaImport } = require('../dca-legacy/dca-conversion-transactio
 const placementIntentStorage = require('../storage/placement-intent-storage');
 const { parseSellImport, parseBuyImport, parsePairImport, parseDismissFills, parseTradeIdPayload, parseRetryRecovery } = require('../ledger/manual-trade-input');
 const { removeManualTrade } = require('../ledger/manual-trade-removal');
+const {
+  parseExpectedDryRun,
+  invalidExpectedDryRunResponse,
+  modeMismatchResponse,
+} = require('../engine/expected-dry-run');
 
 /**
  * Validate the operator-selected lower bound before an IPC scan reserves a
@@ -258,17 +263,10 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
         };
       }
     }
-    const rawExpectedDryRun = payload?.expectedDryRun;
-    if (rawExpectedDryRun !== undefined && rawExpectedDryRun !== null && typeof rawExpectedDryRun !== 'boolean') {
-      return {
-        success: false,
-        statusCode: 400,
-        exchange,
-        pair: resolvedPair,
-        error: 'expectedDryRun must be a boolean',
-      };
+    const { value: expectedDryRun, error: expectedDryRunError } = parseExpectedDryRun(payload?.expectedDryRun);
+    if (expectedDryRunError) {
+      return invalidExpectedDryRunResponse(exchange, resolvedPair, expectedDryRunError);
     }
-    const expectedDryRun = typeof rawExpectedDryRun === 'boolean' ? rawExpectedDryRun : null;
     const refused = stopRefusal(exchange, resolvedPair, 'Regime engine is stopping — retry reopen once stop completes');
     if (refused) return refused;
     const engine = regimeEngines.get(fundKey(exchange, resolvedPair));
@@ -278,14 +276,7 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
     if (engine) {
       if (expectedDryRun !== null && Boolean(engine.isDryRun) !== expectedDryRun) {
         const status = typeof engine.getStatus === 'function' ? engine.getStatus() : undefined;
-        return {
-          success: false,
-          statusCode: 409,
-          exchange,
-          pair: resolvedPair,
-          error: `Fund mode is ${engine.isDryRun ? 'Dry-Run' : 'Live'}, expected ${expectedDryRun ? 'Dry-Run' : 'Live'}`,
-          ...(status !== undefined ? { status } : {}),
-        };
+        return modeMismatchResponse(exchange, resolvedPair, Boolean(engine.isDryRun), expectedDryRun, { status });
       }
       if (expectedLifecycle && expectedLifecycle !== regimeStateStore.LIFECYCLE.DRAINING) {
         const status = typeof engine.getStatus === 'function' ? engine.getStatus() : undefined;
@@ -319,13 +310,7 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
     }
     const dryRun = isDryRunFund(exchange, resolvedPair);
     if (expectedDryRun !== null && Boolean(dryRun) !== expectedDryRun) {
-      return {
-        success: false,
-        statusCode: 409,
-        exchange,
-        pair: resolvedPair,
-        error: `Fund mode is ${dryRun ? 'Dry-Run' : 'Live'}, expected ${expectedDryRun ? 'Dry-Run' : 'Live'}`,
-      };
+      return modeMismatchResponse(exchange, resolvedPair, Boolean(dryRun), expectedDryRun);
     }
     const writeBlock = stoppedWriteBlock(exchange, resolvedPair, dryRun);
     if (writeBlock) return { success: false, retryable: true, error: writeBlock };
