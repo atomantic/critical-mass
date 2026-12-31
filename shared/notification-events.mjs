@@ -53,6 +53,7 @@ export const NOTIFICATION_EVENTS = Object.freeze([
   { key: 'fatal_error', label: 'Fatal Errors', group: 'Critical', emoji: '💥', critical: true, defaultEnabled: true },
   { key: 'api_key_denied', label: 'API Key Denied', group: 'Critical', emoji: '🔑', critical: true, defaultEnabled: true },
   { key: 'ledger_drift', label: 'Ledger Drift', group: 'Critical', emoji: '🩸', critical: true, defaultEnabled: true },
+  { key: 'drawdown_pause', label: 'Drawdown Pause', group: 'Critical', emoji: '📉', critical: true, defaultEnabled: true },
 
   // Trading
   { key: 'buy_filled', label: 'Buy Filled', group: 'Trading', emoji: '🛒', defaultEnabled: true },
@@ -72,6 +73,7 @@ export const NOTIFICATION_EVENTS = Object.freeze([
   // Informational
   { key: 'regime_change', label: 'Regime Change', group: 'Informational', emoji: '🔄', defaultEnabled: true },
   { key: 'active_mode', label: 'Active Mode Restored', group: 'Informational', emoji: '✅', defaultEnabled: true },
+  { key: 'drawdown_resumed', label: 'Drawdown Pause Ended', group: 'Informational', emoji: '▶️', defaultEnabled: true },
   { key: 'spread_pause', label: 'Spread Pause', group: 'Informational', emoji: '⏸️', defaultEnabled: false },
   { key: 'regime_hourly', label: 'Hourly Summary', group: 'Informational', emoji: '📊', defaultEnabled: false },
   { key: 'aggressiveness_changed', label: 'Aggressiveness Changed Automatically', group: 'Informational', emoji: '🎚️', defaultEnabled: true },

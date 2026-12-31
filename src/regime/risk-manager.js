@@ -210,7 +210,8 @@ const createRiskManager = (exchange, config, productId) => {
    *
    * @param {number} currentEquity - Fund equity in quote currency
    * @param {number} [capitalBase] - Principal included in `currentEquity`
-   * @returns {{drawdownPercent: number, isPaused: boolean, peakEquity: number, drawdownPausedAt: number|null}}
+   * @returns {{drawdownPercent: number, isPaused: boolean, peakEquity: number, drawdownPausedAt: number|null, pauseEndedBy: 'recovered'|'timed_reset'|null}}
+   *   `pauseEndedBy` is set only on the sample that ends a pause.
    */
   const updateDrawdown = (currentEquity, capitalBase) => {
     // Depleted equity against a known positive peak — or, on a first sample
@@ -241,7 +242,7 @@ const createRiskManager = (exchange, config, productId) => {
             peakEquity, currentEquity, maxDrawdownPercent: config.maxDrawdownPercent,
           });
         }
-        return { drawdownPercent: 100, isPaused: true, peakEquity, drawdownPausedAt };
+        return { drawdownPercent: 100, isPaused: true, peakEquity, drawdownPausedAt, pauseEndedBy: null };
       }
     }
 
@@ -252,6 +253,7 @@ const createRiskManager = (exchange, config, productId) => {
         isPaused: isDrawdownPaused,
         peakEquity: peakEquity || 0,
         drawdownPausedAt,
+        pauseEndedBy: null,
       };
     }
 
@@ -268,6 +270,9 @@ const createRiskManager = (exchange, config, productId) => {
       logger.info(`📊 [${exchange}] Initialized peak equity to $${peakEquity.toFixed(2)}`, { peakEquity });
     }
 
+    /** @type {'recovered'|'timed_reset'|null} */
+    let pauseEndedBy = null;
+
     // Check for time-based reset if paused and configured
     if (isDrawdownPaused && drawdownPausedAt && config.drawdownResetHours > 0) {
       const pausedMs = Date.now() - drawdownPausedAt;
@@ -279,6 +284,7 @@ const createRiskManager = (exchange, config, productId) => {
         peakEquity = currentEquity; // Reset peak to current equity
         isDrawdownPaused = false;
         drawdownPausedAt = null;
+        pauseEndedBy = 'timed_reset';
       }
     }
 
@@ -309,6 +315,7 @@ const createRiskManager = (exchange, config, productId) => {
       // Resume if drawdown recovers to half of limit
       isDrawdownPaused = false;
       drawdownPausedAt = null;
+      pauseEndedBy = 'recovered';
       logger.info(`✅ [${exchange}] Drawdown recovered: ${drawdownPercent.toFixed(1)}%`, {
         drawdownPercent, maxDrawdownPercent: config.maxDrawdownPercent, peakEquity, currentEquity,
       });
@@ -319,6 +326,8 @@ const createRiskManager = (exchange, config, productId) => {
       isPaused: isDrawdownPaused,
       peakEquity,
       drawdownPausedAt,
+      // The limit check above can pause again on the sample that reset the peak.
+      pauseEndedBy: isDrawdownPaused ? null : pauseEndedBy,
     };
   };
 

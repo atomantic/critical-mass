@@ -68,6 +68,41 @@ class TradeEventEmitter extends EventEmitter {
       { ...extra });
   }
 
+  /**
+   * @param {string} exchange
+   * @param {{drawdownPercent: number, limitPercent: number, resetHours: number, equityDepleted: boolean}} pause
+   *   `resetHours` is 0 when no timed reset applies to this pause.
+   * @param {Object} [extra]
+   */
+  drawdownPause(exchange, { drawdownPercent, limitPercent, resetHours, equityDepleted }, extra = {}) {
+    const drawdown = `${drawdownPercent.toFixed(1)}%`;
+    const recovery = `drawdown falls below ${limitPercent / 2}%`;
+    let cause = `drawdown ${drawdown} reached the ${limitPercent}% limit`;
+    let resume = `Buying resumes when ${recovery}${resetHours > 0 ? `, after ${resetHours}h,` : ''} or when you press Resume.`;
+    if (equityDepleted) {
+      cause = `fund equity is depleted (drawdown ${drawdown}, limit ${limitPercent}%)`;
+      resume = `It does not resume on a timer, only when ${recovery}.`;
+    }
+    this.emitTradeEvent('drawdown_pause', exchange,
+      `Drawdown pause: ${cause}. New buys are paused; take-profits stay in place. ${resume}`,
+      { ...extra, drawdownPercent, limitPercent, resetHours, equityDepleted });
+  }
+
+  /**
+   * @param {string} exchange
+   * @param {{reason: 'recovered'|'timed_reset', drawdownPercent: number, limitPercent: number, resetHours: number}} resume
+   * @param {Object} [extra]
+   */
+  drawdownResumed(exchange, { reason, drawdownPercent, limitPercent, resetHours }, extra = {}) {
+    const drawdown = `${drawdownPercent.toFixed(1)}%`;
+    const why = reason === 'timed_reset'
+      ? `the ${resetHours}h timed reset moved the peak to current equity. Drawdown is now ${drawdown} of a ${limitPercent}% limit`
+      : `drawdown recovered to ${drawdown} (limit ${limitPercent}%)`;
+    this.emitTradeEvent('drawdown_resumed', exchange,
+      `Drawdown pause ended: ${why}. New buys are no longer paused by drawdown.`,
+      { ...extra, reason, drawdownPercent, limitPercent });
+  }
+
   capReached(exchange, capType, current, limit, extra = {}) {
     this.emitTradeEvent('cap_reached', exchange,
       `${capType} cap reached: ${current}/${limit}`,

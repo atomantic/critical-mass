@@ -30,6 +30,7 @@ const { createNotifier } = require('../src/gateway/notifier');
 const NOTIFICATION_TYPES = new Set([
   'safe_mode', 'active_mode', 'cap_reached', 'cycle_reset', 'spread_pause', 'regime_hourly',
   'api_key_denied', 'flash_move', 'regime_change', 'tp_adjusted', 'size_adjusted', 'fund_draining', 'fund_reactivated', 'fund_closed',
+  'drawdown_pause', 'drawdown_resumed',
 ]);
 
 let pairSeq = 0;
@@ -294,36 +295,42 @@ describe('regime engine publishes advertised notification events (issue #1030)',
   });
 });
 
+/** Stub Telegram, and run producer code under a notifier with the given settings. */
+const startTelegramCapture = (t) => {
+  const telegram = [];
+  mock.method(global, 'fetch', async (url, options) => {
+    telegram.push(JSON.parse(options.body).text);
+    return { ok: true, json: async () => ({ ok: true }) };
+  });
+  t.after(() => mock.restoreAll());
+
+  const notify = async (events, quietAllDay, run) => {
+    notificationConfig = {
+      ...originalGetNotificationConfig(),
+      enabled: true,
+      telegram: { botToken: 'FAKE:TEST-TOKEN', chatId: 'test-chat' },
+      events: { ...originalGetNotificationConfig().events, ...events },
+      rateLimitMs: 60000,
+      quietHours: { enabled: quietAllDay, start: 0, end: 24 },
+    };
+    const notifier = createNotifier();
+    notifier.start();
+    try {
+      run();
+      await notifier.flush();
+    } finally {
+      await notifier.stop();
+      notificationConfig = null;
+    }
+  };
+  return { telegram, notify };
+};
+
 describe('notifier delivers the real producer events (issue #1030)', () => {
   it('applies event toggles and quiet-hour critical bypass to engine transitions', async (t) => {
     const { eng, pair } = makeEngine();
     eng._test.getOrderExecutor().cancelAllEntries = async () => ({ cancelled: 0 });
-    const telegram = [];
-    mock.method(global, 'fetch', async (url, options) => {
-      telegram.push(JSON.parse(options.body).text);
-      return { ok: true, json: async () => ({ ok: true }) };
-    });
-    t.after(() => mock.restoreAll());
-
-    const notify = async (events, quietAllDay, run) => {
-      notificationConfig = {
-        ...originalGetNotificationConfig(),
-        enabled: true,
-        telegram: { botToken: 'FAKE:TEST-TOKEN', chatId: 'test-chat' },
-        events: { ...originalGetNotificationConfig().events, ...events },
-        rateLimitMs: 60000,
-        quietHours: { enabled: quietAllDay, start: 0, end: 24 },
-      };
-      const notifier = createNotifier();
-      notifier.start();
-      try {
-        run();
-        await notifier.flush();
-      } finally {
-        await notifier.stop();
-        notificationConfig = null;
-      }
-    };
+    const { telegram, notify } = startTelegramCapture(t);
 
     // Explicit opt-out wins even for a critical event.
     await notify({ safe_mode: false }, false, () => eng._test.healthMonitor.enterSafeMode('ws_disconnected'));
@@ -350,5 +357,174 @@ describe('notifier delivers the real producer events (issue #1030)', () => {
     const later = telegram.slice(1);
     assert.ok(later.some(text => /Quiet hours digest[\s\S]*Returned to ACTIVE mode/.test(text)), 'digest');
     assert.ok(later.some(text => /SAFE mode[\s\S]*Returned to ACTIVE mode/.test(text)), 'live events');
+  });
+});
+
+// Issue #3734 — a drawdown pause stops every new buy, and nothing said so.
+describe('regime engine announces drawdown pauses (issue #3734)', () => {
+  const HOUR = 60 * 60 * 1000;
+
+  /**
+   * One open body (5 asset, cost 500) against 1000 deposited, so fund equity is
+   * 500 + 5 x price: 1000 at $100, 750 (25% down) at $50.
+   */
+  const makePausable = (t, { resetHours = 72, capital = 1000 } = {}) => {
+    const { eng, pair, config } = makeEngine();
+    config.maxDrawdownPercent = 20;
+    config.drawdownResetHours = resetHours;
+    config.depositedCapital = capital;
+    const pos = eng._getPositionState();
+    pos.celestialBodies = [{ id: 'body-seed', tier: 'ASTEROID', assetQty: 5, costBasis: 500, avgPrice: 100, buyOrders: [], sourceOrderIds: [] }];
+    pos.totalAsset = 5;
+    pos.totalCostBasis = 500;
+    const tickAt = (price) => {
+      eng._getMarketState().lastPrice = price;
+      return eng._test.refreshDrawdownGuard();
+    };
+    return { eng, pair, config, pos, tickAt, events: captureEvents(t, pair) };
+  };
+
+  const mockClock = (t) => {
+    const clock = { now: Date.now() };
+    mock.method(Date, 'now', () => clock.now);
+    t.after(() => mock.restoreAll());
+    return clock;
+  };
+
+  const types = (events) => events.map(e => e.type);
+
+  it('sends one drawdown_pause per pause, after the pause is in persisted state', (t) => {
+    const { eng, pair, pos, tickAt, events } = makePausable(t);
+    const persistedAtEmit = [];
+    const listener = (event) => {
+      if (event.type === 'drawdown_pause' && event.data?.pair === pair) persistedAtEmit.push(pos.drawdownGuard?.isDrawdownPaused);
+    };
+    tradeEvents.on('trade', listener);
+    t.after(() => tradeEvents.removeListener('trade', listener));
+
+    tickAt(100);
+    assert.deepEqual(types(events), []);
+    tickAt(50);
+    tickAt(50);
+    tickAt(40);
+
+    assert.deepEqual(types(events), ['drawdown_pause']);
+    assert.deepEqual(persistedAtEmit, [true]);
+    const [{ exchange, message, data }] = events;
+    assert.equal(exchange, 'coinbase');
+    assert.equal(data.pair, pair);
+    assert.match(message, /25\.0%.*20% limit/);
+    assert.match(message, /New buys are paused; take-profits stay in place/);
+    assert.match(message, /falls below 10%, after 72h, or when you press Resume/);
+    assert.equal(eng.getStatus().risk.isDrawdownPaused, true);
+  });
+
+  it('promises no timed resume when the timed reset is off', (t) => {
+    const { tickAt, events } = makePausable(t, { resetHours: 0 });
+    tickAt(100);
+    tickAt(50);
+    assert.deepEqual(types(events), ['drawdown_pause']);
+    assert.match(events[0].message, /falls below 10% or when you press Resume/);
+    assert.doesNotMatch(events[0].message, /after \d+h|timer/);
+  });
+
+  it('sends one drawdown_pause without a timed resume for depleted equity', (t) => {
+    const clock = mockClock(t);
+    const { tickAt, events } = makePausable(t, { capital: 400 });
+    tickAt(100);
+    tickAt(10); // equity 400 - 500 + 50 < 0
+    clock.now += 100 * HOUR;
+    tickAt(10);
+    tickAt(21); // barely positive again: still paused, no timer
+    assert.deepEqual(types(events), ['drawdown_pause']);
+    assert.match(events[0].message, /equity is depleted \(drawdown 100\.0%, limit 20%\)/);
+    assert.match(events[0].message, /does not resume on a timer/);
+    assert.doesNotMatch(events[0].message, /after \d+h/);
+  });
+
+  it('keeps a pause that deepens into depleted equity as one pause', (t) => {
+    const { tickAt, events } = makePausable(t, { capital: 400 });
+    tickAt(100);
+    tickAt(80);
+    tickAt(10);
+    tickAt(10);
+    assert.deepEqual(types(events), ['drawdown_pause']);
+  });
+
+  it('sends one drawdown_resumed when the drawdown recovers, and alerts the next pause', (t) => {
+    const { pair, tickAt, events } = makePausable(t);
+    tickAt(100);
+    tickAt(50);
+    tickAt(70); // 15% down: still above half the limit
+    assert.deepEqual(types(events), ['drawdown_pause']);
+    tickAt(90); // 5% down
+    tickAt(90);
+    assert.deepEqual(types(events), ['drawdown_pause', 'drawdown_resumed']);
+    assert.equal(events[1].data.pair, pair);
+    assert.equal(events[1].data.reason, 'recovered');
+    assert.match(events[1].message, /recovered to 5\.0% \(limit 20%\)/);
+    tickAt(50);
+    assert.deepEqual(types(events), ['drawdown_pause', 'drawdown_resumed', 'drawdown_pause']);
+  });
+
+  it('sends one drawdown_resumed when the timed reset re-bases the peak', (t) => {
+    const clock = mockClock(t);
+    const { tickAt, events } = makePausable(t);
+    tickAt(100);
+    tickAt(50);
+    clock.now += 72 * HOUR;
+    tickAt(50);
+    tickAt(50);
+    assert.deepEqual(types(events), ['drawdown_pause', 'drawdown_resumed']);
+    assert.equal(events[1].data.reason, 'timed_reset');
+    assert.match(events[1].message, /72h timed reset.*peak.*0\.0% of a 20% limit/);
+  });
+
+  it('sends nothing when an engine restarts into a pause, and still reports how it ends', (t) => {
+    const first = makePausable(t);
+    first.tickAt(100);
+    first.tickAt(50);
+    const saved = JSON.parse(JSON.stringify(first.pos.drawdownGuard));
+
+    const restarted = makePausable(t);
+    restarted.pos.drawdownGuard = saved;
+    restarted.tickAt(50);
+    restarted.tickAt(50);
+    assert.deepEqual(types(restarted.events), []);
+    restarted.tickAt(100);
+    assert.deepEqual(types(restarted.events), ['drawdown_resumed']);
+  });
+
+  it('sends no drawdown_resumed for the operator Resume button', (t) => {
+    const { eng, tickAt, events } = makePausable(t);
+    tickAt(100);
+    tickAt(50);
+    assert.equal(eng.forceResumeDrawdown().success, true);
+    tickAt(50);
+    tickAt(100);
+    assert.deepEqual(types(events), ['drawdown_pause']);
+  });
+
+  it('has a switch for both, delivering the pause and holding the resume in quiet hours', async (t) => {
+    const { notificationEventGroups } = require('../shared/notification-events.mjs');
+    const groupOf = (key) => notificationEventGroups().find(g => g.events.some(e => e.key === key))?.group;
+    assert.equal(groupOf('drawdown_pause'), 'Critical');
+    assert.equal(groupOf('drawdown_resumed'), 'Informational');
+
+    const { pair, tickAt } = makePausable(t);
+    const { telegram, notify } = startTelegramCapture(t);
+    tickAt(100);
+    await notify({}, true, () => {
+      tickAt(50);
+      tickAt(100);
+    });
+    assert.equal(telegram.length, 1);
+    assert.match(telegram[0], /Drawdown pause/);
+    assert.ok(telegram[0].includes(pair.replace(/_/g, '\\_')), 'alert names the fund pair');
+    assert.doesNotMatch(telegram[0], /pause ended/);
+
+    await notify({}, false, () => {});
+    assert.equal(telegram.length, 2);
+    assert.match(telegram[1], /Quiet hours digest[\s\S]*Drawdown pause ended/);
   });
 });
