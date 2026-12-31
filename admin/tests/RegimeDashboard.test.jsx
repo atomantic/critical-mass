@@ -4,6 +4,8 @@ import { act, fireEvent, render, renderHook, screen, waitFor, within, cleanup as
 import RegimeDashboard from '../src/components/RegimeDashboard'
 import ConfigurationSummary from '../src/components/regime/ConfigurationSummary'
 import PositionCoverageBanner from '../src/components/regime/PositionCoverageBanner'
+import BuysPausedBanner from '../src/components/regime/BuysPausedBanner'
+import AuthDeniedBanner from '../src/components/regime/AuthDeniedBanner'
 import ReconcileLedgerDrawer from '../src/components/regime/ReconcileLedgerDrawer'
 import { FundLedgerHealthContext } from '../src/components/shell/FundLedgerHealthContext'
 import useRegimeDashboardData from '../src/components/regime/useRegimeDashboardData'
@@ -1302,4 +1304,22 @@ describe('RegimeDashboard body buy rows (#3448)', () => {
     expect(await screen.findByText('buy-a')).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
   })
+})
+
+it.each([
+  ['Reset cycle & resume buying', 'Resetting…', (busy, onAction) => <BuysPausedBanner buysPaused isRunning cycleBuys={3} maxCycleBuys={3} resettingCycle={busy} onResetCycle={onAction} />],
+  ['Resume', 'Resuming…', (busy, onAction) => <AuthDeniedBanner health={{ mode: 'AUTH_DENIED' }} resumingAuth={busy} handleResumeFromAuthDenied={onAction} />],
+])('%s stays focused and inert while its request runs (#3727)', (label, pending, ui) => {
+  const onAction = vi.fn()
+  const view = render(ui(false, onAction))
+  const action = screen.getByRole('button', { name: label })
+  action.focus()
+  view.rerender(ui(true, onAction))
+  expect(screen.getByRole('button', { name: pending })).toBe(action)
+  expect(action.disabled).toBe(false)
+  expect(action.getAttribute('aria-disabled')).toBe('true')
+  fireEvent.click(action)
+  expect(onAction).not.toHaveBeenCalled()
+  view.rerender(ui(false, onAction))
+  expect(document.activeElement).toBe(action)
 })

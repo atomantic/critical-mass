@@ -316,3 +316,38 @@ it('keeps Delete in the same action group as Retry recovery and Link replacement
   expect(button('Link replacement').parentElement).toBe(group)
   expect(button('Delete').parentElement).toBe(group)
 })
+
+it('keeps Check Status focused and sends one check while it runs (#3727)', async () => {
+  const reply = Promise.withResolvers()
+  const api = await mount(trades(cancelledTrade({
+    status: 'buy_pending', lastCheck: null, recoveryAttempts: [{ orderId: 'buy-order-1', outcome: null }],
+  })), { [check]: () => reply.promise })
+  const action = button('Check Status')
+  action.focus()
+  await act(async () => { fireEvent.click(action) })
+  fireEvent.click(action)
+  expect(action.textContent).toBe('Checking...')
+  expect(action.disabled).toBe(false)
+  expect(action.getAttribute('aria-disabled')).toBe('true')
+  await act(async () => { reply.resolve({ success: false, error: 'Failed to check buy order' }) })
+  expect(writes(api)).toHaveLength(1)
+  expect(document.activeElement).toBe(action)
+})
+
+it('keeps the tracked-trades Refresh focused and sends one read while it runs (#3727)', async () => {
+  let reply = trades(cancelledTrade())
+  const api = await mount(() => reply)
+  const pending = Promise.withResolvers()
+  reply = pending.promise
+  const refresh = button('Refresh')
+  refresh.focus()
+  await act(async () => { fireEvent.click(refresh) })
+  fireEvent.click(refresh)
+  expect(refresh.textContent).toBe('...')
+  expect(refresh.disabled).toBe(false)
+  expect(refresh.getAttribute('aria-disabled')).toBe('true')
+  await act(async () => { pending.resolve({ success: false, error: 'Status refresh failed' }) })
+  expect(api.calls).toHaveLength(2)
+  expect(refresh.textContent).toBe('Refresh')
+  expect(document.activeElement).toBe(refresh)
+})

@@ -184,7 +184,7 @@ describe('ConfirmDialog internal synchronous ref guard', () => {
 })
 
 describe('TpEditDialog busy and repeated Enter guards', () => {
-  it('disables inputs, mode buttons, checkbox, and Enter submission while busy and sends one request on rapid Enter presses', async () => {
+  it('locks the input, mode buttons, checkbox, and submission while busy and sends one request on rapid Enter presses', async () => {
     const deferred = Promise.withResolvers()
     const api = mockApi({
       'POST /api/coinbase/regime/set-body-tp?pair=BTC-USD': () => deferred.promise,
@@ -232,11 +232,17 @@ describe('TpEditDialog busy and repeated Enter guards', () => {
     fireEvent.keyDown(pctInput, { key: 'Enter' })
 
     expect(api.calls).toHaveLength(1)
-    expect(pctInput.disabled).toBe(true)
+    expect(pctInput.disabled).toBe(false)
+    expect(pctInput.readOnly).toBe(true)
     expect(screen.getByRole('button', { name: 'Percentage' }).disabled).toBe(true)
     expect(screen.getByRole('button', { name: 'Limit Price' }).disabled).toBe(true)
     expect(screen.getByRole('checkbox', { name: /Sell now if the market is already above this price/ }).disabled).toBe(true)
-    expect(screen.getByRole('button', { name: 'Placing...' }).disabled).toBe(true)
+    const placing = screen.getByRole('button', { name: 'Placing...' })
+    expect(placing.getAttribute('aria-disabled')).toBe('true')
+    // Enter and clicks after the busy render send nothing more either.
+    fireEvent.keyDown(pctInput, { key: 'Enter' })
+    fireEvent.click(placing)
+    expect(api.calls).toHaveLength(1)
     expect(screen.getByRole('button', { name: 'Cancel' }).disabled).toBe(true)
 
     await act(async () => {

@@ -146,6 +146,47 @@ describe('RegimeDashboard expanded operational forms', () => {
   })
 })
 
+describe('Keyboard focus while a request runs (#3727)', () => {
+  it('keeps the capital input read-only and focused, sending one save', async () => {
+    const { routes, calls } = await mount()
+    const save = Promise.withResolvers()
+    routes[putConfig] = () => save.promise
+    click(/^Available:/)
+    const input = screen.getByLabelText('Available: $')
+    change('Available: $', '750')
+    input.focus()
+    fireEvent.keyDown(input, { key: 'Enter' })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    const apply = button('Applying capital adjustment')
+    fireEvent.click(apply)
+    expect(input.disabled).toBe(false)
+    expect(input.readOnly).toBe(true)
+    expect(apply.disabled).toBe(false)
+    expect(apply.getAttribute('aria-disabled')).toBe('true')
+    expect(button('Cancel capital adjustment').disabled).toBe(true)
+    await act(async () => { save.resolve(invalid({ success: false, errors: ['bad'] })) })
+    expect(await payloads(calls)).toHaveLength(1)
+    expect(input.readOnly).toBe(false)
+    expect(document.activeElement).toBe(input)
+  })
+
+  it('keeps Refresh Preview focused and sends one read while it runs', async () => {
+    const { routes, calls } = await openPanel()
+    const read = Promise.withResolvers()
+    routes[readPreview] = () => read.promise
+    const refresh = button('Refresh Preview')
+    refresh.focus()
+    await act(async () => { fireEvent.click(refresh) })
+    fireEvent.click(refresh)
+    expect(refresh.disabled).toBe(false)
+    expect(refresh.getAttribute('aria-disabled')).toBe('true')
+    expect(previews(calls)).toHaveLength(2)
+    await act(async () => { read.resolve(invalid({ success: false, error: 'no' })) })
+    expect(refresh.getAttribute('aria-disabled')).toBeNull()
+    expect(document.activeElement).toBe(refresh)
+  })
+})
+
 async function openPanel({ dashboard = false } = {}) {
   const network = await mount({ Component: dashboard ? undefined : LadderWithToasts })
   if (dashboard) {

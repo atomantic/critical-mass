@@ -44,12 +44,13 @@ function AuthDeniedBanner({ health, handleResumeFromAuthDenied, resumingAuth }) 
           )}
           <Button
             onClick={handleResumeFromAuthDenied}
-            disabled={resumingAuth}
+            loading={resumingAuth}
+            loadingLabel="Resuming…"
             variant="destructive"
             size="compact-xs"
             className="shrink-0 font-medium"
           >
-            {resumingAuth ? 'Resuming…' : 'Resume'}
+            Resume
           </Button>
         </div>
       </div>
