@@ -1,7 +1,9 @@
 import { useId } from 'react'
 import { useMutationLocks } from '../../hooks/useMutationLocks'
+import { scrubOperatorErrorText } from '../../utils/formatOperatorError.mjs'
 import Button from './Button'
 import ModalDialog from './ModalDialog'
+import TechnicalDetails from './TechnicalDetails'
 
 // Shared confirmation dialog: title / description / extra body / Cancel / Confirm
 // on the native-<dialog> ModalDialog. Controlled: the owner of the action keeps
@@ -36,12 +38,13 @@ export default function ConfirmDialog({
   busy = false,
   confirmDisabled = false,
   error = '',
+  technicalDetail = '',
   touchTarget,
   titleAs: Title = 'h3',
   titleClassName = 'text-white text-lg font-medium mb-3',
   descriptionClassName = 'text-gray-300 text-sm mb-4',
   actionsClassName = 'flex justify-end gap-3',
-  errorClassName = 'mt-3 text-red-300',
+  errorClassName = '',
   buttonClassName,
   extraActions,
 }) {
@@ -51,6 +54,9 @@ export default function ConfirmDialog({
   const descriptionId = `${base}-description`
   const { isBusy, runLocked } = useMutationLocks()
   const isConfirming = busy || isBusy('confirm')
+  const safeError = scrubOperatorErrorText(error)
+  const scrubbedDetail = scrubOperatorErrorText(technicalDetail)
+  const trimmedDetail = scrubbedDetail && scrubbedDetail !== safeError ? scrubbedDetail : ''
   const handleConfirm = () => {
     if (busy || confirmDisabled) return
     return runLocked('confirm', () => onConfirm?.())
@@ -60,7 +66,30 @@ export default function ConfirmDialog({
       <Title id={titleId} className={titleClassName}>{title}</Title>
       <div id={descriptionId} className={descriptionClassName}>{description}</div>
       {children}
-      {error && <p role="alert" className={errorClassName}>{error}</p>}
+      {safeError && (
+        <div
+          className={['mt-4 bg-red-950/50 border border-red-900/70 rounded-lg overflow-hidden', errorClassName].filter(Boolean).join(' ')}
+        >
+          <div className="p-3.5 flex items-start gap-3">
+            <svg
+              aria-hidden="true"
+              className="w-4 h-4 text-red-400 shrink-0 mt-0.5"
+              fill="currentColor"
+              viewBox="0 0 20 20"
+            >
+              <path
+                fillRule="evenodd"
+                clipRule="evenodd"
+                d="M8.485 2.495c.673-1.167 2.357-1.167 3.03 0l6.28 10.875c.673 1.167-.17 2.625-1.516 2.625H3.72c-1.347 0-2.189-1.458-1.515-2.625L8.485 2.495zM10 5a.75.75 0 01.75.75v3.5a.75.75 0 01-1.5 0v-3.5A.75.75 0 0110 5zm0 9a1 1 0 100-2 1 1 0 000 2z"
+              />
+            </svg>
+            <p role="alert" className="text-xs text-red-200 leading-relaxed wrap-break-word">{safeError}</p>
+          </div>
+          {trimmedDetail && (
+            <TechnicalDetails detail={trimmedDetail} tone="error" resetKey={`${safeError}\0${trimmedDetail}`} />
+          )}
+        </div>
+      )}
       <div className={actionsClassName}>
         <Button variant={cancelVariant} touchTarget={touchTarget} className={buttonClassName} onClick={onClose} disabled={isConfirming} data-dialog-initial-focus>
           {cancelLabel}

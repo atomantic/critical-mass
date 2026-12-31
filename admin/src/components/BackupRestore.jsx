@@ -20,7 +20,7 @@ import { plural } from '../utils/plural.mjs'
 import { pairQuery } from '../utils/api'
 import { apiGet, apiPost, apiPut, apiDelete, describeMutationFailure } from '../utils/apiClient'
 import { formatExchangeName } from './exchangeStyles'
-import { formatHttpStatusError, formatOperatorErrorText, formatOperatorReason } from '../utils/formatOperatorError.mjs'
+import { formatHttpStatusError, formatOperatorErrorText, formatOperatorReason, scrubOperatorErrorText } from '../utils/formatOperatorError.mjs'
 import ConfirmDialog from './ui/ConfirmDialog'
 import DestructiveConfirmation from './ui/DestructiveConfirmation'
 import Button from './ui/Button'
@@ -615,7 +615,7 @@ function BackupRestore() {
       setTarget: setFundStateRestoreConfirm,
       isErrorTone: data => data.restartFailed?.length,
       fallback: data => `Restored ${plural(data.filesRestored, 'file')} for ${exchange}/${pair}`,
-      formatError: (result, data) => data.error || describeMutationFailure(result, 'Fund-state restore failed'),
+      formatError: (result) => describeMutationFailure(result, 'Fund-state restore failed'),
       onSuccess: () => {
         const generation = ++restoredBannerGenerationRef.current
         setRestoredFundBanner({
@@ -646,7 +646,18 @@ function BackupRestore() {
       try {
         const result = await apiDelete(`/api/backups/${filename}`, { allowEmpty: true })
         if (!result.ok) {
-          throw new Error(`Could not delete ${filename}: ${describeMutationFailure(result, result.data?.error || formatHttpStatusError(result.status, { mutation: true }))}`)
+          const fallback = formatHttpStatusError(result.status, { mutation: true })
+          const formatted = describeMutationFailure(result, fallback)
+          const err = new Error(`Could not delete ${filename}: ${formatted}`)
+          const rawDetail = scrubOperatorErrorText(
+            typeof result.data?.error === 'string' && result.data.error.trim()
+              ? result.data.error
+              : result.error,
+          )
+          if (rawDetail && formatOperatorErrorText(rawDetail) !== rawDetail) {
+            err.technicalDetail = rawDetail
+          }
+          throw err
         }
         notify('success', `Deleted ${filename}`)
         // Drop the row now, so the focus target does not depend on the re-read.
@@ -683,13 +694,14 @@ function BackupRestore() {
         if (data.code === 'fund-removal-unacknowledged') {
           // Nothing was written. Surfaces if the removal set changed server-side
           // since the preflight ran. Reopening the dialog loads the new list.
-          return data.error || 'The list of funds to remove changed. Reopen the restore dialog to review it.'
+          return formatOperatorErrorText(data.error) || 'The list of funds to remove changed. Reopen the restore dialog to review it.'
         }
         if (data.code === 'restore-incomplete-recovery') {
           // The application failed AND could not be rolled back: data/ is a mix of
           // archive-era and current-era files. Say so plainly — the recovery
           // artifacts are retained and every startup retries the rollback (#431).
-          return `${data.error || 'Restore failed and could not be rolled back.'} Do NOT start engines: restart the gateway to retry the rollback, and keep the retained recovery files until it succeeds.`
+          const detail = formatOperatorErrorText(data.error) || 'Restore failed and could not be rolled back.'
+          return `${detail} Do NOT start engines: restart the gateway to retry the rollback, and keep the retained recovery files until it succeeds.`
         }
         return `Restore failed: ${describeMutationFailure(result)}`
       },

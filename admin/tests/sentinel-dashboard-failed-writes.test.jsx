@@ -417,3 +417,21 @@ it('keeps the single service toggle disabled until the config write completes', 
   await act(async () => { pending.resolve(success({ config: { ...sentinelStatus.config, enabled: false } })) })
   expect((await screen.findByRole('button', { name: 'Enable service' })).disabled).toBe(false)
 })
+
+it('formats rejected config save transport errors instead of surfacing raw error.message', async () => {
+  await renderDashboard()
+  replyToApi.mockImplementation(async (url, options) => {
+    if (url === '/api/sentinel/config' && options?.method === 'PUT') {
+      throw new DOMException('IPC not connected (coinbase)', 'AbortError')
+    }
+    if (url === '/api/sentinel/status') return success(sentinelStatus)
+    if (url.startsWith('/api/sentinel/alerts')) return success({ items: [sentinelAlert], total: 1 })
+    return success()
+  })
+
+  fireEvent.click(screen.getByRole('button', { name: 'Disable service' }))
+  const alert = await screen.findByRole('alert')
+  expect(alert.textContent).toContain('Coinbase engine is offline')
+  expect(alert.textContent).toContain('refresh status before retrying')
+  expect(alert.textContent).not.toContain('IPC not connected (coinbase)')
+})

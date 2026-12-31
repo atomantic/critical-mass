@@ -100,6 +100,136 @@ describe('OperatorLogin recovery', () => {
     expect(screen.getByLabelText('Bootstrap secret')).toBeTruthy()
     expect(screen.getByLabelText('New password (min 8 characters)')).toBeTruthy()
   })
+
+  it.each([
+    [502, { error: 'proxy error' }, 'Session check failed: the server is temporarily unavailable. Wait a moment and try again.', 'HTTP 502 — Bad Gateway', 'proxy error'],
+    [403, { error: 'Origin rejected' }, 'Session check failed: this action is not permitted. Check your access settings and try again.', 'HTTP 403 — Forbidden', 'Origin rejected'],
+  ])('displays the formatted HTTP %s reason in RecoveryCard with allowlisted Technical details', async (status, body, expectedMessage, expectedDetail, rawBody) => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(Response.json(body, { status }))
+      .mockResolvedValueOnce(sessionResponse())
+    mockApi(['GET /api/auth/session'], fetchMock)
+    render(<OperatorLogin><p>Private controls</p></OperatorLogin>)
+
+    expect(await screen.findByRole('heading', { name: 'Session check failed' })).toBeTruthy()
+    expect(screen.getByRole('alert').textContent).toContain(expectedMessage)
+    expect(screen.queryByText(expectedDetail)).toBeNull()
+
+    const toggle = screen.getByRole('button', { name: 'Technical details' })
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(toggle)
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    expect(screen.getByText(expectedDetail)).toBeTruthy()
+    expect(document.body.textContent).not.toContain(rawBody)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    await screen.findByLabelText('Password')
+  })
+
+  it('never exposes arbitrary reverse-proxy 502 bodies or fabricated secrets in pre-auth Technical details', async () => {
+    const fabricatedBearer = 'fab-bearer-token-998877'
+    const fabricatedSecret = 'fab-proxy-secret-445566'
+    const fabricatedPassword = 'fab-upstream-pass-112233'
+    mockApi(['GET /api/auth/session'], async () => Response.json({
+      error: `Upstream proxy 502: Authorization: Bearer ${fabricatedBearer}; api_secret=${fabricatedSecret}; password="${fabricatedPassword}"`,
+    }, { status: 502 }))
+    render(<OperatorLogin><p>Private controls</p></OperatorLogin>)
+
+    expect(await screen.findByRole('heading', { name: 'Session check failed' })).toBeTruthy()
+    const toggle = screen.getByRole('button', { name: 'Technical details' })
+    fireEvent.click(toggle)
+
+    expect(screen.getByText('HTTP 502 — Bad Gateway')).toBeTruthy()
+    expect(document.body.textContent).not.toContain(fabricatedBearer)
+    expect(document.body.textContent).not.toContain(fabricatedSecret)
+    expect(document.body.textContent).not.toContain(fabricatedPassword)
+    expect(document.body.textContent).not.toContain('Upstream proxy 502')
+  })
+
+  it('distinguishes malformed session responses from network unreachability with Technical details', async () => {
+    mockApi(['GET /api/auth/session'], async () => Response.json({ unexpected: true }))
+    render(<OperatorLogin><p>Private controls</p></OperatorLogin>)
+
+    expect(await screen.findByRole('heading', { name: 'Session check failed' })).toBeTruthy()
+    expect(screen.getByRole('alert').textContent).toContain('Session probe returned an invalid response')
+    expect(screen.queryByText(/unexpected session payload/)).toBeNull()
+
+    const toggle = screen.getByRole('button', { name: 'Technical details' })
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(toggle)
+    expect(screen.getByText(/unexpected session payload/)).toBeTruthy()
+  })
+
+  it('tucks allowlisted network rejection detail behind collapsed Technical details without leaking raw error text', async () => {
+    const fabricatedToken = 'fab-net-token-776655'
+    mockApi(['GET /api/auth/session'], async () => {
+      throw new Error(`connection refused to https://ops:fab-pass-123@proxy.internal/api?token=${fabricatedToken}`)
+    })
+    render(<OperatorLogin><p>Private controls</p></OperatorLogin>)
+
+    expect(await screen.findByRole('heading', { name: "Can't reach the gateway" })).toBeTruthy()
+    expect(screen.queryByText('Connection refused')).toBeNull()
+
+    const toggle = screen.getByRole('button', { name: 'Technical details' })
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(toggle)
+    expect(screen.getByText('Connection refused')).toBeTruthy()
+    expect(document.body.textContent).not.toContain(fabricatedToken)
+    expect(document.body.textContent).not.toContain('fab-pass-123')
+    expect(document.body.textContent).not.toContain('proxy.internal')
+  })
+
+  it('does not reflect raw 502 proxy error bodies with fabricated tokens during pre-auth sign-in', async () => {
+    const fabricatedBearer = 'fab-signin-bearer-123456'
+    const fabricatedSecret = 'fab-signin-secret-654321'
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(sessionResponse())
+      .mockResolvedValueOnce(Response.json({
+        error: `Proxy error: Authorization: Bearer ${fabricatedBearer} secret=${fabricatedSecret}`,
+      }, { status: 502 }))
+    mockApi(['GET /api/auth/session', 'POST /api/auth/session'], fetchMock)
+    render(<OperatorLogin><p>Private controls</p></OperatorLogin>)
+
+    fireEvent.change(await screen.findByLabelText('Password'), { target: { value: 'test-pass' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in' }))
+
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toBe('Sign-in failed: the server is temporarily unavailable. Wait a moment and try again.')
+    expect(document.body.textContent).not.toContain(fabricatedBearer)
+    expect(document.body.textContent).not.toContain(fabricatedSecret)
+  })
+
+  it('uses fixed pre-auth status copy on fabricated 403 sign-in responses without exposing Cookie headers or EC PRIVATE KEY PEM blocks', async () => {
+    const firstCookie = 'fab-cookie-one-111'
+    const secondCookie = 'fab-cookie-two-222'
+    const setCookieVal = 'fab-set-cookie-333'
+    const pemLine1 = 'MHcCAQEEIFabricatedEcPrivateKeyPayloadLine1'
+    const pemLine2 = 'FabricatedEcPrivateKeyPayloadLine2=='
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(sessionResponse())
+      .mockResolvedValueOnce(Response.json({
+        error: [
+          `Upstream 403 Forbidden`,
+          `Cookie: cm_session=${firstCookie}; cm_csrf=${secondCookie}`,
+          `Set-Cookie: cm_session=${setCookieVal}; Path=/; HttpOnly; SameSite=Strict`,
+          '-----BEGIN EC PRIVATE KEY-----',
+          pemLine1,
+          pemLine2,
+          '-----END EC PRIVATE KEY-----',
+        ].join('\n'),
+      }, { status: 403 }))
+    mockApi(['GET /api/auth/session', 'POST /api/auth/session'], fetchMock)
+    render(<OperatorLogin><p>Private controls</p></OperatorLogin>)
+
+    fireEvent.change(await screen.findByLabelText('Password'), { target: { value: 'test-pass' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Sign in' }))
+
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toBe('Sign-in failed: this action is not permitted. Check your access settings and try again.')
+    for (const leaked of [firstCookie, secondCookie, setCookieVal, pemLine1, pemLine2, 'BEGIN EC PRIVATE KEY', 'END EC PRIVATE KEY', 'Upstream 403']) {
+      expect(document.body.textContent).not.toContain(leaked)
+    }
+  })
 })
 
 describe('OperatorLogin unreadable auth file', () => {

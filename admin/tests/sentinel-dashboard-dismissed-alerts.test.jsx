@@ -89,14 +89,14 @@ describe('Sentinel dashboard dismissed alerts separation and bulk dismissal', ()
     expect(screen.getByText('Elevated volatility')).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Show 1 dismissed alert' })).toBeTruthy()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Dismiss all active' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss matching active (1)' }))
 
     await waitFor(() => {
       expect(screen.getByRole('button', { name: 'Show 2 dismissed alerts' })).toBeTruthy()
     })
     expect(dismissAllRequests).toEqual([{ ids: ['alert-warn'] }])
     expect(screen.queryByText('Elevated volatility')).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Dismiss all active' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Dismiss matching active (1)' })).toBeNull()
     expect(screen.getByText('No active warning alerts.')).toBeTruthy()
     expect(screen.getByText('Active: 1')).toBeTruthy()
 

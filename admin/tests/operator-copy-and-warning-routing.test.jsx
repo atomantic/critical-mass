@@ -14,6 +14,7 @@ import {
   formatOperatorReason,
   formatRegimeHealthToast,
   isTransportError,
+  scrubOperatorErrorText,
 } from '../src/utils/formatOperatorError.mjs'
 import { isBackgroundSystemWarning, tradeEventToToast } from '../src/utils/tradeEventToToast.mjs'
 import { fakeRealtime } from './fixtures/fakeRealtime'
@@ -37,6 +38,188 @@ describe('formatOperatorError, formatOperatorReason, and formatOperatorAction', 
     const formatted = formatOperatorErrorText('Scheduled backup failed 1 time(s): Engine coinbase is disconnected. Next retry in 5 min.')
     expect(formatted).toBe('Scheduled backup failed 1 time(s): Coinbase engine is offline. Next retry in 5 min.')
     expect(formatted).not.toContain('Engine coinbase is disconnected')
+  })
+
+  it('scrubs fabricated authorization, secret, password, URL userinfo, and proxy token fields across summaries and technical details', () => {
+    const proxyPayload = [
+      'Upstream 502 from https://ops:fab-url-pass@proxy.internal/api?api_key=fab-query-key-111&ok=1',
+      'Authorization: Bearer fab-bearer-222',
+      'Proxy-Authorization: Basic ZmFiLWJhc2ljLTMzMw==',
+      '{"password": "fab-json-pass-444", "api_secret": "fab-json-secret-555", "token": "fab-json-tok-666"}',
+      'X-Operator-Bootstrap: fab-boot-777; secret=fab-kv-secret-888; sk-fabopenai1234567890',
+      '    at ProxyClient.request (/app/src/proxy.js:42:13)',
+    ].join('\n')
+
+    const scrubbed = scrubOperatorErrorText(proxyPayload)
+    for (const leaked of [
+      'fab-url-pass',
+      'fab-query-key-111',
+      'fab-bearer-222',
+      'ZmFiLWJhc2ljLTMzMw==',
+      'fab-json-pass-444',
+      'fab-json-secret-555',
+      'fab-json-tok-666',
+      'fab-boot-777',
+      'fab-kv-secret-888',
+      'sk-fabopenai1234567890',
+      'ProxyClient.request',
+    ]) {
+      expect(scrubbed).not.toContain(leaked)
+    }
+    expect(scrubbed).toContain('https://[REDACTED]@proxy.internal/api?api_key=[REDACTED]&ok=1')
+    expect(scrubbed).toContain('Authorization: Bearer [REDACTED]')
+    expect(scrubbed).toContain('Proxy-Authorization: Basic [REDACTED]')
+    expect(scrubbed).toContain('"password": "[REDACTED]"')
+    expect(scrubbed).toContain('"api_secret": "[REDACTED]"')
+    expect(scrubbed).toContain('X-Operator-Bootstrap: [REDACTED]')
+
+    // formatOperatorError and formatOperatorErrorText also scrub both summary and technicalDetail
+    const structured = formatOperatorError(`Engine error: Authorization: Bearer fab-bearer-999 secret=fab-sec-999`, { exchange: 'coinbase' })
+    expect(structured.summary).toContain('Bearer [REDACTED]')
+    expect(structured.summary).toContain('secret=[REDACTED]')
+    expect(structured.summary).not.toContain('fab-bearer-999')
+    expect(structured.summary).not.toContain('fab-sec-999')
+
+    const unknownStructured = formatOperatorError('Proxy 502: password=fab-pw-999', { exchange: 'coinbase' })
+    expect(unknownStructured.technicalDetail).toContain('password=[REDACTED]')
+    expect(unknownStructured.technicalDetail).not.toContain('fab-pw-999')
+
+    // Legitimate operator copy without secret key-value assignments is preserved verbatim
+    expect(scrubOperatorErrorText('That password was not accepted.')).toBe('That password was not accepted.')
+    expect(scrubOperatorErrorText('API key denied — trading paused')).toBe('API key denied — trading paused')
+    expect(scrubOperatorErrorText('Token expired')).toBe('Token expired')
+  })
+
+  it('strips complete Cookie/Set-Cookie headers and multiline or truncated private-key PEM blocks before generic redaction', () => {
+    const payload = [
+      'Upstream 403 from proxy',
+      'Cookie: cm_session=fab-cookie-first-111; cm_csrf=fab-cookie-second-222; extra=fab-cookie-third-333',
+      'Set-Cookie: cm_session=fab-setcookie-444; Path=/; HttpOnly; SameSite=Strict',
+      '{"Cookie": "a=fab-json-cookie-1; b=fab-json-cookie-2", "Set-Cookie": "c=fab-json-setcookie-3; HttpOnly", "status": 403}',
+      '-----BEGIN EC PRIVATE KEY-----',
+      'MHcCAQEEIFabricatedEcPrivateKeyBodyLine1',
+      'FabricatedEcPrivateKeyBodyLine2==',
+      '-----END EC PRIVATE KEY-----',
+      '-----BEGIN RSA PRIVATE KEY-----',
+      'MIIEowIBAAKCAQEAfabricatedRsaKeyLine1',
+      '-----END RSA PRIVATE KEY-----',
+      'Tail diagnostics preserved',
+    ].join('\n')
+
+    const scrubbed = scrubOperatorErrorText(payload)
+    for (const leaked of [
+      'fab-cookie-first-111',
+      'fab-cookie-second-222',
+      'fab-cookie-third-333',
+      'fab-setcookie-444',
+      'fab-json-cookie-1',
+      'fab-json-cookie-2',
+      'fab-json-setcookie-3',
+      'MHcCAQEEIFabricatedEcPrivateKeyBodyLine1',
+      'FabricatedEcPrivateKeyBodyLine2==',
+      'MIIEowIBAAKCAQEAfabricatedRsaKeyLine1',
+      'BEGIN EC PRIVATE KEY',
+      'END EC PRIVATE KEY',
+      'BEGIN RSA PRIVATE KEY',
+      'END RSA PRIVATE KEY',
+    ]) {
+      expect(scrubbed).not.toContain(leaked)
+    }
+    expect(scrubbed).toContain('Cookie: [REDACTED]')
+    expect(scrubbed).toContain('Set-Cookie: [REDACTED]')
+    expect(scrubbed).toContain('"Cookie": "[REDACTED]"')
+    expect(scrubbed).toContain('"Set-Cookie": "[REDACTED]"')
+    expect(scrubbed).toContain('"status": 403')
+    expect(scrubbed).toContain('Tail diagnostics preserved')
+
+    // Truncated PEM private-key blocks without an END marker are also stripped completely
+    const truncated = scrubOperatorErrorText('Key load failed:\n-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcw')
+    expect(truncated).toBe('Key load failed:\n[REDACTED]')
+    expect(truncated).not.toContain('MIIEvQIBADAN')
+
+    // Prose mentioning cookie without header/assignment syntax is preserved
+    expect(scrubOperatorErrorText('Session cookie expired. Sign in again.')).toBe('Session cookie expired. Sign in again.')
+  })
+
+  it('redacts quoted Set-Cookie/Cookie header arrays and folded RFC 7230 continuations across scrubber and expanded TechnicalDetails', () => {
+    const jsonSetCookieArray = JSON.stringify({
+      headers: {
+        'set-cookie': [
+          'session=synthetic-first-value; HttpOnly',
+          'csrf=synthetic-second-value; Secure',
+        ],
+        'x-status': '502',
+      },
+    })
+    const scrubbedJson = scrubOperatorErrorText(jsonSetCookieArray)
+    expect(scrubbedJson).not.toContain('synthetic-first-value')
+    expect(scrubbedJson).not.toContain('synthetic-second-value')
+    expect(scrubbedJson).toBe('{"headers":{"set-cookie":["[REDACTED]"],"x-status":"502"}}')
+    // Idempotent across repeated scrubbing calls
+    expect(scrubOperatorErrorText(scrubbedJson)).toBe(scrubbedJson)
+
+    // Pretty-printed multiline array, single-quoted util.inspect style, unquoted key array, and truncated array
+    const multilineArray = JSON.stringify({
+      headers: {
+        'Set-Cookie': ['session=synthetic-ml-1; Path=/', 'csrf=synthetic-ml-2; Secure'],
+      },
+    }, null, 2)
+    const scrubbedMultiline = scrubOperatorErrorText(multilineArray)
+    expect(scrubbedMultiline).not.toContain('synthetic-ml-1')
+    expect(scrubbedMultiline).not.toContain('synthetic-ml-2')
+    expect(scrubbedMultiline).toContain('"Set-Cookie": ["[REDACTED]"]')
+
+    const inspectArray = "{ headers: { 'set-cookie': [ 'session=synthetic-inspect-1; HttpOnly', 'csrf=synthetic-inspect-2' ], host: 'proxy.internal' } }"
+    const scrubbedInspect = scrubOperatorErrorText(inspectArray)
+    expect(scrubbedInspect).not.toContain('synthetic-inspect-1')
+    expect(scrubbedInspect).not.toContain('synthetic-inspect-2')
+    expect(scrubbedInspect).toContain("'set-cookie': [\"[REDACTED]\"]")
+    expect(scrubbedInspect).toContain("host: 'proxy.internal'")
+
+    const unquotedArray = 'set-cookie: ["session=synthetic-unq-1", "csrf=synthetic-unq-2"], status: 502'
+    const scrubbedUnquoted = scrubOperatorErrorText(unquotedArray)
+    expect(scrubbedUnquoted).not.toContain('synthetic-unq-1')
+    expect(scrubbedUnquoted).not.toContain('synthetic-unq-2')
+    expect(scrubbedUnquoted).toBe('set-cookie: ["[REDACTED]"], status: 502')
+    expect(scrubOperatorErrorText(scrubbedUnquoted)).toBe(scrubbedUnquoted)
+
+    const truncatedArray = '{"headers":{"set-cookie":["session=synthetic-trunc-1; HttpOnly","csrf=synthetic-trunc-2'
+    const scrubbedTruncated = scrubOperatorErrorText(truncatedArray)
+    expect(scrubbedTruncated).not.toContain('synthetic-trunc-1')
+    expect(scrubbedTruncated).not.toContain('synthetic-trunc-2')
+    expect(scrubbedTruncated).toBe('{"headers":{"set-cookie":["[REDACTED]"]')
+
+    // Folded Cookie and Set-Cookie headers (CRLF/LF + SP/HTAB, leading-fold, and escaped-newline folds)
+    const foldedHeaders = [
+      'Upstream 502',
+      'Cookie: session=synthetic-fold-first;',
+      '  csrf=synthetic-fold-second;',
+      '\tthird=synthetic-fold-third',
+      'Set-Cookie:',
+      '  lead=synthetic-lead-fold-1; HttpOnly',
+      '  second=synthetic-lead-fold-2; Secure',
+      'X-Request-Id: req-keep-123',
+    ].join('\r\n')
+    const scrubbedFolded = scrubOperatorErrorText(foldedHeaders)
+    for (const leaked of [
+      'synthetic-fold-first',
+      'synthetic-fold-second',
+      'synthetic-fold-third',
+      'synthetic-lead-fold-1',
+      'synthetic-lead-fold-2',
+    ]) {
+      expect(scrubbedFolded).not.toContain(leaked)
+    }
+    expect(scrubbedFolded).toContain('Cookie: [REDACTED]')
+    expect(scrubbedFolded).toContain('Set-Cookie:[REDACTED]')
+    expect(scrubbedFolded).toContain('X-Request-Id: req-keep-123')
+    expect(scrubOperatorErrorText(scrubbedFolded)).toBe(scrubbedFolded)
+
+    const escapedFolded = 'Cookie: session=synthetic-esc-1;\\r\\n csrf=synthetic-esc-2\\r\\nHost: proxy.internal'
+    const scrubbedEscaped = scrubOperatorErrorText(escapedFolded)
+    expect(scrubbedEscaped).not.toContain('synthetic-esc-1')
+    expect(scrubbedEscaped).not.toContain('synthetic-esc-2')
+    expect(scrubbedEscaped).toBe('Cookie: [REDACTED]\\r\\nHost: proxy.internal')
   })
 
   it('translates known backend reason tokens and humanizes unknown underscore/kebab tokens safely', () => {

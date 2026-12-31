@@ -35,6 +35,7 @@ import { isFreshTick } from './position-tracker-math'
 import { labelHistoryActions } from '../../constants/signals'
 import { PRICE_SOURCE_LABELS } from '../../constants/priceSources'
 import { apiPost, describeMutationFailure } from '../../utils/apiClient'
+import { formatOperatorErrorText } from '../../utils/formatOperatorError.mjs'
 import { useOwnedResource } from '../../hooks/useOwnedResource'
 import { useNotify } from '../useToast'
 
@@ -246,7 +247,7 @@ export default function UpDownDashboard() {
       if (!result.ok) throw new Error(describeMutationFailure(result, failure))
       await fetchStatus()
     } catch (error) {
-      notify('error', error.message || failure)
+      notify('error', formatOperatorErrorText(error?.message) || failure)
     }
   }, [invalidateStatus, fetchStatus, notify])
   const { run: runServiceAction, busy: serviceBusy } = useServiceAction(serviceActionFn)
