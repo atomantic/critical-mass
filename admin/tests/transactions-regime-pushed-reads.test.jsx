@@ -48,6 +48,33 @@ it('reads a 100-row page and re-reads only on a pushed regime:changed', async ()
   expect(fillsReads().length).toBe(before + 1)
 })
 
+it('keeps the open Export menu and its focus through a live refresh', async () => {
+  vi.useFakeTimers()
+  const fillsUrl = 'GET /api/coinbase/regime/fills?pair=BTC-USDC&paged=true&page=0&pageSize=100&side=all&cycle=all&sortField=timestamp&sortDir=desc&cycleOptionsPaged=true&cycleSearch=&cycleLimit=100'
+  const page = { fills: [], summary: {}, cycleIds: [], revision: 'r1', pageInfo: { page: 0, pageCount: 1, total: 3 } }
+  let finishRefresh
+  mockApi({
+    'GET /api/coinbase/regime/status?pair=BTC-USDC': { status: { isRunning: true } },
+    'GET /api/coinbase/regime/manual-trades?pair=BTC-USDC': { trades: [] },
+    [fillsUrl]: page,
+    [`${fillsUrl}&revision=r1`]: () => new Promise(resolve => { finishRefresh = () => resolve(response(page)) }),
+  })
+  await act(async () => { render(<TransactionsRegime exchange="coinbase" pair="BTC-USDC" />) })
+  fireEvent.click(screen.getByRole('button', { name: /Export/ }))
+  const item = screen.getByRole('menuitem', { name: 'Export CSV (3 rows)' })
+  expect(document.activeElement).toBe(item)
+
+  await act(async () => { socket.emit('regime:changed', { exchange: 'coinbase', pair: 'BTC-USDC' }) })
+  // Live refreshes run at most once every two seconds.
+  await act(() => vi.advanceTimersByTimeAsync(2000))
+  expect(finishRefresh).toBeTypeOf('function')
+  expect(document.activeElement).toBe(item)
+  expect(item.getAttribute('aria-disabled')).toBe('true')
+  await act(async () => { finishRefresh() })
+  expect(document.activeElement).toBe(item)
+  expect(item.getAttribute('aria-disabled')).not.toBe('true')
+})
+
 it('reads only fills on page, sort, and filter and ignores pending orders on a status push', async () => {
   const base = '/api/coinbase/regime'
   const fillsUrl = ({ page = 0, side = 'all', sortDir = 'desc', revision = '' } = {}) =>

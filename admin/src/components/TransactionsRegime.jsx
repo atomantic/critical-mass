@@ -86,6 +86,7 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
   const fromDateId = useId()
   const toDateId = useId()
   const exportMenuRef = useRef(null)
+  const exportButtonRef = useRef(null)
   const copyTimerRef = useRef(null)
   const fund = `${exchange}:${pair || ''}`
   const selection = useMemo(() => ({ fund }), [fund])
@@ -206,7 +207,10 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
       }
     }
     const onKeyDown = (event) => {
-      if (event.key === 'Escape') setExportOpen(false)
+      if (event.key === 'Escape') {
+        setExportOpen(false)
+        exportButtonRef.current?.focus()
+      }
     }
     document.addEventListener('mousedown', onPointerDown)
     document.addEventListener('keydown', onKeyDown)
@@ -223,6 +227,7 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
       return
     }
     setReloading(true)
+    const filtered = filter !== 'all' || cycleFilter !== 'all' || Boolean(settledIdSearch || fromDate || toDate)
     const query = new URLSearchParams({ pair, paged: 'true', page: String(page), pageSize: '100', side: filter, cycle: cycleFilter, sortField, sortDir, cycleOptionsPaged: 'true', cycleSearch: settledCycleSearch, cycleLimit: '100' })
     if (settledIdSearch) query.set('search', settledIdSearch)
     if (fromDate) query.set('from', fromDate)
@@ -232,7 +237,7 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
     if (!owned || activeFund.current !== fund) return
     if (ok && fillsData?.pageInfo && fillsData?.summary && Array.isArray(fillsData.fills)) {
       revision.current = fillsData.revision
-      setSnapshot(fillsData)
+      setSnapshot({ ...fillsData, filtered })
       setPage(fillsData.pageInfo.page)
       setFillsError(null)
     } else {
@@ -265,12 +270,19 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
   const quoteCurrency = getQuoteCurrency(productId || pair)
   const { formatMoney, formatPrice } = quoteFormatters(quoteCurrency)
   const { fills: displayFills, cycleIds, pageInfo, summary } = snapshot
-  const exportDisabled = pageInfo.total === 0 || dateRangeInvalid || Boolean(fillsError) || searchPending || reloading
-  const exportMenuVisible = exportOpen && !exportDisabled
+  const exportUnavailable = pageInfo.total === 0 || dateRangeInvalid || Boolean(fillsError) || searchPending
+  // A live refresh only makes the open menu inert: closing it would drop keyboard focus to <body>.
+  const exportDisabled = exportUnavailable || reloading
+  const exportMenuVisible = exportOpen && !exportUnavailable
+
+  // Opening the menu moves focus into it, as the More menu in LogViewer does.
+  useEffect(() => {
+    if (exportMenuVisible) exportMenuRef.current?.querySelector('[role="menuitem"]')?.focus()
+  }, [exportMenuVisible])
 
   useEffect(() => {
-    if (exportDisabled) setExportOpen(false)
-  }, [exportDisabled])
+    if (exportUnavailable) setExportOpen(false)
+  }, [exportUnavailable])
   const { totalBuys, totalSells, totalAssetBought, totalBtcSold, totalFees, totalPnL, totalHoldbackBtc, totalHoldbackValue } = summary
   const handleSort = (field) => {
     setPage(0)
@@ -304,9 +316,33 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
     }, 1500)
   }, [addToast])
 
+  const handleExportMenuKeyDown = (event) => {
+    if (event.key === 'Tab') {
+      setExportOpen(false)
+      return
+    }
+    const items = [...event.currentTarget.querySelectorAll('[role="menuitem"]')]
+    const currentIndex = items.indexOf(document.activeElement)
+    if (event.key === 'ArrowDown') {
+      event.preventDefault()
+      items[(currentIndex + 1) % items.length]?.focus()
+    } else if (event.key === 'ArrowUp') {
+      event.preventDefault()
+      items[(currentIndex - 1 + items.length) % items.length]?.focus()
+    } else if (event.key === 'Home') {
+      event.preventDefault()
+      items[0]?.focus()
+    } else if (event.key === 'End') {
+      event.preventDefault()
+      items[items.length - 1]?.focus()
+    }
+  }
+
   const handleExport = useCallback(async (format) => {
     if (exportDisabled || exportingFormat) return
     setExportOpen(false)
+    // The chosen item unmounts with the menu; the busy Export button keeps focus.
+    exportButtonRef.current?.focus()
     setExportError(null)
     setExportingFormat(format)
     try {
@@ -351,6 +387,10 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
 
   // The typed ID counts too, so Reset appears before the debounce settles.
   const hasActiveFilters = filter !== 'all' || cycleFilter !== 'all' || Boolean(idSearch.trim()) || Boolean(settledIdSearch) || Boolean(fromDate) || Boolean(toDate)
+  // Announce a count only once the shown page was read with filters, never the unfiltered count it replaces.
+  const filterStatus = !hasActiveFilters || !snapshot.filtered || fillsError ? ''
+    : pageInfo.total === 0 ? 'No transactions match the filters'
+      : `${pageInfo.total} ${pageInfo.total === 1 ? 'transaction matches' : 'transactions match'} the filters`
   const resetFilters = () => {
     setFilter('all')
     setCycleFilter('all')
@@ -606,6 +646,9 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
         )}
 
         <div className="ml-auto flex items-center gap-3 text-gray-400 text-sm">
+          <span role="status" className="sr-only">
+            {filterStatus}
+          </span>
           {reloading && (
             <LoadingState as="span" message="Updating..." className="text-xs" />
           )}
@@ -615,10 +658,12 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
               variant="secondary"
               size="compact-xs"
               aria-haspopup="menu"
+              ref={exportButtonRef}
               aria-expanded={exportMenuVisible}
               loading={Boolean(exportingFormat)}
               loadingLabel={exportingFormat ? `Exporting ${exportingFormat.toUpperCase()}…` : undefined}
-              disabled={exportDisabled}
+              disabled={exportUnavailable}
+              aria-disabled={reloading}
               onClick={() => setExportOpen(open => !open)}
               className="gap-1.5 border border-blue-500/40 text-blue-300"
             >
@@ -629,12 +674,14 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
               <div
                 role="menu"
                 aria-label="Export transactions"
+                onKeyDown={handleExportMenuKeyDown}
                 className="absolute right-0 mt-1.5 w-48 rounded-lg bg-gray-800 border border-gray-600 py-1 shadow-lg z-30"
               >
                 <Button
                   role="menuitem"
                   variant="ghost"
                   size="compact-xs"
+                  aria-disabled={reloading}
                   onClick={() => handleExport('csv')}
                   className="w-full justify-start rounded-none text-gray-200 hover:text-white"
                 >
@@ -644,6 +691,7 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
                   role="menuitem"
                   variant="ghost"
                   size="compact-xs"
+                  aria-disabled={reloading}
                   onClick={() => handleExport('json')}
                   className="w-full justify-start rounded-none text-gray-200 hover:text-white"
                 >

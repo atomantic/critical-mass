@@ -374,7 +374,7 @@ describe('ManualTrades visible Start Date label, recovery input error, and Statu
       },
     })
     await act(async () => { renderWithToasts(<ManualTrades pair="BTC-USDC" />) })
-    fireEvent.click(screen.getByRole('button', { name: 'Retry recovery' }))
+    fireEvent.click(screen.getByRole('button', { name: /^Retry recovery/ }))
     const priceInput = screen.getByLabelText('Recovery Buy Limit Price (USDC)')
     fireEvent.change(priceInput, { target: { value: '99999' } })
     fireEvent.click(screen.getByRole('button', { name: 'Place Recovery Buy' }))

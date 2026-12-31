@@ -31,10 +31,10 @@ it('reports a rejected dismissal and keeps the order listed', async () => {
   fireEvent.click(screen.getByRole('button', { name: /Manual Trades/ }))
   fireEvent.change(screen.getByLabelText('Start Date'), { target: { value: '2026-09-01' } })
   fireEvent.click(screen.getByRole('button', { name: 'Fetch' }))
-  fireEvent.click(await screen.findByRole('button', { name: 'Dismiss' }))
+  fireEvent.click(await screen.findByRole('button', { name: /^Dismiss(ing)? (SELL|BUY) order / }))
 
   expect(await screen.findByText(/Could not dismiss order sell-ord\.\.\.: Engine not running/)).toBeTruthy()
-  expect(screen.getByRole('button', { name: 'Dismiss' })).toBeTruthy()
+  expect(screen.getByRole('button', { name: /^Dismiss(ing)? (SELL|BUY) order / })).toBeTruthy()
 })
 
 it('allows keyboard activation of a match selection and enables pair import', async () => {
@@ -47,7 +47,7 @@ it('allows keyboard activation of a match selection and enables pair import', as
   fireEvent.click(screen.getByRole('button', { name: /Manual Trades/ }))
   fireEvent.change(screen.getByLabelText('Start Date'), { target: { value: '2026-09-01' } })
   fireEvent.click(screen.getByRole('button', { name: 'Fetch' }))
-  fireEvent.click(await screen.findAllByRole('button', { name: 'Import' }).then(buttons => buttons[0]))
+  fireEvent.click(await screen.findAllByRole('button', { name: /^Import (SELL|BUY) order / }).then(buttons => buttons[0]))
   fireEvent.click(screen.getByRole('button', { name: /Pair with Match/ }))
 
   const importPair = screen.getByRole('button', { name: 'Select a match' })
@@ -98,7 +98,7 @@ it('shows a zero-result confirmation naming the scanned start date, clears stale
   mode = 'orders'
   fireEvent.change(screen.getByLabelText('Start Date'), { target: { value: '2026-08-01' } })
   fireEvent.click(screen.getByRole('button', { name: 'Fetch' }))
-  expect(await screen.findByRole('button', { name: 'Import' })).toBeTruthy()
+  expect(await screen.findByRole('button', { name: /^Import (SELL|BUY) order / })).toBeTruthy()
   expect(screen.queryByText(/No unaccounted fills found/)).toBeNull()
 
   // Subsequent failed rescan clears stale fills and offers Retry
@@ -107,7 +107,7 @@ it('shows a zero-result confirmation naming the scanned start date, clears stale
   fireEvent.click(screen.getByRole('button', { name: 'Fetch' }))
   const alert = await screen.findByRole('alert')
   expect(alert.textContent).toContain('Exchange history unavailable')
-  expect(screen.queryByRole('button', { name: 'Import' })).toBeNull()
+  expect(screen.queryByRole('button', { name: /^Import (SELL|BUY) order / })).toBeNull()
 
   // Clicking Retry re-runs the scan and shows zero-result confirmation for 2026-07-01
   mode = 'empty'

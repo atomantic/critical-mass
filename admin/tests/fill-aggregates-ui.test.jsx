@@ -23,7 +23,7 @@ it('shows exact cycle and grand totals when a fragmented sell has no display row
   expect(document.body.textContent).toContain('515 fills')
   expect(screen.getByText(/1 sell across 1 cycle/)).toBeTruthy()
   expect(screen.queryByText('No filled sells yet')).toBeNull()
-  expect(screen.getByRole('button', { name: 'Details for cycle #1' })).toBeTruthy()
+  expect(screen.getByRole('button', { name: /^Cycle #1\b/ })).toBeTruthy()
 })
 
 it('does not present a capped orphan sample as the full open-buy quantity', () => {
@@ -38,7 +38,7 @@ it('does not present a capped orphan sample as the full open-buy quantity', () =
     asset="BTC"
   />)
   expect(screen.getByText(/Unpaired buy details exceed the display limit/)).toBeTruthy()
-  expect(screen.queryByRole('button', { name: 'Orphaned buy details' })).toBeNull()
+  expect(screen.queryByRole('button', { name: /^Orphaned/ })).toBeNull()
 })
 
 it('shows each cycle row\'s total cost, average entry and average exit from the server cycle totals', () => {

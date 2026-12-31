@@ -180,6 +180,7 @@ function LadderPanel({
   const inputsValid = Boolean(settings) && !Number.isNaN(floorPrice)
   const ladderPreview = preview?.key === draftKey ? preview.data : null
   const hasLadderLevels = (ladderPreview?.levels?.length ?? 0) > 0
+  const previewStatus = ladderPreview ? `Preview ready: ${plural(ladderPreview.levelCount, 'level')}, budget ${formatMoney(ladderPreview.totalBudget)}` : ''
   const canPlace = running && !dirty && !saving && !saveError && hasLadderLevels
 
   useEffect(() => () => previewRequest.invalidate(), [exchange, pairQuery, previewRequest])
@@ -403,6 +404,7 @@ function LadderPanel({
               discardDisabled={placingLadder} onSave={handleSave} onDiscard={discard} size="compact-xs" />
           </div>
           {saveError && <StatusAlert tone="error" variant="inline" className="text-xs">{saveError}</StatusAlert>}
+          <p role="status" className="sr-only">{previewStatus}</p>
           {/* Preview */}
           {ladderPreview ? (
             <div className="space-y-2">
