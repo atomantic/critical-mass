@@ -348,10 +348,10 @@ it('global presets shows Presets unavailable for a failed read and shows the edi
     ? (down ? fail(500) : ok({ presets: PRESETS })) : ok({}))
   render(<AggressivenessPresets />)
   expect((await screen.findByText(/Presets unavailable/))).toBeTruthy()
-  expect(screen.queryByText('Global Aggressiveness Presets')).toBeNull()
+  expect(screen.queryByText('These presets are shared across all regime funds.')).toBeNull()
   down = false
   const alert = screen.getByText(/Presets unavailable/).closest('[role="alert"]')
   fireEvent.click(alert.querySelector('button'))
-  expect(await screen.findByText('Global Aggressiveness Presets')).toBeTruthy()
+  expect(await screen.findByText('These presets are shared across all regime funds.')).toBeTruthy()
   expect(screen.queryByText(/Presets unavailable/)).toBeNull()
 })

@@ -497,7 +497,7 @@ describe('Standardized form labels, inline errors, and fieldsets', () => {
     mockApi(['GET /api/auth/session', 'PUT /api/auth/password'], fetchMock)
     const { unmount } = render(<OperatorLogin><p>App</p></OperatorLogin>)
 
-    const newPwd = await screen.findByLabelText('New password')
+    const newPwd = await screen.findByLabelText('New password (min 8 characters)')
     const confirmPwd = screen.getByLabelText('Confirm password')
     fireEvent.change(newPwd, { target: { value: 'password123' } })
     fireEvent.change(confirmPwd, { target: { value: 'different123' } })

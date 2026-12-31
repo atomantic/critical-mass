@@ -1,12 +1,10 @@
 import { useContext, useEffect, useMemo, useRef, useState } from 'react'
 import RetryBanner from './ui/RetryBanner'
 import LoadingState from './ui/LoadingState'
-import PageHeader from './ui/PageHeader'
+import SettingsPageLayout from './ui/SettingsPageLayout'
 import Card from './ui/Card'
 import Button from './ui/Button'
-import { SectionCard } from './ui/SectionCard'
 import { DurationInput, FormInput } from './ui/FormControls'
-import StickySaveBar from './ui/StickySaveBar'
 import ScrollableTableRegion from './ui/ScrollableTableRegion'
 import WorkspaceTabs from './ui/WorkspaceTabs'
 import { PRESET_FIELDS } from '../../../shared/regime-fields.mjs'
@@ -375,15 +373,27 @@ export default function AggressivenessPresets({
   const activeTierMeta = AGGRESSIVENESS_LEVEL_META[activeTier] || AGGRESSIVENESS_LEVEL_META[TIER_IDS[0]]
 
   return (
-    <div className="space-y-4">
-      <PageHeader title="Aggressiveness Presets" />
+    <SettingsPageLayout
+      title="Aggressiveness Presets"
+      saveBar={editingPresets ? {
+        dirty: presetsDirty,
+        saving: savingPresets,
+        showDiscard: true,
+        onSave: submitPresets,
+        onDiscard: handleDiscardAll,
+        saveLabel: 'Save Presets',
+        statusMessage: saveBarSummary.statusMessage,
+        diffItems: diffs,
+        diffNote: saveBarSummary.diffNote,
+      } : undefined}
+    >
       <Card as="section" aria-label="Global presets">
         {presetsLoading && !editingPresets && <LoadingState message="Loading presets..." />}
         {presetsError && (
           <RetryBanner variant="inline" tone="warning" message={presetsError} onRetry={loadPresets} size="xs" />
         )}
         {editingPresets && (
-          <SectionCard as="h2" title="Global Aggressiveness Presets">
+          <div>
             <div className="flex flex-wrap items-baseline justify-between gap-2 mb-4">
               <p className="text-xs text-gray-400">
                 These presets are shared across all regime funds.
@@ -534,23 +544,9 @@ export default function AggressivenessPresets({
                 </ScrollableTableRegion>
               )}
             </fieldset>
-          </SectionCard>
+          </div>
         )}
       </Card>
-      {/* Outside the fieldset: a disabled fieldset would drop focus from the busy Save button. */}
-      {editingPresets && (
-        <StickySaveBar
-          dirty={presetsDirty}
-          saving={savingPresets}
-          showDiscard={true}
-          onSave={submitPresets}
-          onDiscard={handleDiscardAll}
-          saveLabel="Save Presets"
-          statusMessage={saveBarSummary.statusMessage}
-          diffItems={diffs}
-          diffNote={saveBarSummary.diffNote}
-        />
-      )}
-    </div>
+    </SettingsPageLayout>
   )
 }

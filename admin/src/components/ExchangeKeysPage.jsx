@@ -1,13 +1,12 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { Link } from '../lib/router'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation } from '../lib/routerContext'
 import { apiGet } from '../utils/apiClient'
 import { loadAddFundDraft } from '../utils/addFundDraft.mjs'
 import { parseSetupReturn } from '../utils/setupReturn.mjs'
 import { formatExchangeName } from './exchangeStyles'
 import KeysConfig from './KeysConfig'
-import PageHeader from './ui/PageHeader'
-import StatusBadge from './ui/StatusBadge'
+import SettingsPageLayout from './ui/SettingsPageLayout'
+import WorkspaceTabs from './ui/WorkspaceTabs'
 import SetupReturnBanner from './shell/SetupReturnBanner'
 
 const SUPPORTED_EXCHANGES = ['coinbase', 'gemini', 'cryptocom']
@@ -108,45 +107,27 @@ export default function ExchangeKeysPage({ funds = [], onSave }) {
   }, [fetchExchangeStatus, onSave, targetExchange])
 
   const exchangeFunds = funds.filter(fund => fund.name === selectedExchange)
+  const exchangeTabs = useMemo(() => SUPPORTED_EXCHANGES.map((exchange) => {
+    const badge = getExchangeBadge(statuses[exchange])
+    return {
+      id: exchange,
+      label: formatExchangeName(exchange),
+      to: `/keys/${exchange}${location.search}`,
+      badge: { label: badge.label, tone: badge.tone, appearance: 'soft', size: 'compact' },
+    }
+  }), [statuses, location.search])
 
   return (
-    <div className="space-y-5">
-      <div className="space-y-3.5">
-        <PageHeader title="Exchange Keys" />
-        <SetupReturnBanner returnContext={returnContext} saved={saved} />
-      </div>
-
-      {/* Exchange selector strip */}
-      <div className="relative border-b border-gray-700">
-        <nav aria-label="Exchanges" className="flex flex-nowrap items-center gap-6 overflow-x-auto no-scrollbar min-w-0 -mb-px pr-8 sm:pr-0">
-          {SUPPORTED_EXCHANGES.map((exchange) => {
-            const isSelected = exchange === selectedExchange
-            const badge = getExchangeBadge(statuses[exchange])
-            return (
-              <Link
-                key={exchange}
-                to={`/keys/${exchange}${location.search}`}
-                aria-current={isSelected ? 'page' : undefined}
-                className={`min-h-11 shrink-0 inline-flex items-center gap-2.5 pb-3 pt-1 text-sm font-medium border-b-2 transition-colors whitespace-nowrap ${
-                  isSelected
-                    ? 'text-white border-blue-500'
-                    // Forced colors paint the transparent border as a line, so drop it and keep the box height.
-                    : 'text-gray-400 hover:text-gray-200 border-transparent forced-colors:border-b-0 forced-colors:pb-[calc(0.75rem+2px)]'
-                }`}
-              >
-                <span>{formatExchangeName(exchange)}</span>
-                <StatusBadge tone={badge.tone} appearance="soft" size="compact">
-                  {badge.label}
-                </StatusBadge>
-              </Link>
-            )
-          })}
-        </nav>
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute top-0 right-0 bottom-px w-10 bg-linear-to-l from-gray-900 via-gray-900/75 to-transparent sm:hidden"
-        />
-      </div>
+    <SettingsPageLayout
+      title="Exchange Keys"
+      alert={returnContext ? <SetupReturnBanner returnContext={returnContext} saved={saved} /> : null}
+    >
+      <WorkspaceTabs
+        label="Exchanges"
+        idPrefix="exchange-tab"
+        tabs={exchangeTabs}
+        activeTab={selectedExchange}
+      />
 
       <KeysConfig
         key={selectedExchange}
@@ -155,6 +136,6 @@ export default function ExchangeKeysPage({ funds = [], onSave }) {
         onSave={() => handleKeysChanged(selectedExchange, { deleted: false })}
         onDelete={() => handleKeysChanged(selectedExchange, { deleted: true })}
       />
-    </div>
+    </SettingsPageLayout>
   )
 }

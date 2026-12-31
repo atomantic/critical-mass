@@ -97,7 +97,8 @@ describe('AggressivenessPresets heading hierarchy and title', () => {
       },
     }))
 
-    expect(await screen.findByRole('heading', { level: 2, name: 'Global Aggressiveness Presets' })).toBeTruthy()
+    expect(await screen.findByText('These presets are shared across all regime funds.')).toBeTruthy()
+    expect(screen.queryByRole('heading', { level: 2, name: 'Global Aggressiveness Presets' })).toBeNull()
     expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1)
   })
 

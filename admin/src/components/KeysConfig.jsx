@@ -9,10 +9,11 @@ import Button from './ui/Button'
 import { TOUCH_TARGET_RESET } from './ui/touchTarget'
 import { FormInput } from './ui/FormControls'
 import RetryBanner from './ui/RetryBanner'
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useMemo, useRef } from 'react'
 import DestructiveConfirmation from './ui/DestructiveConfirmation'
 import { plural } from '../utils/plural.mjs'
 import { apiGet, apiPost, apiPut, apiDelete, describeMutationFailure } from '../utils/apiClient'
+import { computeKeysDiffItems } from '../utils/settingsDiff.mjs'
 import { useNotify } from './useToast'
 import { useUnsavedChanges } from '../lib/routerContext'
 import { formatExchangeName } from './exchangeStyles'
@@ -113,7 +114,7 @@ function KeysConfig({ exchange, funds = [], onSave, onDelete }) {
   }, { key: keysUrl })
   const configured = Boolean(stored?.configured)
   const statusUnavailable = Boolean(loadError && !stored)
-  const fields = stored?.fields || {}
+  const fields = useMemo(() => stored?.fields || {}, [stored?.fields])
   const createdAt = stored?.createdAt || null
 
   const fetchKeys = () => {
@@ -213,6 +214,16 @@ function KeysConfig({ exchange, funds = [], onSave, onDelete }) {
   // A partial draft must never silently fall back to the saved credentials.
   const hasTypedKeys = config.fields.some(f => keys[f.key]?.trim())
   const canTest = hasTypedKeys ? hasAllFields : configured
+  const diffItems = useMemo(
+    () => computeKeysDiffItems({
+      exchange,
+      exchangeName,
+      fields: config.fields,
+      storedFields: fields,
+      draftKeys: keys,
+    }),
+    [exchange, exchangeName, config.fields, fields, keys],
+  )
   useUnsavedChanges(hasTypedKeys || saving)
 
   const handleDiscard = () => {
@@ -289,9 +300,16 @@ function KeysConfig({ exchange, funds = [], onSave, onDelete }) {
         {alertAnnouncement}
       </div>
 
-      <Card padding="p-0">
+      <Card padding="p-0" border={hasTypedKeys ? 'border-amber-500/60' : 'border-gray-700'}>
         <div className="px-6 py-4 border-b border-gray-700/80 flex flex-wrap items-center justify-between gap-3">
-          <h2 className="text-base font-medium text-white">{config.title}</h2>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h2 className="text-base font-medium text-white">{config.title}</h2>
+            {hasTypedKeys && (
+              <StatusBadge tone="warning" appearance="soft" size="pill">
+                Modified
+              </StatusBadge>
+            )}
+          </div>
           <div className="flex items-center gap-4">
             <StatusBadge
               tone={statusUnavailable ? 'warning' : configured ? 'running' : 'muted'}
@@ -510,6 +528,7 @@ function KeysConfig({ exchange, funds = [], onSave, onDelete }) {
         discardDisabled={writePending}
         showDiscard={true}
         hint={!hasAllFields && !writePending ? 'Enter all required credential fields to save keys.' : undefined}
+        diffItems={diffItems}
         onSave={handleSave}
         onDiscard={handleDiscard}
         saveLabel="Save Keys"

@@ -18,7 +18,7 @@ export default function SaveBar({
   return (
     <div className={`flex flex-wrap items-center gap-3 ${className}`.trim()}>
       <div className="flex flex-wrap items-center gap-2.5 min-w-0">
-        {dirty && statusMessage && (
+        {dirty && (
           <span aria-hidden="true" className="inline-block w-2 h-2 rounded-full bg-amber-400 shrink-0" />
         )}
         <span role="status" className="text-sm font-medium text-amber-300 empty:hidden">

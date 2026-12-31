@@ -372,7 +372,7 @@ it('marks only the selected exchange link as current and drops the forced-colors
   for (const link of unselected) {
     expect(link.getAttribute('aria-current')).toBeNull()
     expect(link.className).toContain('forced-colors:border-b-0')
-    expect(link.className).toContain('forced-colors:pb-[calc(0.75rem+2px)]')
+    expect(link.className).toContain('forced-colors:pb-[calc(0.625rem+2px)]')
   }
 })
 
