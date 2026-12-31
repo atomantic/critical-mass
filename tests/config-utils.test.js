@@ -1032,6 +1032,22 @@ describe('addFundAsync', () => {
     );
     assert.equal(mocks.written(), null, 'invalid fund must not be persisted');
   });
+
+  // Issue #3663: a brand-new exchange was seeded from DEFAULTS, which added a
+  // BTC-USDC fund beside the requested one.
+  for (const [exchange, pair] of /** @type {const} */ ([['gemini', 'BTCUSD'], ['cryptocom', 'BTC_USD']])) {
+    it(`creates only ${pair} on ${exchange} when the config has no ${exchange} block`, async () => {
+      const mocks = setupFsMocks({ base: baseConfig(), user: null });
+      await addFundAsync(exchange, pair, {});
+      assert.deepEqual(mocks.written().exchanges[exchange], { pairs: { [pair]: { dryRun: true, productId: pair } } });
+    });
+  }
+
+  it('gives a regime write to a brand-new exchange the requested pair as its productId', () => {
+    const mocks = setupFsMocks({ base: baseConfig(), user: null });
+    updateRegimeConfig('gemini', 'BTCUSD', { baseSizeUsdc: 25 });
+    assert.deepEqual(mocks.written().exchanges.gemini, { pairs: { BTCUSD: { productId: 'BTCUSD', regime: { baseSizeUsdc: 25 } } } });
+  });
 });
 
 // ============================================================================

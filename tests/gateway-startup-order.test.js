@@ -272,8 +272,8 @@ describe('gateway startup order', () => {
   });
 });
 
-it('validates exchange params against additions and removals on the next request', async () => {
-  let configured = ['coinbase'];
+it('validates custom exchange params against additions and removals on the next request', async () => {
+  let configured = ['alpha'];
   const { app } = createTestGateway({
     'gateway/operator-auth': (actual) => ({ ...actual, createOperatorAuth: (/** @type {any} */ options) => ({
       ...actual.createOperatorAuth(options), requireAuth: (/** @type {any} */ _req, /** @type {any} */ _res, /** @type {() => void} */ next) => next(),
@@ -286,11 +286,13 @@ it('validates exchange params against additions and removals on the next request
     const { port } = /** @type {import('node:net').AddressInfo} */ (server.address());
     // GET /api/:exchange/keys answers from the test's own data directory.
     const check = async (/** @type {string} */ exchange) => (await fetch(`http://127.0.0.1:${port}/api/${exchange}/keys`)).status;
+    assert.equal(await check('alpha'), 200);
+    assert.equal(await check('beta'), 400);
+    configured = ['beta'];
+    assert.equal(await check('alpha'), 400);
+    assert.equal(await check('beta'), 200);
+    // Supported exchanges need no config entry.
     assert.equal(await check('coinbase'), 200);
-    assert.equal(await check('gemini'), 400);
-    configured = ['gemini'];
-    assert.equal(await check('coinbase'), 400);
-    assert.equal(await check('gemini'), 200);
     assert.equal(await check('Gemini'), 400);
 
     // The Simple DCA Backtest and Optimizer routes are gone and answer the gateway's JSON 404.

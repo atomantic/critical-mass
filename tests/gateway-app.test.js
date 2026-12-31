@@ -6,8 +6,13 @@
  */
 const { it } = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const http = require('node:http');
 const net = require('node:net');
-const { createTestGateway } = require('./helpers/gateway-features');
+const path = require('node:path');
+const { DATA_DIR } = require('../src/config/paths');
+const adapters = require('../src/adapters');
+const { createTestGateway, featureFakes } = require('./helpers/gateway-features');
 
 it('binds no socket and connects no IPC client until start() runs', (t) => {
   require('../src/gateway/gateway-app');
@@ -41,4 +46,74 @@ it('binds no socket and connects no IPC client until start() runs', (t) => {
   gateway.start();
   assert.equal(binds.length, 1, 'start() binds every listener first');
   assert.deepEqual(connected, [], 'engine IPC waits for the bind');
+});
+
+// Issue #3663: the :exchange guard only allowed exchanges already in the config,
+// so no key or first fund could be added for any other supported exchange.
+it('lets a supported exchange missing from the config be onboarded and refuses unknown names', async (t) => {
+  const configFile = path.join(DATA_DIR, 'config.json');
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  fs.writeFileSync(configFile, JSON.stringify({
+    configFormat: 2,
+    exchanges: { coinbase: { pairs: { 'BTC-USDC': { productId: 'BTC-USDC' } } } },
+    global: {},
+  }));
+  t.after(() => fs.rmSync(configFile, { force: true }));
+  // No exchange is ever called: the adapter is a stand-in.
+  t.mock.method(adapters, 'getAdapter', () => ({
+    hasValidKeys: () => true,
+    getAccountBalance: async () => ({ available: 1 }),
+    getProductIncrements: async () => ({}),
+  }));
+
+  const { app } = createTestGateway({
+    ...featureFakes({ btcFeedService: {} }),
+    // Sign-in is not under test here.
+    'gateway/operator-auth': (actual) => ({ ...actual, createOperatorAuth: (/** @type {any} */ options) => ({
+      ...actual.createOperatorAuth(options),
+      requireAuth: (/** @type {any} */ _req, /** @type {any} */ _res, /** @type {() => void} */ next) => next(),
+    }) }),
+  });
+  const server = http.createServer(app);
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(undefined)));
+  t.after(async () => {
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(() => resolve(undefined)));
+  });
+  const { port } = /** @type {import('node:net').AddressInfo} */ (server.address());
+  /** @param {string} method @param {string} route @param {object} [body] */
+  const call = async (method, route, body) => {
+    const response = await fetch(`http://127.0.0.1:${port}/api/${route}`, {
+      method,
+      headers: { 'content-type': 'application/json' },
+      body: body && JSON.stringify(body),
+    });
+    return { status: response.status, body: /** @type {any} */ (await response.json()) };
+  };
+
+  for (const [exchange, pair] of [['gemini', 'BTCUSD'], ['cryptocom', 'BTC_USD']]) {
+    const keys = { apiKey: 'fixture-api-key', apiSecret: 'fixture-api-secret' };
+    for (const [method, route, body] of /** @type {Array<[string, string, object?]>} */ ([
+      ['GET', 'keys'], ['PUT', 'keys', keys], ['POST', 'test-connection'], ['DELETE', 'keys'],
+    ])) {
+      assert.equal((await call(method, `${exchange}/${route}`, body)).status, 200, `${method} ${exchange}/${route}`);
+    }
+
+    // Fund-scoped routes still need a configured fund and must not create one.
+    const before = fs.readFileSync(configFile, 'utf8');
+    assert.equal((await call('GET', `${exchange}/config?pair=${pair}`)).status, 400);
+    assert.equal((await call('PUT', `${exchange}/config?pair=${pair}`, { dryRun: true })).status, 400);
+    assert.equal((await call('GET', `${exchange}/regime/status?pair=${pair}`)).status, 400);
+    assert.equal((await call('DELETE', `${exchange}/funds/${pair}`)).status, 404);
+    const restore = await call('POST', `backups/fund-state/missing/${exchange}/${pair}/restore`);
+    assert.ok(restore.status >= 400 && restore.status < 500, `restore answered ${restore.status}`);
+    assert.equal(fs.readFileSync(configFile, 'utf8'), before);
+
+    assert.equal((await call('POST', `${exchange}/funds`, { pair })).status, 200);
+    assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(configFile, 'utf8')).exchanges[exchange].pairs), [pair]);
+  }
+
+  for (const [method, route] of [['GET', 'notanexchange/keys'], ['POST', 'notanexchange/funds'], ['GET', 'Bad.Name/keys']]) {
+    assert.equal((await call(method, route)).status, 400, `${method} ${route}`);
+  }
 });
