@@ -1431,7 +1431,8 @@ const createStartupRecovery = ({
         `❌ [${fundLabel}] Cannot start — operator must repair state before trading resumes: ${err.message}`,
         { action: 'start', error: err.message }
       );
-      tradeEvents.emitTradeEvent('error', exchange, `Engine start blocked: ${err.message}`, {
+      // The reason can quote a local path or the state file, so it stays out of the message.
+      tradeEvents.emitTradeEvent('error', exchange, 'Engine start blocked: saved state could not be loaded — see the engine log and repair it before trading resumes', {
         action: 'start', pair, error: err.message,
       });
       return { success: false, error: err.message, needsOperator: true };
