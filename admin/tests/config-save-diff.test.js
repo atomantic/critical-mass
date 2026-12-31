@@ -1,18 +1,15 @@
 import { describe, expect, it } from 'vitest'
-import { PRESET_FIELDS } from '../../shared/regime-fields.mjs'
 import { buildConfigSaveSummary } from '../src/utils/configSaveDiff.mjs'
-
-const LEVEL_KEYS = new Set(['aggressiveness', ...PRESET_FIELDS.map(f => f.key)])
 
 describe('buildConfigSaveSummary', () => {
   it('returns empty summary when clean or missing baseline/draft', () => {
-    expect(buildConfigSaveSummary({ draft: null, baseline: null, levelKeys: LEVEL_KEYS })).toEqual({
+    expect(buildConfigSaveSummary({ draft: null, baseline: null })).toEqual({
       diffItems: [],
       statusMessage: '',
       diffNote: '',
     })
     const base = { productId: 'BTC-USDC', regime: { kFactor: 0.65 } }
-    expect(buildConfigSaveSummary({ draft: base, baseline: base, levelKeys: LEVEL_KEYS })).toEqual({
+    expect(buildConfigSaveSummary({ draft: base, baseline: base })).toEqual({
       diffItems: [],
       statusMessage: '',
       diffNote: '',
@@ -43,7 +40,6 @@ describe('buildConfigSaveSummary', () => {
       baseline,
       baseCurrency: 'BTC',
       quoteCurrency: 'USDC',
-      levelKeys: LEVEL_KEYS,
     })
 
     expect(summary.statusMessage).toBe('4 fields changed in Core Strategy')
@@ -62,7 +58,7 @@ describe('buildConfigSaveSummary', () => {
     ])
   })
 
-  it('counts multiple affected tabs and warns before save when LEVEL_KEYS changes turn Auto-follow off', () => {
+  it('counts multiple affected tabs and warns before save when preset-level changes turn Auto-follow off', () => {
     const baseline = {
       productId: 'BTC-USDC',
       regime: {
@@ -86,7 +82,6 @@ describe('buildConfigSaveSummary', () => {
       baseline,
       baseCurrency: 'BTC',
       quoteCurrency: 'USDC',
-      levelKeys: LEVEL_KEYS,
     })
 
     expect(summary.statusMessage).toBe('3 fields changed across 2 tabs')
@@ -100,6 +95,58 @@ describe('buildConfigSaveSummary', () => {
     ])
   })
 
+  it('does not warn when a preset edit stays within presetValueMatches (<0.01) tolerance, and warns at >=0.01', () => {
+    const baseline = {
+      productId: 'BTC-USDC',
+      regime: { aggressivenessAutoFollow: true, kFactor: 0.65 },
+    }
+    const withinTolerance = buildConfigSaveSummary({
+      draft: { productId: 'BTC-USDC', regime: { aggressivenessAutoFollow: true, kFactor: 0.655 } },
+      baseline,
+      quoteCurrency: 'USDC',
+    })
+    expect(withinTolerance.diffItems).toEqual([
+      { id: 'regime.kFactor', group: 'Core Strategy', label: 'k Factor', before: '0.65', after: '0.655' },
+    ])
+    expect(withinTolerance.diffNote).toBe('Saved settings apply immediately to the running engine.')
+
+    const outsideTolerance = buildConfigSaveSummary({
+      draft: { productId: 'BTC-USDC', regime: { aggressivenessAutoFollow: true, kFactor: 0.66 } },
+      baseline,
+      quoteCurrency: 'USDC',
+    })
+    expect(outsideTolerance.diffNote).toBe(
+      'Saved settings apply immediately to the running engine. Saving these preset-level changes will turn Auto-follow off.',
+    )
+  })
+
+  it('does not describe explicit Auto-follow overrides as turning Auto-follow off', () => {
+    // Enabling Auto-follow explicitly alongside a preset edit
+    const explicitOn = buildConfigSaveSummary({
+      baseline: { productId: 'BTC-USDC', regime: { aggressivenessAutoFollow: false, kFactor: 0.8 } },
+      draft: { productId: 'BTC-USDC', regime: { aggressivenessAutoFollow: true, kFactor: 0.65 } },
+      quoteCurrency: 'USDC',
+    })
+    expect(explicitOn.diffNote).toBe('Saved settings apply immediately to the running engine.')
+
+    // Explicit aggressivenessAutoFollow: true carried in pending save (e.g. unapplied retry)
+    const explicitOnRetry = buildConfigSaveSummary({
+      baseline: { productId: 'BTC-USDC', regime: { aggressivenessAutoFollow: true, kFactor: 0.8 } },
+      draft: { productId: 'BTC-USDC', regime: { aggressivenessAutoFollow: true, kFactor: 0.65 } },
+      unappliedPayload: { regime: { aggressivenessAutoFollow: true, kFactor: 0.65 } },
+      quoteCurrency: 'USDC',
+    })
+    expect(explicitOnRetry.diffNote).toBe('Saved settings apply immediately to the running engine.')
+
+    // Explicitly turning Auto-follow off in the save itself
+    const explicitOff = buildConfigSaveSummary({
+      baseline: { productId: 'BTC-USDC', regime: { aggressivenessAutoFollow: true, kFactor: 0.8 } },
+      draft: { productId: 'BTC-USDC', regime: { aggressivenessAutoFollow: false, kFactor: 0.65 } },
+      quoteCurrency: 'USDC',
+    })
+    expect(explicitOff.diffNote).toBe('Saved settings apply immediately to the running engine.')
+  })
+
   it('does not add the Auto-follow warning when only non-level fields change', () => {
     const baseline = {
       productId: 'BTC-USDC',
@@ -109,7 +156,7 @@ describe('buildConfigSaveSummary', () => {
       productId: 'BTC-USDC',
       regime: { aggressivenessAutoFollow: true, maxUsdcDeployed: 6000 },
     }
-    const summary = buildConfigSaveSummary({ draft, baseline, quoteCurrency: 'USDC', levelKeys: LEVEL_KEYS })
+    const summary = buildConfigSaveSummary({ draft, baseline, quoteCurrency: 'USDC' })
     expect(summary.statusMessage).toBe('1 field changed in Risk & Safety')
     expect(summary.diffNote).toBe('Saved settings apply immediately to the running engine.')
   })
@@ -122,7 +169,6 @@ describe('buildConfigSaveSummary', () => {
       baseline,
       unappliedPayload: { regime: { minOrderSizeUsdc: 12 } },
       quoteCurrency: 'USDC',
-      levelKeys: LEVEL_KEYS,
     })
     expect(summary.statusMessage).toBe('1 field changed in Core Strategy')
     expect(summary.diffItems).toEqual([

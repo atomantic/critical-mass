@@ -513,6 +513,26 @@ describe('config save response handling', () => {
     expect(diffPanel.textContent).toContain('Max Deployed (USDC)')
     expect(diffPanel.textContent).toContain('5000 → 7500')
   })
+
+  it('does not warn about turning Auto-follow off when a kFactor edit stays within preset tolerance (0.65 → 0.655)', async () => {
+    stubSave(200, { success: true, applied: true })
+    await renderFundConfig(render, {
+      productId: 'BTC-USDC',
+      regime: {
+        aggressivenessAutoFollow: true,
+        kFactor: 0.65,
+      },
+    })
+
+    fireEvent.change(screen.getByLabelText('k Factor (ATR mult)'), { target: { value: '0.655' } })
+    fireEvent.click(screen.getByRole('button', { name: 'View diff' }))
+
+    const diffPanel = document.querySelector('[data-save-bar-diff]')
+    expect(diffPanel).toBeTruthy()
+    expect(diffPanel.textContent).toContain('0.65 → 0.655')
+    expect(diffPanel.textContent).toContain('Saved settings apply immediately to the running engine.')
+    expect(diffPanel.textContent).not.toContain('Saving these preset-level changes will turn Auto-follow off.')
+  })
 })
 
 describe('fund-config write serialization (issue #1747)', () => {

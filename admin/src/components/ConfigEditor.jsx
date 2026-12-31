@@ -193,7 +193,6 @@ function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = nul
       unappliedPayload,
       baseCurrency,
       quoteCurrency,
-      levelKeys: LEVEL_KEYS,
     }),
     [draft, baseline, unappliedPayload, baseCurrency, quoteCurrency],
   )

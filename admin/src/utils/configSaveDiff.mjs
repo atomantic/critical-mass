@@ -1,4 +1,4 @@
-import { REGIME_FIELDS } from '../../../shared/regime-fields.mjs'
+import { REGIME_FIELDS, willSaveDisableAutoFollow } from '../../../shared/regime-fields.mjs'
 import { AGGRESSIVENESS_LEVEL_META } from '../components/regime/aggressiveness'
 import { buildSavePayload } from './configSavePayload.mjs'
 import { formatPresetValue } from './presetMatrix.mjs'
@@ -57,7 +57,6 @@ export function buildConfigSaveSummary({
   unappliedPayload = null,
   baseCurrency = 'BTC',
   quoteCurrency = 'USD',
-  levelKeys = new Set(),
 }) {
   if (!draft || !baseline) {
     return { diffItems: [], statusMessage: '', diffNote: '' }
@@ -109,8 +108,7 @@ export function buildConfigSaveSummary({
     }
   }
 
-  const willTurnAutoFollowOff = baseline?.regime?.aggressivenessAutoFollow === true
-    && Object.keys(pendingRegime).some(key => levelKeys.has(key))
+  const willTurnAutoFollowOff = willSaveDisableAutoFollow(baseline.regime, pendingRegime)
 
   const diffNote = fieldCount > 0
     ? (willTurnAutoFollowOff ? `${LIVE_APPLY_NOTE} ${AUTO_FOLLOW_OFF_NOTE}` : LIVE_APPLY_NOTE)
