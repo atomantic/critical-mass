@@ -14,7 +14,7 @@
  */
 
 const { calculateEMA, clamp } = require('./volatility-utils');
-const { createLongTermCandleStore } = require('../storage/long-term-candle-store');
+const { createLongTermCandleStore, upsertCandles } = require('../storage/long-term-candle-store');
 const { computeDailyRecoveryEmas } = require('./recovery-targets');
 const { computeDepressionScore } = require('./depression-score');
 
@@ -22,6 +22,17 @@ const { computeDepressionScore } = require('./depression-score');
 const LONG_TERM_MAX_AGE_MS = 3 * 24 * 60 * 60 * 1000;
 /** The trend signal needs a year of daily closes, whatever window the other readers use. */
 const MIN_STORE_DAYS = 365;
+const DAY_MS = 24 * 60 * 60 * 1000;
+/** 250 hours warm EMA(200) despite incomplete or missing bars. */
+const HOURLY_SERIES = { granularity: 'ONE_HOUR', barSec: 3600, windowBars: 250 };
+const DAILY_SERIES = { granularity: 'ONE_DAY', barSec: 86400, windowBars: 30 };
+/**
+ * Only a whole window may stand in for a fetch, so missing history is asked for again.
+ * One bar short is allowed: an exchange may leave out the forming bar.
+ * @param {unknown[]} bars
+ * @param {{windowBars: number}} series
+ */
+const isWholeWindow = (bars, { windowBars }) => bars.length >= windowBars - 1;
 const { createContextLogger } = require('../logger');
 
 /**
@@ -220,24 +231,78 @@ const createMacroRegime = (exchange, config, adapter, productId, getLivePrice = 
    */
   const computeBias = (price, store) => computeDepressionScore(price, store.getWindowCandles());
 
+  // Window bars from the last fetches, so later polls only re-request the newest two.
+  /** @type {import('../types').Candle[]} */
+  let cachedHourly = [];
+  /** @type {import('../types').Candle[]} */
+  let cachedDaily = [];
+
   /**
-   * Fetch 250 hours of candles to warm EMA(200) despite incomplete or missing bars.
-   * @returns {Promise<Array>}
+   * Candles for a trailing window, oldest first. A warm buffer re-requests only its
+   * newest two bars; a cold, incomplete, old or disconnected one requests the whole window.
+   * `bars` keeps everything the exchange returned (Gemini ignores the range and sends
+   * its full history, which the EMAs have always used); `buffer` is cut to the window.
+   * @param {import('../types').Candle[]} cached
+   * @param {typeof HOURLY_SERIES} series
+   * @returns {Promise<{bars: import('../types').Candle[], buffer: import('../types').Candle[]}>}
    */
-  const fetchHourlyCandles = async () => {
+  const fetchSeries = async (cached, series) => {
+    const { granularity, barSec, windowBars } = series;
     const now = Math.floor(Date.now() / 1000);
-    const start = now - (250 * 3600);
-    return adapter.getCandles(productId, start, now, 'ONE_HOUR');
+    const start = now - windowBars * barSec;
+    const inWindow = (/** @type {import('../types').Candle} */ c) => c.timestamp >= start * 1000;
+    const request = async (/** @type {number} */ from) => (await adapter.getCandles(productId, from, now, granularity)) || [];
+    const result = (/** @type {import('../types').Candle[]} */ bars) => ({ bars, buffer: bars.filter(inWindow) });
+
+    const newest = cached[cached.length - 1]?.timestamp ?? 0;
+    if (isWholeWindow(cached, series) && now * 1000 - newest <= 2 * barSec * 1000) {
+      const tail = await request(Math.max(start, Math.floor(newest / 1000) - barSec));
+      const bars = upsertCandles(cached.filter(inWindow), tail);
+      const added = bars.filter(c => c.timestamp >= newest);
+      const connected = added.every((c, i) => i === 0 || c.timestamp - added[i - 1].timestamp <= barSec * 1000);
+      // The tail must re-read the newest cached bar: otherwise its unfinished close stays
+      // in use, and an empty or older-only reply would pass the buffer off as a fresh read.
+      if (tail.some(c => c.timestamp === newest) && connected) return result(bars);
+    }
+    return result(upsertCandles([], await request(start)));
   };
 
   /**
-   * Fetch daily candles (30 most recent)
-   * @returns {Promise<Array>}
+   * The daily series the long-term store can stand in for, or null. Today's bar must be
+   * there: a store refreshed before UTC midnight still holds yesterday's unfinished close.
+   * @param {NonNullable<typeof longTermStore>} store
+   * @returns {import('../types').Candle[]|null}
    */
-  const fetchDailyCandles = async () => {
-    const now = Math.floor(Date.now() / 1000);
-    const start = now - (30 * 86400); // 30 days ago
-    return adapter.getCandles(productId, start, now, 'ONE_DAY');
+  const storedDailyCandles = (store) => {
+    const all = store.getCandles();
+    const now = Date.now();
+    if (!((all[all.length - 1]?.timestamp ?? 0) >= Math.floor(now / DAY_MS) * DAY_MS)) return null;
+    // Match what a direct fetch returns, since EMA(20) depends on the series length.
+    const bars = exchange === 'gemini' ? all : all.filter(c => c.timestamp >= now - DAILY_SERIES.windowBars * DAY_MS);
+    return isWholeWindow(bars, DAILY_SERIES) ? bars : null;
+  };
+
+  /**
+   * Daily candles from the long-term store when it can serve them, else the exchange.
+   * @param {typeof longTermStore} store
+   * @param {() => boolean} isCurrent
+   */
+  const loadDaily = async (store, isCurrent) => {
+    if (store) {
+      // A cold or under-filled cache (first start, or an earlier partial fetch) waits
+      // for the in-flight refresh so this cycle does not score stale history.
+      if (store.getStats().health !== 'full') {
+        try {
+          await store.refresh();
+        } catch {
+          // Non-fatal — fall through with whatever we have
+        }
+      }
+      if (!isCurrent()) return null;
+      const stored = store === longTermStore ? storedDailyCandles(store) : null;
+      if (stored) return { bars: stored, buffer: null };
+    }
+    return fetchSeries(cachedDaily, DAILY_SERIES);
   };
 
   /**
@@ -247,26 +312,29 @@ const createMacroRegime = (exchange, config, adapter, productId, getLivePrice = 
    * @returns {Promise<boolean|undefined>}
    */
   const updateObserved = async (isCurrent, currentPrice) => {
-    const [rawHourly, rawDaily] = await Promise.all([
-      fetchHourlyCandles(),
-      fetchDailyCandles(),
-    ]);
-
+    const store = longTermStore;
+    // Both read in parallel, but hourly is judged first: a slow history refresh
+    // must not delay a failed or short hourly read.
+    const dailyRead = loadDaily(store, isCurrent);
+    dailyRead.catch(() => {}); // awaited below; an early exit must not leave it unhandled
+    const hourly = await fetchSeries(cachedHourly, HOURLY_SERIES);
     if (!isCurrent()) return;
 
-    // Sort candles oldest-first (Coinbase may return newest-first)
-    const hourlyCandles = (rawHourly || []).sort((a, b) => a.timestamp - b.timestamp);
-    const dailyCandles = (rawDaily || []).sort((a, b) => a.timestamp - b.timestamp);
-
-    if (!hourlyCandles || hourlyCandles.length < 50) {
-      const candleCount = hourlyCandles?.length || 0;
+    cachedHourly = hourly.buffer;
+    const hourlyCandles = hourly.bars;
+    if (hourlyCandles.length < 50) {
+      const candleCount = hourlyCandles.length;
       logger.info(`⏳ [${exchange}] Macro: insufficient hourly candles (${candleCount}/50 min)`, {
         timeframe: 'hourly', candleCount, minimumCandleCount: 50,
       });
       return;
     }
-    if (!dailyCandles || dailyCandles.length < 20) {
-      const candleCount = dailyCandles?.length || 0;
+    const daily = await dailyRead;
+    if (!isCurrent() || !daily) return;
+    if (daily.buffer) cachedDaily = daily.buffer;
+    let dailyCandles = daily.bars;
+    if (dailyCandles.length < 20) {
+      const candleCount = dailyCandles.length;
       logger.info(`⏳ [${exchange}] Macro: insufficient daily candles (${candleCount}/20 min)`, {
         timeframe: 'daily', candleCount, minimumCandleCount: 20,
       });
@@ -274,6 +342,15 @@ const createMacroRegime = (exchange, config, adapter, productId, getLivePrice = 
     }
 
     candleCounts = { hourly: hourlyCandles.length, daily: dailyCandles.length };
+
+    // Hourly closes can trail the market by up to an hour; prefer a live price.
+    const price = currentPrice || getLivePrice() || hourlyCandles[hourlyCandles.length - 1].close;
+
+    // The store refreshes hourly, so bring its forming day up to the price (on a copy).
+    if (!daily.buffer) {
+      const forming = dailyCandles[dailyCandles.length - 1];
+      dailyCandles = [...dailyCandles.slice(0, -1), { ...forming, close: price }];
+    }
 
     // Compute EMAs
     const h21 = calculateEMA(hourlyCandles, 21);
@@ -295,8 +372,6 @@ const createMacroRegime = (exchange, config, adapter, productId, getLivePrice = 
 
     emas = { h21, h50, h200, d20 };
 
-    // Hourly closes can trail the market by up to an hour; prefer a live price.
-    const price = currentPrice || getLivePrice() || hourlyCandles[hourlyCandles.length - 1].close;
     lastObservedPrice = price;
 
     // Compute component scores
@@ -324,25 +399,9 @@ const createMacroRegime = (exchange, config, adapter, productId, getLivePrice = 
     mode = classifyMacroMode(score, mode, hysteresis, thresholds);
     lastUpdate = Date.now();
 
-    // Compute long-term bias / depression score from the candle store.
-    // If the cache is empty or under-filled (e.g. first update on a cold
-    // start, or recovering from a previous partial fetch), wait for the
-    // in-flight refresh to settle so we don't display stale data for an
-    // entire macro update cycle.
-    const store = longTermStore;
-    if (store) {
-      if (store.getStats().health !== 'full') {
-        try {
-          await store.refresh();
-        } catch {
-          // Non-fatal — fall through with whatever we have
-        }
-        if (!isCurrent()) return;
-        // A config change replaced the store; its own first refresh scores the new window.
-        if (store !== longTermStore) return true;
-      }
-      longTermBias = computeBias(price, store);
-    }
+    // Long-term bias / depression score from the candle store. A store that a config
+    // change replaced mid-update is skipped; its successor scores the new window.
+    if (store && store === longTermStore) longTermBias = computeBias(price, store);
 
     if (prevMode !== mode) {
       logger.info(`🔭 [${exchange}] Macro regime: ${prevMode} → ${mode} (score=${score.toFixed(1)}, EMAs: 21h=$${h21.toFixed(0)} 50h=$${h50.toFixed(0)} 200h=$${h200.toFixed(0)} 20d=$${d20.toFixed(0)})`, {
@@ -620,6 +679,8 @@ const createMacroRegime = (exchange, config, adapter, productId, getLivePrice = 
   const stop = () => {
     lifecycle += 1;
     lastObservedPrice = 0;
+    cachedHourly = [];
+    cachedDaily = [];
     if (updateTimer) {
       if (updateTimer) clearInterval(updateTimer);
       updateTimer = null;
