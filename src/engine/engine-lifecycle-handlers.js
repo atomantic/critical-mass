@@ -22,6 +22,11 @@ const { IPC_CHANNELS } = require('../ipc/ipc-protocol');
 const configUtils = require('../config/config-utils');
 const dryRunState = require('./dry-run-state');
 const { createFundStartSupervisor, isTransientStartError } = require('./fund-start-supervisor');
+const {
+  parseExpectedDryRun,
+  invalidExpectedDryRunResponse,
+  modeMismatchResponse,
+} = require('./expected-dry-run');
 
 /**
  * @typedef {Object} EngineLifecycleDeps
@@ -130,11 +135,10 @@ const registerEngineLifecycleHandlers = (registry, deps) => {
     const label = fundLabel(exchange, resolvedPair);
     const fundLogger = logger(exchange, resolvedPair);
 
-    const rawExpectedDryRun = payload?.expectedDryRun;
-    if (rawExpectedDryRun !== undefined && rawExpectedDryRun !== null && typeof rawExpectedDryRun !== 'boolean') {
-      return { success: false, statusCode: 400, exchange, pair: resolvedPair, error: 'expectedDryRun must be a boolean' };
+    const { value: expectedDryRun, error: expectedDryRunError } = parseExpectedDryRun(payload?.expectedDryRun);
+    if (expectedDryRunError) {
+      return invalidExpectedDryRunResponse(exchange, resolvedPair, expectedDryRunError);
     }
-    const expectedDryRun = typeof rawExpectedDryRun === 'boolean' ? rawExpectedDryRun : null;
 
     if (regimeEngines.has(key)) {
       return { success: false, error: 'Regime engine already running for this fund' };
@@ -160,13 +164,7 @@ const registerEngineLifecycleHandlers = (registry, deps) => {
         ? preloadedFundConfig.dryRun === true
         : Boolean(isDryRunFund(exchange, resolvedPair));
       if (actualDryRun !== expectedDryRun) {
-        return {
-          success: false,
-          statusCode: 409,
-          exchange,
-          pair: resolvedPair,
-          error: `Fund mode is ${actualDryRun ? 'Dry-Run' : 'Live'}, expected ${expectedDryRun ? 'Dry-Run' : 'Live'}`,
-        };
+        return modeMismatchResponse(exchange, resolvedPair, actualDryRun, expectedDryRun);
       }
     }
 
@@ -290,11 +288,10 @@ const registerEngineLifecycleHandlers = (registry, deps) => {
     const label = fundLabel(exchange, resolvedPair);
     const fundLogger = logger(exchange, resolvedPair);
 
-    const rawExpectedDryRun = payload?.expectedDryRun;
-    if (rawExpectedDryRun !== undefined && rawExpectedDryRun !== null && typeof rawExpectedDryRun !== 'boolean') {
-      return { success: false, statusCode: 400, exchange, pair: resolvedPair, error: 'expectedDryRun must be a boolean' };
+    const { value: expectedDryRun, error: expectedDryRunError } = parseExpectedDryRun(payload?.expectedDryRun);
+    if (expectedDryRunError) {
+      return invalidExpectedDryRunResponse(exchange, resolvedPair, expectedDryRunError);
     }
-    const expectedDryRun = typeof rawExpectedDryRun === 'boolean' ? rawExpectedDryRun : null;
 
     const engine = regimeEngines.get(key);
     if (!engine) {
@@ -306,13 +303,7 @@ const registerEngineLifecycleHandlers = (registry, deps) => {
         ? Boolean(engine.isDryRun)
         : Boolean(engine.getStatus?.()?.isDryRun);
       if (actualDryRun !== expectedDryRun) {
-        return {
-          success: false,
-          statusCode: 409,
-          exchange,
-          pair: resolvedPair,
-          error: `Fund mode is ${actualDryRun ? 'Dry-Run' : 'Live'}, expected ${expectedDryRun ? 'Dry-Run' : 'Live'}`,
-        };
+        return modeMismatchResponse(exchange, resolvedPair, actualDryRun, expectedDryRun);
       }
     }
 
