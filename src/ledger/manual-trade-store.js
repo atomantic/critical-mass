@@ -402,7 +402,7 @@ const createManualTradeStore = (exchange, pair) => {
    * @param {Pick<ManualTrade, 'recoveryAttempts'|'lastCheck'|'recoveryIntent'|'recoveryIntentSeq'>} [params.extra]
    * @returns {ManualTrade}
    */
-  const insertTradeRecord = ({ status, tradeType, sell, buy, note, extra }) => mutateAndPersist(() => {
+  const createTradeRecord = ({ status, tradeType, sell, buy, note, extra }) => {
     const now = Date.now();
     /** @type {ManualTrade} */
     const trade = {
@@ -432,7 +432,13 @@ const createManualTradeStore = (exchange, pair) => {
     trades.set(trade.id, trade);
     persist();
     return trade;
-  });
+  };
+
+  /**
+   * createTradeRecord under a rollback snapshot. Callers already inside a
+   * mutateAndPersist use createTradeRecord directly, so there is one snapshot.
+   */
+  const insertTradeRecord = (params) => mutateAndPersist(() => createTradeRecord(params));
 
   /**
    * Add a manual sell trade, or refresh the one already recorded for the order
@@ -584,7 +590,7 @@ const createManualTradeStore = (exchange, pair) => {
       }
     }
 
-    return insertTradeRecord({
+    return createTradeRecord({
       status: STATUS.COMPLETED,
       tradeType: 'paired',
       sell: sellData,
