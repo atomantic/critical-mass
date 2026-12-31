@@ -75,12 +75,12 @@ const writeJSON = (filepath, data) => {
  * Write JSON atomically without blocking the event loop.
  * @param {string} filepath
  * @param {*} data
- * @returns {Promise<void>}
+ * @returns {Promise<fs.Stats>}
  */
 const writeJSONAsync = async (filepath, data) => {
   const dir = path.dirname(filepath);
   await fs.promises.mkdir(dir, { recursive: true });
-  await atomicWrite(filepath, JSON.stringify(data, null, 2));
+  return atomicWrite(filepath, JSON.stringify(data, null, 2));
 };
 
 // ============ Fund Identity Helpers ============

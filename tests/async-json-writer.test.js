@@ -375,13 +375,14 @@ describe('cached tradeLog', () => {
     assert.equal(log.list().length, 1);
     assert.equal(log.list().length, 1);
     assert.equal(log.list().length, 1);
-    assert.equal(readCalls, 1, 'repeated reads with unchanged stat signature hit cache');
+    assert.equal(readCalls, 0, 'post-write cache refresh serves repeated reads without re-reading disk');
 
     // External modification on disk changes size/mtimeMs and automatically invalidates cache.
     const external = { trades: [{ id: 1, cost: 50, returnAmount: 80, pnl: 30 }, { id: 2, cost: 10, returnAmount: 25, pnl: 15 }], nextId: 3 };
     fs.writeFileSync(file, JSON.stringify(external, null, 2));
     assert.equal(log.list().length, 2);
-    assert.equal(readCalls, 2, 'external disk change invalidates cache');
+    assert.equal(log.list().length, 2);
+    assert.equal(readCalls, 1, 'external disk change invalidates cache once and caches subsequent reads');
   });
 
   it('propagates async write errors without corrupting cached state', async (t) => {
