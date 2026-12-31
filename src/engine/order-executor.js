@@ -28,6 +28,7 @@ const { createExecutorOrderState } = require('./executor-order-state');
 const { TAKER_BUY_STALE_MS, computeEntryBid, computeTakerBuy, fillUnitCost, newFillCost } = require('./executor-order-math');
 const { createEngineClientOrderId } = require('./engine-client-order-id');
 const { isAuthDeniedError } = require('./health-monitor');
+const { isIncomplete } = require('../adapters/base-adapter');
 
 /**
  * @typedef {import('../types').RegimeStrategyConfig} RegimeStrategyConfig
@@ -206,6 +207,91 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
     return null;
   });
 
+  const CANCEL_VERIFY_DELAY_MS = 500;
+  const CANCEL_POLL_DELAY_MS = 1000;
+  const CANCEL_MAX_POLL_ATTEMPTS = 6;
+  const CANCEL_MAX_ACK_RETRIES = 2;
+
+  /**
+   * Resolve the terminal filled quantity: prefer the status' own filledSize,
+   * fall back to the last-known partial high-water mark for this order.
+   * @param {string} orderId
+   * @param {any} orderAtCancel
+   * @param {any} status
+   * @returns {number}
+   */
+  const resolveCancelFilledSize = (orderId, orderAtCancel, status) => {
+    const fromStatus = parseFloat(status?.filledSize);
+    if (Number.isFinite(fromStatus) && fromStatus > 0) return fromStatus;
+    return partialSizeFor(orderId, orderAtCancel);
+  };
+
+  /**
+   * Fill details from a terminal status payload so callers can route fills
+   * without issuing a redundant getOrder() call.
+   * @param {any} status
+   * @param {number} filledSize
+   */
+  const buildCancelFillDetails = (status, filledSize) => ({
+    filledSize,
+    filledValue: parseFloat(status?.filledValue) || 0,
+    averageFilledPrice: parseFloat(status?.averageFilledPrice) || 0,
+    totalFees: status?.totalFees == null || String(status.totalFees).trim() === ''
+      ? undefined
+      : parseFloat(String(status.totalFees)),
+  });
+
+  /**
+   * Extract authoritative terminal order details returned directly by a cancel
+   * response (e.g., Gemini POST /v1/order/cancel). Returns null unless the
+   * payload carries an explicit terminal status (`FILLED` or `CANCELLED`) with
+   * a finite non-negative `filledSize`.
+   * @param {any} cancelResult
+   * @returns {import('../types').OrderDetails|null}
+   */
+  const extractTerminalCancelOrder = (cancelResult) => {
+    const order = cancelResult?.order;
+    if (!order || typeof order !== 'object') return null;
+    const status = normalizeOrderStatus(order.status);
+    if (status !== ORDER_STATUS.CANCELLED && status !== ORDER_STATUS.FILLED) return null;
+    const filledSize = typeof order.filledSize === 'number' ? order.filledSize : Number(order.filledSize);
+    if (!Number.isFinite(filledSize) || filledSize < 0) return null;
+    return order;
+  };
+
+  /**
+   * Convert an authoritative terminal order payload from a cancel response into
+   * the normalized safeCancelOrder result shape.
+   * @param {string} orderId
+   * @param {any} orderAtCancel
+   * @param {import('../types').OrderDetails} terminalOrder
+   */
+  const settleTerminalCancelOrder = (orderId, orderAtCancel, terminalOrder) => {
+    if (isFilledStatus(terminalOrder)) {
+      logger.info(`📋 [${exchange}] Order ${orderId.slice(0, 8)} filled (reported by cancel response)`, {
+        orderId,
+        status: terminalOrder.status,
+      });
+      return {
+        cancelled: false,
+        filled: true,
+        ...buildCancelFillDetails(terminalOrder, resolveCancelFilledSize(orderId, orderAtCancel, terminalOrder)),
+      };
+    }
+    const filledSize = resolveCancelFilledSize(orderId, orderAtCancel, terminalOrder);
+    if (filledSize > 0) {
+      logger.info(`📋 [${exchange}] Order ${orderId.slice(0, 8)} cancelled with ${filledSize} partial fill (reported by cancel response)`, {
+        orderId,
+        filledSize,
+      });
+    }
+    return {
+      cancelled: true,
+      filled: false,
+      ...buildCancelFillDetails(terminalOrder, filledSize),
+    };
+  };
+
   /**
    * Safe cancel: cancel order, then check status on failure to detect fills
    *
@@ -216,7 +302,11 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
    * and a second cancel returns is_cancelled=false because the order is
    * already cancelling — which we'd then misclassify as failure.
    *
-   * Total wait budget when ack'd: ~5.5s (verifyDelayMs + 5 × pollDelayMs).
+   * When `adapter.cancelOrder` returns authoritative terminal order details
+   * (`CANCELLED` or `FILLED`, e.g. Gemini `/v1/order/cancel`), settle
+   * immediately without sleeping or polling `getOrder`.
+   *
+   * Total wait budget when ack'd without terminal details: ~5.5s (verifyDelayMs + 5 × pollDelayMs).
    *
    * `filledSize` is additive (issue #227): callers that need the exact sold
    * quantity of a cancelled-with-partials or filled-during-cancel order can read
@@ -226,37 +316,14 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
    * omits the cumulative filled size (e.g. Gemini PARTIALLY_FILLED → CANCELLED).
    *
    * @param {string} orderId - Order ID to cancel
+   * @param {number} [maxAckRetries] - Retry budget beyond the first attempt
    * @returns {Promise<{cancelled: boolean, filled: boolean, filledSize: number, filledValue?: number, averageFilledPrice?: number, totalFees?: number}>}
    */
-  const safeCancelOrder = async (orderId) => {
+  const safeCancelOrderInternal = async (orderId, maxAckRetries = CANCEL_MAX_ACK_RETRIES) => {
     const orderAtCancel = pendingOrders.get(orderId);
-    const maxAckRetries = 2;
-    const verifyDelayMs = 500;
-    const pollDelayMs = 1000;
-    const maxPollAttempts = 6;
-
-    // Resolve the terminal filled quantity: prefer the status' own filledSize,
-    // fall back to the last-known partial high-water mark for this order.
-    const resolveFilledSize = (status) => {
-      const fromStatus = parseFloat(status?.filledSize);
-      if (Number.isFinite(fromStatus) && fromStatus > 0) return fromStatus;
-      return partialSizeFor(orderId, orderAtCancel);
-    };
-
-    // Fill details from the status this function already fetched to discover
-    // the fill — callers that route a filled-during-cancel order to the fill
-    // handler can use these directly instead of re-fetching via a second,
-    // redundant adapter.getOrder() call whose own failure would otherwise
-    // silently drop the fill (no P&L booked) despite this function already
-    // having the data in hand.
-    const fillDetails = (status, filledSize) => ({
-      filledSize,
-      filledValue: parseFloat(status?.filledValue) || 0,
-      averageFilledPrice: parseFloat(status?.averageFilledPrice) || 0,
-      totalFees: status?.totalFees == null || String(status.totalFees).trim() === ''
-        ? undefined
-        : parseFloat(String(status.totalFees)),
-    });
+    const verifyDelayMs = CANCEL_VERIFY_DELAY_MS;
+    const pollDelayMs = CANCEL_POLL_DELAY_MS;
+    const maxPollAttempts = CANCEL_MAX_POLL_ATTEMPTS;
 
     for (let attempt = 0; attempt <= maxAckRetries; attempt++) {
       let result;
@@ -273,6 +340,11 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
         result = { success: false };
       }
 
+      const terminalOrder = extractTerminalCancelOrder(result);
+      if (terminalOrder) {
+        return settleTerminalCancelOrder(orderId, orderAtCancel, terminalOrder);
+      }
+
       if (!result?.success) {
         // Cancel call rejected — check terminal state before deciding to retry
         const status = await lookupOrderOrNull(orderId, 'cancel-rejected check');
@@ -281,10 +353,10 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
             orderId,
             status: status?.status || 'unknown',
           });
-          return { cancelled: false, filled: true, ...fillDetails(status, resolveFilledSize(status)) };
+          return { cancelled: false, filled: true, ...buildCancelFillDetails(status, resolveCancelFilledSize(orderId, orderAtCancel, status)) };
         }
         if (isCancelledStatus(status)) {
-          return { cancelled: true, filled: false, ...fillDetails(status, resolveFilledSize(status)) };
+          return { cancelled: true, filled: false, ...buildCancelFillDetails(status, resolveCancelFilledSize(orderId, orderAtCancel, status)) };
         }
         if (attempt < maxAckRetries) {
           logger.warn(`⚠️ [${exchange}] Cancel rejected for ${orderId.slice(0, 8)} (status=${status?.status || 'unknown'}) — retrying (${attempt + 1}/${maxAckRetries})`, {
@@ -314,17 +386,17 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
             orderId,
             status: verified?.status || 'unknown',
           });
-          return { cancelled: false, filled: true, ...fillDetails(verified, resolveFilledSize(verified)) };
+          return { cancelled: false, filled: true, ...buildCancelFillDetails(verified, resolveCancelFilledSize(orderId, orderAtCancel, verified)) };
         }
         if (isCancelledStatus(verified)) {
-          const filledSize = resolveFilledSize(verified);
+          const filledSize = resolveCancelFilledSize(orderId, orderAtCancel, verified);
           if (filledSize > 0) {
             logger.info(`📋 [${exchange}] Order ${orderId.slice(0, 8)} cancelled with ${filledSize} partial fill`, {
               orderId,
               filledSize,
             });
           }
-          return { cancelled: true, filled: false, ...fillDetails(verified, filledSize) };
+          return { cancelled: true, filled: false, ...buildCancelFillDetails(verified, filledSize) };
         }
         // status OPEN, PENDING_CANCEL, null (fetch error), or unknown — keep polling
       }
@@ -338,6 +410,11 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
 
     return { cancelled: false, filled: false, filledSize: 0 };
   };
+
+  /**
+   * @param {string} orderId
+   */
+  const safeCancelOrder = (orderId) => safeCancelOrderInternal(orderId, CANCEL_MAX_ACK_RETRIES);
 
   /** Track an accepted entry and arm its stale timer. */
   const trackPlacedEntry = (orderId, { price, size, sizeUsdc, staleMs }) => {
@@ -1785,43 +1862,279 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
     const ladderOrders = Array.from(pendingOrders.entries())
       .filter(([, order]) => order.type === 'ladder_entry');
 
+    if (ladderOrders.length === 0) {
+      return { cancelled, remainingTracked: 0, partialFills, partialFillOrderIds, partialFillsCost, partialFillReservations, unbookedFills };
+    }
+
     const concurrency = 8;
     /** @type {Array<Awaited<ReturnType<typeof safeCancelOrder>>|null>} */
     const cancelResults = new Array(ladderOrders.length).fill(null);
-    let nextIndex = 0;
+    /** @type {Array<'unstarted'|'settled'|'ack'|'failed'|'auth_denied'>} */
+    const phaseAState = new Array(ladderOrders.length).fill('unstarted');
     /** @type {unknown} */
     let authError = null;
 
-    const runWorker = async () => {
-      while (!authError && nextIndex < ladderOrders.length) {
-        const index = nextIndex++;
-        const [orderId] = ladderOrders[index];
-        try {
-          cancelResults[index] = await safeCancelOrder(orderId);
-        } catch (err) {
-          if (isAuthDeniedError(err)) {
-            if (!authError) authError = err;
-            return;
+    // Phase A: Submit cancels — batch via adapter.cancelOrders when available
+    // (for multi-rung ladders), otherwise fan out adapter.cancelOrder across
+    // up to 8 workers while preserving immediate auth-denial short-circuiting.
+    if (typeof adapter.cancelOrders === 'function' && ladderOrders.length > 1) {
+      const orderIds = ladderOrders.map(([orderId]) => orderId);
+      try {
+        const batchResults = await adapter.cancelOrders(orderIds);
+        if (Array.isArray(batchResults)) {
+          /** @type {Map<string, import('../types').BatchCancelItemResult>} */
+          const byId = new Map();
+          for (const item of batchResults) {
+            if (item?.orderId != null) byId.set(String(item.orderId), item);
           }
-          cancelResults[index] = null;
+          for (let i = 0; i < ladderOrders.length; i++) {
+            const [orderId, order] = ladderOrders[i];
+            const item = byId.get(String(orderId));
+            const terminalOrder = extractTerminalCancelOrder(item);
+            if (terminalOrder) {
+              cancelResults[i] = settleTerminalCancelOrder(orderId, order, terminalOrder);
+              phaseAState[i] = 'settled';
+            } else if (item?.success === true) {
+              phaseAState[i] = 'ack';
+            } else {
+              phaseAState[i] = 'failed';
+            }
+          }
+        } else {
+          logger.warn(`⚠️ [${exchange}] cancelOrders returned non-array for ${orderIds.length} ladder order(s) — checking order statuses`);
+          for (let i = 0; i < ladderOrders.length; i++) phaseAState[i] = 'failed';
+        }
+      } catch (err) {
+        if (isAuthDeniedError(err)) {
+          authError = err;
+          for (let i = 0; i < ladderOrders.length; i++) phaseAState[i] = 'auth_denied';
+        } else {
+          logger.warn(`⚠️ [${exchange}] Batch cancel request threw for ${orderIds.length} ladder order(s): ${err?.message || err} — checking order statuses`, {
+            count: orderIds.length,
+            error: err?.message || String(err),
+          });
+          for (let i = 0; i < ladderOrders.length; i++) phaseAState[i] = 'failed';
         }
       }
-    };
+    } else {
+      let nextIndex = 0;
+      const runCancelWorker = async () => {
+        while (!authError && nextIndex < ladderOrders.length) {
+          const index = nextIndex++;
+          const [orderId, order] = ladderOrders[index];
+          try {
+            const res = await adapter.cancelOrder(orderId);
+            const terminalOrder = extractTerminalCancelOrder(res);
+            if (terminalOrder) {
+              cancelResults[index] = settleTerminalCancelOrder(orderId, order, terminalOrder);
+              phaseAState[index] = 'settled';
+            } else if (res?.success) {
+              phaseAState[index] = 'ack';
+            } else {
+              phaseAState[index] = 'failed';
+            }
+          } catch (err) {
+            if (isAuthDeniedError(err)) {
+              if (!authError) authError = err;
+              phaseAState[index] = 'auth_denied';
+              return;
+            }
+            logger.warn(`⚠️ [${exchange}] Cancel request threw for ${orderId.slice(0, 8)}: ${err?.message || err} — checking order status`, {
+              orderId,
+              error: err?.message || String(err),
+            });
+            phaseAState[index] = 'failed';
+          }
+        }
+      };
 
-    const workerCount = Math.min(concurrency, ladderOrders.length);
-    if (workerCount > 0) {
-      const workers = [runWorker()];
+      const workerCount = Math.min(concurrency, ladderOrders.length);
+      const workers = [runCancelWorker()];
       if (workerCount > 1) {
         // Yield once past microtasks before launching remaining workers so an
         // immediate auth-denial rejection on the first rung short-circuits
-        // before dispatching additional rungs, while async I/O and verify waits
-        // still overlap across the full pool.
+        // before dispatching additional rungs, while async I/O still overlaps
+        // across the full pool.
         await timersPromises.setImmediate();
         for (let i = 1; i < workerCount && !authError && nextIndex < ladderOrders.length; i++) {
-          workers.push(runWorker());
+          workers.push(runCancelWorker());
         }
       }
       await Promise.all(workers);
+    }
+
+    // Phase B: Verify remaining acknowledged rungs with one shared getOpenOrders
+    // snapshot after a single verifyDelayMs wait, and run targeted getOrder
+    // verification for failed/thrown cancels, lagging open-orders entries,
+    // rungs with fill signals, or when the snapshot is unavailable/incomplete.
+    /** @type {number[]} */
+    const ackIndices = [];
+    /** @type {number[]} */
+    const failedIndices = [];
+    for (let i = 0; i < ladderOrders.length; i++) {
+      if (phaseAState[i] === 'ack') ackIndices.push(i);
+      else if (phaseAState[i] === 'failed') failedIndices.push(i);
+    }
+
+    const hasSweepWindowFillSignal = (orderId, order) => {
+      if ((partialFillTracker.get(orderId) || 0) > 0) return true;
+      if (pendingOrders.get(orderId) !== order) return true;
+      if (typeof callbacks.getRecordedSizeForOrder === 'function') {
+        try {
+          if (Number(callbacks.getRecordedSizeForOrder(orderId)) > 0) return true;
+        } catch {
+          return true;
+        }
+      }
+      return false;
+    };
+
+    /** @type {number[]} */
+    const needsAckPollIndices = [];
+    let snapshotAuthDenied = false;
+
+    if (ackIndices.length > 0) {
+      await sleep(CANCEL_VERIFY_DELAY_MS);
+      /** @type {Set<string>|null} */
+      let openOrderIds = null;
+      if (typeof adapter.getOpenOrders === 'function') {
+        try {
+          const openOrders = await adapter.getOpenOrders(productId);
+          if (Array.isArray(openOrders) && !isIncomplete(openOrders)) {
+            openOrderIds = new Set(openOrders.map(o => o?.orderId).filter(Boolean));
+          } else if (Array.isArray(openOrders) && isIncomplete(openOrders)) {
+            logger.warn(`⚠️ [${exchange}] getOpenOrders returned incomplete listing during ladder cancel verify (${productId}) — falling back to per-order checks`);
+          } else {
+            logger.warn(`⚠️ [${exchange}] getOpenOrders returned non-array during ladder cancel verify (${productId}) — falling back to per-order checks`);
+          }
+        } catch (err) {
+          if (isAuthDeniedError(err)) {
+            if (!authError) authError = err;
+            snapshotAuthDenied = true;
+          } else {
+            logger.warn(`⚠️ [${exchange}] getOpenOrders failed during ladder cancel verify (${productId}): ${err?.message || err} — falling back to per-order checks`, {
+              error: err?.message || String(err),
+            });
+          }
+        }
+      }
+
+      if (!snapshotAuthDenied) {
+        for (const index of ackIndices) {
+          const [orderId, order] = ladderOrders[index];
+          if (openOrderIds !== null && !openOrderIds.has(orderId) && !hasSweepWindowFillSignal(orderId, order)) {
+            cancelResults[index] = { cancelled: true, filled: false, filledSize: 0 };
+          } else {
+            needsAckPollIndices.push(index);
+          }
+        }
+      }
+    }
+
+    /**
+     * Poll an already-acknowledged cancel without re-issuing cancelOrder.
+     * The initial verifyDelayMs sleep already elapsed before the snapshot.
+     * @param {string} orderId
+     * @param {any} orderAtCancel
+     */
+    const pollAckedOrder = async (orderId, orderAtCancel) => {
+      for (let poll = 0; poll < CANCEL_MAX_POLL_ATTEMPTS; poll++) {
+        if (poll > 0) await sleep(CANCEL_POLL_DELAY_MS);
+        /** @type {unknown} */
+        let pollErr = null;
+        const verified = await lookupOrderOrNull(orderId, 'cancel verify poll', (err) => { pollErr = err; });
+        if (pollErr && isAuthDeniedError(pollErr)) throw pollErr;
+
+        if (isFilledStatus(verified)) {
+          logger.info(`📋 [${exchange}] Order ${orderId.slice(0, 8)} filled between cancel and verify`, {
+            orderId,
+            status: verified?.status || 'unknown',
+          });
+          return { cancelled: false, filled: true, ...buildCancelFillDetails(verified, resolveCancelFilledSize(orderId, orderAtCancel, verified)) };
+        }
+        if (isCancelledStatus(verified)) {
+          const filledSize = resolveCancelFilledSize(orderId, orderAtCancel, verified);
+          if (filledSize > 0) {
+            logger.info(`📋 [${exchange}] Order ${orderId.slice(0, 8)} cancelled with ${filledSize} partial fill`, {
+              orderId,
+              filledSize,
+            });
+          }
+          return { cancelled: true, filled: false, ...buildCancelFillDetails(verified, filledSize) };
+        }
+      }
+
+      logger.error(`🚨 [${exchange}] Cancel ack'd but order ${orderId.slice(0, 8)} never reported CANCELLED after ${CANCEL_MAX_POLL_ATTEMPTS} polls`, {
+        orderId,
+        pollAttempts: CANCEL_MAX_POLL_ATTEMPTS,
+      });
+      return { cancelled: false, filled: false, filledSize: 0 };
+    };
+
+    /**
+     * Verify a rung whose initial cancel failed or threw, retrying via
+     * safeCancelOrder only if the order is not already terminal.
+     * @param {string} orderId
+     * @param {any} orderAtCancel
+     */
+    const verifyOrRetryRejectedCancel = async (orderId, orderAtCancel) => {
+      /** @type {unknown} */
+      let pollErr = null;
+      const status = await lookupOrderOrNull(orderId, 'cancel-rejected check', (err) => { pollErr = err; });
+      if (pollErr && isAuthDeniedError(pollErr)) throw pollErr;
+
+      if (isFilledStatus(status)) {
+        logger.info(`📋 [${exchange}] Order ${orderId.slice(0, 8)} already filled (discovered during cancel)`, {
+          orderId,
+          status: status?.status || 'unknown',
+        });
+        return { cancelled: false, filled: true, ...buildCancelFillDetails(status, resolveCancelFilledSize(orderId, orderAtCancel, status)) };
+      }
+      if (isCancelledStatus(status)) {
+        return { cancelled: true, filled: false, ...buildCancelFillDetails(status, resolveCancelFilledSize(orderId, orderAtCancel, status)) };
+      }
+      logger.warn(`⚠️ [${exchange}] Cancel rejected for ${orderId.slice(0, 8)} (status=${status?.status || 'unknown'}) — retrying (1/${CANCEL_MAX_ACK_RETRIES})`, {
+        orderId,
+        status: status?.status || 'unknown',
+        attempt: 1,
+        maxAttempts: CANCEL_MAX_ACK_RETRIES,
+      });
+      await sleep(CANCEL_POLL_DELAY_MS);
+      return safeCancelOrderInternal(orderId, CANCEL_MAX_ACK_RETRIES - 1);
+    };
+
+    /** @type {Array<{index: number, mode: 'ack'|'failed'}>} */
+    const targetedTasks = [
+      ...needsAckPollIndices.map((index) => ({ index, mode: /** @type {const} */ ('ack') })),
+      ...failedIndices.map((index) => ({ index, mode: /** @type {const} */ ('failed') })),
+    ];
+
+    if (targetedTasks.length > 0 && !snapshotAuthDenied) {
+      let targetedNext = 0;
+      let phaseBAuthDenied = false;
+      const runVerifyWorker = async () => {
+        while (!phaseBAuthDenied && targetedNext < targetedTasks.length) {
+          const task = targetedTasks[targetedNext++];
+          const [orderId, order] = ladderOrders[task.index];
+          try {
+            cancelResults[task.index] = task.mode === 'ack'
+              ? await pollAckedOrder(orderId, order)
+              : await verifyOrRetryRejectedCancel(orderId, order);
+          } catch (err) {
+            if (isAuthDeniedError(err)) {
+              if (!authError) authError = err;
+              phaseBAuthDenied = true;
+              return;
+            }
+            cancelResults[task.index] = null;
+          }
+        }
+      };
+
+      const verifyWorkerCount = Math.min(concurrency, targetedTasks.length);
+      const verifyWorkers = [];
+      for (let i = 0; i < verifyWorkerCount; i++) verifyWorkers.push(runVerifyWorker());
+      await Promise.all(verifyWorkers);
     }
 
     for (let i = 0; i < ladderOrders.length; i++) {

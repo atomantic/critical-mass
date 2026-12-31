@@ -24,6 +24,7 @@ const { validateCoinbaseKeys, createKeyFileLoader } = require('../key-validation
  * @typedef {import('../../types').OrderDetails} OrderDetails
  * @typedef {import('../../types').OpenOrder} OpenOrder
  * @typedef {import('../../types').CancelResult} CancelResult
+ * @typedef {import('../../types').BatchCancelItemResult} BatchCancelItemResult
  * @typedef {import('../../types').OrderFill} OrderFill
  * @typedef {import('../../types').Candle} Candle
  * @typedef {import('../../types').ApiCredentials} ApiCredentials
@@ -40,6 +41,7 @@ const CLIENT_ORDER_LOOKUP_MAX_PAGES = 64;
 const CLIENT_ORDER_LOOKUP_WINDOW_MS = 30 * 60_000;
 // Open-order listing page budget; past it the result is marked incomplete.
 const OPEN_ORDERS_MAX_PAGES = 20;
+const BATCH_CANCEL_MAX_IDS = 100;
 const ORDER_FILLS_PAGE_LIMIT = 250;
 const ORDER_FILLS_MAX_PAGES = 64;
 const RECONCILIATION_MAX_PAGES = 10000;
@@ -749,6 +751,47 @@ const createCoinbaseAdapter = (keysPath = null, { sleep = defaultSleep, random =
     return {
       success: result.results?.[0]?.success || false,
     };
+  };
+
+  /**
+   * Batch-cancel multiple orders in a single Coinbase request (chunked at venue limit).
+   * @param {string[]} orderIds - Order IDs to cancel
+   * @returns {Promise<BatchCancelItemResult[]>} Per-order cancel results in input order
+   */
+  adapter.cancelOrders = async (orderIds) => {
+    if (!Array.isArray(orderIds) || orderIds.length === 0) return [];
+
+    /** @type {BatchCancelItemResult[]} */
+    const aggregated = [];
+    for (let offset = 0; offset < orderIds.length; offset += BATCH_CANCEL_MAX_IDS) {
+      const chunk = orderIds.slice(offset, offset + BATCH_CANCEL_MAX_IDS);
+      const response = await makeRequest('POST', '/api/v3/brokerage/orders/batch_cancel', {
+        order_ids: chunk,
+      });
+      const rows = Array.isArray(response?.results) ? response.results : [];
+      /** @type {Map<string, any>} */
+      const byId = new Map();
+      for (const row of rows) {
+        if (row?.order_id != null) byId.set(String(row.order_id), row);
+      }
+
+      for (let i = 0; i < chunk.length; i++) {
+        const orderId = chunk[i];
+        const row = byId.get(String(orderId))
+          ?? (rows.length === chunk.length && rows[i]?.order_id == null ? rows[i] : null);
+        const success = row?.success === true;
+        const failureReason = typeof row?.failure_reason === 'string' && row.failure_reason.trim()
+          ? row.failure_reason.trim()
+          : undefined;
+        aggregated.push({
+          orderId,
+          success,
+          ...(!success && failureReason ? { errorMessage: failureReason } : {}),
+        });
+      }
+    }
+
+    return aggregated;
   };
 
   /**

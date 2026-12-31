@@ -1788,9 +1788,12 @@ describe('cancelAllLadderOrders — bounded concurrency pool', () => {
         inFlight++;
         peakInFlight = Math.max(peakInFlight, inFlight);
         await new Promise((r) => setTimeout(r, 50));
+        inFlight--;
         return { success: true };
       },
       getOrder: async () => {
+        inFlight++;
+        peakInFlight = Math.max(peakInFlight, inFlight);
         await new Promise((r) => setTimeout(r, 50));
         inFlight--;
         return { status: 'CANCELLED', filledSize: 0, side: 'BUY' };
@@ -1807,7 +1810,7 @@ describe('cancelAllLadderOrders — bounded concurrency pool', () => {
 
     assert.equal(result.cancelled, 20);
     assert.equal(result.remainingTracked, 0);
-    assert.equal(peakInFlight, 8, 'must overlap safeCancelOrder calls up to concurrency 8 without exceeding it');
+    assert.equal(peakInFlight, 8, 'must overlap cancelOrder and fallback getOrder calls up to concurrency 8 without exceeding it');
     assert.ok(elapsedMs < 2200, `20 rungs at 50ms RTT + 500ms verify must complete well under sequential 12000ms (got ${elapsedMs}ms)`);
     exec.clearTimers();
   });
@@ -3601,6 +3604,333 @@ describe('checkPendingOrderFills open-orders snapshot-first', () => {
     } finally {
       exec.clearTimers();
     }
+  });
+});
+
+describe('safeCancelOrder — authoritative terminal cancel response fast-path', () => {
+  it('settles immediately without sleeping or polling getOrder on CANCELLED, partial-fill CANCELLED, and FILLED responses', async (t) => {
+    const clock = useVirtualClock(t);
+    let getOrderCalls = 0;
+    /** @type {Record<string, any>} */
+    const responses = {
+      'ord-clean': {
+        success: true,
+        order: { orderId: 'ord-clean', productId: 'btcusd', side: 'BUY', status: 'CANCELLED', filledSize: 0, filledValue: 0, averageFilledPrice: 0, completionPercentage: 0, totalFees: 0, createdTime: '2026-01-01T00:00:00.000Z' },
+      },
+      'ord-partial': {
+        success: true,
+        order: { orderId: 'ord-partial', productId: 'btcusd', side: 'BUY', status: 'CANCELLED', filledSize: 0.004, filledValue: 200, averageFilledPrice: 50000, completionPercentage: 40, totalFees: 0, createdTime: '2026-01-01T00:00:00.000Z' },
+      },
+      'ord-filled': {
+        success: false,
+        order: { orderId: 'ord-filled', productId: 'btcusd', side: 'BUY', status: 'FILLED', filledSize: 0.01, filledValue: 500, averageFilledPrice: 50000, completionPercentage: 100, totalFees: 0, createdTime: '2026-01-01T00:00:00.000Z' },
+      },
+    };
+    const adapter = {
+      cancelOrder: async (orderId) => responses[orderId],
+      getOrder: async () => { getOrderCalls++; throw new Error('getOrder should not be called'); },
+    };
+    const exec = createOrderExecutor('gemini', baseConfig(), exchangeAdapterFixture(adapter), 'BTC-USD', {});
+    const startedAt = clock.now();
+
+    const clean = await clock.run(exec.safeCancelOrder('ord-clean'));
+    const partial = await clock.run(exec.safeCancelOrder('ord-partial'));
+    const filled = await clock.run(exec.safeCancelOrder('ord-filled'));
+
+    assert.equal(clock.now() - startedAt, 0, 'must not sleep 500ms when cancel response is terminal');
+    assert.equal(getOrderCalls, 0, 'must not poll getOrder when cancel response is terminal');
+    assert.equal(clean.cancelled, true);
+    assert.equal(clean.filled, false);
+    assert.equal(clean.filledSize, 0);
+    assert.equal(partial.cancelled, true);
+    assert.equal(partial.filled, false);
+    assert.equal(partial.filledSize, 0.004);
+    assert.equal(partial.filledValue, 200);
+    assert.equal(partial.averageFilledPrice, 50000);
+    assert.equal(filled.cancelled, false);
+    assert.equal(filled.filled, true);
+    assert.equal(filled.filledSize, 0.01);
+    assert.equal(filled.filledValue, 500);
+    exec.clearTimers();
+  });
+});
+
+describe('cancelAllLadderOrders — two-phase batch cancel, snapshot verify, and terminal responses', () => {
+  const { markIncomplete } = require('../src/adapters/base-adapter');
+  const openOrder = (fields) => ({
+    orderId: 'open-1',
+    productId: 'BTC-USDC',
+    side: 'BUY',
+    status: /** @type {const} */ ('OPEN'),
+    size: 0.01,
+    originalSize: 0.01,
+    price: 50000,
+    filledSize: 0,
+    filledSizeKnown: true,
+    createdTime: '2026-01-01T00:00:00.000Z',
+    clientOrderId: null,
+    ...fields,
+  });
+
+  const restoreRungs = (exec, count, prefix = 'rung') => {
+    for (let i = 0; i < count; i++) {
+      exec.restorePendingOrder(`${prefix}-${i}`, {
+        type: 'ladder_entry',
+        price: 50000 - i * 100,
+        size: 0.01,
+        sizeUsdc: 500,
+        ladderIndex: i,
+        placedAt: Date.now(),
+      });
+    }
+  };
+
+  it('Coinbase 30-rung clean cancel uses 2 REST calls (1 batch_cancel + 1 getOpenOrders) and ~700ms at 100ms RTT', async (t) => {
+    const clock = useVirtualClock(t);
+    let cancelOrdersCalls = 0;
+    let cancelOrderCalls = 0;
+    let getOpenOrdersCalls = 0;
+    let getOrderCalls = 0;
+    const adapter = {
+      cancelOrders: async (orderIds) => {
+        cancelOrdersCalls++;
+        await new Promise((r) => setTimeout(r, 100));
+        return orderIds.map((orderId) => ({ orderId, success: true }));
+      },
+      cancelOrder: async () => { cancelOrderCalls++; return { success: true }; },
+      getOpenOrders: async () => {
+        getOpenOrdersCalls++;
+        await new Promise((r) => setTimeout(r, 100));
+        return [];
+      },
+      getOrder: async () => { getOrderCalls++; return { status: 'CANCELLED', filledSize: 0, side: 'BUY' }; },
+    };
+    const exec = createOrderExecutor('coinbase', baseConfig(), exchangeAdapterFixture(adapter), 'BTC-USDC', {});
+    restoreRungs(exec, 30, 'cb');
+
+    const startedAt = clock.now();
+    const res = await clock.run(exec.cancelAllLadderOrders());
+    const elapsedMs = clock.now() - startedAt;
+
+    assert.equal(res.cancelled, 30);
+    assert.equal(res.remainingTracked, 0);
+    assert.equal(cancelOrdersCalls, 1);
+    assert.equal(cancelOrderCalls, 0);
+    assert.equal(getOpenOrdersCalls, 1);
+    assert.equal(getOrderCalls, 0);
+    assert.equal(elapsedMs, 700, `expected 100ms batch + 500ms verify + 100ms snapshot = 700ms, got ${elapsedMs}ms`);
+    exec.clearTimers();
+  });
+
+  it('Gemini 30-rung clean cancel uses 30 REST calls (terminal responses, 0 snapshot/getOrder) and 400ms at 100ms RTT', async (t) => {
+    const clock = useVirtualClock(t);
+    let cancelOrderCalls = 0;
+    let getOpenOrdersCalls = 0;
+    let getOrderCalls = 0;
+    const adapter = {
+      cancelOrder: async (orderId) => {
+        cancelOrderCalls++;
+        await new Promise((r) => setTimeout(r, 100));
+        return {
+          success: true,
+          order: { orderId, productId: 'btcusd', side: 'BUY', status: /** @type {const} */ ('CANCELLED'), filledSize: 0, filledValue: 0, averageFilledPrice: 0, completionPercentage: 0, totalFees: 0, createdTime: '2026-01-01T00:00:00.000Z' },
+        };
+      },
+      getOpenOrders: async () => { getOpenOrdersCalls++; return []; },
+      getOrder: async () => { getOrderCalls++; return { status: 'CANCELLED', filledSize: 0, side: 'BUY' }; },
+    };
+    const exec = createOrderExecutor('gemini', baseConfig(), exchangeAdapterFixture(adapter), 'BTC-USD', {});
+    restoreRungs(exec, 30, 'gem');
+
+    const startedAt = clock.now();
+    const res = await clock.run(exec.cancelAllLadderOrders());
+    const elapsedMs = clock.now() - startedAt;
+
+    assert.equal(res.cancelled, 30);
+    assert.equal(res.remainingTracked, 0);
+    assert.equal(cancelOrderCalls, 30);
+    assert.equal(getOpenOrdersCalls, 0);
+    assert.equal(getOrderCalls, 0);
+    assert.equal(elapsedMs, 400, `expected ceil(30/8)*100ms = 400ms, got ${elapsedMs}ms`);
+    exec.clearTimers();
+  });
+
+  it('Crypto.com 30-rung clean cancel uses 31 REST calls (30 cancelOrder + 1 getOpenOrders)', async (t) => {
+    const clock = useVirtualClock(t);
+    let cancelOrderCalls = 0;
+    let getOpenOrdersCalls = 0;
+    let getOrderCalls = 0;
+    const adapter = {
+      cancelOrder: async () => {
+        cancelOrderCalls++;
+        await new Promise((r) => setTimeout(r, 100));
+        return { success: true };
+      },
+      getOpenOrders: async () => {
+        getOpenOrdersCalls++;
+        await new Promise((r) => setTimeout(r, 100));
+        return [];
+      },
+      getOrder: async () => { getOrderCalls++; return { status: 'CANCELLED', filledSize: 0, side: 'BUY' }; },
+    };
+    const exec = createOrderExecutor('cryptocom', baseConfig(), exchangeAdapterFixture(adapter), 'BTC-USD', {});
+    restoreRungs(exec, 30, 'cdc');
+
+    const res = await clock.run(exec.cancelAllLadderOrders());
+
+    assert.equal(res.cancelled, 30);
+    assert.equal(res.remainingTracked, 0);
+    assert.equal(cancelOrderCalls, 30);
+    assert.equal(getOpenOrdersCalls, 1);
+    assert.equal(getOrderCalls, 0);
+    exec.clearTimers();
+  });
+
+  it('routes rejected cancels, mid-cancel full/partial fills, lagging open-orders entries, and nonzero partialFillTracker rungs through targeted getOrder without re-issuing acked cancels', async (t) => {
+    const clock = useVirtualClock(t);
+    const booked = [];
+    const getOrderCalls = [];
+    const reCancelCalls = [];
+    let lagChecks = 0;
+
+    const adapter = {
+      cancelOrders: async (orderIds) => orderIds.map((orderId) => ({
+        orderId,
+        // rung-filled and rung-partial rejected cancel; others acked
+        success: orderId !== 'mix-1' && orderId !== 'mix-2',
+      })),
+      cancelOrder: async (orderId) => {
+        reCancelCalls.push(orderId);
+        return { success: true };
+      },
+      getOpenOrders: async () => [
+        // mix-3 is lagging in the open-orders snapshot despite being acked
+        openOrder({ orderId: 'mix-3', side: 'BUY', size: 0.01, originalSize: 0.01, price: 49700 }),
+      ],
+      getOrder: async (orderId) => {
+        getOrderCalls.push(orderId);
+        if (orderId === 'mix-1') {
+          return { status: 'FILLED', side: 'BUY', filledSize: 0.01, filledValue: 499, averageFilledPrice: 49900, totalFees: 0.5 };
+        }
+        if (orderId === 'mix-2') {
+          return { status: 'CANCELLED', side: 'BUY', filledSize: 0.004, filledValue: 199.2, averageFilledPrice: 49800, totalFees: 0.2 };
+        }
+        if (orderId === 'mix-3') {
+          lagChecks++;
+          return lagChecks < 2
+            ? { status: 'OPEN', side: 'BUY', filledSize: 0 }
+            : { status: 'CANCELLED', side: 'BUY', filledSize: 0 };
+        }
+        if (orderId === 'mix-4') {
+          // Previously had a tracked partial fill -> must verify via getOrder even though absent from snapshot
+          return { status: 'CANCELLED', side: 'BUY', filledSize: 0.002, filledValue: 99.2, averageFilledPrice: 49600, totalFees: 0.1 };
+        }
+        return { status: 'CANCELLED', side: 'BUY', filledSize: 0 };
+      },
+    };
+
+    const exec = createOrderExecutor('coinbase', baseConfig(), exchangeAdapterFixture(adapter), 'BTC-USDC', {
+      onFillDetected: async (orderId, status) => {
+        booked.push({ orderId, status: status.status, filledSize: status.filledSize });
+      },
+    });
+    restoreRungs(exec, 5, 'mix'); // mix-0 (clean), mix-1 (full fill), mix-2 (partial), mix-3 (lagging), mix-4 (tracked partial)
+
+    // Seed partialFillTracker for mix-4 via checkPendingOrderFills
+    const origGetOpen = adapter.getOpenOrders;
+    const origGetOrder = adapter.getOrder;
+    adapter.getOpenOrders = async () => [
+      openOrder({ orderId: 'mix-0', side: 'BUY', size: 0.01, originalSize: 0.01, price: 50000 }),
+      openOrder({ orderId: 'mix-1', side: 'BUY', size: 0.01, originalSize: 0.01, price: 49900 }),
+      openOrder({ orderId: 'mix-2', side: 'BUY', size: 0.01, originalSize: 0.01, price: 49800 }),
+      openOrder({ orderId: 'mix-3', side: 'BUY', size: 0.01, originalSize: 0.01, price: 49700 }),
+      openOrder({ orderId: 'mix-4', side: 'BUY', size: 0.009, originalSize: 0.01, price: 49600, filledSize: 0.001 }),
+    ];
+    adapter.getOrder = async () => ({ status: 'PARTIALLY_FILLED', side: 'BUY', filledSize: 0.001, filledValue: 49.6, averageFilledPrice: 49600, totalFees: 0.05 });
+    await exec.checkPendingOrderFills();
+    booked.length = 0;
+    adapter.getOpenOrders = origGetOpen;
+    adapter.getOrder = origGetOrder;
+
+    const res = await clock.run(exec.cancelAllLadderOrders());
+
+    assert.equal(res.cancelled, 4, 'mix-0, mix-2, mix-3, mix-4 cancelled');
+    assert.equal(res.remainingTracked, 1, 'mix-1 full fill stays tracked for polling');
+    assert.equal(res.partialFills, 2);
+    assert.deepEqual(res.partialFillOrderIds, ['mix-2', 'mix-4']);
+    assert.equal(res.unbookedFills.length, 1);
+    assert.equal(res.unbookedFills[0].orderId, 'mix-1');
+    assert.deepEqual(reCancelCalls, [], 'acked lagging rung mix-3 must NEVER be re-cancelled');
+    assert.ok(!getOrderCalls.includes('mix-0'), 'clean snapshot-confirmed rung mix-0 must skip getOrder');
+    assert.ok(getOrderCalls.includes('mix-1') && getOrderCalls.includes('mix-2') && getOrderCalls.includes('mix-3') && getOrderCalls.includes('mix-4'));
+    assert.deepEqual(booked.map((b) => [b.orderId, b.filledSize]), [['mix-2', 0.004], ['mix-4', 0.002]]);
+    exec.clearTimers();
+  });
+
+  it('never trusts an incomplete=true or throwing getOpenOrders snapshot and falls back to targeted getOrder', async (t) => {
+    const clock = useVirtualClock(t);
+    for (const mode of ['incomplete', 'throws']) {
+      const getOrderCalls = [];
+      const adapter = {
+        cancelOrders: async (orderIds) => orderIds.map((orderId) => ({ orderId, success: true })),
+        cancelOrder: async () => ({ success: true }),
+        getOpenOrders: async () => {
+          if (mode === 'throws') throw new Error('temporary 503');
+          return markIncomplete([], 'page-budget');
+        },
+        getOrder: async (orderId) => {
+          getOrderCalls.push(orderId);
+          return orderId === 'inc-1'
+            ? { status: 'FILLED', side: 'BUY', filledSize: 0.01, filledValue: 499, averageFilledPrice: 49900, totalFees: 0 }
+            : { status: 'CANCELLED', side: 'BUY', filledSize: 0 };
+        },
+      };
+      const exec = createOrderExecutor('coinbase', baseConfig(), exchangeAdapterFixture(adapter), 'BTC-USDC', {});
+      restoreRungs(exec, 3, 'inc');
+
+      const res = await clock.run(exec.cancelAllLadderOrders());
+
+      assert.deepEqual(getOrderCalls.sort(), ['inc-0', 'inc-1', 'inc-2'], `mode=${mode} must verify all rungs via getOrder`);
+      assert.equal(res.cancelled, 2);
+      assert.equal(res.remainingTracked, 1, 'filled rung must not be silently dropped');
+      assert.equal(res.unbookedFills.length, 1);
+      assert.equal(res.unbookedFills[0].orderId, 'inc-1');
+      exec.clearTimers();
+    }
+  });
+
+  it('propagates auth denial from cancelOrders and getOpenOrders without untracking unverified rungs', async (t) => {
+    const clock = useVirtualClock(t);
+    const authErr = Object.assign(new Error('Coinbase API 401: Unauthorized'), { status: 401 });
+
+    // 1. Auth denial in batch cancelOrders
+    let snapshotCalls = 0;
+    let getOrderCalls = 0;
+    const batchAuthExec = createOrderExecutor('coinbase', baseConfig(), exchangeAdapterFixture({
+      cancelOrders: async () => { throw authErr; },
+      cancelOrder: async () => ({ success: true }),
+      getOpenOrders: async () => { snapshotCalls++; return []; },
+      getOrder: async () => { getOrderCalls++; return { status: 'CANCELLED', filledSize: 0 }; },
+    }), 'BTC-USDC', {});
+    restoreRungs(batchAuthExec, 3, 'ba');
+    await assert.rejects(() => clock.run(batchAuthExec.cancelAllLadderOrders()), (err) => err === authErr);
+    assert.equal(snapshotCalls, 0);
+    assert.equal(getOrderCalls, 0);
+    assert.equal(batchAuthExec.getPendingCounts().ladderEntries, 3);
+    batchAuthExec.clearTimers();
+
+    // 2. Auth denial in Phase B getOpenOrders
+    const snapAuthExec = createOrderExecutor('coinbase', baseConfig(), exchangeAdapterFixture({
+      cancelOrders: async (ids) => ids.map((orderId) => ({ orderId, success: true })),
+      cancelOrder: async () => ({ success: true }),
+      getOpenOrders: async () => { throw authErr; },
+      getOrder: async () => { getOrderCalls++; return { status: 'CANCELLED', filledSize: 0 }; },
+    }), 'BTC-USDC', {});
+    restoreRungs(snapAuthExec, 3, 'sa');
+    await assert.rejects(() => clock.run(snapAuthExec.cancelAllLadderOrders()), (err) => err === authErr);
+    assert.equal(getOrderCalls, 0, 'must not hammer getOrder after getOpenOrders auth denial');
+    assert.equal(snapAuthExec.getPendingCounts().ladderEntries, 3);
+    snapAuthExec.clearTimers();
   });
 });
 

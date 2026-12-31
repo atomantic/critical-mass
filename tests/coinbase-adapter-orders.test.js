@@ -380,3 +380,87 @@ describe('coinbase getOrder response validation', () => {
     }
   });
 });
+
+describe('coinbase cancelOrders batch cancel', () => {
+  it('sends one batch_cancel request for a 30-rung ladder and preserves input order', async () => {
+    const adapter = createCoinbaseAdapter(keysPath);
+    const orderIds = Array.from({ length: 30 }, (_, i) => `rung-${i + 1}`);
+    const sentBodies = [];
+    global.fetch = fetchFixture(async (url, options) => {
+      assert.equal(new URL(url).pathname, '/api/v3/brokerage/orders/batch_cancel');
+      assert.equal(options.method, 'POST');
+      const body = parseFixtureJson(options.body);
+      sentBodies.push(body);
+      return {
+        ok: true,
+        status: 200,
+        statusText: 'OK',
+        json: async () => ({
+          // Return reversed order to verify mapping by order_id preserves input order.
+          results: [...body.order_ids].reverse().map((id) => ({ order_id: id, success: true })),
+        }),
+      };
+    });
+
+    const results = await adapter.cancelOrders(orderIds);
+    assert.equal(sentBodies.length, 1, '30 orders must fit in one batch_cancel POST');
+    assert.deepEqual(sentBodies[0].order_ids, orderIds);
+    assert.deepEqual(results, orderIds.map((orderId) => ({ orderId, success: true })));
+  });
+
+  it('chunks calls exceeding 100 order IDs and reports per-order failures or missing results', async () => {
+    const adapter = createCoinbaseAdapter(keysPath);
+    const orderIds = Array.from({ length: 105 }, (_, i) => `ord-${i + 1}`);
+    const chunkSizes = [];
+    global.fetch = fetchFixture(async (_url, options) => {
+      const body = parseFixtureJson(options.body);
+      chunkSizes.push(body.order_ids.length);
+      return {
+        ok: true,
+        status: 200,
+        statusText: 'OK',
+        json: async () => ({
+          results: body.order_ids
+            .filter((id) => id !== 'ord-104') // simulate omitted result entry
+            .map((id) => (
+              id === 'ord-2'
+                ? { order_id: id, success: false, failure_reason: 'ORDER_ALREADY_FILLED' }
+                : { order_id: id, success: true }
+            )),
+        }),
+      };
+    });
+
+    const results = await adapter.cancelOrders(orderIds);
+    assert.deepEqual(chunkSizes, [100, 5]);
+    assert.equal(results.length, 105);
+    assert.deepEqual(results[1], { orderId: 'ord-2', success: false, errorMessage: 'ORDER_ALREADY_FILLED' });
+    assert.deepEqual(results[103], { orderId: 'ord-104', success: false });
+    assert.deepEqual(results[104], { orderId: 'ord-105', success: true });
+  });
+
+  it('returns an empty array without calling fetch when orderIds is empty', async () => {
+    const adapter = createCoinbaseAdapter(keysPath);
+    let fetchCalls = 0;
+    global.fetch = fetchFixture(async () => {
+      fetchCalls++;
+      return { ok: true, status: 200, statusText: 'OK', json: async () => ({ results: [] }) };
+    });
+
+    assert.deepEqual(await adapter.cancelOrders([]), []);
+    assert.equal(fetchCalls, 0);
+  });
+
+  it('propagates auth denial errors from batch_cancel', async () => {
+    const adapter = createCoinbaseAdapter(keysPath);
+    global.fetch = fetchFixture(async () => ({
+      ok: false,
+      status: 401,
+      statusText: 'Unauthorized',
+      text: async () => 'Unauthorized',
+      json: async () => ({ message: 'Unauthorized' }),
+    }));
+
+    await assert.rejects(() => adapter.cancelOrders(['ord-1', 'ord-2']), { status: 401 });
+  });
+});

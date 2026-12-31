@@ -58,7 +58,11 @@ const restQueueTiming = new AsyncLocalStorage();
  *
  * cancelOrder(orderId) - Cancel an order
  *   @param {string} orderId - Order ID
- *   @returns {Promise<{success: boolean}>}
+ *   @returns {Promise<{success: boolean, order?: OrderDetails}>}
+ *
+ * cancelOrders(orderIds) [optional] - Batch-cancel multiple orders in one request (e.g. Coinbase)
+ *   @param {string[]} orderIds - Order IDs to cancel
+ *   @returns {Promise<Array<{orderId: string, success: boolean, errorMessage?: string, order?: OrderDetails}>>}
  *
  * getOrderFills(orderId) - Get fills for an order
  *   @param {string} orderId - Order ID

@@ -976,3 +976,28 @@ describe('REST latency sample expiry', () => {
     assert.equal(monitor.getState().healthChecks.avgLatencyMs, 100);
   });
 });
+
+describe('instrumentAdapterForHealth — cancelOrders instrumentation', () => {
+  it('records latency, latches AUTH_DENIED on 401/403, and clears AUTH_DENIED on success', async () => {
+    const monitor = createHealthMonitor('coinbase', createTestConfig());
+    monitor.recordWsStatus(true);
+    let failAuth = true;
+    const rawAdapter = {
+      cancelOrders: async (orderIds) => {
+        if (failAuth) {
+          throw Object.assign(new Error('Coinbase API 401: Unauthorized'), { status: 401 });
+        }
+        return orderIds.map((orderId) => ({ orderId, success: true }));
+      },
+    };
+    const wrapped = instrumentAdapterForHealth(rawAdapter, monitor);
+
+    await assert.rejects(() => wrapped.cancelOrders(['ord-1', 'ord-2']), { status: 401 });
+    assert.equal(monitor.getState().mode, 'AUTH_DENIED', 'auth denial on cancelOrders must latch AUTH_DENIED');
+
+    failAuth = false;
+    const res = await wrapped.cancelOrders(['ord-1', 'ord-2']);
+    assert.deepEqual(res, [{ orderId: 'ord-1', success: true }, { orderId: 'ord-2', success: true }]);
+    assert.equal(monitor.getState().mode, 'ACTIVE', 'authenticated cancelOrders success must clear AUTH_DENIED');
+  });
+});
