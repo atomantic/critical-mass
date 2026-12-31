@@ -174,24 +174,31 @@ const createSentinelService = (io, deps) => {
   };
 
   /**
-   * Prune seen GUIDs that are older than the retention window AND whose feed
-   * succeeded in this poll without listing them (gone from the feed). Only called
-   * from a poll: dismiss/clear/stop persists must never forget seen items, and a
-   * failing feed's items must survive until it recovers. Legacy entries with no
-   * recorded feed are pruned only when every enabled feed succeeded.
+   * Prune seen GUIDs older than the retention window when their feed was removed
+   * from config, or when their feed succeeded in a poll without listing them
+   * (gone from the feed). A poll passes its failures; applyConfig passes null,
+   * so only removed feeds' entries can go there. Configured but disabled feeds
+   * keep their entries, and a failing feed's items survive until it recovers.
+   * Legacy entries with no recorded feed are pruned only when every enabled feed
+   * succeeded in a poll. Entries younger than the retention window are never pruned.
+   * @param {Array<{name?: string, enabled?: boolean}>} feeds
+   * @param {Array<{feed: string}> | null} failures poll failures, or null when no poll ran
    * @returns {number} pruned count
    */
   const pruneSeenGuids = (feeds, failures) => {
+    const configured = new Set((feeds || []).map(f => seenSourceKey(f.name)));
     const enabled = new Set((feeds || []).filter(f => f.enabled !== false).map(f => seenSourceKey(f.name)));
-    const failed = new Set(failures.map(f => seenSourceKey(f.feed)));
+    const polled = failures !== null;
+    const failed = new Set((failures || []).map(f => seenSourceKey(f.feed)));
     const cutoff = Date.now() - MAX_SEEN_AGE_MS;
     let pruned = 0;
     for (const [guid, { ts, source }] of seenGuids) {
       if (ts >= cutoff) continue;
-      const feedOk = source === null
+      const removed = source !== null && !configured.has(source);
+      const feedOk = polled && (source === null
         ? enabled.size > 0 && failed.size === 0
-        : enabled.has(source) && !failed.has(source);
-      if (feedOk) { seenGuids.delete(guid); pruned++; }
+        : enabled.has(source) && !failed.has(source));
+      if (removed || feedOk) { seenGuids.delete(guid); pruned++; }
     }
     return pruned;
   };
@@ -611,6 +618,7 @@ const createSentinelService = (io, deps) => {
     saveExtraState,
     onConfigChange: ({ config }) => {
       if (!config.aiClassification?.enabled) aiStatus.lastError = aiStatus.lastErrorAt = null;
+      pruneSeenGuids(config.feeds, null);
     },
     migrateAlert,
   });

@@ -158,7 +158,7 @@ export default function ContractScreenshot({ rootRef: dropZoneRef, saving, onApp
     const params = new URLSearchParams({ providerId: effectiveProvider })
     if (selectedModel) params.set('model', selectedModel)
 
-    const canEncode = typeof createImageBitmap === 'function' && /^image\/(png|jpe?g|webp|gif)$/i.test(file.type)
+    const canEncode = typeof createImageBitmap === 'function' && !/^image\/svg\+xml$/i.test(file.type)
     const image = canEncode ? await prepareScreenshot(file) : file
     if (!owner.owns(token) || effectiveProviderRef.current !== effectiveProvider) return
 
