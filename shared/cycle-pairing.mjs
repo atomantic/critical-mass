@@ -472,6 +472,8 @@ function linkBuysToSells(buys, sells, redirects) {
  * Whether a sell's buy links add up to exactly what the sale took from its
  * body: sold + holdback, less anything drawn from reserves. Then the linked
  * buys' cost is the cash the sale paid back, and the sale is priced from it.
+ * A sale drawn wholly from reserves has no links and zero cost, so it is clean
+ * too; a partly-reserves sale with no links is not (its body share is unknown).
  * Links that do not add up belong to older sales whose buys were later
  * re-linked to another sale of the same body; their true cost cannot be read
  * back from the ledger.
@@ -479,7 +481,7 @@ function linkBuysToSells(buys, sells, redirects) {
  * @returns {boolean}
  */
 function hasCleanLinks(sell) {
-  if (!(sell.linkedSize > 0)) return false;
+  if (!(sell.linkedSize > 0 || sell.reservesSold > 0)) return false;
   const takenFromBody = sell.size + sell.holdback - sell.reservesSold;
   return Math.abs(sell.linkedSize - takenFromBody) <= LINKED_SIZE_TOLERANCE;
 }
