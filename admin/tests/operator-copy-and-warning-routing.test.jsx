@@ -141,6 +141,87 @@ describe('formatOperatorError, formatOperatorReason, and formatOperatorAction', 
     expect(scrubOperatorErrorText('Session cookie expired. Sign in again.')).toBe('Session cookie expired. Sign in again.')
   })
 
+  it('redacts quoted Set-Cookie/Cookie header arrays and folded RFC 7230 continuations across scrubber and expanded TechnicalDetails', () => {
+    const jsonSetCookieArray = JSON.stringify({
+      headers: {
+        'set-cookie': [
+          'session=synthetic-first-value; HttpOnly',
+          'csrf=synthetic-second-value; Secure',
+        ],
+        'x-status': '502',
+      },
+    })
+    const scrubbedJson = scrubOperatorErrorText(jsonSetCookieArray)
+    expect(scrubbedJson).not.toContain('synthetic-first-value')
+    expect(scrubbedJson).not.toContain('synthetic-second-value')
+    expect(scrubbedJson).toBe('{"headers":{"set-cookie":["[REDACTED]"],"x-status":"502"}}')
+    // Idempotent across repeated scrubbing calls
+    expect(scrubOperatorErrorText(scrubbedJson)).toBe(scrubbedJson)
+
+    // Pretty-printed multiline array, single-quoted util.inspect style, unquoted key array, and truncated array
+    const multilineArray = JSON.stringify({
+      headers: {
+        'Set-Cookie': ['session=synthetic-ml-1; Path=/', 'csrf=synthetic-ml-2; Secure'],
+      },
+    }, null, 2)
+    const scrubbedMultiline = scrubOperatorErrorText(multilineArray)
+    expect(scrubbedMultiline).not.toContain('synthetic-ml-1')
+    expect(scrubbedMultiline).not.toContain('synthetic-ml-2')
+    expect(scrubbedMultiline).toContain('"Set-Cookie": ["[REDACTED]"]')
+
+    const inspectArray = "{ headers: { 'set-cookie': [ 'session=synthetic-inspect-1; HttpOnly', 'csrf=synthetic-inspect-2' ], host: 'proxy.internal' } }"
+    const scrubbedInspect = scrubOperatorErrorText(inspectArray)
+    expect(scrubbedInspect).not.toContain('synthetic-inspect-1')
+    expect(scrubbedInspect).not.toContain('synthetic-inspect-2')
+    expect(scrubbedInspect).toContain("'set-cookie': [\"[REDACTED]\"]")
+    expect(scrubbedInspect).toContain("host: 'proxy.internal'")
+
+    const unquotedArray = 'set-cookie: ["session=synthetic-unq-1", "csrf=synthetic-unq-2"], status: 502'
+    const scrubbedUnquoted = scrubOperatorErrorText(unquotedArray)
+    expect(scrubbedUnquoted).not.toContain('synthetic-unq-1')
+    expect(scrubbedUnquoted).not.toContain('synthetic-unq-2')
+    expect(scrubbedUnquoted).toBe('set-cookie: ["[REDACTED]"], status: 502')
+    expect(scrubOperatorErrorText(scrubbedUnquoted)).toBe(scrubbedUnquoted)
+
+    const truncatedArray = '{"headers":{"set-cookie":["session=synthetic-trunc-1; HttpOnly","csrf=synthetic-trunc-2'
+    const scrubbedTruncated = scrubOperatorErrorText(truncatedArray)
+    expect(scrubbedTruncated).not.toContain('synthetic-trunc-1')
+    expect(scrubbedTruncated).not.toContain('synthetic-trunc-2')
+    expect(scrubbedTruncated).toBe('{"headers":{"set-cookie":["[REDACTED]"]')
+
+    // Folded Cookie and Set-Cookie headers (CRLF/LF + SP/HTAB, leading-fold, and escaped-newline folds)
+    const foldedHeaders = [
+      'Upstream 502',
+      'Cookie: session=synthetic-fold-first;',
+      '  csrf=synthetic-fold-second;',
+      '\tthird=synthetic-fold-third',
+      'Set-Cookie:',
+      '  lead=synthetic-lead-fold-1; HttpOnly',
+      '  second=synthetic-lead-fold-2; Secure',
+      'X-Request-Id: req-keep-123',
+    ].join('\r\n')
+    const scrubbedFolded = scrubOperatorErrorText(foldedHeaders)
+    for (const leaked of [
+      'synthetic-fold-first',
+      'synthetic-fold-second',
+      'synthetic-fold-third',
+      'synthetic-lead-fold-1',
+      'synthetic-lead-fold-2',
+    ]) {
+      expect(scrubbedFolded).not.toContain(leaked)
+    }
+    expect(scrubbedFolded).toContain('Cookie: [REDACTED]')
+    expect(scrubbedFolded).toContain('Set-Cookie:[REDACTED]')
+    expect(scrubbedFolded).toContain('X-Request-Id: req-keep-123')
+    expect(scrubOperatorErrorText(scrubbedFolded)).toBe(scrubbedFolded)
+
+    const escapedFolded = 'Cookie: session=synthetic-esc-1;\\r\\n csrf=synthetic-esc-2\\r\\nHost: proxy.internal'
+    const scrubbedEscaped = scrubOperatorErrorText(escapedFolded)
+    expect(scrubbedEscaped).not.toContain('synthetic-esc-1')
+    expect(scrubbedEscaped).not.toContain('synthetic-esc-2')
+    expect(scrubbedEscaped).toBe('Cookie: [REDACTED]\\r\\nHost: proxy.internal')
+  })
+
   it('translates known backend reason tokens and humanizes unknown underscore/kebab tokens safely', () => {
     expect(formatOperatorReason('ipc-timeout')).toBe('did not respond in time')
     expect(formatOperatorReason('no-ack')).toBe('did not confirm shutdown')

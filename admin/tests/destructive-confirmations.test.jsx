@@ -230,3 +230,42 @@ it('DestructiveConfirmation scrubs fabricated authorization, secret, and passwor
   expect(dialogText).not.toContain('fab-cookie-444')
   expect(dialogText).not.toContain('sk-fabtoken555666777')
 })
+
+it('DestructiveConfirmation expanded TechnicalDetails redacts Set-Cookie header arrays and folded Cookie continuations', async () => {
+  const err = new Error('Engine coinbase is disconnected')
+  err.technicalDetail = [
+    JSON.stringify({
+      headers: {
+        'set-cookie': [
+          'session=synthetic-first-value; HttpOnly',
+          'csrf=synthetic-second-value; Secure',
+        ],
+      },
+    }),
+    'Cookie: session=synthetic-fold-one;\r\n  csrf=synthetic-fold-two',
+  ].join('\n')
+
+  render(
+    <DestructiveConfirmation
+      title="Delete Archive"
+      confirmLabel="Delete Archive"
+      onConfirm={async () => { throw err }}
+      onClose={() => {}}
+    >
+      <p>Delete this archive?</p>
+    </DestructiveConfirmation>,
+  )
+
+  fireEvent.click(screen.getByRole('button', { name: 'Delete Archive' }))
+  await screen.findByRole('alert')
+
+  const toggle = screen.getByRole('button', { name: 'Technical details' })
+  fireEvent.click(toggle)
+  const dialogText = screen.getByRole('dialog').textContent
+  expect(dialogText).toContain('"set-cookie":["[REDACTED]"]')
+  expect(dialogText).toContain('Cookie: [REDACTED]')
+  expect(dialogText).not.toContain('synthetic-first-value')
+  expect(dialogText).not.toContain('synthetic-second-value')
+  expect(dialogText).not.toContain('synthetic-fold-one')
+  expect(dialogText).not.toContain('synthetic-fold-two')
+})

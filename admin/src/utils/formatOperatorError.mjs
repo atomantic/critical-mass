@@ -84,20 +84,28 @@ const STACK_FRAMES_RE = /\r?\n[ \t]*at [^\n]*(?:\D:\d+:\d+|\.[cm]?[jt]sx?:\d+|<a
 // Private-key PEM blocks (complete or truncated) must be stripped before generic key-value redaction.
 const PEM_PRIVATE_KEY_BLOCK_RE = /-----BEGIN [A-Z0-9 _-]*PRIVATE KEY[A-Z0-9 _-]*-----[\s\S]*?-----END [A-Z0-9 _-]*PRIVATE KEY[A-Z0-9 _-]*-----/gi
 const PEM_PRIVATE_KEY_TRUNCATED_RE = /-----BEGIN [A-Z0-9 _-]*PRIVATE KEY[A-Z0-9 _-]*-----[\s\S]*$/gi
-// Complete Cookie and Set-Cookie headers (including multi-cookie `;`-delimited values and attributes).
+const SECRET_FIELD_NAME = '(?:proxy[-_]?authorization|authorization|set[-_]?cookie|cookie|x[-_]?api[-_]?key|x[-_]?auth[-_]?token|x[-_]?operator[-_]?bootstrap|[a-z0-9_.-]*(?:api[-_]?key|api[-_]?secret|private[-_]?key|secret|password|passwd|passphrase|credential|token))'
+// Complete or truncated array values for secret/cookie headers (e.g. Node/HTTP JSON `{"set-cookie":[...]}`).
+const ARRAY_SECRET_FIELD_RE = new RegExp(`((?:\\\\?["'])?\\b${SECRET_FIELD_NAME}(?:\\\\?["'])?\\s*[:=]\\s*)(?!\\[REDACTED\\])\\[(?:"(?:\\\\.|[^"\\\\])*"|'(?:\\\\.|[^'\\\\])*'|[^"'[\\]])*\\]`, 'gi')
+const TRUNCATED_ARRAY_SECRET_FIELD_RE = new RegExp(`((?:\\\\?["'])?\\b${SECRET_FIELD_NAME}(?:\\\\?["'])?\\s*[:=]\\s*)(?!\\[REDACTED\\]|\\["\\[REDACTED\\]"\\])\\[[\\s\\S]*$`, 'gi')
+// Complete Cookie and Set-Cookie headers (including multi-cookie `;`-delimited values, attributes, and RFC 7230 folded continuations).
 const QUOTED_COOKIE_HEADER_RE = /(["']?\b(?:set[-_]?)?cookie["']?\s*[:=]\s*)(["'])(?:\\.|(?!\2)[^\\])*\2/gi
-const COOKIE_HEADER_RE = /(\b(?:set[-_]?)?cookie[ \t]*[:=][ \t]*)(?![ \t]*["']?\[REDACTED\]["']?(?:[ \t]*(?:\r|\n|\\r|\\n|$)))(?:(?!\\r|\\n)[^\r\n])+/gi
+const FOLDED_HEADER_CONTINUATION = '(?:\\r?\\n[ \\t]+|(?:\\\\r\\\\n|\\\\n)(?:[ \\t]|\\\\t)+)(?:(?!\\\\r|\\\\n)[^\\r\\n])*'
+const COOKIE_HEADER_RE = new RegExp(
+  `(\\b(?:set[-_]?)?cookie[ \\t]*[:=][ \\t]*)(?![ \\t]*(?:\\[["']?\\[REDACTED\\]["']?\\]|["']\\[REDACTED\\]["'])(?:[ \\t]*(?:[,}\\]]|\\r?\\n(?![ \\t])|(?:\\\\r\\\\n|\\\\n)(?![ \\t]|\\\\t)|$)))(?![ \\t]*\\[REDACTED\\][ \\t]*(?:\\r?\\n(?![ \\t])|(?:\\\\r\\\\n|\\\\n)(?![ \\t]|\\\\t)|$))(?:(?:(?!\\\\r|\\\\n)[^\\r\\n])+(?:${FOLDED_HEADER_CONTINUATION})*|(?:${FOLDED_HEADER_CONTINUATION})+)`,
+  'gi',
+)
 const URL_USERINFO_RE = /(\bhttps?:\/\/)([^\s/@"'<>]+)@/gi
 const AUTH_SCHEME_RE = /\b(Bearer|Basic)((?:\s|\\[tnr])+)(?!\[REDACTED\])[^\s"'<>\\,;}\]]+/gi
 const AUTH_HEADER_SCHEME_RE = /(\b(?:proxy[-_]?)?authorization\s*[:=]\s*(?:token|apikey|digest|hmac)\s+)[^\s&,;}\])"'<>]+/gi
 const KNOWN_TOKEN_RE = /\b(?:sk-[A-Za-z0-9_-]{8,}|gh[pous]_[A-Za-z0-9]{12,}|github_pat_[A-Za-z0-9_]{16,}|AKIA[0-9A-Z]{16}|eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,})\b/g
-const SECRET_FIELD_NAME = '(?:proxy[-_]?authorization|authorization|set[-_]?cookie|cookie|x[-_]?api[-_]?key|x[-_]?auth[-_]?token|x[-_]?operator[-_]?bootstrap|[a-z0-9_.-]*(?:api[-_]?key|api[-_]?secret|private[-_]?key|secret|password|passwd|passphrase|credential|token))'
 const QUOTED_SECRET_FIELD_RE = new RegExp(`(["']?\\b${SECRET_FIELD_NAME}["']?\\s*[:=]\\s*)(["'])(?:\\\\.|(?!\\2)[^\\\\])*\\2`, 'gi')
-const UNQUOTED_SECRET_FIELD_RE = new RegExp(`(\\b${SECRET_FIELD_NAME}\\s*[:=]\\s*)(?!(?:Bearer|Basic|Token|ApiKey|Digest|Hmac)\\s+\\[REDACTED\\]|\\[REDACTED\\])[^\\s&,;}\\]\\)"'<>]+`, 'gi')
+const UNQUOTED_SECRET_FIELD_RE = new RegExp(`(\\b${SECRET_FIELD_NAME}\\s*[:=]\\s*)(?!(?:Bearer|Basic|Token|ApiKey|Digest|Hmac)\\s+\\[REDACTED\\]|\\["\\[REDACTED\\]"\\]|\\[REDACTED\\])[^\\s&,;}\\]\\)"'<>]+`, 'gi')
 
 /**
  * Browser-safe scrubber for operator summaries and technical diagnostics.
- * Strips private-key PEM blocks and complete Cookie/Set-Cookie headers first,
+ * Strips private-key PEM blocks, serialized secret/cookie header arrays, and
+ * complete Cookie/Set-Cookie headers (including folded continuations) first,
  * then redacts authorization headers, bearer/basic credentials, secret/password/token
  * key-value fields, URL userinfo, known token prefixes, and V8 stack frames so
  * unsanitized proxy or network errors cannot leak sensitive material into the UI.
@@ -112,6 +120,8 @@ export function scrubOperatorErrorText(rawText) {
   return trimmed
     .replace(PEM_PRIVATE_KEY_BLOCK_RE, REDACTED_VALUE)
     .replace(PEM_PRIVATE_KEY_TRUNCATED_RE, REDACTED_VALUE)
+    .replace(ARRAY_SECRET_FIELD_RE, `$1["${REDACTED_VALUE}"]`)
+    .replace(TRUNCATED_ARRAY_SECRET_FIELD_RE, `$1["${REDACTED_VALUE}"]`)
     .replace(QUOTED_COOKIE_HEADER_RE, `$1$2${REDACTED_VALUE}$2`)
     .replace(COOKIE_HEADER_RE, `$1${REDACTED_VALUE}`)
     .replace(URL_USERINFO_RE, `$1${REDACTED_VALUE}@`)
