@@ -22,9 +22,13 @@
  */
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('fs');
+const path = require('path');
 
 const { registerEngineRecalculateHandler } = require('../src/engine/engine-recalculate-handler');
 const { fundKey, readBooleanFlag } = require('../src/shared-utils');
+const regimeStateStore = require('../src/regime/regime-state-store');
+const { getRegimeStateFile } = regimeStateStore;
 
 const EXCHANGE = 'coinbase';
 const PAIR_A = 'BTC-USD';
@@ -112,7 +116,7 @@ const createFakeEngine = (calls, pair, { ledgerFixture = {}, recalculateResult, 
  * regime:recalculate handler triggered, without touching real disk,
  * exchanges, or PM2.
  */
-const createHarness = () => {
+const createHarness = (overrides = {}) => {
   const regimeEngines = new Map();
   const calls = []; // ordered log of side-effecting dependency calls
   const regimeStateByFund = new Map(); // fundKey -> {position, regime, tpOptimizer, sizeOptimizer}
@@ -124,10 +128,11 @@ const createHarness = () => {
     return pair || DEFAULT_PAIR;
   };
 
-  const loadFundRegimeState = (exchange, pair) => {
-    calls.push({ op: 'loadFundRegimeState', pair });
+  const loadRegimeStateSafe = (exchange, pair) => {
+    calls.push({ op: 'loadRegimeStateSafe', pair });
     const key = fundKey(exchange, pair);
-    return regimeStateByFund.get(key) || { position: {}, regime: { mode: 'HARVEST' }, tpOptimizer: null, sizeOptimizer: null };
+    const state = regimeStateByFund.get(key) || { position: {}, regime: { mode: 'HARVEST' }, tpOptimizer: null, sizeOptimizer: null };
+    return { state, error: null };
   };
 
   const saveFundRegimeState = (exchange, pair, state) => {
@@ -157,11 +162,13 @@ const createHarness = () => {
     resolvePair,
     fundKey,
     readBooleanFlag,
-    loadFundRegimeState,
+    loadRegimeStateSafe,
     saveFundRegimeState,
     invalidateStandaloneLedger,
     getStandaloneLedger,
     runStoppedFundWrite: async (_exchange, _pair, _action, write) => write(),
+    logger: () => ({ error: () => {} }),
+    ...overrides,
   };
 
   const registry = createFakeRegistry();
@@ -222,7 +229,7 @@ describe('engine-recalculate-handler', () => {
           assert.equal(changes.realizedAssetPnL.before, before.realizedAssetPnL);
         }
         if (running) {
-          assert.equal(firstIndex(h.calls, 'loadFundRegimeState'), -1);
+          assert.equal(firstIndex(h.calls, 'loadRegimeStateSafe'), -1);
         } else {
           assert.equal(h.regimeStateByFund.get(key).position.cycleBuys, afterCycleBuys);
         }
@@ -471,7 +478,7 @@ describe('engine-recalculate-handler', () => {
       const result = await h.recalculate({ apply: 'false' }, EXCHANGE, PAIR_A);
 
       assert.deepEqual(result, { success: false, error: 'apply must be a boolean' });
-      assert.equal(h.calls.length, 0, 'malformed apply must reject before touching loadFundRegimeState/ledger/resolvePair-dependent state');
+      assert.equal(h.calls.length, 0, 'malformed apply must reject before touching loadRegimeStateSafe/ledger/resolvePair-dependent state');
     });
 
     for (const badApply of ['true', 0, 1, [], {}, null]) {
@@ -495,6 +502,30 @@ describe('engine-recalculate-handler', () => {
       assert.equal(firstIndex(h.calls, 'saveFundRegimeState'), -1, 'cold-start failure must not save');
       assert.equal(firstIndex(h.calls, 'persist'), -1, 'cold-start failure must not persist the ledger');
     });
+
+    for (const apply of [false, true]) {
+      it(`refuses a corrupt saved state on ${apply ? 'apply' : 'preview'} with no path in the reply, and logs the detail`, async () => {
+        const file = getRegimeStateFile(EXCHANGE, PAIR_A);
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.writeFileSync(file, '{not json');
+        const logged = [];
+        const h = createHarness({
+          loadRegimeStateSafe: regimeStateStore.loadRegimeStateSafe,
+          logger: () => ({ error: (message) => logged.push(message) }),
+        });
+
+        try {
+          assert.deepEqual(await h.recalculate({ apply }, EXCHANGE, PAIR_A), {
+            success: false, error: 'Saved regime state is corrupted or unreadable — see engine logs for details',
+          });
+          assert.equal(fs.readFileSync(file, 'utf8'), '{not json');
+        } finally {
+          fs.rmSync(file);
+        }
+        assert.deepEqual(h.calls, [], 'no ledger access and nothing saved');
+        assert.ok(logged[0]?.includes(file), 'the path is logged server-side');
+      });
+    }
 
     it('propagates an invalid pair error from resolvePair before touching state', async () => {
       const h = createHarness();

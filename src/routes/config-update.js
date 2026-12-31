@@ -7,7 +7,7 @@
 const {
   getRegimeConfig, getFundConfig, updateFundConfigAsync, checkFundProduct, getAggressivenessPresets,
 } = require('../config/config-utils');
-const { IPC_CHANNELS } = require('../ipc/ipc-protocol');
+const { IPC_CHANNELS, IPC_ERROR_CODE } = require('../ipc/ipc-protocol');
 const { validateAndSanitizeRegimeConfig } = require('../config/config-validator');
 const { presetValueMatches } = require('../../shared/regime-fields.mjs');
 const { shouldAutoResumeRegime } = require('../shared-utils');
@@ -66,8 +66,10 @@ const buildClientConfig = (exchange, pair) => {
  * exchange schema; `rawRegime` is its nested `regime` block, if any. A Dry Run
  * change on a fund flagged as running is refused first (409): the engine picks
  * its paper or live executor when it starts, so the mode can only change while
- * the fund is stopped. Product identity is checked next, before the regime
- * values, so a rejected save writes nothing.
+ * the fund is stopped. That flag is written only once a start has finished, so
+ * `persistConfigUpdate` asks the engine about one still in flight. Product
+ * identity is checked next, before the regime values, so a rejected save writes
+ * nothing.
  */
 const prepareConfigUpdate = ({
   exchange, pair, updates, rawRegime,
@@ -104,15 +106,19 @@ const prepareConfigUpdate = ({
   return { valid: true, errors: [], fundUpdates, regimeUpdates, engineUpdates };
 };
 
-/** Send a save's engine-visible values; resolves to the failure reason, or null once applied. */
+/**
+ * Send a save's engine-visible values; resolves to null once applied. A failure
+ * carries the engine's `refusal` reply, or the `code` of a rejected request.
+ * @returns {Promise<null | {error: string, refusal?: {statusCode?: number}, code?: string}>}
+ */
 const applyToEngine = async (exchange, pair, engineUpdates, ipc) => {
   try {
     const result = await ipc.request(IPC_CHANNELS.REGIME_UPDATE_CONFIG, engineUpdates, exchange, pair);
-    if (result?.success === false) return result.error || result.message || 'Engine rejected config update';
-    if (result?.applied === false) return result.error || result.message || 'Engine did not apply config update';
+    if (result?.success === false) return { error: result.error || result.message || 'Engine rejected config update', refusal: result };
+    if (result?.applied === false) return { error: result.error || result.message || 'Engine did not apply config update', refusal: result };
     return null;
   } catch (err) {
-    return err.message;
+    return { error: err.message, code: err.code };
   }
 };
 
@@ -126,8 +132,14 @@ const applyToEngine = async (exchange, pair, engineUpdates, ipc) => {
  * A save with `depositedCapital` asks the engine first and writes only once it
  * accepts: the fund's saved state outranks the config value, and no start copies
  * the config into it, so a config-only write would never take effect (#3506).
- * A Dry Run change keeps the config-first order, because the stopped-fund
- * handler reads the mode from disk. Disk errors propagate.
+ * A Dry Run change first sends `{ dryRun }` alone, which a stopped fund accepts
+ * without side effects (#3675). Nothing is written if the engine refuses
+ * (`status: 409` for a start or stop in flight or a running engine, 503 during a
+ * boot, backup or restore), or if the request times out or fails in the handler,
+ * because that engine is up and may be starting.
+ * Only an unreachable engine, which has no start in flight, is saved past. The
+ * save then keeps the config-first order, because the stopped-fund handler reads
+ * the mode from disk. Disk errors propagate.
  */
 const persistConfigUpdate = async (exchange, pair, prepared, ipc) => {
   const { fundUpdates, regimeUpdates, engineUpdates } = prepared;
@@ -136,14 +148,28 @@ const persistConfigUpdate = async (exchange, pair, prepared, ipc) => {
   const persist = async () => {
     if (Object.keys(updates).length) await updateFundConfigAsync(exchange, pair, updates);
   };
-  const engineFirst = Object.hasOwn(engineUpdates, 'depositedCapital')
-    && !changesDryRun(exchange, pair, fundUpdates);
+  // Read before the write, which makes the saved mode match the request.
+  const modeChange = changesDryRun(exchange, pair, fundUpdates);
+  const engineFirst = Object.hasOwn(engineUpdates, 'depositedCapital') && !modeChange;
+
+  if (modeChange) {
+    const probe = await applyToEngine(exchange, pair, { dryRun: engineUpdates.dryRun }, ipc);
+    if (probe && probe.code !== IPC_ERROR_CODE.TRANSPORT) {
+      const unsaved = { persisted: false, applied: false, error: probe.error };
+      if (!probe.refusal) return unsaved;
+      // A refusal with its own status keeps its own reason: stopping (409), or
+      // booting, shutting down, in a backup or a restore (503).
+      const { statusCode } = probe.refusal;
+      if (statusCode === undefined) return { ...unsaved, status: 409, error: DRY_RUN_WHILE_RUNNING_ERROR };
+      return { ...unsaved, status: statusCode };
+    }
+  }
 
   if (!engineFirst) await persist();
-  const error = Object.keys(engineUpdates).length
+  const failure = Object.keys(engineUpdates).length
     ? await applyToEngine(exchange, pair, engineUpdates, ipc)
     : null;
-  if (error !== null) return { persisted: !engineFirst, applied: false, error };
+  if (failure) return { persisted: !engineFirst, applied: false, error: failure.error };
   if (engineFirst) await persist();
   return { persisted: true, applied: true };
 };

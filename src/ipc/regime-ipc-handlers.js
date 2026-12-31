@@ -62,7 +62,6 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
     getFundConfig, getMarketDataService, getChartData, getAdapter,
     loadRegimeStateSafe = regimeStateStore.loadRegimeStateSafe,
     loadFundRegimeStateReadOnlySafe = deps.loadRegimeStateSafe ?? regimeStateStore.loadFundRegimeStateReadOnlySafe,
-    loadFundRegimeState,
     saveFundRegimeState = regimeStateStore.saveFundRegimeState,
     hasRegimeStateFile = (ex, p) => fs.existsSync(regimeStateStore.getRegimeStateFile(ex, p)),
     closeDrainedEmptyPosition,
@@ -332,9 +331,18 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
     if (writeBlock) return { success: false, retryable: true, error: writeBlock };
     // peekState returns a shared cached object, so a dry-run fund changes a copy (#2664).
     const peeked = dryRun ? dryRunState.peekState(exchange, resolvedPair) : null;
-    const saved = dryRun
-      ? (peeked?.position ? { ...peeked, position: { ...peeked.position } } : null)
-      : loadFundRegimeState(exchange, resolvedPair);
+    let saved = peeked?.position ? { ...peeked, position: { ...peeked.position } } : null;
+    if (!dryRun) {
+      const { state, error } = loadRegimeStateSafe(exchange, resolvedPair);
+      if (error) {
+        logger(exchange, resolvedPair).error(
+          `❌ [${fundLabel(exchange, resolvedPair)}] regime:reopen refused — ${error}`,
+          { action: 'regime:reopen', error }
+        );
+        return { success: false, exchange, pair: resolvedPair, error: 'Saved regime state is corrupted or unreadable — see engine logs for details' };
+      }
+      saved = state;
+    }
     if (!saved?.position) {
       return { success: false, error: 'No saved regime state found' };
     }
@@ -527,6 +535,13 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
     if (refused) return { ...refused, applied: false };
     const engine = regimeEngines.get(fundKey(exchange, resolvedPair));
     if (!engine) {
+      // A start in flight has already read its mode, or is about to. The gateway
+      // asks before it writes, so refuse a change here; a repeat of the saved
+      // value changes nothing and is accepted.
+      if (payload && Object.hasOwn(payload, 'dryRun') && isStartInFlight?.(exchange, resolvedPair)
+        && payload.dryRun !== isDryRunFund(exchange, resolvedPair)) {
+        return { success: false, applied: false, error: 'Dry Run can only change while the fund is stopped' };
+      }
       if (payload && Object.hasOwn(payload, 'depositedCapital') && payload.depositedCapital !== undefined) {
         return persistStoppedDepositedCapital(exchange, resolvedPair, payload);
       }

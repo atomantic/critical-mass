@@ -15,6 +15,10 @@ const { DEFAULT_AGGRESSIVENESS_PRESETS } = require('../src/config/regime-preset-
 const BASE_CONFIG_FILE = path.join(__dirname, '..', 'config.json');
 const USER_CONFIG_FILE = path.join(require('../src/config/paths').DATA_DIR, 'config.json');
 const { createFakeApp, invoke } = require('./helpers/route-harness');
+const { IPC_ERROR_CODE } = require('../src/ipc/ipc-protocol');
+
+/** The rejection `ipc-client.js` gives when the engine is down. */
+const unreachable = (message) => Object.assign(new Error(message), { code: IPC_ERROR_CODE.TRANSPORT });
 
 // A coinbase fund whose stored regime block carries three dead keys (mirrors the
 // live coinbase/BTC-USDC config that triggered the bug).
@@ -401,7 +405,7 @@ describe('PUT /api/:exchange/config refuses a cross-market productId', () => {
     let seenPayload = null;
     const { app } = setup((_op, payload) => {
       seenPayload = payload;
-      return Promise.reject(new Error('engine unavailable'));
+      return Promise.reject(unreachable('engine unavailable'));
     });
 
     const res = await invoke(app, 'PUT /api/:exchange/config', geminiReq({ dryRun: true, productId: 'ETHUSD' }));
@@ -495,6 +499,8 @@ describe('PUT /api/:exchange/config is the one fund-config write (#2634)', () =>
 
   /** @param {unknown} body
    * @param {Error|{success: boolean, applied?: boolean, message?: string, error?: string}} [ipcResult]
+   * A Dry Run change is probed first (#3675); the engine accepts that probe, so
+   * `ipcResult` is its reply to the save itself. An Error fails both.
    */
   const runSave = async (body, ipcResult = { success: true }) => {
     const fsMocks = setupFsMocks(BASE_CONFIG);
@@ -502,7 +508,8 @@ describe('PUT /api/:exchange/config is the one fund-config write (#2634)', () =>
     const request = async (operation, payload, exchange, pair) => {
       calls.push({ operation, payload, exchange, pair, disk: fsMocks.user() });
       if (ipcResult instanceof Error) throw ipcResult;
-      return ipcResult;
+      const probe = calls.length === 1 && Object.hasOwn(Object(body), 'dryRun');
+      return probe ? { success: true, applied: true } : ipcResult;
     };
     const app = createFakeApp();
     registerExchangeRoutes(app, {
@@ -542,12 +549,18 @@ describe('PUT /api/:exchange/config is the one fund-config write (#2634)', () =>
       assert.equal(result.res.statusCode, 200, JSON.stringify(result.res.body));
       assert.deepEqual(result.res.body, { success: true, persisted: true, applied: true, config: result.saved });
       check(result.saved);
-      assert.equal(result.calls.length, 1);
-      assert.equal(result.calls[0].operation, 'regime:update-config');
-      assert.deepEqual(result.calls[0].payload, expectedPayload);
-      assert.deepEqual([result.calls[0].exchange, result.calls[0].pair], ['coinbase', 'BTC-USDC']);
-      if ('depositedCapital' in expectedPayload) assert.equal(result.calls[0].disk, null, 'a capital change asks the engine first');
-      else assert.deepEqual(result.calls[0].disk, result.written, 'all disk writes precede IPC');
+      const calls = [...result.calls];
+      if ('dryRun' in expectedPayload) {
+        const probe = calls.shift();
+        assert.deepEqual(probe?.payload, { dryRun: expectedPayload.dryRun });
+        assert.equal(probe?.disk, null, 'a Dry Run change asks the engine first');
+      }
+      assert.equal(calls.length, 1);
+      assert.equal(calls[0].operation, 'regime:update-config');
+      assert.deepEqual(calls[0].payload, expectedPayload);
+      assert.deepEqual([calls[0].exchange, calls[0].pair], ['coinbase', 'BTC-USDC']);
+      if ('depositedCapital' in expectedPayload) assert.equal(calls[0].disk, null, 'a capital change asks the engine first');
+      else assert.deepEqual(calls[0].disk, result.written, 'all disk writes precede IPC');
     });
   }
 
@@ -597,7 +610,7 @@ describe('PUT /api/:exchange/config is the one fund-config write (#2634)', () =>
 
   for (const [label, ipcResult, pattern] of /** @type {const} */ ([
     ['rejects', { success: false, message: 'Engine unavailable' }, /Engine unavailable/],
-    ['is offline', new Error('engine offline'), /engine offline/],
+    ['is offline', unreachable('engine offline'), /engine offline/],
     ['does not apply', { success: true, applied: false, error: 'not applied' }, /not applied/],
   ])) {
     it(`answers 503 persisted-but-not-applied when the engine ${label}`, async () => {
@@ -631,13 +644,13 @@ describe('PUT /api/:exchange/config is the one fund-config write (#2634)', () =>
   });
 
   it('keeps the config-first order for a capital change that also changes Dry Run', async () => {
-    const result = await runSave({ dryRun: false, regime: { depositedCapital: 900 } }, new Error('engine offline'));
+    const result = await runSave({ dryRun: false, regime: { depositedCapital: 900 } }, unreachable('engine offline'));
     assert.equal(result.res.body.persisted, true);
     assert.equal(result.saved.dryRun, false);
     assert.equal(result.saved.regime.depositedCapital, 900);
   });
 
-  it('reports a start/save race, where the engine refuses a different dryRun, as saved but not applied', async () => {
+  it('reports a start that begins after the Dry Run probe as saved but not applied', async () => {
     const result = await runSave({ dryRun: false, regime: { baseSizeUsdc: 25 } },
       { success: false, error: 'Dry Run can only change while the fund is stopped' });
     assert.equal(result.res.statusCode, 503);
