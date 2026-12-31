@@ -3229,15 +3229,17 @@ describe('Manual Trade Import', () => {
         assert.equal(store.getAll()[0].status, STATUS.BUY_RECORDED);
       });
 
-      it('keeps a late fill retryable when the sale left no consumption record', async () => {
-        await failThenRetire(null);
-        const late = { ...second, tradeId: 'late-fill', tradeTime: '2026-09-02T12:00:00.000Z' };
+      const late = { ...second, tradeId: 'late-fill', tradeTime: '2026-09-02T12:00:00.000Z' };
+      for (const [name, fills] of [['the recorded fills', buyFills], ['a late fill', [...buyFills, late]]]) {
+        it(`keeps ${name} retryable when the sale left no consumption record`, async () => {
+          await failThenRetire(null);
 
-        const retried = await createImporter({ adapter: adapterFor([...buyFills, late]) }).importBuy({ buyOrderId: 'buy-1' });
+          const retried = await createImporter({ adapter: adapterFor(fills) }).importBuy({ buyOrderId: 'buy-1' });
 
-        assert.equal(retried.success, false);
-        assert.equal(store.getAll()[0].status, STATUS.BUY_RECORDED);
-      });
+          assert.equal(retried.success, false);
+          assert.equal(store.getAll()[0].status, STATUS.BUY_RECORDED);
+        });
+      }
     });
 
     // Issue #691 review follow-up: the top-of-function retry guard (trade.bodyId
