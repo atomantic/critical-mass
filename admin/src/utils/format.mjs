@@ -95,6 +95,14 @@ const shortTime = { hour: 'numeric', minute: '2-digit' }
 const clock = { hour: '2-digit', minute: '2-digit', second: '2-digit' }
 const shortDateFormatter = new Intl.DateTimeFormat('en-US', shortDate)
 const clock24Formatter = new Intl.DateTimeFormat('en-US', { ...clock, hourCycle: 'h23' })
+const localDateTimeFormatter = new Intl.DateTimeFormat(undefined, {
+  year: 'numeric',
+  month: 'numeric',
+  day: 'numeric',
+  hour: 'numeric',
+  minute: 'numeric',
+  second: 'numeric',
+})
 
 export function formatDateTime(value, style = 'shortDateTime') {
   // A date-only trade record represents a calendar date in the viewer's timezone.
@@ -106,7 +114,7 @@ export function formatDateTime(value, style = 'shortDateTime') {
     case 'shortDateTimeSeconds':
       return date.toLocaleString('en-US', { ...shortDate, ...shortTime, second: '2-digit' })
     case 'local':
-      return date.toLocaleString()
+      return Number.isNaN(date.getTime()) ? 'Invalid Date' : localDateTimeFormatter.format(date)
     case 'clock24':
       return clock24Formatter.format(date)
     case 'localClock24':

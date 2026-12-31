@@ -13,8 +13,9 @@ import Card from '../ui/Card'
 import PanelErrorBoundary from '../ui/PanelErrorBoundary'
 import ServiceStatusBar from '../ui/ServiceStatusBar'
 import WorkspaceTabs from '../ui/WorkspaceTabs'
+import VirtualizedList from '../ui/VirtualizedList'
 import useServiceAction from '../../hooks/useServiceAction'
-import { useState, useRef, useEffect, useLayoutEffect } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { DurationInput, FormFieldset, FormInput, FormSelect } from '../ui/FormControls'
 import StickySaveBar from '../ui/StickySaveBar'
 import { useDraftConfig } from '../../hooks/useDraftConfig'
@@ -262,20 +263,37 @@ function SentinelDashboardContent() {
     && status.alertEpoch !== alertSnapshotEpoch
   const unknownAlertTotal = !alertTotalKnown || totalMismatch || revisionMismatch || epochMismatch
   const partialAlerts = allAlerts !== null && (unknownAlertTotal || alertTotal > allAlerts.length)
-  const filteredAlerts = allAlerts && (filter === 'all' ? allAlerts : allAlerts.filter(alert => alert.severity === filter))
   // Dismissed alerts drop out of the primary feed; one collapsed toggle brings them back.
-  const activeAlerts = filteredAlerts && filteredAlerts.filter(alert => !alert.dismissed)
-  const dismissedAlerts = filteredAlerts && filteredAlerts.filter(alert => alert.dismissed)
+  const { filteredAlerts, activeAlerts, dismissedAlerts } = useMemo(() => {
+    if (!allAlerts) {
+      return { filteredAlerts: null, activeAlerts: null, dismissedAlerts: null }
+    }
+    const nextActive = []
+    const nextDismissed = []
+    const nextFiltered = filter === 'all' ? allAlerts : []
+    for (let i = 0; i < allAlerts.length; i += 1) {
+      const alert = allAlerts[i]
+      if (filter !== 'all' && alert.severity !== filter) continue
+      if (filter !== 'all') nextFiltered.push(alert)
+      if (alert.dismissed) nextDismissed.push(alert)
+      else nextActive.push(alert)
+    }
+    return {
+      filteredAlerts: nextFiltered,
+      activeAlerts: nextActive,
+      dismissedAlerts: nextDismissed,
+    }
+  }, [allAlerts, filter])
 
   // `throwOnError` lets a confirmation dialog own the failure message instead of a toast.
-  const request = async (label, send, { throwOnError = false } = {}) => {
+  const request = useCallback(async (label, send, { throwOnError = false } = {}) => {
     const result = await send()
     if (result.ok) return result.data || true
     const message = `${label}: ${result.error}`
     if (throwOnError) throw new Error(message)
     notify('error', message)
     return false
-  }
+  }, [notify])
 
   const handleForcePoll = async () => {
     setPolling(true)
@@ -297,12 +315,12 @@ function SentinelDashboardContent() {
     }
   }
 
-  const handleDismiss = (alertId) => runLocked(`dismiss:${alertId}`, async () => {
+  const handleDismiss = useCallback((alertId) => runLocked(`dismiss:${alertId}`, async () => {
     if (await request('Could not dismiss alert', () => apiPost(`/api/sentinel/dismiss/${alertId}`))) {
       setAlerts(prev => prev?.map(a => a.id === alertId ? { ...a, dismissed: true } : a))
       fetchStatus()
     }
-  })
+  }), [runLocked, request, setAlerts, fetchStatus])
 
   const handleDismissAllActive = async () => {
     const ids = (activeAlerts || []).map(alert => alert.id)
@@ -382,7 +400,8 @@ function SentinelDashboardContent() {
     return settingsDraft(confirmed)
   }
 
-  const savedSettings = settingsDraft(status?.config)
+  const sentinelConfig = status?.config
+  const savedSettings = useMemo(() => settingsDraft(sentinelConfig), [sentinelConfig])
   const {
     draft: settingsDraftState,
     setField: setSettingsField,
@@ -555,15 +574,14 @@ function SentinelDashboardContent() {
     },
   ]
 
-  const renderAlertCard = (alert) => (
+  const renderAlertCard = useCallback((alert) => (
     <SentinelAlertCard
-      key={alert.id}
       alert={alert}
       onDismiss={handleDismiss}
       dismissing={isBusy(`dismiss:${alert.id}`)}
       dismissingAll={dismissingAll}
     />
-  )
+  ), [handleDismiss, isBusy, dismissingAll])
 
   return (
     <div className="space-y-6">
@@ -766,9 +784,11 @@ function SentinelDashboardContent() {
               )
             ) : (
               <PanelErrorBoundary title="Active alerts" resetKeys={[filter, activeTab]} onRetry={fetchAlerts}>
-                <div className="space-y-3">
-                  {activeAlerts.map(renderAlertCard)}
-                </div>
+                <VirtualizedList
+                  items={activeAlerts}
+                  renderItem={renderAlertCard}
+                  ariaLabel="Active alerts"
+                />
               </PanelErrorBoundary>
             )}
 
@@ -785,9 +805,11 @@ function SentinelDashboardContent() {
                 </Button>
                 {showDismissed && (
                   <PanelErrorBoundary title="Dismissed alerts" compact resetKeys={[filter, activeTab, showDismissed]} onRetry={fetchAlerts}>
-                    <div className="space-y-3">
-                      {dismissedAlerts.map(renderAlertCard)}
-                    </div>
+                    <VirtualizedList
+                      items={dismissedAlerts}
+                      renderItem={renderAlertCard}
+                      ariaLabel="Dismissed alerts"
+                    />
                   </PanelErrorBoundary>
                 )}
               </section>
@@ -919,7 +941,7 @@ function SentinelDashboardContent() {
   )
 }
 
-function SentinelAlertCard({ alert, onDismiss, dismissing, dismissingAll }) {
+export const SentinelAlertCard = memo(function SentinelAlertCard({ alert, onDismiss, dismissing, dismissingAll }) {
   return (
     <div
       className={`rounded-lg p-4 border ${alert.dismissed ? DARK_SURFACE_TOKENS.mutedAlertSurface : (SEVERITY_COLORS[alert.severity] || SEVERITY_COLORS.info)}`}
@@ -974,7 +996,7 @@ function SentinelAlertCard({ alert, onDismiss, dismissing, dismissingAll }) {
       </div>
     </div>
   )
-}
+})
 
 export default function SentinelDashboard() {
   const context = useSentinelContext()
