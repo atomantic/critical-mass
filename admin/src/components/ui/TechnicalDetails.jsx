@@ -62,7 +62,7 @@ export default function TechnicalDetails({
       {open && (
         <div
           id={detailsId}
-          className={`mt-2 pt-2 ${styles.panel} text-xs font-mono break-words text-left${compact ? ' max-h-24 overflow-y-auto' : ''}`}
+          className={`mt-2 pt-2 ${styles.panel} text-xs font-mono wrap-break-word text-left${compact ? ' max-h-24 overflow-y-auto' : ''}`}
         >
           {safeDetail}
         </div>
