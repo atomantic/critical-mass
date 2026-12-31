@@ -375,3 +375,127 @@ it('marks only the selected exchange link as current and drops the forced-colors
     expect(link.className).toContain('forced-colors:pb-[calc(0.75rem+2px)]')
   }
 })
+
+// Setup-return banner: only the return target's own key changes may flip it to "Saved" or back (#3665).
+function renderSetupReturnFlow(initialConfigured) {
+  const keyState = { ...initialConfigured }
+  const requests = []
+  mockApi([
+    'GET /api/exchanges',
+    'GET /api/coinbase/keys',
+    'GET /api/gemini/keys',
+    'GET /api/cryptocom/keys',
+    'PUT /api/coinbase/keys',
+    'PUT /api/gemini/keys',
+    'DELETE /api/coinbase/keys',
+    'GET /api/coinbase/regime/status?pair=BTC-USDC',
+    'GET /api/coinbase/regime/manual-trades?pair=BTC-USDC',
+  ], async (url, options) => {
+    if (url === '/api/exchanges') return jsonReply({ exchanges: [{ name: 'coinbase', pair: 'BTC-USDC', productId: 'BTC-USDC' }] })
+    const method = options?.method || 'GET'
+    if (method !== 'GET') requests.push(`${method} ${url}`)
+    const exchange = url.split('/')[2]
+    if (method === 'PUT' && url.endsWith('/keys')) {
+      keyState[exchange] = true
+      return jsonReply({ success: true })
+    }
+    if (method === 'DELETE' && url.endsWith('/keys')) {
+      keyState[exchange] = false
+      return jsonReply({ success: true })
+    }
+    if (url.endsWith('/keys')) return jsonReply({ configured: Boolean(keyState[exchange]), fields: {} })
+    if (url.includes('/regime/manual-trades')) return jsonReply({ success: true, trades: [] })
+    return jsonReply({ status: { isRunning: false } })
+  })
+  window.history.replaceState({}, '', '/coinbase/BTC-USDC/keys')
+  render(<BrowserRouter><App /></BrowserRouter>)
+  return { requests }
+}
+
+async function saveCoinbaseKeys(returnBanner) {
+  fireEvent.change(await screen.findByLabelText(/API Key Name/), { target: { value: 'organizations/org/apiKeys/key' } })
+  fireEvent.change(screen.getByLabelText(/Private Key/), { target: { value: '-----BEGIN EC PRIVATE KEY-----\nabc\n-----END EC PRIVATE KEY-----' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Save Keys' }))
+  await waitFor(() => expect(returnBanner.textContent).toContain('Saved — ready to finish Coinbase / BTC-USDC'))
+}
+
+it('does not turn the setup return banner green when the target exchange keys are deleted (#3665)', async () => {
+  renderSetupReturnFlow({ coinbase: true })
+  const returnBanner = await screen.findByRole('region', { name: 'Fund setup return' })
+  expect(returnBanner.textContent).toContain('Setting up Coinbase / BTC-USDC')
+
+  fireEvent.click(await screen.findByRole('button', { name: 'Delete Keys' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Delete Coinbase keys' }))
+
+  await waitFor(() => expect(screen.getByText('API keys deleted successfully!')).toBeTruthy())
+  await waitFor(() => expect(within(screen.getByRole('navigation', { name: 'Exchanges' })).getByRole('link', { name: /Coinbase/ }).textContent).toContain('Not configured'))
+  expect(returnBanner.textContent).toContain('Setting up Coinbase / BTC-USDC')
+  expect(returnBanner.textContent).not.toContain('Saved')
+})
+
+it('does not turn the setup return banner green when keys are saved on a different exchange tab (#3665)', async () => {
+  const { requests } = renderSetupReturnFlow({})
+  const returnBanner = await screen.findByRole('region', { name: 'Fund setup return' })
+  expect(returnBanner.textContent).toContain('Setting up Coinbase / BTC-USDC')
+
+  fireEvent.click(within(screen.getByRole('navigation', { name: 'Exchanges' })).getByRole('link', { name: /Gemini/ }))
+  expect(await screen.findByRole('heading', { level: 2, name: 'Gemini API' })).toBeTruthy()
+  fireEvent.change(screen.getByLabelText(/API Key$/), { target: { value: 'account-key' } })
+  fireEvent.change(screen.getByLabelText(/API Secret/), { target: { value: 'gemini-secret' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Save Keys' }))
+
+  await waitFor(() => expect(requests).toContain('PUT /api/gemini/keys'))
+  await screen.findByText('API keys saved successfully!')
+  await waitFor(() => expect(within(screen.getByRole('navigation', { name: 'Exchanges' })).getByRole('link', { name: /Gemini/ }).textContent).toContain('Configured'))
+  expect(screen.getByRole('region', { name: 'Fund setup return' }).textContent).toContain('Setting up Coinbase / BTC-USDC')
+  expect(screen.getByRole('region', { name: 'Fund setup return' }).textContent).not.toContain('Saved')
+})
+
+it('turns the banner green and refreshes the target badge when the target exchange keys are saved (#3665)', async () => {
+  renderSetupReturnFlow({})
+  const returnBanner = await screen.findByRole('region', { name: 'Fund setup return' })
+  await saveCoinbaseKeys(returnBanner)
+  await waitFor(() => expect(within(screen.getByRole('navigation', { name: 'Exchanges' })).getByRole('link', { name: /Coinbase/ }).textContent).toContain('Configured'))
+})
+
+it('returns the banner to "Setting up" when the target exchange keys are deleted after saving (#3665)', async () => {
+  renderSetupReturnFlow({})
+  const returnBanner = await screen.findByRole('region', { name: 'Fund setup return' })
+  await saveCoinbaseKeys(returnBanner)
+
+  fireEvent.click(await screen.findByRole('button', { name: 'Delete Keys' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Delete Coinbase keys' }))
+
+  await waitFor(() => expect(returnBanner.textContent).toContain('Setting up Coinbase / BTC-USDC'))
+  expect(returnBanner.textContent).not.toContain('Saved')
+})
+
+it('runs the page onSave prop after saving and after deleting keys (#3665)', async () => {
+  const onSave = vi.fn()
+  mockApi([
+    'GET /api/coinbase/keys',
+    'GET /api/gemini/keys',
+    'GET /api/cryptocom/keys',
+    'PUT /api/coinbase/keys',
+    'DELETE /api/coinbase/keys',
+  ], async (url, options) => {
+    if (options?.method === 'PUT' || options?.method === 'DELETE') return jsonReply({ success: true })
+    return jsonReply({ configured: url.startsWith('/api/coinbase'), fields: {} })
+  })
+
+  window.history.replaceState({}, '', '/keys/coinbase')
+  renderWithToasts(
+    <BrowserRouter>
+      <ExchangeKeysPage funds={[]} onSave={onSave} />
+    </BrowserRouter>,
+  )
+
+  fireEvent.change(await screen.findByLabelText(/API Key Name/), { target: { value: 'organizations/org/apiKeys/key' } })
+  fireEvent.change(screen.getByLabelText(/Private Key/), { target: { value: '-----BEGIN EC PRIVATE KEY-----\nabc\n-----END EC PRIVATE KEY-----' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Save Keys' }))
+  await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1))
+
+  fireEvent.click(await screen.findByRole('button', { name: 'Delete Keys' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Delete Coinbase keys' }))
+  await waitFor(() => expect(onSave).toHaveBeenCalledTimes(2))
+})
