@@ -13,6 +13,7 @@ const { createUpDownService } = require('../src/updown/updown-service')
 const { createPriceSources } = require('../src/updown/price-source')
 const { createScorecard, JOURNAL_WRITE_LABEL } = require('../src/updown/scorecard')
 const { trackPendingWrite } = require('../src/storage/pending-writes')
+const { createAsyncJsonWriter } = require('../src/storage/async-json-writer')
 const { archiveAndReset, readLastArchive } = require('../src/updown/source-switch')
 const { readJSON, writeJSON } = require('../src/shared-utils')
 
@@ -241,16 +242,16 @@ describe('scorecard.resetHistory', () => {
  * @param {import('node:test').TestContext} t
  * @param {{setting?: string, state?: object, cryptocomCandles?: ReturnType<typeof candle>[],
  *   isMaintenanceActive?: () => boolean, journalDrainMs?: number,
- *   writeState?: typeof writeJSON, upDipBooks?: object}} [options]
+ *   asyncJsonWriter?: ReturnType<typeof createAsyncJsonWriter>, writeState?: typeof writeJSON, upDipBooks?: object}} [options]
  */
-const harness = (t, { setting = 'coinbase', state, cryptocomCandles = [candle(T0 - 60_000, 200)], isMaintenanceActive, journalDrainMs, writeState = writeJSON, upDipBooks = {} } = {}) => {
+const harness = (t, { setting = 'coinbase', state, cryptocomCandles = [candle(T0 - 60_000, 200)], isMaintenanceActive, journalDrainMs, asyncJsonWriter, writeState = writeJSON, upDipBooks = {} } = {}) => {
   t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: T0 })
   const DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'updown-source-switch-'))
   /** @type {any} */
   let service = null
   // One hook: stop (which saves) before the directory is removed.
-  t.after(() => {
-    try { service?.stop() } finally { removeDir(DATA_DIR) }
+  t.after(async () => {
+    try { await service?.stop() } finally { removeDir(DATA_DIR) }
   })
   const scorecardDir = path.join(DATA_DIR, 'updown', 'scorecard')
   const statePath = path.join(DATA_DIR, 'updown-state.json')
@@ -277,6 +278,7 @@ const harness = (t, { setting = 'coinbase', state, cryptocomCandles = [candle(T0
   service = createUpDownService({ to: () => ({ emit: (event, data) => calls.emitted.push([event, data]) }) }, {
     readJSON,
     writeJSON: writeState,
+    asyncJsonWriter,
     DATA_DIR,
     scorecardDir,
     priceSources: createPriceSources({
@@ -574,6 +576,18 @@ describe('resetPaperBook', () => {
     assert.equal(h.service.getStatus().running, true, 'no restart')
   })
 
+  it('refuses a perp reset if a switch starts while the reset flushes a previous save', async t => {
+    const h = harness(t, { state: coinbaseState, asyncJsonWriter: createAsyncJsonWriter() })
+    await h.service.start()
+    h.service.setContract({ target: 123 })
+    const reset = h.service.resetPaperBook('perp')
+    const switching = h.service.switchPriceSource('cryptocom')
+    const [, { summary }] = await Promise.all([assert.rejects(reset, { code: 'UPDOWN_SWITCH_BUSY' }), switching])
+    assert.equal(summary.perpRealizedPnl, 4.25)
+    assert.deepEqual(archives(h), [ARCHIVE_NAME])
+    assert.equal(h.saved().contract.target, 123)
+  })
+
   it('hands an Up-dip book to its own reset', async t => {
     const resets = []
     const upDipBooks = {
@@ -706,6 +720,42 @@ describe('UpDown config routes', () => {
     const { summary: newer } = await archiveAndReset({ from: 'cryptocom', to: 'coinbase', DATA_DIR, state: sections, scorecardDir, now: T0 + 1_000 })
     const res = await call('GET /api/updown/config')
     assert.deepEqual(res.body.lastArchive, newer)
+  })
+
+  it('rejects state edits and skips stop saves while a switch waits for the journal', async t => {
+    const writeState = t.mock.fn(writeJSON)
+    const h = harness(t, { state: coinbaseState, writeState })
+    const { call } = setup(t, h.service)
+    await h.service.start()
+    /** @type {PromiseWithResolvers<void>} */
+    const gate = Promise.withResolvers()
+    const append = trackPendingWrite(JOURNAL_WRITE_LABEL, () => gate.promise)
+    const switching = h.service.switchPriceSource('cryptocom')
+    try {
+      assert.equal(h.service.isSwitching(), true)
+      for (const [key, body] of /** @type {const} */ ([
+        ['PUT /api/updown/contract', { target: 150 }],
+        ['PUT /api/updown/position', { entryPrice: 110, contracts: 1, direction: 'up' }],
+        ['DELETE /api/updown/position', undefined],
+        ['POST /api/updown/paper/reset', { book: 'perp' }],
+      ])) {
+        const res = await call(key, body)
+        assert.equal(res.statusCode, 409, key)
+        assert.equal(res.body.success, false)
+        assert.equal(res.body.code, 'UPDOWN_SWITCH_BUSY')
+        assert.match(res.body.error, /switch/)
+      }
+      await h.service.stop()
+      assert.equal(writeState.mock.callCount(), 0, 'no old-source save during the switch')
+    } finally {
+      gate.resolve()
+      await append
+      const { summary } = await switching
+      assert.equal(summary.perpRealizedPnl, 4.25)
+    }
+    assert.deepEqual(h.saved().position, coinbaseState.position)
+    assert.deepEqual(h.saved().contract, coinbaseState.contract)
+    assert.equal(h.saved().priceSource, 'cryptocom')
   })
 
   it('held contract and position edits answer 409 with the message', async t => {

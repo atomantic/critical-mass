@@ -11,6 +11,10 @@ const { trackPendingWrite, drainPendingWrites, getPendingWrites } = require('../
 const maintenance = require('../src/backup/restore-maintenance');
 const backup = require('../src/backup/backup-service');
 const { restoreBackup } = require('./helpers/restore-backup');
+const { createUpDownService } = require('../src/updown/updown-service');
+const { createPriceSources } = require('../src/updown/price-source');
+const { updownLifecycle } = require('../src/updown/gateway-lifecycle');
+const { readJSON, writeJSON } = require('../src/shared-utils');
 const { JOURNAL_WRITE_LABEL } = require('../src/updown/scorecard');
 const { ledgerOf, fixturePayload } = require('./helpers/ledger-fixture');
 const { createRes } = require('./helpers/route-harness');
@@ -230,6 +234,59 @@ describe('manual backups use the server writer-quiescence gate', () => {
     w.startHanging('delete', '/api/auth/session', '/api/auth/session');
     await nextTurn();
     assert.equal(getPendingWrites().length, 4);
+  });
+
+  it('drains a direct UpDown switch before pausing its sampler and again before copying', async (t) => {
+    const DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-backup-switch-'));
+    const saving = Promise.withResolvers();
+    const finishSave = Promise.withResolvers();
+    let source = 'coinbase';
+    let sampling = false;
+    const service = createUpDownService({ to: () => ({ emit() {} }) }, {
+      DATA_DIR, readJSON, writeJSON, scorecardDir: path.join(DATA_DIR, 'updown', 'scorecard'),
+      priceSources: createPriceSources({
+        candleCache: { getCandles: () => [], isSeeded: () => false }, cryptocomCandles: null,
+      }),
+      getPriceSource: () => source,
+      setPriceSource: async (name) => {
+        saving.resolve();
+        await finishSave.promise;
+        source = name;
+      },
+      isMaintenanceActive: maintenance.isMaintenanceActive,
+      createScorecard: () => ({
+        start() { sampling = true; }, stop() { sampling = false; }, getMetrics: () => ({}),
+      }),
+    });
+    t.after(() => {
+      service.stop();
+      fs.rmSync(DATA_DIR, { recursive: true, force: true });
+    });
+    await service.start();
+    const switching = service.switchPriceSource('cryptocom');
+    await Promise.race([saving.promise, switching.then(() => assert.fail('switch never reached save'))]);
+    const drains = [];
+    const lifecycle = updownLifecycle(service, { isMaintenanceActive: maintenance.isMaintenanceActive });
+    const runBackup = createGatewayBackupRunner({
+      exchangeIPCMap: {}, configuredExchanges: () => [], featureWriters: lifecycle.writers, logger,
+      drainWrites: () => {
+        drains.push({ switching: service.isSwitching(), sampling });
+        return drainPendingWrites(1000);
+      },
+    });
+    const copying = runBackup('archive', async () => {
+      assert.equal(service.getStatus().running, false);
+      assert.equal(sampling, false);
+      assert.equal(readJSON(path.join(DATA_DIR, 'updown-state.json')).priceSource, 'cryptocom');
+      return { success: true };
+    });
+    await nextTurn();
+    finishSave.resolve();
+    const [, result] = await Promise.all([switching, copying]);
+    assert.equal(result.success, true, JSON.stringify(result));
+    assert.deepEqual(drains, [{ switching: true, sampling: false }, { switching: false, sampling: false }]);
+    assert.equal(service.getStatus().running, true);
+    assert.equal(sampling, true);
   });
 
   it('waits for an in-flight Convert DCA import before capturing the archive', async (t) => {

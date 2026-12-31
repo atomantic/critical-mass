@@ -94,8 +94,15 @@ const performBackup = async ({
   const warnings = [];
   let result;
   let copying = false;
+  const drainGatewayWrites = async () => {
+    const drain = await drainPendingWrites(drainTimeoutMs);
+    if (!drain?.drained) throw new Error('Gateway writers did not confirm quiescence');
+  };
   try {
     try {
+      // Finish admitted lifecycle changes (including UpDown's stop and restart)
+      // before any writer samples its running state for pause and resume.
+      if (gatewayWriters.length) await drainGatewayWrites();
       result = await withExchangesPausedForBackup({
         exchanges: configuredExchanges, exchangeIPCMap, reason, timeoutMs, warnings,
         run: async () => {
@@ -103,8 +110,8 @@ const performBackup = async ({
             writers.push(writer);
             await writer.stop();
           }
-          const drain = await drainPendingWrites(drainTimeoutMs);
-          if (!drain?.drained) throw new Error('Gateway writers did not confirm quiescence');
+          // Include any final writes started while pausing the producers.
+          await drainGatewayWrites();
           copying = true;
           return create();
         },
