@@ -20,7 +20,7 @@ const make = (overrides = {}) => {
     isDryRun: false, logger: noopLogger,
     positionState, replacePositionState: () => {}, createInitialPositionState: () => ({}),
     fillLedger: { getDerivedRealizedPnL: () => derived, isDirty: () => false },
-    tpOptimizer: {}, sizeOptimizer: {}, regimeDetector: {}, macroRegime: null,
+    tpOptimizer: {}, sizeOptimizer: {}, regimeDetector: {}, macroRegime: null, marketState: {},
     healthMonitor: {},
     engineLocks: { isMutatingPosition: () => flags.mutating, isLadderBusy: () => flags.ladderBusy, isBackupFenced: () => false, getFlags: () => ({}) },
     tpPlacementInFlight: new Set(), completedMergeTpOrders: new Map(), isExtendInFlight: () => false,

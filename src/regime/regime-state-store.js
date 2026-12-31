@@ -138,6 +138,9 @@ const createInitialRegimePositionState = () => ({
   },
   // Macro regime state (persisted for recovery)
   macroRegime: null,
+  // Last complete all-time high read {ath, athLastUpdate, productId}, so a
+  // restart reads only the daily candles since. Null = read the full history.
+  athCache: null,
   // Fund lifecycle — see LIFECYCLE constant exported from this module
   lifecycle: LIFECYCLE.ACTIVE,
   lifecycleChangedAt: null,
