@@ -141,6 +141,36 @@ function formatRestoreToast(data, fallback, extra = []) {
   return [summary, ...extra, ...(data.warnings || [])].join(' ')
 }
 
+// Codes the server uses for an unexpected exception, so how far it got is unknown.
+const UNKNOWN_OUTCOME_RESTORE_CODES = new Set(['restore-error', 'restore-failed'])
+
+function describeRestoreFailure(result, data, prefix) {
+  const serverText = formatOperatorErrorText(data.error)
+  if (data.code === 'fund-removal-unacknowledged') {
+    // Nothing was written. Surfaces if the removal set changed server-side
+    // since the preflight ran. Reopening the dialog loads the new list.
+    return serverText || 'The list of funds to remove changed. Reopen the restore dialog to review it.'
+  }
+  if (data.rolledBack === false || data.code === 'restore-incomplete-recovery') {
+    // data/ may be a mix of archive-era and current-era files. Say so plainly —
+    // the recovery artifacts are retained and every startup retries the rollback (#431).
+    const detail = serverText || 'Restore failed and could not be rolled back.'
+    return `${detail} Do NOT start engines: restart the gateway to retry the rollback, and keep the retained recovery files until it succeeds.`
+  }
+  // A coded failure states its own outcome; a generic "may have been applied" would contradict it.
+  const outcomeKnown = data.code && serverText && !UNKNOWN_OUTCOME_RESTORE_CODES.has(data.code)
+  return `${prefix}${outcomeKnown ? serverText : describeMutationFailure(result)}`
+}
+
+// A fund left stopped leaves the engine registry, so a retry cannot report it
+// again: carry it forward until a reply says it was restarted.
+function mergeStillStopped(previous = [], data) {
+  const byFund = new Map(previous.map(entry => [entry.fund, entry]))
+  for (const fund of data.restartedEngines || []) byFund.delete(fund)
+  for (const entry of data.restartFailed || []) byFund.set(entry.fund, entry)
+  return [...byFund.values()]
+}
+
 function SchedulerFailuresAlert({ failures }) {
   const [showDetails, setShowDetails] = useState(false)
   const detailsId = useId()
@@ -194,7 +224,7 @@ function SchedulerFailuresAlert({ failures }) {
   )
 }
 
-function RestoreDialog({ blockedWriters, busy, blocked = false, onRestore, children, confirmLabel, ...props }) {
+function RestoreDialog({ blockedWriters, stillStopped, busy, blocked = false, onRestore, children, confirmLabel, ...props }) {
   return (
     <ConfirmDialog
       {...props}
@@ -229,6 +259,16 @@ function RestoreDialog({ blockedWriters, busy, blocked = false, onRestore, child
                 )
               })}
             </ul>
+            {stillStopped?.length > 0 && (
+              <div className="mb-2">
+                <p className="font-medium">Still stopped. Restart them from the dashboard.</p>
+                <ul className="list-disc pl-5">
+                  {stillStopped.map(({ fund, error }) => (
+                    <li key={fund}>{fund} — {formatOperatorErrorText(error)}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
             <p>Force only after verifying that these engines have stopped. A running engine can overwrite restored data.</p>
           </StatusAlert>
         )}
@@ -573,7 +613,7 @@ function BackupRestore() {
     })
   }
 
-  const runRestore = ({ url, body, setBusy, setBlocked, setTarget, fallback, extra, isErrorTone, formatError, onSuccess, reloadAlways = false }) =>
+  const runRestore = ({ url, body, setBusy, setBlocked, setTarget, fallback, extra, isErrorTone, failurePrefix = '', onSuccess, reloadAlways = false }) =>
     runLocked(BACKUP_MUTATION_LOCK, async () => {
       setBusy(true)
       let blocked = null
@@ -587,13 +627,20 @@ function BackupRestore() {
           if (!reloadAlways) reload()
         } else if (result.status === 409 && data.code === 'writers-not-quiesced') {
           // Nothing was written. Keep the dialog open and surface the blocking writers inline.
-          blocked = data.unconfirmed || []
+          blocked = data
+          // A fund that did not restart, or a writer warning, has to outlive the dialog.
+          if (data.restartFailed?.length || data.warnings?.length) {
+            notify('error', [formatOperatorErrorText(data.error), ...(data.warnings || [])].join(' '))
+          }
         } else {
-          notify('error', formatError(result, data))
+          notify('error', [describeRestoreFailure(result, data, failurePrefix), ...(data.warnings || [])].join(' '))
         }
       } finally {
         setBusy(false)
-        setBlocked(blocked)
+        setBlocked(previous => blocked && {
+          writers: blocked.unconfirmed || [],
+          stillStopped: mergeStillStopped(previous?.stillStopped, blocked),
+        })
         if (!blocked) setTarget(null)
       }
       if (reloadAlways) reload()
@@ -615,7 +662,6 @@ function BackupRestore() {
       setTarget: setFundStateRestoreConfirm,
       isErrorTone: data => data.restartFailed?.length,
       fallback: data => `Restored ${plural(data.filesRestored, 'file')} for ${exchange}/${pair}`,
-      formatError: (result) => describeMutationFailure(result, 'Fund-state restore failed'),
       onSuccess: () => {
         const generation = ++restoredBannerGenerationRef.current
         setRestoredFundBanner({
@@ -690,21 +736,7 @@ function BackupRestore() {
       extra: data => [data.configRestored
         ? 'Fund configuration was restored from the archive manifest.'
         : 'Data files only — this machine kept its existing fund configuration.'],
-      formatError: (result, data) => {
-        if (data.code === 'fund-removal-unacknowledged') {
-          // Nothing was written. Surfaces if the removal set changed server-side
-          // since the preflight ran. Reopening the dialog loads the new list.
-          return formatOperatorErrorText(data.error) || 'The list of funds to remove changed. Reopen the restore dialog to review it.'
-        }
-        if (data.code === 'restore-incomplete-recovery') {
-          // The application failed AND could not be rolled back: data/ is a mix of
-          // archive-era and current-era files. Say so plainly — the recovery
-          // artifacts are retained and every startup retries the rollback (#431).
-          const detail = formatOperatorErrorText(data.error) || 'Restore failed and could not be rolled back.'
-          return `${detail} Do NOT start engines: restart the gateway to retry the rollback, and keep the retained recovery files until it succeeds.`
-        }
-        return `Restore failed: ${describeMutationFailure(result)}`
-      },
+      failurePrefix: 'Restore failed: ',
       onSuccess: () => {
         restoredBannerGenerationRef.current += 1
         setRestoredFundBanner(null)
@@ -851,7 +883,8 @@ function BackupRestore() {
           description={`Restore ${fundStateRestoreConfirm.exchange}/${fundStateRestoreConfirm.pair} from snapshot ${fundStateRestoreConfirm.snapshotId}? This fund will stop and stay stopped until you start it. Other running funds on ${fundStateRestoreConfirm.exchange} will pause briefly and restart.`}
           confirmLabel="Restore Fund State"
           busy={fundStateRestoring}
-          blockedWriters={fundStateBlockedBy}
+          blockedWriters={fundStateBlockedBy?.writers}
+          stillStopped={fundStateBlockedBy?.stillStopped}
           onClose={cancelFundStateRestore}
           onRestore={handleExecuteFundStateRestore}
         >
@@ -870,7 +903,8 @@ function BackupRestore() {
           confirmLabel={compatibility?.legacy ? 'Restore Data Only' : 'Confirm Restore'}
           busy={restoring}
           blocked={restoreBlocked}
-          blockedWriters={blockedBy}
+          blockedWriters={blockedBy?.writers}
+          stillStopped={blockedBy?.stillStopped}
           onClose={cancelRestore}
           onRestore={handleRestore}
         >
