@@ -543,7 +543,8 @@ const createRollingCandleWindow = () => {
     if (newest !== undefined && now * 1000 - newest <= METRICS_MAX_LAG_MS) {
       const tail = await fetchFrom(Math.max(windowStart, Math.floor(newest / 1000) - METRICS_OVERLAP_SEC));
       // No tail is no news: report nothing rather than recompute from the held bars.
-      if (!tail.length) return { candles1m: [], candles5m: [] };
+      // After a stop, do not go on to ask for the whole window.
+      if (!tail.length || run !== generation) return { candles1m: [], candles5m: [] };
       next = joinTail(held, tail, TIMEFRAMES['1m'].intervalMs)?.filter(c => c.timestamp >= windowStart * 1000) ?? null;
     }
     next ??= await fetchFrom(windowStart);

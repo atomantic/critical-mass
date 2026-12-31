@@ -491,9 +491,10 @@ describe('updateMetrics marketState retention on empty candles (issue #584)', ()
       getCandles: async (_pair, start, end, granularity) => {
         if (granularity === 'ONE_DAY') return []; // long-term history, not the metrics tick
         requests.push({ span: end - start, granularity });
+        const high = requests.length === 2 ? 105 : 101; // the warm tail brings wider bars
         const newest = Math.floor(end / 60) * 60;
         return Array.from({ length: 240 }, (_, i) => ({
-          timestamp: (newest - i * 60) * 1000, open: 100, high: 101, low: 99, close: 100, volume: 1,
+          timestamp: (newest - i * 60) * 1000, open: 100, high, low: 99, close: 100, volume: 1,
         })).filter(c => c.timestamp >= start * 1000);
       },
     });
@@ -503,8 +504,8 @@ describe('updateMetrics marketState retention on empty candles (issue #584)', ()
     const cold = engine._getMarketState().atr5m;
     assert.ok(cold > 0, '5m metrics come from the 1m bars');
     await engine._test.updateMetrics();
-    // The tail alone is too short for a 5m ATR, so this needs the held window.
-    assert.equal(engine._getMarketState().atr5m, cold);
+    // The tail alone is too short for a 5m ATR, so a new, wider reading needs the held window too.
+    assert.ok(engine._getMarketState().atr5m > cold);
     await engine.stop();
     engine._test.setRunning(true);
     await engine._test.updateMetrics();

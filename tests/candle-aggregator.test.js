@@ -214,6 +214,17 @@ describe('rolling 1m metrics window (issue #3628)', () => {
     });
   }
 
+  it('asks for nothing more when reset runs during a tail read that does not connect', async (t) => {
+    const { exchange, window } = setup(t);
+    await window.refresh(exchange, 'BTC-USD');
+    advance(t, exchange, 60_000);
+    exchange.tamper = (out) => out.slice(0, 1);
+    const inFlight = window.refresh(exchange, 'BTC-USD');
+    window.reset();
+    assert.deepEqual(await inFlight, { candles1m: [], candles5m: [] });
+    assert.equal(exchange.requests.length, 2, 'no whole-window request after the stop');
+  });
+
   it('neither stores nor returns a fetch that finishes after reset', async (t) => {
     const { exchange, window } = setup(t);
     const inFlight = window.refresh(exchange, 'BTC-USD');

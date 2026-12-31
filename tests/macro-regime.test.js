@@ -1152,13 +1152,15 @@ describe('createMacroRegime: candle reuse', () => {
     assert.deepEqual(signal(regime.getState()), signal(await fresh('coinbase')));
   });
 
-  it('fetches days directly while the store holds less than the whole window', async (t) => {
-    mockClock(t);
-    const source = exchange();
-    const { regime } = await withStore(t, 'coinbase', source.adapter, { candles: daily().slice(-25) });
-    assert.equal(source.spans('ONE_DAY').length, 1);
-    assert.deepEqual(signal(regime.getState()), signal(await fresh('coinbase')));
-  });
+  for (const days of [25, 29]) {
+    it(`fetches days directly while the store holds only ${days} days of the 30-day window`, async (t) => {
+      mockClock(t);
+      const source = exchange();
+      const { regime } = await withStore(t, 'coinbase', source.adapter, { candles: daily().slice(-days) });
+      assert.equal(source.spans('ONE_DAY').length, 1);
+      assert.deepEqual(signal(regime.getState()), signal(await fresh('coinbase')));
+    });
+  }
 
   it('fetches days directly on Gemini while the store holds only part of its history', async (t) => {
     mockClock(t);
@@ -1183,16 +1185,28 @@ describe('createMacroRegime: candle reuse', () => {
     assert.deepEqual(signal(regime.getState()), signal(await fresh('coinbase')));
   });
 
-  it('asks for the whole window again after a partial first response', async (t) => {
+  for (const hours of [220, 249]) {
+    it(`asks for the whole window again when the first response has only its newest ${hours} hours`, async (t) => {
+      mockClock(t);
+      let partial = true;
+      const source = exchange({ edit: (bars) => (partial ? bars.slice(-hours) : bars) });
+      const regime = macro('coinbase', source.adapter);
+      await regime.update();
+      partial = false;
+      await regime.update();
+      assert.deepEqual(source.spans('ONE_HOUR'), [250, 250]);
+      assert.deepEqual(signal(regime.getState()), signal(await fresh('coinbase')));
+    });
+  }
+
+  it('stays warm when the exchange leaves out the forming hour', async (t) => {
     mockClock(t);
-    let partial = true;
-    const source = exchange({ edit: (bars) => (partial ? bars.slice(-220) : bars) });
+    const source = exchange({ traits: { closedCandlesOnly: true } });
     const regime = macro('coinbase', source.adapter);
     await regime.update();
-    partial = false;
     await regime.update();
-    assert.deepEqual(source.spans('ONE_HOUR'), [250, 250]);
-    assert.deepEqual(signal(regime.getState()), signal(await fresh('coinbase')));
+    assert.equal(source.spans('ONE_HOUR').length, 2);
+    assert.ok(source.spans('ONE_HOUR')[1] <= 3, String(source.spans('ONE_HOUR')));
   });
 
   it('reports an empty hourly response without waiting for a slow history refresh', async (t) => {

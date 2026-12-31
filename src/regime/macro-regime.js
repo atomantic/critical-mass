@@ -28,12 +28,14 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const HOURLY_SERIES = { granularity: 'ONE_HOUR', barSec: 3600, windowBars: 250 };
 const DAILY_SERIES = { granularity: 'ONE_DAY', barSec: 86400, windowBars: 30 };
 /**
- * Only a whole window may stand in for a fetch, so missing history is asked for again.
- * One bar short is allowed: an exchange may leave out the forming bar. A hole is not.
+ * Only bars that reach back to the window start without a hole may stand in for a fetch,
+ * so missing history is asked for again. The caller checks that the newest bar is recent.
  * @param {{timestamp: number}[]} bars - Oldest first
- * @param {{windowBars: number, barSec: number}} series
+ * @param {number} startMs - Window start
+ * @param {{barSec: number}} series
  */
-const isWholeWindow = (bars, { windowBars, barSec }) => bars.length >= windowBars - 1 && isUnbroken(bars, barSec * 1000);
+const coversWindow = (bars, startMs, { barSec }) => bars.length > 0
+  && bars[0].timestamp < startMs + barSec * 1000 && isUnbroken(bars, barSec * 1000);
 const { createContextLogger } = require('../logger');
 
 /**
@@ -256,7 +258,7 @@ const createMacroRegime = (exchange, config, adapter, productId, getLivePrice = 
     const result = (/** @type {import('../types').Candle[]} */ bars) => ({ bars, buffer: bars.filter(inWindow) });
 
     const newest = cached[cached.length - 1]?.timestamp ?? 0;
-    if (isWholeWindow(cached, series) && now * 1000 - newest <= 2 * barSec * 1000) {
+    if (coversWindow(cached, start * 1000, series) && now * 1000 - newest <= 2 * barSec * 1000) {
       const tail = await request(Math.max(start, Math.floor(newest / 1000) - barSec));
       const bars = joinTail(cached.filter(inWindow), tail, barSec * 1000);
       if (bars) return result(bars);
@@ -279,8 +281,9 @@ const createMacroRegime = (exchange, config, adapter, productId, getLivePrice = 
     // Match what a direct fetch returns, since EMA(20) depends on the series length: a
     // range-ignoring exchange sends its whole history, so a part-filled store will not do.
     if (adapter.ignoresCandleRange && store.getStats().health !== 'full') return null;
-    const bars = adapter.ignoresCandleRange ? all : all.filter(c => c.timestamp >= now - DAILY_SERIES.windowBars * DAY_MS);
-    return isWholeWindow(bars, DAILY_SERIES) ? bars : null;
+    const start = now - DAILY_SERIES.windowBars * DAY_MS;
+    const bars = adapter.ignoresCandleRange ? all : all.filter(c => c.timestamp >= start);
+    return coversWindow(bars, start, DAILY_SERIES) ? bars : null;
   };
 
   /**
