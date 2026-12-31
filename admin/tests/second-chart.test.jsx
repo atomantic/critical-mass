@@ -271,6 +271,90 @@ describe('chart', () => {
     expect(container.querySelector('path.volume-divider').getAttribute('d').match(/M[^ ]+ [^ ]+h[^ ]+/g)).toHaveLength(300)
   })
 
+  it('preserves chronological painter order for overlapping candles on a dense 320px mobile chart', async () => {
+    vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(320)
+    const { container } = await show({
+      bars: [
+        bar(-10, 61205, { open: 61195, high: 61210, low: 61190 }),
+        bar(-2, 61192, { open: 61208, high: 61210, low: 61190 }),
+        bar(-1, 61190, { open: 61210, high: 61212, low: 61188 }),
+        bar(0, 61210, { open: 61190, high: 61212, low: 61188 }),
+      ],
+      index: [],
+    })
+    const candlePaths = [...container.querySelectorAll('path.candle-wicks, path.candle-bodies')]
+    const bodyPaths = candlePaths
+      .map((el, domIndex) => ({ el, domIndex }))
+      .filter(({ el }) => el.classList.contains('candle-bodies'))
+    // Consecutive overlapping bearish bars (-2, -1) batch together; latest overlapping bullish bar (0) paints after them.
+    const boxes = bodyPaths.flatMap(({ el, domIndex }) =>
+      [...el.getAttribute('d').matchAll(/M([^ ]+) [^ ]+h([^ ]+)v[^ ]+h[^ ]+Z/g)].map(m => ({
+        domIndex,
+        direction: el.getAttribute('data-direction'),
+        left: Number(m[1]),
+        right: Number(m[1]) + Number(m[2]),
+      })),
+    )
+    expect(boxes).toHaveLength(4)
+    const sortedByX = [...boxes].sort((a, b) => a.left - b.left)
+    const prevBearish = sortedByX[2]
+    const latestBullish = sortedByX[3]
+    expect(prevBearish.direction).toBe('bearish')
+    expect(latestBullish.direction).toBe('bullish')
+    // Confirm minimum-width bodies overlap horizontally on the 320px 300-slot layout
+    expect(latestBullish.left).toBeLessThan(prevBearish.right)
+    // Latest bullish wicks and body must appear after the earlier overlapping bearish body in SVG paint order
+    const latestBullishWickIndex = candlePaths.findLastIndex(
+      el => el.classList.contains('candle-wicks') && el.getAttribute('data-direction') === 'bullish',
+    )
+    expect(latestBullishWickIndex).toBeGreaterThan(prevBearish.domIndex)
+    expect(latestBullish.domIndex).toBeGreaterThan(prevBearish.domIndex)
+    // Consecutive overlapping bearish candles (-2 and -1) still batch into a single bearish path
+    expect(sortedByX[1].direction).toBe('bearish')
+    expect(sortedByX[1].domIndex).toBe(prevBearish.domIndex)
+  })
+
+  it('preserves chronological painter order for overlapping volume bars on a dense 320px mobile chart', async () => {
+    vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(320)
+    const { container } = await show({
+      bars: [
+        bar(-2, 61200, { buyVolume: 1, sellVolume: 2 }),
+        bar(-1, 61200, { buyVolume: 0, sellVolume: 3 }),
+        bar(0, 61200, { buyVolume: 3, sellVolume: 0 }),
+      ],
+      index: [],
+    })
+    const volumePaths = [...container.querySelectorAll('path.volume-buy, path.volume-sell, path.volume-divider')]
+    const parseBoxes = (selector) =>
+      volumePaths.flatMap((el, domIndex) => {
+        if (!el.matches(selector)) return []
+        return [...el.getAttribute('d').matchAll(/M([^ ]+) [^ h]+h([0-9.eE+-]+)/g)].map(m => ({
+          domIndex,
+          left: Number(m[1]),
+          right: Number(m[1]) + Number(m[2]),
+        }))
+      })
+
+    const buys = parseBoxes('path.volume-buy').sort((a, b) => a.left - b.left)
+    const sells = parseBoxes('path.volume-sell').sort((a, b) => a.left - b.left)
+    const dividers = parseBoxes('path.volume-divider').sort((a, b) => a.left - b.left)
+
+    expect(buys).toHaveLength(2)
+    expect(sells).toHaveLength(2)
+    expect(dividers).toHaveLength(1)
+
+    const earlierDivider = dividers[0]
+    const middleSell = sells[1]
+    const latestBuy = buys[1]
+
+    // Confirm minimum-width (1px) volume bars overlap horizontally on the 320px 300-slot layout
+    expect(middleSell.left).toBeLessThan(earlierDivider.right)
+    expect(latestBuy.left).toBeLessThan(middleSell.right)
+    // Middle sell paints after the earlier overlapping divider; latest buy paints after the earlier overlapping sell
+    expect(middleSell.domIndex).toBeGreaterThan(earlierDivider.domIndex)
+    expect(latestBuy.domIndex).toBeGreaterThan(middleSell.domIndex)
+  })
+
   it('reports an error with nothing to show', async () => {
     await show({ bars: [], index: [], nowMs: null, ages: { coinbase: null, index: null }, error: 'gateway down' })
     expect(screen.getByRole('alert').textContent).toContain('gateway down')

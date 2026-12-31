@@ -5,6 +5,7 @@ import { ChartPatterns } from './primitives/ChartPatterns'
 import { useChartPatternIds } from './primitives/chartPatternIds'
 
 const SELL_PATTERN_NAMES = ['sellVolume']
+const OVERLAP_EPS = 1e-6
 
 /** Aggressive buy volume (green, solid) with sell volume (red, diagonal hatch when >= 3px) stacked on it. */
 const VolumeRenderer = ({ data }) => {
@@ -19,9 +20,41 @@ const VolumeRenderer = ({ data }) => {
   const base = yScale(0)
   if (!Number.isFinite(base)) return null
 
-  const buyPaths = []
-  const sellPaths = []
-  const dividerPaths = []
+  const paths = []
+  let runIndex = 0
+  let buyPaths = []
+  let sellPaths = []
+  let dividerPaths = []
+  let maxSellRight = -Infinity
+  let maxDividerRight = -Infinity
+  let prevX = -Infinity
+
+  const flushRun = () => {
+    if (buyPaths.length > 0) {
+      paths.push(<path key={`vb-${runIndex}`} className="volume-buy" d={buyPaths.join(' ')} fill={colors.green} />)
+      buyPaths = []
+    }
+    if (sellPaths.length > 0) {
+      paths.push(<path key={`vs-${runIndex}`} className="volume-sell" d={sellPaths.join(' ')} fill={sellFill} />)
+      sellPaths = []
+    }
+    if (dividerPaths.length > 0) {
+      paths.push(
+        <path
+          key={`vd-${runIndex}`}
+          className="volume-divider"
+          d={dividerPaths.join(' ')}
+          fill="none"
+          stroke="#1f2937"
+          strokeWidth={1}
+        />,
+      )
+      dividerPaths = []
+    }
+    maxSellRight = -Infinity
+    maxDividerRight = -Infinity
+    runIndex += 1
+  }
 
   for (let i = 0; i < points.length; i++) {
     const point = points[i]
@@ -36,25 +69,40 @@ const VolumeRenderer = ({ data }) => {
     if (!Number.isFinite(x) || !Number.isFinite(buyTop) || !Number.isFinite(top)) continue
 
     const left = x - halfWidth
-    if (buyVolume > 0) {
+    const right = x + halfWidth
+    const hasBuy = buyVolume > 0
+    const hasSell = sellVolume > 0
+
+    // Preserve chronological painter order whenever minimum-width bars overlap
+    // earlier sell/divider marks (e.g. dense mobile charts where xGap < width).
+    if (
+      x < prevX - OVERLAP_EPS ||
+      (hasBuy && left < maxSellRight - OVERLAP_EPS) ||
+      (hasSell && left < maxDividerRight - OVERLAP_EPS)
+    ) {
+      flushRun()
+    }
+    prevX = x
+
+    if (hasBuy) {
       buyPaths.push(`M${left} ${buyTop}h${width}v${base - buyTop}h${-width}Z`)
     }
-    if (sellVolume > 0) {
+    if (hasSell) {
       sellPaths.push(`M${left} ${top}h${width}v${buyTop - top}h${-width}Z`)
+      if (right > maxSellRight) maxSellRight = right
     }
-    if (buyVolume > 0 && sellVolume > 0) {
+    if (hasBuy && hasSell) {
       dividerPaths.push(`M${left} ${buyTop}h${width}`)
+      if (right > maxDividerRight) maxDividerRight = right
     }
   }
+
+  flushRun()
 
   return (
     <g>
       <ChartPatterns ids={patternIds} names={SELL_PATTERN_NAMES} />
-      {buyPaths.length > 0 && <path className="volume-buy" d={buyPaths.join(' ')} fill={colors.green} />}
-      {sellPaths.length > 0 && <path className="volume-sell" d={sellPaths.join(' ')} fill={sellFill} />}
-      {dividerPaths.length > 0 && (
-        <path className="volume-divider" d={dividerPaths.join(' ')} fill="none" stroke="#1f2937" strokeWidth={1} />
-      )}
+      {paths}
     </g>
   )
 }
