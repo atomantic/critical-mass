@@ -1,6 +1,6 @@
 import React from 'react'
 import { beforeEach, describe, expect, it } from 'vitest'
-import { fireEvent, screen, within } from '@testing-library/react'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { BrowserRouter } from '../src/lib/router'
 import { renderWithToasts as render } from './renderWithToasts'
 import BackupRestore from '../src/components/BackupRestore'
@@ -457,6 +457,68 @@ describe('BackupRestore tabs, fund filter, grouping, pagination, and URL params'
     expect(screen.queryByRole('button', { name: 'Start Fund' })).toBeNull()
 
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss restore banner' }))
+    expect(screen.queryByRole('link', { name: 'Open Fund Dashboard' })).toBeNull()
+  })
+
+  it('locks backup mutations while Start Fund is in flight and fences stale start completion', async () => {
+    window.history.replaceState({}, '', '/backups?tab=snapshots&fund=coinbase/BTC-USD')
+    let resolveStart
+    const startPending = new Promise(resolve => {
+      resolveStart = resolve
+    })
+    mockApi([
+      'GET /api/backups',
+      'POST /api/backups/fund-state/snap-a/coinbase/BTC-USD/restore',
+      'POST /api/coinbase/regime/start?pair=BTC-USD',
+    ], async (url) => {
+      if (String(url).includes('/restore')) {
+        return jsonReply({ success: true, filesRestored: 1 })
+      }
+      if (String(url).includes('/regime/start')) {
+        await startPending
+        return jsonReply({ success: true, status: { isRunning: true } })
+      }
+      return jsonReply({
+        ...DEFAULT_PAYLOAD,
+        backups: [],
+        fundStateBackups: [{
+          snapshotId: 'snap-a',
+          createdAt: '2026-12-28T10:00:00Z',
+          sizeBytes: 18_400,
+          placementIntentsCaptured: true,
+          funds: [{ exchange: 'coinbase', pair: 'BTC-USD', files: ['state.json'] }],
+        }],
+      })
+    })
+
+    render(
+      <BrowserRouter>
+        <BackupRestore />
+      </BrowserRouter>,
+    )
+
+    fireEvent.click(await screen.findByRole('button', { name: /snap-a/ }))
+    fireEvent.click(screen.getByRole('button', { name: ROW_FUND_RESTORE }))
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Restore Fund State' }))
+
+    expect(await screen.findByText(/The fund is stopped until you start it\./)).toBeTruthy()
+
+    // Start Fund acquires BACKUP_MUTATION_LOCK so concurrent restore/snapshot/archive actions are disabled.
+    fireEvent.click(screen.getByRole('button', { name: 'Start Fund' }))
+    expect(await screen.findByText('Starting restored fund — backup actions are temporarily locked')).toBeTruthy()
+    expect(screen.getByRole('button', { name: ROW_FUND_RESTORE }).disabled).toBe(true)
+    expect(screen.getByRole('button', { name: 'Snapshot Fund' }).disabled).toBe(true)
+    expect(screen.getByRole('button', { name: 'Create Full Archive' }).disabled).toBe(true)
+
+    // Dismissing while Start A is in flight bumps the banner generation; resolving Start A must not resurrect or mutate it.
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss restore banner' }))
+    expect(screen.queryByRole('link', { name: 'Open Fund Dashboard' })).toBeNull()
+
+    resolveStart()
+    await waitFor(() => {
+      expect(screen.queryByText('Starting restored fund — backup actions are temporarily locked')).toBeNull()
+    })
+    expect(screen.queryByText(/after restoring/)).toBeNull()
     expect(screen.queryByRole('link', { name: 'Open Fund Dashboard' })).toBeNull()
   })
 })

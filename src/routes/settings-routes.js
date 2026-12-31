@@ -19,9 +19,9 @@ const {
   restoreFundStateBackupAsync,
   stageRestore,
   checkFundStateRestorePreconditionsAsync,
+  isSafeFundStateSegment,
   inspectBackup,
 } = require('../backup/backup-service');
-const { isSafeFundStateSegment } = require('../backup/fund-state-snapshots');
 const { createContextLogger } = require('../logger');
 const { resetNotifierStateCache } = require('../gateway/daily-summary');
 const { performRestore } = require('../backup/restore-coordinator');
@@ -298,15 +298,16 @@ module.exports = (app, deps) => {
             },
           );
 
-          // Single-fund on-demand snapshots must not silently prune away older
-          // multi-fund scheduled snapshots for other funds.
-          if (targetFund) return published;
-
+          const pruneOptions = targetFund
+            ? { scope: /** @type {const} */ ('single-fund'), fund: targetFund }
+            : { scope: /** @type {const} */ ('fleet') };
           try {
-            const pruneResult = await pruneFundStateBackupsAsync(config.fundStateMaxBackups);
+            const pruneResult = await pruneFundStateBackupsAsync(config.fundStateMaxBackups, pruneOptions);
             if (pruneResult.pruned > 0) {
               logger.info(`ℹ️ 💾 Pruned ${pruneResult.pruned} old fund-state snapshots, ${pruneResult.remaining} remaining`, {
                 action: 'prune-fund-state-snapshots',
+                scope: pruneOptions.scope,
+                ...(targetFund ? { exchange: targetFund.exchange, pair: targetFund.pair } : {}),
                 pruned: pruneResult.pruned,
                 remaining: pruneResult.remaining,
               });
@@ -315,6 +316,7 @@ module.exports = (app, deps) => {
           } catch (err) {
             logger.error(`❌ 💾 Fund-state snapshot created but retention pruning failed: ${err.message}`, {
               action: 'prune-fund-state-snapshots',
+              scope: pruneOptions.scope,
             });
             return published;
           }

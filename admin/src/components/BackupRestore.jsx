@@ -378,6 +378,7 @@ function BackupRestore() {
   const [creating, setCreating] = useState(false)
   const [creatingSnapshot, setCreatingSnapshot] = useState(false)
   const [restoredFundBanner, setRestoredFundBanner] = useState(null)
+  const restoredBannerGenerationRef = useRef(0)
   const [startingRestoredFund, setStartingRestoredFund] = useState(false)
   const notify = useNotify()
   const { removeToast } = useToast()
@@ -407,13 +408,15 @@ function BackupRestore() {
   const backupActionBusy = isBusy(BACKUP_MUTATION_LOCK)
   const lockNotice = restoring || fundStateRestoring
     ? 'Restore in progress — backup actions are temporarily locked'
-    : creating
-      ? 'Backup in progress — backup actions are temporarily locked'
-      : creatingSnapshot
-        ? 'Snapshot in progress — backup actions are temporarily locked'
-        : deleting
-          ? 'Deletion in progress — backup actions are temporarily locked'
-          : null
+    : startingRestoredFund
+      ? 'Starting restored fund — backup actions are temporarily locked'
+      : creating
+        ? 'Backup in progress — backup actions are temporarily locked'
+        : creatingSnapshot
+          ? 'Snapshot in progress — backup actions are temporarily locked'
+          : deleting
+            ? 'Deletion in progress — backup actions are temporarily locked'
+            : null
 
   // A deleted row takes the dialog's focus-return target with it. Once the
   // dialog has closed and the row actions are enabled again, focus the archive
@@ -526,28 +529,37 @@ function BackupRestore() {
     }
   })
 
-  const handleStartRestoredFund = async () => {
-    if (!restoredFundBanner || startingRestoredFund || backupActionBusy) return
-    const { exchange, pair } = restoredFundBanner
-    setStartingRestoredFund(true)
-    setRestoredFundBanner(prev => (prev ? { ...prev, startError: null } : prev))
-    try {
-      const result = await apiPost(`/api/${encodeURIComponent(exchange)}/regime/start${pairQuery(pair)}`, {}, { allowEmpty: true })
-      if (result.ok) {
-        if (result.data?.autoClosed) {
-          notify('info', `${exchange}/${pair} had already drained and closed automatically.`)
+  const handleStartRestoredFund = () => {
+    if (!restoredFundBanner || startingRestoredFund || isLocked(BACKUP_MUTATION_LOCK)) return
+    const { generation, snapshotId, exchange, pair } = restoredFundBanner
+    const isSameRestoration = (prev) => Boolean(
+      prev
+      && prev.generation === generation
+      && prev.snapshotId === snapshotId
+      && prev.exchange === exchange
+      && prev.pair === pair,
+    )
+    return runLocked(BACKUP_MUTATION_LOCK, async () => {
+      setStartingRestoredFund(true)
+      setRestoredFundBanner(prev => (isSameRestoration(prev) ? { ...prev, startError: null } : prev))
+      try {
+        const result = await apiPost(`/api/${encodeURIComponent(exchange)}/regime/start${pairQuery(pair)}`, {}, { allowEmpty: true })
+        if (result.ok) {
+          if (result.data?.autoClosed) {
+            notify('info', `${exchange}/${pair} had already drained and closed automatically.`)
+          } else {
+            notify('success', `Started ${exchange}/${pair}`)
+          }
+          setRestoredFundBanner(prev => (isSameRestoration(prev) ? { ...prev, started: true, startError: null } : prev))
         } else {
-          notify('success', `Started ${exchange}/${pair}`)
+          const message = describeMutationFailure(result, `Failed to start ${exchange}/${pair}`)
+          setRestoredFundBanner(prev => (isSameRestoration(prev) ? { ...prev, startError: message } : prev))
+          notify('error', message)
         }
-        setRestoredFundBanner(prev => (prev ? { ...prev, started: true, startError: null } : prev))
-      } else {
-        const message = describeMutationFailure(result, `Failed to start ${exchange}/${pair}`)
-        setRestoredFundBanner(prev => (prev ? { ...prev, startError: message } : prev))
-        notify('error', message)
+      } finally {
+        setStartingRestoredFund(false)
       }
-    } finally {
-      setStartingRestoredFund(false)
-    }
+    })
   }
 
   const runRestore = ({ url, body, setBusy, setBlocked, setTarget, fallback, extra, isErrorTone, formatError, onSuccess, reloadAlways = false }) =>
@@ -593,14 +605,18 @@ function BackupRestore() {
       isErrorTone: data => data.restartFailed?.length,
       fallback: data => `Restored ${plural(data.filesRestored, 'file')} for ${exchange}/${pair}`,
       formatError: (result, data) => data.error || describeMutationFailure(result, 'Fund-state restore failed'),
-      onSuccess: () => setRestoredFundBanner({
-        snapshotId,
-        exchange,
-        pair,
-        placementIntentsCaptured,
-        started: false,
-        startError: null,
-      }),
+      onSuccess: () => {
+        const generation = ++restoredBannerGenerationRef.current
+        setRestoredFundBanner({
+          generation,
+          snapshotId,
+          exchange,
+          pair,
+          placementIntentsCaptured,
+          started: false,
+          startError: null,
+        })
+      },
     })
   }
 
@@ -665,6 +681,10 @@ function BackupRestore() {
           return `${data.error || 'Restore failed and could not be rolled back.'} Do NOT start engines: restart the gateway to retry the rollback, and keep the retained recovery files until it succeeds.`
         }
         return `Restore failed: ${describeMutationFailure(result)}`
+      },
+      onSuccess: () => {
+        restoredBannerGenerationRef.current += 1
+        setRestoredFundBanner(null)
       },
       reloadAlways: true,
     })
@@ -1003,7 +1023,10 @@ function BackupRestore() {
                   <Button
                     variant="quiet-muted"
                     size="xs"
-                    onClick={() => setRestoredFundBanner(null)}
+                    onClick={() => {
+                      restoredBannerGenerationRef.current += 1
+                      setRestoredFundBanner(null)
+                    }}
                     aria-label="Dismiss restore banner"
                   >
                     Dismiss

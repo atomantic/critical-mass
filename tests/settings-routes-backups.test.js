@@ -388,12 +388,12 @@ describe('POST /api/backups/fund-state', () => {
     },
   });
 
-  it('pauses only the target exchange for a single-fund snapshot and does not prune other snapshots', async () => {
+  it('pauses only the target exchange for a single-fund snapshot and prunes only that fund\'s single-fund snapshots', async () => {
     const { loadWithFakes } = require('./helpers/module-fakes');
     const { createGatewayBackupRunner } = require('../src/backup/backup-coordinator');
     const ipcCalls = [];
     const snapshotCalls = [];
-    let pruneCalls = 0;
+    const pruneCalls = [];
     let clearedFailure = 0;
 
     const exchangeIPCMap = {
@@ -421,12 +421,13 @@ describe('POST /api/backups/fund-state', () => {
           success: true,
           snapshotId: 'fund-state-single-1',
           createdAt: '2026-12-30T00:00:00.000Z',
+          scope: 'single-fund',
           funds: [{ exchange: 'coinbase', pair: 'BTC-USDC', files: ['fill-ledger.json'] }],
           files: 1,
           sizeBytes: 1234,
         }),
-        pruneFundStateBackupsAsync: async () => {
-          pruneCalls++;
+        pruneFundStateBackupsAsync: async (max, opts) => {
+          pruneCalls.push({ max, opts });
           return { pruned: 0, remaining: 1 };
         },
       }),
@@ -452,7 +453,11 @@ describe('POST /api/backups/fund-state', () => {
     assert.equal(res.body.success, true);
     assert.equal(res.body.snapshotId, 'fund-state-single-1');
     assert.deepEqual(snapshotCalls, [{ fund: { exchange: 'coinbase', pair: 'BTC-USDC' } }]);
-    assert.equal(pruneCalls, 0, 'single-fund on-demand snapshot must not prune older multi-fund snapshots');
+    assert.deepEqual(
+      pruneCalls,
+      [{ max: 24, opts: { scope: 'single-fund', fund: { exchange: 'coinbase', pair: 'BTC-USDC' } } }],
+      'single-fund on-demand snapshot must bound only its own single-fund retention',
+    );
     assert.equal(clearedFailure, 0, 'single-fund snapshot does not clear global scheduled fundState failure');
     assert.deepEqual(
       [...new Set(ipcCalls.map((c) => c.exchange))],
@@ -461,7 +466,7 @@ describe('POST /api/backups/fund-state', () => {
     );
   });
 
-  it('captures all funds, prunes retention, and clears fundState failure when exchange and pair are omitted', async () => {
+  it('captures all funds, prunes fleet retention, and clears fundState failure when exchange and pair are omitted', async () => {
     const { loadWithFakes } = require('./helpers/module-fakes');
     const { createGatewayBackupRunner } = require('../src/backup/backup-coordinator');
     const ipcCalls = [];
@@ -491,6 +496,7 @@ describe('POST /api/backups/fund-state', () => {
           success: true,
           snapshotId: 'fund-state-all-1',
           createdAt: '2026-12-30T00:00:00.000Z',
+          scope: 'fleet',
           funds: [
             { exchange: 'coinbase', pair: 'BTC-USDC', files: ['fill-ledger.json'] },
             { exchange: 'gemini', pair: 'SOL-USD', files: ['fill-ledger.json'] },
@@ -498,8 +504,8 @@ describe('POST /api/backups/fund-state', () => {
           files: 2,
           sizeBytes: 2468,
         }),
-        pruneFundStateBackupsAsync: async (max) => {
-          pruneArgs.push(max);
+        pruneFundStateBackupsAsync: async (max, opts) => {
+          pruneArgs.push({ max, opts });
           return { pruned: 1, remaining: 24 };
         },
       }),
@@ -523,7 +529,7 @@ describe('POST /api/backups/fund-state', () => {
     assert.equal(res.body.success, true);
     assert.equal(res.body.snapshotId, 'fund-state-all-1');
     assert.deepEqual(snapshotCalls, [{}]);
-    assert.deepEqual(pruneArgs, [24]);
+    assert.deepEqual(pruneArgs, [{ max: 24, opts: { scope: 'fleet' } }]);
     assert.equal(clearedFailure, 1);
     assert.deepEqual([...new Set(ipcCalls.map((c) => c.exchange))].sort(), ['coinbase', 'gemini']);
   });
