@@ -2,7 +2,12 @@ import { cleanup, configure } from '@testing-library/react'
 import { afterEach } from 'vitest'
 
 // RTL only auto-cleans when a global afterEach exists; this config has no globals.
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  if (typeof window !== 'undefined' && window.location.href !== 'http://localhost:3000/' && window.history?.replaceState) {
+    window.history.replaceState(null, '', '/')
+  }
+})
 
 // findBy*/waitFor give up after 1s by default, which a lazy route mount can
 // exceed on a loaded host. Stay below testTimeout (vitest.config.js) so a real

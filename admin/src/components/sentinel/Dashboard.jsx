@@ -14,18 +14,19 @@ import PanelErrorBoundary from '../ui/PanelErrorBoundary'
 import ServiceStatusBar from '../ui/ServiceStatusBar'
 import WorkspaceTabs from '../ui/WorkspaceTabs'
 import useServiceAction from '../../hooks/useServiceAction'
-import { useState, useRef, useEffect, useLayoutEffect } from 'react'
+import { useQueryTab } from '../../hooks/useQueryTab'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { DurationInput, FormFieldset, FormInput, FormSelect } from '../ui/FormControls'
 import StickySaveBar from '../ui/StickySaveBar'
 import { useDraftConfig } from '../../hooks/useDraftConfig'
 import { useMutationLocks } from '../../hooks/useMutationLocks'
 import DestructiveConfirmation from '../ui/DestructiveConfirmation'
 import { useRealtimeConnection } from '../../hooks/useRealtimeConnection'
-import { apiPost, apiPut, apiDelete, describeMutationFailure } from '../../utils/apiClient'
+import { apiGet, apiPost, apiPut, apiDelete, describeMutationFailure } from '../../utils/apiClient'
 import { formatOperatorErrorText } from '../../utils/formatOperatorError.mjs'
 import { useNotify } from '../useToast'
 import { Link } from '../../lib/router'
-import { useSentinelContext } from './SentinelContext'
+import { ALERTS_URL, SENTINEL_ALERT_PAGE_LIMIT, useSentinelContext } from './SentinelContext'
 import SentinelProvider from './SentinelProvider'
 import {
   sentinel as sentinelSection,
@@ -33,10 +34,12 @@ import {
   SENTINEL_MAX_ALERTS_BOUNDS,
 } from '../../../../shared/settings-sections.mjs'
 
+const SENTINEL_TAB_IDS = Object.freeze(['alerts', 'settings'])
+
 const SEVERITY_COLORS = {
-  critical: 'bg-red-900/50 border-red-700 text-red-200',
-  warning: 'bg-yellow-900/50 border-yellow-700 text-yellow-200',
-  info: 'bg-blue-900/50 border-blue-700 text-blue-200',
+  critical: 'bg-red-900/50 border-red-700 border-l-4 border-l-red-500 text-red-200',
+  warning: 'bg-yellow-900/50 border-yellow-700 border-l-4 border-l-yellow-500 text-yellow-200',
+  info: 'bg-blue-900/50 border-blue-700 border-l-4 border-l-blue-400 text-blue-200',
 }
 
 const SEVERITY_TONES = {
@@ -216,8 +219,22 @@ function SentinelDashboardContent() {
     subscribeStatusData,
   } = useSentinelContext()
   const connected = useRealtimeConnection()
-  const [activeTab, setActiveTab] = useState('alerts')
+  const [activeTab, setActiveTab] = useQueryTab(SENTINEL_TAB_IDS, 'alerts')
   const [filter, setFilter] = useState('all')
+  const [searchInput, setSearchInput] = useState('')
+  const [searchQuery, setSearchQuery] = useState('')
+  const [sourceFilter, setSourceFilter] = useState('')
+  const [categoryFilter, setCategoryFilter] = useState('')
+  const [serverAlerts, setServerAlerts] = useState(null)
+  const [serverTotal, setServerTotal] = useState(0)
+  const [serverTotalKnown, setServerTotalKnown] = useState(false)
+  const [serverLoading, setServerLoading] = useState(false)
+  const [serverLoadingMore, setServerLoadingMore] = useState(false)
+  const [serverError, setServerError] = useState(null)
+  const [focusedFeedName, setFocusedFeedName] = useState(null)
+  const feedRowRefs = useRef(new Map())
+  const serverFetchControllerRef = useRef(null)
+  const serverLoadMoreControllerRef = useRef(null)
   const [polling, setPolling] = useState(false)
   const [pollIntervalError, setPollIntervalError] = useState('')
   const notify = useNotify()
@@ -254,6 +271,94 @@ function SentinelDashboardContent() {
     }
   }), [subscribeStatusData])
 
+  useEffect(() => {
+    const trimmed = searchInput.trim()
+    if (trimmed === searchQuery) return undefined
+    const timer = setTimeout(() => setSearchQuery(trimmed), 150)
+    return () => clearTimeout(timer)
+  }, [searchInput, searchQuery])
+
+  const hasServerFilter = Boolean(searchQuery || sourceFilter || categoryFilter)
+  const hasAnyFilter = hasServerFilter || filter !== 'all'
+
+  const buildFilteredAlertsUrl = useCallback((offset = 0) => {
+    const params = new URLSearchParams({ limit: String(SENTINEL_ALERT_PAGE_LIMIT) })
+    if (offset > 0) params.set('offset', String(offset))
+    if (filter !== 'all') params.set('severity', filter)
+    if (searchQuery) params.set('q', searchQuery)
+    if (sourceFilter) params.set('source', sourceFilter)
+    if (categoryFilter) params.set('category', categoryFilter)
+    return `${ALERTS_URL}?${params.toString()}`
+  }, [filter, searchQuery, sourceFilter, categoryFilter])
+
+  const fetchFilteredAlerts = useCallback(async () => {
+    if (!hasServerFilter) return null
+    serverFetchControllerRef.current?.abort()
+    serverLoadMoreControllerRef.current?.abort()
+    serverLoadMoreControllerRef.current = null
+    setServerLoadingMore(false)
+    const controller = new AbortController()
+    serverFetchControllerRef.current = controller
+    setServerLoading(true)
+    setServerError(null)
+    try {
+      const result = await apiGet(buildFilteredAlertsUrl(0), { signal: controller.signal })
+      if (controller.signal.aborted || serverFetchControllerRef.current !== controller) return null
+      if (!result.ok || !Array.isArray(result.data?.items)) {
+        setServerError(result.error || 'Could not load alerts.')
+        return null
+      }
+      const items = result.data.items
+      const totalKnown = Number.isSafeInteger(result.data.total) && result.data.total >= items.length
+      setServerAlerts(items)
+      setServerTotal(totalKnown ? result.data.total : items.length)
+      setServerTotalKnown(totalKnown)
+      setServerError(null)
+      return result.data
+    } catch (error) {
+      if (error?.name !== 'AbortError') {
+        setServerError(error?.message || 'Could not load alerts.')
+      }
+      return null
+    } finally {
+      if (serverFetchControllerRef.current === controller) {
+        serverFetchControllerRef.current = null
+        setServerLoading(false)
+      }
+    }
+  }, [hasServerFilter, buildFilteredAlertsUrl])
+
+  useEffect(() => {
+    if (!hasServerFilter) {
+      serverFetchControllerRef.current?.abort()
+      serverFetchControllerRef.current = null
+      serverLoadMoreControllerRef.current?.abort()
+      serverLoadMoreControllerRef.current = null
+      setServerAlerts(null)
+      setServerTotal(0)
+      setServerTotalKnown(false)
+      setServerError(null)
+      setServerLoading(false)
+      setServerLoadingMore(false)
+      return undefined
+    }
+    fetchFilteredAlerts()
+    return () => {
+      serverFetchControllerRef.current?.abort()
+      serverLoadMoreControllerRef.current?.abort()
+    }
+  }, [hasServerFilter, fetchFilteredAlerts])
+
+  useEffect(() => {
+    if (activeTab !== 'settings' || !focusedFeedName) return
+    const key = focusedFeedName.toLowerCase()
+    const row = feedRowRefs.current.get(key)
+    if (!row) return
+    row.scrollIntoView?.({ block: 'center', behavior: 'smooth' })
+    const focusTarget = row.querySelector('[role="switch"]') || row
+    focusTarget.focus?.()
+  }, [activeTab, focusedFeedName, status?.config?.feeds])
+
   const totalMismatch = Number.isSafeInteger(status?.totalAlerts) && status.totalAlerts >= 0
     && alertTotalKnown && status.totalAlerts !== alertTotal
   const revisionMismatch = Number.isSafeInteger(status?.alertRevision) && Number.isSafeInteger(alertSnapshotRevision)
@@ -261,8 +366,14 @@ function SentinelDashboardContent() {
   const epochMismatch = typeof status?.alertEpoch === 'string' && typeof alertSnapshotEpoch === 'string'
     && status.alertEpoch !== alertSnapshotEpoch
   const unknownAlertTotal = !alertTotalKnown || totalMismatch || revisionMismatch || epochMismatch
-  const partialAlerts = allAlerts !== null && (unknownAlertTotal || alertTotal > allAlerts.length)
-  const filteredAlerts = allAlerts && (filter === 'all' ? allAlerts : allAlerts.filter(alert => alert.severity === filter))
+  const effectiveAlerts = hasServerFilter ? serverAlerts : allAlerts
+  const effectiveTotal = hasServerFilter ? serverTotal : alertTotal
+  const effectiveUnknownTotal = hasServerFilter ? !serverTotalKnown : unknownAlertTotal
+  const effectiveError = hasServerFilter ? serverError : alertsError
+  const effectiveLoading = hasServerFilter ? serverLoading : alertsLoading
+  const effectiveLoadingMore = hasServerFilter ? serverLoadingMore : loadingMore
+  const partialAlerts = effectiveAlerts !== null && (effectiveUnknownTotal || effectiveTotal > effectiveAlerts.length)
+  const filteredAlerts = effectiveAlerts && (filter === 'all' ? effectiveAlerts : effectiveAlerts.filter(alert => alert.severity === filter))
   // Dismissed alerts drop out of the primary feed; one collapsed toggle brings them back.
   const activeAlerts = filteredAlerts && filteredAlerts.filter(alert => !alert.dismissed)
   const dismissedAlerts = filteredAlerts && filteredAlerts.filter(alert => alert.dismissed)
@@ -283,6 +394,7 @@ function SentinelDashboardContent() {
       const pollData = await request('Could not poll feeds', () => apiPost('/api/sentinel/poll'))
       if (pollData) {
         await fetchAlerts()
+        if (hasServerFilter) await fetchFilteredAlerts()
         const hasStatusFields = typeof pollData === 'object' && pollData !== null
           && (typeof pollData.running === 'boolean' || typeof pollData.pollCount === 'number' || typeof pollData.totalAlerts === 'number')
         if (status && hasStatusFields) {
@@ -300,6 +412,7 @@ function SentinelDashboardContent() {
   const handleDismiss = (alertId) => runLocked(`dismiss:${alertId}`, async () => {
     if (await request('Could not dismiss alert', () => apiPost(`/api/sentinel/dismiss/${alertId}`))) {
       setAlerts(prev => prev?.map(a => a.id === alertId ? { ...a, dismissed: true } : a))
+      setServerAlerts(prev => prev?.map(a => a.id === alertId ? { ...a, dismissed: true } : a))
       fetchStatus()
     }
   })
@@ -312,6 +425,7 @@ function SentinelDashboardContent() {
       if (await request('Could not dismiss alerts', () => apiPost('/api/sentinel/dismiss-all', { ids }))) {
         const dismissedSet = new Set(ids)
         setAlerts(prev => prev?.map(a => (dismissedSet.has(a.id) ? { ...a, dismissed: true } : a)))
+        setServerAlerts(prev => prev?.map(a => (dismissedSet.has(a.id) ? { ...a, dismissed: true } : a)))
         fetchStatus()
       }
     } finally {
@@ -327,6 +441,8 @@ function SentinelDashboardContent() {
       ...(ids && { expectedIds: ids }),
     } }), { throwOnError: true })
     setAlerts([])
+    setServerAlerts(prev => (prev ? [] : prev))
+    setServerTotal(0)
     fetchStatus()
   }
 
@@ -447,7 +563,86 @@ function SentinelDashboardContent() {
     if (!(await updateFeeds(feeds.filter((_, i) => i !== index), { throwOnError: true }))) throw new Error('Feeds are being saved. Please try again.')
   }
 
+  const handleToggleFeedByName = async (sourceName) => {
+    const configuredFeeds = status?.config?.feeds || []
+    const normalized = String(sourceName || '').trim().toLowerCase()
+    const index = configuredFeeds.findIndex(feed => String(feed.name || '').trim().toLowerCase() === normalized)
+    if (index < 0) return
+    await handleToggleFeed(index)
+  }
+
+  const handleFilterBySource = (sourceName) => {
+    const trimmed = String(sourceName || '').trim()
+    if (!trimmed) return
+    setSourceFilter(prev => (prev.toLowerCase() === trimmed.toLowerCase() ? '' : trimmed))
+  }
+
+  const handleFilterByKeyword = (keyword) => {
+    const trimmed = String(keyword || '').trim()
+    if (!trimmed) return
+    if (searchQuery.toLowerCase() === trimmed.toLowerCase()) {
+      setSearchInput('')
+      setSearchQuery('')
+    } else {
+      setSearchInput(trimmed)
+      setSearchQuery(trimmed)
+    }
+  }
+
+  const handleOpenFeedSettings = (sourceName) => {
+    const trimmed = String(sourceName || '').trim()
+    setFocusedFeedName(trimmed || null)
+    setActiveTab('settings')
+  }
+
+  const handleResetFilters = () => {
+    setFilter('all')
+    setSearchInput('')
+    setSearchQuery('')
+    setSourceFilter('')
+    setCategoryFilter('')
+  }
+
   const handleLoadMore = async () => {
+    if (hasServerFilter) {
+      if (serverError) {
+        await fetchFilteredAlerts()
+        return
+      }
+      if (serverLoadMoreControllerRef.current || !serverAlerts) return
+      const controller = new AbortController()
+      serverLoadMoreControllerRef.current = controller
+      setServerLoadingMore(true)
+      try {
+        const result = await apiGet(buildFilteredAlertsUrl(serverAlerts.length), { signal: controller.signal })
+        if (controller.signal.aborted || serverLoadMoreControllerRef.current !== controller) return
+        if (!result.ok || !Array.isArray(result.data?.items)) {
+          notify('error', `Could not load more alerts: ${result.error || 'Request failed'}`)
+          return
+        }
+        const items = result.data.items
+        setServerAlerts(prev => {
+          const merged = new Map()
+          for (const alert of (prev || [])) merged.set(alert.id, alert)
+          for (const alert of items) merged.set(alert.id, alert)
+          const next = [...merged.values()]
+          const validTotal = Number.isSafeInteger(result.data.total) && result.data.total >= next.length
+          setServerTotal(validTotal ? result.data.total : Math.max(serverTotal, next.length))
+          setServerTotalKnown(validTotal)
+          return next
+        })
+      } catch (error) {
+        if (error?.name !== 'AbortError') {
+          notify('error', `Could not load more alerts: ${error?.message || 'Request failed'}`)
+        }
+      } finally {
+        if (serverLoadMoreControllerRef.current === controller) {
+          serverLoadMoreControllerRef.current = null
+          setServerLoadingMore(false)
+        }
+      }
+      return
+    }
     if (alertsError) {
       await fetchAlerts()
       return
@@ -459,6 +654,10 @@ function SentinelDashboardContent() {
   }
 
   const handleReloadCoverage = async () => {
+    if (hasServerFilter) {
+      await fetchFilteredAlerts()
+      return
+    }
     await fetchStatus()
     await fetchAlerts()
   }
@@ -519,7 +718,57 @@ function SentinelDashboardContent() {
     }
   }
 
-  const feeds = status?.config?.feeds || []
+  const feeds = useMemo(() => status?.config?.feeds || [], [status?.config?.feeds])
+  const feedsByName = useMemo(() => {
+    const map = new Map()
+    feeds.forEach((feed, index) => {
+      const key = String(feed?.name || '').trim().toLowerCase()
+      if (key) map.set(key, { feed, index })
+    })
+    return map
+  }, [feeds])
+  const sourceOptions = useMemo(() => {
+    const values = new Map()
+    for (const feed of feeds) {
+      const name = String(feed?.name || '').trim()
+      if (name) values.set(name.toLowerCase(), name)
+    }
+    for (const list of [allAlerts, serverAlerts]) {
+      for (const alert of (list || [])) {
+        const name = String(alert?.source || '').trim()
+        if (name && !values.has(name.toLowerCase())) values.set(name.toLowerCase(), name)
+      }
+    }
+    if (sourceFilter && !values.has(sourceFilter.toLowerCase())) {
+      values.set(sourceFilter.toLowerCase(), sourceFilter)
+    }
+    return [
+      { value: '', label: 'All sources' },
+      ...[...values.values()]
+        .sort((a, b) => a.localeCompare(b))
+        .map(name => ({ value: name, label: name })),
+    ]
+  }, [feeds, allAlerts, serverAlerts, sourceFilter])
+  const categoryOptions = useMemo(() => {
+    const values = new Map()
+    for (const list of [allAlerts, serverAlerts]) {
+      for (const alert of (list || [])) {
+        const cat = String(alert?.category || '').trim()
+        if (cat && cat.toLowerCase() !== 'unknown' && !values.has(cat.toLowerCase())) {
+          values.set(cat.toLowerCase(), cat)
+        }
+      }
+    }
+    if (categoryFilter && !values.has(categoryFilter.toLowerCase())) {
+      values.set(categoryFilter.toLowerCase(), categoryFilter)
+    }
+    return [
+      { value: '', label: 'All categories' },
+      ...[...values.values()]
+        .sort((a, b) => a.localeCompare(b))
+        .map(cat => ({ value: cat, label: cat.replace(/_/g, ' ') })),
+    ]
+  }, [allAlerts, serverAlerts, categoryFilter])
   const serviceEnabled = !!status?.config?.enabled
   const stateLabel = !status
     ? (statusError ? 'Status unavailable' : 'Loading...')
@@ -555,15 +804,28 @@ function SentinelDashboardContent() {
     },
   ]
 
-  const renderAlertCard = (alert) => (
-    <SentinelAlertCard
-      key={alert.id}
-      alert={alert}
-      onDismiss={handleDismiss}
-      dismissing={isBusy(`dismiss:${alert.id}`)}
-      dismissingAll={dismissingAll}
-    />
-  )
+  const renderAlertCard = (alert) => {
+    const feedEntry = alert.source ? feedsByName.get(String(alert.source).trim().toLowerCase()) : null
+    const togglingThisFeed = Boolean(feedEntry && togglingFeed === feedEntry.index)
+    return (
+      <SentinelAlertCard
+        key={alert.id}
+        alert={alert}
+        onDismiss={handleDismiss}
+        dismissing={isBusy(`dismiss:${alert.id}`)}
+        dismissingAll={dismissingAll}
+        activeSourceFilter={sourceFilter}
+        activeSearchQuery={searchQuery}
+        onFilterBySource={handleFilterBySource}
+        onFilterByKeyword={handleFilterByKeyword}
+        matchedFeed={feedEntry?.feed || null}
+        onToggleFeed={handleToggleFeedByName}
+        togglingFeed={togglingThisFeed}
+        configWriteBlocked={configWriteBlocked}
+        onOpenFeedSettings={handleOpenFeedSettings}
+      />
+    )
+  }
 
   return (
     <div className="space-y-6">
@@ -675,18 +937,55 @@ function SentinelDashboardContent() {
             <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
               <h2 className="text-lg font-semibold text-white">Alerts</h2>
               <div className="flex flex-wrap items-center gap-2">
+                <FormInput
+                  label="Search alerts"
+                  labelClassName="sr-only"
+                  type="text"
+                  value={searchInput}
+                  onChange={setSearchInput}
+                  placeholder="Search alerts or keywords..."
+                  className="w-full sm:w-52"
+                />
                 <FormSelect
                   label="Alert filter"
+                  labelClassName="sr-only"
                   layout="inline"
                   value={filter}
                   onChange={setFilter}
                   options={[
-                    { value: 'all', label: 'All' },
+                    { value: 'all', label: 'All severities' },
                     { value: 'critical', label: 'Critical' },
                     { value: 'warning', label: 'Warning' },
                     { value: 'info', label: 'Info' },
                   ]}
                 />
+                <FormSelect
+                  label="Filter by source"
+                  labelClassName="sr-only"
+                  layout="inline"
+                  value={sourceFilter}
+                  onChange={setSourceFilter}
+                  options={sourceOptions}
+                />
+                <FormSelect
+                  label="Filter by category"
+                  labelClassName="sr-only"
+                  layout="inline"
+                  value={categoryFilter}
+                  onChange={setCategoryFilter}
+                  options={categoryOptions}
+                />
+                {hasAnyFilter && (
+                  <Button
+                    onClick={handleResetFilters}
+                    variant="quiet"
+                    size="xs"
+                    touchTarget="always"
+                    className="shrink-0"
+                  >
+                    Reset filters
+                  </Button>
+                )}
                 {activeAlerts?.length > 0 && (
                   <Button
                     onClick={handleDismissAllActive}
@@ -697,7 +996,11 @@ function SentinelDashboardContent() {
                     touchTarget="always"
                     className="shrink-0"
                   >
-                    {partialAlerts ? `Dismiss loaded active (${activeAlerts.length})` : 'Dismiss all active'}
+                    {hasServerFilter
+                      ? `Dismiss matching active (${activeAlerts.length})`
+                      : partialAlerts
+                        ? `Dismiss loaded active (${activeAlerts.length})`
+                        : 'Dismiss all active'}
                   </Button>
                 )}
                 {(status?.totalAlerts > 0 || allAlerts?.length > 0) && (
@@ -708,25 +1011,36 @@ function SentinelDashboardContent() {
               </div>
             </div>
 
-            {alertsError && (
+            {effectiveError && (
               <RetryBanner
                 variant="inline"
                 className="justify-between mb-3"
-                message={filteredAlerts ? `${alertsError} Showing the last loaded alerts.` : alertsError}
-                onRetry={fetchAlerts}
+                message={filteredAlerts ? `${effectiveError} Showing the last loaded alerts.` : effectiveError}
+                onRetry={hasServerFilter ? fetchFilteredAlerts : fetchAlerts}
                 touchTarget="always"
                 size="compact"
               />
             )}
             {!filteredAlerts ? (
-              !alertsError && <LoadingState className="text-center py-8" />
+              !effectiveError && <LoadingState className="text-center py-8" />
             ) : activeAlerts.length === 0 ? (
               partialAlerts ? (
                 <EmptyState
-                  title={filter === 'all' ? 'No active alerts in loaded results' : `No active ${filter} alerts in loaded results`}
-                  description={unknownAlertTotal
+                  title={hasServerFilter
+                    ? 'No active matching alerts in loaded results'
+                    : filter === 'all'
+                      ? 'No active alerts in loaded results'
+                      : `No active ${filter} alerts in loaded results`}
+                  description={effectiveUnknownTotal
                     ? 'The total is unavailable or changed. Reload alerts to check remaining results.'
                     : 'More alerts are available. Load more to check the remaining results.'}
+                />
+              ) : hasServerFilter ? (
+                <EmptyState
+                  title={dismissedAlerts.length > 0 ? 'No active matching alerts.' : 'No matching alerts.'}
+                  description="Try adjusting or resetting your search, source, category, or severity filters."
+                  actionLabel="Show all alerts"
+                  onAction={handleResetFilters}
                 />
               ) : allAlerts.length > 0 ? (
                 filter === 'all' ? (
@@ -765,7 +1079,7 @@ function SentinelDashboardContent() {
                 />
               )
             ) : (
-              <PanelErrorBoundary title="Active alerts" resetKeys={[filter, activeTab]} onRetry={fetchAlerts}>
+              <PanelErrorBoundary title="Active alerts" resetKeys={[filter, searchQuery, sourceFilter, categoryFilter, activeTab]} onRetry={hasServerFilter ? fetchFilteredAlerts : fetchAlerts}>
                 <div className="space-y-3">
                   {activeAlerts.map(renderAlertCard)}
                 </div>
@@ -784,7 +1098,7 @@ function SentinelDashboardContent() {
                   {showDismissed ? 'Hide' : 'Show'} {plural(dismissedAlerts.length, partialAlerts ? 'loaded dismissed alert' : 'dismissed alert')}
                 </Button>
                 {showDismissed && (
-                  <PanelErrorBoundary title="Dismissed alerts" compact resetKeys={[filter, activeTab, showDismissed]} onRetry={fetchAlerts}>
+                  <PanelErrorBoundary title="Dismissed alerts" compact resetKeys={[filter, searchQuery, sourceFilter, categoryFilter, activeTab, showDismissed]} onRetry={hasServerFilter ? fetchFilteredAlerts : fetchAlerts}>
                     <div className="space-y-3">
                       {dismissedAlerts.map(renderAlertCard)}
                     </div>
@@ -793,19 +1107,19 @@ function SentinelDashboardContent() {
               </section>
             )}
 
-            {allAlerts && partialAlerts && (
+            {effectiveAlerts && partialAlerts && (
               <div className="mt-4 flex flex-wrap items-center gap-3">
                 <span className="text-sm text-gray-400">
-                  {unknownAlertTotal ? `Showing ${plural(allAlerts.length, 'loaded alert')} — total unavailable or changed` : `Showing ${allAlerts.length} of ${alertTotal} alerts`}
+                  {effectiveUnknownTotal ? `Showing ${plural(effectiveAlerts.length, 'loaded alert')} — total unavailable or changed` : `Showing ${effectiveAlerts.length} of ${effectiveTotal} alerts`}
                 </span>
                 <Button
                   variant="quiet"
                   size="xs"
                   touchTarget="always"
-                  loading={loadingMore || alertsLoading}
-                  onClick={unknownAlertTotal ? handleReloadCoverage : handleLoadMore}
+                  loading={effectiveLoadingMore || effectiveLoading}
+                  onClick={effectiveUnknownTotal ? handleReloadCoverage : handleLoadMore}
                 >
-                  {unknownAlertTotal ? 'Reload alerts' : 'Load more'}
+                  {effectiveUnknownTotal ? 'Reload alerts' : 'Load more'}
                 </Button>
               </div>
             )}
@@ -828,24 +1142,37 @@ function SentinelDashboardContent() {
                 <LoadingState variant="list" rows={2} message="Loading RSS feeds..." className="mb-4" />
               ) : (
                 <div className="space-y-2 mb-4">
-                  {(status?.config?.feeds || []).map((feed, i) => (
-                    <div key={i} className="flex flex-wrap items-center gap-x-3 gap-y-1 bg-gray-900/50 rounded-sm p-2">
-                      <ToggleSwitch
-                        label={`Enable ${feed.name} feed`}
-                        hideLabel
-                        checked={feed.enabled}
-                        onChange={() => handleToggleFeed(i)}
-                        disabled={togglingFeed !== i && configWriteBlocked}
-                        busy={togglingFeed === i}
-                      />
-                      <span className="text-sm text-white font-medium min-w-0 flex-1 sm:flex-none sm:min-w-[120px] wrap-break-word">{feed.name}</span>
-                      {failedFeeds.get(feed.name) && (
-                        <span className="text-xs text-yellow-300 shrink-0">Failed last poll: {failedFeeds.get(feed.name)}</span>
-                      )}
-                      <span className="order-last basis-full sm:order-0 sm:basis-0 text-xs text-gray-400 truncate min-w-0 sm:flex-1">{feed.url}</span>
-                      <Button aria-label={`Remove ${feed.name} feed`} onClick={() => setConfirmation({ kind: 'feed', feed: { ...feed } })} disabled={configWriteBlocked} variant="quiet-danger" size="xs" touchTarget="always" className="shrink-0">Remove</Button>
-                    </div>
-                  ))}
+                  {(status?.config?.feeds || []).map((feed, i) => {
+                    const feedKey = String(feed.name || '').trim().toLowerCase()
+                    const isFocused = Boolean(focusedFeedName && focusedFeedName.toLowerCase() === feedKey)
+                    return (
+                      <div
+                        key={i}
+                        ref={node => {
+                          if (node && feedKey) feedRowRefs.current.set(feedKey, node)
+                          else if (feedKey) feedRowRefs.current.delete(feedKey)
+                        }}
+                        tabIndex={-1}
+                        data-feed-name={feed.name}
+                        className={`flex flex-wrap items-center gap-x-3 gap-y-1 bg-gray-900/50 rounded-sm p-2 ${isFocused ? 'ring-2 ring-blue-500/70' : ''}`}
+                      >
+                        <ToggleSwitch
+                          label={`Enable ${feed.name} feed`}
+                          hideLabel
+                          checked={feed.enabled}
+                          onChange={() => handleToggleFeed(i)}
+                          disabled={togglingFeed !== i && configWriteBlocked}
+                          busy={togglingFeed === i}
+                        />
+                        <span className="text-sm text-white font-medium min-w-0 flex-1 sm:flex-none sm:min-w-[120px] wrap-break-word">{feed.name}</span>
+                        {failedFeeds.get(feed.name) && (
+                          <span className="text-xs text-yellow-300 shrink-0">Failed last poll: {failedFeeds.get(feed.name)}</span>
+                        )}
+                        <span className="order-last basis-full sm:order-0 sm:basis-0 text-xs text-gray-400 truncate min-w-0 sm:flex-1">{feed.url}</span>
+                        <Button aria-label={`Remove ${feed.name} feed`} onClick={() => setConfirmation({ kind: 'feed', feed: { ...feed } })} disabled={configWriteBlocked} variant="quiet-danger" size="xs" touchTarget="always" className="shrink-0">Remove</Button>
+                      </div>
+                    )
+                  })}
                 </div>
               )}
               <form
@@ -919,12 +1246,29 @@ function SentinelDashboardContent() {
   )
 }
 
-function SentinelAlertCard({ alert, onDismiss, dismissing, dismissingAll }) {
+function SentinelAlertCard({
+  alert,
+  onDismiss,
+  dismissing,
+  dismissingAll,
+  activeSourceFilter = '',
+  activeSearchQuery = '',
+  onFilterBySource,
+  onFilterByKeyword,
+  matchedFeed = null,
+  onToggleFeed,
+  togglingFeed = false,
+  configWriteBlocked = false,
+  onOpenFeedSettings,
+}) {
+  const sourceActive = Boolean(
+    alert.source && activeSourceFilter && alert.source.trim().toLowerCase() === activeSourceFilter.trim().toLowerCase(),
+  )
   return (
     <div
       className={`rounded-lg p-4 border ${alert.dismissed ? DARK_SURFACE_TOKENS.mutedAlertSurface : (SEVERITY_COLORS[alert.severity] || SEVERITY_COLORS.info)}`}
     >
-      <div className="flex items-start justify-between gap-3">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-2 mb-1 flex-wrap">
             <StatusBadge tone={SEVERITY_TONES[alert.severity] || 'info'} appearance="solid" className="font-bold">
@@ -938,7 +1282,17 @@ function SentinelAlertCard({ alert, onDismiss, dismissing, dismissingAll }) {
                 {alert.category.replace(/_/g, ' ')}
               </StatusBadge>
             )}
-            <span className="text-xs text-gray-400">{alert.source}</span>
+            {alert.source && (
+              <Button
+                onClick={() => onFilterBySource?.(alert.source)}
+                variant="soft-primary"
+                size="pill"
+                aria-pressed={sourceActive}
+                title={sourceActive ? `Clear source filter (${alert.source})` : `Filter by source: ${alert.source}`}
+              >
+                {alert.source}
+              </Button>
+            )}
             <span className="text-xs text-gray-400">{alert.publishedAt ? formatDateTime(alert.publishedAt, 'local') : '-'}</span>
           </div>
           <h3 className="font-medium mb-1">
@@ -953,24 +1307,66 @@ function SentinelAlertCard({ alert, onDismiss, dismissing, dismissingAll }) {
             <p className="text-sm font-medium mt-1">Action: {alert.suggestedAction}</p>
           )}
           {alert.matchedKeywords?.length > 0 && (
-            <div className="flex gap-1 mt-1 flex-wrap">
-              {alert.matchedKeywords.map((kw, i) => (
-                <span key={i} className="px-1.5 py-0.5 bg-gray-700/50 rounded-sm text-xs text-gray-400">{kw}</span>
-              ))}
+            <div className="flex gap-1.5 mt-1.5 flex-wrap">
+              {alert.matchedKeywords.map((kw, i) => {
+                const keywordActive = Boolean(
+                  activeSearchQuery && String(kw).trim().toLowerCase() === activeSearchQuery.trim().toLowerCase(),
+                )
+                return (
+                  <Button
+                    key={`${kw}-${i}`}
+                    onClick={() => onFilterByKeyword?.(kw)}
+                    variant="secondary"
+                    size="pill"
+                    aria-pressed={keywordActive}
+                    title={keywordActive ? `Clear keyword filter (${kw})` : `Filter by keyword: ${kw}`}
+                  >
+                    {kw}
+                  </Button>
+                )
+              })}
             </div>
           )}
         </div>
-        {!alert.dismissed && (
-          <Button
-            onClick={() => onDismiss(alert.id)}
-            loading={dismissing}
-            disabled={dismissingAll}
-            variant="quiet" size="xs" touchTarget="always" className="shrink-0"
-            title="Dismiss"
-          >
-            Dismiss
-          </Button>
-        )}
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {!alert.dismissed && (
+            <Button
+              onClick={() => onDismiss(alert.id)}
+              loading={dismissing}
+              disabled={dismissingAll}
+              variant="quiet" size="xs" touchTarget="always" className="shrink-0"
+              title="Dismiss"
+            >
+              Dismiss
+            </Button>
+          )}
+          {matchedFeed && (
+            <Button
+              onClick={() => onToggleFeed?.(alert.source)}
+              loading={togglingFeed}
+              disabled={!togglingFeed && configWriteBlocked}
+              variant="quiet"
+              size="xs"
+              touchTarget="always"
+              className="shrink-0"
+              title={matchedFeed.enabled ? `Pause ${matchedFeed.name} feed` : `Resume ${matchedFeed.name} feed`}
+            >
+              {matchedFeed.enabled ? 'Pause feed' : 'Resume feed'}
+            </Button>
+          )}
+          {matchedFeed && (
+            <Button
+              onClick={() => onOpenFeedSettings?.(alert.source)}
+              variant="quiet-blue"
+              size="xs"
+              touchTarget="always"
+              className="shrink-0"
+              title={`Open Feeds & Settings for ${matchedFeed.name}`}
+            >
+              Feed settings
+            </Button>
+          )}
+        </div>
       </div>
     </div>
   )

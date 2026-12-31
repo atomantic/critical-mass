@@ -60,7 +60,7 @@ const globalRoutes = [
   { path: routePaths.updownAnalysis, Page: ScorecardAnalysis },
   { path: routePaths.updown, Page: UpDownDashboard },
   { path: routePaths.sentinel, Page: SentinelDashboard },
-  { path: routePaths.arbitrage, Page: ArbitrageDashboard },
+  { path: routePaths.arbitrage, render: props => <ArbitrageDashboard funds={props.funds} /> },
   { path: routePaths.gateway, Page: GatewayAccess },
   { path: routePaths.gatewayLogs, Page: LogViewer, props: { processName: 'critical-mass' }, title: 'Gateway Logs' },
 ]

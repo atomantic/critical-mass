@@ -594,11 +594,22 @@ const createSentinelService = (io, deps) => {
     // Feed order is independent of publication order.
     selectAlerts: (alerts, filter = {}) => {
       const sorted = getSortedAlerts(alerts);
-      const { severity, severities, activeOnly, dismissed } = filter;
+      const { severity, severities, activeOnly, dismissed, q, source, category } = filter;
       const severitySet = Array.isArray(severities) && severities.length > 0
         ? new Set(severities.filter((entry) => typeof entry === 'string'))
         : null;
-      if (!severity && !severitySet && !activeOnly && typeof dismissed !== 'boolean') {
+      const normalizedQ = typeof q === 'string' ? q.trim().toLowerCase() : '';
+      const normalizedSource = typeof source === 'string' ? source.trim().toLowerCase() : '';
+      const normalizedCategory = typeof category === 'string' ? category.trim().toLowerCase() : '';
+      if (
+        !severity
+        && !severitySet
+        && !activeOnly
+        && typeof dismissed !== 'boolean'
+        && !normalizedQ
+        && !normalizedSource
+        && !normalizedCategory
+      ) {
         return sorted.slice();
       }
       const now = activeOnly ? Date.now() : 0;
@@ -607,6 +618,23 @@ const createSentinelService = (io, deps) => {
         if (severitySet && !severitySet.has(alert.severity)) return false;
         if (activeOnly && !isActiveSentinelAlert(alert, now)) return false;
         if (typeof dismissed === 'boolean' && Boolean(alert.dismissed) !== dismissed) return false;
+        if (normalizedSource && String(alert.source || '').trim().toLowerCase() !== normalizedSource) return false;
+        if (normalizedCategory && String(alert.category || '').trim().toLowerCase() !== normalizedCategory) return false;
+        if (normalizedQ) {
+          const keywords = Array.isArray(alert.matchedKeywords) ? alert.matchedKeywords.join(' ') : '';
+          const haystack = [
+            alert.title,
+            alert.summary,
+            alert.source,
+            alert.category,
+            alert.suggestedAction,
+            keywords,
+          ]
+            .filter((part) => typeof part === 'string' && part.length > 0)
+            .join('\n')
+            .toLowerCase();
+          if (!haystack.includes(normalizedQ)) return false;
+        }
         return true;
       });
     },
