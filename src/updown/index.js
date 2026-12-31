@@ -95,6 +95,7 @@ const createFeature = (ctx, built) => {
     readJSON,
     writeJSON,
     asyncJsonWriter,
+    logger: upDipLogger,
     onChange: () => io.to('updown').emit('updown:up-dip', {}),
   });
   const upDipPaper = createUpDipPaper({

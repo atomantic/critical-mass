@@ -63,7 +63,8 @@ function ManualTrades({
   }, [notify])
   const { shellBannerActive } = useFundConnectivity()
 
-  const [dismissing, setDismissing] = useState(null)
+  const [dismissing, setDismissing] = useState({})
+  const dismissingRef = useRef(new Set())
   // Set while a resume import runs; no tracked-trades read starts until it settles.
   const resumeImportRef = useRef(null)
 
@@ -214,7 +215,7 @@ function ManualTrades({
 
   const isBusy = Boolean(
     importPanel.importing
-    || dismissing !== null
+    || Object.keys(dismissing).length > 0
     || restoring !== null
     || tradeActions.resumingImport !== null
     || tradeActions.deleting !== null
@@ -231,11 +232,12 @@ function ManualTrades({
   }, [isBusy])
 
   const handleDismiss = async (orderId) => {
-    if (disabled) return
+    if (disabled || dismissingRef.current.has(orderId)) return
     const release = acquireManualLock()
     if (!release) return
+    dismissingRef.current.add(orderId)
     onFeedbackRef.current?.(null)
-    setDismissing(orderId)
+    setDismissing(current => ({ ...current, [orderId]: true }))
     try {
       const result = await apiPost(`/api/${exchange}/regime/dismiss-fills${pairQuery}`, { orderIds: [orderId] })
       if (result.ok) {
@@ -245,7 +247,12 @@ function ManualTrades({
         reportFeedback('error', `Could not dismiss order ${truncId(orderId)}: ${mutationError(result, 'request failed', { exchange })}`)
       }
     } finally {
-      setDismissing(null)
+      dismissingRef.current.delete(orderId)
+      setDismissing(current => {
+        const next = { ...current }
+        delete next[orderId]
+        return next
+      })
       release()
     }
   }
@@ -256,6 +263,7 @@ function ManualTrades({
     if (!release) return
     onFeedbackRef.current?.(null)
     setRestoring(orderId)
+    let shouldRefetch = false
     try {
       const result = await apiPost(`/api/${exchange}/regime/undismiss-fills${pairQuery}`, { orderIds: [orderId] })
       if (result.ok) {
@@ -267,7 +275,7 @@ function ManualTrades({
           fetchManualTrades()
           if (startDate) {
             reportFeedback('success', `Restored order ${truncId(orderId)}.`)
-            await fetchUnaccounted()
+            shouldRefetch = true
           } else {
             reportFeedback('success', `Restored order ${truncId(orderId)}. Set a Start Date and fetch to list it.`)
           }
@@ -279,6 +287,7 @@ function ManualTrades({
       setRestoring(null)
       release()
     }
+    if (shouldRefetch) void fetchUnaccounted()
   }
 
   const content = (
@@ -403,10 +412,10 @@ function ManualTrades({
                       </Button>
                       <Button
                         onClick={() => handleDismiss(order.orderId)}
-                        disabled={disabled || dismissing === order.orderId}
+                        disabled={disabled || Boolean(dismissing[order.orderId])}
                         variant="soft-secondary" size="xs" touchTarget="always" className="trade-history-touch-target"
                       >
-                        {dismissing === order.orderId ? '...' : 'Dismiss'}
+                        {dismissing[order.orderId] ? '...' : 'Dismiss'}
                       </Button>
                     </td>
                   </tr>

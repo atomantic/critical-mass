@@ -2820,6 +2820,71 @@ describe('Manual Trade Import', () => {
       }
     });
 
+    it('imports, extends and resumes live bodies on disk while the fund is running in dry-run mode', async () => {
+      const { registerRegimeIpcHandlers } = require('../src/ipc/regime-ipc-handlers');
+      const { IPC_CHANNELS } = require('../src/ipc/ipc-protocol');
+      const { createNewBody } = require('../src/regime/celestial-hierarchy');
+      const paperBody = createNewBody({ assetQty: 0.001, costBasis: 100, avgPrice: 100000 }, 'paper-buy');
+      const paperBodies = [paperBody];
+      const paperBefore = structuredClone(paperBodies);
+      const fillsByOrder = { 'buy-1': buyFills.slice(0, 1), 'buy-2': [makeFill({ tradeId: 'resume-buy' })] };
+      const adapter = createFakeAdapter({ fillsByOrder });
+      const engine = {
+        isDryRun: true,
+        injectBody: async (body) => {
+          paperBodies.push(body);
+          return { success: true, tpPlaced: true };
+        },
+        extendBody: async () => assert.fail('the paper engine must not extend a live body'),
+      };
+      const handlers = new Map();
+      const key = `${EXCHANGE}/${PAIR}`;
+      registerRegimeIpcHandlers({ onRequest: (channel, handler) => handlers.set(channel, handler) }, {
+        resolvePair: (_exchange, pair) => pair,
+        fundKey: (exchange, pair) => `${exchange}/${pair}`,
+        regimeEngines: new Map([[key, engine]]),
+        stoppedFundWrites: { run: async (_exchange, _pair, _action, write) => write() },
+        getAdapter: () => adapter,
+        getActiveLedger: () => fillLedger,
+        getManualTradeStore: () => store,
+        getFundConfig: () => ({ productId: PAIR, dryRun: true }),
+        createManualTradeImporter: require('../src/ledger/manual-trade-import').createManualTradeImporter,
+        logger: silentLogger,
+      });
+      const call = (channel, payload) => handlers.get(channel)(payload, EXCHANGE, PAIR);
+      const buy = { buyOrderId: 'buy-1', createBody: true };
+      const first = await call(IPC_CHANNELS.REGIME_MANUAL_TRADE_BUY, buy);
+      assert.equal(first.success, true, first.error);
+      const bodyId = first.trade.bodyId;
+      assert.equal(first.trade.status, STATUS.TP_PENDING);
+      assert.deepEqual(readRegimeStateFile().position.celestialBodies.map((body) => body.id), [bodyId]);
+
+      fillsByOrder['buy-1'] = buyFills;
+      const extended = await call(IPC_CHANNELS.REGIME_MANUAL_TRADE_BUY, buy);
+      assert.equal(extended.success, true, extended.error);
+      assert.equal(extended.trade.bodyId, bodyId);
+      assert.equal(readRegimeStateFile().position.celestialBodies[0].assetQty, 0.003);
+      assert.equal(fillLedger.getFillsForOrder('buy-1').length, 2);
+      assert.ok(fillLedger.getFillsForOrder('buy-1').every((fill) => fill.bodyId === bodyId && fill.isBodyOwned));
+
+      const interrupted = createImporter({
+        adapter,
+        injectBody: async () => { throw new Error('interrupted publication'); },
+      });
+      await assert.rejects(interrupted.importBuy({ buyOrderId: 'buy-2' }), /interrupted publication/);
+      const pending = store.getAll().find((trade) => trade.buyOrderId === 'buy-2');
+      assert.equal(pending.bodyIntent.phase, 'pending');
+      const resumed = await call(IPC_CHANNELS.REGIME_MANUAL_TRADE_RESUME, { tradeId: pending.id });
+      assert.equal(resumed.success, true, resumed.error);
+      assert.equal(resumed.trade.status, STATUS.TP_PENDING);
+      assert.equal(resumed.trade.bodyIntent.phase, 'committed');
+      assert.equal(resumed.trade.bodyId, pending.bodyIntent.bodyId);
+      const saved = readRegimeStateFile().position.celestialBodies;
+      assert.deepEqual(saved.map((body) => body.id), [bodyId, resumed.trade.bodyId]);
+      assert.ok(saved.every((body) => body.tpOrderId === null));
+      assert.deepEqual(paperBodies, paperBefore);
+    });
+
     it('injects the body into a running engine instead of writing state to disk', async () => {
       const injected = [];
       const adapter = createFakeAdapter({ fillsByOrder: { 'buy-1': buyFills } });

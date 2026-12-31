@@ -617,6 +617,8 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
    */
   const getManualTradeImporter = (exchange, resolvedPair) => {
     const engine = regimeEngines.get(fundKey(exchange, resolvedPair));
+    // Paper positions are separate from the live ledger used by manual imports.
+    const liveEngine = engine && !engine.isDryRun ? engine : null;
     return createManualTradeImporter({
       exchange,
       pair: resolvedPair,
@@ -625,8 +627,8 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
       store: getManualTradeStore(exchange, resolvedPair),
       fundConfig: getFundConfig(exchange, resolvedPair),
       logger: logger(exchange, resolvedPair),
-      injectBody: engine?.injectBody ? (body) => engine.injectBody(body) : null,
-      extendBody: engine?.extendBody ? (bodyId, totals, buyOrderId) => engine.extendBody(bodyId, totals, buyOrderId) : null,
+      injectBody: liveEngine?.injectBody ? (body) => liveEngine.injectBody(body) : null,
+      extendBody: liveEngine?.extendBody ? (bodyId, totals, buyOrderId) => liveEngine.extendBody(bodyId, totals, buyOrderId) : null,
     });
   };
 

@@ -2131,13 +2131,21 @@ const createOperatorActions = ({
   };
 
   /**
-   * Inject an externally-created celestial body into the running engine.
-   * Syncs position aggregates, saves state, places TP, and saves again.
+   * Inject an externally-created body into the live engine once backup releases
+   * its fence. Syncs position aggregates, saves state, places TP, and saves again.
    * @param {Object} body - A body created via celestialHierarchy.createNewBody()
    * @returns {Promise<{success: boolean, bodyId?: string, tpPlaced?: boolean, error?: string}>}
    */
-  const injectBody = async (body) => {
+  const injectBody = (body) => engineLocks.withBackupFence(() => injectBodyFenced(body));
+
+  /**
+   * injectBody past the backup fence.
+   * @param {Object} body
+   * @returns {Promise<{success: boolean, bodyId?: string, tpPlaced?: boolean, error?: string}>}
+   */
+  const injectBodyFenced = async (body) => {
     if (!ctx.isRunning) return { success: false, error: 'Engine not running' };
+    if (ctx.isDryRun) return { success: false, error: 'Cannot inject a live body in dry-run mode' };
     positionState.celestialBodies = positionState.celestialBodies || [];
     // Defense in depth (issue #691): the caller (manual-trade-import's
     // importBuy) is expected to guard against re-injecting a body for a
@@ -2247,6 +2255,7 @@ const createOperatorActions = ({
    */
   const extendBodyFenced = async (bodyId, totals, buyOrderId) => {
     if (!ctx.isRunning) return { success: false, error: 'Engine not running' };
+    if (ctx.isDryRun) return { success: false, error: 'Cannot extend a live body in dry-run mode' };
     const body = (positionState.celestialBodies || []).find((b) => b.id === bodyId);
     if (!body) return { success: false, error: 'Body not found' };
     // One extend per body at a time (#752): a second caller (a recalc's

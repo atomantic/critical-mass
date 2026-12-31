@@ -87,23 +87,24 @@ const make = (overrides = {}) => {
     syncActiveCycleIdAfterRecalc: () => false, resyncLiveCycleCountersAfterRecalc: () => false,
     clearDustWaitLog: undefined,
     macroRegime: undefined,
+    isDryRun: false,
     ...overrides,
   };
   const {
     exchange, pair, productId, baseCurrency, fundLabel, config, logger, positionState: corePositionState, fillLedger,
     engineLocks: coreEngineLocks, pendingMergeTpOrders, tpPlacementInFlight, orphanGate, getAdapter, getOrderExecutor, getPriceIncrement,
-    lookupOrNull, cancelBodyTpForReplace, placeBodyTp, saveLiveState, clearDustWaitLog, macroRegime,
+    lookupOrNull, cancelBodyTpForReplace, placeBodyTp, saveLiveState, clearDustWaitLog, macroRegime, isDryRun,
     ...specific
   } = deps;
   const ctx = {
     exchange, pair, productId, baseCurrency, fundLabel, config, logger, positionState: corePositionState, fillLedger,
     engineLocks: coreEngineLocks, pendingMergeTpOrders, tpPlacementInFlight, orphanGate, getAdapter, getOrderExecutor, getPriceIncrement,
-    lookupOrNull, cancelBodyTpForReplace, placeBodyTp, saveLiveState, clearDustWaitLog, macroRegime,
+    lookupOrNull, cancelBodyTpForReplace, placeBodyTp, saveLiveState, clearDustWaitLog, macroRegime, isDryRun,
     get isRunning() { return live.isRunning; },
     get marketState() { return live.marketState; },
     get cycleResetGeneration() { return live.cycleResetGeneration; },
   };
-  return { api: createOperatorActions({ ctx, ...specific }), calls, positionState, live };
+  return { api: createOperatorActions({ ctx, ...specific }), calls, positionState, live, locks };
 };
 
 describe('createOperatorActions (issue #1978)', () => {
@@ -132,6 +133,43 @@ describe('createOperatorActions (issue #1978)', () => {
     assert.deepEqual(await api.injectBody(body('buy-1', 0.01, 100)), { success: false, error: 'Engine not running' });
     assert.deepEqual(await api.extendBody('b', { assetQty: 1, costBasis: 100, avgPrice: 100 }, 'buy-1'),
       { success: false, error: 'Engine not running' });
+  });
+
+  it('refuses live body injection and extension in dry-run mode', async () => {
+    const placeBodyTp = mock.fn(async () => true);
+    const { api, calls, positionState } = make({ isDryRun: true, placeBodyTp });
+    const paperBody = body('paper-buy', 0.01, 100);
+    positionState.celestialBodies = [paperBody];
+    const before = structuredClone(positionState);
+
+    assert.deepEqual(await api.injectBody(body('live-buy', 0.01, 100)),
+      { success: false, error: 'Cannot inject a live body in dry-run mode' });
+    assert.deepEqual(await api.extendBody(paperBody.id, { assetQty: 0.02, costBasis: 2, avgPrice: 100 }, 'paper-buy'),
+      { success: false, error: 'Cannot extend a live body in dry-run mode' });
+    assert.deepEqual(positionState, before);
+    assert.equal(calls.includes('saveLiveState'), false);
+    assert.equal(placeBodyTp.mock.callCount(), 0);
+  });
+
+  it('parks body injection during backup and saves the body before placing its TP', async () => {
+    const steps = [];
+    const saveLiveState = mock.fn(() => { steps.push('save'); });
+    const placeBodyTp = mock.fn(async () => { steps.push('place'); return true; });
+    const { api, locks, positionState } = make({ saveLiveState, placeBodyTp });
+    const imported = body('live-buy', 0.01, 100);
+    locks.holdBackupFence();
+    const injection = api.injectBody(imported);
+    try {
+      await new Promise((resolve) => setImmediate(resolve));
+      assert.deepEqual(positionState.celestialBodies, []);
+      assert.deepEqual(steps, []);
+    } finally {
+      locks.releaseBackupFence();
+    }
+
+    assert.deepEqual(await injection, { success: true, bodyId: imported.id, tpPlaced: true });
+    assert.deepEqual(positionState.celestialBodies, [imported]);
+    assert.deepEqual(steps, ['save', 'place', 'save']);
   });
 
   it('runs each action under the lock or fence it used inside the engine', async () => {

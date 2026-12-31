@@ -9,20 +9,28 @@ const { createPriceSources } = require('../src/updown/price-source')
 const io = { to: () => ({ emit: () => {} }) }
 
 // Real signal engine (stability/flush state) with a fake file store, so loadState is exercised.
-const makeService = (files) => createUpDownService(io, {
+const makeService = (files, options = {}) => {
+  let priceSource = options.priceSource ?? 'coinbase'
+  /** @type {{resets: number, metrics: Record<string, any>}} */
+  const scorecardState = { resets: 0, metrics: { byWindow: { '1m': { total: 7 } } } }
+  const service = createUpDownService(io, {
   readJSON: (file, fallback) => (file in files ? structuredClone(files[file]) : fallback),
   writeJSON: (file, state) => { files[file] = structuredClone(state) },
   DATA_DIR: '/tmp/updown-load-state-restore',
-  priceSources: createPriceSources({ candleCache: { getCandles: () => [], isSeeded: () => true }, cryptocomCandles: null }),
-  getPriceSource: () => 'coinbase',
+  priceSources: createPriceSources({ candleCache: { getCandles: () => [], isSeeded: () => true }, cryptocomCandles: { getCandles: () => [], isSeeded: () => true, isSubstituteLatest: () => false, getStatus: () => ({ substitutesLastHour: 0 }) } }),
+  getPriceSource: () => priceSource,
+  setPriceSource: (next) => { priceSource = next },
   createScorecard: () => ({
     start: () => Promise.resolve(),
     stop: () => {},
-    getMetrics: () => ({ byWindow: {} }),
+    getMetrics: () => scorecardState.metrics,
+    resetHistory: () => { scorecardState.resets++; scorecardState.metrics = { byWindow: {} } },
     recordPrediction: () => {},
     recordPerpFill: () => {},
   }),
-})
+  })
+  return { service, scorecardState, setPriceSource: (next) => { priceSource = next } }
+}
 
 const seed = (service) => {
   service.setContract({ expiry: Date.now() + 60_000, target: 120, stop: 90, range: 5, direction: 'up' })
@@ -32,7 +40,7 @@ const seed = (service) => {
 describe('UpDown loadState replaces in-memory state (restore reload)', () => {
   it('loads the restored position without starting a stopped service', async (t) => {
     const files = {}
-    const service = makeService(files)
+    const { service } = makeService(files)
     t.after(() => service.stop())
     seed(service)
     const [writer] = updownLifecycle(service, { isMaintenanceActive: () => false, log: () => {}, track: task => task }).writers()
@@ -104,7 +112,7 @@ describe('UpDown loadState replaces in-memory state (restore reload)', () => {
   ])) {
     it(`clears pre-restore state when the ${name}`, async () => {
       const files = {}
-      const service = makeService(files)
+      const { service } = makeService(files)
       seed(service)
       assert.ok(service.getStatus().position)
 
@@ -130,7 +138,7 @@ describe('UpDown loadState replaces in-memory state (restore reload)', () => {
 
   it('applies a restored position over a different in-memory one', async () => {
     const files = {}
-    const service = makeService(files)
+    const { service } = makeService(files)
     seed(service)
     service.stop()
     const [key] = Object.keys(files)
@@ -140,12 +148,51 @@ describe('UpDown loadState replaces in-memory state (restore reload)', () => {
     assert.equal(service.getStatus().position.entryPrice, 50)
     service.stop()
   })
+
+  it('reloads a restored source, clears source ticks and scorecard history while stopped', async (t) => {
+    const files = {}
+    const { service, scorecardState, setPriceSource } = makeService(files)
+    t.after(() => service.stop())
+    seed(service)
+    service.stop()
+    files['/tmp/updown-load-state-restore/updown-state.json'] = {
+      priceSource: 'cryptocom',
+      position: { entryPrice: 200, contracts: 1, direction: 'down' },
+    }
+    // Simulate a config.json restored alongside the state file.
+    setPriceSource('cryptocom')
+    service.reloadState()
+
+    assert.equal(service.getStatus().running, false)
+    assert.equal(service.getStatus().priceSource, 'cryptocom')
+    assert.equal(service.getSourceInfo().stateSource, 'cryptocom')
+    assert.equal(service.getStatus().position.entryPrice, 200)
+    assert.equal(scorecardState.resets, 1)
+    assert.deepEqual(scorecardState.metrics, { byWindow: {} })
+  })
+
+  it('re-reads the configured source when the restored backup has no UpDown state file', async (t) => {
+    const files = {}
+    const { service, setPriceSource } = makeService(files)
+    t.after(() => service.stop())
+    seed(service)
+    service.stop()
+    delete files['/tmp/updown-load-state-restore/updown-state.json']
+
+    setPriceSource('cryptocom')
+    service.reloadState()
+    service.setPosition({ entryPrice: 80, contracts: 1, direction: 'up' })
+
+    assert.equal(service.getStatus().priceSource, 'cryptocom')
+    assert.equal(service.getSourceInfo().stateSource, 'cryptocom')
+    assert.equal(files['/tmp/updown-load-state-restore/updown-state.json'].priceSource, 'cryptocom')
+  })
 })
 
 describe('UpDown state format version (#1397)', () => {
   it('stamps the persisted state and reloads it', () => {
     const files = {}
-    const service = makeService(files)
+    const { service } = makeService(files)
     seed(service)
     service.stop()
     const [key] = Object.keys(files)
