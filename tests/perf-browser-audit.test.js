@@ -148,20 +148,15 @@ describe('real disposable browser fixture', () => {
   it('cleans owned gateway, engines and storage after enrollment setup fails', async t => {
     const fs = require('node:fs');
     const { startBrowserFixture } = require('../scripts/lib/perf-browser-fixture');
-    const mkdtemp = fs.mkdtempSync;
-    let dir;
-    t.mock.method(fs, 'mkdtempSync', function (...args) {
-      dir = mkdtemp.apply(this, args);
-      return dir;
-    });
+    const fixtureDir = captureTempDir(t);
     // Only the fixture's enrollment request fails; its sign-in probes pass through.
     const realFetch = globalThis.fetch;
     t.mock.method(globalThis, 'fetch', (url, init) => (init?.method === 'PUT' && String(url).endsWith('/api/auth/password')
       ? Promise.resolve(new Response('{}', { status: 500 }))
       : realFetch(url, init)));
     await assert.rejects(startBrowserFixture(options), /fixture enrollment failed/);
-    assert.ok(dir);
-    assert.equal(fs.existsSync(dir), false);
+    assert.ok(fixtureDir());
+    assert.equal(fs.existsSync(fixtureDir()), false);
   });
 
   it('stops the in-flight UI build and removes its copy when aborted', async t => {
@@ -178,30 +173,20 @@ describe('real disposable browser fixture', () => {
     });
     const marker = path.join(root, 'building');
     const viteBin = hangingBuild(root, marker);
-    const mkdtemp = fs.mkdtempSync;
-    let dir;
-    t.mock.method(fs, 'mkdtempSync', function (...args) {
-      dir = mkdtemp.apply(this, args);
-      return dir;
-    });
+    const fixtureDir = captureTempDir(t);
     const controller = new AbortController();
     const started = assert.rejects(startBrowserFixture({ viteBin, signal: controller.signal }), { name: 'AbortError' });
     pid = Number(await waitForFile(marker));
     controller.abort();
     await started;
     assert.equal(isProcessRunning(pid), false);
-    assert.equal(fs.existsSync(dir), false);
+    assert.equal(fs.existsSync(fixtureDir()), false);
   });
 
   it('stops a gateway that just started and removes its copy when aborted', async t => {
     const fs = require('node:fs');
     const { startBrowserFixture } = require('../scripts/lib/perf-browser-fixture');
-    const mkdtemp = fs.mkdtempSync;
-    let dir;
-    t.mock.method(fs, 'mkdtempSync', function (...args) {
-      dir = mkdtemp.apply(this, args);
-      return dir;
-    });
+    const fixtureDir = captureTempDir(t);
     const controller = new AbortController();
     const realFetch = globalThis.fetch;
     let sessionUrl;
@@ -212,9 +197,18 @@ describe('real disposable browser fixture', () => {
     });
     await assert.rejects(startBrowserFixture({ ...options, signal: controller.signal }), { name: 'AbortError' });
     await assert.rejects(realFetch(sessionUrl), 'the gateway must no longer listen');
-    assert.equal(fs.existsSync(dir), false);
+    assert.equal(fs.existsSync(fixtureDir()), false);
   });
 });
+
+/** The last temp directory the code under test creates from here on, which it never returns when it fails. */
+function captureTempDir(t) {
+  const fs = require('node:fs');
+  const mkdtemp = fs.mkdtempSync;
+  let dir;
+  t.mock.method(fs, 'mkdtempSync', function (...args) { return (dir = mkdtemp.apply(this, args)); });
+  return () => dir;
+}
 
 /** A stand-in Vite CLI that reports its pid and never finishes. */
 function hangingBuild(root, marker) {

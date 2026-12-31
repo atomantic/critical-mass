@@ -1566,8 +1566,7 @@ const createManualTradeImporter = ({
     if (Math.abs(buyRemainder) > SIZE_EPSILON && !keepRemainderAsReserves) {
       fillLedger.recordBuyConsumption(buyOrderId, sellOrderId, Math.min(buyTotals.totalSize, sellTotals.totalSize));
     }
-    // Link buy fills to their sell so the cycle is closed for P&L. This write
-    // persists the ingested fills, the link, and any consumption record together.
+    // Link buy fills to their sell so the cycle is closed for P&L.
     fillLedger.annotateFillsByOrderId(buyOrderId, { sellOrderId });
     fillLedger.persist();
 

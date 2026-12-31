@@ -832,6 +832,7 @@ const createGeminiAdapter = (keysPath = null, { sleep = defaultSleep, random = M
 
   // The newest bar returned is always a finished one, unlike Coinbase and Crypto.com.
   adapter.closedCandlesOnly = true;
+  adapter.ignoresCandleRange = true;
 
   /**
    * Get historical price candles

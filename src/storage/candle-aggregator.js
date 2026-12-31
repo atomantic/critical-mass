@@ -466,10 +466,29 @@ const METRICS_OVERLAP_SEC = 180;
 /** A newest bar older than this is refetched as a whole window. */
 const METRICS_MAX_LAG_MS = 300_000;
 
-/** @param {{timestamp: number}[]} bars - Oldest first @returns {boolean} No minute is missing between them */
-const isUnbroken = (bars) => bars.every(
-  (c, i) => i === 0 || c.timestamp - bars[i - 1].timestamp === TIMEFRAMES['1m'].intervalMs
-);
+/**
+ * @param {{timestamp: number}[]} bars - Oldest first
+ * @param {number} barMs
+ * @returns {boolean} No bar is missing between them
+ */
+const isUnbroken = (bars, barMs) => bars.every((c, i) => i === 0 || c.timestamp - bars[i - 1].timestamp <= barMs);
+
+/**
+ * Held bars with a freshly read tail merged in, or null when the two do not connect.
+ * The tail must re-read the newest held bar: otherwise its unfinished close stays in
+ * use, and an empty or older-only reply would pass the held bars off as a fresh read.
+ * @template {{timestamp: number}} T
+ * @param {T[]} held - Oldest first, not empty
+ * @param {T[]} tail - Any order
+ * @param {number} barMs
+ * @returns {T[] | null} Oldest first
+ */
+const joinTail = (held, tail, barMs) => {
+  const newest = held[held.length - 1].timestamp;
+  if (!tail.some(c => c.timestamp === newest)) return null;
+  const merged = upsertCandles(held, tail);
+  return isUnbroken(merged.filter(c => c.timestamp >= newest), barMs) ? merged : null;
+};
 
 /**
  * A rolling 4 h window of 1-minute candles for one fund, for the live volatility
@@ -525,8 +544,7 @@ const createRollingCandleWindow = () => {
       const tail = await fetchFrom(Math.max(windowStart, Math.floor(newest / 1000) - METRICS_OVERLAP_SEC));
       // No tail is no news: report nothing rather than recompute from the held bars.
       if (!tail.length) return { candles1m: [], candles5m: [] };
-      const joins = tail.some(c => c.timestamp === newest) && isUnbroken(tail);
-      if (joins) next = upsertCandles(held, tail).filter(c => c.timestamp >= windowStart * 1000);
+      next = joinTail(held, tail, TIMEFRAMES['1m'].intervalMs)?.filter(c => c.timestamp >= windowStart * 1000) ?? null;
     }
     next ??= await fetchFrom(windowStart);
     // A run that outlived a stop must not overwrite what the next run computed.
@@ -534,7 +552,7 @@ const createRollingCandleWindow = () => {
     // Whole: it reaches back to the window start (give or take a minute) without holes.
     const reachesStart = next.length > 0
       && next[0].timestamp < windowStart * 1000 + 2 * TIMEFRAMES['1m'].intervalMs;
-    if (reachesStart && isUnbroken(next)) bars = next;
+    if (reachesStart && isUnbroken(next, TIMEFRAMES['1m'].intervalMs)) bars = next;
 
     const fiveMinutes = TIMEFRAMES['5m'].intervalMs;
     // Matching each exchange's own 5m query: it starts at the first bucket opening
@@ -558,6 +576,7 @@ module.exports = {
   createRollingCandleWindow,
   aggregateCandles,
   upsertCandles,
+  joinTail,
   floorTimestamp,
   TIMEFRAMES,
   TIMEFRAME_KEYS,

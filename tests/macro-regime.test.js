@@ -1026,21 +1026,25 @@ describe('createMacroRegime: candle reuse', () => {
   const hourly = () => series(HOUR_MS, 500);
   const daily = () => series(DAY_MS, 400);
 
-  /** An exchange that honors the requested range unless `ignoreRange` (Gemini). */
+  /** Gemini sends its whole history whatever the range, and only finished bars. */
+  const GEMINI = { ignoresCandleRange: true, closedCandlesOnly: true };
+
+  /** An exchange that honors the requested range and includes the forming bar, unless `traits` say otherwise. */
   const exchange = ({
-    ignoreRange = false,
+    traits = /** @type {Partial<typeof GEMINI>} */ ({}),
     edit = (/** @type {{timestamp: number, close: number}[]} */ bars, /** @type {{start: number, end: number}} */ _range) => bars,
   } = {}) => {
     const calls = [];
     const getCandles = async (_pair, start, end, granularity) => {
       calls.push({ granularity, start, end });
-      const all = granularity === 'ONE_HOUR' ? hourly() : daily();
-      const bars = ignoreRange ? all : all.filter(c => c.timestamp >= start * 1000 && c.timestamp <= end * 1000);
+      const published = granularity === 'ONE_HOUR' ? hourly() : daily();
+      const all = traits.closedCandlesOnly ? published.slice(0, -1) : published;
+      const bars = traits.ignoresCandleRange ? all : all.filter(c => c.timestamp >= start * 1000 && c.timestamp <= end * 1000);
       return edit(bars, { start, end }).reverse();
     };
     /** Hours of history each request of a granularity asked for. */
     const spans = (granularity) => calls.filter(c => c.granularity === granularity).map(c => (c.end - c.start) / 3600);
-    return { calls, spans, adapter: exchangeAdapterFixture({ getCandles }) };
+    return { calls, spans, adapter: exchangeAdapterFixture({ getCandles, ...traits }) };
   };
 
   const macro = (name, adapter, overrides = {}, hooks) => createMacroRegime(name, defaultConfig({
@@ -1082,11 +1086,11 @@ describe('createMacroRegime: candle reuse', () => {
   /** The store's copy of today was written an hour ago, so its close trails the market. */
   const staleToday = () => daily().map((c, i, all) => (i === all.length - 1 ? { ...c, close: c.close - 90 } : c));
 
-  for (const { name, options } of [{ name: 'coinbase', options: {} }, { name: 'gemini', options: { ignoreRange: true } }]) {
+  for (const { name, options } of [{ name: 'coinbase', options: {} }, { name: 'gemini', options: { traits: GEMINI } }]) {
     it(`scores the stored days exactly as a direct fetch does, without a ONE_DAY call (${name})`, async (t) => {
       mockClock(t);
       const { computeDepressionScore } = require('../src/regime/depression-score');
-      const history = { candles: staleToday() };
+      const history = { candles: name === 'gemini' ? daily().slice(0, -1) : staleToday() };
       const before = structuredClone(history.candles);
       const source = exchange(options);
       const { regime } = await withStore(t, name, source.adapter, history);
@@ -1096,7 +1100,8 @@ describe('createMacroRegime: candle reuse', () => {
       assert.deepEqual(source.spans('ONE_DAY'), []);
       assert.deepEqual(history.candles, before, 'the store candles are not mutated');
       const { cache: _cache, ...bias } = regime.getState().longTermBias;
-      assert.deepEqual(bias, computeDepressionScore(hourly().at(-1).close, /** @type {any} */ (history.candles)));
+      const price = hourly().at(name === 'gemini' ? -2 : -1).close; // the newest hourly close published
+      assert.deepEqual(bias, computeDepressionScore(price, /** @type {any} */ (history.candles)));
     });
   }
 
@@ -1119,6 +1124,32 @@ describe('createMacroRegime: candle reuse', () => {
     history.candles = daily();
     await regime.update();
     assert.equal(source.spans('ONE_DAY').length, 1, 'the refreshed store serves again');
+  });
+
+  it('fetches days directly on Gemini after UTC midnight until the store holds the finished day', async (t) => {
+    mockClock(t);
+    const history = { candles: daily().slice(0, -1) };
+    const source = exchange({ traits: GEMINI });
+    const { regime } = await withStore(t, 'gemini', source.adapter, history);
+    assert.deepEqual(source.spans('ONE_DAY'), []);
+
+    t.mock.timers.setTime(NOW + 12 * HOUR_MS);
+    await regime.update();
+    assert.equal(source.spans('ONE_DAY').length, 1);
+    assert.deepEqual(signal(regime.getState()), signal(await fresh('gemini', { traits: GEMINI })));
+
+    history.candles = daily().slice(0, -1);
+    await regime.update();
+    assert.equal(source.spans('ONE_DAY').length, 1, 'the refreshed store serves again');
+  });
+
+  it('scores from a direct fetch while a cold store is still filling', async (t) => {
+    mockClock(t);
+    const history = { candles: [], health: 'empty', refresh: () => new Promise(() => {}) };
+    const source = exchange();
+    const { regime } = await withStore(t, 'coinbase', source.adapter, history);
+    assert.equal(source.spans('ONE_DAY').length, 1);
+    assert.deepEqual(signal(regime.getState()), signal(await fresh('coinbase')));
   });
 
   it('fetches days directly while the store holds less than the whole window', async (t) => {
@@ -1174,13 +1205,13 @@ describe('createMacroRegime: candle reuse', () => {
 
   it('keeps the whole Gemini history in the EMAs on warm polls', async (t) => {
     mockClock(t);
-    const source = exchange({ ignoreRange: true });
+    const source = exchange({ traits: GEMINI });
     const regime = macro('gemini', source.adapter);
     await regime.update();
     t.mock.timers.setTime(NOW + HOUR_MS);
     await regime.update();
-    assert.deepEqual(signal(regime.getState()), signal(await fresh('gemini', { ignoreRange: true })));
-    assert.equal(regime.getState().candles.hourly, 500);
+    assert.deepEqual(signal(regime.getState()), signal(await fresh('gemini', { traits: GEMINI })));
+    assert.equal(regime.getState().candles.hourly, 499, 'every finished bar, not just the window');
   });
 
   it('refetches the full window after a long pause, a gap in the tail, and stop()', async (t) => {
