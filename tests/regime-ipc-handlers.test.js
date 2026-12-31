@@ -697,7 +697,7 @@ describe('regime manual-trade IPC', () => {
   const trades = [{ id: 'trade-1', status: 'pending' }];
   const cases = [
     [IPC_CHANNELS.REGIME_MANUAL_TRADE_RESUME, 'resumeBodyImport', { tradeId: 'trade-1' }, []],
-    [IPC_CHANNELS.REGIME_MANUAL_TRADE_CHECK, 'checkPendingBuy', { tradeId: 'trade-1' }, ['body', 'recovery']],
+    [IPC_CHANNELS.REGIME_MANUAL_TRADE_CHECK, 'checkPendingBuy', { tradeId: 'trade-1' }, []],
     [IPC_CHANNELS.REGIME_MANUAL_TRADE_RETRY, 'retryRecovery',
       { tradeId: 'trade-1', existingBuyOrderId: 'replacement-buy' }, ['body', 'recovery']],
   ];

@@ -1,12 +1,15 @@
 import { SIZE_EPSILON } from '../../../../shared/cycle-pairing.mjs'
 
 // A sell-first recovery the operator still has to see through (issue #1034):
-// its buy is live, or it left the book before covering the whole sell.
-export const isOutstandingRecovery = (trade) => trade.status === 'buy_pending' || trade.status === 'buy_cancelled'
+// its buy is unconfirmed, live, or left the book before covering the whole sell.
+export const isPendingRecoveryIntent = (trade) =>
+  trade.tradeType === 'sell_first' && trade.status !== 'dismissed' && Boolean(trade.recoveryIntent)
+export const isOutstandingRecovery = (trade) =>
+  trade.status === 'buy_pending' || trade.status === 'buy_cancelled' || isPendingRecoveryIntent(trade)
 export const isPendingBodyImport = (trade) => trade.tradeType === 'buy_first' && trade.bodyIntent?.phase === 'pending'
 export const needsAttention = (trade) => isOutstandingRecovery(trade) || isPendingBodyImport(trade)
 export const canContinueRecovery = (trade) =>
-  trade.tradeType === 'sell_first' && (trade.status === 'buy_cancelled' || trade.status === 'sell_recorded')
+  trade.tradeType === 'sell_first' && !trade.recoveryIntent && (trade.status === 'buy_cancelled' || trade.status === 'sell_recorded')
 
 // The records the server lets the operator delete (issue #3089): a pair, a
 // recorded sell or a dismissed trade, never one whose buy may be live.

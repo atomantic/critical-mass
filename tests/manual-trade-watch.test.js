@@ -9,6 +9,7 @@ const assert = require('node:assert/strict');
 const { createIsolatedDataDir } = require('./test-data-dir');
 const isolatedData = createIsolatedDataDir('cm-manual-trade-watch');
 
+const { LIFECYCLE } = require('../src/regime/regime-state-store');
 const { createRegimeEngine } = require('../src/regime/regime-engine');
 const { createManualTradeStore, STATUS } = require('../src/ledger/manual-trade-store');
 const { createManualTradeImporter } = require('../src/ledger/manual-trade-import');
@@ -23,11 +24,17 @@ after(() => {
 
 const logger = { info: () => {}, warn: () => {}, error: () => {} };
 
-/** A running engine whose fund has one sell-first trade with a pending recovery buy. */
-const setup = (pair, orderStatus) => {
+/**
+ * A running engine whose fund has one sell-first manual recovery.
+ * @param {string} pair
+ * @param {{status: string, filledSize: number}} orderStatus
+ * @param {{findOrderByClientOrderId?: () => Promise<{orderId: string, status: string, filledSize: number}>}} [options]
+ */
+const setup = (pair, orderStatus, { findOrderByClientOrderId = undefined } = {}) => {
   let clock = 1_000_000;
   const calls = { getOrder: 0 };
   const adapter = {
+    findOrderByClientOrderId,
     getOrder: async () => {
       calls.getOrder += 1;
       return { side: 'buy', productId: pair, ...orderStatus };
@@ -42,11 +49,16 @@ const setup = (pair, orderStatus) => {
     sellOrderId: `${pair}-sell`, sellPrice: 100000, sellSize: 1, sellQuoteAmount: 100000,
     sellTimestamp: 1, sellFillTradeIds: [],
   });
-  store.recordRecoveryBuy(sell.id, 'recovery-1', 90000, 1);
+  if (findOrderByClientOrderId) {
+    store.recordRecoveryIntent(sell.id, { productId: pair, price: 90000, size: 1 });
+  } else {
+    store.recordRecoveryBuy(sell.id, 'recovery-1', 90000, 1);
+  }
 
   /** @type {any} */
   let engine;
   engine = createRegimeEngine('coinbase', pair, { dryRun: false, productId: pair }, {
+    getManualTradeStore: () => store,
     settlePendingManualTrades: createPendingManualTradeSettler({
       getStore: () => store,
       getImporter: () => createManualTradeImporter({
@@ -90,6 +102,50 @@ describe('pending manual trades on the reconcile tick (#3090)', () => {
     assert.equal(t.engine.getFillLedger().getFillsForOrder('recovery-1').length, 1);
     assert.deepEqual(t.events.map((e) => e.type), ['manual_recovery_filled']);
     assert.equal(t.calls.getOrder, 1);
+  });
+
+  it('settles an unconfirmed recovery so an empty draining fund can close', async () => {
+    let exchangeAvailable = false;
+    let lookups = 0;
+    const t = setup('__watch_unconfirmed__', { status: 'FILLED', filledSize: 1 }, {
+      findOrderByClientOrderId: async () => {
+        lookups += 1;
+        if (!exchangeAvailable) throw new Error('Exchange unavailable');
+        return { orderId: 'recovery-1', status: 'FILLED', filledSize: 1 };
+      },
+    });
+    const position = t.engine._test.getPositionState();
+    position.lifecycle = LIFECYCLE.DRAINING;
+    try {
+      await t.engine._test.reconcileThenEnsureTp();
+      assert.equal(position.lifecycle, LIFECYCLE.DRAINING);
+      assert.equal(t.store.getById(t.tradeId)?.status, STATUS.SELL_RECORDED);
+      assert.ok(t.store.getById(t.tradeId)?.recoveryIntent);
+
+      exchangeAvailable = true;
+      t.advance(59_000);
+      await t.engine._test.reconcileThenEnsureTp();
+      assert.equal(lookups, 1);
+      t.advance(1_000);
+      await t.engine._test.reconcileThenEnsureTp();
+
+      assert.equal(lookups, 2);
+      assert.equal(t.store.getById(t.tradeId)?.status, STATUS.COMPLETED);
+      assert.equal(t.store.getById(t.tradeId)?.recoveryIntent, null);
+      assert.equal(t.engine.getFillLedger().getFillsForOrder('recovery-1').length, 1);
+      assert.equal(position.lifecycle, LIFECYCLE.CLOSED);
+    } finally {
+      t.done();
+    }
+  });
+
+  it('skips dismissed trades with a recovery intent', async () => {
+    const settle = createPendingManualTradeSettler({
+      getStore: () => ({ getAll: () => [{ id: 'dismissed', status: STATUS.DISMISSED, recoveryIntent: { clientOrderId: 'old' } }] }),
+      getImporter: () => assert.fail('a dismissed trade should not be checked'),
+      logger,
+    });
+    await settle();
   });
 
   it('announces a cancelled recovery buy once', async () => {

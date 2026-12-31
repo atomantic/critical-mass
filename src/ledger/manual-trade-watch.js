@@ -4,9 +4,9 @@
  *
  * The engine calls the returned function after each reconcile tick. It runs the
  * importer's `checkPendingBuy` (the Check Status action) for every pending
- * recovery buy and managed take-profit, so a buy that filled overnight is
- * booked and announced without an operator click. The importer's per-order
- * locks make this safe beside a concurrent Check Status.
+ * recovery buy, unconfirmed recovery placement and managed take-profit. A buy
+ * that filled overnight is booked and announced without an operator click.
+ * The importer's per-order locks make this safe beside a concurrent Check Status.
  */
 
 const { STATUS } = require('./manual-trade-store');
@@ -16,7 +16,7 @@ const DEFAULT_CONCURRENCY = 4;
 
 /**
  * @param {Object} deps
- * @param {() => {getAll: () => Array<{id: string, status: string}>}} deps.getStore
+ * @param {() => {getAll: () => Array<{id: string, status: string, recoveryIntent?: unknown}>}} deps.getStore
  * @param {() => {checkPendingBuy: (payload: {tradeId: string}) => Promise<unknown>}} deps.getImporter
  * @param {{warn: (message: string, data?: Object) => void}} deps.logger
  * @param {() => number} [deps.now]
@@ -33,7 +33,9 @@ const createPendingManualTradeSettler = ({ getStore, getImporter, logger, now = 
 
   const checkDue = async (isRunning) => {
     if (!isRunning()) return;
-    const due = getStore().getAll().filter((trade) => (trade.status === STATUS.BUY_PENDING || trade.status === STATUS.TP_PENDING)
+    const due = getStore().getAll().filter((trade) => (trade.status === STATUS.BUY_PENDING
+      || trade.status === STATUS.TP_PENDING
+      || (trade.status !== STATUS.DISMISSED && Boolean(trade.recoveryIntent)))
       && now() - (checkedAt.get(trade.id) ?? -Infinity) >= CHECK_INTERVAL_MS);
     if (!due.length) return;
 
