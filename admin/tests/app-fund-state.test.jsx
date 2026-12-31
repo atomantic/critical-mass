@@ -215,8 +215,8 @@ it('keeps fund-view navigation reachable beside the populated running dry-run co
   const tabs = await screen.findByRole('navigation', { name: 'Fund views' })
   // Status is read once the fund list has named the fund, after the tabs render.
   await screen.findByText('Dry-Run')
-  for (const label of ['Dashboard', 'Transactions', 'Config', 'API Keys', 'Logs']) {
-    expect(screen.getByRole('link', { name: label })).toBeTruthy()
+  for (const label of ['Dashboard', 'Transactions', 'Config', 'API Keys', 'Logs', 'Backups']) {
+    expect(within(tabs).getByRole('link', { name: label })).toBeTruthy()
   }
   // There are no Charts or Cost Basis tabs: both live on the Dashboard.
   expect(screen.queryByRole('link', { name: 'Charts' })).toBeNull()
@@ -227,7 +227,7 @@ it('keeps fund-view navigation reachable beside the populated running dry-run co
   for (const label of ['Reset', 'Close Fund', 'Stop']) {
     expect(screen.getByRole('button', { name: label, exact: true })).toBeTruthy()
   }
-  expect(tabs.querySelectorAll('a')).toHaveLength(5)
+  expect(tabs.querySelectorAll('a')).toHaveLength(6)
 
   for (const [label, route] of [['Config', 'config'], ['Logs', 'logs']]) {
     fireEvent.click(screen.getByRole('link', { name: label }))

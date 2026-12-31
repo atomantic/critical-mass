@@ -43,6 +43,7 @@ const {
   checkFundStateRestorePreconditionsAsync,
   finalizeFundStateBackupAsync,
   getNewestFundStateBackupTimeAsync,
+  isSafeFundStateSegment,
   listFundStateBackupsAsync,
   pruneFundStateBackupsAsync,
   restoreFundStateBackupAsync,
@@ -497,6 +498,7 @@ module.exports = {
   stageRestore,
   applyStagedAsync,
   checkFundStateRestorePreconditionsAsync,
+  isSafeFundStateSegment,
   inspectBackup,
   MANIFEST_FILENAME,
 };

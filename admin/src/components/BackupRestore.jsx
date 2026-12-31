@@ -14,8 +14,10 @@ import { FormCheckbox, FormInput, FormSelect } from './ui/FormControls'
 import { useDraftConfig } from '../hooks/useDraftConfig'
 import { useContext, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { RouterContext } from '../lib/routerContext'
+import { Link } from '../lib/router'
 import { formatBytes, formatDateTime } from '../utils/format.mjs'
 import { plural } from '../utils/plural.mjs'
+import { pairQuery } from '../utils/api'
 import { apiGet, apiPost, apiPut, apiDelete, describeMutationFailure } from '../utils/apiClient'
 import { formatExchangeName } from './exchangeStyles'
 import { formatHttpStatusError, formatOperatorErrorText, formatOperatorReason } from '../utils/formatOperatorError.mjs'
@@ -49,6 +51,26 @@ function fundKeyOf(exchange, pair) {
 
 function fundLabelOf(exchange, pair) {
   return `${exchange} · ${pair}`
+}
+
+function parseFundKey(fundKey) {
+  if (!fundKey) return null
+  const slashIndex = fundKey.indexOf('/')
+  if (slashIndex <= 0 || slashIndex === fundKey.length - 1) return null
+  return {
+    exchange: fundKey.slice(0, slashIndex),
+    pair: fundKey.slice(slashIndex + 1),
+  }
+}
+
+function fundDashboardPath(exchange, pair) {
+  return `/${encodeURIComponent(exchange)}/${encodeURIComponent(pair)}`
+}
+
+function FundLink({ to, className, children }) {
+  const router = useContext(RouterContext)
+  if (router) return <Link to={to} className={className}>{children}</Link>
+  return <a href={to} className={className}>{children}</a>
 }
 
 // Accessible name of a row's "Restore Fund State" button, which repeats per row.
@@ -269,6 +291,7 @@ function BackupRestore() {
   const backups = useMemo(() => data?.backups || [], [data?.backups])
   const fundStateBackups = useMemo(() => data?.fundStateBackups || [], [data?.fundStateBackups])
   const savedConfig = data ? data.config || {} : null
+  const selectedFundParts = useMemo(() => parseFundKey(selectedFund), [selectedFund])
 
   const fundFilterOptions = useMemo(() => {
     const byKey = new Map()
@@ -353,6 +376,10 @@ function BackupRestore() {
   // Kinds whose latest scheduled run failed; the server clears each on its next success.
   const schedulerFailures = Object.entries(data?.schedulerStatus ?? {}).filter(([, status]) => status?.lastFailure)
   const [creating, setCreating] = useState(false)
+  const [creatingSnapshot, setCreatingSnapshot] = useState(false)
+  const [restoredFundBanner, setRestoredFundBanner] = useState(null)
+  const restoredBannerGenerationRef = useRef(0)
+  const [startingRestoredFund, setStartingRestoredFund] = useState(false)
   const notify = useNotify()
   const { removeToast } = useToast()
   // Sticky "check engine status" warning from the last backup; superseded (and
@@ -381,11 +408,15 @@ function BackupRestore() {
   const backupActionBusy = isBusy(BACKUP_MUTATION_LOCK)
   const lockNotice = restoring || fundStateRestoring
     ? 'Restore in progress — backup actions are temporarily locked'
-    : creating
-      ? 'Backup in progress — backup actions are temporarily locked'
-      : deleting
-        ? 'Deletion in progress — backup actions are temporarily locked'
-        : null
+    : startingRestoredFund
+      ? 'Starting restored fund — backup actions are temporarily locked'
+      : creating
+        ? 'Backup in progress — backup actions are temporarily locked'
+        : creatingSnapshot
+          ? 'Snapshot in progress — backup actions are temporarily locked'
+          : deleting
+            ? 'Deletion in progress — backup actions are temporarily locked'
+            : null
 
   // A deleted row takes the dialog's focus-return target with it. Once the
   // dialog has closed and the row actions are enabled again, focus the archive
@@ -459,7 +490,79 @@ function BackupRestore() {
     }
   })
 
-  const runRestore = ({ url, body, setBusy, setBlocked, setTarget, fallback, extra, isErrorTone, formatError, reloadAlways = false }) =>
+  const handleCreateFundStateSnapshot = () => runLocked(BACKUP_MUTATION_LOCK, async () => {
+    setCreatingSnapshot(true)
+    try {
+      const payload = selectedFundParts
+        ? { exchange: selectedFundParts.exchange, pair: selectedFundParts.pair }
+        : {}
+      const result = await apiPost('/api/backups/fund-state', payload)
+      const data = result.data || {}
+      if (backupWarningRef.current !== null) removeToast(backupWarningRef.current)
+      backupWarningRef.current = null
+      if (result.ok && data.success) {
+        if (data.snapshotId) {
+          const scopeLabel = selectedFundParts
+            ? fundLabelOf(selectedFundParts.exchange, selectedFundParts.pair)
+            : plural(data.funds?.length || 0, 'fund')
+          const created = `Fund-state snapshot created for ${scopeLabel}: ${data.snapshotId} (${formatBytes(data.sizeBytes || 0)})`
+          if (data.warnings?.length) {
+            backupWarningRef.current = notify('warning', `${created}. ${data.warnings.join('. ')}. Check engine status before resuming trading.`, { sticky: true })
+          } else {
+            notify('success', created)
+          }
+          reload()
+        } else {
+          const scopeLabel = selectedFundParts
+            ? fundLabelOf(selectedFundParts.exchange, selectedFundParts.pair)
+            : 'configured funds'
+          notify('info', `No persisted state files found for ${scopeLabel} yet.`)
+        }
+      } else {
+        const warnings = data.warnings?.length
+          ? `. ${data.warnings.join('. ')}. Check engine status before resuming trading.`
+          : ''
+        notify('error', `Snapshot failed: ${data.error || describeMutationFailure(result)}${warnings}`)
+      }
+    } finally {
+      setCreatingSnapshot(false)
+    }
+  })
+
+  const handleStartRestoredFund = () => {
+    if (!restoredFundBanner || startingRestoredFund || isLocked(BACKUP_MUTATION_LOCK)) return
+    const { generation, snapshotId, exchange, pair } = restoredFundBanner
+    const isSameRestoration = (prev) => Boolean(
+      prev
+      && prev.generation === generation
+      && prev.snapshotId === snapshotId
+      && prev.exchange === exchange
+      && prev.pair === pair,
+    )
+    return runLocked(BACKUP_MUTATION_LOCK, async () => {
+      setStartingRestoredFund(true)
+      setRestoredFundBanner(prev => (isSameRestoration(prev) ? { ...prev, startError: null } : prev))
+      try {
+        const result = await apiPost(`/api/${encodeURIComponent(exchange)}/regime/start${pairQuery(pair)}`, {}, { allowEmpty: true })
+        if (result.ok) {
+          if (result.data?.autoClosed) {
+            notify('info', `${exchange}/${pair} had already drained and closed automatically.`)
+          } else {
+            notify('success', `Started ${exchange}/${pair}`)
+          }
+          setRestoredFundBanner(prev => (isSameRestoration(prev) ? { ...prev, started: true, startError: null } : prev))
+        } else {
+          const message = describeMutationFailure(result, `Failed to start ${exchange}/${pair}`)
+          setRestoredFundBanner(prev => (isSameRestoration(prev) ? { ...prev, startError: message } : prev))
+          notify('error', message)
+        }
+      } finally {
+        setStartingRestoredFund(false)
+      }
+    })
+  }
+
+  const runRestore = ({ url, body, setBusy, setBlocked, setTarget, fallback, extra, isErrorTone, formatError, onSuccess, reloadAlways = false }) =>
     runLocked(BACKUP_MUTATION_LOCK, async () => {
       setBusy(true)
       let blocked = null
@@ -469,6 +572,7 @@ function BackupRestore() {
         if (result.ok && data.success) {
           const tone = data.forced || data.warnings?.length || isErrorTone?.(data) ? 'error' : 'success'
           notify(tone, formatRestoreToast(data, fallback(data), extra?.(data)))
+          onSuccess?.(data)
           if (!reloadAlways) reload()
         } else if (result.status === 409 && data.code === 'writers-not-quiesced') {
           // Nothing was written. Keep the dialog open and surface the blocking writers inline.
@@ -501,6 +605,18 @@ function BackupRestore() {
       isErrorTone: data => data.restartFailed?.length,
       fallback: data => `Restored ${plural(data.filesRestored, 'file')} for ${exchange}/${pair}`,
       formatError: (result, data) => data.error || describeMutationFailure(result, 'Fund-state restore failed'),
+      onSuccess: () => {
+        const generation = ++restoredBannerGenerationRef.current
+        setRestoredFundBanner({
+          generation,
+          snapshotId,
+          exchange,
+          pair,
+          placementIntentsCaptured,
+          started: false,
+          startError: null,
+        })
+      },
     })
   }
 
@@ -565,6 +681,10 @@ function BackupRestore() {
           return `${data.error || 'Restore failed and could not be rolled back.'} Do NOT start engines: restart the gateway to retry the rollback, and keep the retained recovery files until it succeeds.`
         }
         return `Restore failed: ${describeMutationFailure(result)}`
+      },
+      onSuccess: () => {
+        restoredBannerGenerationRef.current += 1
+        setRestoredFundBanner(null)
       },
       reloadAlways: true,
     })
@@ -654,7 +774,7 @@ function BackupRestore() {
           loading={creating}
           disabled={backupActionBusy && !creating}
         >
-          Create Backup Now
+          Create Full Archive
         </Button>
       )}
       alert={error && (
@@ -821,26 +941,130 @@ function BackupRestore() {
                   options={fundFilterOptions}
                   controlClassName="font-mono text-xs"
                 />
+                {selectedFundParts && (
+                  <FundLink
+                    to={fundDashboardPath(selectedFundParts.exchange, selectedFundParts.pair)}
+                    className="text-xs sm:text-sm text-blue-400 hover:text-blue-300 hover:underline transition-colors"
+                  >
+                    Back to {fundLabelOf(selectedFundParts.exchange, selectedFundParts.pair)}
+                  </FundLink>
+                )}
                 {renderLockNotice()}
               </div>
-              <SegmentedControl
-                label="Group snapshots"
-                value={groupBy}
-                onChange={handleGroupByChange}
-                options={GROUP_BY_OPTIONS}
-                size="xs"
-                className="flex items-center gap-1 self-start sm:self-auto"
-              />
+              <div className="flex flex-wrap items-center gap-2.5 self-start sm:self-auto">
+                <Button
+                  variant="success"
+                  size="xs"
+                  className="font-medium"
+                  onClick={handleCreateFundStateSnapshot}
+                  loading={creatingSnapshot}
+                  disabled={backupActionBusy && !creatingSnapshot}
+                >
+                  {selectedFundParts ? 'Snapshot Fund' : 'Snapshot All Funds'}
+                </Button>
+                <SegmentedControl
+                  label="Group snapshots"
+                  value={groupBy}
+                  onChange={handleGroupByChange}
+                  options={GROUP_BY_OPTIONS}
+                  size="xs"
+                  className="flex items-center gap-1"
+                />
+              </div>
             </div>
 
+            {restoredFundBanner && (
+              <div
+                role="status"
+                className="mx-4 sm:mx-6 mt-4 p-3.5 rounded-lg bg-emerald-950/50 border border-emerald-700/60 flex flex-wrap items-center justify-between gap-3"
+              >
+                <div className="min-w-0 space-y-1">
+                  <p className="text-sm text-emerald-200">
+                    {restoredFundBanner.started ? (
+                      <>
+                        Started <span className="font-mono font-medium text-emerald-100">{fundLabelOf(restoredFundBanner.exchange, restoredFundBanner.pair)}</span> after restoring <span className="font-mono font-medium text-emerald-100">{restoredFundBanner.snapshotId}</span>.
+                      </>
+                    ) : (
+                      <>
+                        Restored <span className="font-mono font-medium text-emerald-100">{fundLabelOf(restoredFundBanner.exchange, restoredFundBanner.pair)}</span> from <span className="font-mono font-medium text-emerald-100">{restoredFundBanner.snapshotId}</span>. The fund is stopped until you start it.
+                      </>
+                    )}
+                  </p>
+                  {restoredFundBanner.placementIntentsCaptured === false && !restoredFundBanner.started && (
+                    <p className="text-xs text-yellow-200">
+                      This snapshot did not capture unresolved orders. Check the exchange for open or duplicate orders before clicking Start Fund.
+                    </p>
+                  )}
+                  {restoredFundBanner.startError && (
+                    <p className="text-xs text-red-300">
+                      {restoredFundBanner.startError}
+                    </p>
+                  )}
+                </div>
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {!restoredFundBanner.started && (
+                    <Button
+                      variant="success"
+                      size="xs"
+                      className="font-medium"
+                      onClick={handleStartRestoredFund}
+                      loading={startingRestoredFund}
+                      disabled={backupActionBusy && !startingRestoredFund}
+                    >
+                      Start Fund
+                    </Button>
+                  )}
+                  <FundLink
+                    to={fundDashboardPath(restoredFundBanner.exchange, restoredFundBanner.pair)}
+                    className="min-h-11 min-w-11 md:min-h-0 md:min-w-0 inline-flex items-center justify-center rounded-sm px-3 py-1.5 text-xs font-medium bg-gray-800 hover:bg-gray-700 border border-gray-600 text-gray-200 transition-colors"
+                  >
+                    Open Fund Dashboard
+                  </FundLink>
+                  <Button
+                    variant="quiet-muted"
+                    size="xs"
+                    onClick={() => {
+                      restoredBannerGenerationRef.current += 1
+                      setRestoredFundBanner(null)
+                    }}
+                    aria-label="Dismiss restore banner"
+                  >
+                    Dismiss
+                  </Button>
+                </div>
+              </div>
+            )}
+
             {fundStateBackups.length === 0 ? (
-              <div className="px-4 sm:px-6 py-6">
+              <div className="px-4 sm:px-6 py-6 flex flex-wrap items-center justify-between gap-3">
                 <p className="text-gray-400 text-sm">
                   No fund-state snapshots yet.{' '}
                   {savedConfig.enabled
-                    ? 'The first one is created within a few minutes.'
-                    : 'Turn on Scheduled Backups in Settings to create them.'}
+                    ? 'The first one is created within a few minutes, or you can capture one now.'
+                    : 'Capture one now or turn on Scheduled Backups in Settings.'}
                 </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    variant="success"
+                    size="xs"
+                    className="font-medium"
+                    onClick={handleCreateFundStateSnapshot}
+                    loading={creatingSnapshot}
+                    disabled={backupActionBusy && !creatingSnapshot}
+                  >
+                    Snapshot Now
+                  </Button>
+                  {!savedConfig.enabled && (
+                    <Button
+                      variant="secondary"
+                      size="xs"
+                      className="font-medium"
+                      onClick={() => handleTabChange('settings')}
+                    >
+                      Backup Settings
+                    </Button>
+                  )}
+                </div>
               </div>
             ) : activeSnapshotRows.length === 0 ? (
               <div className="px-4 sm:px-6 py-6 flex flex-wrap items-center justify-between gap-3">
@@ -888,9 +1112,15 @@ function BackupRestore() {
                             key={`${snapshot.snapshotId}:${fund.exchange}:${fund.pair}`}
                             className="flex flex-wrap items-center justify-between gap-3 py-2 px-3 rounded-lg bg-gray-900/80 border border-gray-700/70 text-xs"
                           >
-                            <span className="font-mono text-gray-300">
-                              {fund.exchange} &middot; {fund.pair} &middot; {plural(fund.files.length, 'file')}
-                            </span>
+                            <div className="flex flex-wrap items-center gap-2 font-mono text-gray-300">
+                              <FundLink
+                                to={fundDashboardPath(fund.exchange, fund.pair)}
+                                className="text-blue-400 hover:text-blue-300 hover:underline"
+                              >
+                                {fundLabelOf(fund.exchange, fund.pair)}
+                              </FundLink>
+                              <span className="text-gray-400">{plural(fund.files.length, 'file')}</span>
+                            </div>
                             <Button
                               variant="warning"
                               size="compact"
@@ -913,13 +1143,19 @@ function BackupRestore() {
                         className=""
                         summaryClassName="min-h-11 px-4 sm:px-6 py-3 text-sm hover:bg-gray-700/40"
                         contentClassName="px-4 sm:px-6 pb-3.5 pt-2 bg-gray-900/40 border-t border-gray-700/50 space-y-2"
-                        title={(
-                          <span className="font-mono text-xs sm:text-sm text-gray-200 break-all">
+                        leading={(
+                          <FundLink
+                            to={fundDashboardPath(group.exchange, group.pair)}
+                            className="font-mono text-xs sm:text-sm text-blue-400 hover:text-blue-300 hover:underline"
+                          >
                             {fundLabelOf(group.exchange, group.pair)}
-                            <span className="text-gray-400 font-normal">
-                              {' · '}{plural(group.entries.length, 'snapshot')}
-                              {' · '}{plural(group.totalFiles, 'file')}
-                            </span>
+                          </FundLink>
+                        )}
+                        toggleLabel={`${fundLabelOf(group.exchange, group.pair)} · ${plural(group.entries.length, 'snapshot')} · ${plural(group.totalFiles, 'file')}`}
+                        title={(
+                          <span className="font-mono text-xs sm:text-sm text-gray-400 font-normal break-all">
+                            {'· '}{plural(group.entries.length, 'snapshot')}
+                            {' · '}{plural(group.totalFiles, 'file')}
                           </span>
                         )}
                       >

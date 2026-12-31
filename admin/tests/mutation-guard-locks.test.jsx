@@ -268,12 +268,13 @@ describe('BackupRestore shared cross-action locks and lock notice', () => {
     ],
   }
 
-  it('disables Create Backup Now, Restore Fund State, full-backup Restore, and Delete during fund-state restore and shows the inline lock notice', async () => {
+  it('disables Create Full Archive, Snapshot All Funds, Restore Fund State, full-backup Restore, and Delete during fund-state restore and shows the inline lock notice', async () => {
     const restoreDeferred = Promise.withResolvers()
     const writes = []
     mockApi([
       'GET /api/backups',
       'POST /api/backups',
+      'POST /api/backups/fund-state',
       'POST /api/backups/fund-state/snap-1/kraken/BTC-USD/restore',
       'DELETE /api/backups/backup-2026-12-27-0000.tar.gz',
     ], async (url, options = {}) => {
@@ -298,7 +299,8 @@ describe('BackupRestore shared cross-action locks and lock notice', () => {
       expect(screen.getByText('Restore in progress — backup actions are temporarily locked')).toBeTruthy()
     })
 
-    expect(screen.getByRole('button', { name: 'Create Backup Now' }).disabled).toBe(true)
+    expect(screen.getByRole('button', { name: 'Create Full Archive' }).disabled).toBe(true)
+    expect(screen.getByRole('button', { name: 'Snapshot All Funds' }).disabled).toBe(true)
     for (const btn of screen.getAllByRole('button', { name: /^Restore fund state for/ })) {
       expect(btn.disabled).toBe(true)
     }
@@ -315,13 +317,13 @@ describe('BackupRestore shared cross-action locks and lock notice', () => {
     await waitFor(() => {
       expect(screen.queryByText('Restore in progress — backup actions are temporarily locked')).toBeNull()
     })
-    expect(screen.getByRole('button', { name: 'Create Backup Now' }).disabled).toBe(false)
+    expect(screen.getByRole('button', { name: 'Create Full Archive' }).disabled).toBe(false)
     expect(screen.getByRole('button', { name: /^Restore backup-/ }).disabled).toBe(false)
     expect(screen.getByRole('button', { name: /^Delete backup-/ }).disabled).toBe(false)
     expect(writes).toHaveLength(1)
   })
 
-  it('guards Create Backup Now against rapid double-clicks and locks other backup controls until completion', async () => {
+  it('guards Create Full Archive against rapid double-clicks and locks Snapshot All Funds and other backup controls until completion', async () => {
     const createDeferred = Promise.withResolvers()
     const writes = []
     mockApi([
@@ -338,12 +340,13 @@ describe('BackupRestore shared cross-action locks and lock notice', () => {
     renderWithToasts(<BackupRestore />)
     fireEvent.click(await screen.findByRole('button', { name: /snap-1/ }))
     fireEvent.click(screen.getByRole('button', { name: /snap-2/ }))
-    const createBtn = await screen.findByRole('button', { name: 'Create Backup Now' })
+    const createBtn = await screen.findByRole('button', { name: 'Create Full Archive' })
     fireEvent.click(createBtn)
     fireEvent.click(createBtn)
 
     expect(writes).toHaveLength(1)
     expect(screen.getByText('Backup in progress — backup actions are temporarily locked')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Snapshot All Funds' }).disabled).toBe(true)
     for (const btn of screen.getAllByRole('button', { name: /^Restore fund state for/ })) {
       expect(btn.disabled).toBe(true)
     }
@@ -360,6 +363,44 @@ describe('BackupRestore shared cross-action locks and lock notice', () => {
       expect(screen.queryByText('Backup in progress — backup actions are temporarily locked')).toBeNull()
     })
     expect(screen.getByRole('button', { name: /^Restore backup-/ }).disabled).toBe(false)
+  })
+
+  it('guards on-demand fund-state snapshot against double-clicks and locks Create Full Archive while in progress', async () => {
+    const snapDeferred = Promise.withResolvers()
+    const writes = []
+    mockApi([
+      'GET /api/backups',
+      'POST /api/backups/fund-state',
+    ], async (url, options = {}) => {
+      if (options.method === 'POST') {
+        writes.push(url)
+        return snapDeferred.promise
+      }
+      return jsonReply(listing)
+    })
+
+    renderWithToasts(<BackupRestore />)
+    const snapBtn = await screen.findByRole('button', { name: 'Snapshot All Funds' })
+    fireEvent.click(snapBtn)
+    fireEvent.click(snapBtn)
+
+    expect(writes).toHaveLength(1)
+    expect(screen.getByText('Snapshot in progress — backup actions are temporarily locked')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Create Full Archive' }).disabled).toBe(true)
+
+    await act(async () => {
+      snapDeferred.resolve(jsonReply({
+        success: true,
+        snapshotId: 'snap-3',
+        sizeBytes: 512,
+        files: 2,
+        funds: [{ exchange: 'kraken', pair: 'BTC-USD', files: ['a.json'] }],
+      }))
+    })
+    await waitFor(() => {
+      expect(screen.queryByText('Snapshot in progress — backup actions are temporarily locked')).toBeNull()
+    })
+    expect(screen.getByRole('button', { name: 'Create Full Archive' }).disabled).toBe(false)
   })
 })
 

@@ -1093,3 +1093,189 @@ describe('single-fund restore clears the running flag (#3614)', () => {
     assert.equal(fs.readFileSync(flag('ETH-USDC'), 'utf8'), siblingFlag);
   });
 });
+
+describe('single-fund on-demand snapshots', () => {
+  const { JOURNAL_FILENAME } = require('../src/dca-legacy/dca-conversion-transaction');
+
+  const makeScopedFixture = (t) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-single-fund-snap-'));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const fixtureDataDir = path.join(dir, 'data');
+    const fixtureBaseConfig = path.join(dir, 'config.json');
+    const fixturePaths = { dataDir: fixtureDataDir, baseConfigFile: fixtureBaseConfig };
+    writeJson(fixtureBaseConfig, {
+      exchanges: {
+        coinbase: { pairs: { 'BTC-USDC': { productId: 'BTC-USDC' }, 'ETH-USDC': { productId: 'ETH-USDC' } } },
+        gemini: { pairs: { 'SOL-USD': { productId: 'SOLUSD' } } },
+      },
+    });
+    writeJson(path.join(fixtureDataDir, 'coinbase', 'BTC-USDC', 'fill-ledger.json'), ledgerOf('btc-1'));
+    writeJson(path.join(fixtureDataDir, 'coinbase', 'ETH-USDC', 'fill-ledger.json'), ledgerOf('eth-1'));
+    writeJson(path.join(fixtureDataDir, 'gemini', 'SOL-USD', 'fill-ledger.json'), ledgerOf('sol-1'));
+    return { fixtureDataDir, fixturePaths };
+  };
+
+  it('captures and finalizes only the requested fund with placementIntentsCaptured: true', async (t) => {
+    const { fixturePaths } = makeScopedFixture(t);
+    const snapped = await snapshotFundStateBackupAsync({
+      paths: fixturePaths,
+      now: new Date('2026-10-15T00:00:00.000Z'),
+      fund: { exchange: 'coinbase', pair: 'BTC-USDC' },
+    });
+    assert.equal(snapped.success, true);
+    assert.ok(snapped.snapshot);
+    const finalized = await finalizeFundStateBackupAsync(snapped.snapshot);
+    assert.equal(finalized.success, true);
+    assert.deepEqual(finalized.funds, [{ exchange: 'coinbase', pair: 'BTC-USDC', files: ['fill-ledger.json'] }]);
+
+    const listed = await listFundStateBackupsAsync({ paths: fixturePaths });
+    assert.equal(listed.length, 1);
+    assert.equal(listed[0].placementIntentsCaptured, true);
+    assert.deepEqual(listed[0].funds, [{ exchange: 'coinbase', pair: 'BTC-USDC', files: ['fill-ledger.json'] }]);
+  });
+
+  it('rejects unsafe fund path segments and unconfigured funds', async (t) => {
+    const { fixturePaths } = makeScopedFixture(t);
+    const badPath = await snapshotFundStateBackupAsync({
+      paths: fixturePaths,
+      fund: { exchange: '../etc', pair: 'BTC-USDC' },
+    });
+    assert.equal(badPath.success, false);
+    assert.equal(badPath.code, 'invalid-fund');
+
+    const missing = await snapshotFundStateBackupAsync({
+      paths: fixturePaths,
+      fund: { exchange: 'coinbase', pair: 'DOGE-USD' },
+    });
+    assert.equal(missing.success, false);
+    assert.equal(missing.code, 'fund-not-found');
+  });
+
+  it('refuses when the target fund has a pending DCA import journal but allows clean sibling funds', async (t) => {
+    const { fixtureDataDir, fixturePaths } = makeScopedFixture(t);
+    writeJson(path.join(fixtureDataDir, 'coinbase', 'BTC-USDC', JOURNAL_FILENAME), { pending: true });
+
+    const refused = await snapshotFundStateBackupAsync({
+      paths: fixturePaths,
+      fund: { exchange: 'coinbase', pair: 'BTC-USDC' },
+    });
+    assert.equal(refused.success, false);
+    assert.equal(refused.code, 'dca-import-pending');
+
+    const sibling = await snapshotFundStateBackupAsync({
+      paths: fixturePaths,
+      fund: { exchange: 'gemini', pair: 'SOL-USD' },
+    });
+    assert.equal(sibling.success, true);
+    assert.ok(sibling.snapshot);
+    const finalized = await finalizeFundStateBackupAsync(sibling.snapshot);
+    assert.equal(finalized.success, true);
+    assert.equal(finalized.scope, 'single-fund');
+    assert.deepEqual(finalized.funds, [{ exchange: 'gemini', pair: 'SOL-USD', files: ['fill-ledger.json'] }]);
+  });
+
+  it('persists explicit scope, treats legacy manifests as fleet, and excludes manual singles from fleet scheduling', async (t) => {
+    const { fixtureDataDir, fixturePaths } = makeScopedFixture(t);
+    const t1 = new Date('2026-10-15T01:00:00.000Z');
+    const t2 = new Date('2026-10-15T02:00:00.000Z');
+
+    const fleetSnapped = await snapshotFundStateBackupAsync({ paths: fixturePaths, now: t1 });
+    assert.equal(fleetSnapped.success, true);
+    const fleetFinalized = await finalizeFundStateBackupAsync(fleetSnapped.snapshot);
+    assert.equal(fleetFinalized.success, true);
+    assert.equal(fleetFinalized.scope, 'fleet');
+
+    // Simulate a legacy manifest written before `scope` existed.
+    const fleetManifestPath = path.join(fixtureDataDir, 'backups', 'fund-state', fleetFinalized.snapshotId, 'fund-state-manifest.json');
+    const legacyManifest = JSON.parse(fs.readFileSync(fleetManifestPath, 'utf8'));
+    assert.equal(legacyManifest.scope, 'fleet');
+    delete legacyManifest.scope;
+    fs.writeFileSync(fleetManifestPath, JSON.stringify(legacyManifest, null, 2));
+
+    const singleSnapped = await snapshotFundStateBackupAsync({
+      paths: fixturePaths,
+      now: t2,
+      fund: { exchange: 'coinbase', pair: 'BTC-USDC' },
+    });
+    assert.equal(singleSnapped.success, true);
+    const singleFinalized = await finalizeFundStateBackupAsync(singleSnapped.snapshot);
+    assert.equal(singleFinalized.success, true);
+    assert.equal(singleFinalized.scope, 'single-fund');
+
+    const singleManifest = JSON.parse(fs.readFileSync(
+      path.join(fixtureDataDir, 'backups', 'fund-state', singleFinalized.snapshotId, 'fund-state-manifest.json'),
+      'utf8',
+    ));
+    assert.equal(singleManifest.scope, 'single-fund');
+
+    // Warm-cache check: manual single-fund snapshot at t2 must NOT advance newest fleet time past t1.
+    assert.equal(await getNewestFundStateBackupTimeAsync({ paths: fixturePaths }), t1.getTime());
+
+    // Listing exposes both snapshots with normalized scopes (legacy -> 'fleet').
+    const listed = await listFundStateBackupsAsync({ paths: fixturePaths, cached: true });
+    assert.deepEqual(
+      listed.map(({ snapshotId, scope }) => ({ snapshotId, scope })),
+      [
+        { snapshotId: singleFinalized.snapshotId, scope: 'single-fund' },
+        { snapshotId: fleetFinalized.snapshotId, scope: 'fleet' },
+      ],
+    );
+
+    // Cold-cache check (bump manifest mtimes so cache misses): still returns t1.
+    const bumped = new Date(Date.now() + 3000);
+    fs.utimesSync(fleetManifestPath, bumped, bumped);
+    fs.utimesSync(
+      path.join(fixtureDataDir, 'backups', 'fund-state', singleFinalized.snapshotId, 'fund-state-manifest.json'),
+      bumped,
+      bumped,
+    );
+    assert.equal(await getNewestFundStateBackupTimeAsync({ paths: fixturePaths }), t1.getTime());
+  });
+
+  it('excludes manual singles from fleet retention and bounds single-fund retention independently per fund', async (t) => {
+    const { fixturePaths } = makeScopedFixture(t);
+    const capture = async (iso, fund = null) => {
+      const snapped = await snapshotFundStateBackupAsync({ paths: fixturePaths, now: new Date(iso), fund });
+      assert.equal(snapped.success, true, 'error' in snapped ? snapped.error : undefined);
+      if (!snapped.success || !snapped.snapshot) throw new Error('expected snapshot handle');
+      const finalized = await finalizeFundStateBackupAsync(snapped.snapshot);
+      assert.equal(finalized.success, true, finalized.error);
+      return finalized;
+    };
+
+    const t1Fleet = await capture('2026-10-15T01:00:00.000Z');
+    const t2SingleA = await capture('2026-10-15T02:00:00.000Z', { exchange: 'coinbase', pair: 'BTC-USDC' });
+    const t3SingleA = await capture('2026-10-15T03:00:00.000Z', { exchange: 'coinbase', pair: 'BTC-USDC' });
+    const t4Fleet = await capture('2026-10-15T04:00:00.000Z');
+
+    // Fleet prune with limit=2 must retain BOTH t4Fleet and t1Fleet (so gemini/SOL-USD keeps two restore points)
+    // and leave manual single-fund snapshots untouched.
+    const fleetPrune = await pruneFundStateBackupsAsync(2, { paths: fixturePaths });
+    assert.deepEqual(fleetPrune, { pruned: 0, remaining: 2 });
+
+    let listed = await listFundStateBackupsAsync({ paths: fixturePaths, cached: true });
+    const solSnapshots = listed
+      .filter((entry) => entry.funds.some((f) => f.exchange === 'gemini' && f.pair === 'SOL-USD'))
+      .map((entry) => entry.snapshotId);
+    assert.deepEqual(solSnapshots, [t4Fleet.snapshotId, t1Fleet.snapshotId]);
+
+    // Take a 3rd manual snapshot for coinbase/BTC-USDC and 1 manual snapshot for gemini/SOL-USD.
+    const t5SingleA = await capture('2026-10-15T05:00:00.000Z', { exchange: 'coinbase', pair: 'BTC-USDC' });
+    const t6SingleB = await capture('2026-10-15T06:00:00.000Z', { exchange: 'gemini', pair: 'SOL-USD' });
+
+    // Prune coinbase/BTC-USDC single-fund snapshots with limit=2: only t2SingleA is pruned.
+    const singlePrune = await pruneFundStateBackupsAsync(2, {
+      paths: fixturePaths,
+      scope: 'single-fund',
+      fund: { exchange: 'coinbase', pair: 'BTC-USDC' },
+    });
+    assert.deepEqual(singlePrune, { pruned: 1, remaining: 2 });
+
+    listed = await listFundStateBackupsAsync({ paths: fixturePaths, cached: true });
+    assert.deepEqual(
+      listed.map((entry) => entry.snapshotId),
+      [t6SingleB.snapshotId, t5SingleA.snapshotId, t4Fleet.snapshotId, t3SingleA.snapshotId, t1Fleet.snapshotId],
+    );
+    assert.equal(listed.some((entry) => entry.snapshotId === t2SingleA.snapshotId), false);
+  });
+});
