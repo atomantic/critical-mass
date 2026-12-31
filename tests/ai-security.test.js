@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const http = require('http');
 
 const {
-  MAX_RESPONSE_BYTES, REDACTED, createProviderFetch, extractJsonObject,
+  AiEndpointError, MAX_RESPONSE_BYTES, REDACTED, createProviderFetch, extractJsonObject,
   redactSecrets, restoreRedactedValues, scrubSecretText, stripThinkBlocks, validateProvider,
 } = require('../src/gateway/ai-security');
 
@@ -121,6 +121,69 @@ describe('AI provider security policy', () => {
     const response = await guarded(`${redirector.origin}/start`, { method: 'POST', body: 'x', headers: { Authorization: 'Bearer secret' } });
     assert.equal(await response.text(), 'ok');
     assert.deepEqual(seen, [{ method: 'POST', auth: 'Bearer secret' }, { method: 'GET', auth: undefined }]);
+  });
+
+  for (const status of [307, 308]) {
+    it(`refuses a cross-origin ${status} POST body before the target is contacted`, async (t) => {
+      const seen = [];
+      const target = await listen((req, res) => { seen.push(req.method); res.end('ok'); });
+      t.after(target.close);
+      const redirector = await listen((req, res) => {
+        res.writeHead(status, { Location: `${target.origin}/chat` });
+        res.end();
+      });
+      t.after(redirector.close);
+
+      const guarded = createProviderFetch();
+      await assert.rejects(guarded(`${redirector.origin}/chat`, { method: 'POST', body: '{"image":"base64"}' }), AiEndpointError);
+      assert.deepEqual(seen, []);
+    });
+
+    it(`refuses a ${status} that downgrades https to http with a POST body`, async () => {
+      let calls = 0;
+      const guarded = createProviderFetch(async () => {
+        calls += 1;
+        return Response.redirect('http://api.example.com/v1/chat/completions', status);
+      });
+      await assert.rejects(guarded('https://api.example.com/v1/chat/completions', { method: 'POST', body: '{}' }), /must not forward a request body/);
+      assert.equal(calls, 1);
+    });
+
+    it(`keeps a same-origin ${status} POST body and method`, async (t) => {
+      const seen = [];
+      const server = await listen((req, res) => {
+        if (req.url === '/start') {
+          res.writeHead(status, { Location: '/done' });
+          res.end();
+          return;
+        }
+        let body = '';
+        req.on('data', (chunk) => { body += chunk; });
+        req.on('end', () => { seen.push({ method: req.method, body }); res.end('ok'); });
+      });
+      t.after(server.close);
+
+      const guarded = createProviderFetch();
+      const response = await guarded(`${server.origin}/start`, { method: 'POST', body: '{"a":1}' });
+      assert.equal(await response.text(), 'ok');
+      assert.deepEqual(seen, [{ method: 'POST', body: '{"a":1}' }]);
+    });
+  }
+
+  it('still follows a cross-origin 307 GET redirect', async (t) => {
+    const seen = [];
+    const target = await listen((req, res) => { seen.push(req.method); res.end('ok'); });
+    t.after(target.close);
+    const redirector = await listen((req, res) => {
+      res.writeHead(307, { Location: `${target.origin}/feed` });
+      res.end();
+    });
+    t.after(redirector.close);
+
+    const guarded = createProviderFetch();
+    const response = await guarded(`${redirector.origin}/feed`);
+    assert.equal(await response.text(), 'ok');
+    assert.deepEqual(seen, ['GET']);
   });
 
   it('stops after five redirects', async () => {

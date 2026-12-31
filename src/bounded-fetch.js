@@ -4,8 +4,9 @@
  * Sentinel RSS feeds).
  *
  * Bounds what a remote peer can make us do: http(s) only, no URL credentials,
- * a redirect hop cap, Authorization dropped on cross-origin redirects, an
- * optional overall timeout, and a streamed response-size cap. Destinations are
+ * a redirect hop cap, Authorization dropped on cross-origin redirects, a refusal
+ * of cross-origin redirects that would resend a request body, an optional
+ * overall timeout, and a streamed response-size cap. Destinations are
  * deliberately NOT restricted by address: the operator is the only party who
  * can configure them, and local Ollama/LM Studio/RSSHub instances must work.
  */
@@ -99,7 +100,8 @@ const boundResponse = (response, signal, overflowMessage, maxBytes) => {
 
 /**
  * Build a fetch that follows redirects manually (hop-capped, Authorization
- * dropped cross-origin) and returns a size- and time-bounded response.
+ * dropped cross-origin, cross-origin redirects with a request body refused) and
+ * returns a size- and time-bounded response.
  * @param {typeof fetch} [fetchImpl]
  * @param {{ label?: string, maxRedirects?: number, maxResponseBytes?: number, timeoutMs?: number }} [limits]
  *   `label` prefixes error messages; `timeoutMs` bounds the whole call including
@@ -135,6 +137,10 @@ const createBoundedFetch = (fetchImpl = globalThis.fetch, {
     if (response.status === 303 || ((response.status === 301 || response.status === 302) && options.method === 'POST')) {
       options = { ...options, method: 'GET' };
       delete options.body;
+    }
+    // An invalid target keeps its own, more specific error from the next hop's check.
+    if (nextUrl.origin !== url.origin && options.body != null && !checkHttpUrl(nextUrl)) {
+      throw new BoundedFetchEndpointError(`${label} redirect must not forward a request body to another origin`);
     }
     if (nextUrl.origin !== url.origin && options.headers) {
       const headers = new Headers(options.headers);
