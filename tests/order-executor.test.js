@@ -16,7 +16,6 @@ const { createOrderExecutor } = require('../src/engine/order-executor');
 const { createHealthMonitor, instrumentAdapterForHealth } = require('../src/engine/health-monitor');
 const { createCryptocomAdapter } = require('../src/adapters/cryptocom/api');
 const { createGeminiAdapter } = require('../src/adapters/gemini/api');
-const { deferred } = require('./helpers/deferred');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -1930,8 +1929,9 @@ describe('entry admission — stop/close fences pending entry dispatch (issue #1
   it('a post-only retry is not dispatched once admission closes while fresh prices are fetched', async () => {
     let placeCalls = 0;
     let admitted = true;
-    const dispatched = deferred();
-    const prices = deferred();
+    /** @type {PromiseWithResolvers<void>} */
+    const dispatched = Promise.withResolvers();
+    const prices = Promise.withResolvers();
     const adapter = {
       placeLimitBuy: async () => {
         placeCalls++;
@@ -1957,8 +1957,9 @@ describe('entry admission — stop/close fences pending entry dispatch (issue #1
   it('an order already dispatched when admission closes is still tracked', async (t) => {
     const clock = useVirtualClock(t);
     let admitted = true;
-    const dispatched = deferred();
-    const placed = deferred();
+    /** @type {PromiseWithResolvers<void>} */
+    const dispatched = Promise.withResolvers();
+    const placed = Promise.withResolvers();
     const adapter = {
       placeLimitBuy: () => {
         dispatched.resolve();
@@ -2595,7 +2596,7 @@ describe('safeCancelOrder — adapter.cancelOrder() rejections (issue #2809)', (
 
 describe('checkPendingOrderFills bounded concurrency', () => {
   it('batches getOrder lookups up to 8 concurrent calls and bounds peak concurrency', async () => {
-    /** @type {Map<string, ReturnType<typeof deferred>>} */
+    /** @type {Map<string, PromiseWithResolvers<any>>} */
     const gates = new Map();
     const started = [];
     let inFlight = 0;
@@ -2606,7 +2607,7 @@ describe('checkPendingOrderFills bounded concurrency', () => {
         started.push(orderId);
         inFlight++;
         if (inFlight > peakInFlight) peakInFlight = inFlight;
-        const gate = deferred();
+        const gate = Promise.withResolvers();
         gates.set(orderId, gate);
         try {
           return await gate.promise;
@@ -2655,7 +2656,7 @@ describe('checkPendingOrderFills bounded concurrency', () => {
   });
 
   it('preserves deterministic fill booking order, lookupError statuses, polled counts, and body_tp partial watermarks under failures and out-of-order completion', async () => {
-    /** @type {Map<string, ReturnType<typeof deferred>>} */
+    /** @type {Map<string, PromiseWithResolvers<any>>} */
     const gates = new Map();
     const bookedOrderIds = [];
     const cancelledOrderIds = [];
@@ -2667,7 +2668,7 @@ describe('checkPendingOrderFills bounded concurrency', () => {
           if (orderId === 'ord-tp') return { status: 'OPEN', side: 'SELL', filledSize: 0.002 };
           return { status: 'OPEN', side: 'BUY', filledSize: 0 };
         }
-        const gate = deferred();
+        const gate = Promise.withResolvers();
         gates.set(orderId, gate);
         return gate.promise;
       },

@@ -22,7 +22,6 @@ const { interpretFundReply } = require('../src/gateway/runtime-health');
 const { createEngineShutdown } = require('../src/engine/engine-shutdown');
 const { fundKey, fundLabel } = require('../src/shared-utils');
 const { LIFECYCLE } = require('../src/regime/regime-state-store');
-const { deferred } = require('./helpers/deferred');
 
 const EXCHANGE = 'coinbase';
 const PAIR_A = 'BTC-USD';
@@ -418,7 +417,8 @@ describe('engine-lifecycle-handlers', () => {
 
   describe('regime:stop', () => {
     it('coalesces concurrent stops onto one teardown that waits for beforeStop before stopping the engine', async () => {
-      const backupRecovery = deferred();
+      /** @type {PromiseWithResolvers<void>} */
+      const backupRecovery = Promise.withResolvers();
       let beforeStopCalls = 0;
       const h = createHarness({
         beforeStop: () => { beforeStopCalls++; return backupRecovery.promise; },
@@ -626,7 +626,7 @@ describe('engine-lifecycle-handlers', () => {
       };
 
       it('clears the running flag before the handover completes', async () => {
-        const handover = deferred();
+        const handover = Promise.withResolvers();
         const h = createHarness({
           startMarketDataService: async (exchange, pair) => {
             h.calls.push({ op: 'startMarketDataService', pair });
@@ -650,7 +650,7 @@ describe('engine-lifecycle-handlers', () => {
       });
 
       it('a shutdown during a pending handover leaves the flag cleared and does not flush the stopped engine', async () => {
-        const handover = deferred();
+        const handover = Promise.withResolvers();
         const h = createHarness({
           startMarketDataService: async (exchange, pair) => {
             h.calls.push({ op: 'startMarketDataService', pair });
@@ -726,7 +726,8 @@ const retryHarness = (overrides = {}) => {
 describe('automatic fund startup supervision', () => {
   it('isolates a transient failure, cleans it before retry, and recovers once', async () => {
     const h = retryHarness();
-    const cleanup = deferred();
+    /** @type {PromiseWithResolvers<void>} */
+    const cleanup = Promise.withResolvers();
     let attempts = 0;
     h.runningFlags.set(fundKey(EXCHANGE, PAIR_A), true);
     h.engineFactories.set(fundKey(EXCHANGE, PAIR_A), () => {
@@ -757,8 +758,9 @@ describe('automatic fund startup supervision', () => {
   for (const mode of ['stop', 'shutdown']) {
     it(`${mode} fences a late successful start and prevents replacement until cleanup`, async () => {
       const h = retryHarness();
-      const ready = deferred();
-      const cleaned = deferred();
+      const ready = Promise.withResolvers();
+      /** @type {PromiseWithResolvers<void>} */
+      const cleaned = Promise.withResolvers();
       let stops = 0;
       h.engineFactories.set(fundKey(EXCHANGE, PAIR_A), () => ({ start: () => ready.promise, stop: () => { stops++; return cleaned.promise; } }));
       const started = h.autoResumeFund(EXCHANGE, PAIR_A);
@@ -823,7 +825,7 @@ describe('automatic fund startup supervision', () => {
 
 
 it('holds retry ownership while accepted fund callbacks drain', async () => {
-  const drain = deferred();
+  const drain = Promise.withResolvers();
   const h = retryHarness({ drainFundWrites: () => drain.promise });
   h.engineFactories.set(fundKey(EXCHANGE, PAIR_A), () => ({ start: async () => { throw new Error('fetch failed'); }, stop: async () => {} }));
   const started = h.autoResumeFund(EXCHANGE, PAIR_A);

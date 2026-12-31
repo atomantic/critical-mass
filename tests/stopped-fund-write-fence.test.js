@@ -11,7 +11,6 @@ const { createStoppedFundWriteFence } = require('../src/engine/stopped-fund-writ
 const { createMarketDataService } = require('../src/engine/market-data-service');
 const { fundKey, fundLabel } = require('../src/shared-utils');
 const { drainPendingWrites } = require('../src/storage/pending-writes');
-const { deferred } = require('./helpers/deferred');
 
 const EXCHANGE = 'coinbase';
 const PAIR = 'BTC-USDC';
@@ -26,7 +25,7 @@ const createFence = (overrides = {}) => createStoppedFundWriteFence({
 
 describe('stopped-fund ledger write fence (issue #3057)', () => {
   it('refuses a second write for the fund until the first ends, rather than queueing it', async () => {
-    const gate = deferred();
+    const gate = Promise.withResolvers();
     const fence = createFence();
     const untouched = () => assert.fail('must not write');
 
@@ -48,7 +47,7 @@ describe('stopped-fund ledger write fence (issue #3057)', () => {
   });
 
   it('lets a Stop join a write admitted on a running engine', async () => {
-    const gate = deferred();
+    const gate = Promise.withResolvers();
     const fence = createFence({ regimeEngines: new Map([[fundKey(EXCHANGE, PAIR), {}]]) });
     const write = fence.run(EXCHANGE, PAIR, 'recalculate', () => gate.promise);
     const mine = (entry) => entry.label === `engine-ledger-write:${fundLabel(EXCHANGE, PAIR)}`;

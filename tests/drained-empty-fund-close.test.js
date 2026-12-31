@@ -20,7 +20,6 @@ const { createOrderExecutor } = require('../src/engine/order-executor');
 const { LIFECYCLE, loadRegimeState, getRegimeStateFile } = require('../src/regime/regime-state-store');
 const { recordPlacementIntentIfUnblockedAsync, resolvePlacementIntent } = require('../src/storage/placement-intent-storage');
 const { tradeEvents } = require('../src/trade-events');
-const { deferred } = require('./helpers/deferred');
 
 let seq = 0;
 const closedByPair = new Map();
@@ -177,7 +176,8 @@ describe('closing a running fund that holds nothing (issue #3168)', () => {
   });
 
   it('a retry sweep never overlaps itself and does not block reactivate', async () => {
-    const gate = deferred();
+    /** @type {PromiseWithResolvers<void>} */
+    const gate = Promise.withResolvers();
     const { fund, exchange } = await makeStuckRung(async (ex) => { await gate.promise; ex.status = 'CANCELLED'; return { success: true }; });
     exchange.refuse = false;
     const before = exchange.cancels;
@@ -260,7 +260,7 @@ describe('closing a running fund that holds nothing (issue #3168)', () => {
 
   it('a reactivate refused during the sweep can be retried before the fund closes', async () => {
     for (const retry of [true, false]) {
-      const gate = deferred();
+      const gate = Promise.withResolvers();
       const fund = makeFund({ bid: true, adapter: { cancelOrder: () => gate.promise } });
       assert.equal(fund.eng.close('test').success, true);
       const sweep = fund.eng._test.getCloseCancelSweep();

@@ -15,7 +15,6 @@ const { createFundStateBackupAsync } = require('./helpers/fund-state-backup');
 const { restoreBackup } = require('./helpers/restore-backup');
 const { fixturePayload } = require('./helpers/ledger-fixture');
 const logger = { info() {}, warn() {}, error() {} };
-const { deferred } = require('./helpers/deferred');
 
 const ipc = (override = {}) => ({ isConnected: () => true, request: async (channel, payload) => {
   if (channel === 'engine:maintenance') return { success: true, maintenance: payload.active ? { reason: payload.reason } : null };
@@ -38,8 +37,8 @@ describe('scheduled backup maintenance windows', () => {
       fs.writeFileSync(baseConfigFile, JSON.stringify({ exchanges: { coinbase: { pairs: { 'BTC-USDC': { enabled: true, productId: 'BTC-USDC' } } } } }));
       const write = (file, generation) => fs.writeFileSync(path.join(fundDir, file), JSON.stringify(fixturePayload(file, { generation })));
       files.forEach((file) => write(file, 0));
-      const gate = deferred();
-      const entered = deferred();
+      const gate = Promise.withResolvers();
+      const entered = Promise.withResolvers();
       const writer = trackPendingWrite('dca-cycle:test', async () => {
         write(files[0], 1);
         entered.resolve();
@@ -70,7 +69,7 @@ describe('scheduled backup maintenance windows', () => {
     });
   }
   it('rejects overlapping full and fund-state schedules with one lock', async () => {
-    const gate = deferred();
+    const gate = Promise.withResolvers();
     const first = run({ kind: 'archive', create: async () => { await gate.promise; return { success: true }; } });
     const second = await run({ kind: 'fund-state', create: () => { assert.fail('overlapping copy'); } });
     assert.equal(second.code, 'maintenance-in-progress');
@@ -176,12 +175,12 @@ describe('scheduled backup maintenance windows', () => {
   it('overlaps pause and resume across exchanges and releases a fast exchange without waiting on a slow one', async () => {
     const events = [];
     const gates = {
-      coinbaseMaint: deferred(),
-      geminiMaint: deferred(),
-      coinbasePause: deferred(),
-      geminiPause: deferred(),
-      coinbaseResume: deferred(),
-      geminiResume: deferred(),
+      coinbaseMaint: Promise.withResolvers(),
+      geminiMaint: Promise.withResolvers(),
+      coinbasePause: Promise.withResolvers(),
+      geminiPause: Promise.withResolvers(),
+      coinbaseResume: Promise.withResolvers(),
+      geminiResume: Promise.withResolvers(),
     };
     const makeClient = (exchange, maintGate, pauseGate, resumeGate) => ipc({
       request: async (channel, payload) => {
@@ -255,8 +254,8 @@ describe('scheduled backup maintenance windows', () => {
   });
   it('cleans up all attempted exchanges when one fails during parallel pause and collects warnings deterministically', async () => {
     const events = [];
-    const coinbasePause = deferred();
-    const geminiPause = deferred();
+    const coinbasePause = Promise.withResolvers();
+    const geminiPause = Promise.withResolvers();
     const makeClient = (exchange, pauseGate, failPause) => ipc({
       request: async (channel, payload) => {
         events.push(`${exchange}:${channel}:${payload?.active ?? ''}`);
@@ -295,7 +294,7 @@ describe('scheduled backup maintenance windows', () => {
 
     // Also verify cleanup when one exchange fails maintenance confirmation while another succeeds maintenance.
     const maintEvents = [];
-    const slowMaint = deferred();
+    const slowMaint = Promise.withResolvers();
     const failedMaint = run({
       configuredExchanges: ['coinbase', 'gemini'],
       exchangeIPCMap: {
@@ -334,8 +333,8 @@ describe('scheduled backup maintenance windows', () => {
 describe('pending-write parking for the backup drain (#1945)', () => {
   const notParked = (entry) => !isParkedWrite(entry);
   it('excludes a parked write and every write enclosing it, but still joins running writes', async () => {
-    const fence = deferred();
-    const running = deferred();
+    const fence = Promise.withResolvers();
+    const running = Promise.withResolvers();
     let parkedEntered = false;
     const outer = trackPendingWrite('engine-fill:test', () => trackPendingWrite('engine-booking:test', async () => {
       parkedEntered = true;
@@ -354,8 +353,8 @@ describe('pending-write parking for the backup drain (#1945)', () => {
     fence.resolve(); await outer;
   });
   it('re-evaluates the cohort when a running write parks mid-drain', async () => {
-    const fence = deferred();
-    const reachFence = deferred();
+    const fence = Promise.withResolvers();
+    const reachFence = Promise.withResolvers();
     const writer = trackPendingWrite('engine-merge:test', async () => {
       await reachFence.promise;
       await parkPendingWrites(fence.promise);
@@ -381,7 +380,7 @@ describe('engine backup producer pause and drain', () => {
     assert.equal(refuseDuringMaintenance('regime:status'), null);
   });
   it('drains child work that outlives its initiating operation', async () => {
-    const gate = deferred();
+    const gate = Promise.withResolvers();
     trackPendingWrite('parent', async () => { trackPendingWrite('child', () => gate.promise); });
     const draining = drainPendingWrites();
     let done = false; draining.then(() => { done = true; });
@@ -389,7 +388,7 @@ describe('engine backup producer pause and drain', () => {
     gate.resolve(); assert.equal((await draining).drained, true);
   });
   it('leaves no waiter behind when a drain times out', async () => {
-    const hung = deferred();
+    const hung = Promise.withResolvers();
     const writer = trackPendingWrite('hung', () => hung.promise);
     let evaluations = 0;
     const drain = await drainPendingWrites(0, () => { evaluations++; return true; });
@@ -491,8 +490,8 @@ describe('in-place backup hold', () => {
   });
   it('joins a running writer before the final flush but never a parked one', async () => {
     const events = [];
-    const running = deferred();
-    const fence = deferred();
+    const running = Promise.withResolvers();
+    const fence = Promise.withResolvers();
     const parked = trackPendingWrite('engine-booking:coinbase:BTC-USDC', () => parkPendingWrites(fence.promise));
     const writer = trackPendingWrite('engine-flash-cancel:coinbase:BTC-USDC', () => running.promise.then(() => events.push('write')));
     const h = harness([['coinbase::BTC-USDC', fakeEngine(events, 'btc')]], {}, events);
@@ -609,7 +608,7 @@ describe('in-place backup hold', () => {
         if (retryMode) return { success: true };
         active++;
         maxActive = Math.max(maxActive, active);
-        const gate = deferred();
+        const gate = Promise.withResolvers();
         starts.set(pair, gate);
         try { return await gate.promise; }
         finally { active--; }

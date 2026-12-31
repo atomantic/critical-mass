@@ -4,7 +4,6 @@ import { describe, expect, it, vi } from 'vitest'
 import { renderWithToasts as render } from './renderWithToasts'
 import AggressivenessPresets from '../src/components/AggressivenessPresets'
 import { jsonReply, mockApi } from './fixtures/vitestApi'
-import { deferred } from './fixtures/deferred'
 
 
 const initialPresets = {
@@ -20,7 +19,7 @@ const editConservativeFactor = () => {
 
 describe('Global preset save lifecycle', () => {
   it('locks preset controls while saving and adopts the confirmed snapshot on success', async () => {
-    const save = deferred()
+    const save = Promise.withResolvers()
     const fetchMock = vi.fn(async (url, options = {}) => {
       if (String(url).includes('/presets/aggressiveness') && options.method === 'GET') return response(200, { presets: initialPresets })
       if (String(url).includes('/presets/aggressiveness')) return save.promise
@@ -66,7 +65,7 @@ describe('Global preset save lifecycle', () => {
   })
 
   it('preserves a rejected draft, leaves it dirty, and allows retry after pending ends', async () => {
-    const save = deferred()
+    const save = Promise.withResolvers()
     let requests = 0
     mockApi(['GET /api/presets/aggressiveness', 'PUT /api/presets/aggressiveness'], async (url, options = {}) => {
       if (String(url).includes('/presets/aggressiveness') && options.method === 'GET') return response(200, { presets: initialPresets })

@@ -1,6 +1,5 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const { deferred } = require('./helpers/deferred');
 const response = (data, status = 200) => ({ ok: status === 200, status, json: async () => data });
 const flush = () => new Promise(resolve => setImmediate(resolve));
 
@@ -8,7 +7,7 @@ const harness = async () => {
   const { createTransactionsReader } = await import('../admin/src/utils/transactionsRead.mjs');
   const calls = [];
   const reader = createTransactionsReader((url, { signal }) => {
-    const call = { url, signal, ...deferred() };
+    const call = { url, signal, ...Promise.withResolvers() };
     calls.push(call);
     return call.promise;
   });
@@ -46,7 +45,7 @@ describe('Transactions page read ownership', () => {
   it('fences page changes while an old body is decoding', async () => {
     const { readPage } = await harness();
     const old = readPage('BTC-USD', 0);
-    const body = deferred();
+    const body = Promise.withResolvers();
     let decoding = false;
     old.fills.resolve({
       ok: true, status: 200,

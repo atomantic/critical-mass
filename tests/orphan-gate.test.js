@@ -291,13 +291,12 @@ describe('orphan gate', () => {
   });
 
   it('recheck batches getOrder lookups up to 8 concurrent calls and memoizes getOpenOrders', async () => {
-    const { deferred } = require('./helpers/deferred');
     const { gate } = make();
     for (let i = 0; i < 11; i++) {
       gate.add(`g-${i}`, { matchedBodyIds: [`b-${i}`], reason: 'cancel unconfirmed' });
     }
 
-    /** @type {Map<string, ReturnType<typeof deferred>>} */
+    /** @type {Map<string, PromiseWithResolvers<any>>} */
     const gates = new Map();
     const started = [];
     let inFlight = 0;
@@ -309,7 +308,7 @@ describe('orphan gate', () => {
         started.push(orderId);
         inFlight++;
         if (inFlight > peakInFlight) peakInFlight = inFlight;
-        const d = deferred();
+        const d = Promise.withResolvers();
         gates.set(orderId, d);
         try {
           return await d.promise;
@@ -347,7 +346,6 @@ describe('orphan gate', () => {
   });
 
   it('recheck preserves absentStreak, escalation, and release semantics when lookups fail or resolve out of order', async () => {
-    const { deferred } = require('./helpers/deferred');
     const { gate, logs } = make();
     gate.add('g-gone', { matchedBodyIds: ['b-1'], reason: 'r' });
     gate.add('g-err', { matchedBodyIds: ['b-2'], reason: 'r' });
@@ -355,12 +353,12 @@ describe('orphan gate', () => {
     gate.add('g-clean', { matchedBodyIds: ['b-4'], reason: 'r' });
 
     const runOutOfOrderPass = async () => {
-      /** @type {Map<string, ReturnType<typeof deferred>>} */
+      /** @type {Map<string, PromiseWithResolvers<any>>} */
       const gates = new Map();
       let openOrderCalls = 0;
       const p = gate.recheck({
         getOrder: async (orderId) => {
-          const d = deferred();
+          const d = Promise.withResolvers();
           gates.set(orderId, d);
           return d.promise;
         },

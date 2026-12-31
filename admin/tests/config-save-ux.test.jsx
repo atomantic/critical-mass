@@ -9,7 +9,6 @@ import LongTermBiasPanel from '../src/components/regime/LongTermBiasPanel'
 import { CONFIG_FIELD_LABELS, humanizeConfigError } from '../src/utils/configSaveError.mjs'
 import { REGIME_DEFAULTS } from '../../shared/regime-fields.mjs'
 import { jsonReply, mockApi } from './fixtures/vitestApi'
-import { deferred } from './fixtures/deferred'
 
 vi.mock('../src/components/regime/RegimeHelp', () => ({ ConfigTooltip: () => null }))
 vi.mock('../src/components/regime/LongTermBiasDetails', () => ({ default: () => null }))
@@ -481,7 +480,7 @@ describe('fund-config write serialization (issue #1747)', () => {
   const writeCalls = () => fetch.mock.calls.filter(([, o]) => o?.method === 'PUT')
 
   it.each(['Dry Run', 'full save'])('sends one write and locks the other controls throughout a pending %s write', async action => {
-    const write = deferred()
+    const write = Promise.withResolvers()
     mockApi([
       'GET /api/presets/aggressiveness',
       'PUT /api/gemini/config?pair=BTC-USD',
