@@ -85,12 +85,14 @@ const getUnaccountedFills = async (exchange, fillLedger, manualTradeStore, optio
   const exchangeFills = indexFillsByTradeId(normalizedFills);
   const rawCoveredThrough = /** @type {any} */ (normalizedFills).coveredThrough;
   const coveredThrough = Number.isFinite(rawCoveredThrough) ? rawCoveredThrough : undefined;
-  // When an adapter supplies an explicit `coveredThrough` cutoff, retain it;
-  // for plain-array adapters (Coinbase/Gemini) that omit `coveredThrough`, fall
-  // back conservatively to `requestStartedAt` so a newer same-order fill booked
-  // while the history read is pending cannot falsely clear older missing drift
-  // by size matching (exact `tradeId` matches still count unconditionally).
-  const sizeCoverageUpperBound = coveredThrough !== undefined ? coveredThrough : requestStartedAt;
+  // When an adapter supplies an explicit `coveredThrough` cutoff, retain it
+  // inclusively; for plain-array adapters (Coinbase/Gemini) that omit
+  // `coveredThrough`, fall back conservatively to `requestStartedAt - 1`
+  // (exclusive of the request-start millisecond) so a concurrent same-order
+  // fill booked at or after `requestStartedAt` while the history read is
+  // pending cannot falsely clear older missing drift by size matching (exact
+  // `tradeId` matches still count unconditionally).
+  const sizeCoverageUpperBound = coveredThrough !== undefined ? coveredThrough : requestStartedAt - 1;
 
   // Convert DCA books whole orders under stand-in trade IDs. Ledger and
   // exchange sizes are summed per order within the observed scan window

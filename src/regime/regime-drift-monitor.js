@@ -591,9 +591,15 @@ const createDriftMonitor = ({ ctx, getManualTradeStore }) => {
     const freshExchangeFillsByOrder = /** @type {Map<string, Map<string, number>>|undefined} */ (
       /** @type {any} */ (result).exchangeFillsByOrder
     );
-    const scanObservedThroughMs = Number.isFinite(result.coveredThrough)
+    const hasExplicitCoveredThrough = Number.isFinite(result.coveredThrough);
+    // Explicit `coveredThrough` is inclusive; when an adapter omits it
+    // (plain-array Coinbase/Gemini reads), use `sweepStartedAt - 1` (exclusive
+    // of the request-start millisecond) for cache/observation coverage so a
+    // concurrent same-order fill booked at `sweepStartedAt` while the scan is
+    // pending cannot falsely clear cached historical drift by size matching.
+    const scanObservedThroughMs = hasExplicitCoveredThrough
       ? /** @type {number} */ (result.coveredThrough)
-      : sweepStartedAt;
+      : sweepStartedAt - 1;
     const { orders, nextCache } = mergeUnaccountedOrders(
       freshOrders,
       freshExchangeFillsByOrder,
@@ -609,7 +615,9 @@ const createDriftMonitor = ({ ctx, getManualTradeStore }) => {
     cachedUnresolvedOrders = nextCache;
     hasCompletedSweep = true;
 
-    const candidateWatermarkMs = scanObservedThroughMs;
+    const candidateWatermarkMs = hasExplicitCoveredThrough
+      ? /** @type {number} */ (result.coveredThrough)
+      : sweepStartedAt;
     const canCarryWatermark = savedEngineStartMs === engineStartMs
       && watermarkMs !== null
       && watermarkMs >= engineStartMs;
