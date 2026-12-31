@@ -1,10 +1,11 @@
 // @ts-check
 /**
  * PUT /api/:exchange/config refuses a Dry Run change while the fund is flagged
- * running (#2638), starting or stopping (#3675). The engine picks its paper or live executor when it starts,
- * so the mode may only change while the fund is stopped. The refusal comes
- * before any write: the config file stays byte-identical. A running flag refuses
- * without an engine request; a start or stop in flight is the engine's answer.
+ * running (#2638), starting or stopping (#3675). The engine picks its paper or
+ * live executor when it starts, so the mode may only change while the fund is
+ * stopped. The refusal comes before any write: the config file stays
+ * byte-identical. A running flag refuses without an engine request; a start or
+ * stop in flight is the engine's answer.
  *
  * Real files in a private directory under the test wrapper's temp root; no
  * engine, exchange or live configuration is used.
@@ -247,6 +248,23 @@ describe('Dry Run changes only while the fund is stopped (#2638)', () => {
       assert.ok(fs.readFileSync(configFile).equals(before), 'the config file must not change');
     });
   }
+
+  it('gives the engine\'s own reason when a backup, restore or boot refuses the request, writing nothing (#3675)', async () => {
+    app = createFakeApp();
+    registerExchangeRoutes(app, {
+      exchangeIPCMap: {
+        coinbase: { request: async () => ({ success: false, statusCode: 503, error: 'Engine is paused for a backup' }) },
+      },
+    });
+    const before = fs.readFileSync(configFile);
+
+    const res = await put(REGIME_PAIR, { dryRun: false });
+
+    assert.equal(res.statusCode, 503, JSON.stringify(res.body));
+    assert.equal(res.body.persisted, false);
+    assert.equal(res.body.error, 'Nothing was saved because the engine did not confirm the change: Engine is paused for a backup');
+    assert.ok(fs.readFileSync(configFile).equals(before), 'the config file must not change');
+  });
 
   it('never blocks a Simple DCA fund, which has no regime running flag', async () => {
     markRunning(REGIME_PAIR); // another fund running on the same exchange does not matter

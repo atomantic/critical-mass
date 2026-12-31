@@ -133,9 +133,10 @@ const applyToEngine = async (exchange, pair, engineUpdates, ipc) => {
  * accepts: the fund's saved state outranks the config value, and no start copies
  * the config into it, so a config-only write would never take effect (#3506).
  * A Dry Run change first sends `{ dryRun }` alone, which a stopped fund accepts
- * without side effects (#3675). Nothing is written if the engine refuses (start
- * or stop in flight, or a running engine; `status: 409`), or if the request times
- * out or fails in the handler, because that engine is up and may be starting.
+ * without side effects (#3675). Nothing is written if the engine refuses
+ * (`status: 409` for a start or stop in flight or a running engine, 503 during a
+ * boot, backup or restore), or if the request times out or fails in the handler,
+ * because that engine is up and may be starting.
  * Only an unreachable engine, which has no start in flight, is saved past. The
  * save then keeps the config-first order, because the stopped-fund handler reads
  * the mode from disk. Disk errors propagate.
@@ -153,12 +154,15 @@ const persistConfigUpdate = async (exchange, pair, prepared, ipc) => {
 
   if (modeChange) {
     const probe = await applyToEngine(exchange, pair, { dryRun: engineUpdates.dryRun }, ipc);
-    if (probe?.refusal) {
-      // A stopping engine names its own status and reason.
-      const error = probe.refusal.statusCode === 409 ? probe.error : DRY_RUN_WHILE_RUNNING_ERROR;
-      return { persisted: false, applied: false, status: 409, error };
+    if (probe && probe.code !== IPC_ERROR_CODE.TRANSPORT) {
+      const unsaved = { persisted: false, applied: false, error: probe.error };
+      if (!probe.refusal) return unsaved;
+      // A refusal with its own status keeps its own reason: stopping (409), or
+      // booting, shutting down, in a backup or a restore (503).
+      const { statusCode } = probe.refusal;
+      if (statusCode === undefined) return { ...unsaved, status: 409, error: DRY_RUN_WHILE_RUNNING_ERROR };
+      return { ...unsaved, status: statusCode };
     }
-    if (probe && probe.code !== IPC_ERROR_CODE.TRANSPORT) return { persisted: false, applied: false, error: probe.error };
   }
 
   if (!engineFirst) await persist();
