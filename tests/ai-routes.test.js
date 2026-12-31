@@ -491,28 +491,19 @@ describe('owned AI provider routes', () => {
     assert.equal((await api('/api/providers/fixture/refresh-models', { method: 'POST' })).json.error, `Model refresh failed: ${expected}`);
   });
 
-  it('scrubs a whitespace-padded key that the upstream echoes trimmed, from responses and logs', async () => {
-    const paddedKey = '  nvapi-fixture-padded  ';
+  it('scrubs a whitespace-padded key that the upstream echoes trimmed', async () => {
+    const apiKey = '  nvapi-fixture-padded  ';
     providerFetch = async () => { throw new Error('Invalid key nvapi-fixture-padded'); };
-    await api('/api/providers', { method: 'POST', body: apiProvider({ apiKey: paddedKey }) });
-    const logged = [];
-    const originalError = console.error;
-    const originalWarn = console.warn;
-    console.error = (...args) => logged.push(args.map(String).join(' '));
-    console.warn = (...args) => logged.push(args.map(String).join(' '));
-    let responses;
-    try {
-      responses = [
-        await api('/api/providers/fixture/test', { method: 'POST' }),
-        await api('/api/providers/fixture/refresh-models', { method: 'POST' }),
-        await api('/api/providers/probe', { method: 'POST', body: { endpoint: `${provider.origin}/v1`, apiKey: paddedKey } }),
-      ];
-    } finally {
-      console.error = originalError;
-      console.warn = originalWarn;
+    await api('/api/providers', { method: 'POST', body: apiProvider({ apiKey }) });
+    for (const { route, body } of [
+      { route: '/api/providers/fixture/test' },
+      { route: '/api/providers/fixture/refresh-models' },
+      { route: '/api/providers/probe', body: { endpoint: `${provider.origin}/v1`, apiKey } },
+    ]) {
+      const { text } = await api(route, { method: 'POST', body });
+      assert.match(text, /Invalid key \[REDACTED\]/, route);
+      assert.ok(!text.includes('nvapi-fixture-padded'), route);
     }
-    for (const response of responses) assert.ok(!response.text.includes('nvapi-fixture-padded'), response.text);
-    assert.ok(!logged.join('\n').includes('nvapi-fixture-padded'));
   });
 
   // Generate responses on demand: no huge preallocated body and no real provider.

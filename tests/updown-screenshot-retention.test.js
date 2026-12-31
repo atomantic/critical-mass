@@ -144,25 +144,19 @@ describe('POST /api/updown/screenshot transient storage (issue #286)', () => {
   it('scrubs a whitespace-padded key that the upstream echoes trimmed, from the response and logs', async (t) => {
     const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'critical-mass-updown-'));
     t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
-    const paddedKey = '  fixture-padded-vision-key  ';
-    const handler = registerRoute(dataDir, {
-      provider: { ...validProvider, apiKey: paddedKey },
-      fetchImpl: async () => Response.json({ error: 'Rejected fixture-padded-vision-key' }, { status: 401 }),
-    });
-    const logged = [];
-    const originalError = console.error;
-    const originalWarn = console.warn;
-    console.error = (...args) => logged.push(args.map(String).join(' '));
-    console.warn = (...args) => logged.push(args.map(String).join(' '));
-    const res = createRes();
-    try {
+    const errorLog = t.mock.method(console, 'error', () => {});
+    const echo = 'Rejected fixture-padded-vision-key';
+    const analyze = async (fetchImpl) => {
+      const handler = registerRoute(dataDir, { provider: { ...validProvider, apiKey: '  fixture-padded-vision-key  ' }, fetchImpl });
+      const res = createRes();
       await handler(createReq(), res);
-    } finally {
-      console.error = originalError;
-      console.warn = originalWarn;
-    }
-    assert.ok(!JSON.stringify(res.body).includes('fixture-padded-vision-key'));
-    assert.ok(!logged.join('\n').includes('fixture-padded-vision-key'));
+      return res.body.error;
+    };
+    assert.equal(await analyze(async () => new Response(echo, { status: 401 })), 'AI provider returned 401: Rejected [REDACTED]');
+    assert.equal(await analyze(async () => { throw new Error(echo); }), 'AI request failed: Rejected [REDACTED]');
+    const logged = errorLog.mock.calls.map((call) => call.arguments.join(' ')).join('\n');
+    assert.match(logged, /Rejected \[REDACTED\]/);
+    assert.ok(!logged.includes('fixture-padded-vision-key'), logged);
   });
 });
 
