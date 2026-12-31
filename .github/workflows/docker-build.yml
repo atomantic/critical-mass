@@ -136,6 +136,7 @@ jobs:
     with:
       candidate_artifacts: true
     permissions:
+      contents: read
       packages: read
 
   publish-manifest:

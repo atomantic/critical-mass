@@ -5,9 +5,10 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
-const { execFileSync } = require('node:child_process');
+const { execFileSync, spawnSync } = require('node:child_process');
 
 const root = path.join(__dirname, '..');
+const scanScript = path.join(root, 'scripts/scan-image.sh');
 const read = (name) => fs.readFileSync(path.join(root, '.github/workflows', name), 'utf8');
 const [release, docker, dockerCheck, ci, security] = ['release', 'docker-build', 'docker-check', 'ci', 'image-security'].map((name) => read(`${name}.yml`));
 
@@ -163,11 +164,19 @@ test('release tags need smoke tests, then both candidate scans, then the manifes
   const scan = job(security, 'scan');
   assert.match(scan, /arch: \[amd64, arm64\]/);
   assert.match(scan, /name: image-digest-\$\{\{ matrix\.arch \}\}/);
-  assert.match(scan, /uses: aquasecurity\/trivy-action@/);
-  assert.match(scan, /TRIVY_PLATFORM: linux\/\$\{\{ matrix\.arch \}\}/);
-  assert.match(scan, /scan-ref: \$\{\{ steps\.image\.outputs\.ref \}\}/);
-  assert.match(scan, /severity: HIGH,CRITICAL/);
-  assert.match(scan, /exit-code: '1'/);
+  assert.match(scan, /^          REF: \$\{\{ steps\.image\.outputs\.ref \}\}$/m);
+  assert.match(scan, /^          ARCH: \$\{\{ matrix\.arch \}\}$/m);
+  // Checkout cleans the workspace, so it must precede the digest download.
+  const checkout = scan.indexOf('uses: actions/checkout@');
+  assert.ok(checkout >= 0 && checkout < scan.indexOf('- name: Download candidate digest'));
+
+  // The registry image is pulled for the matrix platform, then scanned; a failed pull stops the step.
+  const scanRef = (pullStatus) => runStep(security, 'Scan image for fixable vulnerabilities', {
+    prelude: `set -e\ndocker() { echo "docker $*"; return ${pullStatus}; }\nbash() { echo "bash $*"; }\n`,
+    env: { REF: 'ghcr.io/o/r:latest', ARCH: 'arm64' },
+  }).stdout;
+  assert.equal(scanRef(0), 'docker pull --platform linux/arm64 ghcr.io/o/r:latest\nbash scripts/scan-image.sh ghcr.io/o/r:latest linux/arm64');
+  assert.throws(() => scanRef(1), { status: 1 });
 });
 
 test('candidate scans and the manifest use exactly the built digests', () => {
@@ -240,67 +249,91 @@ test('publish-manifest exports the verified index digest and attests provenance 
   assert.throws(() => verify(validManifest, 'not-a-digest'));
 });
 
-test('docker-check scans the local amd64 image with the same Trivy settings as image-security', () => {
+test('docker-check scans the local amd64 image after its smoke tests', () => {
   assert.match(dockerCheck, /^permissions:\n  contents: read$/m);
   assert.doesNotMatch(dockerCheck, /:\s*write\b|packages:/);
   assert.match(dockerCheck, /^      - \.github\/workflows\/image-security\.yml$/m);
+  assert.match(dockerCheck, /^      - scripts\/scan-image\.sh$/m);
 
   const checkJob = job(dockerCheck, 'docker-check');
-  const smokeIdx = checkJob.indexOf('- name: Run Docker smoke tests in parallel');
-  const scanIdx = checkJob.indexOf('- name: Scan image for fixable vulnerabilities');
-  const reportIdx = checkJob.indexOf('- name: Report vulnerability scan results');
-  assert.ok(smokeIdx >= 0 && smokeIdx < scanIdx && scanIdx < reportIdx, 'Trivy scan must run after smoke tests and before summary reporting');
+  const smoke = checkJob.indexOf('- name: Run Docker smoke tests in parallel');
+  const scan = checkJob.indexOf('- name: Scan image for fixable vulnerabilities');
+  assert.ok(smoke >= 0 && smoke < scan);
+  assert.match(checkJob.slice(scan), /^        run: bash scripts\/scan-image\.sh "\$IMAGE" linux\/amd64$/m);
+});
 
-  const extractStep = (workflowJob, name) => {
-    const start = workflowJob.indexOf(`- name: ${name}\n`);
-    assert.ok(start >= 0, `step ${name} must exist`);
-    const next = workflowJob.indexOf('\n      - name:', start + 1);
-    return workflowJob.slice(start, next === -1 ? workflowJob.length : next);
-  };
-
-  const checkScanStep = extractStep(checkJob, 'Scan image for fixable vulnerabilities');
-  const securityScanStep = extractStep(job(security, 'scan'), 'Scan image for fixable vulnerabilities');
-
-  const trivySha = (step) => {
-    const match = step.match(/^\s+uses: aquasecurity\/trivy-action@([0-9a-f]{40})\b/m);
-    assert.ok(match, 'Trivy action must be pinned to a full 40-char commit SHA');
-    return match[1];
-  };
-  const stepInput = (step, key) => {
-    const match = step.match(new RegExp(`^\\s+${key}:\\s*(.+)$`, 'm'));
-    assert.ok(match, `step must define ${key}`);
-    return match[1].trim();
-  };
-
-  assert.equal(trivySha(checkScanStep), trivySha(securityScanStep), 'Trivy action SHA must match image-security.yml');
-  for (const key of ['scanners', 'severity', 'ignore-unfixed', 'exit-code', 'output']) {
-    assert.equal(stepInput(checkScanStep, key), stepInput(securityScanStep, key), `Trivy ${key} must match image-security.yml`);
+test('the scanner is one digest-pinned image and no workflow runs an aquasecurity action', () => {
+  assert.match(fs.readFileSync(scanScript, 'utf8'), /^TRIVY='ghcr\.io\/aquasecurity\/trivy:\d+\.\d+\.\d+@sha256:[0-9a-f]{64}'$/m);
+  const github = path.join(root, '.github');
+  for (const name of fs.readdirSync(github, { recursive: true })) {
+    const file = path.join(github, name);
+    if (fs.statSync(file).isFile()) assert.doesNotMatch(fs.readFileSync(file, 'utf8'), /aquasecurity\//, name);
   }
+});
 
-  assert.equal(stepInput(checkScanStep, 'scan-ref'), '${{ env.IMAGE }}');
-  assert.equal(stepInput(checkScanStep, 'scanners'), 'vuln');
-  assert.equal(stepInput(checkScanStep, 'severity'), 'HIGH,CRITICAL');
-  assert.equal(stepInput(checkScanStep, 'ignore-unfixed'), 'true');
-  assert.equal(stepInput(checkScanStep, 'exit-code'), "'1'");
-  assert.equal(stepInput(checkScanStep, 'output'), 'trivy-results.txt');
-  assert.equal(stepInput(checkScanStep, 'TRIVY_IMAGE_SRC'), 'docker');
-  assert.equal(stepInput(checkScanStep, 'TRIVY_PLATFORM'), 'linux/amd64');
-
-  const reportStep = extractStep(checkJob, 'Report vulnerability scan results');
-  assert.match(reportStep, /^\s+if: \$\{\{ !cancelled\(\) && hashFiles\('trivy-results\.txt'\) != '' \}\}$/m);
-
-  const summaryDir = fs.mkdtempSync(path.join(os.tmpdir(), 'trivy-summary-'));
-  const summaryFile = path.join(summaryDir, 'summary.md');
+// Run the scan script against a stubbed docker that records its calls.
+function scanImage({ save = 0, run = 0, results = '', summary = true }) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'scan-image-'));
+  const calls = path.join(dir, 'calls');
+  const summaryFile = path.join(dir, 'summary.md');
+  const stub = [
+    'docker() {',
+    '  printf "%s\\n" "$*" >> "$CALLS"',
+    '  if [[ "$1" == save ]]; then return "$SAVE_STATUS"; fi',
+    '  printf "%s" "$RESULTS"',
+    '  echo "scanner progress" >&2',
+    '  return "$RUN_STATUS"',
+    '}',
+    'export -f docker',
+    'bash "$0" critical-mass:test linux/amd64',
+  ].join('\n');
   try {
-    const { stdout } = runStep(dockerCheck, 'Report vulnerability scan results', {
-      env: { PLATFORM: 'linux/amd64', GITHUB_STEP_SUMMARY: summaryFile },
-      files: { 'trivy-results.txt': 'busybox CVE-2026-124747 HIGH\n' },
+    const { status, stdout, stderr } = spawnSync('bash', ['-c', stub, scanScript], {
+      encoding: 'utf8',
+      env: {
+        PATH: process.env.PATH, CALLS: calls, SAVE_STATUS: String(save), RUN_STATUS: String(run), RESULTS: results,
+        ...(summary ? { GITHUB_STEP_SUMMARY: summaryFile } : {}),
+      },
     });
-    assert.equal(stdout, 'busybox CVE-2026-124747 HIGH');
-    const summary = fs.readFileSync(summaryFile, 'utf8');
-    assert.match(summary, /### Fixable HIGH and CRITICAL vulnerabilities \(linux\/amd64\)/);
-    assert.match(summary, /busybox CVE-2026-124747 HIGH/);
+    return {
+      status, stdout, stderr,
+      calls: fs.readFileSync(calls, 'utf8').trim().split('\n'),
+      summary: fs.existsSync(summaryFile) ? fs.readFileSync(summaryFile, 'utf8') : '',
+    };
   } finally {
-    fs.rmSync(summaryDir, { recursive: true, force: true });
+    fs.rmSync(dir, { recursive: true, force: true });
   }
+}
+
+test('the image scan gives the scanner only the image archive', () => {
+  const [save, run, ...rest] = scanImage({}).calls;
+  assert.deepEqual(rest, []);
+  const archive = save.match(/^save --platform linux\/amd64 --output (\S+\/image\.tar) critical-mass:test$/)?.[1];
+  assert.ok(archive, save);
+  // The whole command line, so no socket, credential, environment or workspace can be added unnoticed.
+  assert.match(run.replace(archive, 'ARCHIVE'), /^run --rm --volume ARCHIVE:\/image\.tar:ro ghcr\.io\/aquasecurity\/trivy:\S+ image --input \/image\.tar --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1$/);
+});
+
+test('the image scan fails on findings or when it cannot run, and reports what it found', () => {
+  const clean = scanImage({ results: 'Total: 0\n' });
+  assert.equal(clean.status, 0);
+  assert.equal(clean.stdout, 'Total: 0\n');
+  assert.equal(clean.summary, '### Fixable HIGH and CRITICAL vulnerabilities (linux/amd64)\n\n```text\nTotal: 0\n\n```\n');
+
+  const findings = scanImage({ run: 1, results: 'ws CVE-2026-0001 HIGH\n' });
+  assert.equal(findings.status, 1);
+  assert.match(findings.stdout, /ws CVE-2026-0001 HIGH/);
+  assert.match(findings.summary, /ws CVE-2026-0001 HIGH/);
+  assert.equal(scanImage({ run: 1, results: 'ws HIGH\n', summary: false }).status, 1);
+  assert.equal(scanImage({ summary: false, results: 'Total: 0\n' }).status, 0);
+
+  const broken = scanImage({ run: 125 });
+  assert.equal(broken.status, 125);
+  assert.match(broken.stderr, /scanner progress/);
+  assert.equal(broken.summary, '');
+
+  const missing = scanImage({ save: 1 });
+  assert.equal(missing.status, 1);
+  assert.equal(missing.calls.length, 1, 'the scanner must not run without an image');
+  assert.equal(missing.summary, '');
 });
