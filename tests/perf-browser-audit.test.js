@@ -370,9 +370,12 @@ fs.rmSync = (target, options) => {
     const h = harness(t, { mode: 'partial-port', holdOnStop: true });
     const viteBin = path.join(h.root, 'failing-build.cjs');
     fs.writeFileSync(viteBin, 'process.exit(1);');
-    const run = h.start(AUDIT, [[], { fixtureOptions: { viteBin } }]);
+    const received = path.join(h.root, 'received');
+    const run = h.start(AUDIT, [[], { fixtureOptions: { viteBin } }], undefined, `
+process.on('SIGINT', () => fs.writeFileSync(${JSON.stringify(received)}, ''));`);
     await run.reached(h.release + '.term'); // the run has ended and is stopping Chrome
     run.child.kill('SIGINT');
+    await run.reached(received); // on a busy machine the run could otherwise finish before the signal arrives
     fs.writeFileSync(h.release, '');
     assert.deepEqual(await run.exit, [exitCode('SIGINT'), null], run.output());
     assert.match(run.output(), /interrupted by SIGINT/);
