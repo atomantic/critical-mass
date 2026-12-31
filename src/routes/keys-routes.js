@@ -20,9 +20,8 @@ const MAX_CREDENTIAL_LENGTH = 16 * 1024;
 function resolveTestQuote(exchange) {
   const hasFund = getFundsForExchange(exchange).length > 0;
   const productId = hasFund ? getFundConfig(exchange).productId || '' : '';
-  let quoteCurrency = productId ? getQuoteCurrency(productId) : (exchange === 'coinbase' ? 'USDC' : 'USD');
-  if (exchange === 'gemini' && quoteCurrency === 'USDC') quoteCurrency = 'USD';
-  return { productId, quoteCurrency };
+  const quoteCurrency = getQuoteCurrency(productId, { defaultQuote: exchange === 'coinbase' ? 'USDC' : 'USD' });
+  return { productId, quoteCurrency: exchange === 'gemini' && quoteCurrency === 'USDC' ? 'USD' : quoteCurrency };
 }
 
 function parseKeys(exchange, body) {

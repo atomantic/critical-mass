@@ -652,50 +652,20 @@ describe('API key routes', () => {
 
     // Issue #3664: with no fund on the exchange, the test must use that exchange's
     // native quote currency and must not borrow the global BTC-USDC default.
-    it('uses the native quote currency with no fund on coinbase (issue #3664)', async () => {
-      const app = createFakeApp();
-      withExchangeFunds(app, []);
-      const requested = stubBalanceQuery();
+    for (const [exchange, currency] of [['coinbase', 'USDC'], ['gemini', 'USD'], ['cryptocom', 'USD']]) {
+      it(`uses ${currency} and names no pair with no fund on ${exchange} (issue #3664)`, async () => {
+        const app = createFakeApp();
+        withExchangeFunds(app, []);
+        const requested = stubBalanceQuery();
 
-      const res = await invoke(app, 'POST /api/:exchange/test-connection', {
-        params: { exchange: 'coinbase' },
+        const res = await invoke(app, 'POST /api/:exchange/test-connection', { params: { exchange } });
+
+        assert.equal(res.statusCode, 200);
+        assert.deepEqual(requested, [currency]);
+        assert.equal(res.body.quoteCurrency, currency);
+        assert.equal(res.body.productId, '');
       });
-
-      assert.equal(res.statusCode, 200);
-      assert.deepEqual(requested, ['USDC']);
-      assert.equal(res.body.quoteCurrency, 'USDC');
-      assert.equal(res.body.productId, '');
-    });
-
-    it('uses USD with no fund on gemini and never reports BTC-USDC (issue #3664)', async () => {
-      const app = createFakeApp();
-      withExchangeFunds(app, []);
-      const requested = stubBalanceQuery();
-
-      const res = await invoke(app, 'POST /api/:exchange/test-connection', {
-        params: { exchange: 'gemini' },
-      });
-
-      assert.equal(res.statusCode, 200);
-      assert.deepEqual(requested, ['USD']);
-      assert.equal(res.body.quoteCurrency, 'USD');
-      assert.equal(res.body.productId, '');
-    });
-
-    it('uses USD with no fund on cryptocom and never reports BTC-USDC (issue #3664)', async () => {
-      const app = createFakeApp();
-      withExchangeFunds(app, []);
-      const requested = stubBalanceQuery();
-
-      const res = await invoke(app, 'POST /api/:exchange/test-connection', {
-        params: { exchange: 'cryptocom' },
-      });
-
-      assert.equal(res.statusCode, 200);
-      assert.deepEqual(requested, ['USD']);
-      assert.equal(res.body.quoteCurrency, 'USD');
-      assert.equal(res.body.productId, '');
-    });
+    }
 
     it('reports USD for a gemini fund quoted in USDC and keeps its productId (issue #3664)', async () => {
       const app = createFakeApp();
