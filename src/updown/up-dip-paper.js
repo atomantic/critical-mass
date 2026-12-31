@@ -129,6 +129,7 @@ const createUpDipPaper = ({ getCandles, statePath, getHalfSpread, getHalfSpreadA
   /** @type {any} */
   let state = emptyState();
   let needsReset = false;
+  let resetting = false;
   let archived = null;
   let checkpointBarTs = 0;
   let dirty = false;
@@ -516,6 +517,8 @@ const createUpDipPaper = ({ getCandles, statePath, getHalfSpread, getHalfSpreadA
    */
   const reset = ({ now = Date.now() } = {}) => {
     if (!archiveDir) throw new Error(`${label} has no archive directory`);
+    if (resetting) throw Object.assign(new Error(`The ${label} book is already resetting`), { code: 'UPDOWN_RESET_BUSY' });
+    resetting = true;
     const performReset = () => {
       let raw = null;
       /** @type {any} */
@@ -559,13 +562,18 @@ const createUpDipPaper = ({ getCandles, statePath, getHalfSpread, getHalfSpreadA
     };
     if (asyncJsonWriter) {
       return /** @type {any} */ ((async () => {
-        await asyncJsonWriter.flush(statePath);
-        const result = performReset();
-        await asyncJsonWriter.flush(statePath);
-        return result;
+        try {
+          await asyncJsonWriter.flush(statePath);
+          const result = performReset();
+          await asyncJsonWriter.flush(statePath);
+          return result;
+        } finally {
+          resetting = false;
+        }
       })());
     }
-    return /** @type {any} */ (performReset());
+    try { return /** @type {any} */ (performReset()); }
+    finally { resetting = false; }
   };
 
   /** Re-read the state file (after a restore) so in-memory state never overwrites it. */

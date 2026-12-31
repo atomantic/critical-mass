@@ -622,11 +622,14 @@ describe('resetPaperBook', () => {
   })
 
   it('refuses an unknown book and one that is not running', async t => {
-    const h = harness(t, { state: coinbaseState })
+    const upDipBooks = {}
+    const h = harness(t, { state: coinbaseState, upDipBooks })
     await h.service.start()
     assert.throws(() => h.service.resetPaperBook('spot'), { code: 'UPDOWN_UNKNOWN_BOOK' })
     assert.throws(() => h.service.resetPaperBook(undefined), { code: 'UPDOWN_UNKNOWN_BOOK' })
     assert.throws(() => h.service.resetPaperBook('main'), { code: 'UPDOWN_BOOK_UNAVAILABLE' })
+    upDipBooks.main = { reset: () => ({ archivePath: '/a', summary: { book: 'main' } }) }
+    assert.deepEqual(h.service.resetPaperBook('main'), { archivePath: '/a', summary: { book: 'main' } }, 'unavailable reset did not leave a reservation behind')
   })
 
   it('writes nothing under a backup or restore', async t => {
