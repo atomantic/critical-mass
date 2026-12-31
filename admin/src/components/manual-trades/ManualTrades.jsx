@@ -15,6 +15,7 @@ import { getBaseCurrency, getQuoteCurrency } from '../../utils/productId.mjs'
 import { runUnaccountedFillsScan, describeScanProgress } from '../../utils/unaccountedFillsScan.mjs'
 import { useNotify } from '../useToast'
 import { useOwnedResource } from '../../hooks/useOwnedResource'
+import { useOperationLock } from '../../hooks/useOperationLock'
 import ImportPanel from './ImportPanel'
 import TrackedTradesTable from './TrackedTradesTable'
 import { useImportPanel } from './useImportPanel'
@@ -175,24 +176,12 @@ function ManualTrades({
     if (next) fetchManualTrades()
   }
 
-  const operationLockRef = useRef(operationLock)
-  useEffect(() => {
-    operationLockRef.current = operationLock
-  }, [operationLock])
+  const { acquire: acquireManualLock } = useOperationLock(operationLock, 'manual')
 
   const onReconciledRef = useRef(onReconciled)
   useEffect(() => {
     onReconciledRef.current = onReconciled
   }, [onReconciled])
-
-  const acquireManualLock = () => {
-    if (operationLockRef.current) {
-      const release = operationLockRef.current.acquire('manual')
-      if (!release) return null
-      return release
-    }
-    return () => {}
-  }
 
   // The import panel and the per-row actions keep their state here, in the
   // part of the section that stays mounted while it is collapsed.
