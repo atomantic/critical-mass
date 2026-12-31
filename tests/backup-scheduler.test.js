@@ -174,6 +174,25 @@ describe('backup scheduler', () => {
     }
   });
 
+  it('keeps a scheduled archive successful when pruning rejects with a non-Error value', async () => {
+    const logs = [];
+    const kinds = createBackupKinds({
+      log: (level, message) => logs.push([level, message]),
+      backups: {
+        snapshotBackup: async () => ({ success: true, snapshot: { filename: 'archive.zip' } }),
+        finalizeBackup: async () => ({ success: true, filename: 'archive.zip', sizeBytes: 42 }),
+        pruneBackups: async () => Promise.reject(undefined),
+      },
+      runBackup: async (name, copy, { finalize } = {}) => {
+        const out = await copy();
+        return out?.success && typeof finalize === 'function' ? finalize(out) : out;
+      },
+    });
+    const result = await kinds.archive.run({ includePriceCache: false, maxBackups: 7 });
+    assert.equal(result.success, true);
+    assert.ok(logs.some(([level, message]) => level === 'ERROR' && message.includes('retention pruning failed')));
+  });
+
   it('derives the archive due time from disk, not boot time', () => {
     const h = harness();
     h.state.archiveNewest = h.now() - 23 * HOUR;

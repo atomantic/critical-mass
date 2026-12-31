@@ -10,7 +10,8 @@ const pruneAfterPublish = async (log, label, prune) => {
   try {
     return await prune();
   } catch (err) {
-    log('ERROR', `💾 ${label} retention pruning failed; the new backup was kept: ${err.message}`);
+    // A rejection need not be an Error; formatting it must not throw inside the catch.
+    log('ERROR', `💾 ${label} retention pruning failed; the new backup was kept: ${err?.message ?? String(err)}`);
     return { pruned: 0, remaining: null };
   }
 };
