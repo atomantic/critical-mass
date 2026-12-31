@@ -940,7 +940,7 @@ describe('orphan rectification never fails the fund\'s start, and heals itself (
       assert.equal(result.entriesFilled, 0);
     });
 
-    it('falls back to getOrder for absent or non-open/filled snapshot entries and reuses the shared snapshot for absence checks', async () => {
+    it('falls back to getOrder for absent or non-open/filled snapshot entries and fetches fresh open orders for absence corroboration and orphan rectification', async () => {
       const bodies = [
         { id: 'body-open', tier: 'ASTEROID', assetQty: 0.01, costBasis: 1, avgPrice: 100, tpOrderId: 'tp-open', tpPrice: 101, assetOnOrder: 0.01, buyOrders: [] },
         { id: 'body-filled-snap', tier: 'ASTEROID', assetQty: 0.01, costBasis: 1, avgPrice: 100, tpOrderId: 'tp-filled-snap', tpPrice: 101, assetOnOrder: 0.01, needsTpReprice: true, buyOrders: [] },
@@ -976,7 +976,7 @@ describe('orphan rectification never fails the fund\'s start, and heals itself (
             if (orderId === 'tp-absent') {
               absentLookups++;
               // Fail in checkOfflineOrderFills so restoreStartupBodyTakeProfits sees the terminal status
-              // and evaluates isOrderConfirmedAbsent against the shared snapshot.
+              // and evaluates isOrderConfirmedAbsent against a fresh getOpenOrders call.
               if (absentLookups === 1) throw new Error('transient lookup error');
               return { orderId, status: 'CANCELLED', filledSize: 0 };
             }
@@ -989,7 +989,7 @@ describe('orphan rectification never fails the fund\'s start, and heals itself (
       });
 
       assert.equal(await api.restoreAll(), null);
-      assert.equal(openOrdersCalls, 1, 'shared snapshot should satisfy offline check, terminal absence check, and orphan rectification');
+      assert.equal(openOrdersCalls, 3, 'initial snapshot + fresh absence corroboration + fresh orphan rectification');
       assert.ok(!queriedIds.includes('tp-open'), 'resting open TP must not call getOrder');
       assert.ok(queriedIds.includes('tp-filled-snap'), 'filled snapshot entry must fall back to getOrder');
       assert.ok(queriedIds.includes('tp-absent'), 'absent TP must fall back to getOrder');
@@ -998,10 +998,155 @@ describe('orphan rectification never fails the fund\'s start, and heals itself (
       assert.equal(bodies[1].tpOrderId, 'tp-filled-snap');
       assert.equal(bodies[1].needsTpReprice, true);
       assert.ok(!calls.includes('cancelBodyTpForReplace'));
-      // body-absent was confirmed absent via the shared snapshot, cleared, and replaced in placeMissingBodyTakeProfits.
+      // body-absent was confirmed absent via fresh open-order corroboration, cleared, and replaced in placeMissingBodyTakeProfits.
       assert.equal(bodies[2].tpOrderId, null);
       assert.equal(bodies[2].needsTpReprice, false);
       assert.deepEqual(placedFor, ['body-absent']);
+    });
+
+    it('retains a persisted TP and places no replacement when it is absent from the initial snapshot, getOrder returns null, and it becomes visible during the ticker step', async () => {
+      const tag = createEngineClientOrderId('coinbase', TEST_PAIR);
+      const body = {
+        id: 'body-delayed-tp',
+        tier: 'ASTEROID',
+        assetQty: 0.01,
+        costBasis: 1,
+        avgPrice: 100,
+        tpOrderId: 'tp-delayed',
+        tpPrice: 101,
+        assetOnOrder: 0.01,
+        buyOrders: [],
+      };
+      const restingTp = {
+        orderId: 'tp-delayed',
+        side: 'SELL',
+        status: 'OPEN',
+        size: 0.01,
+        originalSize: 0.01,
+        price: 101,
+        filledSize: 0,
+        filledSizeKnown: true,
+        createdTime: '2026-01-01T00:00:00.000Z',
+        clientOrderId: tag,
+      };
+      let tpVisibleInOpenOrders = false;
+      let openOrdersCalls = 0;
+      const restored = [];
+      const placedFor = [];
+
+      const { api, positionState } = make({
+        loadLiveState: () => {
+          positionState.celestialBodies = [body];
+          return true;
+        },
+        placeBodyTp: async (b) => { placedFor.push(b.id); },
+      }, {
+        adapter: {
+          getOpenOrders: async () => {
+            openOrdersCalls++;
+            return tpVisibleInOpenOrders ? [restingTp] : [];
+          },
+          getOrder: async () => null,
+          getCurrentPrice: async () => {
+            // Resting TP becomes visible during the intervening ticker step.
+            tpVisibleInOpenOrders = true;
+            return 100;
+          },
+        },
+        executor: {
+          restoreBodyTpOrder: (bodyId, orderId) => { restored.push({ bodyId, orderId }); },
+        },
+      });
+
+      assert.equal(await api.restoreAll(), null);
+      assert.equal(body.tpOrderId, 'tp-delayed', 'persisted TP must be retained after fresh absence corroboration sees it open');
+      assert.deepEqual(restored, [{ bodyId: 'body-delayed-tp', orderId: 'tp-delayed' }]);
+      assert.deepEqual(placedFor, [], 'must make zero replacement-placement calls while original TP is resting on exchange');
+      assert.equal(openOrdersCalls, 3, 'initial empty snapshot + fresh absence corroboration + fresh orphan rectification');
+    });
+
+    it('fetches a fresh open-order snapshot for orphan rectification when a body lacks a TP and a resting sell appears during the ticker step', async () => {
+      const tag = createEngineClientOrderId('coinbase', TEST_PAIR);
+      const body = {
+        id: 'body-missing-tp',
+        tier: 'ASTEROID',
+        assetQty: 0.01,
+        costBasis: 1,
+        avgPrice: 100,
+        tpOrderId: null,
+        tpPrice: 102,
+        assetOnOrder: 0,
+        buyOrders: [],
+      };
+      const restingSell = {
+        orderId: 'tp-orphan-delayed',
+        side: 'SELL',
+        status: 'OPEN',
+        size: 0.01,
+        originalSize: 0.01,
+        price: 102,
+        filledSize: 0,
+        filledSizeKnown: true,
+        createdTime: '2026-01-01T00:00:00.000Z',
+        clientOrderId: tag,
+      };
+      let sellVisibleInOpenOrders = false;
+      let openOrdersCalls = 0;
+      const placedFor = [];
+
+      const { api, positionState } = make({
+        loadLiveState: () => {
+          positionState.celestialBodies = [body];
+          return true;
+        },
+        placeBodyTp: async (b) => { placedFor.push(b.id); },
+        planBodyTp: () => ({ tpPrice: 102 }),
+      }, {
+        adapter: {
+          getOpenOrders: async () => {
+            openOrdersCalls++;
+            return sellVisibleInOpenOrders ? [restingSell] : [];
+          },
+          getCurrentPrice: async () => {
+            sellVisibleInOpenOrders = true;
+            return 100;
+          },
+        },
+      });
+
+      assert.equal(await api.restoreAll(), null);
+      assert.equal(openOrdersCalls, 2, 'must fetch a fresh open-order snapshot before orphan rectification when any body lacks a TP');
+      assert.equal(body.tpOrderId, 'tp-orphan-delayed', 'fresh orphan rectification must adopt the resting sell');
+      assert.deepEqual(placedFor, [], 'must make zero replacement-placement calls once resting sell is adopted');
+    });
+
+    it('fetches a fresh open-order snapshot before orphan rectification when orphanGate has persisted entries', async () => {
+      const body = { id: 'body-1', tier: 'ASTEROID', assetQty: 0.01, costBasis: 1, avgPrice: 100, tpOrderId: 'tp-1', tpPrice: 101, assetOnOrder: 0.01, buyOrders: [] };
+      let openOrdersCalls = 0;
+      const openTp = { orderId: 'tp-1', side: 'SELL', status: 'OPEN', size: 0.01, price: 101, filledSize: 0 };
+
+      const { api, positionState } = make({
+        loadLiveState: () => {
+          positionState.celestialBodies = [body];
+          positionState.orphanGate = {
+            orders: {
+              'gated-sell': { matchedBodyIds: ['body-other'], maxExecuted: 0, reason: 'cancel not confirmed', since: '2026-01-01T00:00:00.000Z' },
+            },
+          };
+          return true;
+        },
+      }, {
+        adapter: {
+          getOpenOrders: async () => {
+            openOrdersCalls++;
+            return [openTp];
+          },
+          getOrder: async (orderId) => ({ orderId, status: 'OPEN', filledSize: 0 }),
+        },
+      });
+
+      assert.equal(await api.restoreAll(), null);
+      assert.equal(openOrdersCalls, 2, 'persisted orphanGate entries must force a fresh open-order snapshot before orphan rectification');
     });
 
     it('falls back to getOrder and fetches a fresh getOpenOrders before orphan rectification when the initial snapshot fails', async () => {
@@ -1083,7 +1228,7 @@ describe('orphan rectification never fails the fund\'s start, and heals itself (
       });
 
       assert.equal(await api.restoreAll(), null);
-      assert.equal(openOrdersCalls, 2, 'bookTpCancelExecution must invalidate the initial snapshot before orphan rectification');
+      assert.equal(openOrdersCalls, 3, 'bookTpCancelExecution must trigger fresh absence corroboration and fresh orphan rectification');
     });
 
     it('refreshes getOpenOrders before orphan rectification when repriceStartupBodyTakeProfits cancels and replaces a TP', async () => {

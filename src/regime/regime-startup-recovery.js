@@ -771,9 +771,9 @@ const createStartupRecovery = ({
 
   /**
    * Restore body TP tracking and repair saved body metadata before repricing.
-   * @param {() => Promise<import('../types').OpenOrder[]|null>|import('../types').OpenOrder[]|null} getOpenOrders
+   * @param {() => Promise<import('../types').OpenOrder[]|null>} getOpenOrders
    * @param {Map<string, import('../types').OpenOrder>|null} [openOrdersById]
-   * @returns {Promise<boolean>}
+   * @returns {Promise<{mutatedExchangeOrders: boolean, usedFallbackLookup: boolean}>}
    */
   const restoreStartupBodyTakeProfits = async (getOpenOrders, openOrdersById = null) => {
     // Restore celestial body TP order tracking from saved state
@@ -889,9 +889,10 @@ const createStartupRecovery = ({
       if (restoredBodies > 0) logger.info(`🌌 [${exchange}] Restored ${restoredBodies} celestial body TP orders`);
       if (expiredBodies > 0) logger.warn(`⚠️ [${exchange}] ${expiredBodies} body TP orders need re-placement`);
 
-      return repriceStartupBodyTakeProfits(savedBodies.filter(body => !uncertainBodyIds.has(body.id)));
+      const mutatedExchangeOrders = await repriceStartupBodyTakeProfits(savedBodies.filter(body => !uncertainBodyIds.has(body.id)));
+      return { mutatedExchangeOrders, usedFallbackLookup: bodiesNeedingLookup.length > 0 };
     }
-    return false;
+    return { mutatedExchangeOrders: false, usedFallbackLookup: false };
   };
 
   /**
@@ -1503,21 +1504,32 @@ const createStartupRecovery = ({
       reEvaluateAfterDowntime(currentPrice);
     }
 
-    // Reuse the initial open-order snapshot when a saved body TP looks terminal;
-    // only fetch lazily if the initial snapshot was unavailable.
-    /** @type {Promise<import('../types').OpenOrder[]|null>|import('../types').OpenOrder[]|null} */
-    let startupTpOpenOrders = initialOpenOrders;
+    // Fetch a fresh open book lazily only if a saved body TP looks terminal or
+    // missing after its detail lookup, so absence corroboration is always
+    // independent of the initial checkOfflineOrderFills snapshot.
+    /** @type {Promise<import('../types').OpenOrder[]|null>|undefined} */
+    let startupTpOpenOrders;
     const getStartupTpOpenOrders = () => startupTpOpenOrders ??= lookupOrNull(
       'getOpenOrders', productId, getAdapter().getOpenOrders(productId)
     );
 
-    const repricedBodyTakeProfits = await restoreStartupBodyTakeProfits(getStartupTpOpenOrders, openOrdersById);
-    if (repricedBodyTakeProfits) startupMutatedExchangeOrders = true;
+    const bodyTpRestore = await restoreStartupBodyTakeProfits(getStartupTpOpenOrders, openOrdersById);
+    if (bodyTpRestore.mutatedExchangeOrders) startupMutatedExchangeOrders = true;
 
     // Rectify sell orders on the exchange that we lost track of: adopt or
-    // cancel this fund's own, leave everyone else's alone. Reuse the initial
-    // snapshot unless it failed or an earlier startup phase mutated exchange orders.
-    const exchangeOpenOrders = initialOpenOrders !== null && !startupMutatedExchangeOrders
+    // cancel this fund's own, leave everyone else's alone. Only reuse the
+    // initial snapshot when it is complete, unmodified, agreed with every
+    // persisted body TP, and cannot authorize a safety-critical decision
+    // (placing missing body TPs or releasing orphan-gate entries).
+    const hasBodyWithoutTp = (positionState.celestialBodies || []).some(b => !b.tpOrderId && b.assetQty > 0);
+    const hasOrphanGateEntries = orphanGate.entries().length > 0;
+    const canReuseInitialOpenOrders = initialOpenOrders !== null
+      && !isIncomplete(initialOpenOrders)
+      && !startupMutatedExchangeOrders
+      && !bodyTpRestore.usedFallbackLookup
+      && !hasBodyWithoutTp
+      && !hasOrphanGateEntries;
+    const exchangeOpenOrders = canReuseInitialOpenOrders
       ? initialOpenOrders
       : await getAdapter().getOpenOrders(productId);
     await rectifyUntrackedExchangeSells(exchangeOpenOrders);
