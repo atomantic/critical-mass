@@ -172,7 +172,9 @@ const createExchangeRequester = ({
             ?? createNetworkError(`${label} API network${parseBody ? '' : ' error'}: ${describeTransportError(err)}`, req.endpoint, err);
         };
         try {
-          response = await fetch(url, { ...options, signal: req.signal ? AbortSignal.any([signal, req.signal]) : signal });
+          // Never follow redirects: Fetch strips only Authorization across origins, so
+          // Gemini's X-GEMINI-* headers and Crypto.com's signed body would reach the target.
+          response = await fetch(url, { ...options, redirect: 'manual', signal: req.signal ? AbortSignal.any([signal, req.signal]) : signal });
         } catch (err) {
           return transportFailure(err);
         }

@@ -1,9 +1,10 @@
 import React from 'react'
 import { expect, it } from 'vitest'
-import { act, fireEvent, screen } from '@testing-library/react'
+import { act, fireEvent, screen, within } from '@testing-library/react'
 import { renderWithToasts as render } from './renderWithToasts'
 import KeysConfig from '../src/components/KeysConfig'
 import NotificationsConfig from '../src/components/NotificationsConfig'
+import Providers from '../src/components/ai/Providers'
 import { mockApi } from './fixtures/vitestApi'
 
 const expectNoAutofill = (el) => {
@@ -48,4 +49,13 @@ it('turns off autofill and spellcheck on the Telegram bot token and chat ID inpu
 
   expectNoAutofill(document.getElementById('bot-token'))
   expectNoAutofill(document.getElementById('chat-id'))
+})
+
+it('turns off autofill and spellcheck on the AI Provider API key input', async () => {
+  mockApi({ 'GET /api/providers': { providers: [], activeProvider: null } })
+  render(<Providers />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Add Provider' }))
+  const dialog = within(screen.getByRole('dialog', { name: 'Add Provider' }))
+
+  expectNoAutofill(dialog.getByLabelText('API Key'))
 })

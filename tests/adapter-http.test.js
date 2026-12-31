@@ -1,6 +1,7 @@
 // @ts-check
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
+const { createServer } = require('node:http');
 
 const { fetchFixture } = require('./helpers/fetch-fixture');
 const {
@@ -273,5 +274,57 @@ describe('createExchangeRequester caller cancellation', () => {
       t.mock.method(global, 'fetch', fetchFixture(() => ({ ok: false, status: 400, [reader]: abortRead })));
       await assert.rejects(send(requester(parseBody), controller.signal), { name: 'AbortError' });
     });
+  }
+});
+
+describe('exchange requests never follow redirects', () => {
+  const requester = (buildRequest) => createExchangeRequester({
+    label: 'Test',
+    buildRequest,
+    isPlacement: () => false,
+    clientOrderIdOf: () => '',
+    classifyAck: () => true,
+    toApiError: (response) => response.ok ? null : Object.assign(new Error(`HTTP ${response.status}`), { status: response.status }),
+  });
+
+  it('overrides a redirect mode set by the request options', async (t) => {
+    const fetch = t.mock.method(global, 'fetch', async () => Response.json({}));
+    await requester(() => ({ url: 'http://test.invalid/', options: { redirect: 'follow' } }))({ method: 'GET', path: '/', endpoint: '/' });
+    assert.equal(fetch.mock.calls[0].arguments[1].redirect, 'manual');
+  });
+
+  for (const status of [302, 307]) {
+    it(`sends nothing to the target of a real ${status}`, async (t) => {
+      const listen = async (handler) => {
+        const server = createServer(handler);
+        await new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(undefined)));
+        t.after(() => new Promise((resolve) => server.close(resolve)));
+        return `http://127.0.0.1:${/** @type {import('node:net').AddressInfo} */ (server.address()).port}`;
+      };
+      let targetHits = 0;
+      const target = await listen((_req, res) => { targetHits++; res.end('{}'); });
+      const origin = await listen((_req, res) => { res.writeHead(status, { Location: `${target}/landed` }).end(); });
+      const request = requester(() => ({
+        url: `${origin}/private`,
+        options: { method: 'POST', headers: { 'X-GEMINI-APIKEY': 'fixture' }, body: '{"sig":"fixture"}' },
+      }));
+      await assert.rejects(request({ method: 'POST', path: '/private', endpoint: '/private' }), { status });
+      assert.equal(targetHits, 0);
+    });
+  }
+
+  for (const exchange of balanceCases) {
+    for (const status of [301, 302, 307, 308]) {
+      it(`${exchange.name} rejects a ${status} after one request`, async (t) => {
+        const adapter = exchange.create(null, { sleep: async () => {}, random: () => 0 });
+        adapter.loadCredentials = () => ({ apiKey: 'test', apiSecret: exchange.apiSecret });
+        const fetch = t.mock.method(global, 'fetch', async () => new Response(null, {
+          status, headers: { Location: 'https://redirect.invalid/elsewhere' },
+        }));
+        await assert.rejects(adapter.getAccountBalance('BTC'), { status });
+        assert.equal(fetch.mock.callCount(), 1);
+        assert.equal(fetch.mock.calls[0].arguments[1].redirect, 'manual');
+      });
+    }
   }
 });

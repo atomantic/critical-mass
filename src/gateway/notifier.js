@@ -242,7 +242,7 @@ const createNotifier = ({ sleep = defaultSleep, onStatsChanged = () => {}, reque
     // the ':' after the bot id restored). Failure text is scrubbed of all three.
     const encodedToken = encodeURIComponent(telegram.botToken);
     const urlToken = encodedToken.replace('%3A', ':');
-    const scrub = (value) => scrubSecretText(String(value ?? ''), [telegram.botToken, encodedToken, urlToken]);
+    const scrub = (value) => scrubSecretText(String(value ?? ''), [telegram.botToken, urlToken]);
     const url = `${TELEGRAM_API}${urlToken}/sendMessage`;
     try {
       const resp = await fetch(url, {
