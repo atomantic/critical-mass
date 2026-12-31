@@ -38,7 +38,6 @@
 
 const fs = require('fs');
 const path = require('path');
-const { performance } = require('perf_hooks');
 const { Worker } = require('node:worker_threads');
 const { acquireLock, acquireLockAsync } = require('../storage/file-lock');
 const { DATA_DIR } = require('../config/paths');

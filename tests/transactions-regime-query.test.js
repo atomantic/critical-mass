@@ -1,7 +1,6 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const { gzipSync } = require('node:zlib');
-const { performance } = require('node:perf_hooks');
 const { parseFillsQuery, createTransactionsReadView } = require('../src/ledger/transactions-regime-query');
 const { IPC_CHANNELS } = require('../src/ipc/ipc-protocol');
 const { registerRegimeIpcHandlers } = require('../src/ipc/regime-ipc-handlers');

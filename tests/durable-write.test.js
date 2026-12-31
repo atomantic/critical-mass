@@ -268,3 +268,15 @@ test('async FileHandle.sync still validates open handles under skip-fsync', asyn
   await handle.close();
   await assert.rejects(() => handle.sync(), { code: 'EBADF' });
 });
+
+test('atomicWrite returns published fs.Stats matching the renamed file identity', async (t) => {
+  const file = path.join(fixture(t), 'identity.json');
+  const payload = JSON.stringify({ ok: true }, null, 2);
+  const publishedStat = await atomicWrite(file, payload);
+  const onDisk = fs.statSync(file);
+  assert.equal(publishedStat.dev, onDisk.dev);
+  assert.equal(publishedStat.ino, onDisk.ino);
+  assert.equal(publishedStat.size, Buffer.byteLength(payload, 'utf8'));
+  assert.equal(publishedStat.size, onDisk.size);
+  assert.equal(publishedStat.mtimeMs, onDisk.mtimeMs);
+});

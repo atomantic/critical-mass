@@ -1,5 +1,10 @@
 // @ts-check
 const { refuseDuringMaintenance } = require('./engine-maintenance');
+const {
+  parseExpectedDryRun,
+  invalidExpectedDryRunResponse,
+  modeMismatchResponse,
+} = require('./expected-dry-run');
 
 // Fail closed for unknown errors: only recognizable dependency outages retry.
 const isTransientStartError = (error) => {
@@ -24,25 +29,18 @@ const createFundStartSupervisor = ({
   const stopping = new Map();
   let shuttingDown = false;
   const checkExpectedMode = (payload, exchange, pair) => {
-    const rawExpectedDryRun = payload?.expectedDryRun;
-    if (rawExpectedDryRun !== undefined && rawExpectedDryRun !== null && typeof rawExpectedDryRun !== 'boolean') {
+    const { value: expectedDryRun, error } = parseExpectedDryRun(payload?.expectedDryRun);
+    if (error) {
       return {
-        rejection: { success: false, statusCode: 400, exchange, pair, error: 'expectedDryRun must be a boolean' },
+        rejection: invalidExpectedDryRunResponse(exchange, pair, error),
         fundConfig: null,
       };
     }
-    const expectedDryRun = typeof rawExpectedDryRun === 'boolean' ? rawExpectedDryRun : null;
     if (expectedDryRun !== null && resolveMode) {
       const modeSnapshot = resolveMode(exchange, pair);
       if (modeSnapshot && modeSnapshot.actualDryRun !== expectedDryRun) {
         return {
-          rejection: {
-            success: false,
-            statusCode: 409,
-            exchange,
-            pair,
-            error: `Fund mode is ${modeSnapshot.actualDryRun ? 'Dry-Run' : 'Live'}, expected ${expectedDryRun ? 'Dry-Run' : 'Live'}`,
-          },
+          rejection: modeMismatchResponse(exchange, pair, modeSnapshot.actualDryRun, expectedDryRun),
           fundConfig: null,
         };
       }

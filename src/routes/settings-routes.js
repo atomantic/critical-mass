@@ -170,8 +170,10 @@ module.exports = (app, deps) => {
   // ============ Backups ============
 
   app.get('/api/backups', asyncRoute(async (req, res) => {
-    const backups = await listBackups();
-    const fundStateBackups = await listFundStateBackupsAsync({ cached: true });
+    const [backups, fundStateBackups] = await Promise.all([
+      listBackups(),
+      listFundStateBackupsAsync({ cached: true }),
+    ]);
     const config = getBackupConfig();
     res.json({ success: true, backups, fundStateBackups, config, schedulerStatus: getBackupSchedulerStatus?.() ?? null });
   }));
