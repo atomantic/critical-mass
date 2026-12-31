@@ -483,12 +483,12 @@ describe('chart', () => {
 
   it('transitions cleanly across error, waiting, index-only, index-only error, candles, and out-of-window states', async () => {
     const retry = vi.fn()
-    const candleBodies = () => [...container.querySelectorAll('path.candle-bodies')]
-      .flatMap(el => el.getAttribute('d').match(/M[^ ]+ [^ ]+h[^ ]+v[^ ]+h[^ ]+Z/g) ?? [])
 
     // 1. Initial error with no visible data -> page RetryBanner in reserved placeholder.
     feed.current = state({ bars: [], index: [], nowMs: null, ages: { coinbase: null, index: null }, error: 'gateway down', retry })
     const { rerender, container } = render(<SecondChart contract={null} held={null} tick={0} />)
+    const candleBodies = () => [...container.querySelectorAll('path.candle-bodies')]
+      .flatMap(el => el.getAttribute('d').match(/M[^ ]+ [^ ]+h[^ ]+v[^ ]+h[^ ]+Z/g) ?? [])
     expect(screen.getByTestId('second-chart-placeholder').style.minHeight).toBe('344px')
     expect(screen.queryByRole('application', { name: /^BTC 1s price chart:/ })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
@@ -506,6 +506,7 @@ describe('chart', () => {
     rerender(<SecondChart contract={null} held={null} tick={2} />)
     expect(screen.queryByTestId('second-chart-placeholder')).toBeNull()
     expect(screen.getByRole('application', { name: /^BTC 1s price chart:/ })).toBeTruthy()
+    expect(container.querySelectorAll('path.candle-bodies')).toHaveLength(0)
     expect(candleBodies()).toHaveLength(0)
 
     // 4. Feed error while index-only -> inline RetryBanner renders above the chart.
