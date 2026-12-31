@@ -480,6 +480,67 @@ describe('regime operator IPC', () => {
   }
 });
 
+describe('regime IPC while a fund stop is in flight', () => {
+  const stopping = (exchange, pair) => exchange === EXCHANGE && pair === PAIR;
+  // Any engine access or stopped-fund file access fails the test.
+  const untouchable = () => new Proxy({}, { get: (_, name) => assert.fail(`must not use engine.${String(name)}`) });
+  const noFileAccess = {
+    isStartInFlight: () => false,
+    isDryRunFund: () => assert.fail('must not read the fund mode'),
+    loadFundRegimeState: () => assert.fail('must not load state'),
+    hasRegimeStateFile: () => assert.fail('must not reach persistence'),
+    describePlacementIntents: () => assert.fail('must not read placement intents'),
+    resolvePlacementIntent: () => assert.fail('must not remove placement intents'),
+  };
+  const cases = [
+    [IPC_CHANNELS.REGIME_CLOSE, {}, /retry once stop completes/],
+    [IPC_CHANNELS.REGIME_DRY_RUN_RESET, {}, /retry once stop completes/],
+    [IPC_CHANNELS.REGIME_SET_BODY_TP, { bodyId: 'body-1', tpPct: 2 }, /retry once stop completes/],
+    [IPC_CHANNELS.REGIME_REOPEN, {}, /retry reopen/],
+    [IPC_CHANNELS.REGIME_UPDATE_CONFIG, { depositedCapital: 100, dryRun: true }, /retry config update/, { applied: false }],
+    [IPC_CHANNELS.REGIME_RECONCILE_PLACEMENT_INTENT, { intentId: 'intent-1', action: 'adopt' }, /reconciling placement intents/],
+    [IPC_CHANNELS.REGIME_RECONCILE_PLACEMENT_INTENT, { intentId: 'intent-1', action: 'discard' }, /reconciling placement intents/],
+  ];
+
+  for (const [channel, payload, message, extra] of cases) {
+    it(`${[channel, payload.action].filter(Boolean).join(' ')} refuses with and without a registered engine`, async () => {
+      for (const engine of [untouchable(), undefined]) {
+        const call = register({ ...noFileAccess, isStopInFlight: stopping }, engine);
+        const { error, ...reply } = await call(channel, payload);
+        assert.deepEqual(reply, { success: false, retryable: true, statusCode: 409, ...fund, ...extra });
+        assert.match(error, message);
+      }
+    });
+  }
+
+  it('reports a still-registered engine as not running', async () => {
+    let stopInFlight = true;
+    const call = register(
+      { isStopInFlight: () => stopInFlight, getStartStatus: () => ({ state: 'running' }) },
+      { getStatus: () => ({}) },
+    );
+    assert.equal((await call(IPC_CHANNELS.REGIME_STATUS)).running, false);
+    stopInFlight = false;
+    assert.equal((await call(IPC_CHANNELS.REGIME_STATUS)).running, true);
+  });
+
+  it('uses the engine again after a stop fails', async () => {
+    let stopInFlight = true;
+    const close = mock.fn(() => ({ success: true }));
+    const updateConfig = mock.fn();
+    const call = register(
+      { isStopInFlight: () => stopInFlight, isStartInFlight: () => false },
+      { close, updateConfig, getStatus: () => ({}) },
+    );
+    assert.equal((await call(IPC_CHANNELS.REGIME_CLOSE)).statusCode, 409);
+    stopInFlight = false;
+    assert.equal((await call(IPC_CHANNELS.REGIME_CLOSE)).success, true);
+    assert.deepEqual(await call(IPC_CHANNELS.REGIME_UPDATE_CONFIG, { maxUsdcDeployed: 5 }), { success: true, applied: true });
+    assert.equal(close.mock.callCount(), 1);
+    assert.deepEqual(argsOf(updateConfig), [[{ maxUsdcDeployed: 5 }]]);
+  });
+});
+
 describe('regime query IPC', () => {
   const chartData = {
     priceHistory: [{ time: 1, value: 0.1 }],
