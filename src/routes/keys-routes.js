@@ -99,6 +99,7 @@ module.exports = (app, deps) => {
    * @param {string} exchange
    * @param {string} keysPath
    * @param {string} action
+   * @param {{ useCache?: boolean }} [options]
    * @returns {Promise<
    *   | { status: 'missing' }
    *   | { status: 'ok', payload: { configured: true, fields: Record<string, boolean>, createdAt: string | null } }
@@ -106,7 +107,7 @@ module.exports = (app, deps) => {
    *   | { status: 'corrupt', code: 'KEYS_CORRUPT' }
    * >}
    */
-  const inspectKeyFile = async (exchange, keysPath, action) => {
+  const inspectKeyFile = async (exchange, keysPath, action, { useCache = true } = {}) => {
     let stat;
     try {
       stat = await fs.promises.stat(keysPath);
@@ -123,9 +124,11 @@ module.exports = (app, deps) => {
       return { status: 'unreadable', code: 'KEYS_UNREADABLE' };
     }
     const signature = `${stat.size}:${stat.mtimeMs}`;
-    const cached = keysCache.get(keysPath);
-    if (cached?.signature === signature) {
-      return { status: 'ok', payload: cached.payload };
+    if (useCache) {
+      const cached = keysCache.get(keysPath);
+      if (cached?.signature === signature) {
+        return { status: 'ok', payload: cached.payload };
+      }
     }
 
     let rawContent;
@@ -170,7 +173,9 @@ module.exports = (app, deps) => {
       fields[k] = true;
     }
     const payload = { configured: /** @type {const} */ (true), fields, createdAt: keysData.createdAt || null };
-    keysCache.set(keysPath, { signature, payload });
+    if (useCache) {
+      keysCache.set(keysPath, { signature, payload });
+    }
     return { status: 'ok', payload };
   };
 
@@ -210,7 +215,7 @@ module.exports = (app, deps) => {
     const keysPath = getExchangeKeysPath(exchange);
 
     if (body.confirmOverwrite !== true) {
-      const existing = await inspectKeyFile(exchange, keysPath, 'save-keys');
+      const existing = await inspectKeyFile(exchange, keysPath, 'save-keys', { useCache: false });
       if (existing.status === 'unreadable') {
         return res.status(409).json({
           success: false,

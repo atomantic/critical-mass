@@ -547,6 +547,69 @@ describe('API key routes', () => {
       assert.ok(!JSON.stringify(res.body).includes(tempKeysDir), '409 response must not leak internal paths');
     });
 
+    it('bypasses the GET metadata cache on unconfirmed PUT when the file becomes unreadable with unchanged size/mtime', async () => {
+      const app = createFakeApp();
+      let writeCalls = 0;
+      const writeJSON = (filePath, data) => {
+        writeCalls += 1;
+        fs.writeFileSync(filePath, JSON.stringify(data));
+      };
+      registerKeysRoutes(app, { writeJSON });
+      mock.method(require('../src/adapters'), 'getAdapter', () => ({ hasValidKeys: () => true }));
+
+      const keysFilePath = path.join(tempKeysDir, 'gemini-keys.json');
+      const initialContent = JSON.stringify({
+        apiKey: 'existing-key-12345',
+        apiSecret: 'existing-secret-67890',
+        createdAt: '2026-01-01T00:00:00Z',
+      });
+      fs.writeFileSync(keysFilePath, initialContent);
+
+      // Warm GET cache keyed by size:mtimeMs.
+      const warmed = await invoke(app, 'GET /api/:exchange/keys', {
+        params: { exchange: 'gemini' },
+      });
+      assert.equal(warmed.statusCode, 200);
+      assert.equal(warmed.body.configured, true);
+
+      // Simulate permissions/ACL change where stat size/mtimeMs stay identical,
+      // but readFile of the exact fixture now fails with EACCES.
+      const origReadFile = fs.promises.readFile.bind(fs.promises);
+      mock.method(fs.promises, 'readFile', async (targetPath, ...args) => {
+        if (targetPath === keysFilePath) {
+          throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' });
+        }
+        return origReadFile(targetPath, ...args);
+      });
+
+      const rejected = await invoke(app, 'PUT /api/:exchange/keys', {
+        params: { exchange: 'gemini' },
+        body: { apiKey: 'replacement-key-123', apiSecret: 'replacement-secret-456' },
+      });
+
+      assert.equal(rejected.statusCode, 409);
+      assert.equal(rejected.body.success, false);
+      assert.equal(rejected.body.code, 'KEYS_UNREADABLE');
+      assert.equal(rejected.body.requiresOverwriteConfirmation, true);
+      assert.equal(writeCalls, 0);
+      assert.equal(realFs.readFileSync(keysFilePath, 'utf8'), initialContent);
+      assert.ok(!JSON.stringify(rejected.body).includes(tempKeysDir), '409 response must not leak internal paths');
+
+      // Explicit overwrite consent still allows atomic replacement.
+      const confirmed = await invoke(app, 'PUT /api/:exchange/keys', {
+        params: { exchange: 'gemini' },
+        body: { apiKey: 'replacement-key-123', apiSecret: 'replacement-secret-456', confirmOverwrite: true },
+      });
+
+      assert.equal(confirmed.statusCode, 200);
+      assert.equal(confirmed.body.success, true);
+      assert.equal(writeCalls, 1);
+      const saved = JSON.parse(realFs.readFileSync(keysFilePath, 'utf8'));
+      assert.equal(saved.apiKey, 'replacement-key-123');
+      assert.equal(saved.apiSecret, 'replacement-secret-456');
+      assert.ok(!('confirmOverwrite' in saved), 'confirmOverwrite flag must not be persisted to disk');
+    });
+
     it('includes createdAt timestamp when saving keys', async () => {
       const app = createFakeApp();
       const writeJSON = (filePath, data) => fs.writeFileSync(filePath, JSON.stringify(data));
