@@ -731,6 +731,7 @@
  * regime-state.json so restarts resume incrementally instead of rescanning full
  * history).
  * @typedef {Object} FillDriftSweepState
+ * @property {number|null} engineStartMs - Anchor engineStartTime (ms) covered by this cursor; missing or changed forces a full sweep
  * @property {number|null} watermarkMs - Covered-through ms timestamp of the last complete sweep
  * @property {number|null} lastFullSweepAt - Ms timestamp of the last full-history backstop sweep from engineStartTime
  * @property {number|null} oldestUnresolvedOwnMs - Earliest fill timestamp (ms) among active own/unknown unaccounted orders; null when none

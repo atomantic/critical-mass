@@ -204,6 +204,7 @@ describe('incremental drift-sweep watermark and daily full backstop', () => {
       assert.equal(requestedSince.length, 1);
       assert.equal(requestedSince[0], engineStart);
       assert.deepEqual(positionState.fillDriftSweep, {
+        engineStartMs: engineStart,
         watermarkMs: t0 - 10_000,
         lastFullSweepAt: t0,
         oldestUnresolvedOwnMs: null,
@@ -216,6 +217,7 @@ describe('incremental drift-sweep watermark and daily full backstop', () => {
       assert.equal(requestedSince.length, 2);
       assert.equal(requestedSince[1], (t0 - 10_000) - DRIFT_SWEEP_OVERLAP_MS);
       assert.deepEqual(positionState.fillDriftSweep, {
+        engineStartMs: engineStart,
         watermarkMs: t0 + TICK_MS,
         lastFullSweepAt: t0,
         oldestUnresolvedOwnMs: null,
@@ -423,6 +425,7 @@ describe('incremental drift-sweep watermark and daily full backstop', () => {
       saveFundRegimeState(exchange, pair, { position: h1.positionState, regime: createInitialRegimeState() }, { force: true });
       const reloadedClean = loadFundRegimeState(exchange, pair);
       assert.deepEqual(reloadedClean.position.fillDriftSweep, {
+        engineStartMs: engineStart,
         watermarkMs: t0,
         lastFullSweepAt: t0,
         oldestUnresolvedOwnMs: null,
@@ -503,6 +506,7 @@ describe('incremental drift-sweep watermark and daily full backstop', () => {
       assert.equal(h1.monitor.getFillDrift()?.orders, 1);
       assert.equal(h1.monitor.getFillDrift()?.own.orders, 0);
       assert.deepEqual(h1.positionState.fillDriftSweep, {
+        engineStartMs: engineStart,
         watermarkMs: t0,
         lastFullSweepAt: t0,
         oldestUnresolvedOwnMs: null,
@@ -559,12 +563,235 @@ describe('incremental drift-sweep watermark and daily full backstop', () => {
       // If watermarkMs is earlier than engineStartTime -> forces full sweep
       clock.advance(TICK_MS);
       positionState.fillDriftSweep = {
+        engineStartMs: engineStart,
         watermarkMs: engineStart - 1000,
         lastFullSweepAt: clock.now() - TICK_MS,
         oldestUnresolvedOwnMs: null,
       };
       await monitor.sweepLedgerDrift();
       assert.equal(calls[3], engineStart);
+    });
+  });
+
+  it('preserves an older missing fill when the same order receives a newer accounted fill (and clears only on full coverage)', async (t) => {
+    const t0 = Date.parse('2026-04-01T12:00:00.000Z');
+    const engineStart = t0 - 30 * DAY_MS;
+    const oldMissingTs = t0 - 2 * 60 * 60 * 1000; // 2h before t0
+    const newerAccountedTs = t0 + 10 * 60 * 1000; // 10m after t0 (inside sweep 2 window)
+
+    const alerts = [];
+    const listener = (/** @type {any} */ ev) => { if (ev.type === 'ledger_drift') alerts.push(ev); };
+    tradeEvents.on('trade', listener);
+    t.after(() => tradeEvents.removeListener('trade', listener));
+
+    await withFakeNow(t0, async (clock) => {
+      const ownTag = createEngineClientOrderId('coinbase', 'ETH-USDC');
+      const exchangeFills = [
+        makeFill('t-old-missing', 'o-split', oldMissingTs, { size: 0.5 }),
+      ];
+      const fillLedger = makeFillLedger();
+      /** @type {number[]} */
+      const requestedSince = [];
+
+      const adapter = {
+        getOrder: async () => ({ clientOrderId: ownTag }),
+        getAccountBalance: async () => ({ total: 0, available: 0, hold: 0 }),
+        getReconciliationFills: async (_pair, since) => {
+          requestedSince.push(since);
+          return exchangeFills.filter(f => f.timestamp >= since);
+        },
+      };
+
+      const { monitor, positionState } = makeHarness({
+        engineStartTime: engineStart,
+        fillLedger,
+        adapter,
+      });
+
+      // Sweep 1 (full): discovers older missing 0.5 fill
+      await monitor.sweepLedgerDrift();
+      assert.equal(monitor.getFillDrift()?.own.orders, 1);
+      assert.equal(monitor.getFillDrift()?.own.netAsset, 0.5);
+      assert.equal(positionState.ledgerDriftAlerted, true);
+      assert.equal(positionState.fillDriftSweep?.oldestUnresolvedOwnMs, oldMissingTs);
+      assert.equal(alerts.length, 1);
+
+      // A newer 0.5 fill on the SAME order executes and IS already in the ledger.
+      // Combined exchange size = 1.0, ledger size = 0.5 -> 0.5 still missing!
+      const newerFill = makeFill('t-new-accounted', 'o-split', newerAccountedTs, { size: 0.5 });
+      exchangeFills.push(newerFill);
+      fillLedger.ingest(newerFill);
+
+      // Sweep 2 (incremental at t0 + 30m): must NOT falsely clear o-split!
+      clock.advance(TICK_MS);
+      await monitor.sweepLedgerDrift();
+      assert.equal(requestedSince[1], t0 - OVERLAP_MS);
+      assert.equal(monitor.getFillDrift()?.own.orders, 1);
+      assert.equal(monitor.getFillDrift()?.own.fills, 1);
+      assert.equal(monitor.getFillDrift()?.own.netAsset, 0.5);
+      assert.equal(positionState.ledgerDriftAlerted, true);
+      assert.equal(positionState.fillDriftSweep?.oldestUnresolvedOwnMs, oldMissingTs);
+      assert.equal(alerts.length, 1, 'must not emit false cleared alert');
+
+      // Sweep 3 (incremental at t0 + 60m): newerAccountedTs is now BEFORE scanStartMs too,
+      // yet o-split MUST still remain unresolved because combined known exchange size is 1.0 > ledger 0.5.
+      clock.advance(TICK_MS);
+      await monitor.sweepLedgerDrift();
+      assert.equal(requestedSince[2], (t0 + TICK_MS) - OVERLAP_MS);
+      assert.equal(monitor.getFillDrift()?.own.orders, 1);
+      assert.equal(monitor.getFillDrift()?.own.netAsset, 0.5);
+      assert.equal(positionState.ledgerDriftAlerted, true);
+      assert.equal(positionState.fillDriftSweep?.oldestUnresolvedOwnMs, oldMissingTs);
+      assert.equal(alerts.length, 1);
+
+      // Now ledger receives synthetic coverage for the remaining 0.5 (total ledger 1.0 == exchange 1.0)
+      fillLedger.ingest(makeFill('synthetic-o-split-1', 'o-split', clock.now(), { size: 0.5 }));
+
+      // Sweep 4 (incremental): complete per-order coverage (1.0 >= 1.0) clears o-split and emits cleared alert
+      clock.advance(TICK_MS);
+      await monitor.sweepLedgerDrift();
+      assert.equal(monitor.getFillDrift()?.own.orders, 0);
+      assert.equal(positionState.ledgerDriftAlerted, false);
+      assert.equal(positionState.fillDriftSweep?.oldestUnresolvedOwnMs, null);
+      assert.equal(alerts.length, 2);
+      assert.match(alerts[1].message, /cleared/);
+    });
+  });
+
+  it('preserves older missing fills alongside newer missing fills and ignores pre-window ledger fills for newly discovered orders', async () => {
+    const t0 = Date.parse('2026-04-01T12:00:00.000Z');
+    const engineStart = t0 - 30 * DAY_MS;
+    const oldMissingTs = t0 - 2 * 60 * 60 * 1000;
+    const preWindowBookedTs = t0 - 5 * DAY_MS;
+    const laterTs = t0 + 10 * 60 * 1000;
+
+    await withFakeNow(t0, async (clock) => {
+      const ownTag = createEngineClientOrderId('coinbase', 'ETH-USDC');
+      const preWindowBookedFill = makeFill('t-pre-booked', 'o-late-miss', preWindowBookedTs, { size: 0.5 });
+      const exchangeFills = [
+        makeFill('t-older-miss', 'o-multi-miss', oldMissingTs, { size: 0.5 }),
+        preWindowBookedFill,
+      ];
+      const fillLedger = makeFillLedger([preWindowBookedFill]);
+
+      const adapter = {
+        getOrder: async () => ({ clientOrderId: ownTag }),
+        getAccountBalance: async () => ({ total: 0, available: 0, hold: 0 }),
+        getReconciliationFills: async (_pair, since) => exchangeFills.filter(f => f.timestamp >= since),
+      };
+
+      const { monitor, positionState } = makeHarness({
+        engineStartTime: engineStart,
+        fillLedger,
+        adapter,
+      });
+
+      // Sweep 1 (full): discovers o-multi-miss (0.5); o-late-miss is clean so far
+      await monitor.sweepLedgerDrift();
+      assert.equal(monitor.getFillDrift()?.own.orders, 1);
+      assert.equal(monitor.getFillDrift()?.own.netAsset, 0.5);
+
+      // Between Sweep 1 and Sweep 2:
+      // 1) o-multi-miss gets BOTH a newer missing 0.5 fill AND a newer accounted 0.5 fill
+      // 2) o-late-miss (which already had a 0.5 ledger fill 5 days ago) gets a new missing 0.5 fill
+      const newerMissing = makeFill('t-newer-miss', 'o-multi-miss', laterTs, { size: 0.5 });
+      const newerAccounted = makeFill('t-newer-acct', 'o-multi-miss', laterTs + 1000, { size: 0.5 });
+      const lateMiss = makeFill('t-late-miss', 'o-late-miss', laterTs + 2000, { size: 0.5 });
+      exchangeFills.push(newerMissing, newerAccounted, lateMiss);
+      fillLedger.ingest(newerAccounted);
+
+      // Sweep 2 (incremental):
+      // - o-multi-miss must report BOTH missing fills (0.5 + 0.5 = 1.0, total exchange = 1.5, ledger = 0.5)
+      // - o-late-miss must report its 0.5 missing fill
+      clock.advance(TICK_MS);
+      await monitor.sweepLedgerDrift();
+      assert.equal(monitor.getFillDrift()?.own.orders, 2);
+      assert.equal(monitor.getFillDrift()?.own.fills, 3);
+      assert.equal(monitor.getFillDrift()?.own.netAsset, 1.5);
+      assert.equal(positionState.fillDriftSweep?.oldestUnresolvedOwnMs, oldMissingTs);
+
+      // Import ONLY newerMissing on o-multi-miss (ledger now 1.0 < total exchange 1.5)
+      fillLedger.ingest(newerMissing);
+
+      // Sweep 3 (incremental, after laterTs has aged out of scan window):
+      // - o-multi-miss must STILL report t-older-miss (0.5)
+      // - o-late-miss must STILL report t-late-miss (0.5) — pre-window booked fill must NOT mask it!
+      clock.advance(TICK_MS);
+      await monitor.sweepLedgerDrift();
+      assert.equal(monitor.getFillDrift()?.own.orders, 2);
+      assert.equal(monitor.getFillDrift()?.own.fills, 2);
+      assert.equal(monitor.getFillDrift()?.own.netAsset, 1.0);
+      assert.equal(positionState.fillDriftSweep?.oldestUnresolvedOwnMs, oldMissingTs);
+    });
+  });
+
+  it('anchors persisted watermark to engineStartTime and forces a full sweep when anchor is missing or changes (backfill/reset)', async () => {
+    const t0 = Date.parse('2026-04-01T12:00:00.000Z');
+    const initialEngineStart = t0 - 30 * DAY_MS;
+    const backfilledEngineStart = t0 - 90 * DAY_MS;
+    const backfillIntervalFillTs = t0 - 60 * DAY_MS; // inside [backfilledEngineStart, initialEngineStart)
+    const exchange = 'coinbase';
+    const pair = 'ETH-USDC';
+    const ownTag = createEngineClientOrderId(exchange, pair);
+
+    await withFakeNow(t0, async (clock) => {
+      const backfillFill = makeFill('t-backfill-gap', 'o-backfill-gap', backfillIntervalFillTs, { size: 0.25 });
+      /** @type {number[]} */
+      const calls = [];
+      const adapter = {
+        getOrder: async () => ({ clientOrderId: ownTag }),
+        getAccountBalance: async () => ({ total: 0, available: 0, hold: 0 }),
+        getReconciliationFills: async (_pair, since) => {
+          calls.push(since);
+          return backfillFill.timestamp >= since ? [backfillFill] : [];
+        },
+      };
+
+      // Sweep 1 with initialEngineStart: clean, persists engineStartMs anchor
+      const h1 = makeHarness({ exchange, pair, engineStartTime: initialEngineStart, adapter });
+      await h1.monitor.sweepLedgerDrift();
+      assert.equal(calls[0], initialEngineStart);
+      assert.equal(h1.monitor.getFillDrift()?.own.orders, 0);
+      assert.equal(h1.positionState.fillDriftSweep?.engineStartMs, initialEngineStart);
+
+      // Save to regime-state.json and simulate restart where startup backfill moves engineStartTime earlier
+      saveFundRegimeState(exchange, pair, { position: h1.positionState, regime: createInitialRegimeState() }, { force: true });
+      const reloaded = loadFundRegimeState(exchange, pair);
+      reloaded.position.engineStartTime = backfilledEngineStart;
+
+      clock.advance(TICK_MS);
+      const h2 = makeHarness({
+        exchange,
+        pair,
+        positionState: reloaded.position,
+        adapter,
+      });
+      await h2.monitor.sweepLedgerDrift();
+      assert.equal(calls[1], backfilledEngineStart, 'moving engineStartTime earlier must force a full sweep from the new start');
+      assert.equal(h2.monitor.getFillDrift()?.since, new Date(backfilledEngineStart).toISOString());
+      assert.equal(h2.monitor.getFillDrift()?.own.orders, 1, 'fill inside newly uncovered interval must be discovered');
+      assert.equal(h2.monitor.getFillDrift()?.own.netAsset, 0.25);
+      assert.equal(h2.positionState.fillDriftSweep?.engineStartMs, backfilledEngineStart);
+
+      // Legacy/missing engineStartMs anchor forces a full sweep and writes the anchor
+      clock.advance(TICK_MS);
+      h2.positionState.fillDriftSweep = /** @type {any} */ ({
+        watermarkMs: clock.now() - TICK_MS,
+        lastFullSweepAt: clock.now() - TICK_MS,
+        oldestUnresolvedOwnMs: null,
+      });
+      await h2.monitor.sweepLedgerDrift();
+      assert.equal(calls[2], backfilledEngineStart, 'missing engineStartMs anchor must force a full sweep');
+      assert.equal(h2.positionState.fillDriftSweep?.engineStartMs, backfilledEngineStart);
+
+      // Reset moving engineStartTime later (even while watermarkMs >= newEngineStart) forces a full sweep
+      const resetEngineStart = t0 - 7 * DAY_MS;
+      clock.advance(TICK_MS);
+      h2.positionState.engineStartTime = resetEngineStart;
+      await h2.monitor.sweepLedgerDrift();
+      assert.equal(calls[3], resetEngineStart, 'moving engineStartTime later on reset must force a full sweep');
+      assert.equal(h2.monitor.getFillDrift()?.own.orders, 0);
+      assert.equal(h2.positionState.fillDriftSweep?.engineStartMs, resetEngineStart);
     });
   });
 

@@ -105,8 +105,9 @@ const createDriftMonitor = ({ ctx, getManualTradeStore }) => {
   // persisted `oldestUnresolvedOwnMs` is set.
   let hasCompletedSweep = false;
   // In-memory cache of unresolved unaccounted orders across incremental sweeps,
-  // re-filtered locally against fillLedger and manualTradeStore on every tick.
-  /** @type {Map<string, any>} */
+  // keyed by orderId with continuous per-order exchange fill coverage since
+  // `observedSinceMs`, re-filtered locally against fillLedger and manualTradeStore.
+  /** @type {Map<string, { order: any, observedSinceMs: number, knownExchangeFills: Map<string, number> }>} */
   let cachedUnresolvedOrders = new Map();
 
   /**
@@ -273,41 +274,75 @@ const createDriftMonitor = ({ ctx, getManualTradeStore }) => {
   };
 
   /**
+   * Build the initial per-order exchange fill map for a newly observed order.
+   * Prefers the complete per-order map from `getUnaccountedFills` (which
+   * includes accounted exchange fills in the window) and falls back to the
+   * order's unaccounted fills if unavailable.
+   * @param {any} order
+   * @param {Map<string, Map<string, number>>|undefined} freshExchangeFillsByOrder
+   * @returns {Map<string, number>}
+   */
+  const initialExchangeFillsForOrder = (order, freshExchangeFillsByOrder) => {
+    /** @type {Map<string, number>} */
+    const map = new Map();
+    const fromWindow = freshExchangeFillsByOrder?.get(order.orderId);
+    if (fromWindow) {
+      for (const [tid, size] of fromWindow) {
+        if (Number.isFinite(size)) map.set(tid, size);
+      }
+    }
+    for (const f of order.fills || []) {
+      if (f?.tradeId && Number.isFinite(f.size) && !map.has(f.tradeId)) {
+        map.set(f.tradeId, f.size);
+      }
+    }
+    return map;
+  };
+
+  /**
    * Merge cached older unaccounted orders (strictly before `scanStartMs`) with
    * the freshly scanned window orders, re-filtering cached orders locally
    * against `fillLedger` and `manualTradeStore` so resolved orders clear
-   * without a full exchange rescan.
+   * without a full exchange rescan while preserving older unresolved fills
+   * until complete per-order coverage proves reconciliation.
    * @param {any[]} freshOrders
+   * @param {Map<string, Map<string, number>>|undefined} freshExchangeFillsByOrder
    * @param {number} scanStartMs
    * @param {number} engineStartMs
    * @param {boolean} isFullSweep
    * @param {any} manualTradeStore
-   * @returns {any[]}
+   * @returns {{ orders: any[], nextCache: Map<string, { order: any, observedSinceMs: number, knownExchangeFills: Map<string, number> }> }}
    */
-  const mergeUnaccountedOrders = (freshOrders, scanStartMs, engineStartMs, isFullSweep, manualTradeStore) => {
-    if (isFullSweep || cachedUnresolvedOrders.size === 0) return freshOrders;
+  const mergeUnaccountedOrders = (freshOrders, freshExchangeFillsByOrder, scanStartMs, engineStartMs, isFullSweep, manualTradeStore) => {
+    /** @type {Map<string, { order: any, observedSinceMs: number, knownExchangeFills: Map<string, number> }>} */
+    const nextCache = new Map();
+
+    if (isFullSweep || cachedUnresolvedOrders.size === 0) {
+      for (const order of freshOrders) {
+        nextCache.set(order.orderId, {
+          order,
+          observedSinceMs: scanStartMs,
+          knownExchangeFills: initialExchangeFillsForOrder(order, freshExchangeFillsByOrder),
+        });
+      }
+      return { orders: freshOrders, nextCache };
+    }
 
     /** @type {Map<string, any>} */
     const freshByOrderId = new Map(freshOrders.map(o => [o.orderId, o]));
-    /** @type {Set<string>} */
-    const cachedTradeIds = new Set();
-    for (const order of cachedUnresolvedOrders.values()) {
-      for (const fill of order.fills || []) {
-        if (fill?.tradeId) cachedTradeIds.add(fill.tradeId);
-      }
-    }
 
     const convertedOrderIds = new Set();
-    /** @type {Map<string, number>} */
-    const ledgerSizeByOrder = new Map();
+    /** @type {Map<string, Array<any>>} */
+    const ledgerFillsByOrder = new Map();
     for (const fill of fillLedger.getAllFills()) {
       if (isDcaConversionFill(fill)) convertedOrderIds.add(fill.orderId);
-      if (
-        fill?.orderId
-        && Number.isFinite(fill.size)
-        && (cachedTradeIds.has(fill.tradeId) || !Number.isFinite(fill.timestamp) || fill.timestamp >= engineStartMs)
-      ) {
-        ledgerSizeByOrder.set(fill.orderId, (ledgerSizeByOrder.get(fill.orderId) || 0) + fill.size);
+      if (fill?.orderId && Number.isFinite(fill.size) && cachedUnresolvedOrders.has(fill.orderId)) {
+        let list = ledgerFillsByOrder.get(fill.orderId);
+        if (!list) {
+          list = [];
+          ledgerFillsByOrder.set(fill.orderId, list);
+        }
+        list.push(fill);
       }
     }
 
@@ -322,16 +357,64 @@ const createDriftMonitor = ({ ctx, getManualTradeStore }) => {
     /** @type {Set<string>} */
     const handledOrderIds = new Set();
 
-    for (const [orderId, cachedOrder] of cachedUnresolvedOrders) {
-      if (convertedOrderIds.has(orderId)) continue;
-      if (manualTradeStore && manualTradeStore.isFillDismissed(orderId)) continue;
-      if (isExternalOrder(orderId)) continue;
+    for (const [orderId, entry] of cachedUnresolvedOrders) {
+      if (convertedOrderIds.has(orderId)) {
+        handledOrderIds.add(orderId);
+        continue;
+      }
+      if (manualTradeStore && manualTradeStore.isFillDismissed(orderId)) {
+        handledOrderIds.add(orderId);
+        continue;
+      }
+      if (isExternalOrder(orderId)) {
+        handledOrderIds.add(orderId);
+        continue;
+      }
 
-      const ledgerSize = ledgerSizeByOrder.get(orderId) || 0;
-      const knownExchangeSize = Number.isFinite(cachedOrder.exchangeSize)
-        ? cachedOrder.exchangeSize
-        : cachedOrder.totalBtc;
-      if (ledgerCoversExchangeSize(ledgerSize, knownExchangeSize)) continue;
+      const cachedOrder = entry.order;
+      const freshOrder = freshByOrderId.get(orderId);
+
+      // Accumulate all exchange fills observed for this order across
+      // [observedSinceMs, now] (both accounted and unaccounted), deduplicated
+      // by tradeId so overlap-window fills are never double-counted.
+      /** @type {Map<string, number>} */
+      const combinedExchangeFills = new Map(entry.knownExchangeFills);
+      const freshExFills = freshExchangeFillsByOrder?.get(orderId);
+      if (freshExFills) {
+        for (const [tid, size] of freshExFills) {
+          if (Number.isFinite(size)) combinedExchangeFills.set(tid, size);
+        }
+      }
+      if (freshOrder) {
+        for (const f of freshOrder.fills || []) {
+          if (f?.tradeId && Number.isFinite(f.size) && !combinedExchangeFills.has(f.tradeId)) {
+            combinedExchangeFills.set(f.tradeId, f.size);
+          }
+        }
+      }
+
+      const observedSinceMs = Math.min(entry.observedSinceMs, scanStartMs);
+      let totalKnownExchangeSize = 0;
+      for (const size of combinedExchangeFills.values()) totalKnownExchangeSize += size;
+
+      // Only sum ledger fills within [observedSinceMs, ∞) (matching the exact
+      // window over which `combinedExchangeFills` has complete exchange
+      // coverage) plus direct tradeId matches. Undated fills are only counted
+      // when we have full coverage from `engineStartMs`.
+      let ledgerSize = 0;
+      for (const fill of ledgerFillsByOrder.get(orderId) || []) {
+        const inCoverageWindow = combinedExchangeFills.has(fill.tradeId)
+          || (Number.isFinite(fill.timestamp) && fill.timestamp >= observedSinceMs)
+          || (!Number.isFinite(fill.timestamp) && observedSinceMs <= engineStartMs);
+        if (inCoverageWindow) {
+          ledgerSize += fill.size;
+        }
+      }
+
+      if (ledgerCoversExchangeSize(ledgerSize, totalKnownExchangeSize)) {
+        handledOrderIds.add(orderId);
+        continue;
+      }
 
       // Fills >= scanStartMs are covered by the fresh window scan; only retain
       // cached fills strictly older than scanStartMs that are still missing.
@@ -339,37 +422,46 @@ const createDriftMonitor = ({ ctx, getManualTradeStore }) => {
         (/** @type {any} */ f) => Number.isFinite(f?.timestamp) && f.timestamp < scanStartMs && !fillLedger.hasProcessedTrade(f.tradeId)
       );
 
-      const freshOrder = freshByOrderId.get(orderId);
       if (freshOrder) {
         handledOrderIds.add(orderId);
+        let summary;
         if (preservedFills.length === 0) {
-          merged.push(freshOrder);
+          summary = freshOrder;
         } else {
           /** @type {Map<string, any>} */
           const byTradeId = new Map();
           for (const f of preservedFills) byTradeId.set(f.tradeId, f);
           for (const f of freshOrder.fills || []) byTradeId.set(f.tradeId, f);
           const combinedFills = [...byTradeId.values()];
-          const freshExchangeSize = Number.isFinite(freshOrder.exchangeSize) ? freshOrder.exchangeSize : freshOrder.totalBtc;
-          merged.push(buildOrderSummary(
+          summary = buildOrderSummary(
             orderId,
             freshOrder.side || cachedOrder.side,
             combinedFills,
-            Math.max(knownExchangeSize || 0, freshExchangeSize || 0)
-          ));
+            totalKnownExchangeSize
+          );
         }
+        merged.push(summary);
+        nextCache.set(orderId, { order: summary, observedSinceMs, knownExchangeFills: combinedExchangeFills });
       } else if (preservedFills.length > 0) {
-        merged.push(buildOrderSummary(orderId, cachedOrder.side, preservedFills, knownExchangeSize));
+        const summary = buildOrderSummary(orderId, cachedOrder.side, preservedFills, totalKnownExchangeSize);
+        merged.push(summary);
+        nextCache.set(orderId, { order: summary, observedSinceMs, knownExchangeFills: combinedExchangeFills });
       }
     }
 
     for (const freshOrder of freshOrders) {
       if (!handledOrderIds.has(freshOrder.orderId)) {
         merged.push(freshOrder);
+        nextCache.set(freshOrder.orderId, {
+          order: freshOrder,
+          observedSinceMs: scanStartMs,
+          knownExchangeFills: initialExchangeFillsForOrder(freshOrder, freshExchangeFillsByOrder),
+        });
       }
     }
 
-    return merged.sort((a, b) => (b.time < a.time ? -1 : b.time > a.time ? 1 : 0));
+    merged.sort((a, b) => (b.time < a.time ? -1 : b.time > a.time ? 1 : 0));
+    return { orders: merged, nextCache };
   };
 
   /**
@@ -427,13 +519,18 @@ const createDriftMonitor = ({ ctx, getManualTradeStore }) => {
     const savedSweep = positionState.fillDriftSweep && typeof positionState.fillDriftSweep === 'object'
       ? positionState.fillDriftSweep
       : null;
+    const savedEngineStartMs = Number.isFinite(savedSweep?.engineStartMs)
+      ? /** @type {number} */ (savedSweep?.engineStartMs)
+      : null;
     const watermarkMs = Number.isFinite(savedSweep?.watermarkMs) ? /** @type {number} */ (savedSweep?.watermarkMs) : null;
     const lastFullSweepAt = Number.isFinite(savedSweep?.lastFullSweepAt) ? /** @type {number} */ (savedSweep?.lastFullSweepAt) : null;
     const oldestUnresolvedOwnMs = Number.isFinite(savedSweep?.oldestUnresolvedOwnMs)
       ? /** @type {number} */ (savedSweep?.oldestUnresolvedOwnMs)
       : null;
 
-    const isFullSweep = watermarkMs === null
+    const isFullSweep = savedEngineStartMs === null
+      || savedEngineStartMs !== engineStartMs
+      || watermarkMs === null
       || watermarkMs < engineStartMs
       || lastFullSweepAt === null
       || (sweepStartedAt - lastFullSweepAt) >= DRIFT_FULL_SWEEP_BACKSTOP_MS;
@@ -461,15 +558,28 @@ const createDriftMonitor = ({ ctx, getManualTradeStore }) => {
     }
 
     const freshOrders = result.unaccountedOrders || [];
-    const orders = mergeUnaccountedOrders(freshOrders, scanStartMs, engineStartMs, isFullSweep, manualTradeStore);
+    const freshExchangeFillsByOrder = /** @type {Map<string, Map<string, number>>|undefined} */ (
+      /** @type {any} */ (result).exchangeFillsByOrder
+    );
+    const { orders, nextCache } = mergeUnaccountedOrders(
+      freshOrders,
+      freshExchangeFillsByOrder,
+      scanStartMs,
+      engineStartMs,
+      isFullSweep,
+      manualTradeStore
+    );
     const classified = await fillDriftClassifier.classify(orders, signal);
     if (signal?.aborted) return;
 
-    cachedUnresolvedOrders = new Map(orders.map(o => [o.orderId, o]));
+    cachedUnresolvedOrders = nextCache;
     hasCompletedSweep = true;
 
     const candidateWatermarkMs = Number.isFinite(result.coveredThrough) ? result.coveredThrough : sweepStartedAt;
-    const nextWatermarkMs = watermarkMs !== null && watermarkMs >= engineStartMs
+    const canCarryWatermark = savedEngineStartMs === engineStartMs
+      && watermarkMs !== null
+      && watermarkMs >= engineStartMs;
+    const nextWatermarkMs = canCarryWatermark
       ? Math.max(watermarkMs, candidateWatermarkMs)
       : candidateWatermarkMs;
 
@@ -482,6 +592,7 @@ const createDriftMonitor = ({ ctx, getManualTradeStore }) => {
     }
 
     positionState.fillDriftSweep = {
+      engineStartMs,
       watermarkMs: nextWatermarkMs,
       lastFullSweepAt: isFullSweep ? sweepStartedAt : lastFullSweepAt,
       oldestUnresolvedOwnMs: nextOldestUnresolvedOwnMs,

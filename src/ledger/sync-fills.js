@@ -104,9 +104,19 @@ const getUnaccountedFills = async (exchange, fillLedger, manualTradeStore, optio
   }
   /** @type {Map<string, number>} */
   const exchangeSizeByOrder = new Map();
+  /** @type {Map<string, Map<string, number>>} */
+  const exchangeFillsByOrder = new Map();
   for (const exFill of exchangeFills.values()) {
     if (exFill?.orderId && Number.isFinite(exFill.size)) {
       exchangeSizeByOrder.set(exFill.orderId, (exchangeSizeByOrder.get(exFill.orderId) || 0) + exFill.size);
+      if (exFill.tradeId) {
+        let orderFills = exchangeFillsByOrder.get(exFill.orderId);
+        if (!orderFills) {
+          orderFills = new Map();
+          exchangeFillsByOrder.set(exFill.orderId, orderFills);
+        }
+        orderFills.set(exFill.tradeId, exFill.size);
+      }
     }
   }
 
@@ -168,7 +178,7 @@ const getUnaccountedFills = async (exchange, fillLedger, manualTradeStore, optio
   const rawCoveredThrough = /** @type {any} */ (normalizedFills).coveredThrough;
   const coveredThrough = Number.isFinite(rawCoveredThrough) ? rawCoveredThrough : undefined;
 
-  return {
+  const result = {
     success: true,
     exchange,
     startDate,
@@ -178,6 +188,11 @@ const getUnaccountedFills = async (exchange, fillLedger, manualTradeStore, optio
     unaccountedOrders: orders,
     ...(coveredThrough !== undefined ? { coveredThrough } : {}),
   };
+  // Non-enumerable so IPC JSON and existing contract consumers stay unchanged,
+  // while incremental drift sweeps can maintain complete per-order exchange
+  // fill coverage (including accounted fills) across overlapping scan windows.
+  Object.defineProperty(result, 'exchangeFillsByOrder', { value: exchangeFillsByOrder });
+  return result;
 };
 
 module.exports = { getUnaccountedFills, ledgerCoversExchangeSize };
