@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
-const { createScorecard } = require('../../../src/updown/scorecard');
+const { createScorecard, JOURNAL_WRITE_LABEL } = require('../../../src/updown/scorecard');
 const { drainPendingWrites } = require('../../../src/storage/pending-writes');
 const { tempDir, stopOnExit } = require('./temp-dir');
 
@@ -128,5 +128,44 @@ describe('scorecard journal health', () => {
     assert.equal(await fs.stat(path.join(dir, laterFile)).then(() => true, () => false), false);
     assert.ok(lines.some(line => line.includes('Scorecard prune completed deleted=1 failed=1 retentionDays=30')));
     assert.ok(lines.some(line => line.includes(`Scorecard prune failed err=failed to delete 1 scorecard file(s): ${failedFile}: permission denied`)));
+  });
+
+  it('tracks a prune for drains and stops its remaining unlinks', async (t) => {
+    const dir = tempDir(t, 'scorecard-prune-stop-');
+    const files = Array.from({ length: 32 }, (_, day) => `2026-02-${String(day + 1).padStart(2, '0')}.jsonl`);
+    await Promise.all(files.map(file => fs.writeFile(path.join(dir, file), '')));
+    const attempted = [];
+    let releaseFirst;
+    let firstStarted;
+    const firstStartedPromise = new Promise(resolve => { firstStarted = resolve; });
+    const firstUnlinkGate = new Promise(resolve => { releaseFirst = resolve; });
+    const scorecard = createScorecard({
+      io: { to: () => ({ emit: () => {} }) },
+      lastPriceFn: () => 100,
+      scorecardDir: dir,
+      unlinkFile: async file => {
+        attempted.push(path.basename(file));
+        if (attempted.length === 1) {
+          firstStarted();
+          await firstUnlinkGate;
+        }
+        await fs.unlink(file);
+      },
+    });
+    stopOnExit(t, scorecard);
+
+    const starting = scorecard.start(() => ({ score: 0, type: 'NEUTRAL', confidence: 0, timeframes: {} }));
+    await firstStartedPromise;
+    const drain = await drainPendingWrites(5, entry => entry.label === JOURNAL_WRITE_LABEL);
+    assert.equal(drain.drained, false);
+    assert.deepEqual(drain.pending.map(entry => entry.label), [JOURNAL_WRITE_LABEL]);
+
+    scorecard.stop();
+    releaseFirst();
+    await starting;
+
+    assert.deepEqual(attempted, [files[0]], 'stop prevents the next file from being unlinked');
+    assert.equal(await fs.stat(path.join(dir, files[0])).then(() => false, () => true), true);
+    assert.equal(await fs.stat(path.join(dir, files[1])).then(() => true, () => false), true);
   });
 });
