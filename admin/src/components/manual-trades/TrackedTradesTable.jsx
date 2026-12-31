@@ -180,7 +180,8 @@ function TrackedTradesTable({ baseCurrency, quoteCurrency, trades, loaded, loadi
                         {note || '-'}
                       </td>
                       <td className="px-2 py-1">
-                        <div className="flex flex-wrap items-center gap-1">
+                        {/* No wrapping: the table would shrink this cell and stack the buttons. */}
+                        <div className="flex items-center gap-1 whitespace-nowrap">
                           {pendingImport && (
                             <Button type="button" onClick={() => handleResumeImport(trade.id)}
                               disabled={disabled || Boolean(resumingImport)}
@@ -235,9 +236,9 @@ function TrackedTradesTable({ baseCurrency, quoteCurrency, trades, loaded, loadi
                     {(showRecovery || pendingImport || notice) && (
                       <tr className="bg-gray-900/30">
                         <td colSpan={9} className="px-2 pb-2 text-2xs text-gray-300">
-                          {/* Sized from the scroll region (@container), so it stays in view while the table scrolls sideways. */}
-                          <div className="sticky left-0 w-[calc(100cqw-1rem)] wrap-anywhere">
-                            {pendingImport && <p className="text-amber-300 break-all">
+                          {/* Sized from the scroll region (@container), so it stays in view while the table scrolls sideways, and clear of the region's faded right edge. */}
+                          <div className="sticky left-0 w-[calc(100cqw-2rem)] wrap-anywhere">
+                            {pendingImport && <p className="text-amber-300">
                               This buy was recorded, but its body import did not finish. Resume the existing import to finish linking or creating the body; this may place its take-profit sell.
                               {' '}Buy {trade.buyOrderId} &middot; body {trade.bodyIntent.bodyId}
                             </p>}
