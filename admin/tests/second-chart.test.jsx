@@ -398,14 +398,150 @@ describe('chart', () => {
     expect(latestBuy.domIndex).toBeGreaterThan(middleSell.domIndex)
   })
 
-  it('reports an error with nothing to show', async () => {
-    await show({ bars: [], index: [], nowMs: null, ages: { coinbase: null, index: null }, error: 'gateway down' })
+  it('reports an error with a manual Retry button when nothing is loaded', async () => {
+    const retry = vi.fn()
+    await show({ bars: [], index: [], nowMs: null, ages: { coinbase: null, index: null }, error: 'gateway down', retry })
     expect(screen.getByRole('alert').textContent).toContain('gateway down')
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(retry).toHaveBeenCalledTimes(1)
+    expect(screen.getByTestId('second-chart-placeholder').style.minHeight).toBe('344px')
   })
 
-  it('waits quietly before the first trade', async () => {
+  it('shows an inline Retry button on feed error when bars are already visible', async () => {
+    const retry = vi.fn()
+    await show({ error: 'gateway down', retry })
+    expect(screen.getByRole('alert').textContent).toContain('gateway down')
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(retry).toHaveBeenCalledTimes(1)
+  })
+
+  it('waits quietly before the first trade while reserving full plot height', async () => {
     await show({ bars: [], index: [], nowMs: T0, ages: { coinbase: null, index: null } })
     expect(screen.getByText(/waiting for trades/i)).toBeTruthy()
+    expect(screen.getByTestId('second-chart-placeholder').style.minHeight).toBe('344px')
+  })
+
+  it('renders the price chart, keyboard inspection, and accessible data alternative when only index points are available', async () => {
+    const { container } = await show({
+      bars: [],
+      index: [{ t: T0 - 1000, value: 61200 }, { t: T0, value: 61210 }],
+      nowMs: T0 + 400,
+      ages: { coinbase: null, index: 400 },
+      error: null,
+    })
+
+    expect(text('second-index')).toBe('Index $61,210 (proxy) gap ---')
+    expect(screen.queryByTestId('second-chart-placeholder')).toBeNull()
+    expect(screen.queryByText(/waiting for trades/i)).toBeNull()
+
+    const priceSvg = screen.getByRole('application', {
+      name: 'BTC 1s price chart: use the left and right arrow keys to inspect samples and Escape to dismiss',
+    })
+    expect(priceSvg.getAttribute('tabindex')).toBe('0')
+    fireEvent.focus(priceSvg)
+    // ArrowLeft from unfocused selects the newest slot (T0, indexValue 61210).
+    fireEvent.keyDown(priceSvg, { key: 'ArrowLeft' })
+    const liveStatus = container.querySelector('[aria-live="polite"]')
+    expect(liveStatus.textContent).toContain('Index (proxy)')
+    expect(liveStatus.textContent).toContain('$61,210')
+    fireEvent.keyDown(priceSvg, { key: 'Escape' })
+    expect(liveStatus.textContent).toBe('')
+
+    const priceSummary = document.getElementById(priceSvg.getAttribute('aria-describedby'))
+    expect(priceSummary.textContent).toContain('0 with Coinbase trades')
+    expect(priceSummary.textContent).toContain('Index (proxy)')
+    expect(priceSummary.textContent).toContain('$61,200')
+    expect(priceSummary.textContent).toContain('$61,210')
+
+    const [priceDetails] = container.querySelectorAll('details[data-chart-data]')
+    priceDetails.open = true
+    fireEvent(priceDetails, new Event('toggle'))
+    fireEvent.click(within(priceDetails).getByRole('button', { name: 'Next' }))
+    fireEvent.click(within(priceDetails).getByRole('button', { name: 'Next' }))
+    const priceTable = within(priceDetails).getByRole('table', { name: /BTC 1s price and index samples/ })
+    expect(priceTable.textContent).toContain('$61,200')
+    expect(priceTable.textContent).toContain('$61,210')
+  })
+
+  it('preserves the inline Retry banner and chart when feed errors occur with only index data visible', async () => {
+    const retry = vi.fn()
+    await show({
+      bars: [],
+      index: [{ t: T0 - 1000, value: 61200 }, { t: T0, value: 61210 }],
+      nowMs: T0 + 400,
+      ages: { coinbase: null, index: 400 },
+      error: 'gateway down',
+      retry,
+    })
+
+    expect(screen.queryByTestId('second-chart-placeholder')).toBeNull()
+    expect(screen.getByRole('application', { name: /^BTC 1s price chart:/ })).toBeTruthy()
+    expect(screen.getByRole('alert').textContent).toContain('gateway down')
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(retry).toHaveBeenCalledTimes(1)
+  })
+
+  it('transitions cleanly across error, waiting, index-only, index-only error, candles, and out-of-window states', async () => {
+    const retry = vi.fn()
+
+    // 1. Initial error with no visible data -> page RetryBanner in reserved placeholder.
+    feed.current = state({ bars: [], index: [], nowMs: null, ages: { coinbase: null, index: null }, error: 'gateway down', retry })
+    const { rerender, container } = render(<SecondChart contract={null} held={null} tick={0} />)
+    const candleBodies = () => [...container.querySelectorAll('path.candle-bodies')]
+      .flatMap(el => el.getAttribute('d').match(/M[^ ]+ [^ ]+h[^ ]+v[^ ]+h[^ ]+Z/g) ?? [])
+    expect(screen.getByTestId('second-chart-placeholder').style.minHeight).toBe('344px')
+    expect(screen.queryByRole('application', { name: /^BTC 1s price chart:/ })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(retry).toHaveBeenCalledTimes(1)
+
+    // 2. Waiting state before any visible series arrives.
+    feed.current = state({ bars: [], index: [], nowMs: T0, ages: { coinbase: null, index: null }, error: null, retry })
+    rerender(<SecondChart contract={null} held={null} tick={1} />)
+    expect(screen.getByTestId('second-chart-placeholder')).toBeTruthy()
+    expect(screen.getByText(/waiting for trades/i)).toBeTruthy()
+
+    // 3. Index-only arrives -> chart mounts without candles.
+    const indexOnly = [{ t: T0 - 1000, value: 61200 }, { t: T0, value: 61210 }]
+    feed.current = state({ bars: [], index: indexOnly, nowMs: T0 + 400, ages: { coinbase: null, index: 400 }, error: null, retry })
+    rerender(<SecondChart contract={null} held={null} tick={2} />)
+    expect(screen.queryByTestId('second-chart-placeholder')).toBeNull()
+    expect(screen.getByRole('application', { name: /^BTC 1s price chart:/ })).toBeTruthy()
+    expect(container.querySelectorAll('path.candle-bodies')).toHaveLength(0)
+    expect(candleBodies()).toHaveLength(0)
+
+    // 4. Feed error while index-only -> inline RetryBanner renders above the chart.
+    feed.current = state({ bars: [], index: indexOnly, nowMs: T0 + 400, ages: { coinbase: null, index: 400 }, error: 'socket dropped', retry })
+    rerender(<SecondChart contract={null} held={null} tick={3} />)
+    expect(screen.getByRole('alert').textContent).toContain('socket dropped')
+    expect(screen.getByRole('application', { name: /^BTC 1s price chart:/ })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(retry).toHaveBeenCalledTimes(2)
+
+    // 5. Candles arrive and error clears -> alert disappears and candles render.
+    feed.current = state({
+      bars: [bar(-1, 61200), bar(0, 61210)],
+      index: indexOnly,
+      nowMs: T0 + 400,
+      ages: { coinbase: 400, index: 400 },
+      error: null,
+      retry,
+    })
+    rerender(<SecondChart contract={null} held={null} tick={4} />)
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(candleBodies()).toHaveLength(2)
+
+    // 6. Data outside the visible window -> falls back to reserved placeholder instead of blank plot.
+    feed.current = state({
+      bars: [],
+      index: [{ t: T0 - 600_000, value: 60000 }],
+      nowMs: T0 + 400,
+      ages: { coinbase: null, index: 600_400 },
+      error: null,
+      retry,
+    })
+    rerender(<SecondChart contract={null} held={null} tick={5} />)
+    expect(screen.getByTestId('second-chart-placeholder')).toBeTruthy()
+    expect(screen.queryByRole('application', { name: /^BTC 1s price chart:/ })).toBeNull()
   })
 })
 

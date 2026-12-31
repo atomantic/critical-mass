@@ -108,3 +108,17 @@ it('shows Reset filters for an invalid date range and clears the dates', async (
   expect(screen.getByLabelText('To date').value).toBe('')
   expect(resetButtons()).toHaveLength(0)
 })
+
+it('keeps From and To labels paired with their own date inputs in separate inline wrappers', async () => {
+  await mountTransactions()
+  const fromInput = screen.getByLabelText('From date')
+  const toInput = screen.getByLabelText('To date')
+  const fromLabel = screen.getByText('From')
+  const toLabel = screen.getByText('To')
+
+  expect(fromLabel.parentElement).toBe(fromInput.parentElement)
+  expect(toLabel.parentElement).toBe(toInput.parentElement)
+  expect(fromLabel.parentElement).not.toBe(toLabel.parentElement)
+  expect(fromInput.className).toContain('min-h-11')
+  expect(toInput.className).toContain('min-h-11')
+})

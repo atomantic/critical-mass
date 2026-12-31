@@ -213,6 +213,7 @@ function PresetMatrixCell({
           name={`${tierId}.${field.key}`}
           label={inputLabel}
           labelClassName={labelClassName}
+          selectClassName={showVisibleLabel ? '' : 'w-[68px]'}
           value={value}
           error={clientError}
           modified={isModified}
@@ -462,18 +463,28 @@ export default function AggressivenessPresets({
                   aria-label="Global aggressiveness presets"
                   data-preset-layout="desktop"
                 >
-                  <table className="w-full border-collapse text-left min-w-[880px]">
+                  <table className="w-full table-fixed border-collapse text-left">
                     <caption className="sr-only">Global aggressiveness presets</caption>
+                    <colgroup>
+                      <col className="w-[156px]" />
+                      {TIER_ENTRIES.map(([id]) => (
+                        <col key={id} />
+                      ))}
+                    </colgroup>
                     <thead>
                       <tr className="border-b border-gray-700 align-top">
                         <th
                           scope="col"
-                          className="py-3 pr-4 w-[22%] text-xs font-semibold uppercase tracking-wider text-gray-400"
+                          className="py-3 pr-3 text-xs font-semibold uppercase tracking-wider text-gray-400"
                         >
                           Parameter
                         </th>
-                        {TIER_ENTRIES.map(([id, { label, color }]) => (
-                          <th key={id} scope="col" className="py-3 px-3 w-[19.5%] font-normal">
+                        {TIER_ENTRIES.map(([id, { label, color }], idx) => (
+                          <th
+                            key={id}
+                            scope="col"
+                            className={`py-3 ${idx === TIER_ENTRIES.length - 1 ? 'pl-2.5 pr-0' : 'px-2.5'} font-normal`}
+                          >
                             <TierFleetHeader
                               tierId={id}
                               label={label}
@@ -496,12 +507,15 @@ export default function AggressivenessPresets({
                         <tr key={field.key} className="hover:bg-gray-800/40 transition-colors">
                           <th
                             scope="row"
-                            className="py-3 pr-4 font-medium text-gray-300 align-top text-left"
+                            className="py-3 pr-3 font-medium text-gray-300 align-top text-left leading-snug"
                           >
                             {field.label}
                           </th>
-                          {TIER_ENTRIES.map(([id, { label }]) => (
-                            <td key={id} className="py-2.5 px-3 align-top">
+                          {TIER_ENTRIES.map(([id, { label }], idx) => (
+                            <td
+                              key={id}
+                              className={`py-2.5 ${idx === TIER_ENTRIES.length - 1 ? 'pl-2.5 pr-0' : 'px-2.5'} align-top`}
+                            >
                               <PresetMatrixCell
                                 key={`${field.key}-${resetRevisions[id] || 0}`}
                                 tierId={id}

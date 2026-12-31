@@ -1299,8 +1299,8 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
               className={card.statusUnavailable ? 'flex flex-col justify-between' : 'min-h-80 flex flex-col justify-between'}
             >
               <div>
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 min-w-0">
+                <div className="flex flex-nowrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0 flex-1">
                     <FormCheckbox
                       label={`Select ${formatExchangeName(card.exchange)} ${card.pair}`}
                       labelClassName="sr-only"
@@ -1316,10 +1316,11 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
                     </span>
                     <Link
                       to={`/${card.exchange}/${card.pair}`}
+                      title={`${formatExchangeName(card.exchange)} / ${card.pair}`}
                       className="flex items-center gap-1.5 min-w-0 text-white hover:text-blue-400 transition-colors"
                     >
                       <span className="font-medium truncate">{formatExchangeName(card.exchange)}</span>
-                      <span className="text-gray-400">/</span>
+                      <span className="text-gray-400 shrink-0">/</span>
                       <span className="text-sm text-gray-300 truncate">{card.pair}</span>
                       <ExternalLink className="w-3.5 h-3.5 text-gray-400 shrink-0" />
                     </Link>

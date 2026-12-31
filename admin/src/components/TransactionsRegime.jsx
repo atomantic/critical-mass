@@ -555,35 +555,39 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
           </span>
         </form>
 
-        <div className="flex flex-wrap items-center gap-1.5">
-          <label htmlFor={fromDateId} className="text-xs text-gray-400">From</label>
-          <input
-            id={fromDateId}
-            type="date"
-            aria-label="From date"
-            aria-invalid={dateRangeInvalid || undefined}
-            value={fromDate}
-            max={toDate || undefined}
-            onChange={(event) => {
-              setFromDate(event.target.value)
-              setPage(0)
-            }}
-            className={`${inputClassName('compact')} font-mono text-xs min-h-11 md:pointer-fine:min-h-10`}
-          />
-          <label htmlFor={toDateId} className="text-xs text-gray-400 ml-1">To</label>
-          <input
-            id={toDateId}
-            type="date"
-            aria-label="To date"
-            aria-invalid={dateRangeInvalid || undefined}
-            value={toDate}
-            min={fromDate || undefined}
-            onChange={(event) => {
-              setToDate(event.target.value)
-              setPage(0)
-            }}
-            className={`${inputClassName('compact')} font-mono text-xs min-h-11 md:pointer-fine:min-h-10`}
-          />
+        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
+          <div className="inline-flex items-center gap-1.5">
+            <label htmlFor={fromDateId} className="text-xs text-gray-400 shrink-0">From</label>
+            <input
+              id={fromDateId}
+              type="date"
+              aria-label="From date"
+              aria-invalid={dateRangeInvalid || undefined}
+              value={fromDate}
+              max={toDate || undefined}
+              onChange={(event) => {
+                setFromDate(event.target.value)
+                setPage(0)
+              }}
+              className={`${inputClassName('compact')} font-mono text-xs min-h-11 md:pointer-fine:min-h-10`}
+            />
+          </div>
+          <div className="inline-flex items-center gap-1.5">
+            <label htmlFor={toDateId} className="text-xs text-gray-400 shrink-0">To</label>
+            <input
+              id={toDateId}
+              type="date"
+              aria-label="To date"
+              aria-invalid={dateRangeInvalid || undefined}
+              value={toDate}
+              min={fromDate || undefined}
+              onChange={(event) => {
+                setToDate(event.target.value)
+                setPage(0)
+              }}
+              className={`${inputClassName('compact')} font-mono text-xs min-h-11 md:pointer-fine:min-h-10`}
+            />
+          </div>
         </div>
 
         {hasActiveFilters && (

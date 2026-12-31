@@ -155,6 +155,18 @@ describe('StatusAlert primitive', () => {
     const statuses = screen.getAllByRole('status')
     expect(statuses.map(el => el.textContent)).toEqual(['Success banner', 'Info banner'])
   })
+
+  it('stacks banner actions below text on small viewports and aligns inline at sm+', () => {
+    render(
+      <StatusAlert tone="error" action={<button type="button" className="whitespace-nowrap">Technical details</button>}>
+        <p>Scheduled backups are failing</p>
+      </StatusAlert>,
+    )
+    const alert = screen.getByRole('alert')
+    expect(alert.className).toContain('flex-col')
+    expect(alert.className).toContain('sm:flex-row')
+    expect(alert.querySelector('div.min-w-0')).toBeTruthy()
+  })
 })
 
 describe('ConfigEditor error mapping and MacroRegimeCard fieldsets', () => {

@@ -118,7 +118,12 @@ describe('AggressivenessPresets fleet impact and side-by-side matrix', () => {
     const region = screen.getByRole('region', { name: 'Global aggressiveness presets' })
     expect(region.getAttribute('data-preset-layout')).toBe('desktop')
     expect(region.getAttribute('tabindex')).toBe('0')
-    expect(within(region).getByRole('table', { name: 'Global aggressiveness presets' }).querySelector('caption')).toBeTruthy()
+    const table = within(region).getByRole('table', { name: 'Global aggressiveness presets' })
+    expect(table.querySelector('caption')).toBeTruthy()
+    expect(table.className).toContain('table-fixed')
+    expect(table.className).not.toContain('min-w-[880px]')
+    expect(table.querySelectorAll('colgroup col')).toHaveLength(5)
+    expect(screen.getByLabelText('Maximum Min Interval unit').className).toContain('shrink-0')
 
     // All 10 preset fields are visible immediately without expanding accordions.
     for (const field of PRESET_FIELDS) {
