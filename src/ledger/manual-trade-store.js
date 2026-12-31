@@ -388,7 +388,8 @@ const createManualTradeStore = (exchange, pair) => {
     mutateAndPersist(() => {
       const now = Date.now();
       Object.assign(trade, { sellPrice, sellSize, sellQuoteAmount, sellTimestamp, sellFillTradeIds, updatedAt: now });
-      if (trade.status === STATUS.COMPLETED) {
+      // A record that already recovered this much has nothing to reopen for.
+      if (trade.status === STATUS.COMPLETED && getUncoveredSize(trade) > 0) {
         trade.status = STATUS.BUY_CANCELLED;
         trade.buyFilledAt = null;
         trade.lastCheck = { at: now, error: null, message: `Sell grew from ${recordedSize} to ${sellSize}; ${getUncoveredSize(trade)} still to recover` };
