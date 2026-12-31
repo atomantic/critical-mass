@@ -3,6 +3,10 @@ import usePriceChartCoordinates from './usePriceChartCoordinates'
 
 const HA_FIELDS = { open: 'haOpen', high: 'haHigh', low: 'haLow', close: 'haClose' }
 const OVERLAP_EPS = 1e-6
+const BULLISH_BODY_STROKE = 1.5
+const BEARISH_BODY_STROKE = 1
+const BULLISH_HALF_STROKE = BULLISH_BODY_STROKE / 2
+const BEARISH_HALF_STROKE = BEARISH_BODY_STROKE / 2
 
 /**
  * Custom SVG candlesticks positioned by the chart's coordinate scales. Heikin Ashi by
@@ -66,7 +70,7 @@ const HeikinAshiRenderer = ({ data, fields = HA_FIELDS }) => {
           d={bullishBodies.join(' ')}
           fill="transparent"
           stroke="#10b981"
-          strokeWidth={1.5}
+          strokeWidth={BULLISH_BODY_STROKE}
         />,
       )
       bullishBodies = []
@@ -80,7 +84,7 @@ const HeikinAshiRenderer = ({ data, fields = HA_FIELDS }) => {
           d={bearishBodies.join(' ')}
           fill="#ef4444"
           stroke="#ef4444"
-          strokeWidth={1}
+          strokeWidth={BEARISH_BODY_STROKE}
         />,
       )
       bearishBodies = []
@@ -114,12 +118,15 @@ const HeikinAshiRenderer = ({ data, fields = HA_FIELDS }) => {
     const bodyHeight = Math.max(Math.abs(yClose - yOpen), 1)
     const left = x - halfBody
     const right = x + halfBody
+    const halfStroke = bullish ? BULLISH_HALF_STROKE : BEARISH_HALF_STROKE
+    const paintedLeft = left - halfStroke
+    const paintedRight = right + halfStroke
 
-    // Preserve chronological painter order whenever minimum-width candles overlap
-    // opposite-direction marks (e.g. dense mobile charts where xGap < bodyWidth).
+    // Preserve chronological painter order whenever candles overlap opposite-direction
+    // marks horizontally, including per-direction half stroke extents.
     if (
       x < prevX - OVERLAP_EPS ||
-      (bullish ? left < maxBearishRight - OVERLAP_EPS : left < maxBullishRight - OVERLAP_EPS)
+      (bullish ? paintedLeft < maxBearishRight - OVERLAP_EPS : paintedLeft < maxBullishRight - OVERLAP_EPS)
     ) {
       flushRun()
     }
@@ -131,11 +138,11 @@ const HeikinAshiRenderer = ({ data, fields = HA_FIELDS }) => {
     if (bullish) {
       bullishWicks.push(wick)
       bullishBodies.push(body)
-      if (right > maxBullishRight) maxBullishRight = right
+      if (paintedRight > maxBullishRight) maxBullishRight = paintedRight
     } else {
       bearishWicks.push(wick)
       bearishBodies.push(body)
-      if (right > maxBearishRight) maxBearishRight = right
+      if (paintedRight > maxBearishRight) maxBearishRight = paintedRight
     }
   }
 
