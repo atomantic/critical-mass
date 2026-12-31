@@ -20,11 +20,14 @@ let activeLock = null;
  * Paths (relative to the `/api` mount) that are allowed through the guard
  * because their POST handlers acquire the lock. Those handlers report a
  * structured 409 when another maintenance operation is already in progress.
+ * Matched case-insensitively with an optional trailing slash, as Express does.
+ * Keep in step with the drain-tracking exemption in `gateway-app.js`.
  */
 const LOCK_OWNER_POST_PATHS = [
-  /^\/backups\/?$/,
-  /^\/backups\/[^/]+\/restore\/?$/,
-  /^\/backups\/fund-state\/[^/]+\/[^/]+\/[^/]+\/restore\/?$/,
+  /^\/backups\/?$/i,
+  /^\/backups\/fund-state\/?$/i,
+  /^\/backups\/[^/]+\/restore\/?$/i,
+  /^\/backups\/fund-state\/[^/]+\/[^/]+\/[^/]+\/restore\/?$/i,
 ];
 
 const BACKUP_DELETE_PATH = /^\/backups\/[^/]+\/?$/i;

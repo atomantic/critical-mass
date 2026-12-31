@@ -167,7 +167,7 @@ const createGateway = () => {
       const result = arg(req, res, next);
       // Maintenance owners drain this set themselves. Tracking their own handler
       // would make a manual backup or restore wait for itself until timeout.
-      const ownsMaintenance = req.method === 'POST' && (/^\/api\/backups\/?$/i.test(req.path) || /\/backups\/.+\/restore\/?$/.test(req.path));
+      const ownsMaintenance = req.method === 'POST' && (/^\/api\/backups(?:\/fund-state)?\/?$/i.test(req.path) || /\/backups\/.+\/restore\/?$/i.test(req.path));
       const readOnly = req.method === 'POST' && READ_ONLY_POST_PATHS.test(req.path);
       if (!['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method) || ownsMaintenance || readOnly) return result;
       return result && typeof result.then === 'function' ? trackPendingWrite(`api:${req.method}:${req.path}`, () => result) : result;

@@ -146,6 +146,9 @@ const setup = (t, { disconnected = false, resumeFails = false, createFails = fal
   const invoke = (requestPath = '/api/backups') => invokeRoute('post /api/backups', {
     method: 'POST', path: requestPath, body: {},
   });
+  const invokeFundState = (requestPath, body = {}) => invokeRoute('post /api/backups/fund-state', {
+    method: 'POST', path: requestPath, body,
+  });
   t.after(async () => {
     gates.forEach((gate) => gate.resolve());
     await Promise.allSettled(operations);
@@ -160,7 +163,7 @@ const setup = (t, { disconnected = false, resumeFails = false, createFails = fal
     routes[method](route, () => gate.promise);
     invokeRoute(`${method} ${route}`, { method: method.toUpperCase(), path: requestPath });
   };
-  return { paths, fundDir, events, write, invoke, invokeRoute, startHanging, copies: () => copies, prunes: () => prunes,
+  return { paths, fundDir, events, write, invoke, invokeFundState, invokeRoute, startHanging, copies: () => copies, prunes: () => prunes,
     drainEntered: drainEntered.promise,
     pruneEntered: pruneEntered.promise, finishPrune: finishPrune.resolve,
     archiveJob: backupKinds.archive,
@@ -345,6 +348,51 @@ describe('manual backups use the server writer-quiescence gate', () => {
     assert.equal(w.copies(), 0);
     assert.equal(w.prunes(), 0);
     assert.match(res.body.error, /restore existing archive/);
+  });
+
+  // The fund-state route is a lock owner like POST /api/backups: its own handler
+  // drains admitted writes, so the gateway must not also track it as a writer.
+  // The setup's drain limit is 100 ms, so self-tracking fails fast here.
+  const fundStateCases = [
+    ['all funds', '/api/backups/fund-state', {}],
+    ['one fund', '/api/backups/fund-state', { exchange: 'coinbase', pair: 'BTC-USDC' }],
+    ['one fund, mixed case and trailing slash', '/API/BACKUPS/FUND-STATE/', { exchange: 'coinbase', pair: 'BTC-USDC' }],
+  ];
+  for (const [label, requestPath, body] of fundStateCases) {
+    it(`fund-state snapshot (${label}) answers 200 without draining itself`, async (t) => {
+      const w = setup(t);
+      w.write('regime-state.json', 1);
+      const res = await w.invokeFundState(requestPath, body);
+      assert.equal(res.statusCode, 200, JSON.stringify(res.body));
+      assert.equal(res.body.success, true);
+      assert.ok(res.body.snapshotId, 'response names the new snapshot');
+      assert.ok(w.events.includes('fund-state-prune'));
+      assert.equal(maintenance.isMaintenanceActive(), false);
+    });
+  }
+
+  it('fund-state snapshot still waits for a write admitted before it', async (t) => {
+    const w = setup(t);
+    w.write('regime-state.json', 1);
+    const finishWriter = await w.pendingWriter();
+    const pendingSnapshot = w.invokeFundState('/api/backups/fund-state', {});
+    await Promise.race([w.drainEntered, pendingSnapshot.then(() => assert.fail('snapshot settled before reaching the drain'))]);
+    assert.equal(w.events.includes('fund-state'), false, 'no fund file may be copied before admitted writes finish');
+    finishWriter();
+    const res = await pendingSnapshot;
+    assert.equal(res.statusCode, 200, JSON.stringify(res.body));
+    assert.ok(w.events.includes('fund-state'));
+  });
+
+  it('fund-state snapshot answers 409 maintenance-in-progress while another operation holds the lock', async (t) => {
+    const w = setup(t);
+    maintenance.beginMaintenance('restore existing archive');
+    const res = await w.invokeFundState('/api/backups/fund-state', {});
+    assert.equal(res.statusCode, 409);
+    assert.equal(res.body.code, 'maintenance-in-progress');
+    assert.match(res.body.error, /restore existing archive/);
+    assert.equal(w.events.includes('fund-state'), false);
+    assert.equal(w.events.includes('engine:backup-pause'), false, 'no engine is paused for a refused snapshot');
   });
 
   it('holds the maintenance lock and delays the response until retention finishes', async (t) => {
