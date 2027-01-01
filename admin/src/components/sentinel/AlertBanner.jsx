@@ -1,17 +1,20 @@
 import RetryBanner from '../ui/RetryBanner'
 import Button from '../ui/Button'
 import { plural } from '../../utils/plural.mjs'
-import { useState, useCallback, useEffect, useLayoutEffect, useRef } from 'react'
+import { countExposedRunningFunds, countRunningActiveFunds } from '../../utils/sentinelFundMatcher.mjs'
+import { useState, useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import { Link } from '../../lib/router'
 import { apiPost } from '../../utils/apiClient'
 import { useSentinelContext } from './SentinelContext'
 import SentinelProvider from './SentinelProvider'
 
+const EMPTY_FUNDS = Object.freeze([])
+
 /**
  * Compact alert banner shown globally when critical/warning sentinel alerts are active.
  * Keyboard-accessible link that navigates to /sentinel.
  */
-function AlertBannerContent() {
+function AlertBannerContent({ funds = EMPTY_FUNDS }) {
   const { banner, registerBanner, subscribeBannerData } = useSentinelContext()
   const [dismissError, setDismissError] = useState(null)
   const [politeAnnouncement, setPoliteAnnouncement] = useState({ text: '', revision: 0 })
@@ -175,6 +178,22 @@ function AlertBannerContent() {
   const headlineText = headline?.title || (hasCritical
     ? 'Critical alert details not loaded.'
     : 'Active alert details unavailable.')
+  const exposureUnverified = Boolean(
+    detailsUnavailable || banner.failed || banner.error || banner.alertsFresh === false,
+  )
+  const exposureSummary = useMemo(() => {
+    if (exposureUnverified || activeAlerts.length === 0 || !Array.isArray(funds) || funds.length === 0) {
+      return { count: 0, isPartial: false }
+    }
+    const count = countExposedRunningFunds(activeAlerts, funds)
+    if (count === 0) return { count: 0, isPartial: false }
+    const totalRunning = countRunningActiveFunds(funds)
+    const alertsIncomplete = banner.alertsComplete === false || activeAlerts.length < bannerCount
+    return {
+      count,
+      isPartial: alertsIncomplete && count < totalRunning,
+    }
+  }, [exposureUnverified, activeAlerts, funds, banner.alertsComplete, bannerCount])
 
   return (
     <>
@@ -201,7 +220,23 @@ function AlertBannerContent() {
         {headline && bannerCount > 1 && ` (+${bannerCount - 1} more)`}
         {!headline && bannerCount > 0 && ` (${plural(bannerCount, 'active alert')})`}
       </span>
-      <span className="ml-auto text-xs opacity-75 shrink-0">View details</span>
+      {exposureSummary.count > 0 && (
+        <span
+          title={exposureSummary.isPartial
+            ? `Based on ${activeAlerts.length} of ${bannerCount} active alerts loaded`
+            : undefined}
+          className={`ml-auto shrink-0 px-2.5 py-0.5 rounded-full text-xs font-medium border ${
+            hasCritical
+              ? 'bg-red-950/80 text-red-100 border-red-400/40'
+              : 'bg-yellow-950/80 text-yellow-100 border-yellow-400/40'
+          }`}
+        >
+          {exposureSummary.isPartial
+            ? `At least ${plural(exposureSummary.count, 'running fund')} exposed`
+            : `${plural(exposureSummary.count, 'running fund')} exposed`}
+        </span>
+      )}
+      <span className={`${exposureSummary.count > 0 ? '' : 'ml-auto '}text-xs opacity-75 shrink-0`}>View details</span>
     </Link>
     {activeAlerts.length > 0 && <Button
       ref={setDismissNode}
@@ -232,14 +267,14 @@ function AlertBannerContent() {
   )
 }
 
-export default function AlertBanner() {
+export default function AlertBanner({ funds = EMPTY_FUNDS } = {}) {
   const context = useSentinelContext()
   if (!context) {
     return (
       <SentinelProvider>
-        <AlertBannerContent />
+        <AlertBannerContent funds={funds} />
       </SentinelProvider>
     )
   }
-  return <AlertBannerContent />
+  return <AlertBannerContent funds={funds} />
 }

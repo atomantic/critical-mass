@@ -8,6 +8,7 @@ import {
   ACTIVE_BANNER_ALERTS_URL,
   ACTIVE_CRITICAL_BANNER_ALERTS_URL,
   ALERTS_URL,
+  BANNER_ALERT_LIMIT,
   SENTINEL_ALERT_EVENTS,
   SENTINEL_EVENTS,
   STATUS_URL,
@@ -185,6 +186,7 @@ export default function SentinelProvider({ isSentinelRoute = false, children }) 
             warningCount: 0,
             detailsUnavailable: false,
             failed: false,
+            alertsComplete: true,
           },
         },
       }
@@ -207,15 +209,23 @@ export default function SentinelProvider({ isSentinelRoute = false, children }) 
         if (!Array.isArray(statusData?.config?.feeds)) return { ok: false }
         return { ok: true, data: { status: statusData, banner: null } }
       }
+      const criticalOnly = bannerUrl === ACTIVE_CRITICAL_BANNER_ALERTS_URL
       const items = page.data.items
       const alerts = filterBannerAlerts(items, statusData)
-      const counts = computeBannerCounts(items, alerts, statusData, page.data.total, bannerUrl === ACTIVE_CRITICAL_BANNER_ALERTS_URL)
+      const counts = computeBannerCounts(items, alerts, statusData, page.data.total, criticalOnly)
+      const hasKnownPageTotal = Number.isSafeInteger(page.data.total)
+      const isCompletePage = hasKnownPageTotal
+        ? page.data.total <= items.length
+        : items.length < BANNER_ALERT_LIMIT
+      const alertsComplete = isCompletePage
+        && (!criticalOnly || counts.warningCount === 0)
+        && alerts.length >= counts.totalCount
       lastBannerSigRef.current = nextSig
       return {
         ok: true,
         data: {
           status: statusData,
-          banner: { alerts, ...counts, detailsUnavailable: false, failed: false },
+          banner: { alerts, ...counts, detailsUnavailable: false, failed: false, alertsComplete },
         },
       }
     } catch (error) {
@@ -238,6 +248,7 @@ export default function SentinelProvider({ isSentinelRoute = false, children }) 
             ...counts,
             detailsUnavailable: true,
             failed: true,
+            alertsComplete: false,
           },
         },
       }
@@ -521,6 +532,10 @@ export default function SentinelProvider({ isSentinelRoute = false, children }) 
   )
 
   const banner = useMemo(() => {
+    const hasStatusBannerCounts = typeof status?.criticalAlerts === 'number'
+      && typeof status?.warningAlerts === 'number'
+    const allHistoryLoaded = Boolean(allAlerts !== null && alertTotalKnown && allAlerts.length >= alertTotal)
+
     if (status?.config?.enabled === false) {
       return {
         alerts: EMPTY_ALERTS,
@@ -529,6 +544,8 @@ export default function SentinelProvider({ isSentinelRoute = false, children }) 
         warningCount: 0,
         detailsUnavailable: false,
         failed: false,
+        alertsComplete: true,
+        alertsFresh: true,
         error: statusError,
         loading: fullAlertsActive ? (statusLoading || alertsLoading) : statusLoading,
         reload: reloadBanner,
@@ -551,16 +568,24 @@ export default function SentinelProvider({ isSentinelRoute = false, children }) 
             ...counts,
             detailsUnavailable: true,
             failed: true,
+            alertsComplete: false,
+            alertsFresh: false,
             error: statusError,
             loading: statusLoading || alertsLoading,
             reload: reloadBanner,
           }
         }
+        const alertsFresh = !bannerSnapshot.failed
+          && !bannerSnapshot.detailsUnavailable
+          && !statusError
+          && !alertsError
         return {
           alerts: snapshotAlerts,
           ...counts,
           detailsUnavailable: Boolean(bannerSnapshot.detailsUnavailable),
           failed: Boolean(bannerSnapshot.failed),
+          alertsComplete: Boolean(bannerSnapshot.alertsComplete) && alertsFresh,
+          alertsFresh,
           error: statusError,
           loading: statusLoading || alertsLoading,
           reload: reloadBanner,
@@ -568,12 +593,18 @@ export default function SentinelProvider({ isSentinelRoute = false, children }) 
       }
       if (derivedBannerAlerts !== null) {
         const failed = Boolean(alertsError && hasReportedActive)
+        const alertsFresh = !statusError && !alertsError
         const counts = computeDerivedBannerCounts(derivedBannerAlerts, status)
+        const alertsComplete = alertsFresh
+          && derivedBannerAlerts.length >= counts.totalCount
+          && (hasStatusBannerCounts || allHistoryLoaded)
         return {
           alerts: derivedBannerAlerts,
           ...counts,
           detailsUnavailable: false,
           failed,
+          alertsComplete,
+          alertsFresh,
           error: statusError,
           loading: statusLoading || alertsLoading,
           reload: reloadBanner,
@@ -586,11 +617,14 @@ export default function SentinelProvider({ isSentinelRoute = false, children }) 
           ...counts,
           detailsUnavailable: true,
           failed: Boolean(alertsError),
+          alertsComplete: false,
+          alertsFresh: false,
           error: statusError,
           loading: statusLoading || alertsLoading,
           reload: reloadBanner,
         }
       }
+      const alertsFresh = !statusError && !alertsError
       return {
         alerts: EMPTY_ALERTS,
         totalCount: 0,
@@ -598,6 +632,8 @@ export default function SentinelProvider({ isSentinelRoute = false, children }) 
         warningCount: 0,
         detailsUnavailable: false,
         failed: false,
+        alertsComplete: alertsFresh,
+        alertsFresh,
         error: statusError,
         loading: statusLoading || alertsLoading,
         reload: reloadBanner,
@@ -612,11 +648,25 @@ export default function SentinelProvider({ isSentinelRoute = false, children }) 
         warningCount: bannerSnapshot.warningCount ?? 0,
       }
       : computeDerivedBannerCounts(fallbackAlerts, status)
+    const alertsFresh = bannerSnapshot !== null
+      ? !bannerSnapshot.failed
+        && !bannerSnapshot.detailsUnavailable
+        && !statusError
+      : !statusError && !alertsError
+    const alertsComplete = bannerSnapshot !== null
+      ? Boolean(bannerSnapshot.alertsComplete) && alertsFresh
+      : derivedBannerAlerts !== null
+        ? alertsFresh
+          && derivedBannerAlerts.length >= counts.totalCount
+          && (hasStatusBannerCounts || allHistoryLoaded)
+        : counts.totalCount === 0 && alertsFresh
     return {
       alerts: fallbackAlerts,
       ...counts,
       detailsUnavailable: Boolean(bannerSnapshot?.detailsUnavailable),
       failed: Boolean(bannerSnapshot?.failed),
+      alertsComplete,
+      alertsFresh,
       error: statusError,
       loading: statusLoading,
       reload: reloadBanner,
@@ -624,6 +674,9 @@ export default function SentinelProvider({ isSentinelRoute = false, children }) 
   }, [
     fullAlertsActive,
     status,
+    allAlerts,
+    alertTotal,
+    alertTotalKnown,
     derivedBannerAlerts,
     hasReportedActive,
     bannerSnapshot,

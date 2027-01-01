@@ -14,9 +14,10 @@ import EmptyState from './ui/EmptyState'
 import { FormCheckbox } from './ui/FormControls'
 import StatusAlert from './ui/StatusAlert'
 import { TOUCH_TARGET_RESET } from './ui/touchTarget'
-import { memo, Suspense, useState, useEffect, useEffectEvent, useCallback, useLayoutEffect, useMemo, useRef } from 'react'
+import { memo, Suspense, useState, useEffect, useEffectEvent, useCallback, useContext, useLayoutEffect, useMemo, useRef } from 'react'
 import { lazyRetry } from '../lib/lazyRetry'
 import { Link } from '../lib/router'
+import { RouterContext } from '../lib/routerContext'
 import { getRealtimeClient, subscribeToReconnect } from '../lib/realtime'
 import { ExternalLink } from './icons'
 import { updateFundStatus, useFundStatus } from '../hooks/useFundStatus'
@@ -332,8 +333,19 @@ function FundCardSkeletonBody({ className = '' }) {
 
 function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onAddFund }) {
   const { addToast } = useToast()
+  const router = useContext(RouterContext)
+  const routerSearch = router?.location?.search ?? (typeof window !== 'undefined' ? window.location.search : '')
   const [snapshotMap, setSnapshotMap] = useState({})
-  const [fleetPrefs, setFleetPrefs] = useState(loadFleetPreferences)
+  const [fleetPrefs, setFleetPrefs] = useState(() => loadFleetPreferences(routerSearch))
+  const prevSearchRef = useRef(routerSearch)
+  useEffect(() => {
+    if (prevSearchRef.current === routerSearch) return
+    prevSearchRef.current = routerSearch
+    if (!routerSearch) return
+    const exchange = new URLSearchParams(routerSearch).get('exchange')?.trim().toLowerCase()
+    if (!exchange) return
+    setFleetPrefs((prev) => (prev.exchangeFilter === exchange ? prev : { ...prev, exchangeFilter: exchange }))
+  }, [routerSearch])
   const [searchQuery, setSearchQuery] = useState('')
   const searchInputRef = useRef(null)
   const [pendingActions, setPendingActions] = useState({})

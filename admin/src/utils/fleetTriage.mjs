@@ -204,14 +204,14 @@ function sanitizePrefs(raw) {
   const viewMode = VALID_VIEW_MODES.has(raw?.viewMode) ? raw.viewMode : DEFAULT_FLEET_PREFS.viewMode
   const triageFilter = VALID_TRIAGE_IDS.has(raw?.triageFilter) ? raw.triageFilter : DEFAULT_FLEET_PREFS.triageFilter
   const exchangeFilter = typeof raw?.exchangeFilter === 'string' && raw.exchangeFilter.trim()
-    ? raw.exchangeFilter.trim()
+    ? raw.exchangeFilter.trim().toLowerCase()
     : DEFAULT_FLEET_PREFS.exchangeFilter
   const sortField = VALID_SORT_IDS.has(raw?.sortField) ? raw.sortField : DEFAULT_FLEET_PREFS.sortField
   const sortDir = VALID_SORT_DIRS.has(raw?.sortDir) ? raw.sortDir : getDefaultSortDir(sortField)
   return { viewMode, triageFilter, exchangeFilter, sortField, sortDir }
 }
 
-export function loadFleetPreferences() {
+export function loadFleetPreferences(search) {
   let stored = null
   try {
     const text = globalThis.localStorage?.getItem(FLEET_PREFS_STORAGE_KEY)
@@ -222,8 +222,11 @@ export function loadFleetPreferences() {
 
   let fromUrl = null
   try {
-    if (typeof window !== 'undefined' && window.location?.search) {
-      const params = new URLSearchParams(window.location.search)
+    const rawSearch = typeof search === 'string'
+      ? search
+      : (typeof window !== 'undefined' ? window.location?.search : '')
+    if (rawSearch) {
+      const params = new URLSearchParams(rawSearch)
       const view = params.get('view')
       const filter = params.get('filter')
       const exchange = params.get('exchange')
