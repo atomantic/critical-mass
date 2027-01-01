@@ -545,6 +545,7 @@ export default function SentinelProvider({ isSentinelRoute = false, children }) 
         detailsUnavailable: false,
         failed: false,
         alertsComplete: true,
+        alertsFresh: true,
         error: statusError,
         loading: fullAlertsActive ? (statusLoading || alertsLoading) : statusLoading,
         reload: reloadBanner,
@@ -568,20 +569,23 @@ export default function SentinelProvider({ isSentinelRoute = false, children }) 
             detailsUnavailable: true,
             failed: true,
             alertsComplete: false,
+            alertsFresh: false,
             error: statusError,
             loading: statusLoading || alertsLoading,
             reload: reloadBanner,
           }
         }
+        const alertsFresh = !bannerSnapshot.failed
+          && !bannerSnapshot.detailsUnavailable
+          && !statusError
+          && !alertsError
         return {
           alerts: snapshotAlerts,
           ...counts,
           detailsUnavailable: Boolean(bannerSnapshot.detailsUnavailable),
           failed: Boolean(bannerSnapshot.failed),
-          alertsComplete: Boolean(bannerSnapshot.alertsComplete)
-            && !bannerSnapshot.failed
-            && !bannerSnapshot.detailsUnavailable
-            && !statusError,
+          alertsComplete: Boolean(bannerSnapshot.alertsComplete) && alertsFresh,
+          alertsFresh,
           error: statusError,
           loading: statusLoading || alertsLoading,
           reload: reloadBanner,
@@ -589,10 +593,9 @@ export default function SentinelProvider({ isSentinelRoute = false, children }) 
       }
       if (derivedBannerAlerts !== null) {
         const failed = Boolean(alertsError && hasReportedActive)
+        const alertsFresh = !statusError && !alertsError
         const counts = computeDerivedBannerCounts(derivedBannerAlerts, status)
-        const alertsComplete = !failed
-          && !statusError
-          && !alertsError
+        const alertsComplete = alertsFresh
           && derivedBannerAlerts.length >= counts.totalCount
           && (hasStatusBannerCounts || allHistoryLoaded)
         return {
@@ -601,6 +604,7 @@ export default function SentinelProvider({ isSentinelRoute = false, children }) 
           detailsUnavailable: false,
           failed,
           alertsComplete,
+          alertsFresh,
           error: statusError,
           loading: statusLoading || alertsLoading,
           reload: reloadBanner,
@@ -614,11 +618,13 @@ export default function SentinelProvider({ isSentinelRoute = false, children }) 
           detailsUnavailable: true,
           failed: Boolean(alertsError),
           alertsComplete: false,
+          alertsFresh: false,
           error: statusError,
           loading: statusLoading || alertsLoading,
           reload: reloadBanner,
         }
       }
+      const alertsFresh = !statusError && !alertsError
       return {
         alerts: EMPTY_ALERTS,
         totalCount: 0,
@@ -626,7 +632,8 @@ export default function SentinelProvider({ isSentinelRoute = false, children }) 
         warningCount: 0,
         detailsUnavailable: false,
         failed: false,
-        alertsComplete: true,
+        alertsComplete: alertsFresh,
+        alertsFresh,
         error: statusError,
         loading: statusLoading || alertsLoading,
         reload: reloadBanner,
@@ -641,23 +648,25 @@ export default function SentinelProvider({ isSentinelRoute = false, children }) 
         warningCount: bannerSnapshot.warningCount ?? 0,
       }
       : computeDerivedBannerCounts(fallbackAlerts, status)
-    const alertsComplete = bannerSnapshot !== null
-      ? Boolean(bannerSnapshot.alertsComplete)
-        && !bannerSnapshot.failed
+    const alertsFresh = bannerSnapshot !== null
+      ? !bannerSnapshot.failed
         && !bannerSnapshot.detailsUnavailable
         && !statusError
+      : !statusError && !alertsError
+    const alertsComplete = bannerSnapshot !== null
+      ? Boolean(bannerSnapshot.alertsComplete) && alertsFresh
       : derivedBannerAlerts !== null
-        ? !statusError
-          && !alertsError
+        ? alertsFresh
           && derivedBannerAlerts.length >= counts.totalCount
           && (hasStatusBannerCounts || allHistoryLoaded)
-        : counts.totalCount === 0 && !statusError
+        : counts.totalCount === 0 && alertsFresh
     return {
       alerts: fallbackAlerts,
       ...counts,
       detailsUnavailable: Boolean(bannerSnapshot?.detailsUnavailable),
       failed: Boolean(bannerSnapshot?.failed),
       alertsComplete,
+      alertsFresh,
       error: statusError,
       loading: statusLoading,
       reload: reloadBanner,

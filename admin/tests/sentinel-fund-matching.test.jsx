@@ -290,6 +290,19 @@ function LoadMoreTrigger() {
   return <button type="button" onClick={() => loadMoreAlerts()}>Load more test alerts</button>
 }
 
+function SentinelBannerProbe() {
+  const { alertsError, status, banner } = useSentinelContext()
+  return (
+    <output
+      data-testid="sentinel-banner-probe"
+      data-alerts-error={alertsError ? 'yes' : 'no'}
+      data-status-active={(status?.criticalAlerts ?? 0) + (status?.warningAlerts ?? 0)}
+      data-banner-failed={String(Boolean(banner.failed))}
+      data-banner-fresh={String(banner.alertsFresh)}
+    />
+  )
+}
+
 describe('AlertBanner exposed running funds count', () => {
   beforeEach(() => {
     fakeRealtime({ shared: true, startConnected: true })
@@ -454,6 +467,168 @@ describe('AlertBanner exposed running funds count', () => {
 
     await screen.findByText(/Sentinel alerts unavailable\./)
     expect(screen.queryByText(/running fund.*exposed/)).toBeNull()
+  })
+
+  it('hides exposure count on /sentinel when history read fails after status reports zero active alerts, without altering legacy banner error UI', async () => {
+    const now = new Date().toISOString()
+    const items = [
+      {
+        id: 'c1',
+        title: 'Coinbase API experiencing intermittent 503 errors',
+        severity: 'critical',
+        category: 'market_event',
+        detectedAt: now,
+      },
+    ]
+    let failAlerts = false
+    let revision = 1
+    let criticalAlerts = 1
+    apiGet.mockImplementation((url) => {
+      const handler = buildMockSentinelApi(items, {
+        failAlerts: () => failAlerts,
+        statusOverrides: { alertRevision: revision, criticalAlerts, warningAlerts: 0 },
+      })
+      return handler(url)
+    })
+
+    const rt = fakeRealtime({ shared: true, startConnected: true })
+    render(
+      <SentinelProvider isSentinelRoute>
+        <AlertBanner funds={SAMPLE_FUNDS} />
+        <SentinelBannerProbe />
+      </SentinelProvider>,
+    )
+    await screen.findByText('2 running funds exposed')
+
+    failAlerts = true
+    revision = 2
+    criticalAlerts = 0
+    rt.emit('sentinel:status', { alertRevision: 2 })
+
+    await waitFor(() => {
+      const probe = screen.getByTestId('sentinel-banner-probe')
+      expect(probe.getAttribute('data-alerts-error')).toBe('yes')
+      expect(probe.getAttribute('data-status-active')).toBe('0')
+      expect(probe.getAttribute('data-banner-failed')).toBe('false')
+      expect(probe.getAttribute('data-banner-fresh')).toBe('false')
+    }, { timeout: 4000 })
+
+    // Retained history must not be presented as a valid lower bound or exact count.
+    expect(screen.queryByText(/running fund.*exposed/)).toBeNull()
+    // Legacy banner error UI stays tied to banner.failed / statusError.
+    expect(screen.queryByText(/Sentinel alerts unavailable\./)).toBeNull()
+    expect(screen.getByRole('link', { name: /View details/ }).textContent).toContain('Coinbase API experiencing intermittent 503 errors')
+  })
+
+  it('hides exposure count on /sentinel when history read fails while status still reports active alerts', async () => {
+    const now = new Date().toISOString()
+    const items = [
+      {
+        id: 'c1',
+        title: 'Coinbase API experiencing intermittent 503 errors',
+        severity: 'critical',
+        category: 'market_event',
+        detectedAt: now,
+      },
+    ]
+    let failAlerts = false
+    let revision = 1
+    apiGet.mockImplementation((url) => {
+      const handler = buildMockSentinelApi(items, {
+        failAlerts: () => failAlerts,
+        statusOverrides: { alertRevision: revision, criticalAlerts: 1, warningAlerts: 0 },
+      })
+      return handler(url)
+    })
+
+    const rt = fakeRealtime({ shared: true, startConnected: true })
+    render(
+      <SentinelProvider isSentinelRoute>
+        <AlertBanner funds={SAMPLE_FUNDS} />
+        <SentinelBannerProbe />
+      </SentinelProvider>,
+    )
+    await screen.findByText('2 running funds exposed')
+
+    failAlerts = true
+    revision = 2
+    rt.emit('sentinel:status', { alertRevision: 2 })
+
+    await waitFor(() => {
+      const probe = screen.getByTestId('sentinel-banner-probe')
+      expect(probe.getAttribute('data-alerts-error')).toBe('yes')
+      expect(probe.getAttribute('data-status-active')).toBe('1')
+      expect(probe.getAttribute('data-banner-failed')).toBe('true')
+      expect(probe.getAttribute('data-banner-fresh')).toBe('false')
+    }, { timeout: 4000 })
+
+    expect(screen.queryByText(/running fund.*exposed/)).toBeNull()
+    expect(screen.getByText(/Sentinel alerts unavailable\./)).toBeTruthy()
+  })
+
+  it('keeps exposure count hidden on fallback history during route transition off /sentinel after a failed history read', async () => {
+    const now = new Date().toISOString()
+    const items = [
+      {
+        id: 'c1',
+        title: 'Coinbase API experiencing intermittent 503 errors',
+        severity: 'critical',
+        category: 'market_event',
+        detectedAt: now,
+      },
+    ]
+    let failAlerts = false
+    let revision = 1
+    let criticalAlerts = 1
+    let holdStatusGate = null
+    apiGet.mockImplementation(async (url) => {
+      if (holdStatusGate && url.endsWith('/status')) {
+        await holdStatusGate.promise
+      }
+      const handler = buildMockSentinelApi(items, {
+        failAlerts: () => failAlerts,
+        statusOverrides: { alertRevision: revision, criticalAlerts, warningAlerts: 0 },
+      })
+      return handler(url)
+    })
+
+    const rt = fakeRealtime({ shared: true, startConnected: true })
+    const { rerender } = render(
+      <SentinelProvider isSentinelRoute>
+        <AlertBanner funds={SAMPLE_FUNDS} />
+        <SentinelBannerProbe />
+      </SentinelProvider>,
+    )
+    await screen.findByText('2 running funds exposed')
+
+    failAlerts = true
+    revision = 2
+    criticalAlerts = 0
+    rt.emit('sentinel:status', { alertRevision: 2 })
+
+    await waitFor(() => {
+      const probe = screen.getByTestId('sentinel-banner-probe')
+      expect(probe.getAttribute('data-alerts-error')).toBe('yes')
+      expect(probe.getAttribute('data-banner-fresh')).toBe('false')
+    }, { timeout: 4000 })
+    expect(screen.queryByText(/running fund.*exposed/)).toBeNull()
+
+    // Navigate off /sentinel while the off-route status refresh is still in flight:
+    // fallback derivedBannerAlerts is shown, but alertsFresh remains false.
+    holdStatusGate = Promise.withResolvers()
+    rerender(
+      <SentinelProvider isSentinelRoute={false}>
+        <AlertBanner funds={SAMPLE_FUNDS} />
+        <SentinelBannerProbe />
+      </SentinelProvider>,
+    )
+    expect(screen.getByTestId('sentinel-banner-probe').getAttribute('data-banner-fresh')).toBe('false')
+    expect(screen.queryByText(/running fund.*exposed/)).toBeNull()
+
+    holdStatusGate.resolve()
+    await waitFor(() => {
+      expect(screen.queryByRole('link', { name: /View details/ })).toBeNull()
+    })
   })
 })
 

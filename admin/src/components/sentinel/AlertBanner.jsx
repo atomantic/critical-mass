@@ -178,7 +178,9 @@ function AlertBannerContent({ funds = EMPTY_FUNDS }) {
   const headlineText = headline?.title || (hasCritical
     ? 'Critical alert details not loaded.'
     : 'Active alert details unavailable.')
-  const exposureUnverified = Boolean(detailsUnavailable || banner.failed || banner.error)
+  const exposureUnverified = Boolean(
+    detailsUnavailable || banner.failed || banner.error || banner.alertsFresh === false,
+  )
   const exposureSummary = useMemo(() => {
     if (exposureUnverified || activeAlerts.length === 0 || !Array.isArray(funds) || funds.length === 0) {
       return { count: 0, isPartial: false }
