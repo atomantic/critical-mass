@@ -13,7 +13,8 @@ const setup = () => {
   registerRegimeIpcHandlers({ onRequest: (channel, handler) => handlers.set(channel, handler) }, {
     resolvePair: (_exchange, pair) => pair,
     fundKey: (exchange, pair) => `${exchange}:${pair}`,
-    getActiveLedger: () => { counters.ledgerReads += 1; return {}; },
+    regimeEngines: new Map(),
+    getStandaloneLedger: () => { counters.ledgerReads += 1; return {}; },
     getManualTradeStore: () => ({}),
     unaccountedFillsJobs: {
       start: async (key) => { counters.starts.push(key); return { success: true, pending: true, jobId: 'job-1' }; },
@@ -49,6 +50,7 @@ describe('unaccounted-fills scan start-date validation', () => {
     assert.equal(accepted.success, true);
     assert.equal(accepted.pending, true);
     assert.equal(counters.starts.length, 1);
+    assert.equal(counters.ledgerReads, 1);
     assert.match(counters.starts[0], /^cryptocom:CRO_USD::\d+$/);
   });
 });
