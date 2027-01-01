@@ -35,10 +35,15 @@ describe('Sentinel dashboard dismissed alerts separation and bulk dismissal', ()
     mockApi([
       'GET /api/sentinel/status',
       'GET /api/sentinel/alerts?limit=50',
+      'GET /api/sentinel/alerts?limit=50&severity=warning',
       'POST /api/sentinel/dismiss-all',
     ], async (url, options) => {
       if (url === '/api/sentinel/status') return Response.json(status)
-      if (url.startsWith('/api/sentinel/alerts')) return Response.json({ items: alerts, total: alerts.length })
+      if (url.startsWith('/api/sentinel/alerts')) {
+        const severity = new URL(url, 'http://localhost').searchParams.get('severity')
+        const items = severity ? alerts.filter(a => a.severity === severity) : alerts
+        return Response.json({ items, total: items.length })
+      }
       if (url === '/api/sentinel/dismiss-all' && options?.method === 'POST') {
         const body = JSON.parse(options.body)
         dismissAllRequests.push(body)
@@ -85,8 +90,8 @@ describe('Sentinel dashboard dismissed alerts separation and bulk dismissal', ()
 
     // Filter to warning so only alert-warn is active and alert-old-warn is dismissed.
     fireEvent.change(screen.getByLabelText('Alert filter'), { target: { value: 'warning' } })
+    await screen.findByText('Elevated volatility')
     expect(screen.queryByText('Exchange outage')).toBeNull()
-    expect(screen.getByText('Elevated volatility')).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Show 1 dismissed alert' })).toBeTruthy()
 
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss matching active (1)' }))
@@ -97,7 +102,7 @@ describe('Sentinel dashboard dismissed alerts separation and bulk dismissal', ()
     expect(dismissAllRequests).toEqual([{ ids: ['alert-warn'] }])
     expect(screen.queryByText('Elevated volatility')).toBeNull()
     expect(screen.queryByRole('button', { name: 'Dismiss matching active (1)' })).toBeNull()
-    expect(screen.getByText('No active warning alerts.')).toBeTruthy()
+    expect(screen.getByText('No active matching alerts.')).toBeTruthy()
     expect(screen.getByText('Active: 1')).toBeTruthy()
 
     // Switching back to All still shows the untouched critical alert as active and 3 dismissed.

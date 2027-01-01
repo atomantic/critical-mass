@@ -115,10 +115,11 @@ const consistentRevision = (current, candidate) => (
     : null
 )
 
-async function readAlertPages(options, pageCount) {
+async function readAlertPages(options, pageCount, pageUrl = alertPageUrl, validatePage) {
   let alertRevision = null
   const loaded = await loadAlertPages({
-    pageUrl: alertPageUrl,
+    pageUrl,
+    validatePage,
     pageCount,
     requestOptions: options,
     onFirstPage: (data) => {
@@ -486,13 +487,8 @@ export default function ArbitrageDashboard({ funds = [] } = {}) {
   const [historyStatusFilter, setHistoryStatusFilter] = useState('closed')
   const [historyTypeFilter, setHistoryTypeFilter] = useState('all')
   const [historySearch, setHistorySearch] = useState('')
-  const [historyServerAlerts, setHistoryServerAlerts] = useState(null)
-  const [historyServerSnapshot, setHistoryServerSnapshot] = useState(null)
-  const [historyServerTotal, setHistoryServerTotal] = useState(0)
-  const [historyServerLoading, setHistoryServerLoading] = useState(false)
   const [historyServerLoadingMore, setHistoryServerLoadingMore] = useState(false)
-  const [historyServerError, setHistoryServerError] = useState(null)
-  const historyFetchControllerRef = useRef(null)
+  const historyPagesRef = useRef({ key: '', pages: 1 })
   const historyLoadMoreControllerRef = useRef(null)
   const [polling, setPolling] = useState(false)
   const [clearHistoryOpen, setClearHistoryOpen] = useState(false)
@@ -580,67 +576,46 @@ export default function ArbitrageDashboard({ funds = [] } = {}) {
     return `/api/arbitrage/alerts?${params.toString()}`
   }, [historyStatusFilter, historyTypeFilter])
 
-  const historyFilterKey = hasServerHistoryFilter && activeTab === 'monitor' ? buildHistoryAlertsUrl(0) : ''
-  const currentHistoryFilterRef = useRef(historyFilterKey)
-  useLayoutEffect(() => { currentHistoryFilterRef.current = historyFilterKey }, [historyFilterKey])
-  const fetchFilteredHistory = useCallback(async () => {
-    if (!historyFilterKey || currentHistoryFilterRef.current !== historyFilterKey) return null
-    historyFetchControllerRef.current?.abort()
+  const historyFilterKey = hasServerHistoryFilter ? buildHistoryAlertsUrl(0) : ''
+  const cancelHistoryLoadMore = useCallback(() => {
     historyLoadMoreControllerRef.current?.abort()
     historyLoadMoreControllerRef.current = null
     setHistoryServerLoadingMore(false)
-    const controller = new AbortController()
-    historyFetchControllerRef.current = controller
-    setHistoryServerLoading(true)
-    setHistoryServerError(null)
-    try {
-      const result = await apiGet(buildHistoryAlertsUrl(0), { signal: controller.signal })
-      if (controller.signal.aborted || historyFetchControllerRef.current !== controller) return null
-      if (!result.ok || !Array.isArray(result.data?.items)) {
-        setHistoryServerError(result.error || 'Could not load filtered alerts.')
-        return null
-      }
-      const items = result.data.items
-      setHistoryServerAlerts(items)
-      setHistoryServerSnapshot({ key: historyFilterKey, revision: result.data.alertRevision })
-      setHistoryServerTotal(result.data.total ?? items.length)
-      setHistoryServerError(null)
-      return result.data
-    } catch (error) {
-      if (error?.name !== 'AbortError' && !controller.signal.aborted && historyFetchControllerRef.current === controller) {
-        setHistoryServerError(error?.message || 'Could not load filtered alerts.')
-      }
-      return null
-    } finally {
-      if (historyFetchControllerRef.current === controller) {
-        historyFetchControllerRef.current = null
-        setHistoryServerLoading(false)
-      }
-    }
-  }, [historyFilterKey, buildHistoryAlertsUrl])
+  }, [])
+  useEffect(() => cancelHistoryLoadMore, [historyFilterKey, activeTab, cancelHistoryLoadMore])
 
-  useEffect(() => {
-    if (!hasServerHistoryFilter || activeTab !== 'monitor') {
-      historyFetchControllerRef.current?.abort()
-      historyFetchControllerRef.current = null
-      historyLoadMoreControllerRef.current?.abort()
-      historyLoadMoreControllerRef.current = null
-      if (!hasServerHistoryFilter) {
-        setHistoryServerAlerts(null)
-        setHistoryServerSnapshot(null)
-        setHistoryServerTotal(0)
-        setHistoryServerError(null)
-      }
-      setHistoryServerLoading(false)
-      setHistoryServerLoadingMore(false)
-      return undefined
-    }
-    fetchFilteredHistory()
-    return () => {
-      historyFetchControllerRef.current?.abort()
-      historyLoadMoreControllerRef.current?.abort()
-    }
-  }, [hasServerHistoryFilter, activeTab, fetchFilteredHistory])
+  const {
+    data: historyData,
+    error: historyServerError,
+    loading: historyServerLoading,
+    reload: reloadHistory,
+    setData: setHistoryData,
+  } = useOwnedResource(
+    options => {
+      cancelHistoryLoadMore()
+      if (historyPagesRef.current.key !== historyFilterKey) historyPagesRef.current = { key: historyFilterKey, pages: 1 }
+      // A live re-read covers every page already added with Load more.
+      return readAlertPages(
+        options,
+        historyPagesRef.current.pages,
+        buildHistoryAlertsUrl,
+        result => (result.ok && Array.isArray(result.data?.items) ? result : { ...result, ok: false }),
+      )
+    },
+    {
+      key: historyFilterKey,
+      enabled: hasServerHistoryFilter && activeTab === 'monitor',
+      events: ALERT_EVENTS,
+      rooms: [ROOM],
+      filter: payload => !Number.isInteger(payload?.alertRevision)
+        || payload.alertRevision !== historyData?.alertRevision,
+      minIntervalMs: 2000,
+      errorMessage: 'Could not load filtered alerts.',
+      onData: result => { historyPagesRef.current.pages = result.loadedPages },
+    },
+  )
+  const historyServerAlerts = historyData?.alerts ?? null
+  const historyServerTotal = historyData?.alertTotal ?? 0
 
   useEffect(() => {
     if (activeTab !== 'settings' || !focusedVenueId) return
@@ -657,27 +632,24 @@ export default function ArbitrageDashboard({ funds = [] } = {}) {
   useEffect(() => () => {
     loadMoreControllerRef.current?.abort()
     loadMoreControllerRef.current = null
-    historyFetchControllerRef.current?.abort()
-    historyLoadMoreControllerRef.current?.abort()
   }, [])
 
   const loadError = monitorError || (activeTab === 'monitor' ? alertsError : null)
-  const refreshFilteredRef = useRef(fetchFilteredHistory)
-  useLayoutEffect(() => { refreshFilteredRef.current = fetchFilteredHistory }, [fetchFilteredHistory])
+  const refreshFilteredRef = useRef(reloadHistory)
+  useLayoutEffect(() => { refreshFilteredRef.current = reloadHistory }, [reloadHistory])
   const refreshAll = useCallback(() => Promise.all([
     reloadMonitor(),
     reloadAlerts(),
     refreshFilteredRef.current(),
   ]), [reloadMonitor, reloadAlerts])
-  const historyFilterCurrent = historyServerSnapshot?.key === historyFilterKey
-  const historyMutationBlocked = hasServerHistoryFilter && (!historyFilterCurrent || historyServerLoading || historyServerLoadingMore || Boolean(historyServerError))
+  const historyMutationBlocked = hasServerHistoryFilter && (!historyData || historyServerLoadingMore || Boolean(historyServerError))
   const retryLoad = () => Promise.all([
     monitorError ? reloadMonitor() : Promise.resolve(null),
     alertsError && activeTab === 'monitor' ? reloadAlerts() : Promise.resolve(null),
   ])
 
   const loadMoreFilteredHistory = async () => {
-    if (historyMutationBlocked || historyLoadMoreControllerRef.current || !historyServerAlerts) return
+    if (historyMutationBlocked || historyServerLoading || historyLoadMoreControllerRef.current || !historyServerAlerts) return
     const controller = new AbortController()
     historyLoadMoreControllerRef.current = controller
     setHistoryServerLoadingMore(true)
@@ -688,19 +660,18 @@ export default function ArbitrageDashboard({ funds = [] } = {}) {
         notify('error', describeMutationFailure(result, 'Could not load more alerts'))
         return
       }
-      if ((Number.isInteger(historyServerSnapshot?.revision) || Number.isInteger(result.data.alertRevision))
-        && historyServerSnapshot?.revision !== result.data.alertRevision) {
-        await fetchFilteredHistory()
+      if ((Number.isInteger(historyData.alertRevision) || Number.isInteger(result.data.alertRevision))
+        && historyData.alertRevision !== result.data.alertRevision) {
+        await reloadHistory()
         return
       }
       const items = result.data.items
-      setHistoryServerAlerts(prev => {
+      if (items.length > 0) historyPagesRef.current.pages += 1
+      setHistoryData(prev => {
         const merged = new Map()
-        for (const alert of (prev || [])) merged.set(alert.id, alert)
+        for (const alert of (prev?.alerts || [])) merged.set(alert.id, alert)
         for (const alert of items) merged.set(alert.id, alert)
-        const next = [...merged.values()]
-        setHistoryServerTotal(result.data?.total ?? next.length)
-        return next
+        return { ...prev, alerts: [...merged.values()], alertTotal: result.data.total ?? merged.size }
       })
     } catch (error) {
       if (error?.name !== 'AbortError' && !controller.signal.aborted && historyLoadMoreControllerRef.current === controller) {
@@ -848,6 +819,7 @@ export default function ArbitrageDashboard({ funds = [] } = {}) {
       return
     }
     alertPagesRef.current = 1
+    historyPagesRef.current.pages = 1
     setClearHistoryOpen(false)
     await refreshAll()
   })
@@ -962,8 +934,8 @@ export default function ArbitrageDashboard({ funds = [] } = {}) {
     return { openOpportunities, openDislocations, history, dismissed, hasClearableHistory: history.length + dismissedClosedCount > 0 }
   }, [alerts])
   const historyBase = useMemo(() => hasServerHistoryFilter
-    ? (historyFilterCurrent ? (historyServerAlerts || []).filter(a => !a.dismissed) : [])
-    : history, [hasServerHistoryFilter, historyFilterCurrent, historyServerAlerts, history])
+    ? (historyData ? (historyServerAlerts || []).filter(a => !a.dismissed) : [])
+    : history, [hasServerHistoryFilter, historyData, historyServerAlerts, history])
   const normalizedHistorySearch = historySearch.trim().toLowerCase()
   const filteredHistory = useMemo(() => {
     if (!normalizedHistorySearch) return historyBase
@@ -975,7 +947,7 @@ export default function ArbitrageDashboard({ funds = [] } = {}) {
       alert.current?.sellPair,
     ].some(value => typeof value === 'string' && value.toLowerCase().includes(normalizedHistorySearch)))
   }, [historyBase, normalizedHistorySearch])
-  const historyListLoaded = hasServerHistoryFilter ? historyFilterCurrent && historyServerAlerts !== null : Boolean(alerts)
+  const historyListLoaded = hasServerHistoryFilter ? historyServerAlerts !== null : Boolean(alerts)
   const historyListTotal = hasServerHistoryFilter ? historyServerTotal : (alertTotal ?? 0)
   const historyListRawCount = hasServerHistoryFilter ? (historyServerAlerts?.length ?? 0) : (alerts?.length ?? 0)
   const renderOpportunityCard = useCallback(a => (
@@ -1196,7 +1168,7 @@ export default function ArbitrageDashboard({ funds = [] } = {}) {
               onClose={() => setClearHistoryOpen(false)}
             />
           )}
-          <PanelErrorBoundary title="Alert history" resetKeys={[activeTab, historyStatusFilter, historyTypeFilter]} onRetry={hasServerHistoryFilter ? fetchFilteredHistory : reloadAlerts}>
+          <PanelErrorBoundary title="Alert history" resetKeys={[activeTab, historyStatusFilter, historyTypeFilter]} onRetry={hasServerHistoryFilter ? reloadHistory : reloadAlerts}>
             <section className="space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="text-lg font-semibold text-white">History</h2>
@@ -1268,7 +1240,7 @@ export default function ArbitrageDashboard({ funds = [] } = {}) {
                   variant="inline"
                   className="justify-between"
                   message={historyServerError}
-                  onRetry={fetchFilteredHistory}
+                  onRetry={reloadHistory}
                   retrying={historyServerLoading}
                   touchTarget="always"
                   size="compact"
@@ -1300,7 +1272,7 @@ export default function ArbitrageDashboard({ funds = [] } = {}) {
                     loading={hasServerHistoryFilter ? (historyServerLoadingMore || historyServerLoading) : (loadingMore || alertsLoading)}
                     onClick={() => {
                       if (hasServerHistoryFilter) {
-                        if (historyServerError) fetchFilteredHistory()
+                        if (historyServerError) reloadHistory()
                         else loadMoreFilteredHistory()
                       } else {
                         if (alertsError) reloadAlerts()

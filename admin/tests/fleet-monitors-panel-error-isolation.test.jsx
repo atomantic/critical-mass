@@ -261,6 +261,7 @@ describe('SentinelDashboard panel error isolation', () => {
     mockApi([
       'GET /api/sentinel/status',
       'GET /api/sentinel/alerts?limit=50',
+      'GET /api/sentinel/alerts?limit=50&severity=critical',
     ], async url => {
       if (url === '/api/sentinel/status') return jsonReply(sentinelStatus)
       return fakeJsonResponse({ items: [makeAlert()] })
@@ -281,7 +282,7 @@ describe('SentinelDashboard panel error isolation', () => {
     breakAlert = false
     fireEvent.change(filterSelect, { target: { value: 'critical' } })
     await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
-    expect(screen.getByText('Exchange outage alert')).toBeTruthy()
+    expect(await screen.findByText('Exchange outage alert')).toBeTruthy()
   })
 })
 
