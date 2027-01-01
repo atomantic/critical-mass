@@ -401,8 +401,8 @@ describe('AlertBanner exposed running funds count', () => {
     expect(dismiss.className).toContain('ml-auto')
     expect(dismiss.className).toContain('md:ml-0')
 
-    // Link takes a full row below md and grows to fill the row at md+ (no flex-basis 0 below md).
-    expect(link.className).toContain('basis-full')
+    // Below md the link keeps 16rem, so the actions wrap under it instead of squeezing the headline.
+    expect(link.className).toContain('basis-64')
     expect(link.className).toContain('md:basis-0')
     expect(link.className).toContain('grow')
     expect(link.className).toContain('min-w-0')
@@ -417,6 +417,7 @@ describe('AlertBanner exposed running funds count', () => {
     expect(headlineGroup.textContent).toMatch(/ALERT|WARNING/)
     expect(headlineGroup.contains(pill)).toBe(false)
     expect(pill.className).toContain('shrink-0')
+    expect(screen.getByText('View details').className).toContain('hidden md:inline')
   })
 
   it('discloses partial exposure when active warnings exceed the 10-item banner preview cap', async () => {

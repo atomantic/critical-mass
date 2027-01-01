@@ -210,7 +210,8 @@ function AlertBannerContent({ funds = EMPTY_FUNDS }) {
           : 'bg-yellow-900/90 border-t border-yellow-700 text-yellow-100'
       }`}
     >
-    <Link to="/sentinel" className="flex flex-wrap md:flex-nowrap items-center gap-x-2 gap-y-1 min-w-0 basis-full md:basis-0 grow">
+    {/* Below md the actions share this row only while the link keeps 16rem, so the headline stays readable. */}
+    <Link to="/sentinel" className="flex flex-wrap md:flex-nowrap items-center gap-x-2 gap-y-1 min-w-0 grow basis-64 md:basis-0">
       <span className="inline-flex items-center gap-2 min-w-0 grow basis-48">
         <span className="font-bold shrink-0">
           {hasCritical ? 'ALERT' : 'WARNING'}
@@ -238,7 +239,7 @@ function AlertBannerContent({ funds = EMPTY_FUNDS }) {
             : `${plural(exposureSummary.count, 'running fund')} exposed`}
         </span>
       )}
-      <span className={`${exposureSummary.count > 0 ? '' : 'ml-auto '}text-xs opacity-75 shrink-0`}>View details</span>
+      <span className={`${exposureSummary.count > 0 ? '' : 'ml-auto '}hidden md:inline text-xs opacity-75 shrink-0`}>View details</span>
     </Link>
     {activeAlerts.length > 0 && <Button
       ref={setDismissNode}
