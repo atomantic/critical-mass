@@ -6,7 +6,7 @@ const { roundAsset, roundUSDC } = require('./volatility-utils');
 const { fmtCurrency: fmtPrice } = require('../shared-utils');
 const { tradeEvents } = require('../trade-events');
 const celestialHierarchy = require('./celestial-hierarchy');
-const { makeFillDedupKey, snapshotBody } = require('./regime-pure-helpers');
+const { makeFillDedupKey, snapshotBody, hasPendingTpExecution } = require('./regime-pure-helpers');
 const { pruneCompletedMergeTps } = require('./regime-merge-tp-snapshots');
 const {
   classifyTpFill, planBodyTpBooking, planPartialBodyRemainder, collectBodyLinkedBuyOrderIds,
@@ -562,7 +562,7 @@ const createSellFillBooking = ({
           liveMerged.assetOnOrder = 0;
           if (getOrderExecutor().removeBodyTracking) getOrderExecutor().removeBodyTracking(fillData.orderId);
         }
-      } else if (liveMerged.tpOrderId && (execution?.orderId === liveMerged.tpOrderId || orphanGate.blocks(liveMerged.id))) {
+      } else if (liveMerged.tpOrderId && (hasPendingTpExecution(liveMerged) || orphanGate.blocks(liveMerged.id))) {
         // A known sale of this TP still waits to be booked, or the orphan gate
         // forbids a re-place: reconcile books or re-sizes it.
         logger.warn(`⚠️ [${exchange}] Body ${liveMerged.id.slice(-8)} TP ${liveMerged.tpOrderId.slice(0, 8)} left for reconciliation to re-size after a merge-snapshot sale`);
