@@ -840,7 +840,7 @@ function SentinelDashboardContent() {
       id: 'alerts',
       label: 'Alerts',
       badge: activeAlertCount > 0
-        ? { count: activeAlertCount, tone: 'info', ariaLabel: plural(activeAlertCount, 'active alert') }
+        ? { count: activeAlertCount, tone: 'info', ariaLabel: `Active (last 48 h): ${activeAlertCount}` }
         : null,
     },
     {
@@ -933,7 +933,7 @@ function SentinelDashboardContent() {
               <div className="text-sm text-gray-400 flex flex-wrap gap-x-4 gap-y-1">
                 <span>Polls: {status.pollCount || 0}</span>
                 <span>Alerts: {status.totalAlerts || 0}</span>
-                <span>Active: {status.activeAlerts || 0}</span>
+                <span>Active (last 48 h): {status.activeAlerts || 0}</span>
                 <span>Last poll: {status.lastPollAt ? formatDateTime(status.lastPollAt, 'local') : '-'}</span>
                 <span>Last successful fetch: {status.lastSuccessfulFetchAt ? formatDateTime(status.lastSuccessfulFetchAt, 'local') : '-'}</span>
               </div>
@@ -1052,10 +1052,10 @@ function SentinelDashboardContent() {
                     className="shrink-0"
                   >
                     {hasAnyFilter
-                      ? `Dismiss matching active (${activeAlerts.length})`
+                      ? `Dismiss matching (${activeAlerts.length})`
                       : partialAlerts
-                        ? `Dismiss loaded active (${activeAlerts.length})`
-                        : 'Dismiss all active'}
+                        ? `Dismiss loaded (${activeAlerts.length})`
+                        : `Dismiss all in list (${activeAlerts.length})`}
                   </Button>
                 )}
                 {(status?.totalAlerts > 0 || allAlerts?.length > 0) && (
@@ -1082,17 +1082,17 @@ function SentinelDashboardContent() {
               partialAlerts ? (
                 <EmptyState
                   title={hasServerFilter
-                    ? 'No active matching alerts in loaded results'
+                    ? 'No undismissed matching alerts in loaded results'
                     : filter === 'all'
-                      ? 'No active alerts in loaded results'
-                      : `No active ${filter} alerts in loaded results`}
+                      ? 'No undismissed alerts in loaded results'
+                      : `No undismissed ${filter} alerts in loaded results`}
                   description={effectiveUnknownTotal
                     ? 'The total is unavailable or changed. Reload alerts to check remaining results.'
                     : 'More alerts are available. Load more to check the remaining results.'}
                 />
               ) : hasServerFilter ? (
                 <EmptyState
-                  title={dismissedAlerts.length > 0 ? 'No active matching alerts.' : 'No matching alerts.'}
+                  title={dismissedAlerts.length > 0 ? 'No undismissed matching alerts.' : 'No matching alerts.'}
                   description="Try adjusting or resetting your search, source, category, or severity filters."
                   actionLabel="Show all alerts"
                   onAction={handleResetFilters}
@@ -1100,12 +1100,12 @@ function SentinelDashboardContent() {
               ) : allAlerts.length > 0 ? (
                 filter === 'all' ? (
                   <EmptyState
-                    title="No active alerts"
+                    title="No undismissed alerts"
                     description="All alerts have been dismissed."
                   />
                 ) : (
                   <EmptyState
-                    title={dismissedAlerts.length > 0 ? `No active ${filter} alerts.` : `No ${filter} alerts.`}
+                    title={dismissedAlerts.length > 0 ? `No undismissed ${filter} alerts.` : `No ${filter} alerts.`}
                     actionLabel="Show all alerts"
                     onAction={handleResetFilters}
                   />
@@ -1134,8 +1134,8 @@ function SentinelDashboardContent() {
                 />
               )
             ) : (
-              <PanelErrorBoundary title="Active alerts" resetKeys={[filter, searchQuery, sourceFilter, categoryFilter, activeTab]} onRetry={hasServerFilter ? fetchFilteredAlerts : fetchAlerts}>
-                <VirtualizedList items={activeAlerts} renderItem={renderAlertCard} ariaLabel="Active alerts" />
+              <PanelErrorBoundary title="Undismissed alerts" resetKeys={[filter, searchQuery, sourceFilter, categoryFilter, activeTab]} onRetry={hasServerFilter ? fetchFilteredAlerts : fetchAlerts}>
+                <VirtualizedList items={activeAlerts} renderItem={renderAlertCard} ariaLabel="Undismissed alerts" />
               </PanelErrorBoundary>
             )}
 

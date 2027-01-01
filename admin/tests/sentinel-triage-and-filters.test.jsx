@@ -186,7 +186,7 @@ describe('Sentinel triage toolbar, server-backed filters, URL tab sync, and inli
     expect(screen.getByText('CoinDesk reports regulatory update')).toBeTruthy()
 
     // Dismiss matching active sends only the matching active CoinDesk IDs
-    const dismissBtn = screen.getByRole('button', { name: 'Dismiss matching active (2)' })
+    const dismissBtn = screen.getByRole('button', { name: 'Dismiss matching (2)' })
     fireEvent.click(dismissBtn)
 
     await waitFor(() => {
@@ -263,16 +263,16 @@ it('does not dismiss stale source results while the new query is pending', async
   render(<SentinelDashboard />)
   await screen.findByText(alerts[0].title)
   fireEvent.change(screen.getByLabelText('Filter by source'), { target: { value: 'CoinDesk' } })
-  await screen.findByRole('button', { name: 'Dismiss matching active (2)' })
+  await screen.findByRole('button', { name: 'Dismiss matching (2)' })
   fireEvent.change(screen.getByLabelText('Filter by source'), { target: { value: 'The Block' } })
   await waitFor(() => expect(queries).toBe(1))
-  const stale = screen.queryByRole('button', { name: 'Dismiss matching active (2)' })
+  const stale = screen.queryByRole('button', { name: 'Dismiss matching (2)' })
   if (stale) fireEvent.click(stale)
   expect(screen.queryByText(alerts[0].title)).toBeNull()
   pending.resolve(Response.json(filterAlertsLikeServer(alerts, '/api/sentinel/alerts?source=The+Block')))
   await screen.findByText(alerts[1].title)
   expect(submissions).toEqual([])
-  fireEvent.click(screen.getByRole('button', { name: 'Dismiss matching active (1)' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Dismiss matching (1)' }))
   await waitFor(() => expect(submissions).toEqual([{ ids: ['alert-2'] }]))
 })
 
