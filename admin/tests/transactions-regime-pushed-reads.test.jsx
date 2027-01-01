@@ -46,6 +46,12 @@ it('reads a 100-row page and re-reads only on a pushed regime:changed', async ()
 
   await act(async () => { socket.emit('regime:changed', { exchange: 'coinbase', pair: 'BTC-USDC' }) })
   expect(fillsReads().length).toBe(before + 1)
+
+  await act(async () => {
+    socket.emit('engine:up', { exchange: 'coinbase' })
+    await vi.advanceTimersByTimeAsync(2000)
+  })
+  expect(fillsReads().length).toBe(before + 2)
 })
 
 it('keeps the open Export menu and its focus through a live refresh', async () => {

@@ -7,8 +7,8 @@ import { getRealtimeClient, subscribeToReconnect } from '../lib/realtime'
  * The gateway sends a compact `regime:state` event ({ exchange, pair,
  * isRunning, isDryRun, lifecycle, engineDown }) to every socket, so the
  * shell needs neither the full status stream nor a timer.
- * Events carry no replay, so `onReconcile` runs when the socket reconnects
- * while visible. While the tab is hidden, disconnects and reconnects defer
+ * Events carry no replay, so `onReconcile` runs when the socket reconnects, or
+ * the gateway reaches an engine again (`engine:up`), while visible. While the tab is hidden, disconnects and reconnects defer
  * reconciliation and coalesce into a single catch-up on return to visible.
  * By default (`reconcileOnFocus = true`), returning to visible always
  * reconciles so callers whose state includes changes outside `regime:state`
@@ -45,11 +45,14 @@ function useRegimeStateEvents({ onState, onReconcile, reconcileOnFocus = true })
     }
     socket.on('regime:state', handleState)
     socket.on('disconnect', handleDisconnect)
+    // The gateway reaching an engine again is a reconnect for that engine's funds.
+    socket.on('engine:up', handleReconnect)
     const stopReconnect = subscribeToReconnect(socket, handleReconnect)
     document.addEventListener('visibilitychange', handleVisibility)
     return () => {
       socket.off('regime:state', handleState)
       socket.off('disconnect', handleDisconnect)
+      socket.off('engine:up', handleReconnect)
       stopReconnect()
       document.removeEventListener('visibilitychange', handleVisibility)
     }

@@ -310,6 +310,42 @@ describe('Overview realtime engine availability', () => {
     expect(fetch).toHaveBeenCalledTimes(2)
   })
 
+  it('reads an unreachable closed fund again when the gateway reaches its engine', async () => {
+    const closed = { ...status(100, 70), isRunning: false, lifecycle: { lifecycle: 'closed' } }
+    replyToApi.mockResolvedValueOnce(Response.json({}, { status: 503 }))
+    const view = render(<Overview funds={[funds[0]]} fundsLoaded />)
+    await screen.findByText('Status unavailable')
+
+    replyToApi.mockResolvedValueOnce(statusResponse(closed))
+    await act(async () => { emit('engine:up', { exchange: 'coinbase' }) })
+    await screen.findByRole('heading', { name: 'Closed Funds' })
+    expect(within(screen.getByText('Total Realized (USD + Reserves)').parentElement).getAllByText('+$70.00').length).toBeGreaterThan(0)
+    expect(screen.queryByText(/unavailable; excluded from totals/)).toBeNull()
+    view.unmount()
+    expect(getRealtimeClient().listeners('engine:up')).toHaveLength(0)
+  })
+
+  it('defers an engine:up that arrives while hidden to one read on return', async () => {
+    vi.useFakeTimers()
+    const visibilityState = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+    const dispatchVisibilityChange = () => document.dispatchEvent(new Event('visibilitychange'))
+    replyToApi.mockImplementation(async () => statusResponse(status(100, 7)))
+    render(<Overview funds={[funds[0]]} fundsLoaded />)
+    await act(async () => {})
+
+    visibilityState.mockReturnValue('hidden')
+    await act(async () => vi.advanceTimersByTimeAsync(2000))
+    await act(async () => {
+      emit('engine:up', { exchange: 'coinbase' })
+      emit('engine:up', { exchange: 'coinbase' })
+    })
+    expect(fetch).toHaveBeenCalledTimes(1)
+
+    visibilityState.mockReturnValue('visible')
+    await act(async () => { dispatchVisibilityChange() })
+    expect(fetch).toHaveBeenCalledTimes(2)
+  })
+
   it('defers reconnect reconciliation while hidden and runs once when returning to visible', async () => {
     vi.useFakeTimers()
     const visibilityState = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')

@@ -30,6 +30,7 @@ function setVisibility(state) {
 function expectNoListeners() {
   const client = getRealtimeClient()
   expect(client.listeners('regime:state')).toHaveLength(0)
+  expect(client.listeners('engine:up')).toHaveLength(0)
   expect(client.listeners('connect')).toHaveLength(0)
   expect(client.listeners('disconnect')).toHaveLength(0)
 }
@@ -90,6 +91,22 @@ it('skips clean focus switches when reconcileOnFocus is false, while still catch
   setVisibility('hidden')
   realtime.latest().fail()
   expect(getRealtimeClient().connected).toBe(false)
+  setVisibility('visible')
+  expect(onReconcile).toHaveBeenCalledTimes(2)
+
+  view.unmount()
+  expectNoListeners()
+})
+
+it('reconciles when the gateway reaches an engine, deferring while hidden', async () => {
+  const { realtime, view, onReconcile } = await mount({ reconcileOnFocus: false })
+
+  realtime.emit('engine:up', { exchange: 'coinbase' })
+  expect(onReconcile).toHaveBeenCalledTimes(1)
+
+  setVisibility('hidden')
+  realtime.emit('engine:up', { exchange: 'coinbase' })
+  expect(onReconcile).toHaveBeenCalledTimes(1)
   setVisibility('visible')
   expect(onReconcile).toHaveBeenCalledTimes(2)
 

@@ -164,6 +164,17 @@ describe('regime status rooms', () => {
 });
 
 describe('compact regime state notifications', () => {
+  it('tells every socket once each time an engine is reached (#3745)', async (t) => {
+    const { bus, hosts: [host] } = await startBus(t);
+    const clients = [await connect(t, host), await connect(t, host)];
+    bus.engineUp('gemini');
+    bus.engineUp('gemini');
+    await Promise.all(clients.map(roundTrip));
+    for (const client of clients) {
+      assert.deepEqual(events(client, 'engine:up'), [{ exchange: 'gemini' }, { exchange: 'gemini' }]);
+    }
+  });
+
   it('broadcasts auto-close and reopen to sockets without a full status subscription', async (t) => {
     const { bus, hosts: [host] } = await startBus(t);
     const client = await connect(t, host);
