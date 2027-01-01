@@ -16,7 +16,8 @@
  *  - a connection emits `message` (string for text, Buffer for binary, plus an
  *    `isBinary` flag), `ping`, `pong`, `error` and exactly one `close`
  *    (code, reason); it offers `send(data, callback)`, `close(code, reason)`,
- *    `terminate()`, `readyState` and `bufferedAmount`.
+ *    `terminate()`, `readyState` and `bufferedAmount`. A fan-out encodes once
+ *    with `encodeTextFrame` and hands the same frame to each `sendEncoded`.
  *
  * `handshakeRefusal`, `refuseUpgrade` and `acceptUpgrade` are exported for the
  * gateway's realtime bus (src/gateway/realtime-bus.js), which upgrades on the
@@ -35,6 +36,10 @@ const DEFAULT_MAX_PAYLOAD = 100 * 1024 * 1024;
 const DEFAULT_MAX_FRAGMENTS = 1024;
 const DEFAULT_CLOSE_TIMEOUT = 5000;
 const REFUSAL_FLUSH_TIMEOUT = 5000;
+// 2 fixed bytes + 8 length bytes + 4 mask bytes.
+const MAX_HEADER_BYTES = 14;
+// Holds a client header split across chunks; read out before the next peek.
+const headerScratch = Buffer.alloc(MAX_HEADER_BYTES);
 const utf8 = new TextDecoder('utf-8', { fatal: true });
 
 /** RFC 6455 §7.4 — codes a peer may send on the wire. */
@@ -43,28 +48,47 @@ const isValidCloseCode = (code) =>
   || (code >= 3000 && code <= 4999);
 
 /**
- * Build one server→client frame. Servers never mask.
+ * Allocate one server→client frame with its header written and room for
+ * `length` payload bytes at the end. Servers never mask or fragment.
+ * @param {number} opcode
+ * @param {number} length
+ */
+const allocFrame = (opcode, length) => {
+  const headerLength = length < 126 ? 2 : length < 65536 ? 4 : 10;
+  const frame = Buffer.allocUnsafe(headerLength + length);
+  frame[0] = 0x80 | opcode;
+  if (headerLength === 2) {
+    frame[1] = length;
+  } else if (headerLength === 4) {
+    frame[1] = 126;
+    frame.writeUInt16BE(length, 2);
+  } else {
+    frame[1] = 127;
+    frame.writeBigUInt64BE(BigInt(length), 2);
+  }
+  return frame;
+};
+
+/**
  * @param {number} opcode
  * @param {Buffer} payload
- * @param {boolean} [fin]
  */
-const encodeFrame = (opcode, payload, fin = true) => {
-  const length = payload.length;
-  let header;
-  if (length < 126) {
-    header = Buffer.allocUnsafe(2);
-    header[1] = length;
-  } else if (length < 65536) {
-    header = Buffer.allocUnsafe(4);
-    header[1] = 126;
-    header.writeUInt16BE(length, 2);
-  } else {
-    header = Buffer.allocUnsafe(10);
-    header[1] = 127;
-    header.writeBigUInt64BE(BigInt(length), 2);
-  }
-  header[0] = (fin ? 0x80 : 0) | opcode;
-  return Buffer.concat([header, payload]);
+const encodeFrame = (opcode, payload) => {
+  const frame = allocFrame(opcode, payload.length);
+  payload.copy(frame, frame.length - payload.length);
+  return frame;
+};
+
+/**
+ * One complete text frame. The result may be shared by any number of
+ * `sendEncoded` calls, so it must not be modified.
+ * @param {string} text
+ */
+const encodeTextFrame = (text) => {
+  const length = Buffer.byteLength(text);
+  const frame = allocFrame(OPCODE.TEXT, length);
+  frame.write(text, frame.length - length, length, 'utf8');
+  return frame;
 };
 
 /**
@@ -145,12 +169,21 @@ class WebSocketConnection extends EventEmitter {
    * @param {(err?: Error) => void} [callback]
    */
   send(data, callback) {
+    this.sendEncoded(typeof data === 'string'
+      ? encodeTextFrame(data)
+      : encodeFrame(OPCODE.BINARY, Buffer.from(data.buffer, data.byteOffset, data.byteLength)), callback);
+  }
+
+  /**
+   * `send` for a frame already built by `encodeTextFrame`.
+   * @param {Buffer} frame - not modified
+   * @param {(err?: Error) => void} [callback]
+   */
+  sendEncoded(frame, callback) {
     if (this.readyState !== OPEN) {
       if (callback) callback(new Error(`WebSocket is not open: readyState ${this.readyState}`));
       return;
     }
-    const payload = typeof data === 'string' ? Buffer.from(data) : Buffer.from(data.buffer, data.byteOffset, data.byteLength);
-    const opcode = typeof data === 'string' ? OPCODE.TEXT : OPCODE.BINARY;
     let complete;
     if (callback) {
       complete = (err) => {
@@ -160,7 +193,7 @@ class WebSocketConnection extends EventEmitter {
       this._pendingSends.add(complete);
     }
     try {
-      this._socket.write(encodeFrame(opcode, payload), complete);
+      this._socket.write(frame, complete);
     } catch (err) {
       if (complete) complete(err);
       else throw err;
@@ -258,20 +291,50 @@ class WebSocketConnection extends EventEmitter {
     }
   }
 
-  /** @param {number} length */
-  _take(length) {
-    const joined = this._chunks.length === 1 ? this._chunks[0] : Buffer.concat(this._chunks, this._buffered);
-    const taken = joined.subarray(0, length);
-    const rest = joined.subarray(length);
-    this._chunks = rest.length ? [rest] : [];
-    this._buffered = rest.length;
+  /**
+   * The first `length` (at most MAX_HEADER_BYTES) buffered bytes, without
+   * consuming them or joining the chunks: an incomplete frame must cost the
+   * same on every chunk however large it has grown.
+   * @param {number} length - no more than `_buffered`
+   */
+  _peek(length) {
+    if (this._chunks[0].length >= length) return this._chunks[0];
+    let filled = 0;
+    for (let i = 0; filled < length; i++) filled += this._chunks[i].copy(headerScratch, filled, 0, length - filled);
+    return headerScratch;
+  }
+
+  /**
+   * Consume `skip` bytes, then `length` more into a new buffer. The copy is the
+   * caller's to modify; received chunks are only ever read.
+   * @param {number} skip
+   * @param {number} length - with `skip`, no more than `_buffered`
+   */
+  _take(skip, length) {
+    const taken = Buffer.allocUnsafe(length);
+    this._buffered -= skip + length;
+    let filled = 0;
+    let spent = 0;
+    while (skip > 0 || filled < length) {
+      const chunk = this._chunks[spent];
+      const start = Math.min(skip, chunk.length);
+      skip -= start;
+      const copied = chunk.copy(taken, filled, start);
+      filled += copied;
+      if (start + copied < chunk.length) {
+        this._chunks[spent] = chunk.subarray(start + copied);
+        break;
+      }
+      spent++;
+    }
+    if (spent) this._chunks.splice(0, spent);
     return taken;
   }
 
   /** Decode every complete frame in the receive buffer. */
   _parse() {
     while (this._buffered >= 2) {
-      const first = this._chunks[0].length >= 2 ? this._chunks[0] : Buffer.concat(this._chunks, this._buffered);
+      const first = this._peek(2);
       const fin = Boolean(first[0] & 0x80);
       const rsv = first[0] & 0x70;
       const opcode = first[0] & 0x0f;
@@ -287,7 +350,7 @@ class WebSocketConnection extends EventEmitter {
       const extended = short === 126 ? 2 : short === 127 ? 8 : 0;
       const headerLength = 2 + extended + 4;
       if (this._buffered < headerLength) return;
-      const header = first.length >= headerLength ? first : Buffer.concat(this._chunks, this._buffered);
+      const header = this._peek(headerLength);
       let length = short;
       if (extended === 2) length = header.readUInt16BE(2);
       else if (extended === 8) {
@@ -298,9 +361,8 @@ class WebSocketConnection extends EventEmitter {
       const pending = this._fragment ? this._fragment.length : 0;
       if (!isControl && pending + length > this._maxPayload) throw new ProtocolError(1009, 'message exceeds maxPayload');
       if (this._buffered < headerLength + length) return;
-      const raw = this._take(headerLength + length);
-      const mask = raw.subarray(headerLength - 4, headerLength);
-      const payload = Buffer.from(raw.subarray(headerLength));
+      const mask = header.subarray(headerLength - 4, headerLength);
+      const payload = this._take(headerLength, length);
       for (let i = 0; i < payload.length; i++) payload[i] ^= mask[i & 3];
       this._onFrame(fin, opcode, payload);
     }
@@ -562,5 +624,5 @@ class WebSocketServer extends EventEmitter {
 
 module.exports = {
   WebSocketServer, WebSocketConnection, handshakeRefusal, refuseUpgrade, acceptUpgrade,
-  OPEN, DEFAULT_MAX_PAYLOAD,
+  OPEN, DEFAULT_MAX_PAYLOAD, encodeTextFrame,
 };
