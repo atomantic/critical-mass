@@ -23,6 +23,7 @@
  */
 
 const { isEngineClientOrderId } = require('../engine/engine-client-order-id');
+const { fetchOrdersByIds } = require('../adapters/base-adapter');
 
 const MAX_LOOKUPS_PER_SWEEP = 20;
 const DEFAULT_LOOKUP_CONCURRENCY = 8;
@@ -39,21 +40,23 @@ const DEFAULT_LOOKUP_CONCURRENCY = 8;
  * @param {string} deps.exchange
  * @param {string} deps.pair - Fund pair name used to derive the engine tag
  * @param {(orderId: string) => Promise<{clientOrderId?: string|null}>} deps.getOrder - Exchange point lookup
+ * @param {((orderIds: string[]) => Promise<Array<{orderId?: string, clientOrderId?: string|null}> & {incomplete?: boolean}>)|undefined} [deps.getOrders] - Optional batch order lookup
  * @param {(orderId: string) => boolean} deps.isKnownToFund - Whether the ledger or fund state already holds the order
  * @param {{warn: Function}} deps.logger
  * @param {number} [deps.maxLookupsPerSweep]
  * @param {number} [deps.concurrency]
  */
-const createFillDriftClassifier = ({
-  exchange,
-  pair,
-  getOrder,
-  isKnownToFund,
-  logger,
-  maxLookupsPerSweep = MAX_LOOKUPS_PER_SWEEP,
-  concurrency = DEFAULT_LOOKUP_CONCURRENCY,
-}) => {
-  const batchSize = Number.isFinite(concurrency) ? Math.max(1, Math.floor(concurrency)) : 1;
+const createFillDriftClassifier = (deps) => {
+  const {
+    exchange,
+    pair,
+    getOrder,
+    isKnownToFund,
+    logger,
+    maxLookupsPerSweep = MAX_LOOKUPS_PER_SWEEP,
+    concurrency = DEFAULT_LOOKUP_CONCURRENCY,
+  } = deps;
+  const lookupConcurrency = Number.isFinite(concurrency) ? Math.max(1, Math.floor(concurrency)) : 1;
   // Exchange-derived verdicts only: fund-state references are re-read every
   // sweep, so an order the fund starts tracking later flips to `own`.
   /** @type {Map<string, 'own'|'foreign'>} */
@@ -84,14 +87,26 @@ const createFillDriftClassifier = ({
     // Fewest failures first; the sort is stable, so ties stay newest first.
     pending.sort((a, b) => (failedLookups.get(a.orderId) ?? 0) - (failedLookups.get(b.orderId) ?? 0));
     const toLookup = pending.slice(0, maxLookupsPerSweep);
-    for (let start = 0; start < toLookup.length; start += batchSize) {
-      if (signal?.aborted) break;
-      const batch = toLookup.slice(start, start + batchSize);
-      const settled = await Promise.allSettled(
-        batch.map(async (order) => getOrder(order.orderId))
+    if (toLookup.length > 0 && !signal?.aborted) {
+      const getOrders = typeof deps.getOrders === 'function' ? deps.getOrders : undefined;
+      const lookupAdapter = getOrders ? { getOrder, getOrders } : { getOrder };
+      const outcomes = await fetchOrdersByIds(
+        lookupAdapter,
+        toLookup.map((order) => order.orderId),
+        {
+          concurrency: lookupConcurrency,
+          signal,
+          context: 'ledger drift classify',
+          // Only accept batch rows with definitive attribution; omitted/null/empty
+          // clientOrderId on batch endpoints must fall back to point getOrder before
+          // permanently caching a foreign verdict.
+          acceptBatchOrder: (order) => typeof order?.clientOrderId === 'string' && order.clientOrderId.trim().length > 0,
+          onWarn: (msg, meta) => logger.warn(`⚠️ [${exchange}] Ledger drift: ${msg}`, meta),
+        },
       );
-      for (const [index, order] of batch.entries()) {
-        const outcome = settled[index];
+      for (const order of toLookup) {
+        const outcome = outcomes.get(order.orderId);
+        if (!outcome) continue;
         if (outcome.status === 'fulfilled') {
           const detail = outcome.value;
           if (detail && typeof detail === 'object') {

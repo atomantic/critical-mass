@@ -605,4 +605,116 @@ describe('coinbase getOrders batch lookup', () => {
     assert.equal(fetchCalls, 0);
     await assert.rejects(() => adapter.getOrders(['ord-1']), { status: 401 });
   });
+
+  it('omits contradictory zero-size execution rows from getOrders so fetchOrdersByIds falls back to point getOrder while keeping execution-free cancellations', async () => {
+    const { fetchOrdersByIds } = require('../src/adapters/base-adapter');
+    const adapter = createCoinbaseAdapter(keysPath);
+    /** @type {string[]} */
+    const pointIds = [];
+    let batchCalls = 0;
+
+    global.fetch = fetchFixture(async (url) => {
+      const parsed = new URL(url);
+      if (parsed.pathname === '/api/v3/brokerage/orders/historical/batch') {
+        batchCalls++;
+        return {
+          ok: true,
+          status: 200,
+          statusText: 'OK',
+          json: async () => ({
+            has_next: false,
+            orders: [
+              {
+                order_id: 'ord-filled-lag',
+                product_id: 'BTC-USDC',
+                side: 'BUY',
+                status: 'FILLED',
+                filled_size: '0',
+                filled_value: '0',
+                average_filled_price: '0',
+                completion_percentage: '100',
+                total_fees: '0',
+                created_time: '2026-01-01T00:00:00.000Z',
+              },
+              {
+                order_id: 'ord-cancel-partial-lag',
+                product_id: 'BTC-USDC',
+                side: 'BUY',
+                status: 'CANCELLED',
+                filled_size: '0',
+                filled_value: '0',
+                average_filled_price: '0',
+                completion_percentage: '40',
+                total_fees: '0',
+                created_time: '2026-01-01T00:00:00.000Z',
+              },
+              {
+                order_id: 'ord-partial-lag',
+                product_id: 'BTC-USDC',
+                side: 'BUY',
+                status: 'PARTIALLY_FILLED',
+                filled_size: '0',
+                filled_value: '0',
+                average_filled_price: '0',
+                completion_percentage: '0',
+                total_fees: '0',
+                created_time: '2026-01-01T00:00:00.000Z',
+              },
+              {
+                order_id: 'ord-cancel-clean',
+                product_id: 'BTC-USDC',
+                side: 'BUY',
+                status: 'CANCELLED',
+                filled_size: '0',
+                filled_value: '0',
+                average_filled_price: '0',
+                completion_percentage: '0',
+                total_fees: '0',
+                created_time: '2026-01-01T00:00:00.000Z',
+              },
+            ],
+          }),
+        };
+      }
+      const match = parsed.pathname.match(/^\/api\/v3\/brokerage\/orders\/historical\/([^/]+)$/);
+      assert.ok(match, `unexpected URL: ${url}`);
+      const id = match[1];
+      pointIds.push(id);
+      return {
+        ok: true,
+        status: 200,
+        statusText: 'OK',
+        json: async () => ({
+          order: {
+            order_id: id,
+            product_id: 'BTC-USDC',
+            side: 'BUY',
+            status: id === 'ord-filled-lag' ? 'FILLED' : id === 'ord-partial-lag' ? 'PARTIALLY_FILLED' : 'CANCELLED',
+            filled_size: '0.001',
+            filled_value: '50',
+            average_filled_price: '50000',
+            completion_percentage: id === 'ord-filled-lag' ? '100' : '40',
+            total_fees: '0.05',
+            created_time: '2026-01-01T00:00:00.000Z',
+          },
+        }),
+      };
+    });
+
+    const requested = ['ord-filled-lag', 'ord-cancel-partial-lag', 'ord-partial-lag', 'ord-cancel-clean'];
+    const outcomes = await fetchOrdersByIds(adapter, requested);
+
+    assert.equal(batchCalls, 1);
+    assert.deepEqual(pointIds, ['ord-filled-lag', 'ord-cancel-partial-lag', 'ord-partial-lag']);
+    assert.equal(outcomes.size, 4);
+    for (const id of ['ord-filled-lag', 'ord-cancel-partial-lag', 'ord-partial-lag']) {
+      const outcome = outcomes.get(id);
+      assert.equal(outcome?.status, 'fulfilled');
+      assert.equal(outcome?.status === 'fulfilled' && outcome.value.filledSize, 0.001);
+    }
+    const clean = outcomes.get('ord-cancel-clean');
+    assert.equal(clean?.status, 'fulfilled');
+    assert.equal(clean?.status === 'fulfilled' && clean.value.status, 'CANCELLED');
+    assert.equal(clean?.status === 'fulfilled' && clean.value.filledSize, 0);
+  });
 });

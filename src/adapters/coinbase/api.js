@@ -1,6 +1,6 @@
 // @ts-check
 const path = require('path');
-const { ORDER_STATUS, normalizeOrderStatus } = require('../../engine/order-status');
+const { ORDER_STATUS, normalizeOrderStatus, hasOrderExecution } = require('../../engine/order-status');
 const crypto = require('crypto');
 const { getAuthHeaders, clearSigningKeyCache } = require('./auth');
 const { paginateCursor } = require('./paginate');
@@ -590,7 +590,9 @@ const createCoinbaseAdapter = (keysPath = null, { sleep = defaultSleep, random =
   /**
    * Batch-fetch authoritative order details by order ID via Coinbase's
    * historical batch endpoint, chunked to stay well within URL length limits.
-   * Rows missing a usable `order_id` or valid `filled_size` are omitted so
+   * Rows missing a usable `order_id`, valid `filled_size`, or with contradictory
+   * execution evidence (zero `filled_size` despite `PARTIALLY_FILLED`, `FILLED`,
+   * positive `completion_percentage`, or positive `filled_value`) are omitted so
    * callers fall back to `getOrder(orderId)` for those IDs.
    * When pagination stops early, the returned array carries `incomplete: true`.
    * @param {string[]} orderIds - Order IDs to fetch
@@ -645,16 +647,29 @@ const createCoinbaseAdapter = (keysPath = null, { sleep = defaultSleep, random =
         } catch {
           continue;
         }
+        const status = normalizeOrderStatus(order.status);
+        const filledValue = parseFloat(order.filled_value || 0);
+        const completionPercentage = parseFloat(order.completion_percentage || 0);
+        if (
+          filledSize === 0
+          && (
+            status === ORDER_STATUS.PARTIALLY_FILLED
+            || hasOrderExecution({ status, completionPercentage, filledSize })
+            || filledValue > 0
+          )
+        ) {
+          continue;
+        }
         seenOrderIds.add(id);
         orders.push({
           orderId: id,
           productId: order.product_id,
           side: order.side,
-          status: normalizeOrderStatus(order.status),
+          status,
           filledSize,
-          filledValue: parseFloat(order.filled_value || 0),
+          filledValue,
           averageFilledPrice: parseFloat(order.average_filled_price || 0),
-          completionPercentage: parseFloat(order.completion_percentage || 0),
+          completionPercentage,
           totalFees: parseFloat(order.total_fees || 0),
           createdTime: order.created_time,
           clientOrderId: order.client_order_id || null,

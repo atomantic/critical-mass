@@ -216,10 +216,10 @@ describe('createFillDriftClassifier', () => {
     const orders = Array.from({ length: 8 }, (_, i) => ({ orderId: `ord-${i}` }));
     const result = await classifier.classify(orders, controller.signal);
 
-    // Only the first batch (3 orders) should have been launched; batch 2+ must not start.
-    assert.deepEqual(fetched, ['ord-0', 'ord-1', 'ord-2']);
-    assert.deepEqual(result.own.map((o) => o.orderId), ['ord-0', 'ord-1', 'ord-2']);
-    assert.deepEqual(result.unknown.map((o) => o.orderId), ['ord-3', 'ord-4', 'ord-5', 'ord-6', 'ord-7']);
+    // Aborting during ord-1 stops further dispatches immediately before ord-2+ start.
+    assert.deepEqual(fetched, ['ord-0', 'ord-1']);
+    assert.deepEqual(result.own.map((o) => o.orderId), ['ord-0', 'ord-1']);
+    assert.deepEqual(result.unknown.map((o) => o.orderId), ['ord-2', 'ord-3', 'ord-4', 'ord-5', 'ord-6', 'ord-7']);
 
     // Already-aborted signal launches zero lookups.
     fetched.length = 0;
@@ -290,5 +290,146 @@ describe('createFillDriftClassifier', () => {
     ]);
     assert.deepEqual(result.foreign, [{ orderId: 'other', seq: 3 }]);
     assert.deepEqual(result.unknown, []);
+  });
+
+  it('falls back to point getOrder when Coinbase batch getOrders omits client_order_id while keeping definitive foreign batch hits', async () => {
+    const fs = require('fs');
+    const os = require('os');
+    const path = require('path');
+    const crypto = require('crypto');
+    const { fetchFixture } = require('./helpers/fetch-fixture');
+    const { createCoinbaseAdapter } = require('../src/adapters/coinbase/api');
+
+    const { privateKey } = crypto.generateKeyPairSync('ec', {
+      namedCurve: 'prime256v1',
+      privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+      publicKeyEncoding: { type: 'spki', format: 'pem' },
+    });
+    const keysPath = path.join(os.tmpdir(), `coinbase-drift-keys-${process.pid}-${Math.random().toString(36).slice(2)}.json`);
+    fs.writeFileSync(keysPath, JSON.stringify({ name: 'organizations/test/apiKeys/test-key', privateKey }));
+    const originalFetch = global.fetch;
+
+    const ownTag = createEngineClientOrderId(EXCHANGE, PAIR);
+    const foreignTag = 'manual-external-bot-tag';
+    let batchCalls = 0;
+    /** @type {string[]} */
+    const pointIds = [];
+
+    try {
+      global.fetch = fetchFixture(async (url) => {
+        const parsed = new URL(url);
+        if (parsed.pathname === '/api/v3/brokerage/orders/historical/batch') {
+          batchCalls++;
+          return {
+            ok: true,
+            status: 200,
+            statusText: 'OK',
+            json: async () => ({
+              has_next: false,
+              orders: [
+                {
+                  order_id: 'ord-own-omitted',
+                  product_id: PAIR,
+                  side: 'BUY',
+                  status: 'FILLED',
+                  filled_size: '0.001',
+                  filled_value: '50',
+                  average_filled_price: '50000',
+                  completion_percentage: '100',
+                  total_fees: '0.05',
+                  created_time: '2026-01-01T00:00:00.000Z',
+                  // client_order_id omitted on batch row -> Coinbase adapter maps to null
+                },
+                {
+                  order_id: 'ord-foreign-explicit',
+                  product_id: PAIR,
+                  side: 'BUY',
+                  status: 'FILLED',
+                  filled_size: '0.002',
+                  filled_value: '100',
+                  average_filled_price: '50000',
+                  completion_percentage: '100',
+                  total_fees: '0.1',
+                  created_time: '2026-01-01T00:00:00.000Z',
+                  client_order_id: foreignTag,
+                },
+                {
+                  order_id: 'ord-foreign-omitted',
+                  product_id: PAIR,
+                  side: 'BUY',
+                  status: 'FILLED',
+                  filled_size: '0.003',
+                  filled_value: '150',
+                  average_filled_price: '50000',
+                  completion_percentage: '100',
+                  total_fees: '0.15',
+                  created_time: '2026-01-01T00:00:00.000Z',
+                },
+              ],
+            }),
+          };
+        }
+        const match = parsed.pathname.match(/^\/api\/v3\/brokerage\/orders\/historical\/([^/]+)$/);
+        assert.ok(match, `unexpected URL: ${url}`);
+        const id = match[1];
+        pointIds.push(id);
+        return {
+          ok: true,
+          status: 200,
+          statusText: 'OK',
+          json: async () => ({
+            order: {
+              order_id: id,
+              product_id: PAIR,
+              side: 'BUY',
+              status: 'FILLED',
+              filled_size: '0.001',
+              filled_value: '50',
+              average_filled_price: '50000',
+              completion_percentage: '100',
+              total_fees: '0.05',
+              created_time: '2026-01-01T00:00:00.000Z',
+              ...(id === 'ord-own-omitted' ? { client_order_id: ownTag } : {}),
+            },
+          }),
+        };
+      });
+
+      const adapter = createCoinbaseAdapter(keysPath);
+      const logger = makeLogger();
+      const classifier = createFillDriftClassifier({
+        exchange: EXCHANGE,
+        pair: PAIR,
+        logger,
+        isKnownToFund: () => false,
+        getOrders: (ids) => adapter.getOrders(ids),
+        getOrder: (id) => adapter.getOrder(id),
+      });
+
+      const orders = [
+        { orderId: 'ord-own-omitted' },
+        { orderId: 'ord-foreign-explicit' },
+        { orderId: 'ord-foreign-omitted' },
+      ];
+      const first = await classifier.classify(orders);
+      assert.equal(batchCalls, 1);
+      assert.deepEqual(pointIds, ['ord-own-omitted', 'ord-foreign-omitted']);
+      assert.deepEqual(first.own.map((o) => o.orderId), ['ord-own-omitted']);
+      assert.deepEqual(first.foreign.map((o) => o.orderId), ['ord-foreign-explicit', 'ord-foreign-omitted']);
+      assert.deepEqual(first.unknown, []);
+
+      // Subsequent sweep reuses cached verdicts without re-querying exchange; own order is not cached foreign.
+      batchCalls = 0;
+      pointIds.length = 0;
+      const second = await classifier.classify(orders);
+      assert.equal(batchCalls, 0);
+      assert.deepEqual(pointIds, []);
+      assert.deepEqual(second.own.map((o) => o.orderId), ['ord-own-omitted']);
+      assert.deepEqual(second.foreign.map((o) => o.orderId), ['ord-foreign-explicit', 'ord-foreign-omitted']);
+      assert.deepEqual(second.unknown, []);
+    } finally {
+      global.fetch = originalFetch;
+      if (fs.existsSync(keysPath)) fs.unlinkSync(keysPath);
+    }
   });
 });

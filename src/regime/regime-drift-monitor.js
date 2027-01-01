@@ -242,6 +242,12 @@ const createDriftMonitor = ({ ctx, getManualTradeStore }) => {
   const fillDriftClassifier = createFillDriftClassifier({
     exchange, pair, logger,
     getOrder: (orderId) => ctx.getAdapter().getOrder(orderId),
+    get getOrders() {
+      const adapter = ctx.getAdapter();
+      return typeof adapter?.getOrders === 'function'
+        ? (orderIds) => adapter.getOrders(orderIds)
+        : undefined;
+    },
     isKnownToFund: fundKnowsOrder,
   });
 

@@ -34,7 +34,7 @@
 const celestialHierarchy = require('./celestial-hierarchy');
 const { isOpenStatus, isFilledStatus, isCancelledStatus, isTerminalStatus, isOrderNotFoundError, isOrderConfirmedAbsent, isOrderStillOpen } = require('../shared-utils');
 const { normalizeOrderStatusToFillData, isFullTpExecution } = require('./regime-pure-helpers');
-const { isIncomplete, buildFill } = require('../adapters/base-adapter');
+const { isIncomplete, buildFill, fetchOrdersByIds } = require('../adapters/base-adapter');
 // Shared with placement resolution: the time a new order gets to reach the
 // exchange's history (here, history that lags a fresh fill), and the margin for
 // a host clock running ahead of the exchange's.
@@ -626,24 +626,24 @@ const createReconcileLoop = ({
           && !incompleteFillRetries.has(savedEntry.orderId)
       );
 
-      const batchSize = 8;
-      for (let start = 0; start < orphans.length; start += batchSize) {
-        const batch = orphans.slice(start, start + batchSize).filter(
-          ({ savedEntry }) => !recentlyProcessedFills.has(savedEntry.orderId)
-            && !incompleteFillRetries.has(savedEntry.orderId)
+      if (orphans.length > 0) {
+        const outcomes = await fetchOrdersByIds(
+          getAdapter(),
+          orphans.map(({ savedEntry }) => savedEntry.orderId),
+          {
+            concurrency: 8,
+            context: 'orphan saved order sweep',
+            onWarn: (msg, meta) => logger.warn(`⚠️ [${exchange}] ${msg}`, meta),
+          }
         );
-        if (batch.length === 0) continue;
 
-        const settled = await Promise.allSettled(
-          batch.map(async ({ savedEntry }) => getAdapter().getOrder(savedEntry.orderId))
-        );
-
-        for (const [index, { savedEntry, entryType }] of batch.entries()) {
+        for (const { savedEntry, entryType } of orphans) {
           if (recentlyProcessedFills.has(savedEntry.orderId) || incompleteFillRetries.has(savedEntry.orderId)) {
             continue;
           }
 
-          const outcome = settled[index];
+          const outcome = outcomes.get(savedEntry.orderId);
+          if (!outcome) continue;
           if (outcome.status === 'rejected') {
             const err = outcome.reason;
             // An explicit not-found only retires the row once a complete

@@ -29,6 +29,7 @@ const { decideRecoveryAction, pickCollapseGroup, anyLevel, expectedRecoveryLevel
 const { RECOVERY_SOURCE_LABELS } = require('../../shared/recovery-sources.mjs');
 const { tradeEvents } = require('../trade-events');
 const { fmtCurrency: fmtPrice } = require('../shared-utils');
+const { fetchOrdersByIds } = require('../adapters/base-adapter');
 const { mapWithConcurrencySettled } = require('../concurrency');
 
 /** @typedef {import('./celestial-hierarchy').CelestialBody} CelestialBody */
@@ -234,19 +235,39 @@ const createRecoveryPass = ({
     let collapsed = null;
     // A busy lock never runs this callback, so it sets no backoff.
     await engineLocks.withMergeLock(async () => {
-      const orders = await Promise.all(members.map((b) => lookupOrNull('getOrder', b.tpOrderId, getAdapter().getOrder(b.tpOrderId))));
+      const outcomes = await fetchOrdersByIds(
+        getAdapter(),
+        members.map((b) => b?.tpOrderId),
+        {
+          context: 'auto-collapse group',
+          onWarn: (msg, meta) => logger.warn(`⚠️ [${exchange}] ${msg}`, meta),
+        }
+      );
+      /** @type {Map<string, {filledSize?: number}|null>} */
+      const prefetchedOrders = new Map();
+      for (const member of members) {
+        if (!member?.tpOrderId) continue;
+        const outcome = outcomes.get(member.tpOrderId);
+        prefetchedOrders.set(
+          member.tpOrderId,
+          await lookupOrNull(
+            'getOrder',
+            member.tpOrderId,
+            outcome?.status === 'rejected'
+              ? Promise.reject(outcome.reason)
+              : Promise.resolve(outcome?.value ?? null),
+          ),
+        );
+      }
       // An unknown or partially filled TP would refuse the merge; the lookups
       // awaited, so the runtime filters are re-checked too.
-      const clear = members.filter((b, i) => orders[i] && !(orders[i].filledSize > 0) && bodies().includes(b) && isEligible(b));
+      const clear = members.filter((b) => {
+        const order = b?.tpOrderId ? prefetchedOrders.get(b.tpOrderId) : null;
+        return order && !(order.filledSize > 0) && bodies().includes(b) && isEligible(b);
+      });
       const pick = pickCollapseGroup(clear);
       // Also stops quietly if the pass went inactive during the lookups.
       if (!pick || !isActive()) return;
-      /** @type {Map<string, {filledSize?: number}|null>} */
-      const prefetchedOrders = new Map();
-      for (let i = 0; i < members.length; i++) {
-        const member = members[i];
-        if (member?.tpOrderId) prefetchedOrders.set(member.tpOrderId, orders[i]);
-      }
       const result = await batchRollupBodies({
         target: /** @type {CelestialBody} */ (clear.find((b) => b.id === pick.targetId)),
         sources: clear.filter((b) => pick.mergeIds.includes(b.id)),

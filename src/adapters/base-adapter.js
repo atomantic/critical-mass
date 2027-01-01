@@ -5,9 +5,13 @@
  */
 const { AsyncLocalStorage } = require('async_hooks');
 const timersPromises = require('node:timers/promises');
+const { mapWithConcurrencySettled } = require('../concurrency');
+const { ORDER_STATUS, normalizeOrderStatus, hasOrderExecution } = require('../engine/order-status');
 
 /**
  * @typedef {import('../types').OrderFill} OrderFill
+ * @typedef {import('../types').OrderDetails} OrderDetails
+ * @typedef {{status: 'fulfilled', value: OrderDetails} | {status: 'rejected', reason: any}} SettledOrderLookup
  */
 
 /**
@@ -332,9 +336,147 @@ const markIncomplete = (array, reason) => Object.defineProperties(array, {
  */
 const isIncomplete = (array) => Boolean(array?.incomplete);
 
+const DEFAULT_BATCH_ORDER_LOOKUP_CONCURRENCY = 8;
+
+/**
+ * Detect a lagged/incomplete batch row that reports zero filledSize alongside
+ * contradictory execution evidence (FILLED/PARTIALLY_FILLED status, positive
+ * completionPercentage, or positive filledValue). Such rows must fall back to
+ * a point `getOrder(orderId)` lookup rather than being treated as zero-fill.
+ * Truly execution-free zero-size cancellations (CANCELLED with 0% completion
+ * and 0 filledValue) return false and remain eligible as batch hits.
+ * @param {any} order
+ * @returns {boolean}
+ */
+const hasContradictoryZeroFill = (order) => {
+  if (!order || typeof order !== 'object') return false;
+  const filledSize = Number(order.filledSize);
+  if (!Number.isFinite(filledSize) || filledSize !== 0) return false;
+  const status = normalizeOrderStatus(order.status);
+  return status === ORDER_STATUS.PARTIALLY_FILLED
+    || hasOrderExecution(order)
+    || Number(order.filledValue) > 0;
+};
+
+/**
+ * Batch-fetch authoritative order details by ID using `adapter.getOrders` when
+ * supported and more than one unique ID is requested, falling back to bounded
+ * per-order `adapter.getOrder` calls for any missing IDs (or all IDs when
+ * `getOrders` is absent, throws, or returns a non-array).
+ *
+ * Calls `adapter.getOrders` and `adapter.getOrder` directly on `adapter` so
+ * health-monitor instrumentation records latency, errors, and rate limits.
+ * Per-order fallback errors are captured as `{ status: 'rejected', reason }`
+ * without short-circuiting remaining IDs.
+ *
+ * @typedef {Object} FetchOrdersByIdsOptions
+ * @property {number} [concurrency=8] - Max concurrent per-order fallback calls
+ * @property {AbortSignal} [signal] - Optional abort signal checked before the batch call and before each fallback item
+ * @property {(message: string, meta?: Record<string, any>) => void} [onWarn] - Optional warning callback for batch errors or incomplete/non-array responses
+ * @property {string} [context] - Optional short label included in warning messages
+ * @property {(order: any) => boolean} [acceptBatchOrder] - Optional caller predicate; batch rows returning false are treated as missing and fetched via point `getOrder`
+ *
+ * @param {{getOrder: (orderId: string) => Promise<any>, getOrders?: ((orderIds: string[]) => Promise<any>) | undefined}} adapter
+ * @param {readonly (string|null|undefined)[]} orderIds
+ * @param {FetchOrdersByIdsOptions} [options]
+ * @returns {Promise<Map<string, SettledOrderLookup>>}
+ */
+const fetchOrdersByIds = async (adapter, orderIds, options = {}) => {
+  /** @type {Map<string, SettledOrderLookup>} */
+  const outcomes = new Map();
+  if (!Array.isArray(orderIds) || orderIds.length === 0) return outcomes;
+
+  /** @type {string[]} */
+  const uniqueIds = [];
+  /** @type {Set<string>} */
+  const requestedSet = new Set();
+  for (const rawId of orderIds) {
+    if (typeof rawId !== 'string' || !rawId.trim()) continue;
+    if (requestedSet.has(rawId)) continue;
+    requestedSet.add(rawId);
+    uniqueIds.push(rawId);
+  }
+  if (uniqueIds.length === 0) return outcomes;
+
+  const {
+    concurrency = DEFAULT_BATCH_ORDER_LOOKUP_CONCURRENCY,
+    signal,
+    onWarn,
+    context,
+    acceptBatchOrder,
+  } = options;
+  if (signal?.aborted) return outcomes;
+
+  const normalizedConcurrency = Number.isFinite(concurrency)
+    ? Math.max(1, Math.floor(concurrency))
+    : 1;
+  const contextLabel = context ? ` during ${context}` : '';
+
+  if (typeof adapter.getOrders === 'function' && uniqueIds.length > 1) {
+    try {
+      const batchResult = await adapter.getOrders(uniqueIds);
+      if (Array.isArray(batchResult)) {
+        if (isIncomplete(batchResult)) {
+          onWarn?.(
+            `getOrders returned incomplete batch${contextLabel} — falling back to per-order getOrder for missing IDs`,
+            { count: uniqueIds.length, returned: batchResult.length, reason: /** @type {any} */ (batchResult).incompleteReason },
+          );
+        }
+        for (const item of batchResult) {
+          if (!item || typeof item !== 'object' || !isUsableOrderId(item.orderId)) continue;
+          const id = String(item.orderId);
+          if (!requestedSet.has(id) || outcomes.has(id)) continue;
+          if (hasContradictoryZeroFill(item)) continue;
+          if (typeof acceptBatchOrder === 'function' && !acceptBatchOrder(item)) continue;
+          outcomes.set(id, { status: 'fulfilled', value: item });
+        }
+      } else {
+        onWarn?.(
+          `getOrders returned non-array${contextLabel} — falling back to per-order getOrder`,
+          { count: uniqueIds.length },
+        );
+      }
+    } catch (err) {
+      const message = err?.message || String(err);
+      onWarn?.(
+        `getOrders failed${contextLabel}: ${message} — falling back to per-order getOrder`,
+        { error: message, count: uniqueIds.length },
+      );
+    }
+  }
+
+  const missingIds = uniqueIds.filter((id) => !outcomes.has(id));
+  if (missingIds.length === 0 || signal?.aborted) return outcomes;
+
+  const { results } = await mapWithConcurrencySettled(
+    missingIds,
+    normalizedConcurrency,
+    async (orderId) => {
+      if (signal?.aborted) return null;
+      try {
+        const value = await adapter.getOrder(orderId);
+        return /** @type {SettledOrderLookup} */ ({ status: 'fulfilled', value });
+      } catch (reason) {
+        return /** @type {SettledOrderLookup} */ ({ status: 'rejected', reason });
+      }
+    },
+    signal ? () => !signal.aborted : undefined,
+  );
+
+  for (const entry of results) {
+    if (entry.status === 'fulfilled' && entry.value) {
+      outcomes.set(entry.item, entry.value);
+    }
+  }
+
+  return outcomes;
+};
+
 module.exports = {
   markIncomplete,
   isIncomplete,
+  DEFAULT_BATCH_ORDER_LOOKUP_CONCURRENCY,
+  fetchOrdersByIds,
   REQUIRED_METHODS,
   createPriceUnavailableError,
   validateAdapter,
