@@ -6,7 +6,7 @@ const { roundAsset, roundUSDC } = require('./volatility-utils');
 const { fmtCurrency: fmtPrice, isTerminalStatus } = require('../shared-utils');
 const { tradeEvents } = require('../trade-events');
 const celestialHierarchy = require('./celestial-hierarchy');
-const { makeFillDedupKey, snapshotBody, hasPendingTpExecution } = require('./regime-pure-helpers');
+const { makeFillDedupKey, snapshotBody, hasPendingTpExecution, markedTpSoldSize } = require('./regime-pure-helpers');
 const { pruneCompletedMergeTps } = require('./regime-merge-tp-snapshots');
 const {
   classifyTpFill, planBodyTpBooking, planPartialBodyRemainder, collectBodyLinkedBuyOrderIds,
@@ -674,9 +674,8 @@ const createSellFillBooking = ({
     const { orderId } = fillData;
     const body = (positionState.celestialBodies || []).find(b => b.tpOrderId === orderId);
     if (!body || !isTerminalStatus(fillData)) return;
-    const execution = body.pendingTpCancelExecution?.orderId === orderId ? body.pendingTpCancelExecution : null;
-    if (!execution && engineLocks.getFlags().mergeInProgress) return;
-    const soldSize = Math.max(Number(fillData.filledSize) || 0, Number(execution?.filledSize) || 0);
+    if (body.pendingTpCancelExecution?.orderId !== orderId && engineLocks.getFlags().mergeInProgress) return;
+    const soldSize = Math.max(Number(fillData.filledSize) || 0, markedTpSoldSize(body, orderId));
     if (roundAsset(soldSize - bookedSize) > 1e-9) return;
     logger.warn(`⚠️ [${exchange}] Body ${body.id.slice(-8)} still pointed at finished TP ${orderId.slice(0, 8)} whose sale is booked — re-placing its sell for ${body.assetQty} ${baseCurrency}`, { bodyId: body.id, orderId });
     delete body.pendingTpCancelExecution;

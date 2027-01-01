@@ -33,7 +33,7 @@ const { classifyBodyTpCancellation } = require('../engine/cancellation-result');
 const { tradeEvents } = require('../trade-events');
 const celestialHierarchy = require('./celestial-hierarchy');
 const { fmtCurrency: fmtPrice } = require('../shared-utils');
-const { snapshotBody, spendableQuote, createQuoteBalanceReader, sumRestingBuyHolds, hasPendingTpExecution } = require('./regime-pure-helpers');
+const { snapshotBody, spendableQuote, createQuoteBalanceReader, sumRestingBuyHolds, hasPendingTpExecution, markedTpSoldSize } = require('./regime-pure-helpers');
 const { NO_CASH_PACING, levelLabel } = require('./aggressiveness-controller');
 const { reshapeRecovery, markReshaped } = require('./recovery-targets');
 const { restorePersistedCycleId, planBodyGrowthFromRecoveredBuyRows } = require('./regime-fill-annotations');
@@ -456,15 +456,18 @@ const createOperatorActions = ({
 
     /**
      * Whether a fill that outwaited the merge lock consumed this order's
-     * snapshot and committed everything the cancel reports as sold. Booking it
-     * again would take the sale twice (same rule as recordBuyMergeCancellation).
+     * snapshot and committed everything known to have sold: what the cancel
+     * reports, or more that reconcile saw. Booking it again would take the sale
+     * twice (same rule as recordBuyMergeCancellation).
+     * @param {import('./celestial-hierarchy').CelestialBody} body
      * @param {string} orderId
-     * @param {number} [filledSize]
+     * @param {number} [filledSize] - Sold quantity the cancel reports
      */
-    const isExecutionBooked = (orderId, filledSize = 0) => {
+    const isExecutionBooked = (body, orderId, filledSize = 0) => {
       if (pendingMergeTpOrders.has(orderId)) return false;
       const committed = fillLedger.getSellBooking(orderId);
-      return Boolean(committed?.hasMarker) && committed.bookedSize + 1e-9 >= filledSize;
+      return Boolean(committed?.hasMarker)
+        && committed.bookedSize + 1e-9 >= Math.max(filledSize, markedTpSoldSize(body, orderId));
     };
 
     /**
@@ -552,7 +555,7 @@ const createOperatorActions = ({
         if (outcome === 'cancelled_with_execution') {
           let booking = 'booking deferred to reconciliation';
           try {
-            const bookingResult = isExecutionBooked(cancelledOrderId, cancelResult.filledSize)
+            const bookingResult = isExecutionBooked(entry.body, cancelledOrderId, cancelResult.filledSize)
               ? await rearmBookedLeg(entry.body, cancelledOrderId)
               : await bookMergeTpCancelExecution(entry.body, entry.snapshot, cancelResult, label);
             booking = bookingResult === 'booked' ? 'booked' : 'booking deferred to reconciliation';

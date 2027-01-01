@@ -651,6 +651,30 @@ describe('a fill booked while a roll-up cancels the same take-profit (#3809)', (
     t.assertSellsOwned();
   });
 
+  for (const [name, reported] of /** @type {Array<[string, number|null]>} */ ([['under-reports the sale', 0.004], ['is not confirmed', null]])) {
+    it(`keeps the cancelled order while a known trade is not booked and the cancel ${name}`, async () => {
+      const { t } = await rollUpWithFill({
+        orderId: 'tp-src', booked: 0.004, reported,
+        // Reconcile saw one more trade of this order in the exchange's history.
+        afterFill: async (running) => { running.bodyOf('src').knownTpFilled = { orderId: 'tp-src', filledSize: 0.005 }; },
+      });
+      const placedForSource = () => t.bodyOf('src').tpOrderId !== 'tp-src';
+      assert.equal(placedForSource(), false, 'the roll-up lists nothing for inventory that may be sold');
+      await reconcile(t.eng);
+      assert.equal(placedForSource(), false, 'reconcile waits for the missing trade');
+
+      t.fills['tp-src'].push(rawFill('sell', 'tp-src', 'tp-src-rest', 0.001, 53000));
+      await reconcile(t.eng);
+      // Without a recorded cancel execution, one pass books and the next re-lists.
+      await reconcile(t.eng);
+
+      near(t.bodyOf('src').assetQty, 0.005, 'both trades are deducted once');
+      near(t.ledger.getSellBooking('tp-src').bookedSize, 0.005, 'booked size');
+      t.assertIdentities();
+      t.assertSellsOwned();
+    });
+  }
+
   for (const ledgerSaved of [true, false]) {
     it(`a restart during the cancel re-sizes the sell when the sale ${ledgerSaved ? 'was' : 'was not'} saved to the ledger`, async () => {
       /** @type {any} */

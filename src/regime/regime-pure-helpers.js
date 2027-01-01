@@ -472,6 +472,15 @@ const hasPendingTpExecution = (body) => Boolean(body?.tpOrderId
   && (body.pendingTpCancelExecution?.orderId === body.tpOrderId || hasKnownTpFilled(body)));
 
 /**
+ * The most of `orderId` the body's markers say was sold, booked or not. A
+ * booking smaller than this does not cover the order yet.
+ * @param {{knownTpFilled?: {orderId: string, filledSize: number}, pendingTpCancelExecution?: {orderId: string, filledSize?: number}}} body
+ * @param {string} orderId
+ */
+const markedTpSoldSize = (body, orderId) => Math.max(0, ...[body.knownTpFilled, body.pendingTpCancelExecution]
+  .map(marker => (marker?.orderId === orderId && Number(marker.filledSize)) || 0));
+
+/**
  * Drop a persisted `pendingTpCancelExecution` marker once the body's TP has
  * moved off the order it was recorded for (issue #744). The marker is only
  * ever honoured while `body.tpOrderId === marker.orderId` (see
@@ -597,6 +606,7 @@ module.exports = {
   splitTpHoldback,
   hasKnownTpFilled,
   hasPendingTpExecution,
+  markedTpSoldSize,
   pruneStaleTpCancelMarkers,
   isStrandedDustBody,
   snapshotBody,
