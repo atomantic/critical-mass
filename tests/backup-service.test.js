@@ -1024,9 +1024,10 @@ describe('backup-service — pruneBackups retention', () => {
         expectedNewestFirst.unshift(name);
       }
 
-      // Deterministic overlap: each unzip shim records its start, then holds until two
-      // shims are active at once. Bounded: after 200 polls it gives up and the maxActive
-      // assertion below fails instead of hanging. No elapsed time is asserted.
+      // Each unzip shim records its start, then holds until a second one has started, so
+      // no shim can end before two overlap. The short sleep after that lets a shim beyond
+      // the cap show up. If validation turns serial, only the first shim runs out its
+      // polls, and the maxActive assertion below fails. No elapsed time is asserted.
       const realUnzip = spawnSync('which', ['unzip'], { env: { PATH: originalPath } }).stdout.toString().trim();
       const traceFile = path.join(fakeBin, 'concurrency.log');
       fs.writeFileSync(
@@ -1037,13 +1038,11 @@ describe('backup-service — pruneBackups retention', () => {
           'if [ "$1" = "-tq" ]; then',
           `  echo "+ $$" >> "${traceFile}"`,
           '  i=0',
-          '  while [ $i -lt 200 ]; do',
-          `    started=$(grep -c '^+' "${traceFile}")`,
-          `    ended=$(grep -c '^-' "${traceFile}")`,
-          '    if [ $((started - ended)) -ge 2 ]; then break; fi',
-          '    sleep 0.01',
+          `  while [ $i -lt 60 ] && [ "$(grep -c '^+' "${traceFile}")" -lt 2 ]; do`,
+          '    sleep 0.05',
           '    i=$((i + 1))',
           '  done',
+          '  sleep 0.06',
           `  echo "- $$" >> "${traceFile}"`,
           'fi',
           `exec ${realUnzip} "$@"`,
