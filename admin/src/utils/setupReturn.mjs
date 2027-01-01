@@ -1,6 +1,8 @@
 const VALID_RETURN_PATH = /^\/([a-z0-9_-]+)\/([A-Za-z0-9_-]+)$/i
 const SAFE_INTERNAL_PATH = /^\/(?:[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*)?$/
 export const RESUME_ADD_FUND = 'add-fund'
+export const SETUP_RETURN_PARAM = 'setup'
+const SETUP_RETURN_VALUE = '1'
 
 /**
  * Validate that a path is a safe relative internal pathname (no scheme,
@@ -25,16 +27,16 @@ export function isSafeInternalPath(raw) {
  */
 function buildSetupReturnQuery(exchange, pair) {
   if (!exchange || !pair) return ''
-  return `?returnTo=${encodeURIComponent(`/${exchange}/${pair}`)}`
+  return `?returnTo=${encodeURIComponent(`/${exchange}/${pair}`)}&${SETUP_RETURN_PARAM}=${SETUP_RETURN_VALUE}`
 }
 
 /**
  * Build a global Exchange Keys path, optionally carrying fund-setup return
- * context (either an existing `{ exchange, pair }` fund or a new-fund draft
- * `{ returnTo, resume: 'add-fund' }`).
+ * context (either an existing `{ exchange, pair, fromSetup: true }` fund
+ * setup checklist link or a new-fund draft `{ returnTo, resume: 'add-fund' }`).
  *
  * @param {string} [exchange]
- * @param {{ exchange?: string, pair?: string, returnTo?: string, resume?: string } | null} [returnTarget]
+ * @param {{ exchange?: string, pair?: string, fromSetup?: boolean, returnTo?: string, resume?: string } | null} [returnTarget]
  * @returns {string}
  */
 export function buildExchangeKeysPath(exchange, returnTarget = null) {
@@ -42,7 +44,7 @@ export function buildExchangeKeysPath(exchange, returnTarget = null) {
   if (returnTarget?.resume === RESUME_ADD_FUND && isSafeInternalPath(returnTarget.returnTo)) {
     return `${base}?returnTo=${encodeURIComponent(returnTarget.returnTo)}&resume=${RESUME_ADD_FUND}`
   }
-  const query = returnTarget?.exchange && returnTarget?.pair
+  const query = returnTarget?.fromSetup && returnTarget?.exchange && returnTarget?.pair
     ? buildSetupReturnQuery(returnTarget.exchange, returnTarget.pair)
     : ''
   return `${base}${query}`
@@ -64,7 +66,8 @@ export function buildFundConfigPath(exchange, pair, { fromSetup = false } = {}) 
 
 /**
  * Parse and validate guided fund-setup return context from URL search params.
- * Only accepts relative internal paths to prevent open redirects.
+ * Only accepts relative internal paths to prevent open redirects, and requires
+ * explicit setup intent (`resume=add-fund` or `setup=1`).
  *
  * @param {string} [search]
  * @returns {(
@@ -87,6 +90,7 @@ export function parseSetupReturn(search = '') {
       resume: RESUME_ADD_FUND,
     }
   }
+  if (params.get(SETUP_RETURN_PARAM) !== SETUP_RETURN_VALUE) return null
   const match = VALID_RETURN_PATH.exec(raw)
   if (!match) return null
   const [, exchange, pair] = match

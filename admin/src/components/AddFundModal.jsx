@@ -88,6 +88,22 @@ const formatPairForExchange = (input, exchange) => {
   return cleaned
 }
 
+const hasExistingFund = (exchanges, exchange, pair) => {
+  if (!pair || !Array.isArray(exchanges)) return false
+  const exchangeKey = exchange?.toLowerCase()
+  const pairKey = pair.toUpperCase()
+  return exchanges.some(fund =>
+    fund?.name?.toLowerCase() === exchangeKey &&
+    (fund.pair ?? fund.productId)?.toUpperCase() === pairKey
+  )
+}
+
+const getDefaultPairForExchange = (exchange, exchanges) => {
+  const defaultPair = EXCHANGE_FORMATS[exchange]?.defaultPair || ''
+  if (!defaultPair) return ''
+  return hasExistingFund(exchanges, exchange, defaultPair) ? '' : defaultPair
+}
+
 // Mounted only while open (ModalDialog's mount-once contract), so every open
 // starts from fresh initial state — no reset-on-open effect needed.
 function AddFundDialog({ onClose, onCreated, exchanges = [], initialDraft = null }) {
@@ -101,7 +117,7 @@ function AddFundDialog({ onClose, onCreated, exchanges = [], initialDraft = null
   const initialExchange = exchangeNames[0]
   const [initialValues] = useState(() => ({
     exchange: initialExchange,
-    pair: EXCHANGE_FORMATS[initialExchange]?.defaultPair || '',
+    pair: getDefaultPairForExchange(initialExchange, exchanges),
     totalAllocation: '5000',
     dryRun: true,
     preset: DEFAULT_PRESET,
@@ -112,7 +128,7 @@ function AddFundDialog({ onClose, onCreated, exchanges = [], initialDraft = null
     const nextExchange = exchangeNames.includes(draft.exchange) ? draft.exchange : initialValues.exchange
     const nextPair = typeof draft.pair === 'string'
       ? draft.pair
-      : (EXCHANGE_FORMATS[nextExchange]?.defaultPair || '')
+      : getDefaultPairForExchange(nextExchange, exchanges)
     const nextAllocation = typeof draft.totalAllocation === 'string'
       ? draft.totalAllocation
       : initialValues.totalAllocation
@@ -272,9 +288,9 @@ function AddFundDialog({ onClose, onCreated, exchanges = [], initialDraft = null
   // BTC-USDC, switch to gemini, and have it automatically become BTCUSD.
   const handleExchangeChange = (newExchange) => {
     setExchange(newExchange)
-    const prevDefault = EXCHANGE_FORMATS[exchange]?.defaultPair
+    const prevDefault = getDefaultPairForExchange(exchange, exchanges)
     const nextPair = pair === prevDefault
-      ? (EXCHANGE_FORMATS[newExchange]?.defaultPair || '')
+      ? getDefaultPairForExchange(newExchange, exchanges)
       : formatPairForExchange(pair, newExchange)
     setPair(nextPair)
     setFieldErrors(prev => {
@@ -376,6 +392,7 @@ function AddFundDialog({ onClose, onCreated, exchanges = [], initialDraft = null
       onClose={handleDismiss}
       labelledBy="add-fund-title"
       describedBy="add-fund-description"
+      maxWidthClassName="max-w-xl"
       dismissible={!submitting}
       dirty={isDirty}
       header={(
@@ -387,28 +404,40 @@ function AddFundDialog({ onClose, onCreated, exchanges = [], initialDraft = null
         </>
       )}
       footer={(
-        <div className="flex items-center justify-end gap-2">
-          <Button
-            type="button"
-            onClick={handleCancel}
-            disabled={submitting}
-            variant="quiet" size="md" touchTarget="always"
-          >
-            Cancel
-          </Button>
-          <Button
-            type="submit"
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <FormCheckbox
+            id="addFundDryRun"
             form="add-fund-form"
-            loading={submitting}
-            disabled={!hasValidSelectedPreset}
-            variant="primary" size="md" touchTarget="always" className="font-medium"
-          >
-            Create Fund
-          </Button>
+            label="Start in dry-run mode (recommended)"
+            checked={dryRun}
+            onChange={submitting ? () => {} : setDryRun}
+            onClick={submitting ? event => event.preventDefault() : undefined}
+            aria-disabled={submitting || undefined}
+            controlClassName="aria-disabled:opacity-50"
+          />
+          <div className="flex items-center justify-end gap-2 shrink-0">
+            <Button
+              type="button"
+              onClick={handleCancel}
+              disabled={submitting}
+              variant="quiet" size="md" touchTarget="always"
+            >
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              form="add-fund-form"
+              loading={submitting}
+              disabled={!hasValidSelectedPreset}
+              variant="primary" size="md" touchTarget="always" className="font-medium"
+            >
+              Create Fund
+            </Button>
+          </div>
         </div>
       )}
     >
-      <form id="add-fund-form" onSubmit={handleSubmit} noValidate className="space-y-4">
+      <form id="add-fund-form" onSubmit={handleSubmit} noValidate className="space-y-3">
         <FormSelect
           id="add-fund-exchange"
           label="Exchange"
@@ -456,38 +485,40 @@ function AddFundDialog({ onClose, onCreated, exchanges = [], initialDraft = null
           )}
         </div>
 
-        <FormInput
-          id="add-fund-pair"
-          label="Pair"
-          density="standard"
-          controlClassName="min-h-11 font-mono"
-          data-dialog-initial-focus
-          onFocus={(e) => e.target.select()}
-          type="text"
-          value={pair}
-          error={fieldErrors.pair}
-          onChange={handlePairChange}
-          placeholder={fmt.placeholder}
-          hint={fmt.hint}
-          readOnly={submitting}
-          autoComplete="off"
-        />
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <FormInput
+            id="add-fund-pair"
+            label="Pair"
+            density="standard"
+            controlClassName="min-h-11 font-mono"
+            data-dialog-initial-focus
+            onFocus={(e) => e.target.select()}
+            type="text"
+            value={pair}
+            error={fieldErrors.pair}
+            onChange={handlePairChange}
+            placeholder={fmt.placeholder}
+            hint={fmt.hint}
+            readOnly={submitting}
+            autoComplete="off"
+          />
 
-        <FormInput
-          id="add-fund-allocation"
-          label="Initial Capital (quote currency)"
-          density="standard"
-          controlClassName="min-h-11 font-mono"
-          type="number"
-          rawNumber
-          min="0"
-          step="any"
-          value={totalAllocation}
-          error={fieldErrors.totalAllocation}
-          onChange={handleAllocationChange}
-          hint="Seeds deposited capital and max deployed for this fund. You can adjust both later in the fund's config."
-          readOnly={submitting}
-        />
+          <FormInput
+            id="add-fund-allocation"
+            label="Initial Capital (quote currency)"
+            density="standard"
+            controlClassName="min-h-11 font-mono"
+            type="number"
+            rawNumber
+            min="0"
+            step="any"
+            value={totalAllocation}
+            error={fieldErrors.totalAllocation}
+            onChange={handleAllocationChange}
+            hint="Seeds deposited capital and max deployed for this fund. You can adjust both later in the fund's config."
+            readOnly={submitting}
+          />
+        </div>
 
         <fieldset className="space-y-1.5">
           <legend className="block text-sm font-medium text-gray-300">Aggressiveness Preset</legend>
@@ -533,16 +564,6 @@ function AddFundDialog({ onClose, onCreated, exchanges = [], initialDraft = null
             </p>
           )}
         </fieldset>
-
-        <FormCheckbox
-          id="addFundDryRun"
-          label="Start in dry-run mode (recommended)"
-          checked={dryRun}
-          onChange={submitting ? () => {} : setDryRun}
-          onClick={submitting ? event => event.preventDefault() : undefined}
-          aria-disabled={submitting || undefined}
-          controlClassName="aria-disabled:opacity-50"
-        />
 
         {error && (
           <StatusAlert tone="error" className="text-sm rounded-sm">

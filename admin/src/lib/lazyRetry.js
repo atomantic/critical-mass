@@ -137,6 +137,24 @@ export function resetFailedLazyChunks() {
   }
 }
 
+export const pageNavigation = {
+  reload() {
+    window.location.reload()
+  },
+}
+
+export function reloadPage() {
+  pageNavigation.reload()
+}
+
+function resolveSessionStorage() {
+  try {
+    return typeof sessionStorage !== 'undefined' ? sessionStorage : null
+  } catch {
+    return null
+  }
+}
+
 /**
  * Registers a `vite:preloadError` listener that suppresses unhandled preload
  * errors and triggers at most one guarded page reload per session window.
@@ -144,8 +162,8 @@ export function resetFailedLazyChunks() {
  */
 export function installPreloadErrorRecovery({
   target = typeof window !== 'undefined' ? window : null,
-  storage = typeof sessionStorage !== 'undefined' ? sessionStorage : null,
-  reload = () => window.location.reload(),
+  storage,
+  reload = reloadPage,
   now = () => Date.now(),
   storageKey = PRELOAD_RELOAD_STORAGE_KEY,
   windowMs = PRELOAD_RELOAD_WINDOW_MS,
@@ -154,20 +172,22 @@ export function installPreloadErrorRecovery({
     return () => {}
   }
 
+  const resolvedStorage = storage === undefined ? resolveSessionStorage() : storage
+
   const handlePreloadError = (event) => {
     event?.preventDefault?.()
     if (event && 'payload' in event && event.payload) {
       lastPreloadError = event.payload
     }
-    if (!storage) return
+    if (!resolvedStorage) return
     try {
       const currentTime = now()
-      const lastAttemptRaw = storage.getItem(storageKey)
+      const lastAttemptRaw = resolvedStorage.getItem(storageKey)
       const lastAttempt = lastAttemptRaw ? Number(lastAttemptRaw) : Number.NaN
       if (Number.isFinite(lastAttempt) && currentTime - lastAttempt >= 0 && currentTime - lastAttempt < windowMs) {
         return
       }
-      storage.setItem(storageKey, String(currentTime))
+      resolvedStorage.setItem(storageKey, String(currentTime))
       reload()
     } catch {
       // If sessionStorage is unavailable or throws, avoid reloading so we

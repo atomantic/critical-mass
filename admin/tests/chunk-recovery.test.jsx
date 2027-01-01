@@ -5,6 +5,7 @@ import {
   installPreloadErrorRecovery,
   isChunkLoadError,
   lazyRetry,
+  pageNavigation,
   resetFailedLazyChunks,
 } from '../src/lib/lazyRetry'
 import PanelErrorBoundary from '../src/components/ui/PanelErrorBoundary'
@@ -136,50 +137,41 @@ describe('lazyRetry', () => {
       return Promise.resolve({ default: () => <div>Celestial 3D canvas ready</div> })
     }, { retryDelayMs: 5 })
 
-    const reload = vi.fn()
-    const originalLocation = window.location
-    Object.defineProperty(window, 'location', {
-      configurable: true,
-      value: { ...originalLocation, reload, pathname: originalLocation.pathname, href: originalLocation.href },
-    })
+    const reload = vi.spyOn(pageNavigation, 'reload').mockImplementation(() => {})
 
-    try {
-      render(
-        <PanelErrorBoundary title="Celestial visualization">
-          <Suspense fallback={<div>Loading celestial...</div>}>
-            <FlakyCelestial />
-          </Suspense>
-        </PanelErrorBoundary>,
-      )
+    render(
+      <PanelErrorBoundary title="Celestial visualization">
+        <Suspense fallback={<div>Loading celestial...</div>}>
+          <FlakyCelestial />
+        </Suspense>
+      </PanelErrorBoundary>,
+    )
 
-      const alert = await screen.findByRole('alert')
-      expect(attempts).toBe(2)
-      expect(alert.textContent).toContain('Celestial visualization unavailable')
-      expect(alert.textContent).toContain('A network drop or recent app update prevented this panel from loading.')
-      expect(screen.getByRole('button', { name: 'Retry panel' })).toBeTruthy()
-      expect(screen.getByRole('button', { name: 'Reload page' })).toBeTruthy()
+    const alert = await screen.findByRole('alert')
+    expect(attempts).toBe(2)
+    expect(alert.textContent).toContain('Celestial visualization unavailable')
+    expect(alert.textContent).toContain('A network drop or recent app update prevented this panel from loading.')
+    expect(screen.getByRole('button', { name: 'Retry panel' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Reload page' })).toBeTruthy()
 
-      // Technical details is collapsed by default and reveals the formatted error on expand.
-      expect(screen.queryByText(/Failed to fetch dynamically imported module/)).toBeNull()
-      const toggle = screen.getByRole('button', { name: 'Technical details' })
-      expect(toggle.getAttribute('aria-expanded')).toBe('false')
-      fireEvent.click(toggle)
-      expect(toggle.getAttribute('aria-expanded')).toBe('true')
-      expect(screen.getByText(/Failed to fetch dynamically imported module/)).toBeTruthy()
+    // Technical details is collapsed by default and reveals the formatted error on expand.
+    expect(screen.queryByText(/Failed to fetch dynamically imported module/)).toBeNull()
+    const toggle = screen.getByRole('button', { name: 'Technical details' })
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(toggle)
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    expect(screen.getByText(/Failed to fetch dynamically imported module/)).toBeTruthy()
 
-      // Reload page button provides a working full-reload escape path.
-      fireEvent.click(screen.getByRole('button', { name: 'Reload page' }))
-      expect(reload).toHaveBeenCalledTimes(1)
+    // Reload page button provides a working full-reload escape path.
+    fireEvent.click(screen.getByRole('button', { name: 'Reload page' }))
+    expect(reload).toHaveBeenCalledTimes(1)
 
-      // Clicking Retry panel resets the failed lazy wrapper and fetches the module fresh in place.
-      fireEvent.click(screen.getByRole('button', { name: 'Retry panel' }))
-      expect(await screen.findByText('Celestial 3D canvas ready')).toBeTruthy()
-      expect(attempts).toBe(3)
-      expect(screen.queryByRole('alert')).toBeNull()
-      expect(reload).toHaveBeenCalledTimes(1)
-    } finally {
-      Object.defineProperty(window, 'location', { configurable: true, value: originalLocation })
-    }
+    // Clicking Retry panel resets the failed lazy wrapper and fetches the module fresh in place.
+    fireEvent.click(screen.getByRole('button', { name: 'Retry panel' }))
+    expect(await screen.findByText('Celestial 3D canvas ready')).toBeTruthy()
+    expect(attempts).toBe(3)
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(reload).toHaveBeenCalledTimes(1)
   })
 
   it('treats undefined module responses from prevented vite:preloadError as chunk failures and recovers on retry', async () => {
@@ -293,51 +285,76 @@ describe('installPreloadErrorRecovery', () => {
       cleanupListener()
     }
   })
+
+  it('does not throw at startup and still registers the listener when the sessionStorage accessor throws', () => {
+    const target = new EventTarget()
+    const reload = vi.fn()
+    const originalDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage')
+    Object.defineProperty(globalThis, 'sessionStorage', {
+      configurable: true,
+      get() {
+        throw new DOMException('The operation is insecure.', 'SecurityError')
+      },
+    })
+
+    let cleanupListener
+    let cleanupDefaultListener
+    try {
+      expect(() => {
+        cleanupDefaultListener = installPreloadErrorRecovery()
+      }).not.toThrow()
+      expect(() => {
+        cleanupListener = installPreloadErrorRecovery({ target, reload })
+      }).not.toThrow()
+
+      const event = new Event('vite:preloadError', { cancelable: true })
+      target.dispatchEvent(event)
+      expect(event.defaultPrevented).toBe(true)
+      expect(reload).not.toHaveBeenCalled()
+    } finally {
+      cleanupDefaultListener?.()
+      cleanupListener?.()
+      if (originalDescriptor) {
+        Object.defineProperty(globalThis, 'sessionStorage', originalDescriptor)
+      }
+    }
+  })
 })
 
 describe('AppErrorBoundary chunk-aware recovery card', () => {
   it('renders the centered dark recovery card with primary Reload page, secondary Try again, and collapsed Technical details', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {})
     routeMocks.overviewMode = 'chunk-error'
-    const reload = vi.fn()
-    const originalLocation = window.location
-    Object.defineProperty(window, 'location', {
-      configurable: true,
-      value: { ...originalLocation, reload, pathname: originalLocation.pathname, href: originalLocation.href },
-    })
+    const reload = vi.spyOn(pageNavigation, 'reload').mockImplementation(() => {})
 
-    try {
-      window.history.replaceState({}, '', '/')
-      render(<BrowserRouter><App /></BrowserRouter>)
+    window.history.replaceState({}, '', '/')
+    render(<BrowserRouter><App /></BrowserRouter>)
 
-      const alert = await screen.findByRole('alert')
-      expect(screen.getByRole('heading', { level: 1, name: 'Page module could not be loaded' })).toBeTruthy()
-      expect(alert.textContent).toContain('A network drop or recent app update prevented this view from loading.')
+    const alert = await screen.findByRole('alert')
+    expect(screen.getByRole('heading', { level: 1, name: 'Page module could not be loaded' })).toBeTruthy()
+    expect(alert.textContent).toContain('A network drop or recent app update prevented this view from loading.')
 
-      const reloadButton = screen.getByRole('button', { name: 'Reload page' })
-      const retryButton = screen.getByRole('button', { name: 'Try again' })
-      expect(reloadButton.className).toContain('bg-blue-600')
-      expect(retryButton.className).toContain('bg-gray-700')
+    const reloadButton = screen.getByRole('button', { name: 'Reload page' })
+    const retryButton = screen.getByRole('button', { name: 'Try again' })
+    expect(reloadButton.className).toContain('bg-blue-600')
+    expect(retryButton.className).toContain('bg-gray-700')
 
-      // Technical details is collapsed by default and strips V8 stack frames when expanded.
-      expect(screen.queryByText(/Failed to fetch dynamically imported module/)).toBeNull()
-      const detailsToggle = screen.getByRole('button', { name: 'Technical details' })
-      expect(detailsToggle.getAttribute('aria-expanded')).toBe('false')
-      fireEvent.click(detailsToggle)
-      expect(detailsToggle.getAttribute('aria-expanded')).toBe('true')
-      expect(screen.getByText(/Failed to fetch dynamically imported module/)).toBeTruthy()
-      expect(alert.textContent).not.toContain('at importModule')
+    // Technical details is collapsed by default and strips V8 stack frames when expanded.
+    expect(screen.queryByText(/Failed to fetch dynamically imported module/)).toBeNull()
+    const detailsToggle = screen.getByRole('button', { name: 'Technical details' })
+    expect(detailsToggle.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(detailsToggle)
+    expect(detailsToggle.getAttribute('aria-expanded')).toBe('true')
+    expect(screen.getByText(/Failed to fetch dynamically imported module/)).toBeTruthy()
+    expect(alert.textContent).not.toContain('at importModule')
 
-      fireEvent.click(reloadButton)
-      expect(reload).toHaveBeenCalledTimes(1)
+    fireEvent.click(reloadButton)
+    expect(reload).toHaveBeenCalledTimes(1)
 
-      routeMocks.overviewMode = 'ok'
-      fireEvent.click(retryButton)
-      expect(await screen.findByText('Overview loaded')).toBeTruthy()
-      expect(screen.queryByRole('alert')).toBeNull()
-    } finally {
-      Object.defineProperty(window, 'location', { configurable: true, value: originalLocation })
-    }
+    routeMocks.overviewMode = 'ok'
+    fireEvent.click(retryButton)
+    expect(await screen.findByText('Overview loaded')).toBeTruthy()
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 
   it('uses an h2 heading inside the chunk recovery card on fund routes where PageHeader already renders h1', async () => {

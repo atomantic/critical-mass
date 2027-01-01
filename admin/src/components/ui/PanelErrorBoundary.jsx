@@ -1,5 +1,5 @@
 import { Component, Fragment } from 'react'
-import { isChunkLoadError, resetFailedLazyChunks } from '../../lib/lazyRetry'
+import { isChunkLoadError, reloadPage, resetFailedLazyChunks } from '../../lib/lazyRetry'
 import { formatOperatorErrorText } from '../../utils/formatOperatorError.mjs'
 import Button from './Button'
 import Card from './Card'
@@ -150,7 +150,7 @@ export default class PanelErrorBoundary extends Component {
               variant={isChunkError ? 'primary' : 'secondary'}
               size="compact-xs"
               className={isChunkError ? 'shrink-0' : 'border border-gray-600/80 shrink-0'}
-              onClick={() => window.location.reload()}
+              onClick={() => reloadPage()}
             >
               Reload page
             </Button>
