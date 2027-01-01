@@ -31,7 +31,7 @@ function formatFieldLabel(field, tokens) {
   return rawLabel.replace(/\{(\w+)\}/g, (_, key) => (key in tokens ? String(tokens[key]) : `{${key}}`))
 }
 
-export function formatConfigDiffValue(field, value) {
+function formatConfigDiffValue(field, value) {
   if (value === null || value === undefined || value === '') return '—'
   if (field?.type === 'boolean') return value ? 'On' : 'Off'
   if (field?.key === 'aggressiveness') {

@@ -742,7 +742,7 @@ export function presetValueMatches(key, value, presetValue) {
  * @param {Record<string, any> | null | undefined} save
  * @returns {boolean}
  */
-export function changesAggressiveness(current, save) {
+function changesAggressiveness(current, save) {
   if (!save) return false;
   if (Object.hasOwn(save, 'aggressiveness') && save.aggressiveness !== current?.aggressiveness) return true;
   return PRESET_KEYS.some((key) => {
