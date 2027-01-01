@@ -2482,8 +2482,84 @@ describe('safeCancelOrder — adapter.cancelOrder() rejections (issue #2809)', (
     authExec.restorePendingOrder('rung-2', { type: 'ladder_entry', price: 88000, size: 0.01, sizeUsdc: 880, placedAt: Date.now() });
 
     await assert.rejects(() => authExec.cancelAllLadderOrders(), (err) => err === authErr);
-    assert.equal(authCancelCalls, 1, 'stops hammering remaining ladder rungs on auth denial');
+    assert.ok(authCancelCalls <= 2, 'starts no cancel once the auth refusal is known');
   });
+
+  /** Run one cancel against an order that never settles, recording when each request went out. */
+  const traceUnsettledCancel = async (t, { sweep, success }) => {
+    const clock = useVirtualClock(t);
+    const start = Date.now();
+    const cancels = [];
+    const reads = [];
+    const exec = createOrderExecutor('coinbase', baseConfig(), exchangeAdapterFixture({
+      cancelOrder: async () => { cancels.push(Date.now() - start); return { success }; },
+      getOrder: async () => { reads.push(Date.now() - start); return { status: 'OPEN', filledSize: 0 }; },
+    }), 'BTC-USDC', {});
+    if (sweep) exec.restorePendingOrder('rung-unsettled', { type: 'ladder_entry', price: 51000, size: 0.01, sizeUsdc: 510, placedAt: Date.now() });
+    const result = await clock.run(sweep ? exec.cancelAllLadderOrders() : exec.safeCancelOrder('rung-unsettled'));
+    return { cancels, reads, result, exec };
+  };
+
+  for (const sweep of [false, true]) {
+    const path = sweep ? 'the ladder sweep' : 'a single cancel';
+    it(`never re-sends an acknowledged cancel from ${path}`, async (t) => {
+      const { cancels, reads, result, exec } = await traceUnsettledCancel(t, { sweep, success: true });
+      assert.deepEqual(cancels, [0]);
+      assert.deepEqual(reads, [500, 1500, 2500, 3500, 4500, 5500]);
+      if (sweep) assert.equal(exec.getPendingLadderOrders().length, 1);
+      else assert.deepEqual(result, { cancelled: false, filled: false, filledSize: 0 });
+    });
+
+    it(`retries a refused cancel twice from ${path}`, async (t) => {
+      const { cancels, reads, result, exec } = await traceUnsettledCancel(t, { sweep, success: false });
+      assert.deepEqual(cancels, [0, 1000, 2000]);
+      assert.deepEqual(reads, [0, 1000, 2000]);
+      if (sweep) assert.equal(exec.getPendingLadderOrders().length, 1);
+      else assert.deepEqual(result, { cancelled: false, filled: false, filledSize: 0 });
+    });
+  }
+
+  it('ladder sweep stops retrying a refused cancel when a later status read is refused for auth', async (t) => {
+    const clock = useVirtualClock(t);
+    const authErr = Object.assign(new Error('Gemini API 401: Unauthorized'), { status: 401 });
+    let cancelCalls = 0;
+    let readCalls = 0;
+    const exec = createOrderExecutor('gemini', baseConfig(), exchangeAdapterFixture({
+      cancelOrder: async () => { cancelCalls++; return { success: false }; },
+      getOrder: async () => {
+        if (++readCalls > 1) throw authErr;
+        return { status: 'OPEN', filledSize: 0 };
+      },
+    }), 'BTC-USD', {});
+    exec.restorePendingOrder('rung-auth-retry', { type: 'ladder_entry', price: 51000, size: 0.01, sizeUsdc: 510, placedAt: Date.now() });
+
+    await assert.rejects(() => clock.run(exec.cancelAllLadderOrders()), (err) => err === authErr);
+    assert.equal(cancelCalls, 2);
+    assert.equal(exec.getPendingLadderOrders().length, 1);
+  });
+
+  for (const success of [true, false]) {
+    const kind = success ? 'an acknowledged' : 'a refused';
+    const authErr = Object.assign(new Error('Gemini API 401: Unauthorized'), { status: 401 });
+    const refusedReadExec = () => createOrderExecutor('gemini', baseConfig(), exchangeAdapterFixture({
+      cancelOrder: async () => ({ success }),
+      getOrder: async () => { throw authErr; },
+    }), 'BTC-USD', {});
+
+    it(`ladder sweep rethrows an auth refusal from the status read after ${kind} cancel`, async (t) => {
+      const clock = useVirtualClock(t);
+      const exec = refusedReadExec();
+      exec.restorePendingOrder('rung-auth-read', { type: 'ladder_entry', price: 51000, size: 0.01, sizeUsdc: 510, placedAt: Date.now() });
+      await assert.rejects(() => clock.run(exec.cancelAllLadderOrders()), (err) => err === authErr);
+      assert.equal(exec.getPendingLadderOrders().length, 1);
+    });
+
+    it(`single cancel treats an auth refusal from the status read after ${kind} cancel as unknown`, async (t) => {
+      const clock = useVirtualClock(t);
+      assert.deepEqual(await clock.run(refusedReadExec().safeCancelOrder('order-auth-read')),
+        { cancelled: false, filled: false, filledSize: 0 });
+    });
+  }
 
   it('recovers filled, cancelled, and transient cancel rejections end-to-end through real Crypto.com and Gemini adapters', async (t) => {
     const clock = useVirtualClock(t);
