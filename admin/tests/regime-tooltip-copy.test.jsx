@@ -53,6 +53,15 @@ it('describes the best-bid offset and configurable Harvest Scale', () => {
   expect(container.textContent).toMatch(/HARVEST.*uses Harvest Scale \(default 1\.0x\)/)
 })
 
+it('describes ladder behavior for base size, regime scales, daily limit and entry status', () => {
+  expect(CONFIG_TOOLTIPS.baseSize).toContain('in a ladder it sets how many rungs the budget is split into')
+  expect(CONFIG_TOOLTIPS.cautionScale).toContain('Lower values = more cautious sizing when markets are volatile. Ladders are not resized.')
+  expect(CONFIG_TOOLTIPS.trendScale).toContain('0 = no buys in TREND. Ladders are not resized.')
+  expect(CONFIG_TOOLTIPS.dailyBuyLimit).toContain('Ladder buys count toward it, but a ladder is not stopped by it (0 = off).')
+  const { container } = render(REGIME_TOOLTIPS.entryStatus)
+  expect(container.textContent).toContain('in TREND, single orders continue at Trend Scale × base size (ladders are not resized); a Trend Scale of 0 blocks all entries')
+})
+
 it('advises a manual preset switch even while Cash Pacing is on', () => {
   const addToast = vi.fn()
   const config = { aggressiveness: 'moderate', cashPacingEnabled: true }

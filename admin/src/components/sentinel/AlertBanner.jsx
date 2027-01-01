@@ -204,28 +204,31 @@ function AlertBannerContent({ funds = EMPTY_FUNDS }) {
     {visible && <section
       aria-label="Sentinel alerts"
       ref={setBannerNode}
-      className={`fixed inset-x-0 bottom-0 z-40 inline-flex items-center gap-2 px-4 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] text-sm w-full shadow-lg ${
+      className={`fixed inset-x-0 bottom-0 z-40 flex flex-wrap md:flex-nowrap items-center gap-x-2 gap-y-1.5 px-4 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] text-sm w-full shadow-lg ${
         hasCritical
           ? 'bg-red-900/90 border-t border-red-700 text-red-100'
           : 'bg-yellow-900/90 border-t border-yellow-700 text-yellow-100'
       }`}
     >
-    <Link to="/sentinel" className="inline-flex items-center gap-2 min-w-0 flex-1">
-      <span className="font-bold shrink-0">
-        {hasCritical ? 'ALERT' : 'WARNING'}
-      </span>
-      <span className="truncate">
-        {headlineText}
-        {loadError && <span role="alert"> {loadError}</span>}
-        {headline && bannerCount > 1 && ` (+${bannerCount - 1} more)`}
-        {!headline && bannerCount > 0 && ` (${plural(bannerCount, 'active alert')})`}
+    {/* Below md the actions share this row only while the link keeps 16rem, so the headline stays readable. */}
+    <Link to="/sentinel" className="flex flex-wrap md:flex-nowrap items-center gap-x-2 gap-y-1 min-w-0 grow basis-64 md:basis-0">
+      <span className="inline-flex items-center gap-2 min-w-0 grow basis-48">
+        <span className="font-bold shrink-0">
+          {hasCritical ? 'ALERT' : 'WARNING'}
+        </span>
+        <span className="truncate">
+          {headlineText}
+          {loadError && <span role="alert"> {loadError}</span>}
+          {headline && bannerCount > 1 && ` (+${bannerCount - 1} more)`}
+          {!headline && bannerCount > 0 && ` (${plural(bannerCount, 'active alert')})`}
+        </span>
       </span>
       {exposureSummary.count > 0 && (
         <span
           title={exposureSummary.isPartial
             ? `Based on ${activeAlerts.length} of ${bannerCount} active alerts loaded`
             : undefined}
-          className={`ml-auto shrink-0 px-2.5 py-0.5 rounded-full text-xs font-medium border ${
+          className={`ml-auto shrink-0 max-w-full truncate px-2.5 py-0.5 rounded-full text-xs font-medium border ${
             hasCritical
               ? 'bg-red-950/80 text-red-100 border-red-400/40'
               : 'bg-yellow-950/80 text-yellow-100 border-yellow-400/40'
@@ -236,7 +239,7 @@ function AlertBannerContent({ funds = EMPTY_FUNDS }) {
             : `${plural(exposureSummary.count, 'running fund')} exposed`}
         </span>
       )}
-      <span className={`${exposureSummary.count > 0 ? '' : 'ml-auto '}text-xs opacity-75 shrink-0`}>View details</span>
+      <span className={`${exposureSummary.count > 0 ? '' : 'ml-auto '}hidden md:inline text-xs opacity-75 shrink-0`}>View details</span>
     </Link>
     {activeAlerts.length > 0 && <Button
       ref={setDismissNode}
@@ -246,13 +249,14 @@ function AlertBannerContent({ funds = EMPTY_FUNDS }) {
       onClick={dismissAll}
       loading={dismissing}
       loadingLabel="Dismissing..."
-      className="shrink-0 px-3 text-xs font-medium underline hover:no-underline"
+      className="shrink-0 ml-auto md:ml-0 px-3 text-xs font-medium underline hover:no-underline"
     >
       {`Dismiss all (${bannerCount})`}
     </Button>}
     {loadError && (
       <RetryBanner
         variant="inline"
+        className="shrink-0"
         role="group"
         onRetry={reload}
         retrying={loading}

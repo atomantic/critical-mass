@@ -38,6 +38,66 @@ describe('getEntryGate', () => {
   });
 });
 
+describe('getEntryGate while ladder rungs rest (#3789)', () => {
+  const resting = () => [{ orderId: 'rung-0', price: 99, sizeUsdc: 5, assetQty: 5 / 99, distancePct: 1, ladderIndex: 0 }];
+  /**
+   * A fund in `mode` with the real regime detector, sizer and risk manager.
+   * @param {string} mode
+   * @param {Record<string, any>} [settings]
+   * @param {Record<string, any>} [extra] - evaluator dependencies to replace
+   */
+  const fundIn = (mode, settings = {}, extra = {}) => {
+    const config = {
+      ...REGIME_DEFAULTS, entryMode: /** @type {const} */ ('reactive'), minIntervalMs: 0, maxIntervalMs: 1, kFactor: 1,
+      baseSizeUsdc: 10, minOrderSizeUsdc: 1, maxUsdcDeployed: 500, maxOpenOrders: 50, ...settings,
+    };
+    const regimeDetector = createRegimeDetector('coinbase', config);
+    if (mode !== 'HARVEST') regimeDetector.forceTransition(/** @type {any} */ (mode), 'test');
+    return make({
+      config, regimeDetector, ...extra,
+      riskManager: createRiskManager('coinbase', config, 'BTC-USD'),
+      positionSizer: createPositionSizer('coinbase', config),
+    });
+  };
+  /** Cash Pacing with `spendable` left: a share of 25% of the budget, under the base size. */
+  const pacing = (/** @type {number} */ spendable) => /** @type {any} */ ({
+    isPacing: () => true,
+    pacedLadderBudget: (/** @type {number} */ budget) => budget * 0.25,
+    getSpendable: () => spendable,
+    getPaceMultiplier: () => 1,
+    noteSpendable() {},
+    noteCommitted() {},
+    getLevel: () => 'moderate',
+    isDowntrend: () => false,
+    isUptrend: () => false,
+  });
+
+  it('a ladder fund in CAUTION with Caution Scale 0 and Cash Pacing short of a share still reports its resting rungs as not blocked', async () => {
+    const { api, positionState } = fundIn('CAUTION', { cautionScale: 0 }, { cashPacing: pacing(20) });
+    positionState.pendingLadderOrders = resting();
+    const gate = api.getEntryGate();
+    assert.equal(gate.singleOrders, false);
+    assert.equal(gate.sizeIsZero, false);
+    const { deriveEntryBlock } = await import('../admin/src/utils/deriveEntryBlock.mjs');
+    assert.equal(deriveEntryBlock({ isRunning: true, entryMode: 'ladder', entryGate: gate, regime: { mode: 'CAUTION' }, config: {} }), null);
+  });
+
+  it('a reactive fund whose auto-switched rungs rest is not sized to zero by Caution Scale 0', () => {
+    // Calm again, so the fund resolves to reactive while its rungs still rest (the dwell).
+    const { api, positionState } = fundIn('CAUTION', { cautionScale: 0 });
+    positionState.pendingLadderOrders = resting();
+    assert.equal(api.getEntryGate().sizeIsZero, false);
+  });
+
+  it('a refused ladder stops reporting its hold as soon as its rungs rest, before the next tick', async () => {
+    const { api, positionState } = fundIn('HARVEST', { entryMode: 'ladder', maxOpenOrders: 2 });
+    await api.evaluateEntryTrigger();
+    assert.equal(api.getEntryGate().ladderHold?.reason, 'open_orders_limit');
+    positionState.pendingLadderOrders = resting();
+    assert.equal(api.getEntryGate().ladderHold, null);
+  });
+});
+
 // No later check repeats these holds, so each must stop the order on its own.
 describe('holds on new buys (#3747)', () => {
   const trendDetector = () => {

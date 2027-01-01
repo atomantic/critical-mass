@@ -87,6 +87,7 @@ beforeEach(() => {
     `GET ${FUND_PREVIEW_PATH}`,
     'POST /api/backups',
     'POST /api/backups/backup-2026-10-20.zip/restore',
+    'POST /api/backups/fund-state',
     'POST /api/backups/fund-state/snap-1/coinbase/ETH-USDC/restore',
   ], async (url, options = {}) => {
     if (options.method === 'DELETE' || options.method === 'POST') {
@@ -571,6 +572,42 @@ it('formats raw transport errors on backup delete and hides raw detail behind co
   fireEvent.click(toggle)
   expect(toggle.getAttribute('aria-expanded')).toBe('true')
   expect(dialog.textContent).toContain('IPC request timeout (coinbase)')
+})
+
+async function runSnapshotAllFunds() {
+  fireEvent.click(await screen.findByRole('tab', { name: /Fund-State Snapshots/ }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Snapshot All Funds' }))
+}
+
+it('formats an engine-disconnected 409 on a fund-state snapshot through describeMutationFailure', async () => {
+  writeResponse = () => json(409, { success: false, code: 'writers-not-quiesced', error: 'Engine coinbase is disconnected' })
+  render(<BackupRestore />)
+  await runSnapshotAllFunds()
+
+  const alert = await screen.findByRole('alert')
+  expect(alert.textContent).toContain('Snapshot failed: Coinbase engine is offline')
+  expect(alert.textContent).not.toContain('Engine coinbase is disconnected')
+})
+
+it('formats a snapshot IPC timeout 504 through describeMutationFailure and advises refreshing status', async () => {
+  writeResponse = () => json(504, { success: false, error: 'IPC request timeout (coinbase)' })
+  render(<BackupRestore />)
+  await runSnapshotAllFunds()
+
+  const alert = await screen.findByRole('alert')
+  expect(alert.textContent).toContain('Coinbase engine did not respond in time')
+  expect(alert.textContent).toContain('refresh status before retrying')
+  expect(alert.textContent).not.toContain('IPC request timeout (coinbase)')
+})
+
+it('keeps the server maintenance conflict message verbatim on a fund-state snapshot 409', async () => {
+  const message = 'Another maintenance operation is in progress (restore archive.zip)'
+  writeResponse = () => json(409, { success: false, code: 'maintenance-in-progress', error: message })
+  render(<BackupRestore />)
+  await runSnapshotAllFunds()
+
+  const alert = await screen.findByRole('alert')
+  expect(alert.textContent).toContain(`Snapshot failed: ${message}`)
 })
 
 it.each([

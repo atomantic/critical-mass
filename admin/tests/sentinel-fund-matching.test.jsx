@@ -369,6 +369,57 @@ describe('AlertBanner exposed running funds count', () => {
     expect(screen.queryByText(/At least/)).toBeNull()
   })
 
+  it('wraps the banner below md and keeps the headline a minimum basis when funds are exposed', async () => {
+    const now = new Date().toISOString()
+    apiGet.mockImplementation(buildMockSentinelApi([
+      {
+        id: 'w1',
+        title: 'Coinbase API experiencing intermittent 503 errors',
+        severity: 'warning',
+        category: 'market_event',
+        detectedAt: now,
+      },
+      {
+        id: 'w2',
+        title: 'Crypto.com schedules spot maintenance window',
+        severity: 'warning',
+        category: 'market_event',
+        detectedAt: now,
+      },
+    ]))
+
+    render(<AlertBanner funds={SAMPLE_FUNDS} />)
+    const pill = await screen.findByText('3 running funds exposed')
+    const link = screen.getByRole('link', { name: /View details/ })
+    const banner = link.parentElement
+    const dismiss = screen.getByRole('button', { name: 'Dismiss all (2)' })
+
+    // Banner: one row at md+, wraps onto compact rows below md.
+    expect(banner.className).toContain('flex-wrap')
+    expect(banner.className).toContain('md:flex-nowrap')
+    expect(banner.className).not.toContain('inline-flex')
+    expect(dismiss.className).toContain('ml-auto')
+    expect(dismiss.className).toContain('md:ml-0')
+
+    // Below md the link keeps 16rem, so the actions wrap under it instead of squeezing the headline.
+    expect(link.className).toContain('basis-64')
+    expect(link.className).toContain('md:basis-0')
+    expect(link.className).toContain('grow')
+    expect(link.className).toContain('min-w-0')
+    expect(link.className).toContain('flex-wrap')
+    expect(link.className).toContain('md:flex-nowrap')
+
+    // Headline group reserves a 12rem minimum basis next to the ALERT/WARNING label.
+    const headlineGroup = link.querySelector('.basis-48')
+    expect(headlineGroup).not.toBeNull()
+    expect(headlineGroup.className).toContain('min-w-0')
+    expect(headlineGroup.className).toContain('grow')
+    expect(headlineGroup.textContent).toMatch(/ALERT|WARNING/)
+    expect(headlineGroup.contains(pill)).toBe(false)
+    expect(pill.className).toContain('shrink-0')
+    expect(screen.getByText('View details').className).toContain('hidden md:inline')
+  })
+
   it('discloses partial exposure when active warnings exceed the 10-item banner preview cap', async () => {
     const now = new Date().toISOString()
     const items = [
