@@ -1316,32 +1316,32 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
               className={card.statusUnavailable ? 'flex flex-col justify-between' : 'min-h-80 flex flex-col justify-between'}
             >
               <div>
-                <div className="flex flex-nowrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 min-w-0 flex-1">
-                    <FormCheckbox
-                      label={`Select ${formatExchangeName(card.exchange)} ${card.pair}`}
-                      labelClassName="sr-only"
-                      checked={false}
-                      disabled
-                      onChange={() => {}}
-                    />
-                    <span
-                      aria-hidden="true"
-                      className={`w-7 h-7 flex items-center justify-center rounded-sm shrink-0 ${EXCHANGE_COLORS[card.exchange] || 'bg-gray-600'}`}
-                    >
-                      {EXCHANGE_ICONS[card.exchange] || '?'}
-                    </span>
-                    <Link
-                      to={`/${card.exchange}/${card.pair}`}
-                      title={`${formatExchangeName(card.exchange)} / ${card.pair}`}
-                      className="flex items-center gap-1.5 min-w-0 text-white hover:text-blue-400 transition-colors"
-                    >
-                      <span className="font-medium truncate">{formatExchangeName(card.exchange)}</span>
-                      <span className="text-gray-400 shrink-0">/</span>
-                      <span className="text-sm text-gray-300 truncate">{card.pair}</span>
-                      <ExternalLink className="w-3.5 h-3.5 text-gray-400 shrink-0" />
-                    </Link>
-                  </div>
+                <div className="flex items-center gap-2 min-w-0">
+                  <FormCheckbox
+                    label={`Select ${formatExchangeName(card.exchange)} ${card.pair}`}
+                    labelClassName="sr-only"
+                    checked={false}
+                    disabled
+                    onChange={() => {}}
+                  />
+                  <span
+                    aria-hidden="true"
+                    className={`w-7 h-7 flex items-center justify-center rounded-sm shrink-0 ${EXCHANGE_COLORS[card.exchange] || 'bg-gray-600'}`}
+                  >
+                    {EXCHANGE_ICONS[card.exchange] || '?'}
+                  </span>
+                  <Link
+                    to={`/${card.exchange}/${card.pair}`}
+                    title={`${formatExchangeName(card.exchange)} / ${card.pair}`}
+                    className={`flex flex-1 items-center gap-1.5 min-w-0 min-h-11 ${TOUCH_TARGET_RESET} text-white hover:text-blue-400 transition-colors`}
+                  >
+                    <span className="font-medium truncate">{formatExchangeName(card.exchange)}</span>
+                    <span className="text-gray-400 shrink-0">/</span>
+                    <span className="text-sm text-gray-300 truncate">{card.pair}</span>
+                    <ExternalLink className="w-3.5 h-3.5 text-gray-400 shrink-0" />
+                  </Link>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 mt-2">
                   {card.statusUnavailable ? (() => {
                     const unavailableLabel = card.startup ? START_LABELS[card.startup.state] : 'Status unavailable'
                     const unavailableTarget = resolveRemediationTarget({

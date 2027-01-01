@@ -18,7 +18,7 @@ export default function EmptyRegimeState({
 
   const keysConfigured = Boolean(storedKeys?.configured)
   const hasFundRoute = Boolean(exchange && pair)
-  const keysPath = hasFundRoute ? buildExchangeKeysPath(exchange, { exchange, pair }) : null
+  const keysPath = hasFundRoute ? buildExchangeKeysPath(exchange, { exchange, pair, fromSetup: true }) : null
   const configPath = hasFundRoute ? buildFundConfigPath(exchange, pair, { fromSetup: true }) : null
   const isClosed = lifecycle === 'closed'
   const canStart = Boolean(onStart) && !unreachable && !isClosed

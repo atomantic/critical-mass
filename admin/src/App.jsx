@@ -16,10 +16,12 @@ import ReconcileLedgerDrawer from './components/regime/ReconcileLedgerDrawer'
 import Button from './components/ui/Button'
 import PageHeader from './components/ui/PageHeader'
 import RetryBanner from './components/ui/RetryBanner'
+import { TOUCH_TARGET_RESET } from './components/ui/touchTarget'
+import { formatExchangeName } from './components/exchangeStyles'
 
 import {
   routePaths, ConfigEditor, TransactionsRegime,
-  Overview, ExchangeKeysPage, NotificationsConfig, AggressivenessPresets,
+  Overview, ExchangeKeysPage, KeysConfig, NotificationsConfig, AggressivenessPresets,
   BackupRestore, RegimeDashboard, Systems, AIProviders, LogViewer, GatewayAccess, UpDownDashboard,
   ScorecardAnalysis, SentinelDashboard, ArbitrageDashboard,
 } from './routeChunks'
@@ -550,8 +552,32 @@ function AppContent() {
                     <Route path={routePaths.costBasis} element={<Navigate to={buildPath('')} replace />} />
                     <Route path={routePaths.config} element={<ConfigEditor key={`${currentExchange}-${currentPair}`} onSave={() => { fetchExchanges(); fetchRegimeStatus({ replace: true }) }} exchange={currentExchange} pair={currentPair} engineRunning={regimeRunning} engineStarting={fundActions.pendingAction === 'start'} />} />
 
-                    {/* Legacy per-fund API Keys route redirects to global Exchange Keys with return context */}
-                    <Route path={routePaths.keys} element={<Navigate to={buildExchangeKeysPath(currentExchange, { exchange: currentExchange, pair: currentPair })} replace />} />
+                    {/* Exchange API Keys rendered inline within the fund workspace */}
+                    <Route path={routePaths.keys} element={
+                      <>
+                        <section
+                          aria-label="Exchange API key scope"
+                          className="bg-gray-800/80 border border-gray-700 rounded-lg px-4 py-2.5 mb-4 flex flex-wrap items-center justify-between gap-2 text-xs"
+                        >
+                          <p className="text-gray-300">
+                            Shared across {formatExchangeName(currentExchange)} funds — changes apply to {currentPair} and any other {formatExchangeName(currentExchange)} fund.
+                          </p>
+                          <Link
+                            to={buildExchangeKeysPath(currentExchange)}
+                            className={`shrink-0 min-h-11 ${TOUCH_TARGET_RESET} inline-flex items-center text-gray-300 hover:text-white transition-colors whitespace-nowrap`}
+                          >
+                            Manage all exchanges →
+                          </Link>
+                        </section>
+                        <KeysConfig
+                          key={currentExchange}
+                          exchange={currentExchange}
+                          funds={exchanges.filter(fund => fund.name === currentExchange)}
+                          onSave={fetchExchanges}
+                          onDelete={fetchExchanges}
+                        />
+                      </>
+                    } />
 
                     {/* Logs - per exchange engine */}
                     <Route path={routePaths.logs} element={<LogViewer key={currentExchange} processName={`critical-mass-${currentExchange}`} exchange={currentExchange} pair={currentPair} />} />
