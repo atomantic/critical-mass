@@ -159,7 +159,7 @@ function LiveStatusBar({ asset, market, position, config, prevPrice, health, reg
         />
 
         {/* Entry Status */}
-        <EntryStatusCard healthMode={health.mode} regimeMode={regime.mode} celestial={celestial} macroEnabled={config?.macroEnabled} maxCelestialBodies={config?.maxCelestialBodies} macro={macro} trendScale={config?.trendScale} entryBlock={entryBlock} minimumBuy={minimumBuy} dailyBuy={dailyBuy} quoteCurrency={quoteCurrency} />
+        <EntryStatusCard healthMode={health.mode} regimeMode={regime.mode} entryMode={entryMode} celestial={celestial} macroEnabled={config?.macroEnabled} maxCelestialBodies={config?.maxCelestialBodies} macro={macro} trendScale={config?.trendScale} entryBlock={entryBlock} minimumBuy={minimumBuy} dailyBuy={dailyBuy} quoteCurrency={quoteCurrency} />
 
         {/* Compact Current Regime */}
         <CurrentRegimeCard regime={regime} healthMode={health.mode} macroEnabled={config?.macroEnabled} macro={macro} aggressiveness={aggressiveness} />

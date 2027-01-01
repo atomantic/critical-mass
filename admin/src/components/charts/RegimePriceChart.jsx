@@ -147,9 +147,9 @@ function RegimePriceChart({
         {label(yScale(anchorPrice) - 4, PRICE_BLUE, `Anchor ${formatTick(anchorPrice)}${tickUnit}`,
           'Anchor price: the reference price used to calculate ATR trigger bands')}
         {label(yScale(upperTrigger) - 4, '#22c55e', `+${kFactor}x ATR`,
-          `Upper trigger: ${formatTick(upperTrigger)}${tickUnit} — price ${kFactor}× ATR above anchor signals bullish momentum`)}
+          `Upper buy trigger: ${formatTick(upperTrigger)}${tickUnit} — ${kFactor}× ATR above anchor`)}
         {label(yScale(lowerTrigger) + 12, CHART_CONTRAST.bearishText, `-${kFactor}x ATR`,
-          `Lower trigger: ${formatTick(lowerTrigger)}${tickUnit} — price ${kFactor}× ATR below anchor signals bearish pressure`)}
+          `Lower buy trigger: ${formatTick(lowerTrigger)}${tickUnit} — ${kFactor}× ATR below anchor`)}
       </>
     )
   }
@@ -178,7 +178,8 @@ function RegimePriceChart({
           className=""
           tip={<>
             <strong className="text-gray-100">ATR</strong> (Average True Range) measures market volatility.
-            <br />Trigger lines at ±{kFactor}× ATR from anchor price signal regime shifts.
+            <br />Trigger lines sit at ±{kFactor}× ATR from the anchor price.
+            <br />After Min Interval, a price move past either line can trigger the next single buy.
           </>}
         />
       </>}

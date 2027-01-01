@@ -194,7 +194,7 @@ describe('ConfigEditor workspace tabs and UX improvements', () => {
     const baseSize = screen.getByRole('textbox', { name: 'Base Size (USDC)' })
     const descId = baseSize.getAttribute('aria-describedby')
     const descEl = document.getElementById(descId)
-    expect(descEl.textContent).toBe('Quote-currency amount per entry order. Use more than 0.')
+    expect(descEl.textContent).toBe('Amount per single order, before multipliers. In a ladder it sets how many rungs the budget is split into. Use more than 0.')
 
     // Holdback example is inside a collapsed <details>
     const holdbackSummary = screen.getByText('Show holdback example')

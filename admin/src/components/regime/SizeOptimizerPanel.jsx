@@ -23,7 +23,7 @@ function SizeOptimizerPanel({ sizeOptimizer, quoteCurrency }) {
       statsItems={[
         { label: 'Avg', value: sizeOptimizer.stats?.avgStepsUsed?.toFixed(1) },
         { label: 'P90', value: sizeOptimizer.stats?.p90StepsUsed },
-        { label: 'Fund equity', value: formatMoney(sizeOptimizer.lastKnownBalance), valueClassName: 'text-white' },
+        { label: 'Fund equity', value: sizeOptimizer.lastKnownBalance > 0 ? formatMoney(sizeOptimizer.lastKnownBalance) : '—', valueClassName: 'text-white' },
       ]}
       evalLeft={`Cycles since eval: ${sizeOptimizer.cyclesSinceEval || 0}`}
       evalRight={`Samples: ${sizeOptimizer.recentCycleCount || 0}`}

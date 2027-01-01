@@ -36,7 +36,7 @@ export const REGIME_FIELDS = /** @type {const} */ ([
   {
     key: 'baseSizeUsdc', default: 50, type: 'number', ...BASE_SIZE_USDC_BOUNDS,
     card: 'volatilityClock', input: 'number', editable: true, label: 'Base Size ({quoteCurrency})',
-    hint: 'Quote-currency amount per entry order',
+    hint: 'Amount per single order, before multipliers. In a ladder it sets how many rungs the budget is split into.',
     errorLabel: 'Base Size',
   },
   {
@@ -99,12 +99,12 @@ export const REGIME_FIELDS = /** @type {const} */ ([
   {
     key: 'harvestScale', default: 1, type: 'number', min: 0, max: 10,
     card: 'regimeScaling', input: 'number', editable: true, label: 'Harvest Scale',
-    hint: 'Size multiplier in calm, mean-reverting markets',
+    hint: 'Size multiplier in calm, mean-reverting markets. Ladders are not resized.',
   },
   {
     key: 'cautionScale', default: 0.5, type: 'number', min: 0, max: 10,
     card: 'regimeScaling', input: 'number', editable: true, label: 'Caution Scale',
-    hint: 'Size multiplier during elevated volatility',
+    hint: 'Size multiplier during elevated volatility. Ladders are not resized.',
     preset: { order: 8, conservative: 0.15, moderate: 0.35, aggressive: 0.6, maximum: 1 },
   },
   {
@@ -115,7 +115,7 @@ export const REGIME_FIELDS = /** @type {const} */ ([
   {
     key: 'trendScale', default: 0, type: 'number', min: 0, max: 10,
     card: 'regimeScaling', input: 'number', editable: true, label: 'Trend Scale',
-    hint: 'Size multiplier in strong trends (0 = no entries)',
+    hint: 'Size multiplier in strong trends (0 = no entries). Ladders are not resized.',
     preset: { order: 9, conservative: 0, moderate: 0.1, aggressive: 0.25, maximum: 0.5 },
   },
   {
@@ -202,13 +202,13 @@ export const REGIME_FIELDS = /** @type {const} */ ([
     // A take-profit at or below 0 would sell at or below cost.
     key: 'tpMinPercent', default: 2, type: 'number', min: 0.01, max: Number.MAX_VALUE,
     card: 'takeProfit', input: 'number', editable: true, label: 'TP Min %',
-    hint: 'Floor for take-profit percentage',
+    hint: 'Floor for automatic take-profits. Manual and recovery targets ignore it.',
   },
   {
     // A take-profit at or below 0 would sell at or below cost.
     key: 'tpMaxPercent', default: 15, type: 'number', min: 0.1, max: Number.MAX_VALUE,
     card: 'takeProfit', input: 'number', editable: true, label: 'TP Max %',
-    hint: 'Ceiling for take-profit percentage',
+    hint: 'Ceiling for the smallest bodies. Larger tiers multiply it, up to 10×.',
   },
   {
     key: 'holdbackRatio', default: 0.5, type: 'number', min: 0, max: 1,
@@ -222,7 +222,7 @@ export const REGIME_FIELDS = /** @type {const} */ ([
       maker: 'Maker (resting sells)',
       taker: 'Taker (safer, higher floor)',
     },
-    hint: "Which of the account's fee rates a take-profit must clear. A sell placed at or below the market fills as taker.",
+    hint: "Which of the account's fee rates a take-profit must clear. Take-profits rest on the book and pay maker. Only Sell now can pay taker, and it always clears the taker rate.",
     optional: true,
   },
   {
@@ -416,17 +416,17 @@ export const REGIME_FIELDS = /** @type {const} */ ([
   {
     key: 'tpEvaluationCycles', default: 5, type: 'number', min: 1, max: 100,
     card: 'tpAutoManagement', input: 'number', editable: true, label: 'Evaluation Cycles',
-    hint: 'Re-evaluate TP after this many completed cycles',
+    hint: 'Re-evaluate TP after this many completed take-profit sales',
   },
   {
     key: 'tpEvaluationMaxHours', default: 24, type: 'number', min: 1, max: 168,
     card: 'tpAutoManagement', input: 'number', editable: true, label: 'Eval Max Hours',
-    hint: 'Elapsed hours that trigger TP re-evaluation on the next completed cycle',
+    hint: 'Elapsed hours that trigger TP re-evaluation on the next completed take-profit sale',
   },
   {
     key: 'tpMinSampleSize', default: 10, type: 'number', min: 3, max: 100,
     card: 'tpAutoManagement', input: 'number', editable: true, label: 'Min Sample Size',
-    hint: 'Minimum completed cycles before cycle-based auto-adjust',
+    hint: 'Minimum completed take-profit sales before TP auto-adjust',
   },
   {
     key: 'tpMaxChangePercent', default: 25, type: 'number', min: 5, max: 50,
@@ -436,20 +436,20 @@ export const REGIME_FIELDS = /** @type {const} */ ([
   {
     key: 'tpAbsoluteMin', default: 0.05, type: 'number', min: 0.01, max: 1,
     card: 'tpAutoManagement', input: 'number', editable: true, label: 'TP Absolute Min %',
-    hint: 'Hard floor: TP can never go below this',
+    hint: 'Lowest TP Min % that auto-management may set',
   },
   {
     // 0 is read as unset.
     key: 'tpAbsoluteMax', default: 5, type: 'number', min: 0, max: Number.MAX_VALUE, exclusiveMin: true,
     card: 'tpAutoManagement', input: 'number', editable: true, label: 'TP Absolute Max %',
-    hint: 'Hard ceiling: TP can never go above this',
+    hint: 'Highest TP Max % that auto-management may set. Larger bodies can still sell above it.',
   },
 
   // Size auto-management
   {
     key: 'sizeAutoManaged', default: false, type: 'boolean',
     card: 'sizeAutoManagement', group: 'switch', input: 'toggle', editable: true, label: 'Enable Size Auto-Management',
-    hint: 'Adjust base order size and the deployment cap using completed cycles and fund equity',
+    hint: 'Adjust base order size and the deployment cap using completed cycles and fund equity. Live trading only, and only while no other fund on this exchange uses the same quote currency.',
     errorLabel: 'Size Auto-Management',
   },
   {
