@@ -192,10 +192,6 @@ const planAdmittedLadder = ({
     fitsAssetCap: (cumulativeAsset) => riskManager.checkAssetCap(effectiveTotalAsset, cumulativeAsset).allowed,
   });
 
-  if (ladder.levels.length < builtLadder.levels.length) {
-    logger.info(`✂️ [${exchange}] Ladder trimmed ${builtLadder.levels.length} -> ${ladder.levels.length} rungs (maxCycleBuys=${config.maxCycleBuys}, cycleBuys=${positionState.cycleBuys}, maxAssetExposure=${config.maxAssetExposure || 'off'})`);
-  }
-
   if (ladder.levels.length === 0 && builtLadder.levels.length > 0) {
     const assetCheck = riskManager.checkAssetCap(effectiveTotalAsset, builtLadder.levels[0].assetQty);
     return {
@@ -218,12 +214,16 @@ const planAdmittedLadder = ({
   const currentOpen = pendingCounts.total || 0;
   const requiredSlots = ladder.levels.length + 1; // +1 for TP order
   if (Number.isFinite(config.maxOpenOrders) && currentOpen + requiredSlots > config.maxOpenOrders) {
-    logger.warn(`⚠️ [${exchange}] Insufficient order slots for ladder: need ${requiredSlots}, max=${config.maxOpenOrders}, current=${currentOpen}`);
     return {
       admitted: false,
       reason: 'open_orders_limit',
       message: `Insufficient order slots for ladder: need ${requiredSlots}, max=${config.maxOpenOrders}, current=${currentOpen}`,
     };
+  }
+
+  // Logged only for an admitted ladder; the caller reports a refusal.
+  if (ladder.levels.length < builtLadder.levels.length) {
+    logger.info(`✂️ [${exchange}] Ladder trimmed ${builtLadder.levels.length} -> ${ladder.levels.length} rungs (maxCycleBuys=${config.maxCycleBuys}, cycleBuys=${positionState.cycleBuys}, maxAssetExposure=${config.maxAssetExposure || 'off'})`);
   }
 
   return { admitted: true, ladder };
