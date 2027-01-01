@@ -1281,6 +1281,45 @@ describe('single-fund on-demand snapshots', () => {
   });
 });
 
+describe('fleet retention limit fallback (invalid fundStateMaxBackups)', () => {
+  const { GLOBAL_DEFAULTS } = require('../src/config/config-utils');
+
+  it('falls back to the default limit and deletes nothing for invalid values (#547)', async (t) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-fund-state-retention-'));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const fixturePaths = { dataDir: path.join(dir, 'data'), baseConfigFile: path.join(dir, 'config.json') };
+    writeJson(fixturePaths.baseConfigFile, {
+      exchanges: { coinbase: { pairs: { 'BTC-USDC': { productId: 'BTC-USDC' } } } },
+    });
+    writeJson(path.join(fixturePaths.dataDir, 'coinbase', 'BTC-USDC', 'fill-ledger.json'), ledgerOf('btc-1'));
+    // Three valid snapshots: a wrong limit of 0 deletes all of them, and a wrong limit of 2 deletes one.
+    for (const iso of ['2026-11-01T00:00:00.000Z', '2026-11-01T01:00:00.000Z', '2026-11-01T02:00:00.000Z']) {
+      const created = await createFundStateBackupAsync({ paths: fixturePaths, now: new Date(iso) });
+      assert.equal(created.success, true, created.error);
+    }
+    const before = (await listFundStateBackupsAsync({ paths: fixturePaths })).map(({ snapshotId }) => snapshotId);
+    assert.equal(before.length, 3);
+    assert.ok(GLOBAL_DEFAULTS.backup.fundStateMaxBackups > before.length, 'the default limit keeps every seeded snapshot');
+
+    /** @type {any[]} */
+    const invalidLimits = [0, -1, null, NaN, '5', 2.5];
+    for (const invalid of invalidLimits) {
+      assert.deepEqual(
+        await pruneFundStateBackupsAsync(invalid, { paths: fixturePaths }),
+        { pruned: 0, remaining: 3 },
+        `maxBackups=${String(invalid)} must fall back to the default, not prune`,
+      );
+    }
+    assert.deepEqual(
+      (await listFundStateBackupsAsync({ paths: fixturePaths })).map(({ snapshotId }) => snapshotId),
+      before,
+    );
+
+    // Control: a valid limit does prune, so the fixture is not trivially immune to deletion.
+    assert.deepEqual(await pruneFundStateBackupsAsync(2, { paths: fixturePaths }), { pruned: 1, remaining: 2 });
+  });
+});
+
 describe('inspectFundStateSnapshotDiffAsync', () => {
   const makeFill = (tradeId, timestamp) => ({
     tradeId,
