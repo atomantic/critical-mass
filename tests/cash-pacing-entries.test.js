@@ -477,6 +477,19 @@ describe('ladders while pacing', () => {
     assert.deepEqual([empty.bids.length, empty.ladders.length], [0, 0]);
   });
 
+  it('tells the dashboard while the fund buys single orders', async () => {
+    const singleOrders = (/** @type {{eng: any}} */ fund) => fund.eng.getStatus().entryGate.singleOrders;
+    const fallback = await setup({ level: 'moderate', pacing: true, trend: 'down', wallet: 303, config: { entryMode: 'ladder' } });
+    assert.equal(singleOrders(fallback), true);
+    // No single order goes out while rungs rest.
+    restingLadder(fallback);
+    assert.equal(singleOrders(fallback), false);
+    await fallback.eng._test.evaluateEntryTrigger();
+    assert.equal(fallback.bids.length, 0);
+
+    assert.equal(singleOrders(await ladderFund()), false);
+  });
+
   it('places another share after every rung fills', async () => {
     const fund = await ladderFund();
     await fund.eng._test.evaluateLadderEntry();

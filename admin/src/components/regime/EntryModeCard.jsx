@@ -23,7 +23,7 @@ export default function EntryModeCard({ entryMode, ladder, autoSwitch, ladderAut
         <div className="text-2xs text-gray-400">
           {ladder?.active
             ? `${plural(ladder.pendingOrders, "order")} (${formatMoney(ladder.committedUsdc ?? 0)})`
-            : entryMode === 'ladder' ? 'Waiting for trigger' : 'Single order mode'}
+            : entryMode === 'ladder' ? 'No ladder resting' : 'Single order mode'}
         </div>
         {autoSwitch && (
           <div className="text-2xs text-gray-400 mt-0.5">

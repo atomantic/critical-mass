@@ -273,7 +273,7 @@ export function TpAutoManagementCard(props) {
         {fields('switch')}
         {regimeConfig.tpAutoManaged && (
           <span className="text-xs text-cyan-400">
-            Adjusts TP using completed cycles and streaming volatility samples
+            Adjusts TP using completed take-profit sales and streaming volatility samples
           </span>
         )}
       </div>
@@ -283,9 +283,9 @@ export function TpAutoManagementCard(props) {
             {fields()}
           </div>
           <div className="mt-2 text-xs text-gray-400">
-            After at least {fv('tpMinSampleSize')} completed cycles, evaluates the TP range every {fv('tpEvaluationCycles')} cycles
-            or on the next completed cycle after {fv('tpEvaluationMaxHours')} hours.
-            Streaming volatility can also trigger adjustments every 30 minutes once 10 combined cycle and volatility samples accumulate.
+            After at least {fv('tpMinSampleSize')} completed take-profit sales, evaluates the TP range every {fv('tpEvaluationCycles')} sales
+            or on the next completed sale after {fv('tpEvaluationMaxHours')} hours.
+            Streaming volatility can also trigger adjustments every 30 minutes once 10 combined sale and volatility samples accumulate.
             The Holdback Ratio stays at the value configured in the Take-Profit card.
           </div>
         </>
@@ -355,20 +355,17 @@ export function SafetyTailEventsCard(props) {
   const fields = fieldsFor('safetyTail', props)
   return (
     <DisclosureCard cardId="safetyTail" title="Safety & Tail Events" disclosure={disclosure}>
-      {regimeConfig.entryMode === 'ladder' ? (
-        <div className="text-xs text-gray-400 italic">
-          These settings apply to Reactive mode only. Ladder mode bypasses tail event checks — the ladder IS the flash event strategy.
+      {regimeConfig.entryMode === 'ladder' && (
+        <div className="mb-3 text-xs text-gray-400 italic">
+          Ladder rungs ignore these. They still apply to single orders, and a flash move still switches the regime to CAUTION.
         </div>
-      ) : (
-        <>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            {fields()}
-          </div>
-          <div className="mt-3">
-            {fields('flashSwitch')}
-          </div>
-        </>
       )}
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        {fields()}
+      </div>
+      <div className="mt-3">
+        {fields('flashSwitch')}
+      </div>
     </DisclosureCard>
   )
 }

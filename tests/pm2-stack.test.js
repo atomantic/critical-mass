@@ -465,12 +465,22 @@ test('npm upgrade leaves the stack running when only UI, docs or test files chan
     [['admin/package-lock.json'], ['npm ci --prefix admin', 'npm run build']],
     [['README.md', 'tests/a.test.js', '.github/workflows/ci.yml'], []],
     [['Dockerfile', 'docker/pm2/package-lock.json', 'umbrel/umbrel-app.yml', '.quality.json'], []],
+    [['scripts/container-supervisor.js', 'scripts/scan-image.sh', 'scripts/lib/perf-cdp.js', 'scripts/check.js'], []],
   ]) {
     const fixture = upgradeFixture({ changed });
     await fixture.run();
     assert.deepEqual(fixture.calls.filter(([program]) => program === 'npm').map(call => call.join(' ')), expected);
     assert.equal(fixture.calls.some(([program]) => program === 'pm2' || program === 'backup'), false);
     assert.equal(fixture.pending, null);
+  }
+});
+
+test('npm upgrade restarts the stack when the PM2 launcher or a runtime file changed', async () => {
+  for (const changed of [['scripts/pm2-stack.js'], ['scripts/upgrade.js'], ['ecosystem.config.cjs'], ['shared/cycle-pairing.mjs']]) {
+    const fixture = upgradeFixture({ changed });
+    await fixture.run();
+    assert.ok(fixture.calls.some(([program, action]) => program === 'pm2' && action === 'stop'), changed.join(' '));
+    assert.ok(fixture.calls.some(([program, action]) => program === 'pm2' && action === 'start'), changed.join(' '));
   }
 });
 

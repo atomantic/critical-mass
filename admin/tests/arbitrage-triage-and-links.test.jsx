@@ -1,9 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, screen, waitFor } from '@testing-library/react'
+import { StrictMode } from 'react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { renderWithToasts as render } from './renderWithToasts'
 import ArbitrageDashboard from '../src/components/arbitrage/Dashboard.jsx'
 import { BrowserRouter } from '../src/lib/router'
 import { mockApi } from './fixtures/vitestApi'
+import { fakeRealtime } from './fixtures/fakeRealtime'
 
 const baseConfig = {
   enabled: true,
@@ -247,7 +249,7 @@ describe('Arbitrage Monitor URL tabs, history filters, bulk dismiss, and triage 
 
   it('keeps keyboard focus on the history search after either Reset filters button', async () => {
     render(<ArbitrageDashboard funds={[]} />)
-    await screen.findByRole('button', { name: 'Dismiss filtered (2)' })
+    await screen.findByRole('button', { name: 'Dismiss all closed (2)' })
     const search = screen.getByLabelText('Filter history by venue or pair')
 
     for (const index of [0, 1]) {
@@ -328,4 +330,95 @@ it('does not dismiss stale history results while new status query is pending', a
   const current = await screen.findByRole('button', { name: 'Dismiss filtered (1)' })
   fireEvent.click(current)
   await waitFor(() => expect(submissions).toEqual([{ ids: ['opp-open-1'] }]))
+})
+
+describe('Arbitrage Venue settings shortcut focuses its venue once (#3756)', () => {
+  let statusReads
+  let heldStatus
+
+  beforeEach(() => {
+    statusReads = 0
+    heldStatus = null
+    const alerts = makeAlerts()
+    mockApi(['GET /api/arbitrage/status', 'GET /api/arbitrage/snapshot', 'GET /api/arbitrage/alerts?limit=500'], async url => {
+      if (url === '/api/arbitrage/snapshot') return Response.json(baseSnapshot)
+      if (url !== '/api/arbitrage/status') return Response.json(filterAlertsLikeServer(alerts, url))
+      statusReads++
+      await heldStatus
+      return Response.json(baseStatus)
+    })
+  })
+
+  const venueCheckbox = id => within(document.querySelector(`[data-venue-settings="${id}"]`)).getByRole('checkbox')
+  // The Kraken alert's button, so a jump is told apart from the first venue.
+  const openKraken = async () => {
+    await screen.findAllByText('BTC/EUR')
+    let node = screen.getAllByText('BTC/EUR')[0]
+    while (!within(node).queryByRole('button', { name: 'Venue settings' })) node = node.parentElement
+    fireEvent.click(within(node).getByRole('button', { name: 'Venue settings' }))
+  }
+  const tab = name => screen.getByRole('tab', { name })
+
+  it('keeps focus where the operator put it across a status refresh and a venue switch', async () => {
+    const realtime = fakeRealtime({ shared: true, startConnected: true })
+    const start = Date.now()
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(start)
+    try {
+      render(<StrictMode><ArbitrageDashboard funds={[]} /></StrictMode>)
+      await openKraken()
+      await waitFor(() => expect(document.activeElement).toBe(venueCheckbox('kraken')))
+
+      const field = screen.getByLabelText('Alert at net edge (bps, after fees)')
+      field.focus()
+      const scroll = vi.fn()
+      document.querySelector('[data-venue-settings="kraken"]').scrollIntoView = scroll
+      const reads = statusReads
+      clock.mockReturnValue(start + 2100)
+      act(() => realtime.emit('arbitrage:status', {}))
+      await waitFor(() => expect(statusReads).toBeGreaterThan(reads))
+      await act(async () => {})
+      expect(document.activeElement).toBe(field)
+
+      venueCheckbox('coinbase').focus()
+      fireEvent.click(venueCheckbox('coinbase'))
+      clock.mockReturnValue(start + 4200)
+      const later = statusReads
+      act(() => realtime.emit('arbitrage:status', {}))
+      await waitFor(() => expect(statusReads).toBeGreaterThan(later))
+      await act(async () => {})
+      expect(document.activeElement).toBe(venueCheckbox('coinbase'))
+      expect(scroll).not.toHaveBeenCalled()
+    } finally {
+      clock.mockRestore()
+    }
+  })
+
+  it('does not jump when the tab is opened by hand, and jumps again from the shortcut', async () => {
+    render(<ArbitrageDashboard funds={[]} />)
+    await openKraken()
+    await waitFor(() => expect(document.activeElement).toBe(venueCheckbox('kraken')))
+
+    // Leave by keyboard, return by click.
+    fireEvent.keyDown(tab(/Settings/), { key: 'Home' })
+    await screen.findByText('Open opportunities')
+    tab(/Settings/).focus()
+    fireEvent.click(tab(/Settings/))
+    await screen.findByLabelText('Alert at net edge (bps, after fees)')
+    expect(document.activeElement).toBe(tab(/Settings/))
+    expect(document.querySelector('[data-venue-settings="kraken"]').className).not.toContain('ring-2')
+
+    fireEvent.click(tab(/Monitor/))
+    await openKraken()
+    await waitFor(() => expect(document.activeElement).toBe(venueCheckbox('kraken')))
+  })
+
+  it('focuses the venue when the status loads after the tab opens', async () => {
+    const pending = Promise.withResolvers()
+    heldStatus = pending.promise
+    render(<ArbitrageDashboard funds={[]} />)
+    await openKraken()
+    expect(document.querySelector('[data-venue-settings="kraken"]')).toBeNull()
+    await act(async () => pending.resolve())
+    await waitFor(() => expect(document.activeElement).toBe(venueCheckbox('kraken')))
+  })
 })
