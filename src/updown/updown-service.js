@@ -758,6 +758,8 @@ const createUpDownService = (io, deps) => {
     // getStatus().pauseReason reports it; the archive-and-switch resolves it.
     const hold = getSourceHold();
     if (hold) {
+      // The held scorecard never hydrates, so earlier figures must not stay up.
+      scorecard.resetHistory?.();
       updownLogger.warn(`⚠️ 📊 UpDown paused at start reason=${hold} stateSource=${stateSource} setting=${active?.name ?? 'unreadable'}${settingError ? ` err=${settingError}` : ''}`, {
         action: 'start',
         reason: hold,
