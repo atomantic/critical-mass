@@ -725,12 +725,15 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
     if (!validatedStart.success) return validatedStart;
     const { startTimestampMs } = validatedStart;
 
-    // getActiveLedger → getStandaloneLedger throws on cold-start ledger
-    // corruption. Surface as a structured failure rather than letting it
-    // leak through the IPC framework.
+    // The scan only reads the ledger, so it reuses the cached standalone
+    // ledger (or the running engine's) instead of getActiveLedger, which
+    // drops the cache on every call (#3814). getStandaloneLedger throws on
+    // cold-start ledger corruption. Surface as a structured failure rather
+    // than letting it leak through the IPC framework.
     let fillLedger;
     try {
-      fillLedger = getActiveLedger(exchange, resolvedPair);
+      const engine = regimeEngines.get(fundKey(exchange, resolvedPair));
+      fillLedger = engine ? engine.getFillLedger() : getStandaloneLedger(exchange, resolvedPair);
     } catch (err) {
       return { success: false, error: err.message };
     }
