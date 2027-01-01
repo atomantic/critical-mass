@@ -45,6 +45,8 @@ export default function InfoTooltip({ tip, label = 'More information', align = '
     if (!open) return undefined
     const onKey = (e) => {
       if (e.key === 'Escape') {
+        e.preventDefault()
+        e.stopPropagation()
         clearCloseTimer()
         setOpen(false)
         if (popupRef.current?.contains(document.activeElement)) {
@@ -57,12 +59,12 @@ export default function InfoTooltip({ tip, label = 'More information', align = '
       clearCloseTimer()
       setOpen(false)
     }
-    document.addEventListener('keydown', onKey)
+    document.addEventListener('keydown', onKey, true)
     document.addEventListener('pointerdown', onPointerDown)
     window.addEventListener('resize', reposition)
     window.addEventListener('scroll', reposition, true)
     return () => {
-      document.removeEventListener('keydown', onKey)
+      document.removeEventListener('keydown', onKey, true)
       document.removeEventListener('pointerdown', onPointerDown)
       window.removeEventListener('resize', reposition)
       window.removeEventListener('scroll', reposition, true)
@@ -113,6 +115,7 @@ export default function InfoTooltip({ tip, label = 'More information', align = '
       <span id={descriptionId} className="sr-only" hidden>{tip}</span>
       {open && createPortal(
         <div
+          onClick={(e) => e.stopPropagation()}
           onPointerEnter={hoverOpen}
           onPointerLeave={hoverClose}
           style={pos
@@ -139,7 +142,7 @@ export default function InfoTooltip({ tip, label = 'More information', align = '
             {tip}
           </div>
         </div>,
-        document.body
+        triggerRef.current?.closest?.('dialog') ?? document.body
       )}
     </span>
   )

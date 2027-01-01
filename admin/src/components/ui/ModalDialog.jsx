@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import Button from './Button'
+import { registerOpenDialog, unregisterOpenDialog } from './dialogStackStore'
 
 /**
  * ModalDialog — shared native <dialog> wrapper for fund-operation confirmations.
@@ -71,6 +72,7 @@ function ModalDialog({ onClose, ariaLabel, labelledBy, describedBy, dismissible 
     if (document.activeElement === dialog || !dialog.contains(document.activeElement)) {
       dialog.querySelector('input:not([disabled]):not([type="hidden"]), textarea:not([disabled]), select:not([disabled]), button:not([disabled]), [href], [tabindex]:not([tabindex="-1"])')?.focus()
     }
+    registerOpenDialog(dialog)
 
     const handleCancel = (event) => {
       // Escape fires 'cancel' before closing — block it while a pending
@@ -93,13 +95,16 @@ function ModalDialog({ onClose, ariaLabel, labelledBy, describedBy, dismissible 
       // letting the trigger become clickable again (double submit).
       if (!isDismissible()) {
         dialog.showModal()
+        registerOpenDialog(dialog)
         return
       }
       if (dirtyRef.current && !discardApprovedRef.current) {
         dialog.showModal()
+        registerOpenDialog(dialog)
         setConfirmingDiscard(true)
         return
       }
+      unregisterOpenDialog(dialog)
       previouslyFocusedRef.current?.focus?.()
       onCloseRef.current?.()
     }
@@ -109,6 +114,7 @@ function ModalDialog({ onClose, ariaLabel, labelledBy, describedBy, dismissible 
     return () => {
       dialog.removeEventListener('cancel', handleCancel)
       dialog.removeEventListener('close', handleClose)
+      unregisterOpenDialog(dialog)
       // Restore focus even if the parent unmounted us directly (e.g. its
       // "open" state flipped to null/false without going through the
       // dialog's own close()).

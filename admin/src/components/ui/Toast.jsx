@@ -1,5 +1,7 @@
-import { useState, useEffect, useRef, useMemo, useCallback } from 'react'
+import { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback } from 'react'
+import { createPortal } from 'react-dom'
 import { ToastContext } from '../useToast'
+import { useTopDialog } from './dialogStackStore'
 
 // Toast types with their styles
 const toastStyles = {
@@ -61,8 +63,15 @@ function Toast({ id, type, title, message, sticky, onClose, returnFocusRef }) {
       const index = buttons.indexOf(event.currentTarget)
       const next = buttons[index + 1] ?? buttons[index - 1]
       // Take the first candidate that actually accepts focus; a control that
-      // cannot take focus would otherwise leave it on BODY.
-      const candidates = [next, returnFocusRef?.current, document.getElementById('main-content')]
+      // cannot take focus would otherwise leave it on BODY. When portaled
+      // inside a modal <dialog>, fall back to a focusable control inside the
+      // dialog before #main-content (which is inert behind the modal).
+      const dialog = event.currentTarget.closest('dialog')
+      const dialogFallback = dialog
+        ? [...dialog.querySelectorAll('input:not([disabled]):not([type="hidden"]), textarea:not([disabled]), select:not([disabled]), button:not([disabled]), [href], [tabindex]:not([tabindex="-1"])')]
+            .find((el) => !el.closest('[data-testid="toast-stack"]'))
+        : null
+      const candidates = [next, returnFocusRef?.current, dialogFallback, document.getElementById('main-content')]
       for (const candidate of candidates) {
         if (!candidate?.isConnected) continue
         candidate.focus()
@@ -104,6 +113,29 @@ export function ToastProvider({ children }) {
   const [toasts, setToasts] = useState([])
   // Where focus was before it entered the toast stack, for keyboard dismissal.
   const returnFocusRef = useRef(null)
+  const inlineSlotRef = useRef(null)
+  const topDialog = useTopDialog()
+  // Persistent portal host reparented between the topmost open <dialog> and
+  // normal document flow so active Toast instances keep their state and timers.
+  const [portalHost] = useState(() => {
+    if (typeof document === 'undefined') return null
+    const host = document.createElement('div')
+    host.style.display = 'contents'
+    return host
+  })
+
+  useLayoutEffect(() => {
+    if (!portalHost) return undefined
+    const target = topDialog?.isConnected ? topDialog : inlineSlotRef.current
+    if (target && portalHost.parentNode !== target) {
+      target.appendChild(portalHost)
+    }
+    return undefined
+  }, [portalHost, topDialog])
+
+  useLayoutEffect(() => () => {
+    portalHost?.remove()
+  }, [portalHost])
 
   const rememberFocusSource = (event) => {
     const from = event.relatedTarget
@@ -124,19 +156,25 @@ export function ToastProvider({ children }) {
 
   const value = useMemo(() => ({ addToast, removeToast }), [addToast, removeToast])
 
+  const toastStack = (
+    <div
+      data-testid="toast-stack"
+      onFocus={rememberFocusSource}
+      onClick={(event) => event.stopPropagation()}
+      className="fixed left-4 right-4 sm:left-auto z-50 flex flex-col gap-2 max-w-sm max-h-[60vh] overflow-y-auto overflow-x-hidden"
+      style={{ bottom: 'calc(1rem + var(--alert-banner-height, 0px))' }}
+    >
+      {toasts.map((toast) => (
+        <Toast key={toast.id} {...toast} onClose={removeToast} returnFocusRef={returnFocusRef} />
+      ))}
+    </div>
+  )
+
   return (
     <ToastContext value={value}>
       {children}
-      <div
-        data-testid="toast-stack"
-        onFocus={rememberFocusSource}
-        className="fixed left-4 right-4 sm:left-auto z-50 flex flex-col gap-2 max-w-sm max-h-[60vh] overflow-y-auto overflow-x-hidden"
-        style={{ bottom: 'calc(1rem + var(--alert-banner-height, 0px))' }}
-      >
-        {toasts.map((toast) => (
-          <Toast key={toast.id} {...toast} onClose={removeToast} returnFocusRef={returnFocusRef} />
-        ))}
-      </div>
+      <div ref={inlineSlotRef} className="contents" />
+      {portalHost ? createPortal(toastStack, portalHost) : toastStack}
     </ToastContext>
   )
 }

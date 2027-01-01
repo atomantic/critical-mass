@@ -23,9 +23,9 @@ export const useToast = () => useContext(ToastContext)
  *   - Banner (AlertBanner / page-level): engine-wide conditions that are not the
  *     result of one click (engine stopped, exchange unreachable, drawdown halt).
  *
- * Native <dialog> modals render in the top layer above the toast stack, so a
- * failure the operator must read while a modal is still open stays inline in
- * that modal.
+ * ToastProvider portals the toast stack into the topmost open native <dialog>,
+ * so live alerts and action errors remain visible and interactive during modal
+ * workflows, while field-level validation errors stay inline next to the input.
  */
 
 // notify(type, message, { title, sticky }) is sugar over addToast for the common
