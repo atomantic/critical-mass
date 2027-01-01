@@ -99,7 +99,7 @@ const createRealtimeBus = ({
   /**
    * Last `regime:state` sent per fund, so only a change in the header-level
    * state (running, dry-run, lifecycle, connectivity) is announced, not every status tick.
-   * @type {Map<string, {exchange: string, pair: string, isRunning: boolean, isDryRun: boolean, lifecycle: string, engineDown?: boolean}>}
+   * @type {Map<string, {exchange: string, pair: string, isRunning: boolean, isDryRun: boolean, lifecycle: string, engineDown?: boolean, startup?: {state: string}}>}
    */
   const lastRegimeState = new Map();
   /**
@@ -121,13 +121,13 @@ const createRealtimeBus = ({
   const sendRaw = (socket, text) => senders.get(socket)?.(text);
 
   /**
-   * @param {{exchange: string, pair: string, isRunning: boolean, isDryRun: boolean, lifecycle: string, engineDown?: boolean}} state
+   * @param {{exchange: string, pair: string, isRunning: boolean, isDryRun: boolean, lifecycle: string, engineDown?: boolean, startup?: {state: string}}} state
    * @param {boolean} [force] Broadcast an explicit lifecycle event even if a status tick already showed the state.
    */
   const announceState = (state, force = false) => {
     const key = `${state.exchange}::${state.pair}`;
     const prev = lastRegimeState.get(key);
-    if (!force && prev && prev.isRunning === state.isRunning && prev.isDryRun === state.isDryRun && prev.lifecycle === state.lifecycle && Boolean(prev.engineDown) === Boolean(state.engineDown)) return;
+    if (!force && prev && prev.isRunning === state.isRunning && prev.isDryRun === state.isDryRun && prev.lifecycle === state.lifecycle && Boolean(prev.engineDown) === Boolean(state.engineDown) && prev.startup?.state === state.startup?.state) return;
     lastRegimeState.set(key, state);
     if (sockets.size === 0) return;
     const text = eventFrame('regime:state', state);
@@ -137,8 +137,8 @@ const createRealtimeBus = ({
   /**
    * Derive the compact `regime:state` notification from a full `regime:status`
    * emit and broadcast it to every socket when it differs from the last one
-   * for that fund. The shell header needs only these three fields; this keeps
-   * it off a status poll and off the full status stream.
+   * for that fund. The shell header needs only these fields (plus a pending
+   * start's state); this keeps it off a status poll and off the full status stream.
    * @param {unknown} payload
    */
   const announceRegimeState = (payload) => {
@@ -152,6 +152,8 @@ const createRealtimeBus = ({
       isDryRun: Boolean(status.isDryRun),
       lifecycle: status.lifecycle?.lifecycle || 'active',
       ...(status.engineDown === true ? { engineDown: true } : {}),
+      // Only a pending or failed start: 'stopped' and 'running' say nothing new.
+      ...(['starting', 'retrying', 'blocked'].includes(status.startup?.state) ? { startup: status.startup } : {}),
     });
   };
 

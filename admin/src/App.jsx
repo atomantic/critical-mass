@@ -239,7 +239,7 @@ function AppContent() {
     exchanges, exchangesLoaded, fundsUnavailable, exchangesError, awaitingFundList, fundMissing,
     pollRegime,
     regimeRunning, regimeDryRun, regimeLifecycle, statusError, wsConnected,
-    unreachable, statusSilent, hasStatus, marketStale, positionCoverage, fillDrift,
+    unreachable, statusSilent, hasStatus, marketStale, positionCoverage, fillDrift, startState,
     tabs, isActiveTab, buildPath,
     fetchExchanges, retryExchanges, fetchRegimeStatus, handleExchangeChange,
     fundActions,
@@ -401,6 +401,7 @@ function AppContent() {
             regimeRunning={regimeRunning}
             regimeDryRun={regimeDryRun}
             regimeLifecycle={regimeLifecycle}
+            regimeStartState={startState}
             wsConnected={wsConnected}
             fundActions={fundActions}
             showReconcile={ledgerHealth.reconcileAvailable}

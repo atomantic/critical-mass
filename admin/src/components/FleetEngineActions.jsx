@@ -8,6 +8,7 @@ const FleetEngineActions = memo(function FleetEngineActions({
   isRunning,
   lifecycle,
   engineDown,
+  startup,
   statusPending,
   statusUnavailable,
   pendingAction,
@@ -18,6 +19,20 @@ const FleetEngineActions = memo(function FleetEngineActions({
   }
 
   const busy = Boolean(pendingAction)
+  const stop = (title) => (
+    <Button
+      type="button"
+      variant="soft-danger"
+      size="xs"
+      loading={pendingAction === 'stop'}
+      disabled={busy && pendingAction !== 'stop'}
+      onClick={() => onAction(fundKey, exchange, pair, 'stop')}
+      title={title}
+      className="font-medium"
+    >
+      Stop
+    </Button>
+  )
 
   return (
     <div className="inline-flex items-center gap-1.5">
@@ -39,20 +54,8 @@ const FleetEngineActions = memo(function FleetEngineActions({
           Reactivate
         </Button>
       )}
-      {isRunning ? (
-        <Button
-          type="button"
-          variant="soft-danger"
-          size="xs"
-          loading={pendingAction === 'stop'}
-          disabled={busy && pendingAction !== 'stop'}
-          onClick={() => onAction(fundKey, exchange, pair, 'stop')}
-          title="Stop the regime engine for this fund"
-          className="font-medium"
-        >
-          Stop
-        </Button>
-      ) : (
+      {!isRunning && startup && stop('Cancel the automatic start of this fund')}
+      {isRunning ? stop('Stop the regime engine for this fund') : (
         <Button
           type="button"
           variant="success"

@@ -69,7 +69,8 @@ const NEUTRAL_MACRO = Object.freeze({ sizeMult: 1.0, tpMult: 1.0, offsetMult: 1.
 
 /**
  * Risk-manager block-reason prefixes that are cap conditions, mapped to the
- * label a cap_reached notification shows. Drawdown pauses are not caps.
+ * label a cap_reached notification shows. Drawdown pauses are not caps (they
+ * send drawdown_pause instead).
  */
 const CAP_ALERT_LABELS = {
   asset_cap_exceeded: 'Asset',

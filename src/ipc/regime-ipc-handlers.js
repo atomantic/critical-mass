@@ -15,6 +15,7 @@
 const fs = require('fs');
 const configUtils = require('../config/config-utils');
 const dryRunState = require('../engine/dry-run-state');
+const { withStartState } = require('../engine/fund-start-supervisor');
 const regimeStateStore = require('../regime/regime-state-store');
 const { describeUnsettledPlacement } = require('../regime/regime-cycle-lifecycle');
 const { roundUSDC } = require('../regime/volatility-utils');
@@ -212,12 +213,17 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
         dryRun,
       });
 
-      return { success: true, exchange, pair: resolvedPair, running: false, status, startup };
+      return { success: true, exchange, pair: resolvedPair, running: false, status: withStartState(status, startup), startup };
     }
 
     const running = !isStopInFlight(exchange, resolvedPair) && (!startup || startup.state === 'running');
-    return { success: true, exchange, pair: resolvedPair, running, status: engine.getStatus(), startup };
+    return { success: true, exchange, pair: resolvedPair, running, status: withStartState(engine.getStatus(), startup), startup };
   });
+
+  // The fund list needs only the start state, not a whole status.
+  ipcServer.onRequest(IPC_CHANNELS.REGIME_START_STATUS, async (payload, exchange, pair) => ({
+    success: true, startup: getStartStatus(exchange, resolvePair(exchange, pair)),
+  }));
 
   // Read-only: the buy rows the status frame leaves out, from the same source
   // REGIME_STATUS reads for this fund.

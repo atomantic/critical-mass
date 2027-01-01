@@ -445,7 +445,7 @@ run against a disposable data directory, so they never touch your real `data/`.
 ## Safety Features
 
 - **Capital limits** - `maxUsdcDeployed` and `maxAssetExposure` caps
-- **Drawdown protection** - Pauses trading if drawdown exceeds threshold
+- **Drawdown protection** - Pauses new buys if drawdown exceeds the threshold, and sends a notification when the pause starts and when it ends on its own
 - **Flash crash detection** - Detects extreme price moves; when `cancelEntriesOnFlash` is enabled, cancels resting reactive entries
 - **Spread monitoring** - Pauses new reactive entries if bid-ask spread is too wide
 - **Rate limit tracking** - After more than `maxRateLimits` (default 3) rate-limit responses in 5 minutes, the fund enters SAFE mode, which pauses new buys

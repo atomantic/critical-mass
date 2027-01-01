@@ -228,6 +228,27 @@ describe('risk-manager updateDrawdown', () => {
     assert.equal(result.isPaused, true);
   });
 
+  it('reports why a pause ended, only on the sample that ends it (#3734)', (t) => {
+    const riskManager = setup(t, { maxDrawdownPercent: 10, drawdownResetHours: 2 }, 1_000_000);
+    assert.equal(riskManager.updateDrawdown(100).pauseEndedBy, null);
+    assert.equal(riskManager.updateDrawdown(85).pauseEndedBy, null);
+    assert.equal(riskManager.updateDrawdown(96).pauseEndedBy, 'recovered');
+    assert.equal(riskManager.updateDrawdown(96).pauseEndedBy, null);
+    riskManager.updateDrawdown(85);
+    t.mock.method(Date, 'now', () => 1_000_000 + 2 * 60 * 60 * 1000);
+    assert.equal(riskManager.updateDrawdown(85).pauseEndedBy, 'timed_reset');
+    assert.equal(riskManager.updateDrawdown(0).pauseEndedBy, null);
+  });
+
+  it('reports no ended pause when the timed reset pauses again on the same sample (#3734)', (t) => {
+    const riskManager = setup(t, { maxDrawdownPercent: 0, drawdownResetHours: 2 }, 1_000_000);
+    riskManager.updateDrawdown(100);
+    t.mock.method(Date, 'now', () => 1_000_000 + 2 * 60 * 60 * 1000);
+    const result = riskManager.updateDrawdown(100);
+    assert.equal(result.isPaused, true);
+    assert.equal(result.pauseEndedBy, null);
+  });
+
   it('skips drawdown tracking entirely when equity is not positive', (t) => {
     const riskManager = setup(t);
     const result = riskManager.updateDrawdown(0);

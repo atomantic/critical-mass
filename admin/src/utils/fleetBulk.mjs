@@ -7,8 +7,9 @@ export const BULK_ACTIONS = {
     busyLabel: 'Stopping…',
     confirmVariant: 'destructive',
     variant: 'danger',
-    isEligible: (card) => isFundSelectable(card) && card.isRunning === true,
-    skipReason: (card) => (card.isRunning ? null : 'already stopped'),
+    // A pending automatic start is stopped too, so it does not start later.
+    isEligible: (card) => isFundSelectable(card) && (card.isRunning === true || Boolean(card.startup)),
+    skipReason: (card) => (card.isRunning || card.startup ? null : 'already stopped'),
     describeConfirm: (count) =>
       `Stop the regime engine for ${count === 1 ? 'this fund' : `these ${count} funds`}? Open take-profit orders remain on the exchange.`,
   },
@@ -72,6 +73,7 @@ export function freezeBulkTarget(card) {
     isDryRun: Boolean(card.isDryRun),
     isRunning: Boolean(card.isRunning),
     lifecycle: card.lifecycle || 'active',
+    ...(card.startup ? { startState: card.startup.state } : {}),
   }
 }
 

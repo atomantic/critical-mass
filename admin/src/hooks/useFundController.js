@@ -22,6 +22,7 @@ function applyFundState(funds, exchange, pair, patch) {
   if (!exchange || !pair) return funds
   const fund = findFund(funds, exchange, pair)
   if (!fund || Object.entries(patch).every(([key, value]) => {
+    if (key === 'startup') return (fund.startup?.state ?? null) === (value?.state ?? null)
     const current = key === 'engineDown' ? Boolean(fund[key]) : fund[key]
     return current === value
   })) return funds
@@ -81,14 +82,18 @@ export default function useFundController({ location, navigate, addToast, isGlob
   const { header, reload: fetchRegimeStatus } = useFundHeaderStatus(
     pollRegime ? currentExchange : null, currentPair,
   )
-  const unreachable = header.engineDown || (!header.hasStatus && Boolean(header.error))
+  // The engine answered and said why the fund is down: it is not unreachable,
+  // and the dashboard shows the reason.
+  const startExplains = !header.hasStatus && Boolean(header.startState)
+  const unreachable = header.engineDown || (!header.hasStatus && Boolean(header.error) && !startExplains)
   const knownStatus = !unreachable && typeof header.isRunning === 'boolean'
   const regimeRunning = knownStatus ? header.isRunning : null
   const regimeDryRun = knownStatus ? header.isDryRun : null
   const regimeLifecycle = knownStatus ? header.lifecycle : null
-  const statusError = header.error ?? (unreachable
+  const statusError = startExplains ? null : header.error ?? (unreachable
     ? 'Engine unreachable'
     : header.hasStatus && !knownStatus ? 'Failed to fetch engine status' : null)
+  const startup = header.startState ? { state: header.startState } : null
 
   const urlFundKey = `${urlExchange}::${urlPair}`
   const removedSelection = useRef(null)
@@ -192,16 +197,17 @@ export default function useFundController({ location, navigate, addToast, isGlob
 
   const updateRegimeControls = patch => updateFundStatus(currentExchange, currentPair, patch)
   const patchSelectedFund = () => {
+    if (startExplains) return patchFundState(currentExchange, currentPair, { engineDown: false, regimeRunning: false, startup })
     if (!knownStatus && !unreachable) return
     patchFundState(currentExchange, currentPair, unreachable
       ? { engineDown: true, regimeRunning: false }
-      : { engineDown: false, regimeRunning, ...(regimeDryRun != null ? { dryRun: regimeDryRun } : {}), lifecycle: regimeLifecycle })
+      : { engineDown: false, regimeRunning, ...(regimeDryRun != null ? { dryRun: regimeDryRun } : {}), lifecycle: regimeLifecycle, startup })
   }
   const syncSelectedFund = useEffectEvent(patchSelectedFund)
 
   useEffect(() => {
     syncSelectedFund()
-  }, [currentExchange, currentPair, knownStatus, unreachable, regimeRunning, regimeDryRun, regimeLifecycle])
+  }, [currentExchange, currentPair, knownStatus, unreachable, regimeRunning, regimeDryRun, regimeLifecycle, header.startState])
 
   // Claim the action fence before sending a lifecycle request. Only the
   // current action can change the selected fund's controls. A failure
@@ -272,7 +278,7 @@ export default function useFundController({ location, navigate, addToast, isGlob
     path: 'stop',
     body: expectedMode,
     failureTitle: 'Failed to stop regime engine',
-    onSuccess: () => updateRegimeControls({ regimeRunning: false }),
+    onSuccess: () => updateRegimeControls({ regimeRunning: false, startup: null }),
   })
 
   // Close drains all open positions, then auto-stops.
@@ -400,6 +406,7 @@ export default function useFundController({ location, navigate, addToast, isGlob
         regimeRunning: !engineDown && state.isRunning,
         dryRun: Boolean(state.isDryRun),
         lifecycle: state.lifecycle || 'active',
+        startup: state.startup ?? null,
       }
       patchFundState(state.exchange, state.pair, patch)
       if (!pollRegime || committedFundRef.current !== selectedFund) return
@@ -429,6 +436,7 @@ export default function useFundController({ location, navigate, addToast, isGlob
     regimeRunning, regimeDryRun, regimeLifecycle, statusError, wsConnected,
     unreachable,
     statusSilent: header.statusSilent,
+    startState: header.startState,
     hasStatus: header.hasStatus,
     marketStale: header.marketStale,
     positionCoverage: header.positionCoverage,

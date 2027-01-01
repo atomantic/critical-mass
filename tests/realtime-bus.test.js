@@ -223,6 +223,18 @@ describe('compact regime state notifications', () => {
     assert.deepEqual(events(config, 'regime:status'), [], 'the full status stays room-scoped');
   });
 
+  it('carries a pending start in the header state and announces each change of it (#3735)', async (t) => {
+    const { bus, hosts: [host] } = await startBus(t);
+    const client = await connect(t, host);
+    const fund = { exchange: 'gemini', pair: 'BTCUSD' };
+    const startup = state => ({ state, error: null, nextRetryAt: null });
+    for (const state of ['stopped', 'retrying', 'retrying', 'blocked', 'stopped']) {
+      bus.emit('regime:status', { ...fund, status: { isRunning: false, startup: startup(state) } });
+    }
+    await roundTrip(client);
+    assert.deepEqual(events(client, 'regime:state').map(event => event.startup?.state ?? null), [null, 'retrying', 'blocked', null]);
+  });
+
   it('announces every lost fund as unreachable and recovers on the next status', async (t) => {
     const { bus, hosts: [host] } = await startBus(t);
     const client = await connect(t, host);

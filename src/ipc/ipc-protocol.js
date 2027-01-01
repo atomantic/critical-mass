@@ -62,6 +62,7 @@ const IPC_CHANNELS = Object.freeze({
   REGIME_SPLIT_BODY: 'regime:split-body',
   REGIME_SPLIT_BODY_PREVIEW: 'regime:split-body-preview',
   REGIME_STATUS: 'regime:status',
+  REGIME_START_STATUS: 'regime:start-status',
   REGIME_STOP_ALL: 'regime:stop-all',
   REGIME_UNACCOUNTED_FILLS: 'regime:unaccounted-fills',
   REGIME_UNACCOUNTED_FILLS_STATUS: 'regime:unaccounted-fills-status',
