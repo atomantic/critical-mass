@@ -119,10 +119,11 @@ export function useTradeActions({ exchange, pairQuery, onRefresh, onTradesChange
         setRowNotice(tradeId, { message: data.placed
           ? `Placed recovery buy ${data.trade?.buyOrderId || ''}`.trim()
           : `Linked replacement buy ${data.trade?.buyOrderId || ''}`.trim() })
-        onRefresh()
       } else {
         setRowNotice(tradeId, { error: mutationError(result, 'Recovery failed', { exchange }) })
       }
+      // A failed request can still have saved a recovery intent.
+      onRefresh()
     } finally {
       setRecovering(({ [tradeId]: _done, ...rest }) => rest)
       release()

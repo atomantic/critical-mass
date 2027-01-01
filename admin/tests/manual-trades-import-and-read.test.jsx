@@ -347,3 +347,44 @@ it('closes the import when a failed scan clears the primary order list', async (
   expect(screen.queryByRole('heading', { name: /Import SELL/ })).toBeNull()
   expect(screen.getByRole('alert').textContent).toMatch(/Scan unavailable/)
 })
+
+it.each([
+  {
+    name: 'a sell whose recovery buy has an unknown outcome',
+    order: sellOrder,
+    path: 'manual-trade',
+    prepare: () => click('Place Recovery Buy'),
+    submit: () => click('Import & Place Buy'),
+    saved: { id: 'trade-2', tradeType: 'sell_first', status: 'sell_recorded', sellOrderId: sellOrder.orderId, sellSize: 1.5, recoveryIntent: { clientOrderId: 'recovery-client-4' } },
+    expected: () => {
+      expect(screen.getByText('Recovery unconfirmed')).toBeTruthy()
+      expect(screen.getByRole('button', { name: /^Check Status/ })).toBeTruthy()
+    },
+  },
+  {
+    name: 'a buy whose body was not saved',
+    order: buyOrder,
+    path: 'manual-trade-buy',
+    prepare: () => {},
+    submit: () => click('Import & Create Body'),
+    saved: { id: 'import-2', tradeType: 'buy_first', status: 'buy_recorded', buyOrderId: buyOrder.orderId, buySize: 1.5, bodyIntent: { phase: 'pending', bodyId: 'body-2' } },
+    expected: () => expect(screen.getByRole('button', { name: /^Resume import/ })).toBeTruthy(),
+  },
+])('reloads tracked trades after a failed import of $name, keeping the draft (#3743)', async ({ order, path, prepare, submit, saved, expected }) => {
+  let rows = []
+  await openImport([order], {
+    [tradesRead]: () => trades(...rows),
+    [`POST ${base}/${path}${pair}`]: () => {
+      rows = [saved]
+      return { success: false, error: 'Import outcome unknown' }
+    },
+  })
+  prepare()
+  change('Note (optional)', 'keep me')
+  await act(async () => { submit() })
+
+  expected()
+  expect(screen.getByText(/Import outcome unknown/)).toBeTruthy()
+  expect(screen.getByLabelText('Note (optional)').value).toBe('keep me')
+  expect(screen.getByRole('button', { name: /^Import (SELL|BUY) order / })).toBeTruthy()
+})

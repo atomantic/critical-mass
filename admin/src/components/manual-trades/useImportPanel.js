@@ -33,7 +33,7 @@ const newImportDraft = (order) => ({
  * an import still in flight keeps the submit button disabled when the
  * operator opens another order.
  */
-export function useImportPanel({ exchange, pairQuery, unaccountedOrders, onImported, disabled = false, operationLock, onFeedback }) {
+export function useImportPanel({ exchange, pairQuery, unaccountedOrders, onImported, onImportFailed, disabled = false, operationLock, onFeedback }) {
   const notify = useNotify()
   const [importDraft, setImportDraft] = useState(null) // the order being imported and its fields, or null
   const [importing, setImporting] = useState(false)
@@ -107,6 +107,8 @@ export function useImportPanel({ exchange, pairQuery, unaccountedOrders, onImpor
         } else {
           notify('error', message)
         }
+        // The server may have saved a tracked trade before failing.
+        onImportFailed()
       }
     } finally {
       importingRef.current = false

@@ -387,3 +387,23 @@ it('keeps the recovery submit focused and places one buy while it runs (#3727)',
   expect(submit.textContent).toBe('Place Recovery Buy')
   expect(document.activeElement).toBe(submit)
 })
+
+it('shows an unconfirmed recovery after a Retry recovery whose outcome is unknown (#3743)', async () => {
+  let trade = cancelledTrade()
+  await mount(() => trades(trade), {
+    [retry]: () => {
+      trade = cancelledTrade({ status: 'sell_recorded', buyOrderId: null, recoveryIntent: { clientOrderId: 'recovery-client-3' } })
+      return { success: false, error: 'Recovery buy outcome unknown' }
+    },
+  })
+  click(/^Retry recovery/)
+  change('Recovery Buy Limit Price (USDC)', '94000')
+  await act(async () => { click('Place Recovery Buy') })
+
+  expect(screen.getByText('Recovery unconfirmed')).toBeTruthy()
+  expect(screen.getByRole('alert').textContent).toMatch(/Recovery buy outcome unknown/)
+  expect(button(/^Check Status/)).toBeTruthy()
+  expect(screen.queryByRole('button', { name: /^Retry recovery/ })).toBeNull()
+  expect(screen.queryByRole('button', { name: /^Link replacement/ })).toBeNull()
+  expect(screen.queryByLabelText('Recovery Buy Limit Price (USDC)')).toBeNull()
+})

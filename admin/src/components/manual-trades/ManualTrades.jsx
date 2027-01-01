@@ -220,6 +220,13 @@ function ManualTrades({
     onReconciledRef.current = onReconciled
   }, [onReconciled])
 
+  // Re-reads the tracked list and tells the shell the fund's trades may have changed.
+  const refreshTracked = () => {
+    const read = fetchManualTrades()
+    onReconciledRef.current?.()
+    return read
+  }
+
   // The import panel and the per-row actions keep their state here, in the
   // part of the section that stays mounted while it is collapsed.
   const importPanel = useImportPanel({
@@ -235,15 +242,12 @@ function ManualTrades({
       setUnaccountedOrders(prev => prev.filter(o => !orderIds.includes(o.orderId)))
       onReconciledRef.current?.()
     },
+    onImportFailed: refreshTracked,
   })
   const tradeActions = useTradeActions({
     exchange,
     pairQuery,
-    onRefresh: () => {
-      const res = fetchManualTrades()
-      onReconciledRef.current?.()
-      return res
-    },
+    onRefresh: refreshTracked,
     onTradesChange: (update) => tracked.setData(current => current && { ...current, trades: update(current.trades) }),
     onHoldReads: holdTradesReads,
     disabled,
