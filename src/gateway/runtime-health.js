@@ -107,15 +107,18 @@ const interpretFundReply = (reply) => {
 /**
  * Probe one fund with an explicit pair and bounded timeout.
  * Falls back to `IPC_CHANNELS.REGIME_STATUS` only when an older engine
- * explicitly rejects `IPC_CHANNELS.REGIME_HEALTH` as an unsupported channel.
+ * explicitly rejects `IPC_CHANNELS.REGIME_HEALTH` as an unsupported channel,
+ * spending only the remaining per-fund timeout budget from a monotonic deadline.
  * @param {{request: Function}} ipc
  * @param {string} exchange
  * @param {string} pair
  * @param {number} timeoutMs
  * @param {{ channel: string }} [probeState]
+ * @param {() => number} [now]
  */
-const probeFund = async (ipc, exchange, pair, timeoutMs, probeState) => {
+const probeFund = async (ipc, exchange, pair, timeoutMs, probeState, now = () => performance.now()) => {
   const channel = probeState ? probeState.channel : IPC_CHANNELS.REGIME_HEALTH;
+  const deadline = now() + timeoutMs;
   let reply;
   try {
     reply = await ipc.request(channel, {}, exchange, pair, timeoutMs);
@@ -124,8 +127,17 @@ const probeFund = async (ipc, exchange, pair, timeoutMs, probeState) => {
       return probeErrorResult(exchange, pair, err);
     }
     if (probeState) probeState.channel = IPC_CHANNELS.REGIME_STATUS;
+    const remainingMs = Math.floor(deadline - now());
+    if (remainingMs <= 0) {
+      return makeTransportFailure(
+        exchange,
+        pair,
+        'timeout',
+        `IPC request timeout: ${IPC_CHANNELS.REGIME_STATUS} (${exchange})`,
+      );
+    }
     try {
-      reply = await ipc.request(IPC_CHANNELS.REGIME_STATUS, {}, exchange, pair, timeoutMs);
+      reply = await ipc.request(IPC_CHANNELS.REGIME_STATUS, {}, exchange, pair, remainingMs);
     } catch (fallbackErr) {
       return probeErrorResult(exchange, pair, fallbackErr);
     }
@@ -165,11 +177,13 @@ const summarizeExchange = (fundResults) => {
  * @param {() => Record<string, import('./gateway-features').FeatureHealth>} deps.getFeatureHealth
  * @param {number} [deps.timeoutMs]
  * @param {number} [deps.maxConcurrentProbes]
+ * @param {() => number} [deps.now]
  */
 const buildRuntimeHealth = async ({
   exchangeIPCMap, getConfiguredFunds, getRequiredFunds, getFeatureHealth,
   timeoutMs = DEFAULT_PROBE_TIMEOUT_MS,
   maxConcurrentProbes = DEFAULT_MAX_CONCURRENT_PROBES,
+  now = () => performance.now(),
 }) => {
   const configured = getConfiguredFunds().map(({ exchange, pair }) => ({ exchange, pair }));
   const requiredKeys = new Set(getRequiredFunds().map((f) => `${f.exchange}/${f.pair}`));
@@ -218,7 +232,7 @@ const buildRuntimeHealth = async ({
             results[index] = makeTransportFailure(name, pair, abortState.status, abortState.reason);
             continue;
           }
-          const result = await probeFund(ipc, name, pair, timeoutMs, probeState);
+          const result = await probeFund(ipc, name, pair, timeoutMs, probeState, now);
           results[index] = result;
           if (result.status === 'timeout' && !abortState.status) {
             abortState.status = 'timeout';
