@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { computeTooltipPosition, GAP, MARGIN } from '../tooltipPosition.mjs'
+import { getTopDialog } from './dialogStackStore'
 
 const WIDTHS = { 'w-52': 208, 'w-72': 288, 'w-80': 320 }
 export const HOVER_CLOSE_DELAY_MS = 180
@@ -45,11 +46,15 @@ export default function InfoTooltip({ tip, label = 'More information', align = '
     if (!open) return undefined
     const onKey = (e) => {
       if (e.key === 'Escape') {
-        e.preventDefault()
-        e.stopPropagation()
+        const enclosingDialog = triggerRef.current?.closest?.('dialog') ?? null
+        const isActiveLayer = enclosingDialog === getTopDialog()
+        if (isActiveLayer) {
+          e.preventDefault()
+          e.stopPropagation()
+        }
         clearCloseTimer()
         setOpen(false)
-        if (popupRef.current?.contains(document.activeElement)) {
+        if (isActiveLayer && popupRef.current?.contains(document.activeElement)) {
           triggerRef.current?.focus()
         }
       }

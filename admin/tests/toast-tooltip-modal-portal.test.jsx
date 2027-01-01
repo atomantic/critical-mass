@@ -247,4 +247,102 @@ describe('ToastProvider and InfoTooltip portaling into active ModalDialog', () =
     expect(dialog.contains(outsideTooltip)).toBe(false)
     expect(document.body.contains(outsideTooltip)).toBe(true)
   })
+
+  it('does not swallow Escape or steal focus when an outside tooltip is hidden behind a keyboard-opened modal', () => {
+    function Harness() {
+      const [open, setOpen] = useState(false)
+      return (
+        <div>
+          <InfoTooltip tip="Background help" label="Background help" />
+          <button type="button" onClick={() => setOpen(true)}>Open Modal</button>
+          {open && (
+            <ModalDialog labelledBy="kb-modal-title" onClose={() => setOpen(false)}>
+              <h2 id="kb-modal-title">Keyboard Modal</h2>
+              <button type="button" data-dialog-initial-focus onClick={() => setOpen(false)}>
+                Modal Action
+              </button>
+            </ModalDialog>
+          )}
+        </div>
+      )
+    }
+
+    render(<Harness />)
+
+    // Keyboard-activate the outside tooltip (no pointerdown).
+    const outsideTrigger = screen.getByRole('button', { name: 'Background help' })
+    outsideTrigger.focus()
+    fireEvent.click(outsideTrigger)
+    expect(screen.getByRole('tooltip').textContent).toContain('Background help')
+
+    // Tab to Open Modal and keyboard-activate it (no pointerdown).
+    const openModalButton = screen.getByRole('button', { name: 'Open Modal' })
+    openModalButton.focus()
+    fireEvent.click(openModalButton)
+
+    const dialog = screen.getByRole('dialog', { name: 'Keyboard Modal' })
+    const modalAction = within(dialog).getByRole('button', { name: 'Modal Action' })
+    expect(document.activeElement).toBe(modalAction)
+
+    // Escape on the modal's focused control must NOT be prevented or stopped by the background tooltip.
+    const onDialogKeyDown = vi.fn()
+    dialog.addEventListener('keydown', onDialogKeyDown)
+    const escapeEvent = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+    act(() => { modalAction.dispatchEvent(escapeEvent) })
+    dialog.removeEventListener('keydown', onDialogKeyDown)
+
+    expect(escapeEvent.defaultPrevented).toBe(false)
+    expect(onDialogKeyDown).toHaveBeenCalledTimes(1)
+    expect(screen.queryByRole('tooltip')).toBeNull()
+    expect(document.activeElement).toBe(modalAction)
+  })
+
+  it('does not swallow Escape or move focus when a parent modal tooltip is hidden behind a nested dialog', () => {
+    function NestedHarness() {
+      const [nestedOpen, setNestedOpen] = useState(false)
+      return (
+        <ModalDialog labelledBy="parent-modal-title" onClose={() => {}}>
+          <h2 id="parent-modal-title">Parent Modal</h2>
+          <InfoTooltip tip="Parent modal help" label="Parent help" />
+          <button type="button" onClick={() => setNestedOpen(true)}>Open Nested</button>
+          {nestedOpen && (
+            <ModalDialog labelledBy="nested-modal-title" onClose={() => setNestedOpen(false)}>
+              <h2 id="nested-modal-title">Nested Confirm</h2>
+              <button type="button" data-dialog-initial-focus onClick={() => setNestedOpen(false)}>
+                Keep Editing
+              </button>
+            </ModalDialog>
+          )}
+        </ModalDialog>
+      )
+    }
+
+    render(<NestedHarness />)
+
+    const parentDialog = screen.getByRole('dialog', { name: 'Parent Modal' })
+    const parentTipTrigger = within(parentDialog).getByRole('button', { name: 'Parent help' })
+    parentTipTrigger.focus()
+    fireEvent.click(parentTipTrigger)
+    expect(within(parentDialog).getByRole('tooltip').textContent).toContain('Parent modal help')
+
+    // Keyboard-activate nested dialog without pointerdown so the parent tooltip remains open behind it.
+    const openNestedBtn = within(parentDialog).getByRole('button', { name: 'Open Nested' })
+    openNestedBtn.focus()
+    fireEvent.click(openNestedBtn)
+
+    const nestedDialog = screen.getByRole('dialog', { name: 'Nested Confirm' })
+    const keepEditingBtn = within(nestedDialog).getByRole('button', { name: 'Keep Editing' })
+    expect(document.activeElement).toBe(keepEditingBtn)
+
+    const onNestedKeyDown = vi.fn()
+    nestedDialog.addEventListener('keydown', onNestedKeyDown)
+    const escapeEvent = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+    act(() => { keepEditingBtn.dispatchEvent(escapeEvent) })
+    nestedDialog.removeEventListener('keydown', onNestedKeyDown)
+
+    expect(escapeEvent.defaultPrevented).toBe(false)
+    expect(onNestedKeyDown).toHaveBeenCalledTimes(1)
+    expect(screen.queryByRole('tooltip')).toBeNull()
+    expect(document.activeElement).toBe(keepEditingBtn)
+  })
 })
