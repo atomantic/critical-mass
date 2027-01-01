@@ -76,8 +76,8 @@ describe('fetchFeedOutcome bounded transport', () => {
   });
 
   it('closes a non-OK streaming body without waiting for the feed timeout', async (t) => {
-    let onClosed;
-    const closed = new Promise((resolve) => { onClosed = resolve; });
+    /** @type {PromiseWithResolvers<void>} */
+    const { promise: closed, resolve: onClosed } = Promise.withResolvers();
     const server = await listen((req, res) => {
       res.writeHead(500, { 'Content-Type': 'application/rss+xml' });
       res.write('<rss>partial');

@@ -233,7 +233,9 @@ describe('entry spacing settings', () => {
     const { positionState, placed } = spaced({ entryMinGapPct: 1 }, { engineLocks });
     let record = () => {};
     const booking = engineLocks.withFillGate(async () => {
-      await new Promise((resolve) => { record = () => resolve(undefined); });
+      const { promise, resolve } = Promise.withResolvers();
+      record = () => resolve(undefined);
+      await promise;
       positionState.celestialBodies = [openBody(100, 'just-filled')];
     });
     assert.equal(await placed(), false, 'the filled order is no longer pending and has no position yet');
@@ -440,8 +442,9 @@ describe('createEntryEvaluator (issue #1980)', () => {
 
   it('holds every new entry while the entry lock is taken or a placement intent is unresolved', async () => {
     const { api, calls, live, locks } = make();
-    let release;
-    const held = locks.withEntryLock(() => new Promise((resolve) => { release = resolve; }));
+    /** @type {PromiseWithResolvers<void>} */
+    const { promise: entryGate, resolve: release } = Promise.withResolvers();
+    const held = locks.withEntryLock(() => entryGate);
     await api.evaluateEntryTrigger();
     assert.deepEqual(calls, []);
     release();

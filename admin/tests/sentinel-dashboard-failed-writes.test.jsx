@@ -181,7 +181,11 @@ describe('Sentinel dashboard failed writes', () => {
     openFeedsTab()
     let resolveWrite
     replyToApi.mockImplementation(async (url) => {
-      if (url === '/api/sentinel/config') return new Promise(resolve => { resolveWrite = resolve })
+      if (url === '/api/sentinel/config') {
+        const { promise, resolve } = Promise.withResolvers()
+        resolveWrite = resolve
+        return promise
+      }
       if (url === '/api/sentinel/status') return success(sentinelStatus)
       if (url.startsWith('/api/sentinel/alerts')) return success({ items: [sentinelAlert], total: 1 })
       return success()
@@ -348,7 +352,11 @@ describe('Sentinel configuration partial persistence', () => {
     // Hold a pre-write read, ignoring abort, to exercise the config revision fence.
     replyToApi.mockImplementation(async (url, options) => {
       if (url === '/api/sentinel/poll') return success()
-      if (url === '/api/sentinel/status') return new Promise(resolve => { resolveOldStatus = resolve })
+      if (url === '/api/sentinel/status') {
+        const { promise, resolve } = Promise.withResolvers()
+        resolveOldStatus = resolve
+        return promise
+      }
       return success({ items: [sentinelAlert], total: 1 })
     })
     fireEvent.click(screen.getByRole('button', { name: 'Force Poll' }))

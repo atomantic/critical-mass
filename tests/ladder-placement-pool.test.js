@@ -139,11 +139,8 @@ describe('bounded ladder placement pool, snapshot verify, and batch commit', () 
     let inFlight = 0;
     let maxInFlight = 0;
     let waveReleased = false;
-    /** @type {() => void} */
-    let releaseWave = () => {};
-    const firstWaveReady = new Promise((resolve) => {
-      releaseWave = () => resolve(undefined);
-    });
+    /** @type {PromiseWithResolvers<void>} */
+    const { promise: firstWaveReady, resolve: releaseWave } = Promise.withResolvers();
     const openBook = [];
     const adapter = exchangeAdapterFixture({
       name: EXCHANGE,
@@ -377,24 +374,15 @@ describe('bounded ladder placement pool, snapshot verify, and batch commit', () 
     let admitted = true;
     /** @type {Array<{price: number, admitted: boolean}>} */
     const invocations = [];
-    /** @type {() => void} */
-    let releaseFirstPost = () => {};
-    const firstPostStarted = new Promise((resolve) => {
-      releaseFirstPost = () => resolve(undefined);
-    });
-    /** @type {() => void} */
-    let finishFirstPost = () => {};
-    const firstPostGate = new Promise((resolve) => {
-      finishFirstPost = () => resolve(undefined);
-    });
+    /** @type {PromiseWithResolvers<void>} */
+    const { promise: firstPostStarted, resolve: releaseFirstPost } = Promise.withResolvers();
+    /** @type {PromiseWithResolvers<void>} */
+    const { promise: firstPostGate, resolve: finishFirstPost } = Promise.withResolvers();
     const openBook = [];
     // Each refused worker logs its halt after its intent has left the journal.
     let haltLogs = 0;
-    /** @type {() => void} */
-    let allQueuedHalted = () => {};
-    const queuedWorkersHalted = new Promise((resolve) => {
-      allQueuedHalted = () => resolve(undefined);
-    });
+    /** @type {PromiseWithResolvers<void>} */
+    const { promise: queuedWorkersHalted, resolve: allQueuedHalted } = Promise.withResolvers();
     const realLog = console.log;
     t.mock.method(console, 'log', (/** @type {any[]} */ ...args) => {
       if (String(args[0]).includes('Ladder halted before level') && ++haltLogs === 3) allQueuedHalted();

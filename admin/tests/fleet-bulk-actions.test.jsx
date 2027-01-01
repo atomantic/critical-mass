@@ -214,8 +214,7 @@ describe('Fleet bulk selection, action bar, confirmation dialog, and filtered cl
   })
 
   it('requires confirmation listing affected and skipped funds, sends one POST /api/regime/bulk, reconciles states, and shows inline partial-failure banner', async () => {
-    let resolveBulk
-    const bulkDeferred = new Promise((resolve) => { resolveBulk = resolve })
+    const { promise: bulkDeferred, resolve: resolveBulk } = Promise.withResolvers()
     const { bulkRequests } = setupFleetStatuses({
       onBulk: async (body, statusMap) => {
         statusMap['coinbase::BTC-USDC'] = makeStatus({ isRunning: false, healthMode: 'STOPPED', cyclesCompleted: 42 })

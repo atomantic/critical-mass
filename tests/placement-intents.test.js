@@ -300,10 +300,10 @@ describe('placement intent store', () => {
     });
     placementIntents.deferPlacementIntentRemoval(EXCHANGE, PAIR, staleIntent.id);
 
-    let signalWriteStarted;
-    const writeStarted = new Promise((resolve) => { signalWriteStarted = resolve; });
-    let releaseWrite;
-    const writeGate = new Promise((resolve) => { releaseWrite = resolve; });
+    /** @type {PromiseWithResolvers<void>} */
+    const { promise: writeStarted, resolve: signalWriteStarted } = Promise.withResolvers();
+    /** @type {PromiseWithResolvers<void>} */
+    const { promise: writeGate, resolve: releaseWrite } = Promise.withResolvers();
 
     const originalOpen = fs.promises.open.bind(fs.promises);
     let gated = false;

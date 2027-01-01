@@ -18,12 +18,6 @@ const baseConfig = {
   keywords: { critical: [], warning: [], info: [] },
 }
 
-const deferred = () => {
-  let resolve
-  const promise = new Promise(res => { resolve = res })
-  return { promise, resolve }
-}
-
 const Shell = ({ isSentinelRoute }) => (
   <BrowserRouter>
     <SentinelProvider isSentinelRoute={isSentinelRoute}>
@@ -157,7 +151,7 @@ describe('SentinelProvider route transitions and announcement ordering', () => {
   it('does not emit spurious screen-reader announcements on /sentinel when Sentinel is disabled and alerts resolve before status', async () => {
     fakeRealtime({ shared: true, startConnected: true })
     const now = new Date().toISOString()
-    const statusGate = deferred()
+    const statusGate = Promise.withResolvers()
 
     mockApi([
       'GET /api/sentinel/status',
@@ -200,7 +194,7 @@ describe('SentinelProvider route transitions and announcement ordering', () => {
   it('announces active alerts on /sentinel once status resolves enabled after alerts loaded first', async () => {
     fakeRealtime({ shared: true, startConnected: true })
     const now = new Date().toISOString()
-    const statusGate = deferred()
+    const statusGate = Promise.withResolvers()
 
     mockApi([
       'GET /api/sentinel/status',
@@ -500,7 +494,7 @@ describe('Sentinel partial snapshots and active-window changes', () => {
 
   it('announces known critical severity before a held dashboard page resolves', async () => {
     fakeRealtime({ shared: true, startConnected: true })
-    const pageGate = deferred()
+    const pageGate = Promise.withResolvers()
     const now = new Date().toISOString()
     mockApi(['GET /api/sentinel/status', 'GET /api/sentinel/alerts?limit=50'], async url => {
       if (url.endsWith('/status')) return jsonReply({

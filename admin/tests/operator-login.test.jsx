@@ -351,8 +351,7 @@ describe('OperatorLogin session expiry', () => {
   })
 
   it('coalesces overlapping unauthorized responses into one session probe', async () => {
-    let resolveProbe
-    const probe = new Promise((resolve) => { resolveProbe = resolve })
+    const { promise: probe, resolve: resolveProbe } = Promise.withResolvers()
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(sessionResponse({ required: true, authenticated: true }))
       .mockResolvedValueOnce(Response.json({ error: 'Unauthorized' }, { status: 401 }))
@@ -374,8 +373,7 @@ describe('OperatorLogin session expiry', () => {
   })
 
   it.each(['sign-in', 'bootstrap'])('ignores repeated %s submits while credentials are in flight', async (mode) => {
-    let resolveSubmit
-    const pending = new Promise((resolve) => { resolveSubmit = resolve })
+    const { promise: pending, resolve: resolveSubmit } = Promise.withResolvers()
     const bootstrap = mode === 'bootstrap'
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(sessionResponse({ required: true, authenticated: false, bootstrapRequired: bootstrap, bootstrapSecretRequired: bootstrap }))
@@ -433,10 +431,10 @@ describe('OperatorLogin session expiry', () => {
   })
 
   it('leaves focus on a button the operator moved to while sign-in was pending', async () => {
-    let resolveSubmit
+    const { promise: pendingSubmit, resolve: resolveSubmit } = Promise.withResolvers()
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(sessionResponse())
-      .mockReturnValueOnce(new Promise(resolve => { resolveSubmit = resolve }))
+      .mockReturnValueOnce(pendingSubmit)
     mockApi(['GET /api/auth/session', 'POST /api/auth/session'], fetchMock)
     render(<OperatorLogin><p>Private controls</p></OperatorLogin>)
     const password = await screen.findByLabelText('Password')

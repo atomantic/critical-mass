@@ -125,14 +125,17 @@ describe('SIGUSR1 reload during an in-flight fill booking (issue #1407)', () => 
   it('defers while a partial body-TP fill awaits its re-place, and the booking is persisted when the handler completes', async () => {
     /** @type {(v: any) => void} */
     let releasePlacement = () => {};
-    let placementStarted = /** @type {(v?: any) => void} */ (() => {});
-    const placementReached = new Promise((resolve) => { placementStarted = resolve; });
+    /** @type {PromiseWithResolvers<void>} */
+    const { promise: placementReached, resolve: placementStarted } = Promise.withResolvers();
     const { eng, pair } = makeEngine(
       { getOrderFills: async (orderId) => (orderId === 'tp-a' ? [rawFill('sell', 'tp-a', 'tp-a-t1', 0.3, 2600)] : []) },
       {
         placeBodyTpOrder: () => {
           placementStarted();
-          return new Promise((resolve) => { releasePlacement = resolve; });
+          /** @type {PromiseWithResolvers<any>} */
+          const { promise, resolve } = Promise.withResolvers();
+          releasePlacement = resolve;
+          return promise;
         },
       }
     );

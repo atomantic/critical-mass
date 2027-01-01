@@ -905,8 +905,8 @@ describe('advancing retry books earlier unsettled tranches (#1021)', () => {
     await eng._test.handleOrderFill(status(orderId, [a]));
 
     // Hold B's TP cancellation open while C's pass starts for the same order.
-    let releaseCancel;
-    const cancelHeld = new Promise(resolve => { releaseCancel = resolve; });
+    /** @type {PromiseWithResolvers<void>} */
+    const { promise: cancelHeld, resolve: releaseCancel } = Promise.withResolvers();
     let held = false;
     eng._test.setOrderExecutor(makeExecutor({
       cancelBodyTpOrder: async () => {

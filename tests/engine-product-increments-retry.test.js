@@ -103,7 +103,9 @@ it('does not stack retries while a previous one is still outstanding', async (t)
     getProductIncrements: () => {
       calls++;
       if (calls === 1) return Promise.reject(new Error('down'));
-      return new Promise((resolve) => { release = () => resolve(INCREMENTS); });
+      const { promise, resolve } = Promise.withResolvers();
+      release = () => resolve(INCREMENTS);
+      return promise;
     },
   };
   const { ticks } = await startEngine('__test2596_inflight__', adapter);

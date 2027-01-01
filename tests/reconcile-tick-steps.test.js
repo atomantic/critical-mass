@@ -64,8 +64,8 @@ describe('reconcileTick steps (issue #1610)', () => {
   });
 
   it('reconcileTick holds the lock until a slow step settles', async () => {
-    let release;
-    const gate = new Promise((r) => { release = r; });
+    /** @type {PromiseWithResolvers<void>} */
+    const { promise: gate, resolve: release } = Promise.withResolvers();
     let settled = false;
     const eng = makeEngine({
       executor: { checkPendingOrderFills: async () => { await gate; settled = true; return { polled: 0, filled: 0, cancelled: 0 }; } },

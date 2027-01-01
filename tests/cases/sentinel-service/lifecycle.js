@@ -5,12 +5,6 @@ const os = require('node:os');
 
 const { createSentinelService } = require('../../../src/sentinel/sentinel-service');
 
-const makeDeferred = () => {
-  let resolve;
-  const promise = new Promise((done) => { resolve = done; });
-  return { promise, resolve };
-};
-
 const makeService = (fetchAllFeeds) => {
   const emitted = [];
   const writes = [];
@@ -59,7 +53,7 @@ describe('Sentinel poll lifecycle fencing', () => {
   });
 
   it('coalesces overlapping polls in the same lifecycle', async (t) => {
-    const deferred = makeDeferred();
+    const deferred = Promise.withResolvers();
     let fetchCount = 0;
     const { service } = makeService(() => {
       fetchCount++;
@@ -77,7 +71,7 @@ describe('Sentinel poll lifecycle fencing', () => {
   });
 
   it('does not commit or emit results from a poll that finishes after stop', async () => {
-    const deferred = makeDeferred();
+    const deferred = Promise.withResolvers();
     const { service, emitted, writes } = makeService(() => deferred.promise);
     service.start();
 
@@ -93,7 +87,7 @@ describe('Sentinel poll lifecycle fencing', () => {
   });
 
   it('does not count a stale fetch rejection after stop as a current service error', async () => {
-    const deferred = makeDeferred();
+    const deferred = Promise.withResolvers();
     const { service } = makeService(() => deferred.promise);
     service.start();
 
@@ -392,8 +386,10 @@ describe('Sentinel AI classification status', () => {
 
   it('ignores a failure from a call still in flight when AI is disabled', async () => {
     const { service, setEnabled, hold } = makeAiService();
-    const gate = makeDeferred();
-    const called = makeDeferred();
+    /** @type {PromiseWithResolvers<void>} */
+    const gate = Promise.withResolvers();
+    /** @type {PromiseWithResolvers<void>} */
+    const called = Promise.withResolvers();
     hold(gate, called.resolve);
     const poll = service.forcePoll();
     await called.promise;

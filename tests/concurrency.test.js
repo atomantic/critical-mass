@@ -3,23 +3,6 @@ const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const { mapWithConcurrency, mapWithConcurrencySettled } = require('../src/concurrency');
 
-/**
- * Create a manually controlled deferred promise for deterministic concurrency tests.
- * @template T
- * @returns {{ promise: Promise<T>, resolve: (value: T) => void, reject: (reason?: any) => void }}
- */
-const createDeferred = () => {
-  /** @type {(value: T) => void} */
-  let resolve = () => {};
-  /** @type {(reason?: any) => void} */
-  let reject = () => {};
-  const promise = new Promise((res, rej) => {
-    resolve = res;
-    reject = rej;
-  });
-  return { promise, resolve, reject };
-};
-
 const flushMicrotasks = async () => {
   await new Promise((resolve) => setImmediate(resolve));
 };
@@ -36,8 +19,8 @@ describe('mapWithConcurrency', () => {
   });
 
   it('preserves input order even when later items resolve before earlier items', async () => {
-    /** @type {Array<ReturnType<typeof createDeferred<string>>>} */
-    const gates = [createDeferred(), createDeferred(), createDeferred()];
+    /** @type {Array<PromiseWithResolvers<string>>} */
+    const gates = [Promise.withResolvers(), Promise.withResolvers(), Promise.withResolvers()];
     const seenIndices = [];
 
     const run = mapWithConcurrency(['a', 'b', 'c'], 3, async (item, index) => {
@@ -86,8 +69,8 @@ describe('mapWithConcurrency', () => {
   it('stops scheduling new work on error, drains in-flight workers, and rethrows firstError', async () => {
     const firstErr = new Error('boom-first');
     const secondErr = new Error('boom-second');
-    /** @type {Array<ReturnType<typeof createDeferred<string>>>} */
-    const gates = [createDeferred(), createDeferred(), createDeferred(), createDeferred()];
+    /** @type {Array<PromiseWithResolvers<string>>} */
+    const gates = [Promise.withResolvers(), Promise.withResolvers(), Promise.withResolvers(), Promise.withResolvers()];
     const started = [];
     let worker1Settled = false;
 
@@ -135,8 +118,8 @@ describe('mapWithConcurrencySettled', () => {
 
   it('records fulfilled, rejected, and skipped items in input order during error draining', async () => {
     const err = new Error('fail-item-0');
-    /** @type {Array<ReturnType<typeof createDeferred<string>>>} */
-    const gates = [createDeferred(), createDeferred()];
+    /** @type {Array<PromiseWithResolvers<string>>} */
+    const gates = [Promise.withResolvers(), Promise.withResolvers()];
     const started = [];
 
     const run = mapWithConcurrencySettled(['x', 'y', 'z'], 2, async (item, index) => {
@@ -164,8 +147,8 @@ describe('mapWithConcurrencySettled', () => {
 
   it('stops scheduling new items when shouldContinue returns false and drains active workers', async () => {
     let active = true;
-    /** @type {Array<ReturnType<typeof createDeferred<string>>>} */
-    const gates = [createDeferred(), createDeferred(), createDeferred(), createDeferred()];
+    /** @type {Array<PromiseWithResolvers<string>>} */
+    const gates = [Promise.withResolvers(), Promise.withResolvers(), Promise.withResolvers(), Promise.withResolvers()];
     const started = [];
 
     const run = mapWithConcurrencySettled(

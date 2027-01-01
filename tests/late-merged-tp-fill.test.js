@@ -399,7 +399,9 @@ describe('a late sale that changes a body another action is waiting on', () => {
     const parked = [];
     const cancel = t.executor.cancelBodyTpOrder;
     t.executor.cancelBodyTpOrder = async (bodyId, id) => {
-      await new Promise((resolve) => { parked.push(() => resolve(undefined)); });
+      const { promise, resolve } = Promise.withResolvers();
+      parked.push(() => resolve(undefined));
+      await promise;
       return cancel(bodyId, id);
     };
     const waitFor = async (/** @type {number} */ count) => {

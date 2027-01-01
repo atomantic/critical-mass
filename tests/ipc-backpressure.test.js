@@ -243,7 +243,11 @@ it('serves an RPC reply over 8 MiB without dropping the socket or sibling reques
     setImmediate(() => server.broadcast('regime:tick', { tick: 1 }));
     return { success: true, big };
   });
-  server.onRequest('control:read', () => new Promise((resolve) => { releaseSlow = () => resolve({ alive: true }); }));
+  server.onRequest('control:read', () => {
+    const { promise, resolve } = Promise.withResolvers();
+    releaseSlow = () => resolve({ alive: true });
+    return promise;
+  });
   let disconnects = 0;
   const events = [];
   const client = createIPCClient(`ws://127.0.0.1:${port}`, 'large-reply', {

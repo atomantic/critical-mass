@@ -132,8 +132,7 @@ it('updates the live-region content node for a new alert with an unchanged human
 it('lets a change that arrives mid-read supersede the in-flight read', async () => {
   vi.useFakeTimers()
   setAlerts([])
-  let release
-  const gate = new Promise(resolve => { release = resolve })
+  const { promise: gate, resolve: release } = Promise.withResolvers()
   const reads = []
   apiGet.mockImplementation(async url => {
     reads.push(url)

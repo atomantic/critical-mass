@@ -10,18 +10,13 @@ const ok = data => Response.json(data)
 const alert = (id, title) => ({ id: String(id), title, severity: 'critical' })
 const trade = (id, note) => ({ id, note, date: '2026-10-22', cost: 10, returnAmount: 20 })
 const page = (items, total = items.length) => ({ success: true, items, total, summary: { count: total, wins: total, totalCost: total * 10, totalReturn: total * 20 } })
-function heldPage() {
-  let resolve, reject
-  const promise = new Promise((yes, no) => { resolve = yes; reject = no })
-  return { promise, resolve, reject }
-}
 async function release(held, response) { await act(async () => { held.resolve(response); await held.promise }) }
 
 const tradesPage0 = 'GET /api/updown/trades?order=desc&limit=50&offset=0'
 const tradesPage1 = 'GET /api/updown/trades?order=desc&limit=50&offset=1'
 
 it('keeps a post-save list and summary when the old mount page ignores abort', async () => {
-  const held = heldPage()
+  const held = Promise.withResolvers()
   let reads = 0, signal
   mockApi([
     tradesPage0,
@@ -47,7 +42,7 @@ it('keeps a post-save list and summary when the old mount page ignores abort', a
 })
 
 it('aborts an in-flight Sentinel Load more request on unmount and consumes an abort rejection', async () => {
-  const pending = heldPage()
+  const pending = Promise.withResolvers()
   let signal
   mockApi([
     'GET /api/sentinel/alerts?limit=50',
@@ -74,7 +69,7 @@ it('aborts an in-flight Sentinel Load more request on unmount and consumes an ab
 })
 
 it('aborts an in-flight trade Load more request on unmount and consumes its abort rejection', async () => {
-  const held = heldPage()
+  const held = Promise.withResolvers()
   let loadMoreSignal
   mockApi([tradesPage0, tradesPage1], (url, options) => {
     if (url.includes('offset=1')) {
@@ -95,7 +90,7 @@ it('aborts an in-flight trade Load more request on unmount and consumes its abor
 })
 
 it('clearing alerts invalidates a later page of a refresh even when it ignores abort', async () => {
-  const held = heldPage()
+  const held = Promise.withResolvers()
   let page2Reads = 0, signal
   mockApi([
     'DELETE /api/sentinel/alerts',
@@ -131,7 +126,7 @@ it('clearing alerts invalidates a later page of a refresh even when it ignores a
 })
 
 it('unmount aborts a held post-delete refresh as well as initial reads', async () => {
-  const held = heldPage()
+  const held = Promise.withResolvers()
   let reads = 0, signal
   const existing = trade(1, 'Existing trade')
   mockApi([
@@ -157,7 +152,7 @@ it('unmount aborts a held post-delete refresh as well as initial reads', async (
 })
 
 it('an obsolete page cannot clear a newer trade read error or finish its loading state', async () => {
-  const held = heldPage()
+  const held = Promise.withResolvers()
   let reads = 0, signal
   mockApi([
     tradesPage0,

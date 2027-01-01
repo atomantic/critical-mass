@@ -194,8 +194,7 @@ describe('useCandleData display limit and live candle preservation', () => {
   })
 
   it('does not replace newer live observations with older values on late historical reply', async () => {
-    let resolveFetch
-    const delayedFetch = new Promise(resolve => { resolveFetch = resolve })
+    const { promise: delayedFetch, resolve: resolveFetch } = Promise.withResolvers()
     mockApi(['GET /api/updown/candles?tf=1m'], () => delayedFetch)
 
     let props = {
@@ -524,18 +523,18 @@ describe('useCandleData display limit and live candle preservation', () => {
             },
           }, { headers: new Headers({ 'content-type': 'application/json' }) })
       }
-      return new Promise(res => {
-        resolveRefreshFetch = () => res(Response.json({
-            success: true,
-            candles: {
-              '1m': [
-                { timestamp: 0, open: 100, high: 105, low: 95, close: 100, volume: 10 },
-                // Stale server snapshot taken while candle was unfinished
-                { timestamp: 60_000, open: 100, high: 125, low: 95, close: 105, volume: 15 },
-              ],
-            },
-          }, { headers: new Headers({ 'content-type': 'application/json' }) }))
-      })
+      const { promise, resolve } = Promise.withResolvers()
+      resolveRefreshFetch = () => resolve(Response.json({
+        success: true,
+        candles: {
+          '1m': [
+            { timestamp: 0, open: 100, high: 105, low: 95, close: 100, volume: 10 },
+            // Stale server snapshot taken while candle was unfinished
+            { timestamp: 60_000, open: 100, high: 125, low: 95, close: 105, volume: 15 },
+          ],
+        },
+      }, { headers: new Headers({ 'content-type': 'application/json' }) }))
+      return promise
     })
 
     let props = {
@@ -725,7 +724,7 @@ describe('silent history re-reads', () => {
   it('ignores a slow initial read that fails after a newer re-read succeeded', async () => {
     let failFirst
     const fetchMock = vi.fn()
-      .mockImplementationOnce(() => new Promise(resolve => { failFirst = resolve }))
+      .mockImplementationOnce(() => { const { promise, resolve } = Promise.withResolvers(); failFirst = resolve; return promise })
       .mockImplementation(async () => answer([bar(540_000, 100, 10)]))
     const { result, tick } = await mount(fetchMock)
 

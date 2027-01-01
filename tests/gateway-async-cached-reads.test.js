@@ -300,15 +300,18 @@ describe('gateway async cached reads', () => {
       fs.writeFileSync(statePath, JSON.stringify({ held: oldHeld }));
       const held = createUpDipHeld({ statePath, readJSON, writeJSON, getCandles: () => [], getHalfSpread: () => 0, clock: () => NOW });
       let releaseRead;
-      let sawRead;
       let delayed = false;
-      const readStarted = new Promise((resolve) => { sawRead = resolve; });
+      /** @type {PromiseWithResolvers<void>} */
+      const { promise: readStarted, resolve: sawRead } = Promise.withResolvers();
       const originalRead = fs.promises.readFile.bind(fs.promises);
       t.mock.method(fs.promises, 'readFile', async (...args) => {
         if (args[0] !== statePath || delayed) return originalRead(...args);
         delayed = true;
         sawRead();
-        await new Promise((resolve) => { releaseRead = resolve; });
+        /** @type {PromiseWithResolvers<void>} */
+        const { promise: readGate, resolve } = Promise.withResolvers();
+        releaseRead = resolve;
+        await readGate;
         return JSON.stringify({ held: oldHeld });
       });
       const latest = { at: NOW, features: { price: 61375 } };

@@ -176,19 +176,21 @@ it('keeps dirty settings across refreshes and ignores a status read that predate
       const snapshot = { ...status, config: current }
       if (holdRead) {
         holdRead = false
-        return new Promise(resolve => { finishRead = () => resolve(ok(snapshot)) })
+        const { promise, resolve } = Promise.withResolvers()
+        finishRead = () => resolve(ok(snapshot))
+        return promise
       }
       return ok(snapshot)
     }
     if (url === '/api/arbitrage/config' && options.method === 'PUT') {
       const updates = JSON.parse(options.body)
       writes(updates)
-      return new Promise(resolve => {
-        finishWrite = () => {
-          current = { ...current, ...updates }
-          resolve(ok({ config: current }))
-        }
-      })
+      const { promise, resolve } = Promise.withResolvers()
+      finishWrite = () => {
+        current = { ...current, ...updates }
+        resolve(ok({ config: current }))
+      }
+      return promise
     }
     return defaultRead(url, options)
   })
@@ -338,9 +340,11 @@ it('confirms clearing history and serializes the delete while it is pending', as
   const closed = { ...opportunity, id: 'closed-1', status: 'closed' }
   let items = [opportunity, closed]
   replyToApi.mockImplementation(async (url, options) => {
-    if (options?.method === 'DELETE') return new Promise(resolve => {
+    if (options?.method === 'DELETE') {
+      const { promise, resolve } = Promise.withResolvers()
       finish = () => { items = [opportunity]; resolve(ok({ success: true })) }
-    })
+      return promise
+    }
     if (url === '/api/arbitrage/status') return ok(status)
     if (url === '/api/arbitrage/snapshot') return ok(snapshot)
     return ok({ success: true, items })

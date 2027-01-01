@@ -453,9 +453,9 @@ describe('switchPriceSource', () => {
   it('switch refuses while a journal append is still running', async t => {
     const h = harness(t, { state: coinbaseState, journalDrainMs: 20 })
     await h.service.start()
-    /** @type {() => void} */
-    let finishAppend = () => {}
-    const append = trackPendingWrite(JOURNAL_WRITE_LABEL, () => new Promise((resolve) => { finishAppend = () => resolve(undefined) }))
+    /** @type {PromiseWithResolvers<void>} */
+    const { promise: appendGate, resolve: finishAppend } = Promise.withResolvers()
+    const append = trackPendingWrite(JOURNAL_WRITE_LABEL, () => appendGate)
     t.after(async () => { finishAppend(); await append })
     const before = readTree(h.scorecardDir)
 
@@ -661,7 +661,9 @@ describe('resetPaperBook', () => {
     const upDipBooks = { main: { reset: () => {
       calls++
       if (calls > 1) return { archivePath: '/a', summary: { book: 'main' } }
-      return new Promise((resolve, reject) => { rejectFirst = reject })
+      const { promise, reject } = Promise.withResolvers()
+      rejectFirst = reject
+      return promise
     } } }
     const h = harness(t, { state: coinbaseState, upDipBooks })
     await h.service.start()

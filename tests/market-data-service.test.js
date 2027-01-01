@@ -862,12 +862,10 @@ describe('startMarketDataService stop-during-start cancellation (issue #415)', (
    * @returns {{ started: Promise<any>, reached: Promise<void>, release: () => void }}
    */
   const beginGatedStart = () => {
-    /** @type {() => void} */
-    let release;
-    /** @type {() => void} */
-    let markReached;
-    const gate = new Promise((resolve) => { release = /** @type {any} */ (resolve); });
-    const reached = new Promise((resolve) => { markReached = /** @type {any} */ (resolve); });
+    /** @type {PromiseWithResolvers<void>} */
+    const { promise: gate, resolve: release } = Promise.withResolvers();
+    /** @type {PromiseWithResolvers<void>} */
+    const { promise: reached, resolve: markReached } = Promise.withResolvers();
 
     currentAdapter = {
       loadCredentials: () => ({ apiKey: 'k', apiSecret: 's' }),
@@ -1077,9 +1075,8 @@ describe('startMarketDataService rejected start (issue #3612)', () => {
 
   it('every caller sharing the in-flight promise receives the same rejection', async () => {
     const boom = new Error('start failed');
-    /** @type {() => void} */
-    let fail;
-    const gate = new Promise((_resolve, reject) => { fail = () => reject(boom); });
+    const { promise: gate, reject } = Promise.withResolvers();
+    const fail = () => reject(boom);
     const { registry, created } = makeRegistry([{ start: () => gate }]);
 
     const first = registry.startMarketDataService(EXCHANGE);

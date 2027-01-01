@@ -304,15 +304,16 @@ describe('getUnaccountedFills size coverage and external orders', () => {
     let notifyReadStarted = null;
 
     mock.method(fakeCoinbaseAdapter, 'getReconciliationFills', async () => {
-      await new Promise((resolve) => {
-        releaseRead = () => resolve(undefined);
-        if (notifyReadStarted) notifyReadStarted();
-      });
+      const { promise, resolve } = Promise.withResolvers();
+      releaseRead = () => resolve(undefined);
+      if (notifyReadStarted) notifyReadStarted();
+      await promise;
       // Plain array (no coveredThrough), snapshot omits the concurrent same-order fill booked while pending.
       return [oldMissing, exactMatchAfterStart];
     });
 
-    const readStarted = new Promise((resolve) => { notifyReadStarted = () => resolve(undefined); });
+    const { promise: readStarted, resolve: resolveReadStarted } = Promise.withResolvers();
+    notifyReadStarted = () => resolveReadStarted(undefined);
     const pendingScan = getUnaccountedFills('coinbase', ledgerOf(ledgerRows), null, {
       startDate: new Date(oldMissingTs - 60_000).toISOString(),
       pair: 'BTC-USDC',
@@ -362,15 +363,16 @@ describe('getUnaccountedFills size coverage and external orders', () => {
     let notifyReadStarted = null;
 
     mock.method(fakeCoinbaseAdapter, 'getReconciliationFills', async () => {
-      await new Promise((resolve) => {
-        releaseRead = () => resolve(undefined);
-        if (notifyReadStarted) notifyReadStarted();
-      });
+      const { promise, resolve } = Promise.withResolvers();
+      releaseRead = () => resolve(undefined);
+      if (notifyReadStarted) notifyReadStarted();
+      await promise;
       // Plain array without coveredThrough: omits concurrent same-ms fill on ord-same-ms.
       return [oldMissing, exactMatchAtStart];
     });
 
-    const readStarted = new Promise((resolve) => { notifyReadStarted = () => resolve(undefined); });
+    const { promise: readStarted, resolve: resolveReadStarted } = Promise.withResolvers();
+    notifyReadStarted = () => resolveReadStarted(undefined);
     const pendingScan = getUnaccountedFills('coinbase', ledgerOf(ledgerRows), null, {
       startDate: new Date(oldMissingTs - 60_000).toISOString(),
       pair: 'BTC-USDC',

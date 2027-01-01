@@ -480,8 +480,7 @@ describe('createOperatorActions (issue #1978)', () => {
   });
 
   it('extendBody holds one in-flight slot per body until the TP is re-placed', async () => {
-    let releaseTp;
-    const tpGate = new Promise((resolve) => { releaseTp = resolve; });
+    const { promise: tpGate, resolve: releaseTp } = Promise.withResolvers();
     const { api, positionState } = make({ placeBodyTpWithRetry: () => tpGate });
     const grown = body('buy-1', 0.01, 100);
     positionState.celestialBodies = [grown];

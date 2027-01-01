@@ -176,10 +176,8 @@ describe('scripts/test.js runner lifecycle', { concurrency: 2 }, () => {
       spawned.add(proc);
       let out = '';
       let err = '';
-      let notifyReady;
-      let notifySignal;
-      const signalled = new Promise((resolve) => { notifySignal = resolve; });
-      const ready = new Promise((resolve) => { notifyReady = resolve; });
+      const { promise: signalled, resolve: notifySignal } = Promise.withResolvers();
+      const { promise: ready, resolve: notifyReady } = Promise.withResolvers();
       proc.stdout.on('data', (chunk) => {
         out += chunk;
         const match = out.match(/READY (\S+)/);

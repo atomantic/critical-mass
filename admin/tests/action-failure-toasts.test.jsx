@@ -99,7 +99,9 @@ it('handleResumeDrawdown guards double-submit, keeps modal open with inline erro
   let postCount = 0
   mockApi(['POST /api/coinbase/regime/resume-drawdown'], () => {
     postCount++
-    return new Promise(resolve => { resolvePost = resolve })
+    const { promise, resolve } = Promise.withResolvers()
+    resolvePost = resolve
+    return promise
   })
   const { result } = renderHook(() => useRegimeDashboardActions({
     exchange: 'coinbase', pairQuery: '', addToast,
@@ -140,7 +142,11 @@ it('handleRollUp toggles busy state, refreshes status/fills without a success to
   const fetchStatus = vi.fn()
   const fetchFills = vi.fn()
   let resolvePost
-  mockApi(['POST /api/coinbase/regime/rollup-body'], () => new Promise(resolve => { resolvePost = resolve }))
+  mockApi(['POST /api/coinbase/regime/rollup-body'], () => {
+    const { promise, resolve } = Promise.withResolvers()
+    resolvePost = resolve
+    return promise
+  })
   const { result } = renderHook(() => useRegimeDashboardActions({
     exchange: 'coinbase', pairQuery: '', addToast,
     fetchStatus, fetchConfig: vi.fn(), fetchFills,
@@ -182,7 +188,11 @@ it('handleCollapseAll toggles busy state, emits success/error toasts, and clears
   const fetchStatus = vi.fn()
   const fetchFills = vi.fn()
   let resolvePost
-  mockApi(['POST /api/coinbase/regime/rollup-all'], () => new Promise(resolve => { resolvePost = resolve }))
+  mockApi(['POST /api/coinbase/regime/rollup-all'], () => {
+    const { promise, resolve } = Promise.withResolvers()
+    resolvePost = resolve
+    return promise
+  })
   const { result } = renderHook(() => useRegimeDashboardActions({
     exchange: 'coinbase', pairQuery: '', addToast,
     fetchStatus, fetchConfig: vi.fn(), fetchFills,
@@ -230,7 +240,9 @@ it('handleSplitTp guards re-entry, keeps modal open with inline error on failure
   let postCount = 0
   mockApi(['POST /api/coinbase/regime/split-body'], () => {
     postCount++
-    return new Promise(resolve => { resolvePost = resolve })
+    const { promise, resolve } = Promise.withResolvers()
+    resolvePost = resolve
+    return promise
   })
   const { result } = renderHook(() => useRegimeDashboardActions({
     exchange: 'coinbase', pairQuery: '', addToast,

@@ -10,16 +10,6 @@ import { renderWithToasts } from './renderWithToasts'
 import { fakeRealtime } from './fixtures/fakeRealtime'
 import { jsonReply, mockApi } from './fixtures/vitestApi'
 
-const deferred = () => {
-  let resolve
-  let reject
-  const promise = new Promise((res, rej) => {
-    resolve = res
-    reject = rej
-  })
-  return { promise, resolve, reject }
-}
-
 const nowSec = Math.floor(Date.now() / 1000)
 const sampleCandles = Array.from({ length: 5 }, (_, i) => ({
   time: nowSec - (5 - i) * 60,
@@ -128,7 +118,7 @@ describe('useCandleData overlay error and silent background rereads', () => {
 
 describe('BTCPriceChart fixed-height shell and overlay retry banner', () => {
   it('reserves minHeight matching height + footer during loading, error, and empty states', async () => {
-    const pending = deferred()
+    const pending = Promise.withResolvers()
     mockApi(['GET /api/updown/candles?tf=15m&overlay=false'], () => pending.promise)
 
     const { container, rerender } = render(
@@ -203,7 +193,7 @@ describe('BTCPriceChart fixed-height shell and overlay retry banner', () => {
 
 describe('CapitalAdjust mid-flight guards', () => {
   it('blocks Escape, Cancel, and rapid double-Enter while saveFundConfig is pending', async () => {
-    const saveDeferred = deferred()
+    const saveDeferred = Promise.withResolvers()
     const putMock = vi.fn(() => saveDeferred.promise)
     mockApi(['PUT /api/coinbase/config?pair=BTC-USD'], putMock)
 
@@ -253,8 +243,8 @@ describe('CapitalAdjust mid-flight guards', () => {
 
 describe('FillRecalculation mid-flight guards', () => {
   it('blocks close/Cancel during apply and prevents duplicate API calls on rapid clicks', async () => {
-    const previewDeferred = deferred()
-    const applyDeferred = deferred()
+    const previewDeferred = Promise.withResolvers()
+    const applyDeferred = Promise.withResolvers()
     const postMock = vi.fn(async (_url, init) => {
       const body = JSON.parse(init.body)
       return body.apply ? applyDeferred.promise : previewDeferred.promise
@@ -371,8 +361,8 @@ describe('FillRecalculation mid-flight guards', () => {
   })
 
   it('keeps recalculating locked until post-apply fetchStatus and fetchFills settle', async () => {
-    const statusDeferred = deferred()
-    const fillsDeferred = deferred()
+    const statusDeferred = Promise.withResolvers()
+    const fillsDeferred = Promise.withResolvers()
     const postMock = vi.fn(async (_url, init) => {
       const body = JSON.parse(init.body)
       if (!body.apply) {
@@ -427,7 +417,7 @@ describe('FillRecalculation mid-flight guards', () => {
 
 describe('AIProviders sample locks and card action spinners', () => {
   it('disables Load Samples and Load Sample Providers while loadingSamples is true', async () => {
-    const samplesDeferred = deferred()
+    const samplesDeferred = Promise.withResolvers()
     let samplesCalls = 0
     mockApi([
       'GET /api/providers',
@@ -461,10 +451,10 @@ describe('AIProviders sample locks and card action spinners', () => {
   })
 
   it('shows Button loading spinners on Refresh, Disable, Set Default, and Delete while pending', async () => {
-    const refreshDeferred = deferred()
-    const toggleDeferred = deferred()
-    const activeDeferred = deferred()
-    const deleteDeferred = deferred()
+    const refreshDeferred = Promise.withResolvers()
+    const toggleDeferred = Promise.withResolvers()
+    const activeDeferred = Promise.withResolvers()
+    const deleteDeferred = Promise.withResolvers()
 
     mockApi([
       'GET /api/providers',

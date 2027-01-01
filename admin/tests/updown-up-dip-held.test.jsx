@@ -38,8 +38,8 @@ it('shows the server reason when a fill is rejected', async () => {
 })
 
 it('shows Tracking... while saving a tracked fill', async () => {
-  let finish
-  api.put.mockReturnValue(new Promise(resolve => { finish = resolve }))
+  const { promise: pending, resolve: finish } = Promise.withResolvers()
+  api.put.mockReturnValue(pending)
   render(<UpDipHeld held={null} contract={contract} onChange={() => {}} />)
   fireEvent.change(screen.getByLabelText(/total cost/i), { target: { value: '751.99' } })
   fireEvent.click(screen.getByRole('button', { name: /track for up dip exit advice/i }))
@@ -49,8 +49,8 @@ it('shows Tracking... while saving a tracked fill', async () => {
 })
 
 it('shows the exit call on the operator contract and clears it after confirmation', async () => {
-  let finish
-  api.del.mockReturnValue(new Promise(resolve => { finish = resolve }))
+  const { promise: pending, resolve: finish } = Promise.withResolvers()
+  api.del.mockReturnValue(pending)
   const onChange = vi.fn()
   render(<UpDipHeld held={held} onChange={onChange} />)
   expect(screen.getByTestId('up-dip-held').textContent).toContain('Exit position')

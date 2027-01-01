@@ -107,8 +107,7 @@ const createHarness = (exchange = 'coinbase', failFirst = false, stopped = false
     socket.emit('message', protocol.serialize(protocol.createMessage(type, channel, payload, { exchange, pair: 'BTC-USD' })));
     return socket.frames;
   };
-  let finishFund;
-  const fundStarted = new Promise((resolve) => { finishFund = resolve; });
+  const { promise: fundStarted, resolve: finishFund } = Promise.withResolvers();
   let pageRows = Array.from({ length: 250 }, (_, i) => ({ tradeId: `t${i}`, orderId: `o${i}`, timestamp: i + 1, side: 'buy', size: 0.01, price: 10, quoteAmount: 0.1 }));
   const ledgerPath = path.join(os.tmpdir(), `critical-mass-engine-ledger-${process.pid}-${Math.random()}.json`);
   fs.writeFileSync(ledgerPath, 'initial-ledger');

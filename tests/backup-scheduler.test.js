@@ -375,7 +375,7 @@ describe('backup scheduler', () => {
       kinds: {
         archive: {
           label: 'archive', failLabel: 'archive', intervalKey: 'intervalMs',
-          newest: () => { lookups += 1; return new Promise((resolve) => resolvers.push(resolve)); },
+          newest: () => { lookups += 1; const { promise, resolve } = Promise.withResolvers(); resolvers.push(resolve); return promise; },
           run: async () => ({ success: true }),
         },
       },

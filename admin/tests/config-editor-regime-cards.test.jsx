@@ -241,9 +241,12 @@ it.each(['save', 'toggle'])('disables every extracted fund control while a %s is
   mockApi([
     'GET /api/presets/aggressiveness',
     'PUT /api/coinbase/config',
-  ], (url, options = {}) => options.method
-    ? new Promise(resolve => { finish = () => resolve(Response.json({ success: true, applied: true })) })
-    : Promise.resolve(Response.json({ presets: {} })))
+  ], (url, options = {}) => {
+    if (!options.method) return Promise.resolve(Response.json({ presets: {} }))
+    const { promise, resolve } = Promise.withResolvers()
+    finish = () => resolve(Response.json({ success: true, applied: true }))
+    return promise
+  })
   await renderFundConfig(render, { productId: 'BTC-USD', regime: { macroEnabled: true, tpAutoManaged: true, entryMode: 'ladder' } })
   if (action === 'save') fireEvent.change(screen.getByLabelText('Max Open Orders'), { target: { value: '9' } })
   fireEvent.click(action === 'save' ? screen.getByRole('button', { name: /Save Configuration/ }) : screen.getByRole('switch', { name: 'Dry Run' }))

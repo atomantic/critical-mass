@@ -658,7 +658,9 @@ it('periodic reconciliation holds its lock through recovery and adopts before fi
   let lookups = 0;
   adapter.findOrderByClientOrderId = () => {
     lookups++;
-    return new Promise(resolve => { finishLookup = resolve; });
+    const { promise, resolve } = Promise.withResolvers();
+    finishLookup = resolve;
+    return promise;
   };
   let trackedAtPoll = false;
   executor.checkPendingOrderFills = async () => {

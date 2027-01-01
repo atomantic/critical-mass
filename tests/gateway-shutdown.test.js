@@ -134,8 +134,7 @@ describe('gateway shutdown owns admitted work', () => {
 
   it('does not let a producer startup that only its stop can cancel hold the drain', async () => {
     // UpDown's tracked start() waits on the scorecard lock until UpDown stops.
-    let cancelStartup;
-    const startup = new Promise((resolve) => { cancelStartup = resolve; });
+    const { promise: startup, resolve: cancelStartup } = Promise.withResolvers();
     const { gateway, calls } = makeGateway({
       timeoutMs: 1000,
       stopProducers: () => { calls.push('producers'); cancelStartup(); },

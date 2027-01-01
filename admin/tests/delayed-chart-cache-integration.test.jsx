@@ -13,10 +13,7 @@ afterEach(() => { vi.restoreAllMocks() })
 
 describe('Delayed chart cache integration with useRegimeDashboardData', () => {
   it('retains live samples accumulated during loading and does not re-trigger load effect', async () => {
-    let resolveChartData
-    const chartDataPromise = new Promise((resolve) => {
-      resolveChartData = resolve
-    })
+    const { promise: chartDataPromise, resolve: resolveChartData } = Promise.withResolvers()
 
     const fetchMock = vi.fn(async (url) => {
       if (url.includes('/regime/chart-data')) {
