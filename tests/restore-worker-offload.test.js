@@ -232,7 +232,7 @@ describe('restore worker-thread offload', () => {
     assert.equal(fs.existsSync(journalPath), false);
   });
 
-  /** Seed one live file and one staged replacement, then assert a worker failure left the live file alone. */
+  /** Seed one live file and a staged replacement for it. */
   const seedOneFile = () => {
     writeFile(path.join(dataDir, 'alpha.json'), '{"gen":"current-alpha"}');
     writeFile(path.join(stageDir, 'alpha.json'), '{"gen":"archive-alpha"}');
