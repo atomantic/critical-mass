@@ -36,6 +36,7 @@ const { describePlacementIntents } = require('../storage/placement-intent-storag
 const { classifyBodyTpCancellation } = require('../engine/cancellation-result');
 const { createOrphanGate } = require('../storage/orphan-gate');
 const { handBackRecoveryBodies } = require('./recovery-targets');
+const { mapWithConcurrencySettled } = require('../concurrency');
 
 /**
  * Reconcile ticks before an owed orphan-rectification re-run (after a failed
@@ -46,6 +47,8 @@ const RECTIFY_RETRY_BASE_TICKS = 5;
 const RECTIFY_RETRY_MAX_TICKS = 60;
 /** Max concurrent `getOrder` lookups per startup recovery batch. */
 const STARTUP_ORDER_LOOKUP_BATCH_SIZE = 8;
+/** Bounded concurrency cap for per-body take-profit exchange operations. */
+const BODY_TP_CONCURRENCY = 5;
 
 /** @typedef {import('../types').OrderDetails & {__err?: never} | {status?: never, __err: Error}} OfflineOrderLookup */
 
@@ -716,6 +719,7 @@ const createStartupRecovery = ({
     // itself, so it left a marker for this pass to pick up instead).
     // Cancel through the executor so cancelBodyTpForReplace can book any
     // tranche sold during the cancel before re-listing (issue #670).
+    const toReprice = [];
     for (const body of [...savedBodies]) {
       if (!body.tpOrderId || body.avgPrice <= 0) continue;
       // Defer repricing until reconciliation books the pending execution.
@@ -741,6 +745,13 @@ const createStartupRecovery = ({
         const reason = overpriced
           ? `TP% ${currentTpPct.toFixed(2)}% exceeds max ${bEffectiveMax.toFixed(2)}%`
           : 'extended by a manual buy import while stopped';
+        toReprice.push({ body, reason });
+      }
+    }
+    const settled = await mapWithConcurrencySettled(
+      toReprice,
+      BODY_TP_CONCURRENCY,
+      async ({ body, reason }) => {
         logger.warn(`⚠️ [${exchange}] Body ${body.id.slice(-8)} needs TP reprice (${reason}) — cancelling and repricing`);
         mutatedExchangeOrders = true;
         const oldTp = body.tpOrderId;
@@ -765,7 +776,8 @@ const createStartupRecovery = ({
         // loop retries the booking independently, and a future startup
         // retries this pass too.
       }
-    }
+    );
+    if (settled.hasError) throw settled.firstError;
     return mutatedExchangeOrders;
   };
 
@@ -1356,9 +1368,12 @@ const createStartupRecovery = ({
     }
     if (bodiesNeedingTp.length > 0) {
       logger.info(`🔧 [${exchange}] ${bodiesNeedingTp.length} celestial bodies need TP orders`);
-      for (const body of bodiesNeedingTp) {
-        await placeBodyTp(body);
-      }
+      const settled = await mapWithConcurrencySettled(
+        bodiesNeedingTp,
+        BODY_TP_CONCURRENCY,
+        async (body) => placeBodyTp(body)
+      );
+      if (settled.hasError) throw settled.firstError;
     }
   };
 

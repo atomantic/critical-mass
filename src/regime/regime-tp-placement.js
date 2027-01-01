@@ -36,6 +36,10 @@ const { isBaseAssetFee, baseFeeCashflow } = require('../../shared/cycle-pairing.
 const { fmtCurrency: fmtPrice, floorToIncrement, sleep } = require('../shared-utils');
 const { clamp, roundAsset, roundPrice } = require('./volatility-utils');
 const { PLACEMENT_RETRY_DELAY_MS } = require('../timing-constants');
+const { mapWithConcurrencySettled } = require('../concurrency');
+
+/** Bounded concurrency cap for per-body take-profit exchange operations. */
+const BODY_TP_CONCURRENCY = 5;
 
 /**
  * @typedef {{tpPrice: number} & (
@@ -878,16 +882,22 @@ const createTpPlacement = ({
   const placeTakeProfitOrder = async (options = {}) => {
     // Snapshot the array to avoid visiting bodies added concurrently by fill handlers
     const bodiesToCheck = [...(positionState.celestialBodies || [])];
-    for (const body of bodiesToCheck) {
-      // Each placement awaits the exchange; re-check before every body.
-      // A caller that must not race a merge/reconcile/fill stops here, and
-      // a body removed meanwhile (merged away, closed) is never given a TP.
-      if (options.yieldWhile?.()) return;
-      if (!(positionState.celestialBodies || []).includes(body)) continue;
-      if (!body.tpOrderId) {
-        await placeBodyTp(body);
-      }
-    }
+    const { yieldWhile } = options;
+    const shouldContinue = yieldWhile ? () => !yieldWhile() : undefined;
+    const settled = await mapWithConcurrencySettled(
+      bodiesToCheck,
+      BODY_TP_CONCURRENCY,
+      async (body) => {
+        // Each placement awaits the exchange; re-check before every body.
+        // A body removed meanwhile (merged away, closed) is never given a TP.
+        if (!(positionState.celestialBodies || []).includes(body)) return;
+        if (!body.tpOrderId) {
+          await placeBodyTp(body);
+        }
+      },
+      shouldContinue
+    );
+    if (settled.hasError) throw settled.firstError;
   };
 
   const clearDustWaitLog = (bodyId) => { dustWaitLoggedQty.delete(bodyId); };
