@@ -680,7 +680,7 @@ function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, e
                         {' '}
                         <span className={`font-mono text-xs ${pnlColorClass(cycle.totalPnl)}`}>
                           {cycle.totalPnl !== 0 ? formatMoney(cycle.totalPnl, { signed: true }) : '—'}
-                          {cycle.totalHoldback !== 0 && ' '}
+                          {' '}
                           {cycle.totalHoldback !== 0 && <span className={cycle.totalHoldback < 0 ? 'text-amber-400' : 'text-cyan-400'}>{cycle.totalHoldback < 0 ? '−' : '+'}{formatAsset(Math.abs(cycle.totalHoldback))}</span>}
                         </span>
                       </button>

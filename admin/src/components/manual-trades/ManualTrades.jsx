@@ -302,10 +302,9 @@ function ManualTrades({
     }
   }
 
-  // Fetch when it can take focus, else the heading.
-  const focusFetchOrHeading = () => {
-    const fetchButton = fetchButtonRef.current
-    ;(fetchButton && !fetchButton.disabled ? fetchButton : unaccountedHeadingRef.current)?.focus()
+  // A disabled button cannot take focus: `preferred`, else Fetch, else the heading.
+  const focusOrFallBack = (preferred) => {
+    [preferred, fetchButtonRef.current, unaccountedHeadingRef.current].find(target => target && !target.disabled)?.focus()
   }
 
   const handleRestore = async (orderId) => {
@@ -351,8 +350,7 @@ function ManualTrades({
     const stillListed = (tracked.data?.dismissedOrderIds ?? []).includes(pending.orderId)
     if (pending.fund !== tradesUrl || stillListed || !focusIsWithin()) return
     const buttons = [...(contentRef.current?.querySelectorAll('button[data-restore-order]') ?? [])]
-    if (buttons.length) buttons[Math.min(pending.index, buttons.length - 1)].focus()
-    else focusFetchOrHeading()
+    focusOrFallBack(buttons[Math.min(pending.index, buttons.length - 1)])
   }, [tracked.data, restoring, tracked.loading, tradesUrl])
 
   // The error banner holding Retry goes away as the scan starts, so focus Fetch.
@@ -363,7 +361,7 @@ function ManualTrades({
 
   // The banner's Dismiss button goes with the banner, so move focus first.
   const handleDismissError = () => {
-    focusFetchOrHeading()
+    focusOrFallBack()
     setError(null)
   }
 

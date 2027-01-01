@@ -499,12 +499,11 @@ describe('focus after restoring a dismissed order (#3795)', () => {
     await mount(() => listing(dismissed))
     await openDismissed(2)
     dismissed = ['order-b']
-    const refresh = button('Refresh')
-    refresh.focus()
-    await act(async () => { fireEvent.click(refresh) })
-    await act(async () => {})
-    expect(restoreButton('order-b')).toBeTruthy()
-    expect(document.activeElement).toBe(refresh)
+    // Focus sits on the row that goes away, and nothing was restored from here.
+    restoreButton('order-a').focus()
+    await act(async () => { fireEvent.click(button('Refresh')) })
+    expect(screen.queryByRole('button', { name: 'Restore order order-a' })).toBeNull()
+    expect(document.activeElement).toBe(document.body)
   })
 
   it('keeps focus on the Restore button when the restore fails', async () => {
