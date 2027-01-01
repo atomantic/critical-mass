@@ -7,7 +7,7 @@ const setup = ({ appQuotes, io, cryptocomCandles } = {}) => {
   const reg = (m) => (route, h) => { handlers[`${m} ${route}`] = h; };
   const emitted = [];
   require('../src/routes/updown-routes')({ get: reg('GET'), put: reg('PUT'), patch: reg('PATCH'), post: reg('POST'), delete: reg('DELETE') }, {
-    updownService: { getTradeContext: () => ({}) }, candleCache: { getAllCandles: () => [] },
+    updownService: { getTradeContext: () => ({}) },
     readJSON: () => ({ trades: [], nextId: 1 }), writeJSON: () => {}, DATA_DIR: os.tmpdir(),
     upDipPaper: { getStatus: () => ({ latest: null }) }, appQuotes, cryptocomCandles,
     io: io === undefined ? { to: (room) => ({ emit: (event) => emitted.push(`${room}:${event}`) }) } : io,

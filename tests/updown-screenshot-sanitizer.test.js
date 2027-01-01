@@ -19,7 +19,6 @@ const analyze = async content => {
   const app = createApp();
   registerFeatureRoutes(app, {
     updownService: {},
-    candleCache: { getAllCandles: () => [] },
     DATA_DIR: '/synthetic-unused',
     providers: {
       ...createProviderStore({

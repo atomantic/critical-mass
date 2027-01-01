@@ -81,7 +81,6 @@ describe('POST /api/updown/screenshot body-size guard (issue #215-B)', () => {
     const app = createFakeApp();
     registerFeatureRoutes(app, {
       updownService: {},
-      candleCache: { getAllCandles: () => [] },
       DATA_DIR: '/tmp/updown-screenshot-test',
     });
 
