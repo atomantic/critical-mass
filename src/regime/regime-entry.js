@@ -1010,14 +1010,16 @@ const createEntryEvaluator = ({
     const minSize = minOrderSize();
     const price = entryPrice();
     const isLadder = resolveEffectiveEntryMode(config, ctx.marketState, positionState) === 'ladder';
+    // Ladder rungs resting on the exchange: no single order goes out, and no new ladder is needed.
+    const hasRestingLadder = Boolean(positionState.pendingLadderOrders?.length);
     // A ladder fund buys single orders while its Cash Pacing share is too small.
-    const singleOrders = !isLadder || pacedShareTooSmall(knownLadderBudget());
+    const singleOrders = !hasRestingLadder && (!isLadder || pacedShareTooSmall(knownLadderBudget()));
     // Resting rungs can still buy, whatever a new ladder would need.
-    const ladderShort = !singleOrders && !positionState.pendingLadderOrders?.length
+    const ladderShort = !hasRestingLadder && !singleOrders
       && isLadderBudgetShort(config.maxUsdcDeployed - getAllocatedCapital());
     return {
-      // Single-order rules apply. Never while ladder rungs rest: no single order goes out then.
-      singleOrders: singleOrders && !positionState.pendingLadderOrders?.length,
+      // Single-order rules apply. False while ladder rungs rest: no single order goes out then.
+      singleOrders,
       assetCapReached: price > 0
         ? assetRoomUsdc(positionState, price) < minSize
         : !riskManager.checkAssetCap(positionState.totalAsset, 0).allowed,
@@ -1026,8 +1028,8 @@ const createEntryEvaluator = ({
       // but a regime that allows no entries still stops it.
       sizeIsZero: !regimeDetector.allowsEntries()
         || (singleOrders && positionSizer.getRegimeScale(regimeDetector.getMode()) === 0),
-      // Why the last ladder plan placed nothing, while that answer is fresh.
-      ladderHold: !singleOrders && ladderHold && ladderHold.until > Date.now() ? ladderHold : null,
+      // Why the last ladder plan placed nothing, while that answer is fresh and no rungs rest.
+      ladderHold: !hasRestingLadder && !singleOrders && ladderHold && ladderHold.until > Date.now() ? ladderHold : null,
       insufficientFundsUntil: insufficientFundsCooldownUntil > Date.now() ? insufficientFundsCooldownUntil : null,
       rejectedUntil: rejectionCooldownUntil > Date.now() ? rejectionCooldownUntil : null,
       // The reactive maximum wait in force (Cash Pacing may stretch it).
@@ -1038,7 +1040,7 @@ const createEntryEvaluator = ({
       // A flash move holds only the buys after a cycle's first.
       scalingDisabled: positionState.cycleBuys > 0 && tailEvents.isScalingDisabled().disabled,
       // Holds only a new ladder; rungs already resting are not waiting for it.
-      ladderHistoryPending: !positionState.pendingLadderOrders?.length && !isLadderHistoryLoaded(ctx.marketState),
+      ladderHistoryPending: !hasRestingLadder && !isLadderHistoryLoaded(ctx.marketState),
       dailyBuy: dailyBuyStatus(),
       minimumBuy: minimumBuy.describe(Date.now()),
     };
