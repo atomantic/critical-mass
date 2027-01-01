@@ -627,10 +627,12 @@ describe('IPC bind ownership and exchange startup', () => {
       // The stop is admitted and its intent recorded before the start resolves;
       // it replies once the supervisor has torn the cancelled attempt down.
       assert.deepEqual(h.runningFlags, [['BTC-USD', false]]);
-      assert.equal(stopFrames.length, 0);
+      assert.equal(stopFrames.filter((frame) => frame.type === 'response').length, 0);
       h.finishFund({ success: true });
-      for (let i = 0; i < 5 && !stopFrames.length; i++) await settle();
-      assert.equal(stopFrames[0].payload.success, true, JSON.stringify(stopFrames[0]?.payload));
+      // The socket also receives pushed status events, so pick out the reply.
+      const reply = () => stopFrames.find((frame) => frame.type === 'response');
+      for (let i = 0; i < 5 && !reply(); i++) await settle();
+      assert.equal(reply().payload.success, true, JSON.stringify(reply()?.payload));
       assert.equal(h.calls.filter((call) => call === 'cleanup').length, 1);
       assert.equal(h.runningFlags.some(([, running]) => running), false);
       h.ipc.stop();
@@ -667,6 +669,49 @@ describe('engine stop handover', () => {
     handover.resolve();
     for (let i = 0; i < 5 && !stopFrames.length; i++) await settle();
     assert.equal(stopFrames[0].payload.success, true, JSON.stringify(stopFrames[0].payload));
+  });
+});
+
+describe('stopped-fund status carries the start state (#3735)', () => {
+  const fund = { exchange: 'coinbase', pair: 'BTC-USD' };
+  const statuses = frames => frames.filter((frame) => frame.channel === 'regime:status').map((frame) => frame.payload.status);
+
+  it('adds it to the status the market data service pushes', async (t) => {
+    let onStatusUpdate = null;
+    const marketData = {
+      getMarketDataService: () => ({ setOnStatusUpdate: (callback) => { onStatusUpdate = callback; }, getStatus: () => ({}) }),
+      stopMarketDataService: () => {},
+      startMarketDataService: async () => ({ success: true }),
+    };
+    const h = createHarness('coinbase', true, false, { marketData });
+    const done = h.run();
+    t.after(() => h.ipc.stop());
+    h.servers[0].emit('listening');
+    h.finishFund({ success: true });
+    await done;
+    for (let i = 0; i < 20 && !onStatusUpdate; i++) await settle();
+
+    const frames = h.send('ping', 'ping');
+    onStatusUpdate({ isRunning: false, market: { lastPrice: 1 } });
+    const [pushed] = statuses(frames);
+    assert.equal(pushed.startup?.state, 'retrying');
+    assert.equal(pushed.market.lastPrice, 1);
+  });
+
+  it('pushes a block that happened before the gateway connected', async (t) => {
+    const h = createHarness('coinbase', false, false, { adapterFactory: () => ({ hasValidKeys: () => false }) });
+    const done = h.run();
+    t.after(() => h.ipc.stop());
+    h.servers[0].emit('listening');
+    await done;
+    for (let i = 0; i < 5; i++) await settle();
+
+    const frames = h.send(protocol.MSG_TYPE.SUBSCRIBE, 'subscribe');
+    const pushed = frames.find((frame) => frame.channel === 'regime:status')?.payload;
+    assert.deepEqual({ exchange: pushed?.exchange, pair: pushed?.pair }, fund);
+    assert.equal(pushed.status.isRunning, false);
+    assert.equal(pushed.status.startup.state, 'blocked');
+    assert.match(pushed.status.startup.error, /API keys/);
   });
 });
 

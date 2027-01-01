@@ -12,6 +12,7 @@ const getEngineStatus = (exchange) => getEngineStatusBadge(
     isDryRun: exchange?.dryRun,
     lifecycle: exchange?.lifecycle,
     engineDown: exchange?.engineDown,
+    startup: exchange?.startup,
   },
   { stoppedLabel: 'Off' },
 )

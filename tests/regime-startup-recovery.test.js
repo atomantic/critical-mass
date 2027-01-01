@@ -127,7 +127,7 @@ describe('createStartupRecovery (issue #1601)', () => {
       loadLiveState: () => { throw new Error('regime-state.json is corrupt'); },
     });
     assert.deepEqual(await api.restoreAll(), {
-      success: false, error: 'regime-state.json is corrupt', needsOperator: true,
+      success: false, error: 'regime-state.json is corrupt', needsOperator: true, alerted: true,
     });
     assert.deepEqual(calls, []);
   });

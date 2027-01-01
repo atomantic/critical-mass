@@ -1410,7 +1410,7 @@ const createStartupRecovery = ({
    * Run the live-fund startup recovery sequence, in order, before the engine
    * trades. Returns the structured start failure when saved state cannot be
    * loaded (the caller returns it from start()), or null once recovered.
-   * @returns {Promise<{success: false, error: string, needsOperator: true}|null>}
+   * @returns {Promise<{success: false, error: string, needsOperator: true, alerted: true}|null>}
    */
   const restoreAll = async () => {
     // First, try to load saved state for faster startup.
@@ -1435,7 +1435,8 @@ const createStartupRecovery = ({
       tradeEvents.emitTradeEvent('error', exchange, 'Engine start blocked: saved state could not be loaded — see the engine log and repair it before trading resumes', {
         action: 'start', pair, error: err.message,
       });
-      return { success: false, error: err.message, needsOperator: true };
+      // `alerted`: the start supervisor must not send a second alert.
+      return { success: false, error: err.message, needsOperator: true, alerted: true };
     }
 
     // A fund saved with Recovery Targets on and restarted with it off: hand its

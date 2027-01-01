@@ -588,3 +588,62 @@ describe('Fleet triage toolbar and card/table view switcher', () => {
     expect(screen.queryAllByTestId('celestial-visualization')).toHaveLength(0)
   })
 })
+
+describe('funds whose automatic start failed (#3735)', () => {
+  const stopped = startup => ({ ...makeStatus({ isRunning: false, healthMode: 'STOPPED' }), ...(startup ? { startup } : {}) })
+  const fleet = [FLEET[0], FLEET[1], FLEET[2], FLEET[3], FLEET[4]]
+
+  function setup() {
+    mockApi([
+      'GET /api/coinbase/regime/status?pair=BTC-USDC',
+      'GET /api/gemini/regime/status?pair=BTCUSD',
+      'GET /api/coinbase/regime/status?pair=ETH-USDC',
+      'GET /api/cryptocom/regime/status?pair=SOL_USD',
+      'GET /api/cryptocom/regime/status?pair=CRO_USD',
+    ], async (url) => {
+      if (url.includes('BTC-USDC')) return Response.json({ status: makeStatus() })
+      if (url.includes('BTCUSD')) return Response.json({ status: stopped({ state: 'retrying', error: 'fetch failed', nextRetryAt: 1 }) })
+      if (url.includes('ETH-USDC')) return Response.json({ status: stopped() })
+      if (url.includes('SOL_USD')) return Response.json({ status: stopped({ state: 'blocked', error: 'API keys not configured', nextRetryAt: null }) })
+      return Response.json({ success: false, status: null, error: 'unreadable', startup: { state: 'blocked', error: 'Saved state is unreadable', nextRetryAt: null } }, { status: 503 })
+    })
+  }
+
+  it('badges them, counts them as degraded and ranks them first', async () => {
+    setup()
+    render(<OverviewHost initial={fleet} />)
+    await screen.findByText('Start failed, retrying')
+    await waitFor(() => expect(screen.getAllByText('Start blocked')).toHaveLength(2))
+    // The unreadable fund has no card metrics, so its card gives the reason.
+    expect(screen.getByText('Saved state is unreadable')).toBeTruthy()
+    expect(screen.queryByText('Status unavailable')).toBeNull()
+
+    const toolbar = screen.getByRole('region', { name: 'Fleet triage controls' })
+    const filters = within(toolbar).getByRole('group', { name: 'Fund status filters' })
+    expect(within(filters).getByRole('button', { name: /Degraded\s*\(3\)/ })).toBeTruthy()
+    expect(within(filters).getByRole('button', { name: /Attention\s*\(3\)/ })).toBeTruthy()
+
+    fireEvent.click(within(toolbar).getByRole('button', { name: 'Table' }))
+    expect(screen.getAllByText('Start blocked')).toHaveLength(2)
+    expect(screen.getByText('Saved state is unreadable')).toBeTruthy()
+    expect(screen.getByText('Start failed, retrying')).toBeTruthy()
+
+    fireEvent.change(within(toolbar).getByLabelText(/Sort/, { selector: 'select' }), { target: { value: 'attention' } })
+    const order = screen.getAllByRole('link', { name: /USD/ }).map(link => link.textContent)
+    const position = pair => order.findIndex(text => text.includes(`/${pair}`))
+    expect(position('SOL_USD')).toBeLessThan(position('BTCUSD'))
+    expect(position('CRO_USD')).toBeLessThan(position('BTCUSD'))
+    expect(position('BTCUSD')).toBeLessThan(position('BTC-USDC'))
+  })
+
+  it('replaces the badge when a pushed stopped status changes the start state', async () => {
+    setup()
+    render(<OverviewHost initial={fleet} />)
+    await screen.findByText('Start failed, retrying')
+    act(() => {
+      socket.emit('regime:status', { exchange: 'gemini', pair: 'BTCUSD', status: stopped({ state: 'blocked', error: 'x', nextRetryAt: null }) })
+    })
+    await waitFor(() => expect(screen.queryByText('Start failed, retrying')).toBeNull())
+    expect(screen.getAllByText('Start blocked')).toHaveLength(3)
+  })
+})

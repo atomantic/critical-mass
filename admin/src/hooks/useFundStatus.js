@@ -14,7 +14,7 @@ const statusRoom = (exchange, pair) => pair
 const fundKey = (exchange, pair) => JSON.stringify([exchange, pair || ''])
 const EMPTY_VIEW = Object.freeze({ status: null, loading: true, error: null, stale: false, unreachable: false, socketStatus: null })
 const INACTIVE_VIEW = Object.freeze({ ...EMPTY_VIEW, loading: false })
-const EMPTY_HEADER = Object.freeze({ hasStatus: false, isRunning: null, isDryRun: null, lifecycle: null, engineDown: false, statusSilent: false, marketStale: false, error: null, positionCoverage: null, fillDrift: null })
+const EMPTY_HEADER = Object.freeze({ hasStatus: false, isRunning: null, isDryRun: null, lifecycle: null, engineDown: false, statusSilent: false, marketStale: false, error: null, positionCoverage: null, fillDrift: null, startState: null })
 const readView = entry => entry?.view ?? EMPTY_VIEW
 const readHeader = entry => entry?.header ?? EMPTY_HEADER
 
@@ -35,7 +35,7 @@ function createEntry(exchange, pair) {
     pair,
     staleMs: STATUS_STALE_MS,
     watch: false,
-    onUpdate: ({ status, probeError, isStale, priceStale, isSilent }) => {
+    onUpdate: ({ status, probeError, isStale, priceStale, isSilent, startup }) => {
       const header = {
         hasStatus: Boolean(status),
         isRunning: status?.isRunning ?? null,
@@ -48,6 +48,7 @@ function createEntry(exchange, pair) {
         error: probeError,
         positionCoverage: status?.positionCoverage ?? null,
         fillDrift: status?.fillDrift ?? null,
+        startState: startup?.state ?? null,
       }
       // Price ticks update dashboard data without changing the shell snapshot.
       if (Object.keys(header).some(key => entry.header[key] !== header[key])) entry.header = header
@@ -58,7 +59,9 @@ function createEntry(exchange, pair) {
         error: probeError,
         stale: isStale,
         priceStale,
-        unreachable: Boolean(status?.engineDown || isSilent || (!status && probeError)),
+        // A reply that says why the fund is down is not an unreachable engine.
+        unreachable: Boolean(status?.engineDown || isSilent || (!status && probeError && !startup)),
+        startup,
       }
       for (const listener of listeners) listener()
     },
@@ -88,13 +91,16 @@ function createEntry(exchange, pair) {
 }
 
 // Next status after a compact gateway event or confirmed lifecycle action.
-function applyStatusPatch(previous, { regimeRunning, dryRun, lifecycle, engineDown = false }) {
+function applyStatusPatch(previous, { regimeRunning, dryRun, lifecycle, engineDown = false, startup }) {
   const isRunning = !engineDown && (regimeRunning ?? previous?.isRunning ?? false)
   const next = isRunning ? { ...previous } : Object.fromEntries(
     STOPPED_STATUS_FIELDS.filter(field => previous && field in previous).map(field => [field, previous[field]]),
   )
   if (lifecycle) next.lifecycle = { ...next.lifecycle, lifecycle }
   if (dryRun != null) next.isDryRun = dryRun
+  // Only a stopped fund has a pending start; omitted keeps the last known one.
+  if (isRunning || startup === null) delete next.startup
+  else if (startup) next.startup = startup
   next.isRunning = isRunning
   next.engineDown = engineDown
   if (engineDown) next.health = { mode: 'ENGINE_DOWN' }

@@ -135,7 +135,7 @@ const writeRunningFlag = (exchange, pair) => {
   realFs.writeFileSync(path.join(dir, 'regime-engine-running.json'), JSON.stringify({ running: true, startedAt: new Date().toISOString() }));
 };
 
-const setup = (ipcRequest = (_op, _payload) => Promise.resolve({ success: true }), ipcConnected = true) => {
+const setup = (ipcRequest = /** @type {(...args: any[]) => Promise<any>} */ (() => Promise.resolve({ success: true })), ipcConnected = true) => {
   const fsMocks = setupFsMocks(BASE_CONFIG);
   const app = createFakeApp();
   const ipc = { request: ipcRequest };
@@ -183,6 +183,23 @@ describe('fund lifecycle routes', () => {
         assert.equal(exchangeFund.regimeRunning, expectedRunning);
       });
     }
+
+    it('lists the start state the engine reports, and none when it cannot (#3735)', async () => {
+      const startup = { state: 'blocked', error: 'Fund startup failed', nextRetryAt: null };
+      const asked = [];
+      const { app } = setup(async (channel, _payload, _exchange, pair) => {
+        asked.push(channel);
+        return { success: true, startup: pair === 'BTC-USDC' ? startup : null };
+      });
+      const funds = (await invoke(app, 'GET /api/exchanges')).body.exchanges;
+      assert.deepEqual(funds.find(fund => fund.pair === 'BTC-USDC').startup, startup);
+      assert.ok(asked.length > 0 && asked.every(channel => channel === 'regime:start-status'));
+
+      const failing = setup(async () => { throw new Error('IPC request timeout'); });
+      const res = await invoke(failing.app, 'GET /api/exchanges');
+      assert.equal(res.statusCode, 200);
+      assert.equal(res.body.exchanges.find(fund => fund.pair === 'BTC-USDC').startup, undefined);
+    });
 
     it('returns only { exchanges } with no retired enabled flag on the body or the fund rows', async () => {
       const { app } = setup(undefined, true);

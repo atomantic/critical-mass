@@ -1,4 +1,6 @@
+import { apiGet } from './apiClient.js'
 import { createRequestOwner } from './requestOwner.mjs'
+import { pendingStart } from './startState.mjs'
 import { shareStructure } from './structuralShare.mjs'
 
 // Regime status snapshot handling shared by the socket hook and the dashboard (#1388).
@@ -13,7 +15,7 @@ import { shareStructure } from './structuralShare.mjs'
 export const STOPPED_STATUS_FIELDS = [
   'isRunning', 'isDryRun', 'health', 'position', 'market', 'regime',
   'pendingOrders', 'apy', 'lifecycle', 'celestial', 'placementIntents', 'engineDown',
-  'config',
+  'config', 'startup',
 ]
 
 // Generation shared by every snapshot source so the newest one wins regardless
@@ -68,7 +70,8 @@ export function createFundStatusOwner({
   onUpdate,
 } = {}) {
   const pairQuery = pair ? `?pair=${encodeURIComponent(pair)}` : ''
-  const requestOwner = createRequestOwner()
+  // readImpl keeps a failed reply's body, which can say why the fund is down.
+  const requestOwner = createRequestOwner({ readImpl: apiGet })
   let latestSnapshot = EMPTY_SNAPSHOT
   let hasFullStatus = false
   let silentSeq = null
@@ -76,6 +79,7 @@ export function createFundStatusOwner({
   let pendingProbe = null
   let probeFailed = false
   let probeError = null
+  let failedStartup = null
   let disposed = false
   let watchdogEnabled = watch
 
@@ -102,6 +106,7 @@ export function createFundStatusOwner({
       priceStale,
       probeFailed,
       probeError,
+      startup: pendingStart(failedStartup ?? effectiveStatus?.startup),
     }
   }
 
@@ -163,6 +168,7 @@ export function createFundStatusOwner({
 
     pendingProbe = null
     probeFailed = true
+    failedStartup = pendingStart(res.data?.startup)
     probeError = res.ok ? 'Invalid status response' : res.error || 'Status request failed'
     notify()
     return false
@@ -193,6 +199,7 @@ export function createFundStatusOwner({
     silentSeq = null
     probeFailed = false
     probeError = null
+    failedStartup = null
     // A socket event queued before a read can render while it is pending,
     // while one received afterward supersedes and aborts the older read.
     if (pendingProbe && incomingSeq >= pendingProbe.seq) {
