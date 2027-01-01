@@ -2,8 +2,14 @@ import React from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, render, screen, cleanup as unmountRendered } from '@testing-library/react'
 import EntryStatusCard from '../src/components/regime/EntryStatusCard'
+import LiveStatusBar from '../src/components/regime/LiveStatusBar'
 import { deriveEntryBlock } from '../src/utils/deriveEntryBlock.mjs'
 
+
+// The Entry Status Regime row, not the Current Regime card's label with the same text.
+const regimeRow = () => screen.getAllByText('Regime', { selector: 'span.text-2xs' })
+  .map((label) => label.parentElement)
+  .find((row) => /Allowed|Blocked|Reduced/.test(row.textContent))
 
 describe('EntryStatusCard', () => {
   afterEach(() => vi.useRealTimers())
@@ -91,6 +97,42 @@ describe('EntryStatusCard', () => {
     render(<EntryStatusCard healthMode="ACTIVE" regimeMode="TREND" entryMode="ladder" singleOrders trendScale={0.25} />)
     expect(screen.getByText('Reduced (0.25×)')).toBeTruthy()
     expect(screen.queryByText('Allowed')).toBeNull()
+  })
+
+  it('renders Blocked with red dot on the Regime row when sizeIsZero is true in CAUTION and HARVEST', () => {
+    for (const regimeMode of ['CAUTION', 'HARVEST']) {
+      const { unmount } = render(
+        <EntryStatusCard healthMode="ACTIVE" regimeMode={regimeMode} sizeIsZero />
+      )
+      const regimeText = regimeRow().querySelector('span:last-child')
+      expect(regimeText.textContent).toBe('Blocked')
+      expect(regimeRow().querySelector('.bg-red-400')).toBeTruthy()
+      unmount()
+    }
+  })
+
+  it('keeps Allowed with green dot on the Regime row when sizeIsZero is false or omitted in CAUTION', () => {
+    const { unmount } = render(<EntryStatusCard healthMode="ACTIVE" regimeMode="CAUTION" sizeIsZero={false} />)
+    expect(screen.getByText('Allowed')).toBeTruthy()
+    expect(regimeRow().querySelector('.bg-green-400')).toBeTruthy()
+    expect(regimeRow().querySelector('.bg-red-400')).toBeNull()
+    unmount()
+
+    render(<EntryStatusCard healthMode="ACTIVE" regimeMode="CAUTION" />)
+    expect(screen.getByText('Allowed')).toBeTruthy()
+    expect(regimeRow().querySelector('.bg-green-400')).toBeTruthy()
+    expect(regimeRow().querySelector('.bg-red-400')).toBeNull()
+  })
+
+  it('passes sizeIsZero from LiveStatusBar to the Regime row', () => {
+    const base = { asset: 'BTC', market: { lastPrice: 100 }, position: {}, config: {}, prevPrice: 100, health: { mode: 'ACTIVE' }, regime: { mode: 'CAUTION' } }
+    const { rerender } = render(<LiveStatusBar {...base} sizeIsZero />)
+    expect(regimeRow().querySelector('.bg-red-400')).toBeTruthy()
+    expect(screen.getByText('Blocked')).toBeTruthy()
+
+    rerender(<LiveStatusBar {...base} sizeIsZero={false} />)
+    expect(screen.getByText('Allowed')).toBeTruthy()
+    expect(regimeRow().querySelector('.bg-green-400')).toBeTruthy()
   })
 
   it('renders Blocked for a ladder in TREND with trendScale 0', () => {

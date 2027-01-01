@@ -22,7 +22,7 @@ function MinimumBuyLine({ minimumBuy, entryBlock, quoteCurrency }) {
   )
 }
 
-export default function EntryStatusCard({ exchange, pair, healthMode, regimeMode, entryMode, singleOrders, celestial, macroEnabled, maxCelestialBodies, macro, trendScale, entryBlock, minimumBuy, dailyBuy, quoteCurrency }) {
+export default function EntryStatusCard({ exchange, pair, healthMode, regimeMode, entryMode, singleOrders, celestial, macroEnabled, maxCelestialBodies, macro, trendScale, sizeIsZero, entryBlock, minimumBuy, dailyBuy, quoteCurrency }) {
   const isTrend = regimeMode === 'TREND'
   const scaleNum = Number(trendScale)
   const trendBuys = isTrend && !Number.isNaN(scaleNum) && scaleNum > 0
@@ -30,12 +30,13 @@ export default function EntryStatusCard({ exchange, pair, healthMode, regimeMode
   // The single orders Cash Pacing places for a ladder fund are resized.
   const isLadder = entryMode === 'ladder' && !singleOrders
 
-  const regimeDotClass = isTrend
-    ? (trendBuys ? (isLadder ? 'bg-green-400' : 'bg-yellow-400') : 'bg-red-400')
-    : 'bg-green-400'
-  const regimeStatusText = isTrend
-    ? (trendBuys ? (isLadder ? 'Allowed' : `Reduced (${trendScale}×)`) : 'Blocked')
-    : 'Allowed'
+  // `sizeIsZero` is the engine's verdict that a buy gets no size in any regime
+  // (Caution or Harvest scale of 0, or a regime that allows no entries). Older
+  // engines omit it, which leaves the TREND rules below as the only gate.
+  const blocked = sizeIsZero === true || (isTrend && !trendBuys)
+  const reduced = isTrend && !isLadder
+  const regimeDotClass = blocked ? 'bg-red-400' : (reduced ? 'bg-yellow-400' : 'bg-green-400')
+  const regimeStatusText = blocked ? 'Blocked' : (reduced ? `Reduced (${trendScale}×)` : 'Allowed')
 
   const healthLabel = HEALTH_COLORS[healthMode]?.label || healthMode
   const gateText = entryBlock
