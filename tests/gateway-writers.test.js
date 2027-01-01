@@ -2,6 +2,7 @@ const { it } = require('node:test');
 const { gatewayFeatures } = require('./helpers/gateway-features');
 const assert = require('node:assert/strict');
 const { createGatewayWriters } = require('../src/gateway/gateway-features');
+const { updownLifecycle } = require('../src/updown/gateway-lifecycle');
 
 it('uses the same eight writers for backup and restore with operation-specific resume behavior', async () => {
   const events = [];
@@ -51,4 +52,24 @@ it('uses the same eight writers for backup and restore with operation-specific r
     ...stops, 'updown:reload', 'sentinel:reload', 'sentinel:start', 'arbitrage:reload',
     'arbitrage:start', 'paper:reload', 'shadow:reload', 'swing:reload', 'history:resume', 'seconds:resume',
   ]);
+});
+
+it('reloads a running UpDown before restarting it after a restore, not after a backup', async () => {
+  const events = [];
+  const { writers } = updownLifecycle({
+    getStatus: () => ({ running: true }),
+    stop: () => { events.push('stop'); },
+    reloadState: () => { events.push('reload'); },
+    start: () => { events.push('start'); },
+  }, { isMaintenanceActive: () => false, log: () => {}, track: (task) => task });
+
+  for (const [reloadOnResume, expected] of /** @type {const} */ ([
+    [false, ['stop', 'start']],
+    [true, ['stop', 'reload', 'start']],
+  ])) {
+    const [writer] = createGatewayWriters(writers(), { reloadOnResume });
+    await writer.stop();
+    await writer.resume();
+    assert.deepEqual(events.splice(0), expected);
+  }
 });

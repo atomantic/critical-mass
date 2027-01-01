@@ -22,12 +22,15 @@
 
 const fs = require('fs');
 const { IPC_CHANNELS } = require('../ipc/ipc-protocol');
+const { statusDemandFor } = require('../ipc/status-demand');
+const { isBtcFeedTick } = require('../btc-tick-filter');
 const { createContextLogger } = require('../logger');
 const {
   initializeConfig,
   getFundConfig,
   getRegimeConfig,
   getFundsForExchange,
+  getDefaultPair,
   resolveConfiguredPair,
   isDryRunFund,
 } = require('../config/config-utils');
@@ -225,23 +228,32 @@ const runEngine = ({ proc = process } = {}) => {
 
   // ============ Engine Callbacks ============
 
+  const getStatusDemand = (pair) => statusDemandFor(ipcServer.getStatusDemand(), pair);
+
+  /** Once a second for every fund with a live feed, whether or not its status is built. */
+  const recordSample = (exchange, pair, sample) => {
+    getChartDataBuffer(exchange, pair).processStatus(sample);
+    // The gateway's BTC candles read this price; a streamed status already carries it.
+    if (getStatusDemand(pair) !== 'stream' && isBtcFeedTick(exchange, pair, getDefaultPair)) {
+      const { lastPrice, volume24h } = sample.market;
+      ioProxy.emit('regime:status', { exchange, pair, market: { lastPrice, volume24h } });
+    }
+  };
+
   const wireMarketDataCallbacks = (exchange, pair) => {
     const resolvedPair = resolvePair(exchange, pair);
     const service = getMarketDataService(exchange, resolvedPair);
     if (!service) return;
     service.setOnStatusUpdate((status) => {
-      getChartDataBuffer(exchange, resolvedPair).processStatus(status);
       ioProxy.emit('regime:status', { exchange, pair: resolvedPair, status: withStartState(status, getStartStatus(exchange, resolvedPair)) });
+    }, {
+      onSample: (sample) => recordSample(exchange, resolvedPair, sample),
+      getStatusDemand: () => getStatusDemand(resolvedPair),
     });
   };
 
-  /**
-   * Push a fund's stopped status when its start state changes: a fund that is
-   * retrying or blocked may have no market data service to report it. A block
-   * happens once, so it is held for a gateway that has not connected yet.
-   */
-  const publishStartState = (exchange, pair) => {
-    if (regimeEngines.has(fundKey(exchange, pair))) return;
+  /** Push a stopped fund's status now. A blocked start happens once, so it is held for a gateway that has not connected yet. */
+  const publishStoppedStatus = (exchange, pair) => {
     const startup = getStartStatus(exchange, pair);
     try {
       const { buildStoppedRegimeStatus } = require('../regime/regime-status');
@@ -257,9 +269,32 @@ const runEngine = ({ proc = process } = {}) => {
       ipcServer.broadcast('regime:status', { exchange, pair, status: withStartState(status, startup) }, { hold: startup?.state === 'blocked' });
     } catch (err) {
       // Unreadable saved state: regime:status reports the reason when the dashboard reads it.
-      engineLogger(exchange, pair).warn(`⚠️ [${fundLabel(exchange, pair)}] Start state not published: ${err.message}`, { error: err.message });
+      engineLogger(exchange, pair).warn(`⚠️ [${fundLabel(exchange, pair)}] Stopped status not published: ${err.message}`, { error: err.message });
     }
   };
+
+  /**
+   * Push a fund's stopped status when its start state changes: a fund that is
+   * retrying or blocked may have no market data service to report it.
+   */
+  const publishStartState = (exchange, pair) => {
+    if (!regimeEngines.has(fundKey(exchange, pair))) publishStoppedStatus(exchange, pair);
+  };
+
+  // A page that has just opened must not wait for the next tick, and a gateway
+  // or first browser that has just connected needs one status of every fund:
+  // the gateway reports a lost engine only for funds it has seen.
+  ipcServer.onStatusDemand((previous) => {
+    const exchange = EXCHANGE_NAME;
+    for (const pair of getFundsForExchange(exchange)) {
+      const demand = getStatusDemand(pair);
+      if (demand === 'none' || (previous && demand === statusDemandFor(previous, pair))) continue;
+      const engine = regimeEngines.get(fundKey(exchange, pair));
+      // Like a tick: nothing while a fund starts or stops, or has no live feed.
+      if (engine?.getHealth().isRunning) ioProxy.emit('regime:status', { exchange, pair, status: engine.getStatus() });
+      else if (!engine && getMarketDataService(exchange, pair)) publishStoppedStatus(exchange, pair);
+    }
+  });
 
   const startMarketDataServiceWithCallbacks = async (exchange, pair) => {
     const result = await startMarketDataService(exchange, pair);
@@ -299,8 +334,9 @@ const runEngine = ({ proc = process } = {}) => {
     }),
     onHealthChange: (mode, reason, denialScope) =>
       ioProxy.emit('regime:health', { exchange, pair, mode, reason, denialScope, message: reason || `Health: ${mode}` }),
+    onMarketSample: (sample) => recordSample(exchange, pair, sample),
+    getStatusDemand: () => getStatusDemand(pair),
     onStatusUpdate: (status) => {
-      getChartDataBuffer(exchange, pair).processStatus(status);
       ioProxy.emit('regime:status', { exchange, pair, status: withStartState(status, getStartStatus(exchange, pair)) });
     },
     // Fired by the regime engine when a draining fund's TP fills and lifecycle

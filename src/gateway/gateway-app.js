@@ -125,6 +125,9 @@ const createGateway = () => {
     authorize: operatorAuth.authorizeUpgrade,
     isStopping: () => gatewayShutdown.isStopping(),
     rooms: exchanges.map(({ name }) => name),
+    onStatusDemand: () => {
+      for (const ipc of Object.values(exchangeIPCMap)) ipc.sendStatusDemand();
+    },
     log,
   });
 
@@ -249,6 +252,7 @@ const createGateway = () => {
         io.engineDown(name);
         engineDownAlert.down(name);
       },
+      getStatusDemand: () => io.statusDemand(name),
     });
     return client;
   };

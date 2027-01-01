@@ -24,6 +24,7 @@
  * per socket, `id`, `rooms`, `on(event, handler)` (client events plus the local
  * `disconnect`), `emit`, `join`, `leave` and `disconnect()`.
  */
+const { fundDataSignature } = require('../ipc/status-demand');
 const crypto = require('node:crypto');
 const { handshakeRefusal, refuseUpgrade, acceptUpgrade, encodeTextFrame } = require('../ipc/ws-server');
 
@@ -71,6 +72,7 @@ const pathnameOf = (url) => {
  *   maxPayload?: number,
  *   maxFragments?: number,
  *   maxBufferedBytes?: number,
+ *   onStatusDemand?: () => void,
  *   log?: (level: string, message: string) => void,
  * }} [options]
  */
@@ -85,6 +87,8 @@ const createRealtimeBus = ({
   maxPayload = MAX_CLIENT_PAYLOAD,
   maxFragments,
   maxBufferedBytes = MAX_BUFFERED_BYTES,
+  // Called when `statusDemand()` may have changed.
+  onStatusDemand = () => {},
   log = () => {},
 } = {}) => {
   const joinable = rooms ? new Set(rooms) : null;
@@ -177,16 +181,7 @@ const createRealtimeBus = ({
     const data = /** @type {{exchange?: unknown, pair?: unknown, status?: any} | null} */ (payload);
     const status = data?.status;
     if (typeof data?.exchange !== 'string' || typeof data?.pair !== 'string' || !status || typeof status !== 'object') return;
-    const position = status.position || {};
-    const orderIds = Array.isArray(status.pendingOrders)
-      ? status.pendingOrders.map((order) => order?.orderId ?? order?.id ?? '').join(',')
-      : '';
-    const signature = [
-      status.orders?.total, status.orders?.entries, status.orders?.bodies, orderIds,
-      position.cyclesCompleted, position.cycleBuys, position.realizedPnL, position.realizedAssetPnL,
-      // Held quantity and cost move on every fill, including a partial one that keeps its order id.
-      position.totalAsset, position.totalCostBasis, position.assetOnOrder,
-    ].join('|');
+    const signature = fundDataSignature(status);
     const key = `${data.exchange}::${data.pair}`;
     const prev = lastRegimeData.get(key);
     if (prev === signature) return;
@@ -262,6 +257,7 @@ const createRealtimeBus = ({
       pingTimer = pongTimer = null;
       for (const room of [...joined]) socket.leave(room);
       sockets.delete(id);
+      onStatusDemand();
       dispatch('disconnect', [reason]);
       handlers.clear();
     };
@@ -284,6 +280,7 @@ const createRealtimeBus = ({
         joined.add(room);
         if (!members.has(room)) members.set(room, new Set());
         members.get(room)?.add(socket);
+        onStatusDemand();
       },
       leave: (room) => {
         joined.delete(room);
@@ -291,6 +288,7 @@ const createRealtimeBus = ({
         if (!set) return;
         set.delete(socket);
         if (set.size === 0) members.delete(room);
+        onStatusDemand();
       },
       // Synchronous: handlers registered for `disconnect` (log-stream cleanup)
       // have run, and nothing more is delivered, before this returns.
@@ -338,6 +336,7 @@ const createRealtimeBus = ({
     live.add(connection);
     sockets.set(id, socket);
     senders.set(socket, send);
+    onStatusDemand();
     connection.on('message', (data, isBinary) => {
       if (!connected) return;
       if (isBinary) socket.disconnect(1003, 'binary frames are not supported');
@@ -457,6 +456,19 @@ const createRealtimeBus = ({
     disconnectSockets: (code = 1008, reason = 'Operator credentials changed') => {
       credentialRevision += 1;
       for (const socket of [...sockets.values()]) socket.disconnect(code, reason);
+    },
+    /**
+     * Which of an exchange's funds need their full status every second.
+     * @param {string} exchange
+     * @returns {import('../ipc/status-demand').StatusDemand}
+     */
+    statusDemand: (exchange) => {
+      const prefix = `regime:status:${encodeURIComponent(exchange)}:`;
+      return {
+        clients: sockets.size > 0,
+        all: members.has('regime:status:all'),
+        pairs: [...members.keys()].filter((room) => room.startsWith(prefix)).map((room) => room.slice(prefix.length)),
+      };
     },
     /**
      * The gateway lost an exchange's engine: no status will follow, so announce

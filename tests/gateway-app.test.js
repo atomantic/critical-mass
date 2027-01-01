@@ -48,6 +48,36 @@ it('binds no socket and connects no IPC client until start() runs', (t) => {
   assert.deepEqual(connected, [], 'engine IPC waits for the bind');
 });
 
+// Without this wiring every dashboard would stop updating: an engine streams a
+// fund's status only while the gateway says somebody watches it (#3813).
+it('sends every engine its own status demand when the browsers change', () => {
+  /** @type {any} */
+  let bus;
+  /** @type {() => void} */
+  let demandChanged = () => {};
+  /** @type {Map<string, any>} */
+  const engines = new Map();
+  /** @type {string[]} */
+  const sent = [];
+  createTestGateway({
+    'ipc/ipc-client': (actual) => ({ ...actual, createIPCClient: (/** @type {string} */ url, /** @type {string} */ name, /** @type {any} */ options) => {
+      engines.set(name, options);
+      return { ...actual.createIPCClient(url, name, options), sendStatusDemand: () => { sent.push(name); } };
+    } }),
+    'gateway/realtime-bus': (actual) => ({ ...actual, createRealtimeBus: (/** @type {any} */ options) => {
+      demandChanged = options.onStatusDemand;
+      bus = actual.createRealtimeBus(options);
+      bus.statusDemand = (/** @type {string} */ exchange) => ({ clients: true, all: false, pairs: [exchange] });
+      return bus;
+    } }),
+  });
+
+  demandChanged();
+  assert.ok(engines.size > 1);
+  assert.deepEqual(sent, [...engines.keys()]);
+  for (const [name, options] of engines) assert.deepEqual(options.getStatusDemand(), bus.statusDemand(name));
+});
+
 // Issue #3663: the :exchange guard only allowed exchanges already in the config,
 // so no key or first fund could be added for any other supported exchange.
 it('lets a supported exchange missing from the config be onboarded and refuses unknown names', async (t) => {

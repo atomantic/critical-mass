@@ -1,9 +1,12 @@
 // @ts-check
 const { describe, it } = require('node:test')
 const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const os = require('node:os')
+const path = require('node:path')
 const { updownLifecycle } = require('../src/updown/gateway-lifecycle')
 const { createUpDownService } = require('../src/updown/updown-service')
-const { scorecardDirection } = require('../src/updown/scorecard')
+const { createScorecard, buildOutcomeRecord, scorecardDirection } = require('../src/updown/scorecard')
 const { createPriceSources } = require('../src/updown/price-source')
 
 const io = { to: () => ({ emit: () => {} }) }
@@ -186,6 +189,90 @@ describe('UpDown loadState replaces in-memory state (restore reload)', () => {
     assert.equal(service.getStatus().priceSource, 'cryptocom')
     assert.equal(service.getSourceInfo().stateSource, 'cryptocom')
     assert.equal(files['/tmp/updown-load-state-restore/updown-state.json'].priceSource, 'cryptocom')
+  })
+})
+
+describe('UpDown drops the scorecard it can no longer vouch for (#3817)', () => {
+  const STATE_KEY = '/tmp/updown-load-state-restore/updown-state.json'
+  const restoreWriter = (service) => updownLifecycle(service, { isMaintenanceActive: () => false, log: () => {}, track: task => task }).writers()[0]
+
+  for (const [reason, breakSource] of /** @type {const} */ ([
+    ['source-mismatch', (files) => { files[STATE_KEY] = { ...files[STATE_KEY], priceSource: 'cryptocom' } }],
+    ['setting-unreadable', (files, setPriceSource) => { setPriceSource('no-such-venue') }],
+  ])) {
+    it(`clears it when a restore into a running service holds on ${reason}`, async (t) => {
+      const files = {}
+      const { service, scorecardState, setPriceSource } = makeService(files)
+      t.after(() => service.stop())
+      seed(service)
+      await service.start()
+      const writer = restoreWriter(service)
+
+      await writer.pause()
+      breakSource(files, setPriceSource)
+      await writer.resume({ reload: true })
+
+      assert.equal(service.getStatus().pauseReason, reason)
+      assert.deepEqual(scorecardState.metrics, { byWindow: {} })
+    })
+  }
+
+  it('clears it when start() itself enters a source hold', async (t) => {
+    const files = {}
+    const { service, scorecardState } = makeService(files)
+    t.after(() => service.stop())
+    seed(service)
+    service.stop()
+    files[STATE_KEY] = { ...files[STATE_KEY], priceSource: 'cryptocom' }
+
+    await service.start()
+
+    assert.equal(service.getStatus().pauseReason, 'source-mismatch')
+    assert.deepEqual(scorecardState.metrics, { byWindow: {} })
+  })
+
+  it('clears it when the restored journal cannot be read, and keeps scoring', async (t) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'updown-restore-scorecard-'))
+    const journalDir = path.join(dir, 'scorecard')
+    fs.mkdirSync(journalDir)
+    const prediction = { type: 'prediction', id: 'old', ts: '2026-08-30T10:00:00.000Z', price: 100,
+      compositeScore: 30, compositeDirection: 'up', timeframes: {}, contract: null }
+    const rows = [prediction, ...[60_000, 300_000, 900_000, 3_600_000].map(windowMs =>
+      buildOutcomeRecord(prediction, windowMs, 101, { ts: new Date(Date.parse(prediction.ts) + windowMs).toISOString() }))]
+    fs.writeFileSync(path.join(journalDir, '2026-08-30.jsonl'), rows.map(row => JSON.stringify(row)).join('\n') + '\n')
+    /** @type {ReturnType<typeof createScorecard> | undefined} */
+    let scorecard
+    const service = createUpDownService(io, {
+      readJSON: (file, fallback) => fallback,
+      writeJSON: () => {},
+      DATA_DIR: dir,
+      scorecardDir: journalDir,
+      priceSources: createPriceSources({ candleCache: { getCandles: () => [], isSeeded: () => true }, cryptocomCandles: null }),
+      getPriceSource: () => 'coinbase',
+      createScorecard: (options) => (scorecard = createScorecard({ ...options, journalWriter: () => Promise.resolve() })),
+    })
+    t.after(async () => {
+      await service.stop()
+      fs.rmSync(dir, { recursive: true, force: true })
+    })
+    await service.start()
+    assert.equal(service.getStatus().scorecard.totalPredictions, 1)
+    const writer = restoreWriter(service)
+
+    await writer.pause()
+    // A file where the journal directory belongs makes hydration fail.
+    fs.rmSync(journalDir, { recursive: true })
+    fs.writeFileSync(journalDir, '')
+    await writer.resume({ reload: true })
+
+    assert.equal(service.getStatus().running, true)
+    assert.equal(service.getStatus().scorecard.totalPredictions, 0)
+    assert.equal(service.getStatus().scorecard.totalEvaluated, 0)
+    assert.equal(service.getStatus().scorecard.lastPrediction, null)
+    assert.ok(scorecard)
+    service.handlePriceTick(100, Date.now(), 'coinbase')
+    scorecard.recordPrediction({ score: 30, type: 'BUY', timeframes: {} }, 'interval')
+    assert.equal(service.getStatus().scorecard.totalPredictions, 1)
   })
 })
 
