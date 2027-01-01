@@ -170,6 +170,20 @@ export function matchAlertToFunds(alert, funds) {
 }
 
 /**
+ * Count unique active running funds in the configured fleet.
+ */
+export function countRunningActiveFunds(funds) {
+  if (!Array.isArray(funds) || funds.length === 0) return 0
+  const runningKeys = new Set()
+  for (const fund of funds) {
+    if (isActiveFund(fund) && isRunningFund(fund)) {
+      runningKeys.add(getFundKey(fund))
+    }
+  }
+  return runningKeys.size
+}
+
+/**
  * Count unique running active funds exposed across a list of active alerts.
  */
 export function countExposedRunningFunds(alerts, funds) {

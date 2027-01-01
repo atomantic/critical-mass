@@ -1,13 +1,16 @@
 import React from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import {
   countExposedRunningFunds,
+  countRunningActiveFunds,
   fundDashboardPath,
   matchAlertToFunds,
 } from '../src/utils/sentinelFundMatcher.mjs'
 import { SentinelAlertCard } from '../src/components/sentinel/Dashboard.jsx'
 import AlertBanner from '../src/components/sentinel/AlertBanner.jsx'
+import SentinelProvider from '../src/components/sentinel/SentinelProvider.jsx'
+import { useSentinelContext } from '../src/components/sentinel/SentinelContext.js'
 import Overview from '../src/components/Overview.jsx'
 import { FLEET_PREFS_STORAGE_KEY } from '../src/utils/fleetTriage.mjs'
 import { apiGet } from '../src/utils/apiClient'
@@ -161,6 +164,7 @@ describe('sentinelFundMatcher', () => {
 
     // Empty funds returns 0
     expect(countExposedRunningFunds(withMacro, [])).toBe(0)
+    expect(countRunningActiveFunds(SAMPLE_FUNDS)).toBe(3)
   })
 })
 
@@ -235,6 +239,57 @@ describe('SentinelAlertCard inline Affected funds strip', () => {
   })
 })
 
+function buildMockSentinelApi(allItems, { failAlerts = () => false, statusOverrides = {} } = {}) {
+  return async (url) => {
+    const parsed = new URL(url, 'http://localhost')
+    if (parsed.pathname.endsWith('/status')) {
+      const criticalAlerts = allItems.filter(a => !a.dismissed && a.severity === 'critical').length
+      const warningAlerts = allItems.filter(a => !a.dismissed && a.severity === 'warning').length
+      return {
+        ok: true,
+        data: {
+          criticalAlerts,
+          warningAlerts,
+          alertRevision: 1,
+          alertEpoch: 'epoch-1',
+          config: { enabled: true, feeds: [] },
+          ...statusOverrides,
+        },
+      }
+    }
+    if (failAlerts(url)) {
+      return { ok: false, error: 'Alerts endpoint unavailable' }
+    }
+    const activeOnly = parsed.searchParams.get('activeOnly') === 'true'
+    const severitiesParam = parsed.searchParams.get('severities')
+    const severities = severitiesParam ? new Set(severitiesParam.split(',')) : null
+    const limit = Number(parsed.searchParams.get('limit') || 50)
+    const offset = Number(parsed.searchParams.get('offset') || 0)
+
+    const filtered = allItems.filter((item) => {
+      if (activeOnly && item.dismissed) return false
+      if (severities && !severities.has(item.severity)) return false
+      return true
+    })
+    return {
+      ok: true,
+      data: {
+        items: filtered.slice(offset, offset + limit),
+        total: filtered.length,
+        limit,
+        offset,
+        alertRevision: 1,
+        alertEpoch: 'epoch-1',
+      },
+    }
+  }
+}
+
+function LoadMoreTrigger() {
+  const { loadMoreAlerts } = useSentinelContext()
+  return <button type="button" onClick={() => loadMoreAlerts()}>Load more test alerts</button>
+}
+
 describe('AlertBanner exposed running funds count', () => {
   beforeEach(() => {
     fakeRealtime({ shared: true, startConnected: true })
@@ -244,35 +299,160 @@ describe('AlertBanner exposed running funds count', () => {
     vi.clearAllMocks()
   })
 
-  it('shows deduplicated running fund exposure count when funds are loaded and omits it when no funds are loaded', async () => {
+  it('discloses partial exposure on off-/sentinel critical-only previews when warnings match other running funds, and omits when no funds are loaded', async () => {
+    const now = new Date().toISOString()
     const items = [
       {
         id: 'c1',
         title: 'Coinbase API experiencing intermittent 503 errors',
         severity: 'critical',
         category: 'market_event',
-        detectedAt: new Date().toISOString(),
+        detectedAt: now,
       },
       {
         id: 'w1',
-        title: 'ETH staking queue lengthens',
+        title: 'Crypto.com schedules spot maintenance window',
         severity: 'warning',
         category: 'market_event',
-        detectedAt: new Date().toISOString(),
+        detectedAt: now,
       },
     ]
-    apiGet.mockImplementation(async (url) => (
-      url.endsWith('/status')
-        ? { ok: true, data: { criticalAlerts: 1, warningAlerts: 1 } }
-        : { ok: true, data: { items, total: items.length, limit: 500, offset: 0 } }
-    ))
+    apiGet.mockImplementation(buildMockSentinelApi(items))
 
     const { rerender } = render(<AlertBanner funds={SAMPLE_FUNDS} />)
-    await screen.findByText('2 running funds exposed')
-    expect(screen.getByRole('link', { name: /View details/ })).toBeTruthy()
+    const pill = await screen.findByText('At least 2 running funds exposed')
+    expect(pill.getAttribute('title')).toBe('Based on 1 of 2 active alerts loaded')
+    expect(screen.queryByText(/^2 running funds exposed$/)).toBeNull()
+    expect(screen.getByRole('link', { name: /View details/ }).textContent).toContain('(+1 more)')
     expect(screen.getByRole('button', { name: 'Dismiss all (2)' })).toBeTruthy()
 
     rerender(<AlertBanner funds={[]} />)
+    expect(screen.queryByText(/running fund.*exposed/)).toBeNull()
+  })
+
+  it('shows exact exposure count when the banner preview contains all active alerts', async () => {
+    const now = new Date().toISOString()
+    const items = [
+      {
+        id: 'w1',
+        title: 'Coinbase API experiencing intermittent 503 errors',
+        severity: 'warning',
+        category: 'market_event',
+        detectedAt: now,
+      },
+      {
+        id: 'w2',
+        title: 'Crypto.com schedules spot maintenance window',
+        severity: 'warning',
+        category: 'market_event',
+        detectedAt: now,
+      },
+    ]
+    apiGet.mockImplementation(buildMockSentinelApi(items))
+
+    render(<AlertBanner funds={SAMPLE_FUNDS} />)
+    const pill = await screen.findByText('3 running funds exposed')
+    expect(pill.getAttribute('title')).toBeNull()
+    expect(screen.queryByText(/At least/)).toBeNull()
+  })
+
+  it('discloses partial exposure when active warnings exceed the 10-item banner preview cap', async () => {
+    const now = new Date().toISOString()
+    const items = [
+      ...Array.from({ length: 10 }, (_, i) => ({
+        id: `w${i}`,
+        title: `Coinbase API latency spike #${i + 1}`,
+        severity: 'warning',
+        category: 'market_event',
+        detectedAt: now,
+      })),
+      {
+        id: 'w10',
+        title: 'Crypto.com schedules spot maintenance window',
+        severity: 'warning',
+        category: 'market_event',
+        detectedAt: now,
+      },
+    ]
+    apiGet.mockImplementation(buildMockSentinelApi(items))
+
+    render(<AlertBanner funds={SAMPLE_FUNDS} />)
+    const pill = await screen.findByText('At least 2 running funds exposed')
+    expect(pill.getAttribute('title')).toBe('Based on 10 of 11 active alerts loaded')
+  })
+
+  it('discloses partial exposure on paginated /sentinel routes until remaining active alerts are loaded', async () => {
+    const now = new Date().toISOString()
+    const items = [
+      {
+        id: 'c1',
+        title: 'Coinbase API experiencing intermittent 503 errors',
+        severity: 'critical',
+        category: 'market_event',
+        detectedAt: now,
+      },
+      ...Array.from({ length: 49 }, (_, i) => ({
+        id: `info-${i}`,
+        title: `Routine digest #${i + 1}`,
+        severity: 'info',
+        category: 'other',
+        detectedAt: now,
+      })),
+      {
+        id: 'w1',
+        title: 'Crypto.com schedules spot maintenance window',
+        severity: 'warning',
+        category: 'market_event',
+        detectedAt: now,
+      },
+    ]
+    apiGet.mockImplementation(buildMockSentinelApi(items))
+
+    render(
+      <SentinelProvider isSentinelRoute>
+        <AlertBanner funds={SAMPLE_FUNDS} />
+        <LoadMoreTrigger />
+      </SentinelProvider>,
+    )
+
+    await screen.findByText('At least 2 running funds exposed')
+    expect(screen.queryByText(/^2 running funds exposed$/)).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Load more test alerts' }))
+    await screen.findByText('3 running funds exposed')
+    expect(screen.queryByText(/At least/)).toBeNull()
+  })
+
+  it('omits exposure count when a refresh fails and banner alerts are stale', async () => {
+    const now = new Date().toISOString()
+    const items = [
+      {
+        id: 'c1',
+        title: 'Coinbase API experiencing intermittent 503 errors',
+        severity: 'critical',
+        category: 'market_event',
+        detectedAt: now,
+      },
+    ]
+    let failAlerts = false
+    let revision = 1
+    apiGet.mockImplementation((url) => {
+      const handler = buildMockSentinelApi(items, {
+        failAlerts: () => failAlerts,
+        statusOverrides: { alertRevision: revision },
+      })
+      return handler(url)
+    })
+
+    const rt = fakeRealtime({ shared: true, startConnected: true })
+    render(<AlertBanner funds={SAMPLE_FUNDS} />)
+    await screen.findByText('2 running funds exposed')
+
+    failAlerts = true
+    revision = 2
+    rt.emit('sentinel:alert', {})
+
+    await screen.findByText(/Sentinel alerts unavailable\./)
     expect(screen.queryByText(/running fund.*exposed/)).toBeNull()
   })
 })
