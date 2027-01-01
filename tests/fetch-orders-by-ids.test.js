@@ -292,4 +292,77 @@ describe('fetchOrdersByIds', () => {
     assert.equal(res3.size, 2);
     assert.equal(res3.has('ord-2'), false);
   });
+
+  it('falls back to point getOrder for contradictory zero-size execution rows while keeping execution-free cancellations', async () => {
+    /** @type {string[]} */
+    const pointCalls = [];
+    const adapter = {
+      async getOrders() {
+        return [
+          makeOrder('ord-filled-zero', { status: 'FILLED', filledSize: 0, completionPercentage: 100 }),
+          makeOrder('ord-cancel-pct', { status: 'CANCELLED', filledSize: 0, completionPercentage: 40 }),
+          makeOrder('ord-partial-zero', { status: 'PARTIALLY_FILLED', filledSize: 0, completionPercentage: 0 }),
+          makeOrder('ord-cancel-clean', { status: 'CANCELLED', filledSize: 0, completionPercentage: 0 }),
+        ];
+      },
+      async getOrder(id) {
+        pointCalls.push(id);
+        return makeOrder(id, { status: id === 'ord-filled-zero' ? 'FILLED' : 'CANCELLED', filledSize: 0.001 });
+      },
+    };
+
+    const outcomes = await fetchOrdersByIds(adapter, [
+      'ord-filled-zero',
+      'ord-cancel-pct',
+      'ord-partial-zero',
+      'ord-cancel-clean',
+    ]);
+
+    assert.deepEqual(pointCalls, ['ord-filled-zero', 'ord-cancel-pct', 'ord-partial-zero']);
+    for (const id of ['ord-filled-zero', 'ord-cancel-pct', 'ord-partial-zero']) {
+      const outcome = outcomes.get(id);
+      assert.equal(outcome?.status, 'fulfilled');
+      assert.equal(outcome?.status === 'fulfilled' && outcome.value.filledSize, 0.001);
+    }
+    const clean = outcomes.get('ord-cancel-clean');
+    assert.equal(clean?.status, 'fulfilled');
+    assert.equal(clean?.status === 'fulfilled' && clean.value.filledSize, 0);
+  });
+
+  it('supports acceptBatchOrder predicate to fall back on incomplete batch attribution without filtering point results', async () => {
+    /** @type {string[]} */
+    const pointCalls = [];
+    const adapter = {
+      async getOrders() {
+        return [
+          makeOrder('ord-tagged', { clientOrderId: 'foreign-tag' }),
+          makeOrder('ord-missing-tag', { clientOrderId: null }),
+          makeOrder('ord-blank-tag', { clientOrderId: '   ' }),
+        ];
+      },
+      async getOrder(id) {
+        pointCalls.push(id);
+        return makeOrder(id, { clientOrderId: id === 'ord-missing-tag' ? 'own-tag' : null });
+      },
+    };
+
+    const outcomes = await fetchOrdersByIds(
+      adapter,
+      ['ord-tagged', 'ord-missing-tag', 'ord-blank-tag'],
+      {
+        acceptBatchOrder: (order) => typeof order?.clientOrderId === 'string' && order.clientOrderId.trim().length > 0,
+      },
+    );
+
+    assert.deepEqual(pointCalls, ['ord-missing-tag', 'ord-blank-tag']);
+    const tagged = outcomes.get('ord-tagged');
+    assert.equal(tagged?.status, 'fulfilled');
+    assert.equal(tagged?.status === 'fulfilled' && tagged.value.clientOrderId, 'foreign-tag');
+    const missing = outcomes.get('ord-missing-tag');
+    assert.equal(missing?.status, 'fulfilled');
+    assert.equal(missing?.status === 'fulfilled' && missing.value.clientOrderId, 'own-tag');
+    const blank = outcomes.get('ord-blank-tag');
+    assert.equal(blank?.status, 'fulfilled');
+    assert.equal(blank?.status === 'fulfilled' && blank.value.clientOrderId, null);
+  });
 });

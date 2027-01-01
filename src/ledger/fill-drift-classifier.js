@@ -97,6 +97,10 @@ const createFillDriftClassifier = (deps) => {
           concurrency: lookupConcurrency,
           signal,
           context: 'ledger drift classify',
+          // Only accept batch rows with definitive attribution; omitted/null/empty
+          // clientOrderId on batch endpoints must fall back to point getOrder before
+          // permanently caching a foreign verdict.
+          acceptBatchOrder: (order) => typeof order?.clientOrderId === 'string' && order.clientOrderId.trim().length > 0,
           onWarn: (msg, meta) => logger.warn(`⚠️ [${exchange}] Ledger drift: ${msg}`, meta),
         },
       );

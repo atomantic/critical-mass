@@ -6,6 +6,7 @@
 const { AsyncLocalStorage } = require('async_hooks');
 const timersPromises = require('node:timers/promises');
 const { mapWithConcurrencySettled } = require('../concurrency');
+const { ORDER_STATUS, normalizeOrderStatus, hasOrderExecution } = require('../engine/order-status');
 
 /**
  * @typedef {import('../types').OrderFill} OrderFill
@@ -338,6 +339,26 @@ const isIncomplete = (array) => Boolean(array?.incomplete);
 const DEFAULT_BATCH_ORDER_LOOKUP_CONCURRENCY = 8;
 
 /**
+ * Detect a lagged/incomplete batch row that reports zero filledSize alongside
+ * contradictory execution evidence (FILLED/PARTIALLY_FILLED status, positive
+ * completionPercentage, or positive filledValue). Such rows must fall back to
+ * a point `getOrder(orderId)` lookup rather than being treated as zero-fill.
+ * Truly execution-free zero-size cancellations (CANCELLED with 0% completion
+ * and 0 filledValue) return false and remain eligible as batch hits.
+ * @param {any} order
+ * @returns {boolean}
+ */
+const hasContradictoryZeroFill = (order) => {
+  if (!order || typeof order !== 'object') return false;
+  const filledSize = Number(order.filledSize);
+  if (!Number.isFinite(filledSize) || filledSize !== 0) return false;
+  const status = normalizeOrderStatus(order.status);
+  return status === ORDER_STATUS.PARTIALLY_FILLED
+    || hasOrderExecution(order)
+    || Number(order.filledValue) > 0;
+};
+
+/**
  * Batch-fetch authoritative order details by ID using `adapter.getOrders` when
  * supported and more than one unique ID is requested, falling back to bounded
  * per-order `adapter.getOrder` calls for any missing IDs (or all IDs when
@@ -353,6 +374,7 @@ const DEFAULT_BATCH_ORDER_LOOKUP_CONCURRENCY = 8;
  * @property {AbortSignal} [signal] - Optional abort signal checked before the batch call and before each fallback item
  * @property {(message: string, meta?: Record<string, any>) => void} [onWarn] - Optional warning callback for batch errors or incomplete/non-array responses
  * @property {string} [context] - Optional short label included in warning messages
+ * @property {(order: any) => boolean} [acceptBatchOrder] - Optional caller predicate; batch rows returning false are treated as missing and fetched via point `getOrder`
  *
  * @param {{getOrder: (orderId: string) => Promise<any>, getOrders?: ((orderIds: string[]) => Promise<any>) | undefined}} adapter
  * @param {readonly (string|null|undefined)[]} orderIds
@@ -381,6 +403,7 @@ const fetchOrdersByIds = async (adapter, orderIds, options = {}) => {
     signal,
     onWarn,
     context,
+    acceptBatchOrder,
   } = options;
   if (signal?.aborted) return outcomes;
 
@@ -403,6 +426,8 @@ const fetchOrdersByIds = async (adapter, orderIds, options = {}) => {
           if (!item || typeof item !== 'object' || !isUsableOrderId(item.orderId)) continue;
           const id = String(item.orderId);
           if (!requestedSet.has(id) || outcomes.has(id)) continue;
+          if (hasContradictoryZeroFill(item)) continue;
+          if (typeof acceptBatchOrder === 'function' && !acceptBatchOrder(item)) continue;
           outcomes.set(id, { status: 'fulfilled', value: item });
         }
       } else {

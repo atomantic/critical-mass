@@ -585,6 +585,7 @@ describe('shared batch order lookup across all twelve sites', () => {
 
   it('Site 12 (fill-drift-classifier + regime-drift-monitor): batches via getOrders when wired and skips cleanly when absent', async () => {
     const ownTag = createEngineClientOrderId('coinbase', TEST_PAIR);
+    const otherFundTag = createEngineClientOrderId('coinbase', 'ETH-USDC');
     const batchCalls = [];
     const pointCalls = [];
     const classifier = createFillDriftClassifier({
@@ -594,10 +595,10 @@ describe('shared batch order lookup across all twelve sites', () => {
       isKnownToFund: () => false,
       getOrders: async (ids) => {
         batchCalls.push([...ids]);
-        // Return all except ord-3 to exercise partial-batch fallback too
+        // Return all except ord-3 to exercise partial-batch fallback too; use explicit foreign tag for non-own batch hits.
         return ids
           .filter((id) => id !== 'ord-3')
-          .map((id) => ({ orderId: id, clientOrderId: id === 'ord-0' ? ownTag : null }));
+          .map((id) => ({ orderId: id, clientOrderId: id === 'ord-0' ? ownTag : otherFundTag }));
       },
       getOrder: async (id) => {
         pointCalls.push(id);
@@ -706,6 +707,195 @@ describe('shared batch order lookup across all twelve sites', () => {
       else delete require.cache[syncFillsPath];
       if (origDriftMonitorCache) require.cache[driftMonitorPath] = origDriftMonitorCache;
       else delete require.cache[driftMonitorPath];
+    }
+  });
+
+  it('Real Coinbase adapter + startup terminal catch-up: falls back to point getOrder on lagged zero-size FILLED/CANCELLED batch rows while preserving clean zero-size cancellations', async () => {
+    const os = require('os');
+    const crypto = require('crypto');
+    const { fetchFixture } = require('./helpers/fetch-fixture');
+    const { createCoinbaseAdapter } = require('../src/adapters/coinbase/api');
+
+    const { privateKey } = crypto.generateKeyPairSync('ec', {
+      namedCurve: 'prime256v1',
+      privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+      publicKeyEncoding: { type: 'spki', format: 'pem' },
+    });
+    const keysPath = path.join(os.tmpdir(), `coinbase-startup-catchup-${process.pid}-${Math.random().toString(36).slice(2)}.json`);
+    fs.writeFileSync(keysPath, JSON.stringify({ name: 'organizations/test/apiKeys/test-key', privateKey }));
+    const originalFetch = global.fetch;
+
+    let batchCalls = 0;
+    /** @type {string[]} */
+    const pointIds = [];
+    /** @type {Array<{orderId: string, status: string, filledSize: number}>} */
+    const caughtUpCalls = [];
+
+    try {
+      global.fetch = fetchFixture(async (url) => {
+        const parsed = new URL(url);
+        if (parsed.pathname === '/api/v3/brokerage/orders/historical/batch' && parsed.searchParams.getAll('order_ids').length > 0) {
+          batchCalls++;
+          return {
+            ok: true,
+            status: 200,
+            statusText: 'OK',
+            json: async () => ({
+              has_next: false,
+              orders: [
+                {
+                  order_id: 'entry-filled-lag',
+                  product_id: TEST_PAIR,
+                  side: 'BUY',
+                  status: 'FILLED',
+                  filled_size: '0',
+                  filled_value: '0',
+                  average_filled_price: '0',
+                  completion_percentage: '100',
+                  total_fees: '0',
+                  created_time: '2026-01-01T00:00:00.000Z',
+                },
+                {
+                  order_id: 'entry-cancel-partial-lag',
+                  product_id: TEST_PAIR,
+                  side: 'BUY',
+                  status: 'CANCELLED',
+                  filled_size: '0',
+                  filled_value: '0',
+                  average_filled_price: '0',
+                  completion_percentage: '40',
+                  total_fees: '0',
+                  created_time: '2026-01-01T00:00:00.000Z',
+                },
+                {
+                  order_id: 'entry-cancel-clean',
+                  product_id: TEST_PAIR,
+                  side: 'BUY',
+                  status: 'CANCELLED',
+                  filled_size: '0',
+                  filled_value: '0',
+                  average_filled_price: '0',
+                  completion_percentage: '0',
+                  total_fees: '0',
+                  created_time: '2026-01-01T00:00:00.000Z',
+                },
+              ],
+            }),
+          };
+        }
+        if (parsed.pathname === '/api/v3/brokerage/orders/historical/batch') {
+          // getOpenOrders call
+          return { ok: true, status: 200, statusText: 'OK', json: async () => ({ has_next: false, orders: [] }) };
+        }
+        if (parsed.pathname.startsWith('/api/v3/brokerage/products/')) {
+          return { ok: true, status: 200, statusText: 'OK', json: async () => ({ price: '50000' }) };
+        }
+        const match = parsed.pathname.match(/^\/api\/v3\/brokerage\/orders\/historical\/([^/]+)$/);
+        assert.ok(match, `unexpected URL: ${url}`);
+        const id = match[1];
+        pointIds.push(id);
+        return {
+          ok: true,
+          status: 200,
+          statusText: 'OK',
+          json: async () => ({
+            order: {
+              order_id: id,
+              product_id: TEST_PAIR,
+              side: 'BUY',
+              status: id === 'entry-filled-lag' ? 'FILLED' : 'CANCELLED',
+              filled_size: '0.001',
+              filled_value: '50',
+              average_filled_price: '50000',
+              completion_percentage: id === 'entry-filled-lag' ? '100' : '40',
+              total_fees: '0.05',
+              created_time: '2026-01-01T00:00:00.000Z',
+            },
+          }),
+        };
+      });
+
+      const adapter = createCoinbaseAdapter(keysPath);
+      const positionState = createInitialRegimePositionState();
+      positionState.pendingEntryOrders = [
+        { orderId: 'entry-filled-lag', price: 50000, assetQty: 0.001, sizeUsdc: 50, placedAt: Date.now() - 60_000 },
+        { orderId: 'entry-cancel-partial-lag', price: 49500, assetQty: 0.0025, sizeUsdc: 125, placedAt: Date.now() - 60_000 },
+        { orderId: 'entry-cancel-clean', price: 49000, assetQty: 0.001, sizeUsdc: 49, placedAt: Date.now() - 60_000 },
+      ];
+      const fillLedger = createFillLedger('coinbase', TEST_PAIR, TEST_PAIR);
+      const startup = createStartupRecovery({
+        ctx: /** @type {any} */ ({
+          exchange: 'coinbase',
+          pair: TEST_PAIR,
+          productId: TEST_PAIR,
+          baseCurrency: 'BTC',
+          fundLabel: `coinbase/${TEST_PAIR}`,
+          config: { tpMaxPercent: 5, tpMinPercent: 0.5 },
+          logger: noopLogger,
+          positionState,
+          fillLedger,
+          pendingMergeTpOrders: new Map(),
+          completedMergeTpOrders: new Map(),
+          getAdapter: () => adapter,
+          getOrderExecutor: () => ({
+            getPendingEntries: () => new Map(),
+            getOrderPlacedAt: () => null,
+            markSettled: () => {},
+            removeBodyTracking: () => {},
+            restorePendingOrder: () => {},
+            restoreBodyTpOrder: () => {},
+            safeCancelOrder: async () => ({ cancelled: true, filled: false, filledSize: 0 }),
+          }),
+          getPriceIncrement: () => 0.01,
+          lookupOrNull: (_label, _subject, lookup) => lookup.catch(() => null),
+          cancelBodyTpForReplace: async () => 'cancelled',
+          placeBodyTp: async () => {},
+          saveLiveState: () => {},
+        }),
+        replacePositionState: (next) => {
+          for (const k of Object.keys(positionState)) delete positionState[k];
+          return Object.assign(positionState, next);
+        },
+        createInitialPositionState: createInitialRegimePositionState,
+        restoredEntryStaleMs: () => 60_000,
+        calculateDynamicTpPercent: () => 1,
+        handleOrderFill: async () => {},
+        knownTpCancelExecution: () => null,
+        bookTpCancelExecution: async () => 'booked',
+        catchUpTerminalEntry: async (savedEntry, orderStatus) => {
+          const filledSize = Number(orderStatus.filledSize);
+          caughtUpCalls.push({
+            orderId: savedEntry.orderId,
+            status: orderStatus.status,
+            filledSize,
+          });
+          return { outcome: filledSize > 0 ? 'filled' : 'empty' };
+        },
+        planBodyTp: () => ({ tpPrice: 0, skip: 'dust', dust: true, fullQty: 0, roundedFullQty: 0, baseMinSize: 0.0001 }),
+        sizeBodyTpAt: (body) => ({ sellQty: body.assetQty, holdbackQty: 0, incrementApplied: false, fullQtyFallback: false }),
+        sellFeeRateFor: () => 0.001,
+        linkBodyBuysToTp: () => {},
+        recoverUnbookedOwnedEntryTranches: async () => 0,
+        sealLegacyClosure: () => 0,
+        loadLiveState: () => true,
+        refreshRealizedFromCyclePairs: () => {},
+        syncActiveCycleIdAfterRecalc: () => false,
+        resyncLiveCycleCountersAfterRecalc: () => false,
+      });
+
+      await startup.restoreAll();
+
+      assert.equal(batchCalls, 1);
+      assert.deepEqual(pointIds, ['entry-filled-lag', 'entry-cancel-partial-lag']);
+      assert.deepEqual(caughtUpCalls, [
+        { orderId: 'entry-filled-lag', status: 'FILLED', filledSize: 0.001 },
+        { orderId: 'entry-cancel-partial-lag', status: 'CANCELLED', filledSize: 0.001 },
+        { orderId: 'entry-cancel-clean', status: 'CANCELLED', filledSize: 0 },
+      ]);
+      assert.deepEqual(positionState.pendingEntryOrders, []);
+    } finally {
+      global.fetch = originalFetch;
+      if (fs.existsSync(keysPath)) fs.unlinkSync(keysPath);
     }
   });
 });
