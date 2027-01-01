@@ -16,9 +16,7 @@
  * The file is re-read on every call, so a backup restore needs no reload hook.
  */
 
-const fs = require('fs');
-const path = require('path');
-const { quarantineIfUnreadable } = require('../storage/state-file-quarantine');
+const { createStatJsonStore } = require('./stat-json-store');
 const { UP_DIP_PARAMS, decideUpDip, markPosition, nextExpiryMs } = require('./up-dip-setup');
 const { FEE_PER_CONTRACT, maxPayoutForRange } = require('./app-order-history');
 const { parseFiniteNumber } = require('./vision-client');
@@ -81,97 +79,24 @@ const parseHeld = (body, now) => {
  */
 const createUpDipHeld = ({ statePath, readJSON, writeJSON, asyncJsonWriter, getCandles, getCoinbaseCandles = () => [], getHalfSpread, getHalfSpreadAsync, clock = Date.now, onChange, logger = { warn: () => {}, error: () => {} } }) => {
   if (typeof getHalfSpread !== 'function') throw new TypeError('the operator contract needs getHalfSpread');
-  /** @type {{signature: string, held: any} | null} */
-  let cache = null;
-  let hasPendingWrite = false;
-  let writeGen = 0;
-  /** @type {string | null} */
-  let lastLoggedCorruptSig = null;
-  /** @type {any} */
-  let pendingHeld = null;
-  const read = () => {
-    if (asyncJsonWriter && hasPendingWrite) {
-      if (asyncJsonWriter.isPending(statePath)) return pendingHeld;
-      hasPendingWrite = false;
-      pendingHeld = null;
-    }
-    if (quarantineIfUnreadable(statePath, logger)) {
-      cache = null;
-      lastLoggedCorruptSig = null;
-      return null;
-    }
-    return readJSON(statePath, null)?.held ?? null;
-  };
-  /** @param {fs.BigIntStats} stat */
-  const fileSignature = (stat) => `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`;
-  /** @param {boolean} [retried] */
-  const readAsync = async (retried = false) => {
-    if (asyncJsonWriter && hasPendingWrite) {
-      if (asyncJsonWriter.isPending(statePath)) return pendingHeld;
-      hasPendingWrite = false;
-      pendingHeld = null;
-    }
-    const startGen = writeGen;
-    let stat;
-    try { stat = await fs.promises.stat(statePath, { bigint: true }); }
-    catch (err) {
-      if (err?.code === 'ENOENT') {
-        if (writeGen !== startGen && !retried) return readAsync(true);
-        if (writeGen === startGen) { cache = null; lastLoggedCorruptSig = null; }
-        return null;
-      }
-      throw err;
-    }
-    const signature = fileSignature(stat);
-    if (cache?.signature === signature && writeGen === startGen) return cache.held;
-    let raw;
-    try { raw = await fs.promises.readFile(statePath, 'utf8'); }
-    catch (err) {
-      if (err?.code === 'ENOENT') return !retried ? readAsync(true) : null;
-      throw err;
-    }
-    if (asyncJsonWriter && hasPendingWrite && asyncJsonWriter.isPending(statePath)) return pendingHeld;
-    let afterStat;
-    try { afterStat = await fs.promises.stat(statePath, { bigint: true }); }
-    catch (err) {
-      if (err?.code === 'ENOENT') return !retried ? readAsync(true) : null;
-      throw err;
-    }
-    const unchanged = fileSignature(afterStat) === signature && writeGen === startGen;
-    let parsed;
-    let reason = null;
-    try {
-      parsed = JSON.parse(raw);
-      if (!(parsed && typeof parsed === 'object' && !Array.isArray(parsed))) reason = 'not a JSON object';
-    } catch (err) { reason = err.message; }
-    if (reason !== null) {
-      if (!unchanged && !retried) return readAsync(true);
-      if (writeGen === startGen) cache = null;
-      if (lastLoggedCorruptSig !== signature) {
-        lastLoggedCorruptSig = signature;
-        logger.error(`❌ ${path.basename(statePath)} is unreadable (${reason}); leaving file untouched on read-only async GET and using defaults`, { filePath: statePath, error: reason });
-      }
-      return null;
-    }
-    const held = parsed?.held ?? null;
-    if (unchanged) { cache = { signature, held }; lastLoggedCorruptSig = null; }
-    else if (!retried) return readAsync(true);
-    return held;
-  };
+  const store = createStatJsonStore({
+    statePath,
+    readJSON,
+    writeJSON,
+    asyncJsonWriter,
+    logger,
+    emptyValue: () => /** @type {any} */ (null),
+    extract: (parsed) => parsed?.held ?? null,
+    serialize: (held) => ({ held }),
+    cacheSyncReads: false,
+    treatBlankAsEmpty: false,
+    retryOnConcurrentChange: true,
+  });
+  const { read, readAsync, flush } = store;
   const write = (held) => {
-    writeGen++;
-    cache = null;
-    lastLoggedCorruptSig = null;
-    if (asyncJsonWriter) {
-      hasPendingWrite = true;
-      pendingHeld = held;
-      asyncJsonWriter.enqueue(statePath, { held });
-    } else {
-      writeJSON(statePath, { held });
-    }
+    store.write(held);
     onChange?.();
   };
-  const flush = () => (asyncJsonWriter ? asyncJsonWriter.flush(statePath) : Promise.resolve());
 
   /** The first bound these bars touched since the fill, floor before ceiling. */
   const touchedBy = (held, bars, tf) => {
