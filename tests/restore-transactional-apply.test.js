@@ -668,6 +668,61 @@ describe('restore-apply — transactional application (#431)', () => {
     assert.deepEqual(artifactNames(), []);
   });
 
+  it('retires the applying journal and its originals when its durable write fails before any destination changes', async () => {
+    const before = preRestoreState();
+    const journalPath = path.join(dataDir, JOURNAL_FILENAME);
+    const { descriptors } = traceStorage();
+    const sync = fs.fsyncSync;
+    // The journal rename lands, then the data-directory flush that makes it durable fails.
+    mock.method(fs, 'fsyncSync', (fd) => {
+      if (descriptors.get(fd) === dataDir && fs.existsSync(journalPath)) throw new Error('EIO: journal directory flush failed');
+      return sync(fd);
+    });
+
+    const result = await applyStagedFilesAsync({ dataDir, stageDir, useWorker: false });
+
+    assert.equal(result.success, false);
+    assert.equal(result.code, 'journal-write-failed');
+    assert.equal(result.rolledBack, true);
+    assert.equal(result.recovery, undefined, 'nothing is left for an operator to recover');
+    assert.deepEqual(preRestoreState(), before);
+    assert.equal(fs.existsSync(journalPath), false, 'the landed journal is retired');
+    assert.deepEqual(artifactNames(), [], 'originals and the staging directory are disposed of');
+  });
+
+  it('keeps the applying journal and originals when that journal cannot be retired, then rolls back on restart', async () => {
+    const before = preRestoreState();
+    const journalPath = path.join(dataDir, JOURNAL_FILENAME);
+    const { descriptors } = traceStorage();
+    const sync = fs.fsyncSync;
+    mock.method(fs, 'fsyncSync', (fd) => {
+      if (descriptors.get(fd) === dataDir && fs.existsSync(journalPath)) throw new Error('EIO: journal directory flush failed');
+      return sync(fd);
+    });
+    const remove = fs.rmSync;
+    mock.method(fs, 'rmSync', (file, ...args) => {
+      if (String(file) === journalPath) throw new Error('EIO: journal removal failed');
+      return remove(file, ...args);
+    });
+
+    const result = await applyStagedFilesAsync({ dataDir, stageDir, useWorker: false });
+
+    assert.equal(result.success, false);
+    assert.equal(result.code, 'journal-write-failed');
+    assert.equal(result.rolledBack, false, 'writers must stay stopped while the journal can still replay');
+    assert.equal(result.recovery?.journal, JOURNAL_FILENAME);
+    assert.equal(result.recovery?.status, STATUS.APPLYING);
+    assert.ok(artifactNames().includes(result.recovery.originalsDir), 'the originals directory survives');
+    assert.equal(read(path.join(dataDir, result.recovery.originalsDir, 'alpha.json')), before.alpha);
+    assert.equal(JSON.parse(read(journalPath)).status, STATUS.APPLYING);
+    assert.deepEqual(preRestoreState(), before, 'no destination was changed');
+
+    mock.restoreAll();
+    assert.deepEqual(runStartupRecovery({ dataDir }), { pending: true, recovered: true, blocked: false });
+    assert.deepEqual(preRestoreState(), before);
+    assert.deepEqual(artifactNames(), []);
+  });
+
   it('does not start rollback until its marker is durable after a failed commit', async () => {
     const before = preRestoreState();
     mock.method(fs, 'renameSync', (from, to) => {
