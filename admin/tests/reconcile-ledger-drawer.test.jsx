@@ -135,7 +135,8 @@ describe('ReconcileLedgerDrawer integration', () => {
     fireEvent.click(within(banner).getByRole('button', { name: 'Reconcile Ledger' }))
 
     const dialog = await screen.findByRole('dialog', { name: 'Reconcile Ledger' })
-    expect(within(dialog).getByLabelText('Start Date').value).toBe('2026-12-01')
+    // The date comes from the tracked-trades response, which can land after the drawer opens.
+    await waitFor(() => expect(within(dialog).getByLabelText('Start Date').value).toBe('2026-12-01'))
     expect(within(dialog).getByRole('button', { name: 'Recalculate from Fills' })).toBeTruthy()
 
     fireEvent.click(within(dialog).getByRole('button', { name: 'Recalculate from Fills' }))
