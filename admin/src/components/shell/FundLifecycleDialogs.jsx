@@ -41,7 +41,7 @@ function RemoveFundStorageNotice({ exchange, pair }) {
 // pending action and one inline error.
 export default function FundLifecycleDialogs({
   currentExchange, currentPair, exchanges, navigate, addToast, fetchExchanges,
-  addFundDialogOpen, setAddFundDialogOpen, onCloseAddFund, resumeAddFundDraft = false, initialAddFundDraft = null, fundActions,
+  addFundDialogOpen, setAddFundDialogOpen, onCloseAddFund, initialAddFundDraft = null, fundActions,
 }) {
   const handleCloseAddFund = onCloseAddFund ?? (() => setAddFundDialogOpen?.(false))
   const { pendingAction, openDialog, dialogError, closeFundReason, setCloseFundReason, confirm, cancel } = fundActions
@@ -88,7 +88,6 @@ export default function FundLifecycleDialogs({
       {/* Add Fund modal (triggered from Overview or ExchangeSelector) */}
       <AddFundModal
         open={addFundDialogOpen}
-        restoreDraft={resumeAddFundDraft}
         initialDraft={initialAddFundDraft}
         onClose={handleCloseAddFund}
         exchanges={exchanges}
