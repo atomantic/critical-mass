@@ -245,6 +245,24 @@ describe('Arbitrage Monitor URL tabs, history filters, bulk dismiss, and triage 
     expect(dismissAllRequests[0]).toEqual({ ids: ['hist-opp-1'] })
   })
 
+  it('keeps keyboard focus on the history search after either Reset filters button', async () => {
+    render(<ArbitrageDashboard funds={[]} />)
+    await screen.findByRole('button', { name: 'Dismiss filtered (2)' })
+    const search = screen.getByLabelText('Filter history by venue or pair')
+
+    for (const index of [0, 1]) {
+      // A search nothing matches shows the toolbar button and the empty-state button.
+      fireEvent.change(search, { target: { value: 'no-such-venue' } })
+      const resets = screen.getAllByRole('button', { name: 'Reset filters' })
+      expect(resets).toHaveLength(2)
+      resets[index].focus()
+      fireEvent.click(resets[index])
+
+      expect(screen.queryByRole('button', { name: 'Reset filters' })).toBeNull()
+      expect(document.activeElement).toBe(search)
+    }
+  })
+
   it('renders fund links only for matching active funds and jumps to Venue settings', async () => {
     const funds = [
       { name: 'coinbase', pair: 'BTC-USDC', lifecycle: 'active' },

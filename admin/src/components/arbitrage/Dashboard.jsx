@@ -492,6 +492,7 @@ export default function ArbitrageDashboard({ funds = [] } = {}) {
   const [historyServerLoading, setHistoryServerLoading] = useState(false)
   const [historyServerLoadingMore, setHistoryServerLoadingMore] = useState(false)
   const [historyServerError, setHistoryServerError] = useState(null)
+  const historySearchRef = useRef(null)
   const historyFetchControllerRef = useRef(null)
   const historyLoadMoreControllerRef = useRef(null)
   const [polling, setPolling] = useState(false)
@@ -832,6 +833,8 @@ export default function ArbitrageDashboard({ funds = [] } = {}) {
     setHistoryStatusFilter('closed')
     setHistoryTypeFilter('all')
     setHistorySearch('')
+    // The pressed button goes away with the filters, so move focus to a field that stays.
+    historySearchRef.current?.focus()
   }
 
   const findMatchingFund = useCallback(
@@ -1202,6 +1205,7 @@ export default function ArbitrageDashboard({ funds = [] } = {}) {
                 <h2 className="text-lg font-semibold text-white">History</h2>
                 <div className="flex flex-wrap items-center gap-2">
                   <FormInput
+                    ref={historySearchRef}
                     label="Filter history by venue or pair"
                     labelClassName="sr-only"
                     type="text"
