@@ -4,6 +4,7 @@ import { act, createRoot, extend, flushSync } from '@react-three/fiber'
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import BloomEffect from '../src/components/celestial/BloomEffect'
+import CelestialScene from '../src/components/celestial/CelestialScene'
 import Starfield from '../src/components/celestial/Starfield'
 
 // Issue #3007: these run the real R3F reconciler (only the WebGL renderer is a
@@ -20,9 +21,10 @@ let store
 
 beforeEach(async () => {
   globalThis.IS_REACT_ACT_ENVIRONMENT = true
-  root = createRoot(document.createElement('canvas'))
+  const canvas = document.createElement('canvas')
+  root = createRoot(canvas)
   await root.configure({
-    gl: { render() {}, setSize() {}, setPixelRatio() {}, getPixelRatio: () => 1, xr: { addEventListener() {}, removeEventListener() {} } },
+    gl: { domElement: canvas, render() {}, setSize() {}, setPixelRatio() {}, getPixelRatio: () => 1, xr: { addEventListener() {}, removeEventListener() {} } },
     frameloop: 'never',
     size: { width: 100, height: 100, top: 0, left: 0 },
   })
@@ -129,6 +131,39 @@ it('reuses cached Starfield position and color buffers across mounts with identi
   const [differentGeometry] = vertexGeometries()
   expect(differentGeometry.attributes.position.array).not.toBe(firstPositions)
   expect(differentGeometry.attributes.color.array).not.toBe(firstColors)
+})
+
+it('skips BloomEffect and mounts a single 500-star layer in compact CelestialScene mode', async () => {
+  const addPass = vi.spyOn(EffectComposer.prototype, 'addPass')
+  try {
+    await show(<CelestialScene bodies={[]} reducedMotion compact />)
+    expect(addPass).not.toHaveBeenCalled()
+
+    const starLayers = collect(o => o.isPoints)
+    expect(starLayers).toHaveLength(1)
+    expect(starLayers[0].geometry.attributes.position.count).toBe(500)
+  } finally {
+    addPass.mockRestore()
+  }
+})
+
+it('mounts 4x MSAA BloomEffect and all 3 Starfield layers (5,800 stars) in full-size CelestialScene mode', async () => {
+  const addPass = vi.spyOn(EffectComposer.prototype, 'addPass')
+  try {
+    await show(<CelestialScene bodies={[]} reducedMotion />)
+    expect(addPass).toHaveBeenCalled()
+    const composer = addPass.mock.contexts[0]
+    expect(composer.renderTarget1.samples).toBe(4)
+    expect(composer.renderTarget2.samples).toBe(4)
+
+    const starLayers = collect(o => o.isPoints)
+    expect(starLayers).toHaveLength(3)
+    const counts = starLayers.map(layer => layer.geometry.attributes.position.count)
+    expect(counts).toEqual([1800, 1600, 2400])
+    expect(counts.reduce((sum, n) => sum + n, 0)).toBe(5800)
+  } finally {
+    addPass.mockRestore()
+  }
 })
 
 it('advances the accretion disk and rebuilds vertex buffers when bodies are resized', async () => {

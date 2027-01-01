@@ -137,7 +137,7 @@ const renderBody = (bodyProps) => {
   return <CelestialBody {...bodyProps} />
 }
 
-const SingleBodyScene = ({ body, controlsRef, paused, bloomSamples = 4 }) => {
+const SingleBodyScene = ({ body, controlsRef, paused, bloom = true, bloomSamples = 4 }) => {
   const bodyProps = { body, showTooltip: false, onHover: NOOP, maxUsdcDeployed: MAX_USDC, baseCurrency: 'BTC' }
 
   return (
@@ -150,7 +150,7 @@ const SingleBodyScene = ({ body, controlsRef, paused, bloomSamples = 4 }) => {
 
       {renderBody(bodyProps)}
 
-      <BloomEffect threshold={0.78} strength={0.22} radius={0.4} smoothWidth={0.18} samples={bloomSamples} />
+      {bloom && <BloomEffect threshold={0.78} strength={0.22} radius={0.4} smoothWidth={0.18} samples={bloomSamples} />}
     </>
   )
 }
@@ -212,7 +212,7 @@ const TierPreview = ({ tier, body }) => {
                   />
                 }
               >
-                <SingleBodyScene body={body} paused={paused} bloomSamples={0} />
+                <SingleBodyScene body={body} paused={paused} bloom={false} />
                 <SceneReadyMarker generation={loadState.generation} onReady={loadState.markReady} />
               </Suspense>
             </Canvas>
