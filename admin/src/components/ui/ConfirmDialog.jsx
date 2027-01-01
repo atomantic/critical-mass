@@ -46,6 +46,7 @@ export default function ConfirmDialog({
   actionsClassName = 'flex justify-end gap-3',
   errorClassName = '',
   buttonClassName,
+  maxWidthClassName,
   extraActions,
 }) {
   const autoId = useId()
@@ -62,7 +63,7 @@ export default function ConfirmDialog({
     return runLocked('confirm', () => onConfirm?.())
   }
   return (
-    <ModalDialog labelledBy={titleId} describedBy={descriptionId} dismissible={!isConfirming} onClose={onClose}>
+    <ModalDialog labelledBy={titleId} describedBy={descriptionId} dismissible={!isConfirming} maxWidthClassName={maxWidthClassName} onClose={onClose}>
       <Title id={titleId} className={titleClassName}>{title}</Title>
       <div id={descriptionId} className={descriptionClassName}>{description}</div>
       {children}

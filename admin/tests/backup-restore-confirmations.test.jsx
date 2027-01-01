@@ -9,9 +9,56 @@ import { formatDateTime } from '../src/utils/format.mjs'
 
 const FILENAME = 'backup-2026-10-20.zip'
 const FUND_PATH = '/api/backups/fund-state/snap-1/coinbase/ETH-USDC/restore'
+const FUND_PREVIEW_PATH = '/api/backups/fund-state/snap-1/coinbase/ETH-USDC/preview'
 const ROW_FUND_RESTORE = 'Restore fund state for coinbase/ETH-USDC from snap-1'
 const ROW_RESTORE = `Restore ${FILENAME}`
 const ROW_DELETE = `Delete ${FILENAME}`
+const DEFAULT_FUND_PREVIEW = {
+  success: true,
+  snapshotId: 'snap-1',
+  exchange: 'coinbase',
+  pair: 'ETH-USDC',
+  restorable: true,
+  blocked: null,
+  placementIntentsCaptured: true,
+  warnings: [],
+  live: {
+    fillCount: 412,
+    newestFillAt: Date.UTC(2027, 0, 1, 1, 54),
+    regimeMode: 'HARVEST',
+    regimeAvailable: true,
+    manualTradeCount: 2,
+    manualTradeActiveCount: 2,
+    placementIntentCount: 1,
+    unavailableFiles: [],
+  },
+  snapshot: {
+    fillCount: 409,
+    newestFillAt: Date.UTC(2027, 0, 1, 0, 48),
+    regimeMode: 'HARVEST',
+    regimeAvailable: true,
+    manualTradeCount: 2,
+    manualTradeActiveCount: 2,
+    placementIntentCount: 0,
+    unavailableFiles: [],
+  },
+  diff: {
+    totalFillsDelta: -3,
+    fillsRolledBack: 3,
+    fillsRestored: 0,
+    newestFillAtLive: Date.UTC(2027, 0, 1, 1, 54),
+    newestFillAtSnapshot: Date.UTC(2027, 0, 1, 0, 48),
+    regimeModeChanged: false,
+    manualTradeDelta: 0,
+    placementIntentsAfterMerge: 1,
+  },
+  files: [
+    { filename: 'fill-ledger.json', action: 'replace' },
+    { filename: 'regime-state.json', action: 'replace' },
+    { filename: 'manual-trades.json', action: 'unchanged' },
+    { filename: 'placement-intents.json', action: 'unchanged', mergeUnion: true },
+  ],
+}
 const listing = {
   config: { enabled: true, intervalMs: 24 * 60 * 60 * 1000 },
   backups: [{ filename: FILENAME, sizeBytes: 2048, createdAt: '2026-10-20T00:00:00Z' }],
@@ -23,18 +70,20 @@ const listing = {
   }],
 }
 
-let writes, writeResponse, compatibility, schedulerStatus
+let writes, writeResponse, compatibility, fundPreview, schedulerStatus
 const json = (status, body) => jsonReply(body, status)
 
 beforeEach(() => {
   writes = []
   writeResponse = () => json(200, { success: true })
   compatibility = { success: true, compatible: true, legacy: false }
+  fundPreview = () => json(200, DEFAULT_FUND_PREVIEW)
   schedulerStatus = undefined
   mockApi([
     'DELETE /api/backups/backup-2026-10-20.zip',
     'GET /api/backups',
     'GET /api/backups/backup-2026-10-20.zip/compatibility',
+    `GET ${FUND_PREVIEW_PATH}`,
     'POST /api/backups',
     'POST /api/backups/backup-2026-10-20.zip/restore',
     'POST /api/backups/fund-state/snap-1/coinbase/ETH-USDC/restore',
@@ -44,6 +93,7 @@ beforeEach(() => {
       return writeResponse(url, options)
     }
     if (String(url).endsWith('/compatibility')) return json(200, compatibility)
+    if (String(url).endsWith('/preview')) return fundPreview(url, options)
     return json(200, { ...listing, schedulerStatus })
   })
 })
@@ -155,6 +205,7 @@ it('Restore Fund State only opens the confirm dialog; Cancel sends nothing; Conf
   expect(writes).toHaveLength(0)
 
   fireEvent.click(trigger)
+  await waitFor(() => expect(within(screen.getByRole('dialog')).getByRole('button', { name: 'Restore Fund State' }).disabled).toBe(false))
   fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Restore Fund State' }))
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   expect(writes).toHaveLength(1)
@@ -170,6 +221,7 @@ it('shows which sibling needs a manual restart after a successful fund restore',
   render(<BackupRestore />)
   await expandSnapshot()
   fireEvent.click(await screen.findByRole('button', { name: ROW_FUND_RESTORE }))
+  await waitFor(() => expect(within(screen.getByRole('dialog')).getByRole('button', { name: 'Restore Fund State' }).disabled).toBe(false))
   fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Restore Fund State' }))
   expect(await screen.findByText(message)).toBeTruthy()
   expect(screen.queryByRole('dialog')).toBeNull()
@@ -182,6 +234,7 @@ it('fund-state restore blocked by unquiesced writers keeps the dialog open, list
   render(<BackupRestore />)
   await expandSnapshot()
   fireEvent.click(await screen.findByRole('button', { name: ROW_FUND_RESTORE }))
+  await waitFor(() => expect(within(screen.getByRole('dialog')).getByRole('button', { name: 'Restore Fund State' }).disabled).toBe(false))
   fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Restore Fund State' }))
 
   expect(await screen.findByText(/Coinbase · did not respond in time/)).toBeTruthy()
@@ -212,6 +265,7 @@ it('Cancel on a blocked fund-state restore clears the blocked list so the next d
   await expandSnapshot()
   const trigger = await screen.findByRole('button', { name: ROW_FUND_RESTORE })
   fireEvent.click(trigger)
+  await waitFor(() => expect(within(screen.getByRole('dialog')).getByRole('button', { name: 'Restore Fund State' }).disabled).toBe(false))
   fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Restore Fund State' }))
   await screen.findByText(/did not respond in time/)
   fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }))
@@ -260,6 +314,7 @@ it('Force Restore Anyway keeps focus and ignores repeat activation while the req
   render(<BackupRestore />)
   await expandSnapshot()
   fireEvent.click(await screen.findByRole('button', { name: ROW_FUND_RESTORE }))
+  await waitFor(() => expect(within(screen.getByRole('dialog')).getByRole('button', { name: 'Restore Fund State' }).disabled).toBe(false))
   fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Restore Fund State' }))
 
   const force = await screen.findByRole('button', { name: 'Force Restore Anyway' })
@@ -488,6 +543,7 @@ it('formats raw transport errors on fund-state restore through describeMutationF
   render(<BackupRestore />)
   await expandSnapshot()
   fireEvent.click(await screen.findByRole('button', { name: ROW_FUND_RESTORE }))
+  await waitFor(() => expect(within(screen.getByRole('dialog')).getByRole('button', { name: 'Restore Fund State' }).disabled).toBe(false))
   fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Restore Fund State' }))
 
   const alert = await screen.findByRole('alert')
@@ -561,6 +617,7 @@ async function submitRestore(path) {
   } else {
     await expandSnapshot()
     fireEvent.click(await screen.findByRole('button', { name: ROW_FUND_RESTORE }))
+    await waitFor(() => expect(within(screen.getByRole('dialog')).getByRole('button', { name: 'Restore Fund State' }).disabled).toBe(false))
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Restore Fund State' }))
   }
 }
@@ -632,4 +689,90 @@ it.each(RESTORE_PATHS.flatMap(path => [
   writeResponse = reply
   await submitRestore(path)
   expect((await screen.findByRole('alert')).textContent).toContain(expected)
+})
+
+it('fund-state RestoreDialog disables confirm while loading preview, announces diff politely, and highlights rolled-back fills and files', async () => {
+  const held = Promise.withResolvers()
+  fundPreview = () => held.promise
+  render(<BackupRestore />)
+  await expandSnapshot()
+  fireEvent.click(await screen.findByRole('button', { name: ROW_FUND_RESTORE }))
+
+  const dialog = screen.getByRole('dialog')
+  const confirm = within(dialog).getByRole('button', { name: 'Restore Fund State' })
+  expect(confirm.disabled).toBe(true)
+  expect(within(dialog).getByText('Loading pre-restore state diff…')).toBeTruthy()
+  const region = dialog.querySelector('[aria-live="polite"]')
+  expect(region).toBeTruthy()
+  expect(region.textContent).toBe('')
+
+  await act(async () => { held.resolve(json(200, DEFAULT_FUND_PREVIEW)) })
+  expect(confirm.disabled).toBe(false)
+  expect(region.textContent).toContain('412 fills')
+  expect(region.textContent).toContain('409 fills')
+  expect(region.textContent).toContain('3 recent fills will be rolled back')
+  expect(region.textContent).toContain('fill-ledger.json')
+  expect(region.textContent).toContain('Replace')
+  expect(region.textContent).toContain('manual-trades.json')
+  expect(region.textContent).toContain('Unchanged')
+  expect(region.textContent).toContain('placement-intents.json')
+  expect(region.textContent).toContain('Merge union')
+})
+
+it('fund-state RestoreDialog shows both state diff and unresolved-orders warning when snapshot predates placement-intent capture', async () => {
+  fundPreview = () => json(200, {
+    ...DEFAULT_FUND_PREVIEW,
+    placementIntentsCaptured: false,
+    warnings: ['This snapshot predates placement-intent capture.'],
+  })
+  render(<BackupRestore />)
+  await expandSnapshot()
+  fireEvent.click(await screen.findByRole('button', { name: ROW_FUND_RESTORE }))
+
+  const dialog = screen.getByRole('dialog')
+  expect(await within(dialog).findByText('3 recent fills will be rolled back')).toBeTruthy()
+  expect(within(dialog).getByText(/This snapshot did not capture unresolved orders/)).toBeTruthy()
+  expect(within(dialog).getByRole('button', { name: 'Restore Fund State' }).disabled).toBe(false)
+})
+
+it('fund-state RestoreDialog shows inline error alert with Retry when preview fails and recovers without closing', async () => {
+  let calls = 0
+  fundPreview = () => {
+    calls += 1
+    return calls === 1
+      ? json(500, { success: false, error: 'temporary disk timeout' })
+      : json(200, DEFAULT_FUND_PREVIEW)
+  }
+  render(<BackupRestore />)
+  await expandSnapshot()
+  fireEvent.click(await screen.findByRole('button', { name: ROW_FUND_RESTORE }))
+
+  const dialog = screen.getByRole('dialog')
+  expect(await within(dialog).findByText(/Could not load pre-restore state diff/)).toBeTruthy()
+  expect(within(dialog).getByRole('button', { name: 'Restore Fund State' }).disabled).toBe(true)
+
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Retry' }))
+  expect(await within(dialog).findByText('3 recent fills will be rolled back')).toBeTruthy()
+  expect(within(dialog).getByRole('button', { name: 'Restore Fund State' }).disabled).toBe(false)
+  expect(calls).toBe(2)
+})
+
+it('fund-state RestoreDialog shows blocker alert and keeps Restore Fund State disabled when DCA import journal is pending', async () => {
+  fundPreview = () => json(200, {
+    ...DEFAULT_FUND_PREVIEW,
+    restorable: false,
+    blocked: {
+      code: 'dca-import-pending',
+      error: 'coinbase/ETH-USDC has an interrupted DCA import awaiting recovery (.dca-import-journal.json). No files were changed.',
+    },
+  })
+  render(<BackupRestore />)
+  await expandSnapshot()
+  fireEvent.click(await screen.findByRole('button', { name: ROW_FUND_RESTORE }))
+
+  const dialog = screen.getByRole('dialog')
+  const alert = await within(dialog).findByRole('alert')
+  expect(alert.textContent).toContain('interrupted DCA import awaiting recovery')
+  expect(within(dialog).getByRole('button', { name: 'Restore Fund State' }).disabled).toBe(true)
+  expect(writes).toHaveLength(0)
 })

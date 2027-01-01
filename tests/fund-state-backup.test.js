@@ -15,6 +15,7 @@ const {
   pruneFundStateBackupsAsync,
   getNewestFundStateBackupTimeAsync,
   checkFundStateRestorePreconditionsAsync,
+  inspectFundStateSnapshotDiffAsync,
   restoreFundStateBackupAsync,
 } = require('../src/backup/backup-service');
 const { createFundStateBackupAsync } = require('./helpers/fund-state-backup');
@@ -1277,5 +1278,174 @@ describe('single-fund on-demand snapshots', () => {
       [t6SingleB.snapshotId, t5SingleA.snapshotId, t4Fleet.snapshotId, t3SingleA.snapshotId, t1Fleet.snapshotId],
     );
     assert.equal(listed.some((entry) => entry.snapshotId === t2SingleA.snapshotId), false);
+  });
+});
+
+describe('inspectFundStateSnapshotDiffAsync', () => {
+  const makeFill = (tradeId, timestamp) => ({
+    tradeId,
+    side: 'buy',
+    size: 0.01,
+    price: 50000,
+    quoteAmount: 500,
+    fee: 1,
+    netFee: 1,
+    timestamp,
+  });
+
+  const makePreviewFixture = (t) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-fund-state-preview-test-'));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const fixtureDataDir = path.join(dir, 'data');
+    const fixtureConfigFile = path.join(dir, 'config.json');
+    writeJson(fixtureConfigFile, {
+      exchanges: {
+        coinbase: {
+          pairs: { 'BTC-USDC': { productId: 'BTC-USDC', enabled: true } },
+        },
+      },
+    });
+    const fixtureFundDir = path.join(fixtureDataDir, 'coinbase', 'BTC-USDC');
+    return { fixtureDataDir, fixtureFundDir, fixturePaths: { dataDir: fixtureDataDir, baseConfigFile: fixtureConfigFile } };
+  };
+
+  it('computes live-vs-snapshot deltas, placement intent union, and per-file actions read-only', async (t) => {
+    const { fixtureFundDir, fixturePaths } = makePreviewFixture(t);
+    const t1 = 1700000001000;
+    const t2 = 1700000002000;
+    const t3 = 1700000003000;
+
+    // Seed snapshot-era files
+    writeJson(path.join(fixtureFundDir, 'fill-ledger.json'), [makeFill('tr-1', t1), makeFill('tr-2', t2)]);
+    writeJson(path.join(fixtureFundDir, 'regime-state.json'), { regime: { mode: 'HARVEST' }, position: { totalAsset: 0.02 } });
+    writeJson(path.join(fixtureFundDir, 'state.json'), { legacy: true });
+    writeJson(path.join(fixtureFundDir, 'manual-trades.json'), {
+      trades: [
+        { id: 'mt-1', status: 'buy_pending' },
+        { id: 'mt-2', status: 'completed' },
+      ],
+    });
+    writeJson(path.join(fixtureFundDir, 'placement-intents.json'), {
+      version: 1,
+      intents: [{ id: 'intent-snap', status: 'unresolved' }],
+    });
+
+    const created = await createFundStateBackupAsync({ paths: fixturePaths, now: new Date('2026-10-20T01:00:00Z') });
+    assert.equal(created.success, true, created.error);
+
+    // Advance live state: add 2 newer fills, switch regime mode, remove state.json, add dry-run-state.json, add live intent
+    writeJson(path.join(fixtureFundDir, 'fill-ledger.json'), [
+      makeFill('tr-1', t1),
+      makeFill('tr-2', t2),
+      makeFill('tr-3', t3),
+      makeFill('tr-4', t3 + 1000),
+    ]);
+    writeJson(path.join(fixtureFundDir, 'regime-state.json'), { regime: { mode: 'CAUTION' }, position: { totalAsset: 0.04 } });
+    fs.rmSync(path.join(fixtureFundDir, 'state.json'));
+    writeJson(path.join(fixtureFundDir, 'dry-run-state.json'), { isDryRun: true });
+    writeJson(path.join(fixtureFundDir, 'placement-intents.json'), {
+      version: 1,
+      intents: [{ id: 'intent-live', status: 'unresolved' }],
+    });
+
+    const preview = await inspectFundStateSnapshotDiffAsync(created.snapshotId, 'coinbase', 'BTC-USDC', { paths: fixturePaths });
+    assert.equal(preview.success, true);
+    assert.equal(preview.restorable, true);
+    assert.equal(preview.blocked, null);
+    assert.equal(preview.placementIntentsCaptured, true);
+    assert.deepEqual(preview.warnings, []);
+
+    assert.equal(preview.live.fillCount, 4);
+    assert.equal(preview.snapshot.fillCount, 2);
+    assert.equal(preview.diff.fillsRolledBack, 2);
+    assert.equal(preview.diff.fillsRestored, 0);
+    assert.equal(preview.live.newestFillAt, t3 + 1000);
+    assert.equal(preview.snapshot.newestFillAt, t2);
+    assert.equal(preview.live.regimeMode, 'CAUTION');
+    assert.equal(preview.snapshot.regimeMode, 'HARVEST');
+    assert.equal(preview.diff.regimeModeChanged, true);
+    assert.equal(preview.live.manualTradeCount, 2);
+    assert.equal(preview.live.manualTradeActiveCount, 1);
+    assert.equal(preview.live.placementIntentCount, 1);
+    assert.equal(preview.snapshot.placementIntentCount, 1);
+    assert.equal(preview.diff.placementIntentsAfterMerge, 2);
+
+    const byName = Object.fromEntries(preview.files.map((f) => [f.filename, f]));
+    assert.equal(byName['fill-ledger.json'].action, 'replace');
+    assert.equal(byName['regime-state.json'].action, 'replace');
+    assert.equal(byName['state.json'].action, 'add');
+    assert.equal(byName['dry-run-state.json'].action, 'remove');
+    assert.equal(byName['manual-trades.json'].action, 'unchanged');
+    assert.equal(byName['placement-intents.json'].action, 'replace');
+    assert.equal(byName['placement-intents.json'].mergeUnion, true);
+
+    // Strictly read-only: live files remain untouched
+    assert.equal(fs.existsSync(path.join(fixtureFundDir, 'state.json')), false);
+    assert.equal(fs.existsSync(path.join(fixtureFundDir, 'dry-run-state.json')), true);
+  });
+
+  it('blocks confirmation when a pending DCA import journal exists on the live fund', async (t) => {
+    const { fixtureFundDir, fixturePaths } = makePreviewFixture(t);
+    writeJson(path.join(fixtureFundDir, 'fill-ledger.json'), [makeFill('tr-1', 1700000001000)]);
+    const created = await createFundStateBackupAsync({ paths: fixturePaths, now: new Date('2026-10-20T02:00:00Z') });
+    assert.equal(created.success, true, created.error);
+
+    writeJson(path.join(fixtureFundDir, '.dca-import-journal.json'), { version: 1, stage: 'prepared' });
+
+    const preview = await inspectFundStateSnapshotDiffAsync(created.snapshotId, 'coinbase', 'BTC-USDC', { paths: fixturePaths });
+    assert.equal(preview.success, true);
+    assert.equal(preview.restorable, false);
+    assert.equal(preview.blocked?.code, 'dca-import-pending');
+    assert.match(preview.blocked?.error || '', /interrupted DCA import/i);
+  });
+
+  it('surfaces missing placement-intent capture as a non-blocking warning alongside the diff', async (t) => {
+    const { fixtureDataDir, fixtureFundDir, fixturePaths } = makePreviewFixture(t);
+    writeJson(path.join(fixtureFundDir, 'fill-ledger.json'), [makeFill('tr-1', 1700000001000)]);
+    const created = await createFundStateBackupAsync({ paths: fixturePaths, now: new Date('2026-10-20T03:00:00Z') });
+    assert.equal(created.success, true, created.error);
+
+    // Simulate a legacy manifest written before placementIntentsCaptured existed
+    const manifestPath = path.join(fixtureDataDir, 'backups', 'fund-state', created.snapshotId, 'fund-state-manifest.json');
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+    delete manifest.placementIntentsCaptured;
+    writeJson(manifestPath, manifest);
+
+    const preview = await inspectFundStateSnapshotDiffAsync(created.snapshotId, 'coinbase', 'BTC-USDC', { paths: fixturePaths });
+    assert.equal(preview.success, true);
+    assert.equal(preview.restorable, true);
+    assert.equal(preview.blocked, null);
+    assert.equal(preview.placementIntentsCaptured, false);
+    assert.equal(preview.warnings.length, 1);
+    assert.match(preview.warnings[0], /predates placement-intent capture/i);
+    assert.equal(preview.snapshot.fillCount, 1);
+  });
+
+  it('handles corrupt live files gracefully without crashing and marks corrupt snapshots as blocked', async (t) => {
+    const { fixtureDataDir, fixtureFundDir, fixturePaths } = makePreviewFixture(t);
+    writeJson(path.join(fixtureFundDir, 'fill-ledger.json'), [makeFill('tr-1', 1700000001000)]);
+    writeJson(path.join(fixtureFundDir, 'regime-state.json'), { regime: { mode: 'TREND' } });
+    const created = await createFundStateBackupAsync({ paths: fixturePaths, now: new Date('2026-10-20T04:00:00Z') });
+    assert.equal(created.success, true, created.error);
+
+    // Corrupt the live fill-ledger.json
+    fs.writeFileSync(path.join(fixtureFundDir, 'fill-ledger.json'), '{not valid json');
+    const previewCorruptLive = await inspectFundStateSnapshotDiffAsync(created.snapshotId, 'coinbase', 'BTC-USDC', { paths: fixturePaths });
+    assert.equal(previewCorruptLive.success, true);
+    assert.equal(previewCorruptLive.restorable, true);
+    assert.equal(previewCorruptLive.live.fillCount, null);
+    assert.equal(previewCorruptLive.snapshot.fillCount, 1);
+    assert.equal(previewCorruptLive.diff.fillsRolledBack, null);
+    assert.equal(previewCorruptLive.live.unavailableFiles.some((f) => f.filename === 'fill-ledger.json'), true);
+
+    // Corrupt the snapshot's fill-ledger.json -> blocked with snapshot-invalid
+    fs.writeFileSync(
+      path.join(fixtureDataDir, 'backups', 'fund-state', created.snapshotId, 'coinbase', 'BTC-USDC', 'fill-ledger.json'),
+      '{corrupt snapshot',
+    );
+    const previewCorruptSnap = await inspectFundStateSnapshotDiffAsync(created.snapshotId, 'coinbase', 'BTC-USDC', { paths: fixturePaths });
+    assert.equal(previewCorruptSnap.success, true);
+    assert.equal(previewCorruptSnap.restorable, false);
+    assert.equal(previewCorruptSnap.blocked?.code, 'snapshot-invalid');
   });
 });

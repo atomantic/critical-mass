@@ -224,6 +224,159 @@ function SchedulerFailuresAlert({ failures }) {
   )
 }
 
+const FILE_ACTION_META = {
+  replace: { label: 'Replace', className: 'text-amber-300' },
+  add: { label: 'Add', className: 'text-emerald-400' },
+  remove: { label: 'Remove', className: 'text-red-300' },
+  unchanged: { label: 'Unchanged', className: 'text-gray-400' },
+}
+
+function formatRegimeModeLabel(mode) {
+  if (!mode) return '—'
+  const lower = String(mode).toLowerCase()
+  return lower.charAt(0).toUpperCase() + lower.slice(1)
+}
+
+function FundStateDiffPreview({ preview }) {
+  if (!preview?.diff || !preview?.live || !preview?.snapshot) return null
+  const { live, snapshot, diff, files = [] } = preview
+  const liveFillsUnavailable = live.fillCount === null
+  const liveRegimeUnavailable = live.regimeAvailable === false
+  const liveManualUnavailable = live.manualTradeCount === null
+  const liveIntentsUnavailable = live.placementIntentCount === null
+
+  return (
+    <div className="space-y-3">
+      <div className="space-y-1.5">
+        <h4 className="text-[11px] font-semibold uppercase tracking-wider text-gray-400">
+          Pre-Restore State Diff
+        </h4>
+        <div className="border border-gray-700/80 rounded-md overflow-hidden bg-gray-900/70">
+          <table className="w-full text-left border-collapse text-xs">
+            <thead>
+              <tr className="border-b border-gray-700/80 bg-gray-800/70 text-gray-400">
+                <th className="py-2 px-3 font-medium">Field</th>
+                <th className="py-2 px-3 font-medium">Current Live</th>
+                <th className="py-2 px-3 font-medium">Snapshot</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-gray-800">
+              <tr>
+                <td className="py-2 px-3 text-gray-300 font-medium align-top">Fill Ledger</td>
+                <td className="py-2 px-3 text-gray-200 align-top">
+                  {liveFillsUnavailable
+                    ? <span className="text-amber-300">Unavailable</span>
+                    : plural(live.fillCount, 'fill')}
+                </td>
+                <td className="py-2 px-3 align-top">
+                  <div className="text-gray-200">
+                    {snapshot.fillCount === null ? '—' : plural(snapshot.fillCount, 'fill')}
+                  </div>
+                  {diff.fillsRolledBack > 0 && (
+                    <div className="mt-1 inline-block text-[11px] text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded-sm px-1.5 py-0.5">
+                      {plural(diff.fillsRolledBack, 'recent fill')} will be rolled back
+                    </div>
+                  )}
+                  {diff.fillsRolledBack === 0 && diff.fillsRestored > 0 && (
+                    <div className="mt-1 inline-block text-[11px] text-blue-300 bg-blue-500/10 border border-blue-500/30 rounded-sm px-1.5 py-0.5">
+                      {plural(diff.fillsRestored, 'fill')} restored from snapshot
+                    </div>
+                  )}
+                </td>
+              </tr>
+              <tr>
+                <td className="py-2 px-3 text-gray-300 font-medium">Latest Fill</td>
+                <td className="py-2 px-3 text-gray-300">
+                  {liveFillsUnavailable
+                    ? <span className="text-amber-300">Unavailable</span>
+                    : (live.newestFillAt ? formatDateTime(live.newestFillAt, 'local') : 'None')}
+                </td>
+                <td className="py-2 px-3 text-gray-300">
+                  {snapshot.newestFillAt ? formatDateTime(snapshot.newestFillAt, 'local') : 'None'}
+                </td>
+              </tr>
+              <tr>
+                <td className="py-2 px-3 text-gray-300 font-medium">Regime State</td>
+                <td className="py-2 px-3 text-gray-300">
+                  {liveRegimeUnavailable
+                    ? <span className="text-amber-300">Unavailable</span>
+                    : formatRegimeModeLabel(live.regimeMode)}
+                </td>
+                <td className="py-2 px-3 text-gray-300">
+                  {formatRegimeModeLabel(snapshot.regimeMode)}
+                </td>
+              </tr>
+              <tr>
+                <td className="py-2 px-3 text-gray-300 font-medium">Manual Trades</td>
+                <td className="py-2 px-3 text-gray-300">
+                  {liveManualUnavailable
+                    ? <span className="text-amber-300">Unavailable</span>
+                    : `${live.manualTradeActiveCount ?? live.manualTradeCount} active`}
+                </td>
+                <td className="py-2 px-3 text-gray-300">
+                  {snapshot.manualTradeCount === null
+                    ? '—'
+                    : `${snapshot.manualTradeActiveCount ?? snapshot.manualTradeCount} active`}
+                </td>
+              </tr>
+              <tr>
+                <td className="py-2 px-3 text-gray-300 font-medium">Placement Intents</td>
+                <td className="py-2 px-3 text-gray-300">
+                  {liveIntentsUnavailable
+                    ? <span className="text-amber-300">Unavailable</span>
+                    : `${live.placementIntentCount} open`}
+                </td>
+                <td className="py-2 px-3 text-gray-300">
+                  {preview.placementIntentsCaptured === false ? (
+                    <>not captured <span className="text-emerald-400">(live kept safe)</span></>
+                  ) : liveIntentsUnavailable ? (
+                    `${snapshot.placementIntentCount ?? 0} in snapshot`
+                  ) : (
+                    <>
+                      merged with {snapshot.placementIntentCount ?? 0} in snapshot{' '}
+                      <span className="text-emerald-400">
+                        ({diff.placementIntentsAfterMerge === live.placementIntentCount
+                          ? 'kept safe'
+                          : `${diff.placementIntentsAfterMerge} after merge`})
+                      </span>
+                    </>
+                  )}
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {files.length > 0 && (
+        <div className="space-y-1.5">
+          <h4 className="text-[11px] font-semibold uppercase tracking-wider text-gray-400">
+            Files to update
+          </h4>
+          <div className="bg-gray-900/70 border border-gray-700/80 rounded-md px-3 py-1.5 divide-y divide-gray-800 text-xs">
+            {files.map(file => {
+              const meta = file.mergeUnion
+                ? { label: 'Merge union', className: 'text-blue-300' }
+                : (FILE_ACTION_META[file.action] ?? { label: file.action, className: 'text-gray-400' })
+              return (
+                <div key={file.filename} className="py-1.5 flex items-center justify-between gap-2">
+                  <span className="font-mono text-gray-200">
+                    {file.filename}
+                    {file.liveAvailable === false && (
+                      <span className="ml-2 font-sans text-[11px] text-amber-300">(live unavailable)</span>
+                    )}
+                  </span>
+                  <span className={`${meta.className} text-[11px] font-medium`}>{meta.label}</span>
+                </div>
+              )
+            })}
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
 function RestoreDialog({ blockedWriters, stillStopped, busy, blocked = false, onRestore, children, confirmLabel, ...props }) {
   return (
     <ConfirmDialog
@@ -486,6 +639,19 @@ function BackupRestore() {
     return { ...result, ok: result.ok && result.data?.success }
   }, { key: compatibilityUrl, enabled: Boolean(restoreTarget), errorMessage: 'Request failed' })
 
+  const fundStatePreviewUrl = fundStateRestoreConfirm
+    ? `/api/backups/fund-state/${encodeURIComponent(fundStateRestoreConfirm.snapshotId)}/${encodeURIComponent(fundStateRestoreConfirm.exchange)}/${encodeURIComponent(fundStateRestoreConfirm.pair)}/preview`
+    : ''
+  const {
+    data: fundStatePreview,
+    loading: fundStatePreviewLoading,
+    error: fundStatePreviewError,
+    reload: reloadFundStatePreview,
+  } = useOwnedResource(async options => {
+    const result = await apiGet(fundStatePreviewUrl, options)
+    return { ...result, ok: result.ok && result.data?.success }
+  }, { key: fundStatePreviewUrl, enabled: Boolean(fundStateRestoreConfirm), errorMessage: 'Request failed' })
+
   const saveConfig = async config => {
     const result = await apiPut('/api/backups/config', config)
     if (!result.ok) throw new Error(describeMutationFailure(result, 'Failed to save settings'))
@@ -652,11 +818,12 @@ function BackupRestore() {
   }
 
   const handleExecuteFundStateRestore = (force) => {
-    if (!fundStateRestoreConfirm) return
+    if (!fundStateRestoreConfirm || fundStateRestoreBlocked) return
     const { snapshotId, exchange, pair, placementIntentsCaptured } = fundStateRestoreConfirm
+    const missingPlacementIntents = placementIntentsCaptured === false || fundStatePreview?.placementIntentsCaptured === false
     return runRestore({
       url: `/api/backups/fund-state/${encodeURIComponent(snapshotId)}/${encodeURIComponent(exchange)}/${encodeURIComponent(pair)}/restore`,
-      body: { force, ...(placementIntentsCaptured === false ? { acceptMissingPlacementIntents: true } : {}) },
+      body: { force, ...(missingPlacementIntents ? { acceptMissingPlacementIntents: true } : {}) },
       setBusy: setFundStateRestoring,
       setBlocked: setFundStateBlockedBy,
       setTarget: setFundStateRestoreConfirm,
@@ -754,6 +921,9 @@ function BackupRestore() {
     || (!compatibility.compatible && !compatibility.legacy)
     || compatibility.unresolvableLayoutExchanges?.length > 0
     || compatibility.layoutConflicts?.length > 0
+  const fundStateRestoreBlocked = fundStatePreviewLoading || !fundStatePreview
+    || fundStatePreview.restorable === false
+    || Boolean(fundStatePreview.blocked)
 
   // The full-page screens are only for a page with no data yet, so a reload
   // never unmounts the page in the middle of an action.
@@ -882,14 +1052,45 @@ function BackupRestore() {
           title="Restore Fund State"
           description={`Restore ${fundStateRestoreConfirm.exchange}/${fundStateRestoreConfirm.pair} from snapshot ${fundStateRestoreConfirm.snapshotId}? This fund will stop and stay stopped until you start it. Other running funds on ${fundStateRestoreConfirm.exchange} will pause briefly and restart.`}
           confirmLabel="Restore Fund State"
+          maxWidthClassName="max-w-xl"
           busy={fundStateRestoring}
+          blocked={fundStateRestoreBlocked}
           blockedWriters={fundStateBlockedBy?.writers}
           stillStopped={fundStateBlockedBy?.stillStopped}
           onClose={cancelFundStateRestore}
           onRestore={handleExecuteFundStateRestore}
         >
-          {fundStateRestoreConfirm.placementIntentsCaptured === false && (
-            <p className="text-yellow-200">This snapshot did not capture unresolved orders. Check the exchange for open or duplicate orders before restarting.</p>
+          {fundStatePreviewLoading && <LoadingState as="p" message="Loading pre-restore state diff…" />}
+          {fundStatePreviewError && !fundStatePreviewLoading && (
+            <StatusAlert
+              tone="error"
+              variant="inline"
+              action={
+                <Button
+                  variant="secondary"
+                  size="xs"
+                  touchTarget="always"
+                  onClick={reloadFundStatePreview}
+                >
+                  Retry
+                </Button>
+              }
+            >
+              Could not load pre-restore state diff: {fundStatePreviewError}.
+            </StatusAlert>
+          )}
+          {/* Mounted with the dialog so the async diff result is announced. Alerts
+              announce themselves, so they stay outside to avoid reading twice. */}
+          <div aria-live="polite" className="space-y-3">
+            <FundStateDiffPreview preview={fundStatePreview} />
+            {(fundStateRestoreConfirm.placementIntentsCaptured === false || fundStatePreview?.placementIntentsCaptured === false) && (
+              <p className="text-yellow-200">This snapshot did not capture unresolved orders. Check the exchange for open or duplicate orders before restarting.</p>
+            )}
+          </div>
+          {fundStatePreview?.blocked && (
+            <StatusAlert tone="error" variant="inline">
+              {formatOperatorErrorText(fundStatePreview.blocked.error) || fundStatePreview.blocked.error}
+            </StatusAlert>
           )}
         </RestoreDialog>
       )}

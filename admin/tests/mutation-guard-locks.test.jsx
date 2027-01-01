@@ -279,6 +279,7 @@ describe('BackupRestore shared cross-action locks and lock notice', () => {
     const writes = []
     mockApi([
       'GET /api/backups',
+      'GET /api/backups/fund-state/snap-1/kraken/BTC-USD/preview',
       'POST /api/backups',
       'POST /api/backups/fund-state',
       'POST /api/backups/fund-state/snap-1/kraken/BTC-USD/restore',
@@ -287,6 +288,19 @@ describe('BackupRestore shared cross-action locks and lock notice', () => {
       if (options.method && options.method !== 'GET') {
         writes.push({ url, method: options.method })
         return restoreDeferred.promise
+      }
+      if (String(url).endsWith('/preview')) {
+        return jsonReply({
+          success: true,
+          restorable: true,
+          blocked: null,
+          placementIntentsCaptured: true,
+          warnings: [],
+          live: { fillCount: 1, newestFillAt: null, regimeMode: 'HARVEST', regimeAvailable: true, manualTradeCount: 0, manualTradeActiveCount: 0, placementIntentCount: 0, unavailableFiles: [] },
+          snapshot: { fillCount: 1, newestFillAt: null, regimeMode: 'HARVEST', regimeAvailable: true, manualTradeCount: 0, manualTradeActiveCount: 0, placementIntentCount: 0, unavailableFiles: [] },
+          diff: { totalFillsDelta: 0, fillsRolledBack: 0, fillsRestored: 0, newestFillAtLive: null, newestFillAtSnapshot: null, regimeModeChanged: false, manualTradeDelta: 0, placementIntentsAfterMerge: 0 },
+          files: [],
+        })
       }
       return jsonReply(listing)
     })
@@ -299,6 +313,7 @@ describe('BackupRestore shared cross-action locks and lock notice', () => {
 
     fireEvent.click(fundRestoreButtons[0])
     const dialog = screen.getByRole('dialog')
+    await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Restore Fund State' }).disabled).toBe(false))
     fireEvent.click(within(dialog).getByRole('button', { name: 'Restore Fund State' }))
 
     await waitFor(() => {

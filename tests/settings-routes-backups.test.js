@@ -566,6 +566,94 @@ describe('POST /api/backups/fund-state', () => {
   });
 });
 
+describe('GET /api/backups/fund-state/:snapshotId/:exchange/:pair/preview', () => {
+  afterEach(() => {
+    mock.restoreAll();
+    configUtils._resetConfigCacheForTests();
+  });
+
+  it('returns 200 with diff data for a valid snapshot without touching engines', async () => {
+    const { loadWithFakes } = require('./helpers/module-fakes');
+    const calls = [];
+    const registerRoutes = loadWithFakes('routes/settings-routes', {
+      'backup/backup-service': (actual) => ({
+        ...actual,
+        inspectFundStateSnapshotDiffAsync: async (snapshotId, exchange, pair) => {
+          calls.push({ snapshotId, exchange, pair });
+          return {
+            success: true,
+            snapshotId,
+            exchange,
+            pair,
+            restorable: true,
+            blocked: null,
+            placementIntentsCaptured: true,
+            warnings: [],
+            live: { fillCount: 4, newestFillAt: 1700000002000, regimeMode: 'CAUTION', regimeAvailable: true, manualTradeCount: 1, manualTradeActiveCount: 1, placementIntentCount: 0, unavailableFiles: [] },
+            snapshot: { fillCount: 2, newestFillAt: 1700000001000, regimeMode: 'HARVEST', regimeAvailable: true, manualTradeCount: 1, manualTradeActiveCount: 1, placementIntentCount: 0, unavailableFiles: [] },
+            diff: { totalFillsDelta: -2, fillsRolledBack: 2, fillsRestored: 0, newestFillAtLive: 1700000002000, newestFillAtSnapshot: 1700000001000, regimeModeChanged: true, manualTradeDelta: 0, placementIntentsAfterMerge: 0 },
+            files: [{ filename: 'fill-ledger.json', action: 'replace' }],
+          };
+        },
+      }),
+    });
+
+    let ipcCalled = false;
+    const app = createFakeApp();
+    registerRoutes(app, {
+      runBackup: () => assert.fail('unexpected backup'),
+      notifier: { updateConfig: () => {}, sendTest: async () => ({ success: true }), getStats: () => ({}) },
+      exchangeIPCMap: { coinbase: { send: async () => { ipcCalled = true; } } },
+      rescheduleBackupTimer: () => {},
+    });
+
+    const res = await invoke(app, 'GET /api/backups/fund-state/:snapshotId/:exchange/:pair/preview', {
+      params: { snapshotId: 'snap-2026', exchange: 'coinbase', pair: 'BTC-USDC' },
+    });
+    assert.equal(res.statusCode, 200, JSON.stringify(res.body));
+    assert.equal(res.body.success, true);
+    assert.equal(res.body.restorable, true);
+    assert.equal(res.body.diff.fillsRolledBack, 2);
+    assert.deepEqual(calls, [{ snapshotId: 'snap-2026', exchange: 'coinbase', pair: 'BTC-USDC' }]);
+    assert.equal(ipcCalled, false);
+  });
+
+  it('returns 400 for unsafe segments and 404 for a missing snapshot', async () => {
+    const { loadWithFakes } = require('./helpers/module-fakes');
+    const registerRoutes = loadWithFakes('routes/settings-routes', {
+      'backup/backup-service': (actual) => ({
+        ...actual,
+        inspectFundStateSnapshotDiffAsync: async (snapshotId) => (
+          snapshotId.includes('..')
+            ? { success: false, code: 'invalid-fund', error: 'Invalid fund-state snapshot or fund identity' }
+            : { success: false, code: 'snapshot-not-found', error: 'Fund-state snapshot not found' }
+        ),
+      }),
+    });
+
+    const app = createFakeApp();
+    registerRoutes(app, {
+      runBackup: () => assert.fail('unexpected backup'),
+      notifier: { updateConfig: () => {}, sendTest: async () => ({ success: true }), getStats: () => ({}) },
+      exchangeIPCMap: {},
+      rescheduleBackupTimer: () => {},
+    });
+
+    const bad = await invoke(app, 'GET /api/backups/fund-state/:snapshotId/:exchange/:pair/preview', {
+      params: { snapshotId: '../evil', exchange: 'coinbase', pair: 'BTC-USDC' },
+    });
+    assert.equal(bad.statusCode, 400);
+    assert.equal(bad.body.success, false);
+
+    const missing = await invoke(app, 'GET /api/backups/fund-state/:snapshotId/:exchange/:pair/preview', {
+      params: { snapshotId: 'nonexistent-snap-id', exchange: 'coinbase', pair: 'BTC-USDC' },
+    });
+    assert.equal(missing.statusCode, 404);
+    assert.equal(missing.body.success, false);
+    assert.equal(missing.body.code, 'snapshot-not-found');
+  });
+});
+
 describe('POST /api/backups/:filename/restore notifier cache invalidation', () => {
   const { STATE_FILE, readNotifierState, updateNotifierState, flushNotifierState, resetNotifierStateCache } = require('../src/gateway/daily-summary');
 

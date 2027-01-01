@@ -415,9 +415,23 @@ describe('BackupRestore tabs, fund filter, grouping, pagination, and URL params'
     const startCalls = []
     mockApi([
       'GET /api/backups',
+      'GET /api/backups/fund-state/snap-old/coinbase/BTC-USD/preview',
       'POST /api/backups/fund-state/snap-old/coinbase/BTC-USD/restore',
       'POST /api/coinbase/regime/start?pair=BTC-USD',
     ], async (url, options = {}) => {
+      if (String(url).includes('/preview')) {
+        return jsonReply({
+          success: true,
+          restorable: true,
+          blocked: null,
+          placementIntentsCaptured: false,
+          warnings: [],
+          live: { fillCount: 2, newestFillAt: null, regimeMode: 'HARVEST', regimeAvailable: true, manualTradeCount: 0, manualTradeActiveCount: 0, placementIntentCount: 0, unavailableFiles: [] },
+          snapshot: { fillCount: 2, newestFillAt: null, regimeMode: 'HARVEST', regimeAvailable: true, manualTradeCount: 0, manualTradeActiveCount: 0, placementIntentCount: 0, unavailableFiles: [] },
+          diff: { totalFillsDelta: 0, fillsRolledBack: 0, fillsRestored: 0, newestFillAtLive: null, newestFillAtSnapshot: null, regimeModeChanged: false, manualTradeDelta: 0, placementIntentsAfterMerge: 0 },
+          files: [],
+        })
+      }
       if (String(url).includes('/restore')) {
         return jsonReply({ success: true, filesRestored: 4 })
       }
@@ -445,6 +459,7 @@ describe('BackupRestore tabs, fund filter, grouping, pagination, and URL params'
 
     fireEvent.click(await screen.findByRole('button', { name: /snap-old/ }))
     fireEvent.click(screen.getByRole('button', { name: ROW_FUND_RESTORE }))
+    await waitFor(() => expect(within(screen.getByRole('dialog')).getByRole('button', { name: 'Restore Fund State' }).disabled).toBe(false))
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Restore Fund State' }))
 
     expect(await screen.findByText(/The fund is stopped until you start it\./)).toBeTruthy()
@@ -465,9 +480,23 @@ describe('BackupRestore tabs, fund filter, grouping, pagination, and URL params'
     const { promise: startPending, resolve: resolveStart } = Promise.withResolvers()
     mockApi([
       'GET /api/backups',
+      'GET /api/backups/fund-state/snap-a/coinbase/BTC-USD/preview',
       'POST /api/backups/fund-state/snap-a/coinbase/BTC-USD/restore',
       'POST /api/coinbase/regime/start?pair=BTC-USD',
     ], async (url) => {
+      if (String(url).includes('/preview')) {
+        return jsonReply({
+          success: true,
+          restorable: true,
+          blocked: null,
+          placementIntentsCaptured: true,
+          warnings: [],
+          live: { fillCount: 1, newestFillAt: null, regimeMode: 'HARVEST', regimeAvailable: true, manualTradeCount: 0, manualTradeActiveCount: 0, placementIntentCount: 0, unavailableFiles: [] },
+          snapshot: { fillCount: 1, newestFillAt: null, regimeMode: 'HARVEST', regimeAvailable: true, manualTradeCount: 0, manualTradeActiveCount: 0, placementIntentCount: 0, unavailableFiles: [] },
+          diff: { totalFillsDelta: 0, fillsRolledBack: 0, fillsRestored: 0, newestFillAtLive: null, newestFillAtSnapshot: null, regimeModeChanged: false, manualTradeDelta: 0, placementIntentsAfterMerge: 0 },
+          files: [],
+        })
+      }
       if (String(url).includes('/restore')) {
         return jsonReply({ success: true, filesRestored: 1 })
       }
@@ -496,6 +525,7 @@ describe('BackupRestore tabs, fund filter, grouping, pagination, and URL params'
 
     fireEvent.click(await screen.findByRole('button', { name: /snap-a/ }))
     fireEvent.click(screen.getByRole('button', { name: ROW_FUND_RESTORE }))
+    await waitFor(() => expect(within(screen.getByRole('dialog')).getByRole('button', { name: 'Restore Fund State' }).disabled).toBe(false))
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Restore Fund State' }))
 
     expect(await screen.findByText(/The fund is stopped until you start it\./)).toBeTruthy()
