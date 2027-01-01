@@ -405,6 +405,32 @@ describe('#670 TP cancel-for-replace books executions during cancel', () => {
     assert.equal(body.pendingTpCancelExecution, undefined, 'marker cleared once booked');
   });
 
+  it('keeps the known execution when the retry is skipped as a duplicate (#3809)', async () => {
+    let openOrders = [{ orderId: 'tp-old' }];
+    const pair = '__test3809skip__';
+    const { eng, placed } = makeEngine({
+      cancelResult: EXECUTION,
+      adapter: { getOpenOrders: async () => openOrders, getOrder: async () => ({ status: 'CANCELLED' }) },
+      pair,
+    });
+    seedBuy(eng);
+    await eng.setBodyTpPercent('b1', 2);
+    const body = eng._getPositionState().celestialBodies[0];
+    openOrders = [];
+
+    // Another delivery of the same sale holds its dedup key but has booked nothing yet.
+    eng._test.expiringStores.sell.add('tp-old:0.00400000');
+    await eng._test.reconcileTick();
+    assert.equal(body.tpOrderId, 'tp-old');
+    assert.equal(body.pendingTpCancelExecution?.filledSize, 0.004, 'a skipped retry keeps the execution');
+    assert.equal(placed.length, 0, 'nothing is listed for the unreduced body');
+
+    eng._test.expiringStores.sell.clear();
+    await eng._test.reconcileTick();
+    assertBookedAndResized(eng, placed, 'tp-old', pair);
+    assert.equal(body.pendingTpCancelExecution, undefined);
+  });
+
   it('reconcile keeps a known execution when the exchange can no longer find the TP', async () => {
     let orderMissing = true;
     const settled = [];
