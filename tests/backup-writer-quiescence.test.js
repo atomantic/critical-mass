@@ -665,12 +665,22 @@ describe('in-place backup hold', () => {
     assert.equal(h.liveTimers().length, 0, 'retry clears pending failures once recovered');
     assert.deepEqual(await h.resume(), { success: true });
   });
-  it('cuts 3-exchange x 8-stopped-fund resume latency from ~1200ms serial to ~100ms bounded parallel', async () => {
+  it('runs 3-exchange x 8-stopped-fund restarts at the per-exchange cap, with the first wave fully concurrent across exchanges', async () => {
     const exchanges = ['coinbase', 'gemini', 'cryptocom'];
     const pairs = Array.from({ length: 8 }, (_, i) => `FUND${i}-USDC`);
     const exchangeIPCMap = {};
     let totalStarted = 0;
     const maxPerExchange = new Map();
+    // Wave barrier: every restart waits until one per-exchange cap of restarts is
+    // active in every exchange at the same moment. Nothing sleeps, so the result does
+    // not depend on machine speed. Bounded: if the wave never assembles, the barrier
+    // rejects after 5s and the restarts fail the test instead of hanging it.
+    const waveSize = exchanges.length * MAX_CONCURRENT_MARKET_RESTARTS;
+    const waveReady = Promise.withResolvers();
+    waveReady.promise.catch(() => {});
+    const waveTimer = setTimeout(() => waveReady.reject(new Error(`expected ${waveSize} concurrent restarts`)), 5000);
+    let globalActive = 0;
+    let maxGlobalActive = 0;
     for (const exchange of exchanges) {
       const engineMaint = loadWithFakes('engine/engine-maintenance');
       const { registerEngineBackupHandlers: registerIsolated } = loadWithFakes('engine/engine-backup-window', {
@@ -687,13 +697,17 @@ describe('in-place backup hold', () => {
         drainMarketStarts: async () => {},
         startMarketService: async () => {
           active++;
+          globalActive++;
+          maxGlobalActive = Math.max(maxGlobalActive, globalActive);
           maxPerExchange.set(exchange, Math.max(maxPerExchange.get(exchange), active));
           try {
-            await new Promise((resolve) => setTimeout(resolve, 50));
+            if (globalActive === waveSize) waveReady.resolve();
+            await waveReady.promise;
             totalStarted++;
             return { success: true };
           } finally {
             active--;
+            globalActive--;
           }
         },
         logger,
@@ -707,23 +721,25 @@ describe('in-place backup hold', () => {
       };
     }
 
-    let resumeStart = 0;
-    const result = await performBackup({
-      kind: 'benchmark',
-      configuredExchanges: exchanges,
-      exchangeIPCMap,
-      drainPendingWrites,
-      logger,
-      create: () => { resumeStart = performance.now(); return { success: true }; },
-    });
-    const resumeElapsedMs = performance.now() - resumeStart;
-    assert.equal(result.success, true);
+    let result;
+    try {
+      result = await performBackup({
+        kind: 'benchmark',
+        configuredExchanges: exchanges,
+        exchangeIPCMap,
+        drainPendingWrites,
+        logger,
+        create: () => ({ success: true }),
+      });
+    } finally {
+      clearTimeout(waveTimer);
+    }
+    assert.equal(result.success, true, JSON.stringify(result));
     assert.equal(totalStarted, exchanges.length * pairs.length);
     for (const exchange of exchanges) {
       assert.equal(maxPerExchange.get(exchange), MAX_CONCURRENT_MARKET_RESTARTS, `${exchange} uses bounded concurrency`);
     }
-    // 3 exchanges x 8 funds x 50ms = 1200ms serial; at concurrency 4 across 3 parallel exchanges it is ~100ms.
-    assert.ok(resumeElapsedMs < 400, `expected bounded parallel resume (<400ms, ~100ms), got ${Math.round(resumeElapsedMs)}ms`);
+    assert.equal(maxGlobalActive, waveSize, 'the first wave runs at the cap in all three exchanges at once');
   });
 });
 

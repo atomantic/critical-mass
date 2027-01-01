@@ -770,3 +770,170 @@ describe('POST /api/backups/:filename/restore backup timer rescheduling', () => 
     }
   });
 });
+
+// Route modules whose dependencies are faked are loaded at file scope: loadWithFakes
+// reads the route source from disk, and an earlier describe can leave fs.readFileSync
+// mocked by its fixtures, so loading inside a test is not reliable.
+const { loadWithFakes } = require('./helpers/module-fakes');
+const compatibilityInspected = [];
+const registerCompatibilityRoutes = loadWithFakes('routes/settings-routes', {
+  'backup/backup-service': (actual) => ({
+    ...actual,
+    inspectBackup: async (filename) => {
+      compatibilityInspected.push(filename);
+      if (filename === 'good.zip') return { success: true, filename, hasManifest: true, funds: ['coinbase/BTC-USDC'] };
+      if (filename === 'no-unzip.zip') return { success: false, code: 'verify-unavailable', error: 'unzip not found' };
+      return { success: false, error: 'Backup not found' };
+    },
+  }),
+});
+const fundStateRestoreSeen = { preflight: [], restore: [], opts: null, configInvalidations: 0 };
+const registerFundStateRestoreRoutes = loadWithFakes('routes/settings-routes', {
+  'backup/restore-coordinator': (actual) => ({
+    ...actual,
+    performRestore: async (opts) => {
+      fundStateRestoreSeen.opts = opts;
+      return { status: 200, body: { success: true } };
+    },
+  }),
+  'backup/backup-service': (actual) => ({
+    ...actual,
+    checkFundStateRestorePreconditionsAsync: async (snapshotId, exchange, pair, options) => {
+      fundStateRestoreSeen.preflight.push({ snapshotId, exchange, pair, options });
+      return { success: true };
+    },
+    restoreFundStateBackupAsync: async (snapshotId, exchange, pair, options) => {
+      fundStateRestoreSeen.restore.push({ snapshotId, exchange, pair, options });
+      return { success: true };
+    },
+  }),
+  'config/config-utils': (actual) => ({
+    ...actual,
+    invalidateConfigCache: () => { fundStateRestoreSeen.configInvalidations++; },
+  }),
+});
+
+describe('GET /api/backups/:filename/compatibility', () => {
+  afterEach(() => {
+    mock.restoreAll();
+    configUtils._resetConfigCacheForTests();
+  });
+
+  it('forwards the filename to inspectBackup and maps success to 200 and failure to 400', async () => {
+    const inspected = compatibilityInspected;
+    inspected.length = 0;
+    const app = createFakeApp();
+    registerCompatibilityRoutes(app, {
+      runBackup: () => assert.fail('unexpected backup'),
+      notifier: { updateConfig: () => {}, sendTest: async () => ({ success: true }), getStats: () => ({}) },
+      exchangeIPCMap: {},
+      rescheduleBackupTimer: () => {},
+    });
+    const key = 'GET /api/backups/:filename/compatibility';
+
+    const ok = await invoke(app, key, { params: { filename: 'good.zip' } });
+    assert.equal(ok.statusCode, 200, JSON.stringify(ok.body));
+    assert.equal(ok.body.success, true);
+    assert.equal(ok.body.hasManifest, true);
+
+    const unavailable = await invoke(app, key, { params: { filename: 'no-unzip.zip' } });
+    assert.equal(unavailable.statusCode, 400, JSON.stringify(unavailable.body));
+    assert.equal(unavailable.body.code, 'verify-unavailable');
+
+    const missing = await invoke(app, key, { params: { filename: 'missing.zip' } });
+    assert.equal(missing.statusCode, 400, JSON.stringify(missing.body));
+    assert.equal(missing.body.success, false);
+
+    assert.deepEqual(inspected, ['good.zip', 'no-unzip.zip', 'missing.zip']);
+  });
+});
+
+describe('POST /api/backups/fund-state/:snapshotId/:exchange/:pair/restore option forwarding', () => {
+  afterEach(() => {
+    mock.restoreAll();
+    configUtils._resetConfigCacheForTests();
+  });
+
+  it('forwards strict boolean acceptMissingPlacementIntents and force, and invalidates both caches', async () => {
+    const seen = fundStateRestoreSeen;
+    seen.configInvalidations = 0;
+    let candleInvalidations = 0;
+    const app = createFakeApp();
+    registerFundStateRestoreRoutes(app, {
+      runBackup: () => assert.fail('unexpected backup'),
+      notifier: { updateConfig: () => {}, sendTest: async () => ({ success: true }), getStats: () => ({}) },
+      exchangeIPCMap: {},
+      rescheduleBackupTimer: () => {},
+      candleCache: { invalidate: () => { candleInvalidations++; } },
+      createRecoveryPoint: async () => ({ success: true, filename: 'recovery.zip' }),
+    });
+    const key = 'POST /api/backups/fund-state/:snapshotId/:exchange/:pair/restore';
+    const params = { snapshotId: 'fund-state-1', exchange: 'coinbase', pair: 'BTC-USDC' };
+
+    const cases = [
+      { label: 'boolean true', body: { acceptMissingPlacementIntents: true, force: true }, accept: true, force: true },
+      { label: 'string "true" is not a boolean', body: { acceptMissingPlacementIntents: 'true', force: 'true' }, accept: false, force: false },
+      { label: 'absent fields', body: {}, accept: false, force: false },
+    ];
+    for (const { label, body, accept, force } of cases) {
+      seen.preflight = [];
+      seen.restore = [];
+      const res = await invoke(app, key, { params, body });
+      assert.equal(res.statusCode, 200, `${label}: ${JSON.stringify(res.body)}`);
+      assert.equal(seen.opts.force, force, `${label}: force`);
+      // performRestore is faked, so invoke the closures it would call.
+      await seen.opts.preflight();
+      await seen.opts.restore();
+      assert.deepEqual(seen.preflight, [{ snapshotId: 'fund-state-1', exchange: 'coinbase', pair: 'BTC-USDC', options: { acceptMissingPlacementIntents: accept } }], `${label}: preflight`);
+      assert.equal(seen.restore.length, 1, `${label}: restore called once`);
+      assert.equal(seen.restore[0].snapshotId, 'fund-state-1');
+      assert.equal(seen.restore[0].options.acceptMissingPlacementIntents, accept, `${label}: restore acceptMissingPlacementIntents`);
+    }
+
+    seen.opts.invalidateCaches();
+    assert.equal(seen.configInvalidations, 1, 'invalidateConfigCache runs on restore');
+    assert.equal(candleInvalidations, 1, 'candleCache.invalidate runs on restore');
+  });
+});
+
+describe('POST /api/backups/:filename/restore acknowledgedRemovedFunds forwarding', () => {
+  afterEach(() => {
+    mock.restoreAll();
+    configUtils._resetConfigCacheForTests();
+  });
+
+  it('forwards an array, coerces any non-array to [], and omits the key when absent', async () => {
+    const forwarded = [];
+    setupFsMocks(BASE_CONFIG);
+    const app = createFakeApp();
+    registerSettingsRoutes(app, {
+      runBackup: () => assert.fail('unexpected backup'),
+      notifier: { updateConfig: () => {}, sendTest: async () => ({ success: true }), getStats: () => ({}) },
+      exchangeIPCMap: {},
+      rescheduleBackupTimer: () => {},
+      createRecoveryPoint: async () => ({ success: true, filename: 'recovery.zip' }),
+      // Refuse before apply: the staged options are the only thing under test here.
+      stageRestore: async (filename, options) => {
+        forwarded.push(options);
+        return { ok: false, error: 'stop after staging' };
+      },
+    });
+    const key = 'POST /api/backups/:filename/restore';
+    const send = (body) => invoke(app, key, { params: { filename: 'backup-old.zip' }, body });
+
+    const array = await send({ acknowledgedRemovedFunds: ['coinbase/BTC-USDC'] });
+    assert.equal(array.statusCode, 400, JSON.stringify(array.body));
+    const omitted = await send({});
+    assert.equal(omitted.statusCode, 400, JSON.stringify(omitted.body));
+    for (const value of ['coinbase/BTC-USDC', true, null]) {
+      const res = await send({ acknowledgedRemovedFunds: value });
+      assert.equal(res.statusCode, 400, JSON.stringify(res.body));
+    }
+
+    assert.deepEqual(forwarded[0].acknowledgedRemovedFunds, ['coinbase/BTC-USDC']);
+    assert.equal('acknowledgedRemovedFunds' in forwarded[1], false, 'undefined is omitted so planRestoreConfig keeps its null default');
+    assert.deepEqual(forwarded[2].acknowledgedRemovedFunds, [], 'a string is not substring-matched');
+    assert.deepEqual(forwarded[3].acknowledgedRemovedFunds, [], 'a boolean is coerced to []');
+    assert.deepEqual(forwarded[4].acknowledgedRemovedFunds, [], 'null is coerced to []');
+  });
+});

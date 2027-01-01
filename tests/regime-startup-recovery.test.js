@@ -1291,3 +1291,36 @@ describe('orphan rectification never fails the fund\'s start, and heals itself (
     });
   });
 });
+
+describe('startup honors a known TP fill the order status under-reports (#3808)', () => {
+  const heldBody = (extra = {}) => ({
+    id: 'body-known', tier: 'ASTEROID', assetQty: 0.01, costBasis: 1, avgPrice: 100,
+    tpOrderId: 'tp-known', tpPrice: 101, assetOnOrder: 0.01, needsTpReprice: true, buyOrders: [],
+    knownTpFilled: { orderId: 'tp-known', filledSize: 0.004 }, ...extra,
+  });
+
+  it('retains the TP through the whole startup when getOrder reports CANCELLED with 0 filled', async () => {
+    const { api, calls, positionState } = make({
+      loadLiveState: () => { positionState.celestialBodies = [heldBody()]; return true; },
+    }, { adapter: { getOrder: async () => ({ status: 'CANCELLED', filledSize: 0 }) } });
+
+    await api.restoreAll();
+
+    const [body] = positionState.celestialBodies;
+    assert.equal(body.tpOrderId, 'tp-known');
+    assert.equal(body.assetOnOrder, 0.01);
+    assert.deepEqual(body.knownTpFilled, { orderId: 'tp-known', filledSize: 0.004 });
+    for (const call of ['removeBodyTracking', 'placeBodyTp', 'cancelBodyTpForReplace']) {
+      assert.ok(!calls.includes(call), `${call} must not run`);
+    }
+  });
+
+  it('still books a CANCELLED TP that reports its execution', async () => {
+    const { api, calls, positionState } = make({}, {
+      adapter: { getOrder: async () => ({ status: 'CANCELLED', filledSize: 0.004, filledValue: 0.404, averageFilledPrice: 101 }) },
+    });
+    positionState.celestialBodies = [heldBody()];
+    await api.checkOfflineOrderFills();
+    assert.deepEqual(calls.filter(c => c === 'handleOrderFill'), ['handleOrderFill']);
+  });
+});

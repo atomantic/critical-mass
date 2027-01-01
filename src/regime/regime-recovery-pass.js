@@ -29,6 +29,7 @@ const { decideRecoveryAction, pickCollapseGroup, anyLevel, expectedRecoveryLevel
 const { RECOVERY_SOURCE_LABELS } = require('../../shared/recovery-sources.mjs');
 const { tradeEvents } = require('../trade-events');
 const { fmtCurrency: fmtPrice } = require('../shared-utils');
+const { hasPendingTpExecution } = require('./regime-pure-helpers');
 const { fetchOrdersByIds } = require('../adapters/base-adapter');
 const { mapWithConcurrencySettled } = require('../concurrency');
 
@@ -109,7 +110,7 @@ const createRecoveryPass = ({
   const isEligible = (body) => !!body.tpOrderId && body.tpPrice > 0 && body.manualTpPct == null
     && !orphanGate.blocks(body.id)
     && !tpPlacementInFlight.has(body.id)
-    && body.pendingTpCancelExecution?.orderId !== body.tpOrderId;
+    && !hasPendingTpExecution(body);
 
   /**
    * Still fit to merge in a collapse group aiming at `source`: an eligible

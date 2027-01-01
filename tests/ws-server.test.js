@@ -15,10 +15,10 @@ const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const http = require('node:http');
 const net = require('node:net');
-const { once } = require('node:events');
+const { once, EventEmitter } = require('node:events');
 const { setTimeout: sleep } = require('node:timers/promises');
 
-const { WebSocketServer, OPEN } = require('../src/ipc/ws-server');
+const { WebSocketServer, WebSocketConnection, OPEN, encodeTextFrame } = require('../src/ipc/ws-server');
 
 // WebSocket API readyState values for CLOSING and CLOSED (not exported by the module).
 const CLOSING = 2;
@@ -565,5 +565,105 @@ describe('ws-server lifecycle', () => {
     await until(() => connections[0].closes.length === 1, 'server close');
     // undici echoes the status code but omits the reason; only the code is contractual.
     assert.equal(connections[0].closes[0].code, 4001);
+  });
+});
+
+/** A connection over a recording socket, so chunk boundaries are exact. */
+const offlineConnection = () => {
+  const writes = [];
+  const socket = Object.assign(new EventEmitter(), {
+    setNoDelay() {},
+    setTimeout() {},
+    writableLength: 0,
+    write: (bytes, callback) => { writes.push(bytes); callback?.(); return true; },
+  });
+  const connection = new WebSocketConnection(/** @type {any} */ (socket), { maxPayload: 1024 * 1024, closeTimeout: 50 });
+  const messages = [];
+  connection.on('message', (data) => messages.push(data));
+  return { connection, socket, writes, messages, feed: (chunk) => socket.emit('data', chunk) };
+};
+
+describe('ws-server buffering across chunks', () => {
+  for (const size of [0, 125, 126, 65535, 65536]) {
+    it(`parses a ${size}-byte frame fed one byte at a time without joining chunks`, (t) => {
+      const { messages, feed, connection } = offlineConnection();
+      const text = 'x'.repeat(size);
+      const bytes = frame(0x1, text);
+      const concat = t.mock.method(Buffer, 'concat');
+      for (let i = 0; i < bytes.length - 1; i++) feed(bytes.subarray(i, i + 1));
+      assert.equal(messages.length, 0);
+      feed(bytes.subarray(bytes.length - 1));
+      assert.equal(concat.mock.callCount(), 0);
+      assert.deepEqual(messages, [text]);
+      assert.equal(connection._buffered, 0);
+    });
+  }
+
+  it('keeps shared chunks intact wherever the stream of frames is cut', () => {
+    // Cuts include one chunk holding the end of a frame, a whole second frame
+    // and the start of a third.
+    const texts = ['first é€🚀', 'y'.repeat(130), '', 'third'];
+    const stream = Buffer.concat(texts.map((text) => frame(0x1, text)));
+    for (let a = 1; a < stream.length; a++) {
+      for (let b = a + 1; b < stream.length; b += 7) {
+        const { messages, feed, connection } = offlineConnection();
+        const chunks = [stream.subarray(0, a), stream.subarray(a, b), stream.subarray(b)].map((part) => Buffer.from(part));
+        for (const chunk of chunks) feed(chunk);
+        assert.deepEqual(messages, texts, `cut at ${a}, ${b}`);
+        assert.deepEqual(Buffer.concat(chunks), stream, 'received bytes are only read');
+        assert.equal(connection._buffered, 0);
+      }
+    }
+  });
+
+  it('delivers binary payloads that do not share memory with the received chunk', () => {
+    const { messages, feed } = offlineConnection();
+    const chunk = Buffer.concat([frame(0x2, Buffer.from([1, 2, 3])), frame(0x2, Buffer.from([4]))]);
+    feed(chunk);
+    chunk.fill(0);
+    assert.deepEqual(messages.map((data) => [...data]), [[1, 2, 3], [4]]);
+  });
+});
+
+describe('ws-server pre-encoded frames', () => {
+  /** The unmasked frame built independently of the server's encoder. */
+  const expected = (text) => frame(0x1, text, { mask: false });
+  const texts = [0, 125, 126, 65535, 65536].map((size) => 'x'.repeat(size));
+  // Byte length crosses the 7-bit limit while the character count stays below it.
+  texts.push('é'.repeat(63), '€🚀'.repeat(10000), 'lone \ud800 surrogate');
+
+  it('encodes text frames by UTF-8 byte length in one buffer, identical to send()', (t) => {
+    const { connection, writes } = offlineConnection();
+    const concat = t.mock.method(Buffer, 'concat');
+    const encoded = texts.map((text) => {
+      connection.send(text);
+      return encodeTextFrame(text);
+    });
+    assert.equal(concat.mock.callCount(), 0);
+    concat.mock.restore();
+    texts.forEach((text, i) => {
+      assert.deepEqual(encoded[i], expected(text));
+      assert.deepEqual(writes[i], expected(text));
+    });
+  });
+
+  it('shares one frame across connections, unchanged, past one that is closed', () => {
+    const open = offlineConnection();
+    const gone = offlineConnection();
+    const last = offlineConnection();
+    gone.connection.readyState = CLOSED;
+    const shared = encodeTextFrame('broadcast é');
+    const results = [open, gone, last].map(({ connection }) => {
+      let result;
+      connection.sendEncoded(shared, (err) => { result = err ?? null; });
+      return result;
+    });
+    assert.equal(results[0], null);
+    assert.match(String(results[1]?.message), /not open/);
+    assert.equal(results[2], null);
+    assert.equal(open.writes[0], shared);
+    assert.equal(last.writes[0], shared);
+    assert.equal(gone.writes.length, 0);
+    assert.deepEqual(shared, expected('broadcast é'));
   });
 });

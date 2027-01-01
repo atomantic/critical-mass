@@ -630,7 +630,7 @@ describe('regime query IPC', () => {
   const error = 'Saved fill ledger is corrupt';
   for (const [channel, loader, payload, reply] of [
     [IPC_CHANNELS.REGIME_FILLS, 'getStandaloneLedger', { paged: true }, { running: false, success: false, error }],
-    [IPC_CHANNELS.REGIME_UNACCOUNTED_FILLS, 'getActiveLedger', { startDate: '2026-01-01' }, { success: false, error }],
+    [IPC_CHANNELS.REGIME_UNACCOUNTED_FILLS, 'getStandaloneLedger', { startDate: '2026-01-01' }, { success: false, error }],
   ]) {
     it(`${channel} returns a structured error if the stopped fund ledger cannot load`, async () => {
       const loadLedger = mock.fn(() => { throw new Error(error); });
@@ -640,6 +640,48 @@ describe('regime query IPC', () => {
       assert.deepEqual(argsOf(loadLedger), [[EXCHANGE, PAIR]]);
     });
   }
+
+  // The unaccounted-fills scan is read-only, so it must reuse the cached
+  // standalone ledger rather than invalidate it through getActiveLedger (#3814).
+  describe('regime:unaccounted-fills ledger source', () => {
+    const channel = IPC_CHANNELS.REGIME_UNACCOUNTED_FILLS;
+    const payload = { startDate: '2026-01-01' };
+    const job = { success: true, pending: true, jobId: 'job-1' };
+
+    it('reads a stopped fund through getStandaloneLedger and never invalidates the cache', async () => {
+      const standaloneLedger = { name: 'standalone' };
+      const getStandaloneLedger = mock.fn(() => standaloneLedger);
+      const getActiveLedger = mock.fn(() => assert.fail('read-only scan must not use getActiveLedger'));
+      const start = mock.fn(async () => job);
+      const call = register({
+        getStandaloneLedger,
+        getActiveLedger,
+        getManualTradeStore: () => ({}),
+        unaccountedFillsJobs: { start },
+      });
+
+      assert.deepEqual(await call(channel, payload), { exchange: EXCHANGE, pair: PAIR, ...job });
+      assert.deepEqual(argsOf(getStandaloneLedger), [[EXCHANGE, PAIR]]);
+      assert.equal(start.mock.calls[0].arguments[0], `${fundKey(EXCHANGE, PAIR)}::${Date.parse(payload.startDate)}`);
+    });
+
+    it('scans a running fund through the engine ledger, not the standalone cache', async () => {
+      const engineLedger = { name: 'engine' };
+      const engine = { getFillLedger: mock.fn(() => engineLedger) };
+      const getStandaloneLedger = mock.fn(() => assert.fail('running fund must use the engine ledger'));
+      const getActiveLedger = mock.fn(() => assert.fail('running fund must not use getActiveLedger'));
+      const call = register({
+        getStandaloneLedger,
+        getActiveLedger,
+        getManualTradeStore: () => ({}),
+        unaccountedFillsJobs: { start: async () => job },
+      }, engine);
+
+      assert.deepEqual(await call(channel, payload), { exchange: EXCHANGE, pair: PAIR, ...job });
+      assert.equal(engine.getFillLedger.mock.callCount(), 1);
+      assert.deepEqual(argsOf(getStandaloneLedger), []);
+    });
+  });
 });
 
 describe('regime fund removed IPC', () => {

@@ -119,6 +119,40 @@ describe('backup-service — createBackup cleanup when the manifest cannot be st
   });
 });
 
+describe('backup-service — empty data directory after exclusions (zip exit 12)', () => {
+  const root = path.join(DATA_DIR, 'empty-data-fixture');
+  afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
+
+  it('publishes a manifest-only archive that listBackups and inspectBackup accept', async () => {
+    const dataDir = path.join(root, 'data');
+    const baseConfigFile = path.join(root, 'base.json');
+    const paths = { dataDir, baseConfigFile };
+    fs.mkdirSync(dataDir, { recursive: true });
+    // Credentials are excluded from every archive, so this live data dir has no entries to zip.
+    fs.writeFileSync(path.join(dataDir, 'coinbase-keys.json'), '{"apiKey":"secret"}');
+    fs.writeFileSync(baseConfigFile, JSON.stringify({ exchanges: {} }));
+
+    const result = await createBackup({ paths });
+    assert.equal(result.success, true, result.error);
+    const archivePath = path.join(dataDir, 'backups', result.filename);
+    assert.deepEqual(listZipEntries(archivePath), ['backup-manifest.json'], 'only the configuration manifest is archived');
+
+    const inspected = await inspectBackup(result.filename, { paths });
+    assert.equal(inspected.success, true, inspected.error);
+
+    // listBackups scans the global backups directory, so publish a copy there to exercise it.
+    const globalCopy = path.join(BACKUP_DIR, result.filename);
+    fs.mkdirSync(BACKUP_DIR, { recursive: true });
+    fs.copyFileSync(archivePath, globalCopy);
+    try {
+      const listed = await listBackups({ deep: true });
+      assert.ok(listed.some((b) => b.filename === result.filename), 'deep listing accepts the manifest-only archive');
+    } finally {
+      fs.rmSync(globalCopy, { force: true });
+    }
+  });
+});
+
 describe('backup-service — createBackup/restoreBackup', () => {
   const createdBackups = [];
 
@@ -980,7 +1014,7 @@ describe('backup-service — pruneBackups retention', () => {
       assert.ok(maxActive >= 2 && maxActive <= 4, `expected shared global concurrency in [2, 4] across shallow+deep callers, got maxActive=${maxActive}`);
     });
 
-    it('bounds cold listing validation concurrency to 4 while preserving newest-first order and speeding up over serial', async () => {
+    it('bounds cold listing validation concurrency to 4 while preserving newest-first order', async () => {
       clearSeedBackups();
       const base = Date.UTC(2026, 0, 1, 0, 0, 0);
       const expectedNewestFirst = [];
@@ -990,17 +1024,34 @@ describe('backup-service — pruneBackups retention', () => {
         expectedNewestFirst.unshift(name);
       }
 
+      // Each unzip shim records its start, then holds until a second one has started, so
+      // no shim can end before two overlap. The short sleep after that lets a shim beyond
+      // the cap show up. If validation turns serial, only the first shim runs out its
+      // polls, and the maxActive assertion below fails. No elapsed time is asserted.
       const realUnzip = spawnSync('which', ['unzip'], { env: { PATH: originalPath } }).stdout.toString().trim();
       const traceFile = path.join(fakeBin, 'concurrency.log');
       fs.writeFileSync(
         path.join(fakeBin, 'unzip'),
-        `#!/bin/sh\necho "$1" >> "${logFile}"\nif [ "$1" = "-tq" ]; then\n  echo "+ $$" >> "${traceFile}"\n  sleep 0.2\n  echo "- $$" >> "${traceFile}"\nfi\nexec ${realUnzip} "$@"\n`,
+        [
+          '#!/bin/sh',
+          `echo "$1" >> "${logFile}"`,
+          'if [ "$1" = "-tq" ]; then',
+          `  echo "+ $$" >> "${traceFile}"`,
+          '  i=0',
+          `  while [ $i -lt 60 ] && [ "$(grep -c '^+' "${traceFile}")" -lt 2 ]; do`,
+          '    sleep 0.05',
+          '    i=$((i + 1))',
+          '  done',
+          '  sleep 0.06',
+          `  echo "- $$" >> "${traceFile}"`,
+          'fi',
+          `exec ${realUnzip} "$@"`,
+          '',
+        ].join('\n'),
         { mode: 0o755 },
       );
 
-      const startedAt = Date.now();
       const listed = await listBackups();
-      const elapsedMs = Date.now() - startedAt;
 
       assert.deepEqual(listed.map((b) => b.filename), expectedNewestFirst);
       assert.equal(integrityTests(), 8);
@@ -1016,9 +1067,6 @@ describe('backup-service — pruneBackups retention', () => {
         }
       }
       assert.ok(maxActive >= 2 && maxActive <= 4, `expected bounded concurrency in [2, 4], got maxActive=${maxActive}`);
-      // 8 * 200ms = 1600ms serial; at concurrency 4 (2 waves) elapsed is 400ms plus
-      // process start-up, which alone can take 300ms on macOS.
-      assert.ok(elapsedMs < 1200, `expected concurrent cold listing to beat serial 1600ms baseline (elapsed=${elapsedMs}ms)`);
     });
 
     it('prunes in bounded waves without testing archives older than keep even when keep exceeds concurrency (#3005)', async () => {

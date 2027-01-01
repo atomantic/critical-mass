@@ -82,7 +82,7 @@ const createHarness = (exchange = 'coinbase', failFirst = false, stopped = false
   }
   const logger = { info: (message) => logs.push(message), warn: () => {}, error: () => {} };
   const ipcDependencies = {
-    '../src/ipc/ws-server': { WebSocketServer: MockServer, OPEN: 1, DEFAULT_MAX_PAYLOAD: 100 * 1024 * 1024 },
+    '../src/ipc/ws-server': { ...require('../src/ipc/ws-server'), WebSocketServer: MockServer },
     '../src/storage/pending-writes': { trackPendingWrite: (_, run) => Promise.resolve().then(run) },
     '../src/logger': { createContextLogger: () => logger },
     '../src/engine/engine-maintenance': marketData ? engineMaintenance : { setEngineMaintenance: () => { calls.push('maintenance'); }, refuseDuringMaintenance: () => null },
@@ -94,8 +94,8 @@ const createHarness = (exchange = 'coinbase', failFirst = false, stopped = false
     const socket = new EventEmitter();
     socket.readyState = 1;
     socket.bufferedAmount = 0;
-    socket.send = (frame, callback) => {
-      const message = JSON.parse(frame);
+    socket.sendEncoded = (frame, callback) => {
+      const message = JSON.parse(String(frame.subarray(frame[1] < 126 ? 2 : frame[1] === 126 ? 4 : 10)));
       socket.frames.push(message);
       events.push(`frame:${message.channel}`);
       callback?.();
@@ -790,4 +790,30 @@ describe('engine regime:fills paging', () => {
       h.ipc.stop();
     });
   }
+
+  it('reuses the cached standalone ledger for stopped-fund unaccounted-fills scans until the file changes', async (t) => {
+    const h = createHarness('coinbase', false, true);
+    t.after(() => fs.rmSync(h.ledgerPath, { force: true }));
+    const done = h.run();
+    h.servers[0].emit('listening');
+    await settle();
+    await done;
+    // The scan's job fails fast on the fake adapter, which is fine here: only
+    // the ledger resolution in the handler is under test (#3814).
+    const scan = async () => {
+      h.send('request', 'regime:unaccounted-fills', { startDate: '2026-01-01' });
+      await settle();
+    };
+    await scan();
+    assert.equal(h.getLedgerCreations(), 1);
+    await scan();
+    await scan();
+    assert.equal(h.getLedgerCreations(), 1, 'unchanged file must reuse the cached ledger');
+    assert.equal(h.getLedgerLoads(), 1);
+    h.hooks.addPersistedFill();
+    await scan();
+    assert.equal(h.getLedgerCreations(), 2, 'a changed file must reload the ledger');
+    assert.equal(h.getLedgerLoads(), 2);
+    h.ipc.stop();
+  });
 });

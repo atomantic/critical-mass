@@ -4,11 +4,12 @@ const { createBackupScheduler, createBackupKinds, MIN_DELAY_MS, FAILURE_RETRY_MS
 
 
 const HOUR = 3600000;
-const harness = ({ archiveNewest = null, fundNewest = null, runs = {}, config = {} } = {}) => {
+const harness = ({ archiveNewest = null, fundNewest = null, runs = {}, config = {}, alert = () => {} } = {}) => {
   let clock = 1_000_000_000_000;
   const pending = [];
   const logs = [];
   const calls = [];
+  const alerts = [];
   const state = { archiveNewest, fundNewest, config: { enabled: true, intervalMs: 24 * HOUR, fundStateIntervalMs: HOUR, ...config } };
   const mk = (name, intervalKey, newestKey, startupOffsetMs) => ({
     label: name, failLabel: name, intervalKey, startupOffsetMs,
@@ -21,11 +22,12 @@ const harness = ({ archiveNewest = null, fundNewest = null, runs = {}, config = 
     setTimer: (fn, ms) => { const t = { fn, at: clock + ms, ms, live: true }; pending.push(t); return t; },
     clearTimer: (t) => { t.live = false; },
     log: (level, msg) => logs.push([level, msg]),
+    alert: (message, data) => { alerts.push([message, data]); alert(message, data); },
     kinds: { archive: mk('archive', 'intervalMs', 'archiveNewest'), fundState: mk('fundState', 'fundStateIntervalMs', 'fundNewest', 120000) },
   });
   const live = (i) => pending.filter((t) => t.live)[i];
   const flush = () => new Promise((r) => setImmediate(r));
-  return { scheduler, state, logs, calls, pending, live, flush, now: () => clock, advance: (ms) => { clock += ms; } };
+  return { scheduler, state, logs, calls, alerts, pending, live, flush, now: () => clock, advance: (ms) => { clock += ms; } };
 };
 
 describe('backup scheduler', () => {
@@ -239,6 +241,57 @@ describe('backup scheduler', () => {
     assert.doesNotThrow(() => h.scheduler.reschedule());
     assert.equal(h.live(0).ms, 5 * 60_000);
     assert.ok(h.logs.some(([level, msg]) => level === 'ERROR' && msg.includes('EIO')));
+  });
+
+  it('arms the failure retry when the artifact lookup returns a rejected Promise', async () => {
+    const h = harness();
+    h.state.archiveNewest = Promise.reject(new Error('EIO async'));
+    h.scheduler.reschedule();
+    await h.flush();
+    assert.ok(h.logs.some(([level, msg]) => level === 'ERROR' && msg.includes('schedule lookup failed: EIO async')));
+    const retries = h.pending.filter((t) => t.live && t.ms === FAILURE_RETRY_MS);
+    assert.equal(retries.length, 1, 'exactly one failure retry is armed for the rejected lookup');
+  });
+
+  it('drops a stale rejected artifact lookup that reschedule() has superseded', async () => {
+    const h = harness();
+    let rejectStale;
+    h.state.archiveNewest = new Promise((_, reject) => { rejectStale = reject; });
+    h.scheduler.reschedule();
+    // A newer arm supersedes the pending lookup before it settles.
+    h.state.archiveNewest = h.now();
+    h.scheduler.reschedule();
+    const armed = h.pending.filter((t) => t.live).map((t) => t.ms);
+    rejectStale(new Error('stale EIO'));
+    await h.flush();
+    assert.ok(h.logs.some(([, msg]) => msg.includes('stale EIO')), 'the stale failure is still logged');
+    assert.deepEqual(h.pending.filter((t) => t.live).map((t) => t.ms), armed, 'a superseded rejection must not arm a retry');
+  });
+
+  it('records a rejected run as a failure, alerts, and arms the backoff retry', async () => {
+    const h = harness({ runs: { archive: () => Promise.reject(new Error('run rejected')) } });
+    h.scheduler.reschedule();
+    h.pending.filter((t) => t.live)[0].fn();
+    await h.flush();
+    assert.equal(h.alerts.length, 1, 'the first failure alerts once');
+    assert.equal(h.alerts[0][1].kind, 'archive');
+    assert.equal(h.alerts[0][1].failures, 1);
+    assert.ok(h.alerts[0][0].includes('run rejected'));
+    assert.ok(h.logs.some(([level, msg]) => level === 'ERROR' && msg.includes('run rejected')));
+    assert.equal(h.pending.filter((t) => t.live).at(-1).ms, FAILURE_RETRY_MS, 'the first retry uses the base backoff');
+  });
+
+  it('logs a throwing alert() and still arms the retry timer', async () => {
+    const h = harness({
+      runs: { archive: () => ({ success: false, error: 'disk full' }) },
+      alert: () => { throw new Error('pager down'); },
+    });
+    h.scheduler.reschedule();
+    h.pending.filter((t) => t.live)[0].fn();
+    await h.flush();
+    assert.equal(h.alerts.length, 1, 'the alert was attempted');
+    assert.ok(h.logs.some(([level, msg]) => level === 'ERROR' && msg.includes('alert failed: pager down')));
+    assert.equal(h.pending.filter((t) => t.live).at(-1).ms, FAILURE_RETRY_MS, 'a broken alert must not stop the retry');
   });
 
   it('chunks delays beyond the Node timer limit', () => {
