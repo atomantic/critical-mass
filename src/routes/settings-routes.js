@@ -19,6 +19,7 @@ const {
   restoreFundStateBackupAsync,
   stageRestore,
   checkFundStateRestorePreconditionsAsync,
+  inspectFundStateSnapshotDiffAsync,
   isSafeFundStateSegment,
   inspectBackup,
 } = require('../backup/backup-service');
@@ -346,6 +347,20 @@ module.exports = (app, deps) => {
   app.get('/api/backups/:filename/compatibility', asyncRoute(async (req, res) => {
     const result = await inspectBackup(req.params.filename);
     res.status(result.success ? 200 : 400).json(result);
+  }));
+
+  // Read-only pre-restore state diff for a per-fund snapshot: compares snapshot
+  // accounting files against live fund files and checks restore preconditions
+  // without stopping engines, acquiring locks, or writing to disk.
+  app.get('/api/backups/fund-state/:snapshotId/:exchange/:pair/preview', asyncRoute(async (req, res) => {
+    const { snapshotId, exchange, pair } = req.params;
+    const result = await inspectFundStateSnapshotDiffAsync(snapshotId, exchange, pair);
+    const status = result.success
+      ? 200
+      : result.code === 'snapshot-not-found'
+        ? 404
+        : 400;
+    res.status(status).json(result);
   }));
 
   app.delete('/api/backups/:filename', asyncRoute(async (req, res) => {

@@ -1105,6 +1105,379 @@ const restoreFundStateBackupAsync = async (snapshotId, exchange, pair, { logger 
   return finalizeFundStateRestoreAsync(applied, { snapshotId, exchange, pair, stageDir, resolved });
 };
 
+const isPlainObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+
+/**
+ * Read a single fund accounting file without throwing on missing or corrupted
+ * files. Returns `{ present: false }` on ENOENT, `{ present: true, available: false, error }`
+ * on read/parse/shape failures, or `{ present: true, available: true, raw, parsed }` on success.
+ * @param {string} filePath
+ * @param {string} filename
+ * @returns {Promise<{present: false} | {present: true, available: false, error: string, raw?: string} | {present: true, available: true, raw: string, parsed: any}>}
+ */
+const readAccountingFileSafeAsync = async (filePath, filename) => {
+  let raw;
+  try {
+    raw = await fs.promises.readFile(filePath, 'utf8');
+  } catch (error) {
+    if (error?.code === 'ENOENT') return { present: false };
+    return { present: true, available: false, error: error?.message || 'File is unreadable' };
+  }
+  try {
+    if (filename === PLACEMENT_INTENTS_FILENAME) {
+      const intents = parsePlacementIntentsDocument(raw, filePath);
+      return { present: true, available: true, raw, parsed: intents };
+    }
+    const parsed = JSON.parse(raw);
+    if (filename === 'fill-ledger.json') {
+      if (!Array.isArray(parsed)) {
+        return { present: true, available: false, raw, error: 'fill-ledger.json is not an array' };
+      }
+    } else if (!isPlainObject(parsed)) {
+      return { present: true, available: false, raw, error: `${filename} did not parse to an object` };
+    }
+    if (filename === 'manual-trades.json' && parsed.trades != null && !Array.isArray(parsed.trades)) {
+      return { present: true, available: false, raw, error: 'manual-trades.json has a non-array trades container' };
+    }
+    return { present: true, available: true, raw, parsed };
+  } catch (error) {
+    return { present: true, available: false, raw, error: error?.message || 'Invalid JSON' };
+  }
+};
+
+/**
+ * Summarize a fund's accounting files (either live or snapshot side).
+ * @param {Map<string, Awaited<ReturnType<typeof readAccountingFileSafeAsync>>>} filesByName
+ */
+const summarizeAccountingSide = (filesByName) => {
+  /** @type {Array<{filename: string, error: string}>} */
+  const unavailableFiles = [];
+  for (const [filename, entry] of filesByName.entries()) {
+    if (entry.present && entry.available === false) {
+      unavailableFiles.push({ filename, error: entry.error });
+    }
+  }
+
+  const ledger = filesByName.get('fill-ledger.json');
+  /** @type {number | null} */
+  let fillCount = 0;
+  /** @type {number | null} */
+  let newestFillAt = null;
+  /** @type {Set<string> | null} */
+  let tradeIds = new Set();
+  if (ledger?.present) {
+    if (!ledger.available) {
+      fillCount = null;
+      newestFillAt = null;
+      tradeIds = null;
+    } else {
+      fillCount = ledger.parsed.length;
+      for (const fill of ledger.parsed) {
+        if (fill && typeof fill.tradeId === 'string' && fill.tradeId) {
+          tradeIds.add(fill.tradeId);
+        }
+        const ts = Number(fill?.timestamp);
+        if (Number.isFinite(ts) && (newestFillAt === null || ts > newestFillAt)) {
+          newestFillAt = ts;
+        }
+      }
+    }
+  }
+
+  const regimeFile = filesByName.get('regime-state.json');
+  const dryRunFile = filesByName.get('dry-run-state.json');
+  /** @type {string | null} */
+  let regimeMode = null;
+  let regimeAvailable = true;
+  if (regimeFile?.present) {
+    if (!regimeFile.available) {
+      regimeAvailable = false;
+    } else if (typeof regimeFile.parsed?.regime?.mode === 'string') {
+      regimeMode = regimeFile.parsed.regime.mode;
+    }
+  } else if (dryRunFile?.present) {
+    if (!dryRunFile.available) {
+      regimeAvailable = false;
+    } else if (typeof dryRunFile.parsed?.regime?.mode === 'string') {
+      regimeMode = dryRunFile.parsed.regime.mode;
+    }
+  }
+
+  const manualFile = filesByName.get('manual-trades.json');
+  /** @type {number | null} */
+  let manualTradeCount = 0;
+  /** @type {number | null} */
+  let manualTradeActiveCount = 0;
+  if (manualFile?.present) {
+    if (!manualFile.available) {
+      manualTradeCount = null;
+      manualTradeActiveCount = null;
+    } else {
+      const trades = Array.isArray(manualFile.parsed?.trades) ? manualFile.parsed.trades : [];
+      manualTradeCount = trades.length;
+      manualTradeActiveCount = trades.filter(
+        (trade) => trade && typeof trade === 'object' && trade.status !== 'completed' && trade.status !== 'dismissed',
+      ).length;
+    }
+  }
+
+  const intentsFile = filesByName.get(PLACEMENT_INTENTS_FILENAME);
+  /** @type {number | null} */
+  let placementIntentCount = 0;
+  /** @type {Array<any> | null} */
+  let placementIntentRows = [];
+  if (intentsFile?.present) {
+    if (!intentsFile.available) {
+      placementIntentCount = null;
+      placementIntentRows = null;
+    } else {
+      placementIntentRows = intentsFile.parsed;
+      placementIntentCount = intentsFile.parsed.length;
+    }
+  }
+
+  return {
+    summary: {
+      fillCount,
+      newestFillAt,
+      regimeMode,
+      regimeAvailable,
+      manualTradeCount,
+      manualTradeActiveCount,
+      placementIntentCount,
+      unavailableFiles,
+    },
+    tradeIds,
+    placementIntentRows,
+  };
+};
+
+/**
+ * Strictly read-only pre-restore inspection of a per-fund snapshot compared
+ * against the live fund files on disk. Never stops engines, acquires the backup
+ * mutation lock, or writes to disk.
+ * @param {string} snapshotId
+ * @param {string} exchange
+ * @param {string} pair
+ * @param {{paths?: {dataDir?: string, baseConfigFile?: string}}} [options]
+ */
+const inspectFundStateSnapshotDiffAsync = async (snapshotId, exchange, pair, { paths: pathOverrides } = {}) => {
+  if (!isSafeFundStateSegment(snapshotId) || !isSafeFundStateSegment(exchange) || !isSafeFundStateSegment(pair)) {
+    return { success: false, code: 'invalid-fund', error: 'Invalid fund-state snapshot or fund identity' };
+  }
+  const paths = resolvePaths(pathOverrides);
+  const snapshotDir = path.join(paths.fundStateBackupsDir, snapshotId);
+  const inspectedAt = new Date().toISOString();
+  try {
+    const stat = await fs.promises.lstat(snapshotDir);
+    if (!stat.isDirectory()) {
+      return {
+        success: true,
+        snapshotId,
+        exchange,
+        pair,
+        createdAt: null,
+        inspectedAt,
+        restorable: false,
+        blocked: { code: 'snapshot-invalid', error: 'Fund-state snapshot is invalid' },
+        placementIntentsCaptured: null,
+        warnings: [],
+        live: null,
+        snapshot: null,
+        diff: null,
+        files: [],
+      };
+    }
+  } catch (error) {
+    if (error?.code === 'ENOENT') {
+      return { success: false, code: 'snapshot-not-found', error: 'Fund-state snapshot not found' };
+    }
+    return { success: false, code: 'snapshot-unreadable', error: error.message };
+  }
+
+  const resolved = await resolveFundStateSnapshotAsync(snapshotId, exchange, pair, paths);
+  if (resolved.ok === false) {
+    return {
+      success: true,
+      snapshotId,
+      exchange,
+      pair,
+      createdAt: null,
+      inspectedAt,
+      restorable: false,
+      blocked: { code: 'snapshot-invalid', error: resolved.error },
+      placementIntentsCaptured: null,
+      warnings: [],
+      live: null,
+      snapshot: null,
+      diff: null,
+      files: [],
+    };
+  }
+
+  /** @type {{code: string, error: string} | null} */
+  let blocked = null;
+  /** @type {string[]} */
+  const warnings = [];
+  const preconditions = await checkFundStateRestorePreconditionsAsync(snapshotId, exchange, pair, {
+    paths: pathOverrides,
+    acceptMissingPlacementIntents: false,
+  });
+  if (preconditions.ok === false) {
+    if (preconditions.code === 'placement-intents-not-captured') {
+      warnings.push(preconditions.error);
+    } else {
+      blocked = { code: preconditions.code || 'precondition-failed', error: preconditions.error };
+    }
+  }
+
+  const snapshotFileSet = new Set(resolved.files);
+  const snapshotFundDir = path.join(resolved.snapshotDir, exchange, pair);
+  const liveFundDir = path.join(paths.dataDir, exchange, pair);
+
+  /** @type {Map<string, Awaited<ReturnType<typeof readAccountingFileSafeAsync>>>} */
+  const snapshotFiles = new Map();
+  /** @type {Map<string, Awaited<ReturnType<typeof readAccountingFileSafeAsync>>>} */
+  const liveFiles = new Map();
+
+  await Promise.all(FUND_STATE_CAPTURED_FILENAMES.map(async (filename) => {
+    const [snapEntry, liveEntry] = await Promise.all([
+      snapshotFileSet.has(filename)
+        ? readAccountingFileSafeAsync(path.join(snapshotFundDir, filename), filename)
+        : Promise.resolve(/** @type {const} */ ({ present: false })),
+      readAccountingFileSafeAsync(path.join(liveFundDir, filename), filename),
+    ]);
+    snapshotFiles.set(filename, snapEntry);
+    liveFiles.set(filename, liveEntry);
+  }));
+
+  const snapStats = summarizeAccountingSide(snapshotFiles);
+  const liveStats = summarizeAccountingSide(liveFiles);
+
+  /** @type {number | null} */
+  let fillsRolledBack = null;
+  /** @type {number | null} */
+  let fillsRestored = null;
+  if (liveStats.tradeIds !== null && snapStats.tradeIds !== null) {
+    let rolledBack = 0;
+    for (const id of liveStats.tradeIds) {
+      if (!snapStats.tradeIds.has(id)) rolledBack++;
+    }
+    let restored = 0;
+    for (const id of snapStats.tradeIds) {
+      if (!liveStats.tradeIds.has(id)) restored++;
+    }
+    fillsRolledBack = rolledBack;
+    fillsRestored = restored;
+  }
+
+  /** @type {number | null} */
+  let placementIntentsAfterMerge = null;
+  if (liveStats.placementIntentRows !== null && snapStats.placementIntentRows !== null) {
+    const liveIds = new Set(liveStats.placementIntentRows.map((row) => row?.id));
+    const addedFromSnapshot = snapStats.placementIntentRows.filter((row) => !liveIds.has(row?.id));
+    placementIntentsAfterMerge = liveStats.placementIntentRows.length + addedFromSnapshot.length;
+  }
+
+  /** @type {Array<{filename: string, action: 'replace' | 'remove' | 'add' | 'unchanged', mergeUnion?: boolean, liveAvailable?: boolean, liveError?: string}>} */
+  const files = [];
+  for (const filename of FUND_STATE_SNAPSHOT_FILENAMES) {
+    const snapEntry = snapshotFiles.get(filename);
+    const liveEntry = liveFiles.get(filename);
+    const inSnap = Boolean(snapEntry?.present);
+    const inLive = Boolean(liveEntry?.present);
+    if (!inSnap && !inLive) continue;
+    /** @type {'replace' | 'remove' | 'add' | 'unchanged'} */
+    let action;
+    if (inSnap && inLive) {
+      action = snapEntry?.present && snapEntry.available && liveEntry?.present && liveEntry.available && snapEntry.raw === liveEntry.raw
+        ? 'unchanged'
+        : 'replace';
+    } else if (inSnap) {
+      action = 'add';
+    } else {
+      action = 'remove';
+    }
+    const item = { filename, action };
+    if (liveEntry?.present && liveEntry.available === false) {
+      files.push({ ...item, liveAvailable: false, liveError: liveEntry.error });
+    } else {
+      files.push(item);
+    }
+  }
+
+  const snapIntents = snapshotFiles.get(PLACEMENT_INTENTS_FILENAME);
+  const liveIntents = liveFiles.get(PLACEMENT_INTENTS_FILENAME);
+  if (snapIntents?.present || liveIntents?.present) {
+    if (snapIntents?.present) {
+      /** @type {'replace' | 'add' | 'unchanged'} */
+      let action = 'replace';
+      if (!liveIntents?.present) {
+        action = 'add';
+      } else if (liveIntents.available && snapIntents.available) {
+        const liveIds = new Set(liveIntents.parsed.map((row) => row?.id));
+        const hasNewFromSnapshot = snapIntents.parsed.some((row) => !liveIds.has(row?.id));
+        action = hasNewFromSnapshot ? 'replace' : 'unchanged';
+      }
+      if (blocked === null && liveIntents?.present && liveIntents.available === false) {
+        // mergePlacementIntentsForRestoreAsync refuses during staging when the
+        // destination placement-intents document cannot be read/parsed so
+        // unresolved order blockers are never dropped.
+        blocked = {
+          code: 'placement-intents-unreadable',
+          error: `Live ${PLACEMENT_INTENTS_FILENAME} for ${exchange}/${pair} cannot be parsed (${liveIntents.error}). Restore must merge snapshot intents with the live file to avoid dropping unresolved order blockers; repair or inspect the live file before restoring.`,
+        };
+      }
+      files.push({
+        filename: PLACEMENT_INTENTS_FILENAME,
+        action,
+        mergeUnion: true,
+        ...(liveIntents?.present && liveIntents.available === false ? { liveAvailable: false, liveError: liveIntents.error } : {}),
+      });
+    } else if (liveIntents?.present) {
+      // Snapshot does not carry placement-intents.json; live intents are kept safe.
+      files.push({
+        filename: PLACEMENT_INTENTS_FILENAME,
+        action: 'unchanged',
+        mergeUnion: false,
+        ...(liveIntents.available === false ? { liveAvailable: false, liveError: liveIntents.error } : {}),
+      });
+    }
+  }
+
+  return {
+    success: true,
+    snapshotId,
+    exchange,
+    pair,
+    createdAt: resolved.manifest.createdAt,
+    inspectedAt,
+    restorable: blocked === null,
+    blocked,
+    placementIntentsCaptured: resolved.manifest.placementIntentsCaptured === true,
+    warnings,
+    live: liveStats.summary,
+    snapshot: snapStats.summary,
+    diff: {
+      totalFillsDelta: liveStats.summary.fillCount !== null && snapStats.summary.fillCount !== null
+        ? snapStats.summary.fillCount - liveStats.summary.fillCount
+        : null,
+      fillsRolledBack,
+      fillsRestored,
+      newestFillAtLive: liveStats.summary.newestFillAt,
+      newestFillAtSnapshot: snapStats.summary.newestFillAt,
+      regimeModeChanged: liveStats.summary.regimeAvailable && snapStats.summary.regimeAvailable
+        ? liveStats.summary.regimeMode !== snapStats.summary.regimeMode
+        : null,
+      manualTradeDelta: liveStats.summary.manualTradeCount !== null && snapStats.summary.manualTradeCount !== null
+        ? snapStats.summary.manualTradeCount - liveStats.summary.manualTradeCount
+        : null,
+      placementIntentsAfterMerge,
+    },
+    files,
+  };
+};
+
 module.exports = {
   isSafeFundStateSegment,
   planAbsentFundStateAsync,
@@ -1121,6 +1494,7 @@ module.exports = {
   snapshotFundStateBackupAsync,
   finalizeFundStateBackupAsync,
   checkFundStateRestorePreconditionsAsync,
+  inspectFundStateSnapshotDiffAsync,
   stageMergedPlacementIntentsAsync,
   restoreFundStateBackupAsync,
   finalizeFundStateRestoreAsync,
