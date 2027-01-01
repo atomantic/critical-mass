@@ -259,7 +259,7 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
   useRegisterFundRetry(fetchData)
   useRegisterFillsRefresh(fetchData)
   useRealtimeRefresh({
-    events: ['regime:changed', 'regime:state'],
+    events: ['regime:changed', 'regime:state', 'engine:up'],
     filter: (event) => event?.exchange === exchange && (!pair || !event.pair || event.pair === pair),
     minIntervalMs: 2000,
     refreshOnFocus: false,

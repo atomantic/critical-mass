@@ -471,6 +471,15 @@ const createRealtimeBus = ({
         lastRegimeState.delete(key);
       }
     },
+    /**
+     * The gateway reached an exchange's engine. A closed fund gets no status
+     * push, so clients re-read on this to clear an earlier unreachable result.
+     * @param {string} exchange
+     */
+    engineUp: (exchange) => {
+      const text = eventFrame('engine:up', { exchange });
+      for (const socket of sockets.values()) sendRaw(socket, text);
+    },
     /** Refuse new upgrades and close every connection; resolves once all are gone. */
     close: () => {
       if (closePromise) return closePromise;

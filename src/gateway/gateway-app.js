@@ -241,6 +241,7 @@ const createGateway = () => {
       },
       onConnect: () => {
         log('INFO', `🔗 Gateway connected to ${name} engine IPC`);
+        io.engineUp(name);
         engineDownAlert.up(name);
       },
       onDisconnect: () => {

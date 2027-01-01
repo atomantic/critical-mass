@@ -591,11 +591,14 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
 
     socket.on('regime:state', receiveState)
     socket.on('disconnect', handleDisconnect)
+    // The gateway reaching an engine again is a reconnect for that engine's funds.
+    socket.on('engine:up', handleReconnect)
     const stopReconnect = subscribeToReconnect(socket, handleReconnect)
     document.addEventListener('visibilitychange', handleVisibility)
     return () => {
       socket.off('regime:state', receiveState)
       socket.off('disconnect', handleDisconnect)
+      socket.off('engine:up', handleReconnect)
       stopReconnect()
       document.removeEventListener('visibilitychange', handleVisibility)
       clearTimeout(visibilityTimer)
