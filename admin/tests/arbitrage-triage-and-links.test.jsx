@@ -249,7 +249,7 @@ describe('Arbitrage Monitor URL tabs, history filters, bulk dismiss, and triage 
 
   it('keeps keyboard focus on the history search after either Reset filters button', async () => {
     render(<ArbitrageDashboard funds={[]} />)
-    await screen.findByRole('button', { name: 'Dismiss filtered (2)' })
+    await screen.findByRole('button', { name: 'Dismiss all closed (2)' })
     const search = screen.getByLabelText('Filter history by venue or pair')
 
     for (const index of [0, 1]) {
