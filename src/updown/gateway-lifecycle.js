@@ -29,9 +29,10 @@ const updownLifecycle = (service, { track, log, isMaintenanceActive, flushers = 
           ]);
         },
         resume({ reload }) {
-          // A running UpDown reloads state as the first step of start().
-          if (wasRunning) return service.start();
+          // start() rereads the state file, but only reloadState() also drops the
+          // scorecard, which a source hold or a failed hydration would keep.
           if (reload) service.reloadState();
+          if (wasRunning) return service.start();
         },
       }];
     },
