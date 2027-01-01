@@ -969,3 +969,119 @@ describe('regime manual-trade IPC', () => {
     });
   }
 });
+
+describe('regime:health IPC', () => {
+  const DASHBOARD_FIELDS = [
+    'position', 'celestial', 'apy', 'pendingOrders', 'placementIntents',
+    'market', 'regime', 'config', 'orders', 'fillTimeStats',
+  ];
+
+  it('returns minimal health status for running modes without invoking getStatus', async () => {
+    for (const [mode, reason] of [['ACTIVE', null], ['SAFE', 'high_latency'], ['AUTH_DENIED', 'ip_blocked']]) {
+      const getHealth = mock.fn(() => ({
+        isRunning: true,
+        health: {
+          mode,
+          reason,
+          since: 1700000000000,
+          denialScope: mode === 'AUTH_DENIED' ? 'account' : null,
+          healthChecks: {
+            wsConnected: true, lastTickerMs: 1700000000000, lastOrderUpdateMs: 1700000000000,
+            restErrorCount: 0, rateLimitCount: 0, avgLatencyMs: 12, persistenceFailureCount: 0,
+          },
+        },
+      }));
+      const startup = { state: 'running', error: null, nextRetryAt: null };
+      const call = register({
+        getStartStatus: () => startup,
+        describePlacementIntents: () => assert.fail('regime:health must not read placement intents'),
+      }, {
+        getHealth,
+        getStatus: () => assert.fail('regime:health must not call engine.getStatus()'),
+      });
+
+      const reply = await call(IPC_CHANNELS.REGIME_HEALTH);
+      assert.deepEqual(reply, {
+        success: true,
+        ...fund,
+        running: true,
+        status: { isRunning: true, health: { mode, reason } },
+        startup,
+      });
+      assert.equal(getHealth.mock.callCount(), 1);
+      for (const field of DASHBOARD_FIELDS) {
+        assert.equal(field in reply.status, false, `running regime:health must omit ${field}`);
+      }
+      assert.ok(Buffer.byteLength(JSON.stringify(reply)) < 300, `${mode} reply must stay under 300 bytes`);
+    }
+  });
+
+  it('computes running with the same isStopInFlight and startup predicate as REGIME_STATUS', async () => {
+    let stopInFlight = true;
+    let startup = { state: 'running', error: null, nextRetryAt: null };
+    const call = register(
+      { isStopInFlight: () => stopInFlight, getStartStatus: () => startup },
+      { getHealth: () => ({ isRunning: true, health: { mode: 'ACTIVE', reason: null } }) },
+    );
+    assert.equal((await call(IPC_CHANNELS.REGIME_HEALTH)).running, false);
+    stopInFlight = false;
+    assert.equal((await call(IPC_CHANNELS.REGIME_HEALTH)).running, true);
+    startup = { state: 'starting', error: null, nextRetryAt: null };
+    assert.equal((await call(IPC_CHANNELS.REGIME_HEALTH)).running, false);
+  });
+
+  it('returns minimal STOPPED payload without touching market service, auto-close, or stopped status synthesis', async () => {
+    const startup = { state: 'stopped', error: null, nextRetryAt: null };
+    const loadFundRegimeStateReadOnlySafe = mock.fn(() => ({
+      state: { position: { lifecycle: 'draining', bodies: [] } },
+      error: null,
+    }));
+    const call = register({
+      getStartStatus: () => startup,
+      isDryRunFund: () => false,
+      loadFundRegimeStateReadOnlySafe,
+      getMarketDataService: () => assert.fail('stopped regime:health must not call getMarketDataService'),
+      closeDrainedEmptyPosition: () => assert.fail('stopped regime:health must not auto-close drained funds'),
+      saveFundRegimeState: () => assert.fail('stopped regime:health must not write state'),
+      describePlacementIntents: () => assert.fail('stopped regime:health must not read placement intents'),
+    });
+
+    const reply = await call(IPC_CHANNELS.REGIME_HEALTH);
+    assert.deepEqual(reply, {
+      success: true,
+      ...fund,
+      running: false,
+      status: { isRunning: false, health: { mode: 'STOPPED' } },
+      startup,
+    });
+    assert.equal(loadFundRegimeStateReadOnlySafe.mock.callCount(), 1);
+    for (const field of DASHBOARD_FIELDS) {
+      assert.equal(field in reply.status, false, `stopped regime:health must omit ${field}`);
+    }
+    assert.ok(Buffer.byteLength(JSON.stringify(reply)) < 300, 'stopped reply must stay under 300 bytes');
+  });
+
+  it('propagates stopped-fund state-read errors with startup diagnostics', async () => {
+    const startup = { state: 'blocked', error: 'Manual repair required', nextRetryAt: null };
+    const errorLog = mock.fn();
+    const call = register({
+      getStartStatus: () => startup,
+      isDryRunFund: () => false,
+      fundLabel: (ex, p) => `${ex}/${p}`,
+      logger: () => ({ error: errorLog }),
+      loadFundRegimeStateReadOnlySafe: () => ({ state: null, error: 'Invalid JSON in regime-state.json' }),
+      getMarketDataService: () => assert.fail('must not call getMarketDataService on state error'),
+    });
+
+    const reply = await call(IPC_CHANNELS.REGIME_HEALTH);
+    assert.deepEqual(reply, {
+      success: false,
+      ...fund,
+      running: false,
+      status: null,
+      error: 'Invalid JSON in regime-state.json',
+      startup,
+    });
+    assert.equal(errorLog.mock.callCount(), 1);
+  });
+});

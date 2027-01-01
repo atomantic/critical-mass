@@ -36,7 +36,7 @@ const MODE_TO_STATUS = {
 const { isPlainObject: isObject } = require('../value-guards');
 
 /**
- * Interpret a raw `regime:status` IPC reply (envelope
+ * Interpret a raw `regime:health` IPC reply (envelope
  * `{ success, running, status, error, startup }`) for one fund.
  * @param {*} reply
  * @returns {{status: string, mode: string|null, reason: string|null, isRunning: boolean, uptime: number|null, startup: {state: unknown, error: string|null, nextRetryAt: number|null}|null}}
@@ -79,7 +79,7 @@ const interpretFundReply = (reply) => {
 const probeFund = async (ipc, exchange, pair, timeoutMs) => {
   let reply;
   try {
-    reply = await ipc.request(IPC_CHANNELS.REGIME_STATUS, {}, exchange, pair, timeoutMs);
+    reply = await ipc.request(IPC_CHANNELS.REGIME_HEALTH, {}, exchange, pair, timeoutMs);
   } catch (err) {
     const msg = err?.message || String(err);
     const isTimeout = /timeout/i.test(msg);

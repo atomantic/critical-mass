@@ -81,7 +81,7 @@ describe('buildRuntimeHealth', () => {
     const funds = [{ exchange: 'coinbase', pair: 'BTC-USDC' }, { exchange: 'coinbase', pair: 'ETH-USDC' }];
     const h = await run({ coinbase: ipc }, { funds });
     assert.deepEqual(ipc.calls.map((c) => [c[0], c[2], c[3], c[4]]),
-      [['regime:status', 'coinbase', 'BTC-USDC', 50], ['regime:status', 'coinbase', 'ETH-USDC', 50]]);
+      [['regime:health', 'coinbase', 'BTC-USDC', 50], ['regime:health', 'coinbase', 'ETH-USDC', 50]]);
     assert.equal(h.status, 'ok');
     assert.equal(h.engines.coinbase.status, 'ok');
     assert.equal(h.engines.coinbase.isRunning, true);
@@ -115,7 +115,7 @@ describe('buildRuntimeHealth', () => {
       [() => ({ success: true }), 'error'],
       [() => 'junk', 'error'],
       [() => { throw new Error('boom'); }, 'error'],
-      [() => { throw new Error('IPC request timeout: regime:status (coinbase)'); }, 'timeout'],
+      [() => { throw new Error('IPC request timeout: regime:health (coinbase)'); }, 'timeout'],
     ];
     for (const [handler, status] of cases) {
       const h = await run({ coinbase: makeIPC(handler) });
@@ -398,7 +398,7 @@ describe('buildRuntimeHealth', () => {
   it('short-circuits queued probes to timeout after an IPC timeout without waiting another window', async () => {
     const funds = Array.from({ length: 6 }, (_, i) => ({ exchange: 'coinbase', pair: `ASSET${i}-USDC` }));
     const hold = deferred();
-    const timeoutMsg = 'IPC request timeout: regime:status (coinbase)';
+    const timeoutMsg = 'IPC request timeout: regime:health (coinbase)';
     const ipc = makeIPC(async (_c, _p, _e, pair) => {
       if (pair === 'ASSET0-USDC') throw new Error(timeoutMsg);
       await hold.promise;
@@ -548,7 +548,7 @@ describe('gateway runtime health monitor', () => {
       let active = 0;
       let peak = 0;
       const engine = await startEngineIpc((server) => {
-        server.onRequest(IPC_CHANNELS.REGIME_STATUS, async () => {
+        server.onRequest(IPC_CHANNELS.REGIME_HEALTH, async () => {
           probes++;
           peak = Math.max(peak, ++active);
           try { await hold.promise; return envelope('ACTIVE'); }
@@ -582,4 +582,99 @@ describe('gateway runtime health monitor', () => {
       assert.equal(probes, count * 2, 'next request performs a fresh production IPC sweep');
     });
   }
+});
+
+describe('runtime health with real regime:health IPC handler', () => {
+  const { registerRegimeIpcHandlers } = require('../src/ipc/regime-ipc-handlers');
+
+  /**
+   * @param {{engines?: Map<string, any>, startStatus?: Record<string, any>,
+   *   loadState?: (ex: string, p: string) => {state: any, error: string|null},
+   *   isStopInFlight?: (ex: string, p: string) => boolean}} [opts]
+   */
+  const makeHandlerIpc = ({ engines = new Map(), startStatus = {}, loadState, isStopInFlight } = {}) => {
+    /** @type {Map<string, Function>} */
+    const handlers = new Map();
+    registerRegimeIpcHandlers(
+      { onRequest: (channel, handler) => handlers.set(channel, handler) },
+      {
+        regimeEngines: engines,
+        resolvePair: (_ex, p) => p,
+        fundKey: (ex, p) => `${ex}/${p}`,
+        fundLabel: (ex, p) => `${ex}/${p}`,
+        logger: () => ({ error() {}, warn() {}, info() {} }),
+        getStartStatus: (ex, p) => startStatus[`${ex}/${p}`] ?? null,
+        isDryRunFund: () => false,
+        loadFundRegimeStateReadOnlySafe: loadState || (() => ({ state: { position: {} }, error: null })),
+        isStopInFlight: isStopInFlight || (() => false),
+        getMarketDataService: () => assert.fail('regime:health must not call getMarketDataService'),
+        closeDrainedEmptyPosition: () => assert.fail('regime:health must not auto-close drained funds'),
+        saveFundRegimeState: () => assert.fail('regime:health must not write state'),
+        describePlacementIntents: () => assert.fail('regime:health must not read placement intents'),
+      },
+    );
+    return makeIPC((channel, payload, exchange, pair) => {
+      const handler = handlers.get(channel);
+      assert.ok(handler, `${channel} must be registered`);
+      return handler(payload, exchange, pair);
+    });
+  };
+
+  it('produces identical health roll-ups for ACTIVE, SAFE, AUTH_DENIED, STOPPED, startup-pending, and unreadable state', async () => {
+    const mockEngine = (mode, reason = null, isRunning = true) => ({
+      getHealth: () => ({
+        isRunning,
+        health: {
+          mode,
+          reason,
+          since: Date.now(),
+          denialScope: mode === 'AUTH_DENIED' ? 'account' : null,
+          healthChecks: { wsConnected: true, lastTickerMs: 1, lastOrderUpdateMs: 1, restErrorCount: 0, rateLimitCount: 0, avgLatencyMs: 5, persistenceFailureCount: 0 },
+        },
+      }),
+      getStatus: () => assert.fail('regime:health must not call engine.getStatus()'),
+    });
+
+    const engines = new Map([
+      ['coinbase/ACTIVE-USDC', mockEngine('ACTIVE')],
+      ['coinbase/SAFE-USDC', mockEngine('SAFE', 'websocket_disconnected')],
+      ['coinbase/AUTH-USDC', mockEngine('AUTH_DENIED', 'ip_not_allowed')],
+      ['coinbase/STARTING-USDC', mockEngine('ACTIVE', null, true)],
+    ]);
+    const startStatus = {
+      'coinbase/ACTIVE-USDC': { state: 'running', error: null, nextRetryAt: null },
+      'coinbase/SAFE-USDC': { state: 'running', error: null, nextRetryAt: null },
+      'coinbase/AUTH-USDC': { state: 'running', error: null, nextRetryAt: null },
+      'coinbase/STARTING-USDC': { state: 'starting', error: null, nextRetryAt: null },
+      'coinbase/STOPPED-USDC': { state: 'stopped', error: null, nextRetryAt: null },
+      'coinbase/CORRUPT-USDC': { state: 'blocked', error: 'Repair state file', nextRetryAt: null },
+    };
+    const ipc = makeHandlerIpc({
+      engines,
+      startStatus,
+      loadState: (_ex, p) => (p === 'CORRUPT-USDC'
+        ? { state: null, error: 'Corrupted regime-state.json' }
+        : { state: { position: {} }, error: null }),
+    });
+    const funds = [
+      'ACTIVE-USDC', 'SAFE-USDC', 'AUTH-USDC', 'STARTING-USDC', 'STOPPED-USDC', 'CORRUPT-USDC',
+    ].map((pair) => ({ exchange: 'coinbase', pair }));
+
+    const h = await run({ coinbase: ipc }, { funds });
+    assert.equal(h.status, 'degraded');
+    assert.equal(h.funds.coinbase['ACTIVE-USDC'].status, 'ok');
+    assert.equal(h.funds.coinbase['ACTIVE-USDC'].isRunning, true);
+    assert.equal(h.funds.coinbase['SAFE-USDC'].status, 'safe');
+    assert.equal(h.funds.coinbase['SAFE-USDC'].reason, 'websocket_disconnected');
+    assert.equal(h.funds.coinbase['AUTH-USDC'].status, 'auth_denied');
+    assert.equal(h.funds.coinbase['AUTH-USDC'].reason, 'ip_not_allowed');
+    assert.equal(h.funds.coinbase['STARTING-USDC'].status, 'error');
+    assert.equal(h.funds.coinbase['STARTING-USDC'].isRunning, false);
+    assert.match(h.funds.coinbase['STARTING-USDC'].reason, /starting/);
+    assert.equal(h.funds.coinbase['STOPPED-USDC'].status, 'stopped');
+    assert.equal(h.funds.coinbase['STOPPED-USDC'].isRunning, false);
+    assert.equal(h.funds.coinbase['CORRUPT-USDC'].status, 'error');
+    assert.equal(h.funds.coinbase['CORRUPT-USDC'].reason, 'Corrupted regime-state.json');
+    assert.deepEqual(h.funds.coinbase['CORRUPT-USDC'].startup, startStatus['coinbase/CORRUPT-USDC']);
+  });
 });
