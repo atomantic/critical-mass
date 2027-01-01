@@ -34,6 +34,8 @@ function ModalDialog({ onClose, ariaLabel, labelledBy, describedBy, dismissible 
   const discardApprovedRef = useRef(false)
   const onCloseRef = useRef(onClose)
   const [confirmingDiscard, setConfirmingDiscard] = useState(false)
+  const [hasMoreBelow, setHasMoreBelow] = useState(false)
+  const scrollBodyRef = useRef(null)
   const discardId = useId()
 
   useEffect(() => {
@@ -147,6 +149,37 @@ function ModalDialog({ onClose, ariaLabel, labelledBy, describedBy, dismissible 
   const hasFooter = footer !== null && footer !== undefined && footer !== false
   const useSlots = !fullscreen && !drawer && (hasHeader || hasFooter)
 
+  useEffect(() => {
+    if (!useSlots) {
+      setHasMoreBelow(false)
+      return undefined
+    }
+    const body = scrollBodyRef.current
+    if (!body) return undefined
+
+    const updateScrollCue = () => {
+      const remaining = body.scrollHeight - body.clientHeight - body.scrollTop
+      setHasMoreBelow(remaining > 1)
+    }
+
+    updateScrollCue()
+    body.addEventListener('scroll', updateScrollCue, { passive: true })
+
+    let observer = null
+    if (typeof ResizeObserver === 'function') {
+      observer = new ResizeObserver(updateScrollCue)
+      observer.observe(body)
+      for (const child of body.children) {
+        observer.observe(child)
+      }
+    }
+
+    return () => {
+      body.removeEventListener('scroll', updateScrollCue)
+      observer?.disconnect()
+    }
+  }, [useSlots])
+
   const dialogClassName = fullscreen
     ? `m-0 w-full h-dvh max-w-none max-h-none border-0 rounded-none bg-gray-900 text-gray-100 overflow-hidden backdrop:bg-black/60 ${className}`
     : drawer
@@ -158,7 +191,7 @@ function ModalDialog({ onClose, ariaLabel, labelledBy, describedBy, dismissible 
   const bodyClassName = fullscreen || drawer
     ? 'h-full flex flex-col'
     : useSlots
-      ? 'flex flex-col flex-1 min-h-0 overflow-hidden'
+      ? 'relative flex flex-col flex-1 min-h-0 overflow-hidden'
       : 'p-6'
 
   return (
@@ -179,13 +212,29 @@ function ModalDialog({ onClose, ariaLabel, labelledBy, describedBy, dismissible 
                   {header}
                 </div>
               )}
-              <div className={`flex-1 min-h-0 overflow-y-auto px-6 ${hasHeader ? 'pt-4' : 'pt-6'} ${hasFooter ? 'pb-4' : 'pb-6'}`}>
+              <div
+                ref={scrollBodyRef}
+                className={`flex-1 min-h-0 overflow-y-auto px-6 ${hasHeader ? 'pt-4' : 'pt-6'} ${hasFooter ? 'pb-4' : 'pb-6'}`}
+              >
                 {children}
               </div>
-              {hasFooter && (
-                <div className="shrink-0 px-6 py-3.5 border-t border-gray-700 bg-gray-800">
+              {hasFooter ? (
+                <div className="relative shrink-0 px-6 py-3.5 border-t border-gray-700 bg-gray-800">
+                  {hasMoreBelow && (
+                    <div
+                      aria-hidden="true"
+                      data-scroll-cue="bottom"
+                      className="pointer-events-none absolute inset-x-0 bottom-full h-8 bg-linear-to-t from-gray-800 via-gray-800/80 to-transparent"
+                    />
+                  )}
                   {footer}
                 </div>
+              ) : hasMoreBelow && (
+                <div
+                  aria-hidden="true"
+                  data-scroll-cue="bottom"
+                  className="pointer-events-none absolute inset-x-0 bottom-0 h-8 bg-linear-to-t from-gray-800 via-gray-800/80 to-transparent"
+                />
               )}
             </>
           ) : children}
