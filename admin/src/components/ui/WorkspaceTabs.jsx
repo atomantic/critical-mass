@@ -17,6 +17,15 @@ function getBadgeText(badge) {
   return badgeText === null || badgeText === '' ? null : badgeText
 }
 
+function getBadgeLayoutKey(badge) {
+  const badgeText = getBadgeText(badge)
+  if (badgeText === null) return ''
+  if (badge.appearance) {
+    return `${badgeText}\u0002${badge.appearance}\u0002${badge.size ?? 'compact'}`
+  }
+  return `${badgeText}\u0002\u0002`
+}
+
 /**
  * Accessible horizontal workspace tab bar with keyboard navigation
  * (ArrowLeft / ArrowRight / Home / End), optional count badges, and an
@@ -72,14 +81,16 @@ const WorkspaceTabs = memo(function WorkspaceTabs({
     updateScrollCue()
   }, [isDesktop, updateScrollCue])
 
-  const tabsLayoutKey = tabs
-    .map(tab => `${tab.id}\u0000${tab.label ?? ''}\u0000${getBadgeText(tab.badge) ?? ''}`)
-    .join('\u0001')
+  const isLinkNav = tabs.some(tab => typeof tab.to === 'string')
+  const tabsLayoutKey = `${isLinkNav ? 'nav' : 'tabs'}\u0001${tabs
+    .map(tab => `${tab.id}\u0000${tab.label ?? ''}\u0000${isLinkNav && typeof tab.to === 'string' ? 'link' : 'button'}\u0000${getBadgeLayoutKey(tab.badge)}`)
+    .join('\u0001')}`
   const activeIndex = tabs.findIndex(tab => tab.id === activeTab)
 
   useEffect(() => {
     const listEl = tablistRef.current
-    if (!listEl) return undefined
+    const expectedTag = isLinkNav ? 'NAV' : 'DIV'
+    if (!listEl || listEl.tagName !== expectedTag) return undefined
     let observer = null
     if (typeof ResizeObserver !== 'undefined') {
       observer = new ResizeObserver(updateScrollCue)
@@ -90,7 +101,7 @@ const WorkspaceTabs = memo(function WorkspaceTabs({
       observer?.disconnect()
       window.removeEventListener('resize', updateScrollCue)
     }
-  }, [updateScrollCue])
+  }, [isLinkNav, updateScrollCue])
 
   useEffect(() => {
     if (!tablistRef.current || tabsLayoutKey === null) return undefined
@@ -109,8 +120,6 @@ const WorkspaceTabs = memo(function WorkspaceTabs({
     if (activeIndex < 0 || activeTab === undefined || tabsLayoutKey === null) return
     scrollTabIntoView(tabRefs.current[activeIndex])
   }, [activeTab, activeIndex, tabsLayoutKey, scrollTabIntoView])
-
-  const isLinkNav = tabs.some(tab => typeof tab.to === 'string')
 
   const handleKeyDown = (event, index) => {
     let nextIndex = null

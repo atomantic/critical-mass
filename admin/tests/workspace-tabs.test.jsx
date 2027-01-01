@@ -555,4 +555,202 @@ describe('WorkspaceTabs badges and keyboard navigation', () => {
       globalThis.ResizeObserver = originalResizeObserver
     }
   })
+
+  it('reattaches ResizeObserver and rechecks layout when switching between button tabs and link navigation with identical IDs and labels', () => {
+    const originalResizeObserver = globalThis.ResizeObserver
+    const observerConstructed = vi.fn()
+    const observerDisconnected = vi.fn()
+    const observerObserved = vi.fn()
+    globalThis.ResizeObserver = class MockResizeObserver {
+      constructor(cb) {
+        observerConstructed(cb)
+      }
+      observe(el) {
+        observerObserved(el)
+      }
+      unobserve() {}
+      disconnect() {
+        observerDisconnected()
+      }
+    }
+
+    const onChange = vi.fn()
+    const buttonTabs = () => [
+      { id: 'overview', label: 'Overview' },
+      { id: 'orders', label: 'Orders' },
+    ]
+    const linkTabs = () => [
+      { id: 'overview', label: 'Overview', to: '/overview' },
+      { id: 'orders', label: 'Orders', to: '/orders' },
+    ]
+
+    try {
+      const { rerender } = render(
+        <WorkspaceTabs
+          label="Workspace sections"
+          idPrefix="mode-tab"
+          activeTab="overview"
+          onChange={onChange}
+          tabs={buttonTabs()}
+        />,
+      )
+
+      const initialList = screen.getByRole('tablist', { name: 'Workspace sections' })
+      expect(initialList.tagName).toBe('DIV')
+      expect(observerConstructed).toHaveBeenCalledTimes(1)
+      expect(observerDisconnected).toHaveBeenCalledTimes(0)
+      expect(observerObserved).toHaveBeenLastCalledWith(initialList)
+
+      // Switch to link navigation (div -> nav) with identical tab IDs and labels
+      const rafSpy = vi.spyOn(window, 'requestAnimationFrame')
+      let navList
+      try {
+        rerender(
+          <WorkspaceTabs
+            label="Workspace sections"
+            idPrefix="mode-tab"
+            activeTab="overview"
+            onChange={onChange}
+            tabs={linkTabs()}
+          />,
+        )
+
+        navList = screen.getByRole('navigation', { name: 'Workspace sections' })
+        expect(navList.tagName).toBe('NAV')
+        expect(navList).not.toBe(initialList)
+        expect(observerDisconnected).toHaveBeenCalledTimes(1)
+        expect(observerConstructed).toHaveBeenCalledTimes(2)
+        expect(observerObserved).toHaveBeenLastCalledWith(navList)
+        expect(rafSpy).toHaveBeenCalledTimes(1)
+
+        // Equivalent link-mode re-renders stay stable
+        rerender(
+          <WorkspaceTabs
+            label="Workspace sections"
+            idPrefix="mode-tab"
+            activeTab="overview"
+            onChange={onChange}
+            tabs={linkTabs()}
+          />,
+        )
+        expect(observerDisconnected).toHaveBeenCalledTimes(1)
+        expect(observerConstructed).toHaveBeenCalledTimes(2)
+        expect(rafSpy).toHaveBeenCalledTimes(1)
+      } finally {
+        rafSpy.mockRestore()
+      }
+
+      // Switch back to button tabs (nav -> div)
+      rerender(
+        <WorkspaceTabs
+          label="Workspace sections"
+          idPrefix="mode-tab"
+          activeTab="overview"
+          onChange={onChange}
+          tabs={buttonTabs()}
+        />,
+      )
+
+      const restoredList = screen.getByRole('tablist', { name: 'Workspace sections' })
+      expect(restoredList.tagName).toBe('DIV')
+      expect(restoredList).not.toBe(navList)
+      expect(observerDisconnected).toHaveBeenCalledTimes(2)
+      expect(observerConstructed).toHaveBeenCalledTimes(3)
+      expect(observerObserved).toHaveBeenLastCalledWith(restoredList)
+    } finally {
+      globalThis.ResizeObserver = originalResizeObserver
+    }
+  })
+
+  it('rechecks tab geometry when visible badge size or appearance changes with unchanged label while keeping unchanged live ticks stable', () => {
+    const originalResizeObserver = globalThis.ResizeObserver
+    const observerConstructed = vi.fn()
+    const observerDisconnected = vi.fn()
+    globalThis.ResizeObserver = class MockResizeObserver {
+      constructor(cb) {
+        observerConstructed(cb)
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {
+        observerDisconnected()
+      }
+    }
+
+    const onChange = vi.fn()
+    const makeTabs = (badge) => [
+      { id: 'overview', label: 'Overview' },
+      { id: 'live', label: 'Monitor', badge },
+    ]
+
+    try {
+      const { rerender } = render(
+        <WorkspaceTabs
+          label="Live sections"
+          idPrefix="badge-tab"
+          activeTab="live"
+          onChange={onChange}
+          tabs={makeTabs({ label: 'Live', tone: 'success', appearance: 'solid', size: 'compact' })}
+        />,
+      )
+
+      const tablist = screen.getByRole('tablist', { name: 'Live sections' })
+      const liveTab = screen.getByRole('tab', { name: /Monitor/ })
+      Object.defineProperty(tablist, 'clientWidth', { configurable: true, value: 300 })
+      Object.defineProperty(tablist, 'scrollWidth', { configurable: true, value: 500 })
+      tablist.scrollLeft = 0
+      const listRectSpy = vi.fn(() => ({ left: 0, right: 300, width: 300, top: 0, bottom: 44, height: 44 }))
+      const tabRectSpy = vi.fn(() => ({ left: 220, right: 360, width: 140, top: 0, bottom: 44, height: 44 }))
+      tablist.getBoundingClientRect = listRectSpy
+      liveTab.getBoundingClientRect = tabRectSpy
+
+      // Unchanged badge (including omitted size defaulting to 'compact') skips layout reads
+      rerender(
+        <WorkspaceTabs
+          label="Live sections"
+          idPrefix="badge-tab"
+          activeTab="live"
+          onChange={onChange}
+          tabs={makeTabs({ label: 'Live', tone: 'success', appearance: 'solid' })}
+        />,
+      )
+      expect(listRectSpy).not.toHaveBeenCalled()
+      expect(tabRectSpy).not.toHaveBeenCalled()
+      expect(observerConstructed).toHaveBeenCalledTimes(1)
+      expect(observerDisconnected).toHaveBeenCalledTimes(0)
+
+      // Changing badge size compact -> pill with unchanged 'Live' text rechecks geometry and scrolls active tab into view
+      rerender(
+        <WorkspaceTabs
+          label="Live sections"
+          idPrefix="badge-tab"
+          activeTab="live"
+          onChange={onChange}
+          tabs={makeTabs({ label: 'Live', tone: 'success', appearance: 'solid', size: 'pill' })}
+        />,
+      )
+      expect(listRectSpy).toHaveBeenCalledTimes(1)
+      expect(tabRectSpy).toHaveBeenCalledTimes(1)
+      expect(tablist.scrollLeft).toBeGreaterThan(0)
+      expect(observerConstructed).toHaveBeenCalledTimes(1)
+      expect(observerDisconnected).toHaveBeenCalledTimes(0)
+
+      // Changing badge appearance (solid -> soft) with unchanged text also rechecks geometry
+      rerender(
+        <WorkspaceTabs
+          label="Live sections"
+          idPrefix="badge-tab"
+          activeTab="live"
+          onChange={onChange}
+          tabs={makeTabs({ label: 'Live', tone: 'success', appearance: 'soft', size: 'pill' })}
+        />,
+      )
+      expect(listRectSpy).toHaveBeenCalledTimes(2)
+      expect(tabRectSpy).toHaveBeenCalledTimes(2)
+      expect(observerConstructed).toHaveBeenCalledTimes(1)
+      expect(observerDisconnected).toHaveBeenCalledTimes(0)
+    } finally {
+      globalThis.ResizeObserver = originalResizeObserver
+    }
+  })
 })
