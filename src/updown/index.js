@@ -7,6 +7,7 @@ const { createBtcTickListener } = require('../btc-tick-filter');
 const { createTradeLog } = require('./trade-log');
 const { createVisionClient } = require('./vision-client');
 const { createScorecardJournalReader } = require('./scorecard-journal-reader');
+const { scorecardDirFor } = require('./scorecard');
 const { summarizeUpDown } = require('./health');
 const { updownLifecycle, upDipLifecycle } = require('./gateway-lifecycle');
 const registerRoutes = require('../routes/updown-routes');
@@ -23,11 +24,13 @@ const registerFeatureRoutes = (app, deps) => registerRoutes(app, {
   ...deps,
   tradeLog: createTradeLog({ path: path.join(deps.DATA_DIR, 'updown-trades.json'), writeJSON: deps.writeJSON, writeJSONAsync: deps.writeJSONAsync }),
   visionClient: createVisionClient({ providers: deps.providers }),
-  readScorecardAnalysis: createScorecardJournalReader(),
+  readScorecardAnalysis: deps.readScorecardAnalysis ?? createScorecardJournalReader(deps.scorecardDir ?? scorecardDirFor(deps.DATA_DIR)),
 });
 
 const createFeature = (ctx, built) => {
   const { io, candleCache, readJSON, writeJSON, writeJSONAsync, asyncJsonWriter, DATA_DIR, providers, track, log } = ctx;
+  // One directory for the journal writer (the service) and the analysis reader (the routes).
+  const scorecardDir = ctx.scorecardDir ?? scorecardDirFor(DATA_DIR);
   const btcFeedService = built.get('btc-feed').service;
   // UpDown prices from Coinbase (the shared candle cache) or the Crypto.com index with
   // BTC_USD trade volume; the other venue is the chart overlay, never a fallback. The
@@ -55,7 +58,7 @@ const createFeature = (ctx, built) => {
   const getUpDipHalfSpread = (range) => appQuotes.halfSpread(range).value;
   const getUpDipHalfSpreadAsync = async (range) => (await appQuotes.halfSpreadAsync(range)).value;
   const updownService = createUpDownService(io, {
-    readJSON, writeJSON, asyncJsonWriter, DATA_DIR,
+    readJSON, writeJSON, asyncJsonWriter, DATA_DIR, scorecardDir,
     priceSources: createPriceSources({ candleCache, cryptocomCandles }),
     // An unreadable setting throws its reason, so UpDown can log and report why it holds.
     getPriceSource: () => {
@@ -162,7 +165,7 @@ const createFeature = (ctx, built) => {
   return {
     name: 'updown', room: 'updown',
     routes: (app) => registerFeatureRoutes(app, {
-      io, DATA_DIR, providers, updownService, upDipPaper, upDipShadow, upDipSwing, upDipHeld, appQuotes, cryptocomCandles, writeJSON, writeJSONAsync,
+      io, DATA_DIR, scorecardDir, providers, updownService, upDipPaper, upDipShadow, upDipSwing, upDipHeld, appQuotes, cryptocomCandles, writeJSON, writeJSONAsync,
     }),
     ...updownLifecycle(updownService, {
       isMaintenanceActive, track, log,

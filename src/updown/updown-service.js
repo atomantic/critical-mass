@@ -13,7 +13,7 @@ const { atomicWriteSync } = require('../storage/durable-write');
 const { createSignalEngine, scoreToSignalDynamic, resolveNoTradeZoneType, applyUpOnlyGate } = require('./signal-engine');
 const { clampScoreToExistingType, preventTickCreatedSignal } = require('./signal-stability');
 const { STALE_ENTRY_RESET } = require('./flush-setup');
-const { createScorecard, SCORECARD_DIR, JOURNAL_WRITE_LABEL } = require('./scorecard');
+const { createScorecard, scorecardDirFor, JOURNAL_WRITE_LABEL } = require('./scorecard');
 const { archiveAndReset } = require('./source-switch');
 const { createPerpBook, livePerpCosts } = require('./perp-book');
 const { UPDOWN_STATE_FORMAT_VERSION } = require('../storage/persisted-payload-validation');
@@ -221,7 +221,7 @@ const applyTickMomentumAdjustment = (result, tickMomentum, position) => {
  * @param {(name: string) => void | Promise<void>} [deps.setPriceSource] - persist the selected source (config-utils setUpDownPriceSourceAsync)
  * @param {() => Record<string, any>} [deps.upDipBooks] - the Up-dip paper books by name (`main`, `shadow`, `swing`), read at reset time
  * @param {() => boolean} [deps.isMaintenanceActive] - true while a gateway backup or restore holds the maintenance lock
- * @param {string} [deps.scorecardDir] - scorecard journal directory a switch archives
+ * @param {string} [deps.scorecardDir] - scorecard journal directory; defaults to the one under DATA_DIR
  * @param {number} [deps.journalDrainMs] - how long a switch waits for in-flight journal appends
  * @param {(range: number) => number|undefined} [deps.getContractHalfSpread] - app quote spread
  * @param {(...args: Parameters<typeof createSignalEngine>) => ServiceSignalEngine} [deps.createSignalEngine] - signal engine factory (tests)
@@ -229,7 +229,7 @@ const applyTickMomentumAdjustment = (result, tickMomentum, position) => {
  * @returns {Object}
  */
 const createUpDownService = (io, deps) => {
-  const { readJSON, writeJSON, asyncJsonWriter, DATA_DIR, priceSources, getPriceSource, setPriceSource, scorecardDir = SCORECARD_DIR, isMaintenanceActive = () => false, journalDrainMs = JOURNAL_DRAIN_MS, upDipBooks = () => ({}) } = deps;
+  const { readJSON, writeJSON, asyncJsonWriter, DATA_DIR, priceSources, getPriceSource, setPriceSource, scorecardDir = scorecardDirFor(DATA_DIR), isMaintenanceActive = () => false, journalDrainMs = JOURNAL_DRAIN_MS, upDipBooks = () => ({}) } = deps;
   const stateFilePath = path.join(DATA_DIR, STATE_FILE);
 
   const tickBuffer = []; // { price, timestamp }

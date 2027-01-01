@@ -280,7 +280,6 @@ const harness = (t, { setting = 'coinbase', state, cryptocomCandles = [candle(T0
     writeJSON: writeState,
     asyncJsonWriter,
     DATA_DIR,
-    scorecardDir,
     priceSources: createPriceSources({
       candleCache: { getCandles: (exchange, tf) => (exchange === 'coinbase' && tf === '1m' ? [candle(T0 - 60_000, 100)] : []), isSeeded: () => true },
       cryptocomCandles: {
