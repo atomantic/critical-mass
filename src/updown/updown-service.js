@@ -1088,8 +1088,12 @@ const createUpDownService = (io, deps) => {
       updownLogger.error(`❌ 📊 UpDown restart after price source switch failed err=${err.message}`, { action: 'switch-source', error: err.message });
     });
     return trackPendingWrite('updown-price-source-switch', async () => {
-      if (running) await stop();
+      // Save while still running: a failed save refuses the switch with nothing
+      // stopped. stop() writes nothing while switching, and a stopped service
+      // may never have loaded the file, so it must not save over it.
+      if (running && !getSourceHold()) persistState();
       if (asyncJsonWriter) await asyncJsonWriter.flush(stateFilePath);
+      if (running) await stop();
       /** @type {{archiveDir: string | null, summary: Object | null}} */
       let archived = { archiveDir: null, summary: null };
       try {
