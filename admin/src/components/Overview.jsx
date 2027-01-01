@@ -14,7 +14,8 @@ import EmptyState from './ui/EmptyState'
 import { FormCheckbox } from './ui/FormControls'
 import StatusAlert from './ui/StatusAlert'
 import { TOUCH_TARGET_RESET } from './ui/touchTarget'
-import { lazy, memo, Suspense, useState, useEffect, useEffectEvent, useCallback, useLayoutEffect, useMemo, useRef } from 'react'
+import { memo, Suspense, useState, useEffect, useEffectEvent, useCallback, useLayoutEffect, useMemo, useRef } from 'react'
+import { lazyRetry } from '../lib/lazyRetry'
 import { Link } from '../lib/router'
 import { getRealtimeClient, subscribeToReconnect } from '../lib/realtime'
 import { ExternalLink } from './icons'
@@ -141,7 +142,7 @@ const STATUS_REFRESH_INTERVAL_MS = 1000
 const TICK_BATCH_MS = 1000
 
 // Three.js loads only when a fund card with celestial bodies renders.
-const CelestialVisualization = lazy(() => import('./celestial/CelestialVisualization'))
+const CelestialVisualization = lazyRetry(() => import('./celestial/CelestialVisualization'))
 
 // Each keyed observer can settle independently while Overview derives totals
 // and closed/active grouping from the current list of funds.

@@ -1,4 +1,4 @@
-import { lazy } from 'react'
+import { lazyRetry } from './lib/lazyRetry'
 import { matchPath, rankRoutes } from './lib/routeMatching'
 
 export const routePaths = {
@@ -28,7 +28,7 @@ export const routePaths = {
 const loadChunks = new Map()
 const lazyRoute = (path, load) => {
   loadChunks.set(path, load)
-  return lazy(load)
+  return lazyRetry(load)
 }
 
 export const ConfigEditor = lazyRoute(routePaths.config, () => import('./components/ConfigEditor'))
