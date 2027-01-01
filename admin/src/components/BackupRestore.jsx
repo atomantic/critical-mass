@@ -905,7 +905,7 @@ function BackupRestore() {
         const warnings = data.warnings?.length
           ? `. ${data.warnings.join('. ')}. Check engine status before resuming trading.`
           : ''
-        notify('error', `Snapshot failed: ${data.error || describeMutationFailure(result)}${warnings}`)
+        notify('error', `Snapshot failed: ${describeMutationFailure(result)}${warnings}`)
       }
     } finally {
       setCreatingSnapshot(false)
