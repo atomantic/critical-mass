@@ -13,7 +13,8 @@ import { AGGRESSIVENESS_LEVEL_META } from './regime/aggressiveness'
 import { useOwnedResource } from '../hooks/useOwnedResource'
 import { humanizeConfigError } from '../utils/configSaveError.mjs'
 import { useDraftConfig } from '../hooks/useDraftConfig'
-import { formatDurationBound, validateNumericField } from '../utils/formValidation.mjs'
+import { formatRegimeFieldHint } from '../utils/regimeFieldHint.mjs'
+import { plural } from '../utils/plural.mjs'
 import {
   buildPresetPatch,
   buildSaveBarSummary,
@@ -21,6 +22,8 @@ import {
   computeTierFleetImpact,
   formatFundChipName,
   formatPresetValue,
+  validatePresetField,
+  validatePresetMatrix,
 } from '../utils/presetMatrix.mjs'
 import { Link } from '../lib/router'
 import { RouterContext } from '../lib/routerContext'
@@ -187,22 +190,19 @@ function PresetMatrixCell({
   tierId,
   tierLabel,
   field,
+  hint,
+  error,
+  ariaDescribedBy,
   value,
   baselineValue,
   onChange,
   showVisibleLabel = false,
 }) {
   const isModified = !Object.is(baselineValue, value)
-  const clientError = field.type === 'number'
-    ? validateNumericField(
-      value,
-      field.input === 'duration'
-        ? { ...field, formatValue: formatDurationBound, noun: 'duration' }
-        : field,
-    )
-    : null
+  const clientError = error !== undefined ? error : validatePresetField(field, value)
   const inputLabel = showVisibleLabel ? field.label : `${tierLabel} ${field.label}`
   const labelClassName = showVisibleLabel ? '' : 'sr-only'
+  const cellHint = showVisibleLabel ? hint : undefined
 
   return (
     <div data-preset-cell={`${tierId}.${field.key}`} data-modified={isModified ? 'true' : undefined}>
@@ -212,6 +212,8 @@ function PresetMatrixCell({
           label={inputLabel}
           labelClassName={labelClassName}
           selectClassName={showVisibleLabel ? '' : 'w-[68px]'}
+          hint={cellHint}
+          aria-describedby={ariaDescribedBy}
           value={value}
           error={clientError}
           modified={isModified}
@@ -223,6 +225,8 @@ function PresetMatrixCell({
           type="number"
           label={inputLabel}
           labelClassName={labelClassName}
+          hint={cellHint}
+          aria-describedby={ariaDescribedBy}
           value={value}
           error={clientError}
           modified={isModified}
@@ -347,6 +351,16 @@ export default function AggressivenessPresets({
     [baselinePresets, editingPresets],
   )
 
+  const presetFieldHints = useMemo(
+    () => Object.fromEntries(PRESET_FIELDS.map(field => [field.key, formatRegimeFieldHint(field)])),
+    [],
+  )
+
+  const validation = useMemo(
+    () => validatePresetMatrix(editingPresets, PRESET_FIELDS, TIER_IDS),
+    [editingPresets],
+  )
+
   const saveBarSummary = useMemo(
     () => buildSaveBarSummary({
       diffs,
@@ -359,16 +373,32 @@ export default function AggressivenessPresets({
     [diffs, changedTiers, impactByTier, fundsState, duplicatePairs],
   )
 
-  // A string key keeps the tab list stable while the operator types.
+  // String keys keep the tab list stable while the operator types.
   const changedTierKey = changedTiers.join(',')
+  const errorTierKey = TIER_IDS.map(id => `${id}:${validation.errorCountByTier[id] || 0}`).join(',')
   const tierTabs = useMemo(() => {
-    const changed = new Set(changedTierKey.split(','))
-    return TIER_ENTRIES.map(([id, { label }]) => ({
-      id,
-      label,
-      badge: changed.has(id) ? { label: 'Unsaved', tone: 'warning' } : undefined,
-    }))
-  }, [changedTierKey])
+    const changed = new Set(changedTierKey ? changedTierKey.split(',') : [])
+    const errorCounts = Object.fromEntries(
+      errorTierKey.split(',').map(entry => {
+        const [id, count] = entry.split(':')
+        return [id, Number(count)]
+      }),
+    )
+    return TIER_ENTRIES.map(([id, { label }]) => {
+      const errorCount = errorCounts[id] || 0
+      let badge
+      if (errorCount > 0) {
+        badge = {
+          count: errorCount,
+          tone: 'error',
+          ariaLabel: `${errorCount} validation ${errorCount === 1 ? 'error' : 'errors'}`,
+        }
+      } else if (changed.has(id)) {
+        badge = { label: 'Unsaved', tone: 'warning' }
+      }
+      return { id, label, badge }
+    })
+  }, [changedTierKey, errorTierKey])
 
   const activeTierMeta = AGGRESSIVENESS_LEVEL_META[activeTier] || AGGRESSIVENESS_LEVEL_META[TIER_IDS[0]]
 
@@ -378,11 +408,15 @@ export default function AggressivenessPresets({
       saveBar={editingPresets ? {
         dirty: presetsDirty,
         saving: savingPresets,
+        saveDisabled: validation.hasErrors,
         showDiscard: true,
         onSave: submitPresets,
         onDiscard: handleDiscardAll,
         saveLabel: 'Save Presets',
         statusMessage: saveBarSummary.statusMessage,
+        hint: validation.hasErrors
+          ? `Fix ${plural(validation.totalErrors, 'validation error')} to save`
+          : undefined,
         diffItems: diffs,
         diffNote: saveBarSummary.diffNote,
       } : undefined}
@@ -458,6 +492,8 @@ export default function AggressivenessPresets({
                           tierId={activeTier}
                           tierLabel={activeTierMeta.label}
                           field={field}
+                          hint={presetFieldHints[field.key]}
+                          error={validation.errorsByTier[activeTier]?.[field.key] ?? null}
                           value={editingPresets[activeTier]?.[field.key]}
                           baselineValue={baselinePresets?.[activeTier]?.[field.key]}
                           onChange={value => handlePresetParamChange(activeTier, field.key, value)}
@@ -476,7 +512,7 @@ export default function AggressivenessPresets({
                   <table className="w-full table-fixed border-collapse text-left">
                     <caption className="sr-only">Global aggressiveness presets</caption>
                     <colgroup>
-                      <col className="w-[156px]" />
+                      <col className="w-[240px] xl:w-[280px]" />
                       {TIER_ENTRIES.map(([id]) => (
                         <col key={id} />
                       ))}
@@ -513,32 +549,46 @@ export default function AggressivenessPresets({
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-gray-800 text-sm">
-                      {PRESET_FIELDS.map(field => (
-                        <tr key={field.key} className="hover:bg-gray-800/40 transition-colors">
-                          <th
-                            scope="row"
-                            className="py-3 pr-3 font-medium text-gray-300 align-top text-left leading-snug"
-                          >
-                            {field.label}
-                          </th>
-                          {TIER_ENTRIES.map(([id, { label }], idx) => (
-                            <td
-                              key={id}
-                              className={`py-2.5 ${idx === TIER_ENTRIES.length - 1 ? 'pl-2.5 pr-0' : 'px-2.5'} align-top`}
+                      {PRESET_FIELDS.map(field => {
+                        const fieldHint = presetFieldHints[field.key]
+                        const hintId = fieldHint ? `preset-hint-${field.key}` : undefined
+                        return (
+                          <tr key={field.key} className="hover:bg-gray-800/40 transition-colors">
+                            <th
+                              scope="row"
+                              className="py-3 pr-3 font-medium text-gray-300 align-top text-left leading-snug"
                             >
-                              <PresetMatrixCell
-                                key={`${field.key}-${resetRevisions[id] || 0}`}
-                                tierId={id}
-                                tierLabel={label}
-                                field={field}
-                                value={editingPresets[id]?.[field.key]}
-                                baselineValue={baselinePresets?.[id]?.[field.key]}
-                                onChange={value => handlePresetParamChange(id, field.key, value)}
-                              />
-                            </td>
-                          ))}
-                        </tr>
-                      ))}
+                              <div>{field.label}</div>
+                              {fieldHint && (
+                                <p
+                                  id={hintId}
+                                  className="mt-0.5 text-2xs font-normal text-gray-400 leading-snug"
+                                >
+                                  {fieldHint}
+                                </p>
+                              )}
+                            </th>
+                            {TIER_ENTRIES.map(([id, { label }], idx) => (
+                              <td
+                                key={id}
+                                className={`py-2.5 ${idx === TIER_ENTRIES.length - 1 ? 'pl-2.5 pr-0' : 'px-2.5'} align-top`}
+                              >
+                                <PresetMatrixCell
+                                  key={`${field.key}-${resetRevisions[id] || 0}`}
+                                  tierId={id}
+                                  tierLabel={label}
+                                  field={field}
+                                  error={validation.errorsByTier[id]?.[field.key] ?? null}
+                                  ariaDescribedBy={hintId}
+                                  value={editingPresets[id]?.[field.key]}
+                                  baselineValue={baselinePresets?.[id]?.[field.key]}
+                                  onChange={value => handlePresetParamChange(id, field.key, value)}
+                                />
+                              </td>
+                            ))}
+                          </tr>
+                        )
+                      })}
                     </tbody>
                   </table>
                 </ScrollableTableRegion>
