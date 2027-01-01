@@ -3,7 +3,7 @@
 // Integration tests for the #196 merge↔fill concurrency surface.
 //
 // These exercise the REAL closures inside createRegimeEngine (consolidateDustBodies,
-// _mergeBodyImpl, the handleOrderFill wrapper, and the reconcile tick) via the
+// manualMergeBody, the handleOrderFill wrapper, and the reconcile tick) via the
 // engine's _test hooks, with mock exchange deps injected so no network is hit.
 //
 // Disk safety: the engine is constructed with a throwaway pair/productId
@@ -287,10 +287,10 @@ describe('#196 consolidateDustBodies — target selection and cooldown', () => {
 });
 
 // ---------------------------------------------------------------------------
-// _mergeBodyImpl — targetId / merge-lock reentrancy / guards
+// manualMergeBody — targetId / merge lock / guards
 // ---------------------------------------------------------------------------
 
-describe('#196 _mergeBodyImpl — targetId and guards', () => {
+describe('#196 manualMergeBody — targetId and guards', () => {
   it('returns failure when the engine is not running', async () => {
     const eng = makeEngine({ bodies: [makeBody('a', 1, 1, 'tp-a'), makeBody('b', 2, 1, 'tp-b')] });
     eng._test.setRunning(false);
@@ -328,7 +328,7 @@ describe('#196 _mergeBodyImpl — targetId and guards', () => {
     assert.equal(eng._getPositionState().celestialBodies.length, 2, 'no body removed on abort');
   });
 
-  it('rollupAllBodies nested merges reenter the lock rather than self-deadlocking', async () => {
+  it('a held merge flag refuses a roll-up, and Collapse All takes the lock and releases it', async () => {
     const eng = makeEngine({
       bodies: [
         makeBody('a', 50000, 0.01, 'tp-a'),
@@ -336,15 +336,13 @@ describe('#196 _mergeBodyImpl — targetId and guards', () => {
         makeBody('c', 52000, 0.01, 'tp-c'),
       ],
     });
-    // An externally held flag still refuses a new public merge (not reentrancy).
+    // An externally held flag refuses a new public merge.
     eng._test.setMergeInProgress(true);
     const locked = await eng.manualMergeBody('a', { targetId: 'b' });
     assert.equal(locked.success, false);
     assert.match(locked.message, /in progress/i);
     eng._test.setMergeInProgress(false);
 
-    // Collapse-all holds the lock once and calls manualMergeBody per step;
-    // those nested calls must reenter, not return "already in progress".
     const collapse = await eng.rollupAllBodies();
     assert.equal(collapse.success, true, `collapse should succeed: ${collapse.message}`);
     assert.equal(collapse.mergedCount, 2);
@@ -393,17 +391,21 @@ describe('#196 manualMergeBody — lock acquisition', () => {
   });
 
   it('#1342 a cancel that throws on the target leg leaves no Race-3 merge snapshots registered', async () => {
-    let calls = 0;
     const eng = makeEngine({
       bodies: [makeBody('a', 50000, 0.01, 'tp-a'), makeBody('b', 51000, 0.01, 'tp-b')],
       executor: {
-        cancelBodyTpOrder: async () => {
-          if (++calls === 2) throw new Error('network blip');
+        cancelBodyTpOrder: async (_bodyId, orderId) => {
+          if (orderId === 'tp-b') throw new Error('network blip');
           return { cancelled: true };
         },
       },
     });
-    await assert.rejects(eng.manualMergeBody('a', { targetId: 'b' }), /network blip/);
+    const result = await eng.manualMergeBody('a', { targetId: 'b' });
+    assert.equal(result.success, false);
+    assert.match(result.message, /Target TP cancel error \(network blip\)/);
+    const bodies = eng._getPositionState().celestialBodies;
+    assert.deepEqual(bodies.map(b => b.id), ['a', 'b'], 'nothing merged');
+    assert.ok(bodies.every(b => b.tpOrderId), 'both bodies keep a sell');
     assert.equal(eng._test.getMergeTpSnapshots().pending.size, 0, 'no stale pending snapshots');
     assert.equal(eng._test.getFlags().mergeInProgress, false, 'lock released');
   });
@@ -501,8 +503,8 @@ describe('#196 manualMergeBody — lock acquisition', () => {
 // Full merge through manualMergeBody (target selection end-to-end)
 // ---------------------------------------------------------------------------
 
-describe('#196 _mergeBodyImpl — successful merge folds source into target', () => {
-  it('links hundreds of merged buys with one durable ledger write', async () => {
+describe('#196 manualMergeBody — successful merge folds source into target', () => {
+  it('links hundreds of merged buys with one ledger write for the merge and one for its sell', async () => {
     const source = makeBody('batch-source', 50000, 0.01, 'tp-batch-source');
     const target = makeBody('batch-target', 51000, 0.02, 'tp-batch-target');
     target.buyOrders = Array.from({ length: 495 }, (_, i) => ({ orderId: `batch-buy-${i}` }));
@@ -516,7 +518,8 @@ describe('#196 _mergeBodyImpl — successful merge folds source into target', ()
     const writes = ledger._test.getWriteCount();
     const result = await eng.manualMergeBody(source.id, { targetId: target.id });
     assert.equal(result.success, true);
-    assert.equal(ledger._test.getWriteCount(), writes + 1, 'whole roll-up flushes links once');
+    // The merged body ids are saved before the sell is placed, then the sell's links.
+    assert.equal(ledger._test.getWriteCount(), writes + 2, 'never one write per buy');
     for (const { orderId } of buys) {
       const fill = ledger.getFillsForOrder(orderId)[0];
       assert.equal(fill.sellOrderId, target.tpOrderId);
@@ -846,7 +849,7 @@ describe('#316 partial sell terminal reconciliation', () => {
 });
 
 // ---------------------------------------------------------------------------
-// #368: _mergeBodyImpl must not treat cancelled:true as "nothing sold" — a
+// #368: a roll-up must not treat cancelled:true as "nothing sold" — a
 // body TP can execute a tranche WHILE its cancel is in flight. Mirrors the
 // #227 buy-merge precedent: classify the cancel outcome, book the executed
 // tranche via handleOrderFillImpl immediately (reusing the merge-snapshot
@@ -855,7 +858,7 @@ describe('#316 partial sell terminal reconciliation', () => {
 // merge target.
 // ---------------------------------------------------------------------------
 
-describe('#368 _mergeBodyImpl — execution-bearing cancellation during roll-up', () => {
+describe('#368 manualMergeBody — execution-bearing cancellation during roll-up', () => {
   it('books the sold tranche and aborts when the SOURCE TP fires during cancel', async () => {
     const calls = [];
     let getOrderSrcCalls = 0;
@@ -898,10 +901,10 @@ describe('#368 _mergeBodyImpl — execution-bearing cancellation during roll-up'
         },
       },
       executor: {
-        cancelBodyTpOrder: async (bodyId, orderId) => {
+        cancelBodyTpOrder: async (_bodyId, orderId) => {
           calls.push(`cancel:${orderId}`);
           cancelCalls++;
-          assert.equal(bodyId, 'src', 'source is cancelled first');
+          if (orderId === 'tp-tgt') return { cancelled: true };
           return { cancelled: true, filled: false, filledSize: 0.004, filledValue: 202, averageFilledPrice: 50500, totalFees: 0.02 };
         },
         placeBodyTpOrder: async () => { calls.push('place'); placeCalls++; return { success: true, orderId: `tp-new-${placeCalls}` }; },
@@ -912,7 +915,7 @@ describe('#368 _mergeBodyImpl — execution-bearing cancellation during roll-up'
 
     assert.equal(result.success, false, 'roll-up must abort, not merge stale source qty into target');
     assert.match(result.message, /Source TP filled during cancel/);
-    assert.equal(cancelCalls, 1, 'target TP is never touched once the source race is detected');
+    assert.equal(cancelCalls, 2, 'both TPs are cancelled together');
 
     const bodies = eng._getPositionState().celestialBodies;
     assert.equal(bodies.length, 2, 'both bodies remain — no merge happened');
@@ -924,15 +927,17 @@ describe('#368 _mergeBodyImpl — execution-bearing cancellation during roll-up'
     assert.ok(liveSource.tpOrderId && liveSource.tpOrderId !== 'tp-src', 'a fresh, correctly-sized TP was re-armed on the deducted source');
 
     const liveTarget = bodies.find(b => b.id === 'tgt');
-    assert.equal(liveTarget.tpOrderId, 'tp-tgt', 'target TP is completely untouched');
+    assert.ok(liveTarget.tpOrderId && liveTarget.tpOrderId !== 'tp-tgt', 'the cancelled target TP was placed again');
+    assert.ok(liveTarget.tpPrice <= 51000 * 1.01 + 1e-6, `not above its old sell price, got ${liveTarget.tpPrice}`);
     assert.equal(liveTarget.assetQty, 0.02, 'target qty untouched');
 
     assert.equal(eng._test.getMergeTpSnapshots().pending.size, 0, 'no dangling pending snapshot after abort');
     assert.equal(eng._test.getMergeTpSnapshots().completed.has('tp-src'), true, 'retain the booked TP for later execution reports');
 
     const ledger = JSON.parse(fs.readFileSync(path.join(JUNK_DIR, 'fill-ledger.json'), 'utf8'));
-    const sell = ledger.find(fill => fill.orderId === 'tp-src');
+    const [sell, ...duplicates] = ledger.filter(fill => fill.orderId === 'tp-src');
     assert.ok(sell, 'the executed tranche was booked to the fill ledger');
+    assert.equal(duplicates.length, 0, 'booked once');
     assert.equal(sell.size, 0.004);
     assert.equal(sell.fee, 0.02);
 
@@ -970,7 +975,11 @@ describe('#368 _mergeBodyImpl — execution-bearing cancellation during roll-up'
           }],
         },
         executor: {
-          cancelBodyTpOrder: async () => { cancelled = true; return { cancelled: true, ...execution }; },
+          cancelBodyTpOrder: async (_bodyId, id) => {
+            if (id !== orderId) return { cancelled: true };
+            cancelled = true;
+            return { cancelled: true, ...execution };
+          },
           placeBodyTpOrder: async (size, price, bodyId) => {
             placed.push({ bodyId, size });
             return { success: true, orderId: `rollup-replaced-${placed.length}` };
@@ -991,7 +1000,7 @@ describe('#368 _mergeBodyImpl — execution-bearing cancellation during roll-up'
 
       const result = await eng.manualMergeBody(source.id, { targetId: target.id });
       assert.equal(result.success, false);
-      assert.match(result.message, afterCommit ? /— booked,/ : /deferred to reconciliation/);
+      assert.match(result.message, afterCommit ? /— booked$/ : /deferred to reconciliation/);
       assert.equal(eng._test.getMergeTpSnapshots().completed.has(orderId), afterCommit);
       const saved = JSON.parse(fs.readFileSync(path.join(JUNK_DIR, 'regime-state.json'), 'utf8'));
       const persisted = saved.position.celestialBodies.find(body => body.id === source.id);
@@ -1006,7 +1015,7 @@ describe('#368 _mergeBodyImpl — execution-bearing cancellation during roll-up'
           assert.deepEqual(body.pendingTpCancelExecution, execution);
         }
         await eng._test.ensureTakeProfitPlaced();
-        assert.equal(placed.length, 0);
+        assert.deepEqual(placed.map(p => p.bodyId), [target.id], 'only the target gets its sell back');
         await Promise.all(eng._test.reconcileBodyTps());
       } else {
         assert.equal(persisted.assetQty, 0.006);
@@ -1095,8 +1104,9 @@ describe('#368 _mergeBodyImpl — execution-bearing cancellation during roll-up'
     assert.equal(eng._test.getMergeTpSnapshots().pending.size, 0, 'no dangling pending snapshot after abort');
 
     const ledger = JSON.parse(fs.readFileSync(path.join(JUNK_DIR, 'fill-ledger.json'), 'utf8'));
-    const sell = ledger.find(fill => fill.orderId === 'tp-tgt2');
+    const [sell, ...duplicates] = ledger.filter(fill => fill.orderId === 'tp-tgt2');
     assert.ok(sell, 'the executed target tranche was booked to the fill ledger');
+    assert.equal(duplicates.length, 0, 'booked once');
     assert.equal(sell.size, 0.006);
 
     // Issue #617: the target body is still LIVE (liveTarget survives with 0.014
@@ -1112,7 +1122,7 @@ describe('#368 _mergeBodyImpl — execution-bearing cancellation during roll-up'
     const source = makeBody('src3', 50000, 0.01, 'tp-src3');
     const target = makeBody('tgt3', 51000, 0.02, 'tp-tgt3');
     let getOrderSrcCalls = 0;
-    let placeCalls = 0;
+    const placedFor = [];
 
     const eng = makeEngine({
       bodies: [source, target],
@@ -1142,8 +1152,10 @@ describe('#368 _mergeBodyImpl — execution-bearing cancellation during roll-up'
         }],
       },
       executor: {
-        cancelBodyTpOrder: async () => ({ cancelled: true, filled: false, filledSize: 0.01, filledValue: 505, averageFilledPrice: 50500, totalFees: 0.05 }),
-        placeBodyTpOrder: async () => { placeCalls++; return { success: true, orderId: `tp-new-${placeCalls}` }; },
+        cancelBodyTpOrder: async (_bodyId, orderId) => (orderId === 'tp-src3'
+          ? { cancelled: true, filled: false, filledSize: 0.01, filledValue: 505, averageFilledPrice: 50500, totalFees: 0.05 }
+          : { cancelled: true }),
+        placeBodyTpOrder: async (_size, _price, bodyId) => { placedFor.push(bodyId); return { success: true, orderId: `tp-new-${placedFor.length}` }; },
       },
     });
 
@@ -1154,8 +1166,8 @@ describe('#368 _mergeBodyImpl — execution-bearing cancellation during roll-up'
     // Issue #718: a sale that closes the body removes it, like the normal
     // full-fill path — no zero-qty ghost left that never re-arms.
     assert.equal(bodies.find(b => b.id === 'src3'), undefined, 'the drained source body is removed');
-    assert.equal(bodies.length, 1, 'only the untouched target remains');
-    assert.equal(placeCalls, 0, 'placeBodyTpOrder is never called for a fully-consumed body');
+    assert.equal(bodies.length, 1, 'only the target remains');
+    assert.deepEqual(placedFor, ['tgt3'], 'only the target gets its sell back, never the fully-consumed body');
 
     // Issue #669 (review finding on #617): a sale that fully drains the body
     // IS a completed cycle.
@@ -1183,7 +1195,7 @@ describe('#718 merge-snapshot complete fill during a roll-up cancel', () => {
     });
 
     let srcStatusCalls = 0;
-    let placeCalls = 0;
+    const placed = [];
     const eng = createRegimeEngine('coinbase', PAIR, { dryRun: false, productId: PAIR }, {});
     engines.push(eng);
     eng._test.setRunning(true);
@@ -1202,8 +1214,10 @@ describe('#718 merge-snapshot complete fill during a roll-up cancel', () => {
     eng._test.setOrderExecutor(makeExecutor({
       // The source TP executed its full planned size (0.0099 of a 0.01 body;
       // 0.0001 is designed holdback) before the roll-up's cancel landed.
-      cancelBodyTpOrder: async () => ({ cancelled: true, filled: false, filledSize: 0.0099, filledValue: 499.95, averageFilledPrice: 50500, totalFees: 0 }),
-      placeBodyTpOrder: async () => { placeCalls++; return { success: true, orderId: `tp-718-${placeCalls}` }; },
+      cancelBodyTpOrder: async (_bodyId, orderId) => (orderId === 'tp-src718'
+        ? { cancelled: true, filled: false, filledSize: 0.0099, filledValue: 499.95, averageFilledPrice: 50500, totalFees: 0 }
+        : { cancelled: true }),
+      placeBodyTpOrder: async (size, _price, bodyId) => { placed.push({ bodyId, size }); return { success: true, orderId: `tp-718-${placed.length}` }; },
     }));
 
     const ledger = eng.getFillLedger();
@@ -1228,8 +1242,10 @@ describe('#718 merge-snapshot complete fill during a roll-up cancel', () => {
     // Before #718 the source body kept the 0.0001 holdback AND booked it as
     // reserves, and a fresh TP re-listed it for sale.
     assert.equal(pos.celestialBodies.find(b => b.id === 'src718'), undefined, 'the closed source body is removed');
-    assert.equal(placeCalls, 0, 'no TP re-lists the holdback');
-    assert.deepEqual(pos.celestialBodies.map(b => b.id), ['tgt718'], 'the target is untouched');
+    assert.deepEqual(placed.map(p => p.bodyId), ['tgt718'], 'only the target gets its sell back');
+    assert.ok(placed[0].size <= 0.02, `no TP re-lists the holdback, got ${placed[0].size}`);
+    assert.deepEqual(pos.celestialBodies.map(b => b.id), ['tgt718'], 'only the target remains');
+    assert.equal(pos.celestialBodies[0].assetQty, 0.02, 'its quantity is untouched');
     assert.equal(pos.celestialState.bodiesCompleted, 1);
 
     const sell = ledger.getFillsForOrder('tp-src718')[0];
@@ -1271,7 +1287,7 @@ describe('ensureTakeProfitPlaced — yields while a merge, reconcile or fill is 
     /** @type {PromiseWithResolvers<void>} */
     const targetCancelStarted = Promise.withResolvers();
     const eng = makeEngine({
-      bodies: [makeBody('race-src', 50000, 0.01, 'tp-race-src'), makeBody('race-tgt', 51000, 0.02, 'tp-race-tgt')],
+      bodies: [makeBody('race-src', 50000, 0.01, null), makeBody('race-tgt', 51000, 0.02, 'tp-race-tgt')],
       executor: recordingExecutor({
         cancelBodyTpOrder: async (bodyId) => {
           if (bodyId === 'race-tgt') {
@@ -1286,7 +1302,7 @@ describe('ensureTakeProfitPlaced — yields while a merge, reconcile or fill is 
     const merge = eng.manualMergeBody('race-src', { targetId: 'race-tgt' });
     await targetCancelStarted.promise;
     const src = eng._getPositionState().celestialBodies.find(b => b.id === 'race-src');
-    assert.equal(src.tpOrderId, null, 'the source TP is already cancelled — the incident window');
+    assert.equal(src.tpOrderId, null, 'the source has no TP while the merge awaits the exchange — the incident window');
 
     await eng._test.ensureTakeProfitPlaced();
     assert.deepEqual(placedFor, [], 'the safety net must not place a TP while the merge is in progress');
@@ -1350,7 +1366,7 @@ describe('TP safety net and roll-ups across awaits (review round 1)', () => {
     /** @type {PromiseWithResolvers<void>} */
     const targetCancelStarted = Promise.withResolvers();
     const eng = makeEngine({
-      bodies: [makeBody('await-a', 49000, 0.01, null), makeBody('await-src', 50000, 0.01, 'tp-await-src'), makeBody('await-tgt', 51000, 0.02, 'tp-await-tgt')],
+      bodies: [makeBody('await-a', 49000, 0.01, null), makeBody('await-src', 50000, 0.01, null), makeBody('await-tgt', 51000, 0.02, 'tp-await-tgt')],
       executor: gatedExecutor('await-a', gateA, startedA, {
         cancelBodyTpOrder: async (bodyId) => {
           if (bodyId === 'await-tgt') {
@@ -1365,7 +1381,7 @@ describe('TP safety net and roll-ups across awaits (review round 1)', () => {
     const pass = eng._test.ensureTakeProfitPlaced();
     await startedA.promise;
     const merge = eng.manualMergeBody('await-src', { targetId: 'await-tgt' });
-    await targetCancelStarted.promise; // the source TP is cancelled, tpOrderId cleared
+    await targetCancelStarted.promise; // the source has no TP and the merge is awaiting the exchange
 
     gateA.resolve();
     await pass;

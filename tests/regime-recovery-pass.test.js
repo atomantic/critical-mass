@@ -2,12 +2,14 @@
 // Unit tests for the recovery pass (Recovery Targets, spec §5.4, §5.5, §5.10):
 // its guards, the re-place phase (adopt or re-target a stranded body's sell
 // under the reconcile lock) and the collapse phase (one same-source group per
-// pass under one merge-lock hold). Every collaborator is a spy fake.
+// pass under one merge-lock hold). Every collaborator is a spy fake except the
+// merge: the collapse runs the real batchRollupBodies.
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 
 const { getTierConfig } = require('../src/regime/celestial-hierarchy');
 const { createRecoveryPass } = require('../src/regime/regime-recovery-pass');
+const { createOperatorActions } = require('../src/regime/regime-operator-actions');
 const { tradeEvents } = require('../src/trade-events');
 
 const LEVELS = { ema200h: 56500, ema20d: 58700, ema50d: 66400, asOf: 1 };
@@ -32,25 +34,33 @@ const body = (id, { avgPrice, tpPrice, costBasis = 1000, ...rest }) => ({
 /**
  * A pass over `bodies` with spy fakes. `floors` maps a body id to its floor
  * (the fake planBodyTp at override 0). `over.config`, `over.core` and
- * `over.locks` patch the config, the core and the engine locks; any other key
- * of `over` replaces a pass dependency.
+ * `over.locks` patch the config, the core and the engine locks;
+ * `over.cancelBodyTpOrder` and `over.placeBodyTpWithRetry` are the merge's
+ * exchange calls; any other key of `over` replaces a pass dependency.
+ * `calls.merge` records `[targetId, sourceIds, label]` per roll-up.
  */
 /**
  * @typedef {Record<string, unknown> & {
  *   config?: Partial<import('../src/regime/regime-recovery-pass').RecoveryPassContext['config']>,
  *   core?: Partial<import('../src/regime/regime-recovery-pass').RecoveryPassContext>,
- *   locks?: Partial<import('../src/regime/regime-recovery-pass').RecoveryPassContext['engineLocks']>
+ *   locks?: Partial<import('../src/regime/regime-recovery-pass').RecoveryPassContext['engineLocks']>,
+ *   cancelBodyTpOrder?: (bodyId: string, orderId: string) => Promise<object>,
+ *   placeBodyTpWithRetry?: (body: any, context: string) => Promise<boolean>
  * }} RecoveryFixtureOverrides
  */
 /** @param {{bodies?: import('../src/regime/celestial-hierarchy').CelestialBody[], levels?: typeof LEVELS,
  * lastPrice?: number, floors?: Record<string, number>, over?: RecoveryFixtureOverrides}} [options] */
 const make = ({ bodies = [], levels = LEVELS, lastPrice = 44000, floors = {}, over = {} } = {}) => {
-  const { config: configOver, core: coreOver, locks: locksOver, tpPlacementInFlight, ...depsOver } = over;
+  const {
+    config: configOver, core: coreOver, locks: locksOver, tpPlacementInFlight,
+    cancelBodyTpOrder = async () => ({ cancelled: true, filled: false, filledSize: 0 }), placeBodyTpWithRetry,
+    ...depsOver
+  } = over;
   const clock = { t: 1_000_000 };
-  const calls = { cancel: [], place: [], placeRetry: [], merge: [], getOrder: [], saves: 0 };
+  const calls = { cancel: [], place: [], placeRetry: [], merge: [], tpCancel: [], getOrder: [], saves: 0 };
   const core = {
     exchange: 'coinbase', pair: 'BTC-USDC', isDryRun: false,
-    config: { recoveryTargetsEnabled: true, recoveryStrandedPct: 10, recoveryRetargetPct: 1.5, ...configOver },
+    config: { recoveryTargetsEnabled: true, recoveryStrandedPct: 10, recoveryRetargetPct: 1.5, maxUsdcDeployed: 10000, ...configOver },
     logger: { info: () => {}, warn: () => {}, error: () => {} },
     positionState: { celestialBodies: bodies },
     marketState: { lastPrice },
@@ -65,16 +75,36 @@ const make = ({ bodies = [], levels = LEVELS, lastPrice = 44000, floors = {}, ov
     saveLiveState: () => { calls.saves++; },
     cancelBodyTpForReplace: async (b, context) => { calls.cancel.push([b.id, context]); return /** @type {const} */ ('cancelled'); },
     placeBodyTp: async (b) => { calls.place.push(b.id); return true; },
+    baseCurrency: 'BTC',
+    fillLedger: { annotateFillsByOrderId: () => {}, persist: () => {} },
+    pendingMergeTpOrders: new Map(),
+    getOrderExecutor: () => ({
+      cancelBodyTpOrder: async (bodyId, orderId) => { calls.tpCancel.push(orderId); return cancelBodyTpOrder(bodyId, orderId); },
+    }),
     ...coreOver,
   };
+  const { batchRollupBodies } = createOperatorActions(/** @type {any} */ ({
+    ctx: core,
+    callbacks: {},
+    getState: () => ({}),
+    completeMergeSnapshot: () => {},
+    placeBodyTpWithRetry: async (b, context) => {
+      calls.placeRetry.push([b.id, context]);
+      if (placeBodyTpWithRetry) return placeBodyTpWithRetry(b, context);
+      Object.assign(b, { tpOrderId: 'tp-combined', tpPrice: 56500 });
+      return true;
+    },
+  }));
   const pass = createRecoveryPass({
     ctx: core,
     planBodyTp: (b) => ({
       tpPrice: floors[b.id], sellQty: b.assetQty, holdbackQty: 0, finalTpPct: 0,
       tierCfg: getTierConfig(b.tier), fullQtyFallback: null,
     }),
-    placeBodyTpWithRetry: async (b, context) => { calls.placeRetry.push([b.id, context]); return true; },
-    manualMergeBody: async (id, { targetId, label }) => { calls.merge.push([id, { targetId, label }]); return { success: true, message: 'merged' }; },
+    batchRollupBodies: async (opts) => {
+      calls.merge.push([opts.target.id, opts.sources.map((b) => b.id), opts.label]);
+      return /** @type {any} */ (batchRollupBodies)(opts);
+    },
     isSafeMode: () => false,
     now: () => clock.t,
     ...depsOver,
@@ -376,16 +406,20 @@ describe('collapse phase', () => {
     body('d', { avgPrice: 62000, tpPrice: 66400, costBasis: 500, recovery: rec({ source: 'ema50d', targetPrice: 66400 }) }),
   ];
   const floors = { a: 52200, b: 52200, c: 52200, d: 62300, e: 52200 };
-  const MERGE = { targetId: 'b', label: 'Auto-collapse' };
+  const MERGE = ['b', ['a', 'c'], 'Auto-collapse'];
+  const ids = (core) => core.positionState.celestialBodies.map((b) => b.id);
 
-  it('merges a same-source group of three into the largest, smallest first', async () => {
-    const { runRecoveryPass, calls } = make({ bodies: group(), floors });
+  it('merges a same-source group of three into the largest in one roll-up', async () => {
+    const { runRecoveryPass, calls, core } = make({ bodies: group(), floors });
 
     const result = await runRecoveryPass();
 
-    assert.deepEqual(calls.merge, [['a', MERGE], ['c', MERGE]]);
+    assert.deepEqual(calls.merge, [MERGE]);
     assert.deepEqual(result.collapsed, { source: 'ema200h', targetId: 'b', mergeIds: ['a', 'c'] });
-    assert.deepEqual([...calls.getOrder].sort(), ['tp-a', 'tp-b', 'tp-c']);
+    assert.deepEqual(ids(core), ['b', 'd']);
+    assert.deepEqual([...calls.getOrder].sort(), ['tp-a', 'tp-b', 'tp-c'], 'the merge reuses the lookups');
+    assert.deepEqual([...calls.tpCancel].sort(), ['tp-a', 'tp-b', 'tp-c']);
+    assert.deepEqual(calls.placeRetry, [['b', 'Auto-collapse']]);
     assert.deepEqual([calls.cancel, calls.place], [[], []]);
   });
 
@@ -395,8 +429,9 @@ describe('collapse phase', () => {
 
     const result = await runRecoveryPass();
 
-    assert.deepEqual(calls.merge, [['a', MERGE]]);
+    assert.deepEqual(calls.merge, [['b', ['a'], 'Auto-collapse']]);
     assert.deepEqual(result.collapsed, { source: 'ema200h', targetId: 'b', mergeIds: ['a'] });
+    assert.ok(!calls.tpCancel.includes('tp-c'), 'the partially filled sell is left alone');
   });
 
   it('re-picks the target when the largest member drops out', async () => {
@@ -408,7 +443,7 @@ describe('collapse phase', () => {
 
     const result = await runRecoveryPass();
 
-    assert.deepEqual(calls.merge, [['a', { targetId: 'c', label: 'Auto-collapse' }]]);
+    assert.deepEqual(calls.merge, [['c', ['a'], 'Auto-collapse']]);
     assert.deepEqual(result.collapsed, { source: 'ema200h', targetId: 'c', mergeIds: ['a'] });
   });
 
@@ -423,30 +458,49 @@ describe('collapse phase', () => {
 
     await runRecoveryPass();
 
-    assert.deepEqual(calls.merge, [['a', { targetId: 'e', label: 'Auto-collapse' }]]);
+    assert.deepEqual(calls.merge, [['e', ['a'], 'Auto-collapse']]);
     assert.deepEqual([...calls.getOrder].sort(), ['tp-a', 'tp-e']);
   });
 
-  it('backs off five minutes after a failed merge', async () => {
-    for (const manualMergeBody of [
-      async () => ({ success: false, message: 'x' }),
-      async () => { throw new Error('x'); },
-    ]) {
-      let merges = 0;
-      const harness = make({ bodies: group(), floors, over: { manualMergeBody: () => { merges++; return manualMergeBody(); } } });
+  it('backs off five minutes after a refused merge', async () => {
+    const refusals = {
+      'a target cancel that fails': { cancelBodyTpOrder: async () => ({ cancelled: false, filled: false }) },
+      'a merge that throws': { batchRollupBodies: async () => { throw new Error('x'); } },
+    };
+    for (const [label, over] of Object.entries(refusals)) {
+      let lookups = 0;
+      const harness = make({
+        bodies: group(), floors,
+        over: { ...over, core: { getAdapter: () => ({ getOrder: async () => { lookups++; return { filledSize: 0 }; } }) } },
+      });
 
-      assert.equal((await harness.runRecoveryPass()).collapsed, null);
-      assert.equal(merges, 1, 'the group stops at the first failure');
-      assert.equal(harness.getCollapseRetryAfter(), 1_300_000);
+      assert.equal((await harness.runRecoveryPass()).collapsed, null, label);
+      assert.equal(lookups, 3, label);
+      assert.equal(harness.getCollapseRetryAfter(), 1_300_000, label);
 
       harness.clock.t = 1_100_000;
       await harness.runRecoveryPass();
-      assert.equal(merges, 1, 'no merge while backing off');
+      assert.equal(lookups, 3, `${label}: no merge while backing off`);
 
       harness.clock.t = 1_300_001;
       await harness.runRecoveryPass();
-      assert.equal(merges, 2, 'tries again once the backoff ends');
+      assert.equal(lookups, 6, `${label}: tries again once the backoff ends`);
     }
+  });
+
+  it('reports the bodies actually merged and backs off when one source is refused', async () => {
+    const { runRecoveryPass, core, getCollapseRetryAfter } = make({
+      bodies: group(), floors,
+      over: { cancelBodyTpOrder: async (_id, orderId) => ({ cancelled: orderId !== 'tp-c', filled: false }) },
+    });
+
+    const events = await captureTradeEvents(async () => {
+      assert.deepEqual((await runRecoveryPass()).collapsed, { source: 'ema200h', targetId: 'b', mergeIds: ['a'] });
+    });
+
+    assert.deepEqual(ids(core), ['b', 'c', 'd']);
+    assert.equal(getCollapseRetryAfter(), 1_300_000);
+    assert.deepEqual(events.filter((e) => e.type === 'body_auto_collapse').map((e) => e.data.count), [2]);
   });
 
   it('does not back off when the merge lock is busy', async () => {
@@ -518,26 +572,39 @@ describe('collapse phase', () => {
     }
   });
 
-  it('stops between merges without a backoff once the pass goes inactive', async () => {
+  it('stops before any cancel, without a backoff, once the pass goes inactive during the lookups', async () => {
     for (const stop of ['setting off', 'engine stopped']) {
-      const merges = [];
+      const harness = makeGoingInactive(stop, {
+        bodies: group(), floors,
+        over: (goInactive) => ({ core: { getAdapter: () => ({ getOrder: async () => { goInactive(); return { filledSize: 0 }; } }) } }),
+      });
+
+      const result = await harness.runRecoveryPass();
+
+      assert.equal(result.collapsed, null, stop);
+      assert.deepEqual([harness.calls.merge, harness.calls.tpCancel], [[], []], stop);
+      assert.equal(harness.getCollapseRetryAfter(), 0, `${stop}: not a failure`);
+      assert.deepEqual(harness.warnings, [], stop);
+    }
+  });
+
+  it('merges nothing and re-places every cancelled sell when the pass goes inactive during the cancels', async () => {
+    for (const stop of ['setting off', 'engine stopped']) {
+      const replaced = [];
       const harness = makeGoingInactive(stop, {
         bodies: group(), floors,
         over: (goInactive) => ({
-          manualMergeBody: async (id, { targetId, label }) => {
-            merges.push([id, { targetId, label }]);
-            goInactive();
-            return { success: true, message: 'merged' };
-          },
+          // All three cancels are out before the first one answers.
+          cancelBodyTpOrder: async () => { await null; goInactive(); return { cancelled: true }; },
+          core: { placeBodyTp: async (b) => { replaced.push(b.id); b.tpOrderId = `tp-new-${b.id}`; return true; } },
         }),
       });
 
       const result = await harness.runRecoveryPass();
 
-      assert.deepEqual(merges, [['a', MERGE]], `${stop}: c is not merged`);
-      assert.deepEqual(result.collapsed, { source: 'ema200h', targetId: 'b', mergeIds: ['a'] }, stop);
-      assert.equal(harness.getCollapseRetryAfter(), 0, `${stop}: not a failure`);
-      assert.deepEqual(harness.warnings, [], stop);
+      assert.equal(result.collapsed, null, stop);
+      assert.deepEqual(ids(harness.core), ['a', 'b', 'c', 'd'], stop);
+      assert.deepEqual(replaced.sort(), ['a', 'b', 'c'], stop);
     }
   });
 
@@ -550,157 +617,105 @@ describe('collapse phase', () => {
     Object.assign(b, { manualTpPct: 2.5, tpOrderId: `tp-${b.id}-manual`, tpPrice: 53300 });
   };
 
-  it('does not merge a member that gained a manual target between merges', async () => {
-    const bodies = group();
-    const c = bodies.find((b) => b.id === 'c');
-    const { runRecoveryPass, calls, getCollapseRetryAfter } = make({
-      bodies, floors,
-      over: {
-        manualMergeBody: async (id, { targetId, label }) => {
-          calls.merge.push([id, { targetId, label }]);
-          // The operator's edit on c completes while a merges.
-          if (id === 'a') setManualTarget(c);
-          return { success: true, message: 'merged' };
+  it('leaves out a member or target given a manual target during the lookups', async () => {
+    for (const [edited, merge] of /** @type {const} */ ([
+      ['c', ['b', ['a'], 'Auto-collapse']],
+      ['b', ['c', ['a'], 'Auto-collapse']],
+    ])) {
+      const bodies = group();
+      const operatorBody = bodies.find((b) => b.id === edited);
+      const { runRecoveryPass, calls, getCollapseRetryAfter } = make({
+        bodies, floors,
+        over: {
+          core: {
+            getAdapter: () => ({
+              getOrder: async (orderId) => {
+                if (orderId === `tp-${edited}`) setManualTarget(operatorBody);
+                return { filledSize: 0 };
+              },
+            }),
+          },
         },
-      },
-    });
+      });
 
-    const events = await captureTradeEvents(async () => {
-      assert.deepEqual((await runRecoveryPass()).collapsed, { source: 'ema200h', targetId: 'b', mergeIds: ['a'] });
-    });
+      await runRecoveryPass();
 
-    assert.deepEqual(calls.merge, [['a', MERGE]], 'c keeps the target the operator just set');
-    assert.equal(c.manualTpPct, 2.5);
-    assert.equal(getCollapseRetryAfter(), 0);
-    assert.deepEqual(events.filter((e) => e.type === 'body_auto_collapse').map((e) => e.data.count), [2], 'reports the bodies actually merged');
+      assert.deepEqual(calls.merge, [merge], edited);
+      assert.equal(operatorBody.tpOrderId, `tp-${edited}-manual`, 'keeps the sell the operator just set');
+      assert.equal(operatorBody.manualTpPct, 2.5);
+      assert.equal(getCollapseRetryAfter(), 0);
+    }
   });
 
-  it('stops the group without a backoff when its target no longer qualifies', async () => {
-    const bodies = group();
-    const target = bodies.find((b) => b.id === 'b');
-    const warnings = [];
-    const { runRecoveryPass, calls, getCollapseRetryAfter } = make({
-      bodies, floors,
+  it('gives the merge callbacks that accept only settled, free bodies on the group source while active', async () => {
+    let opts;
+    const gated = new Set();
+    const inFlight = new Set();
+    const { runRecoveryPass, core } = make({
+      bodies: group(), floors,
       over: {
-        core: { logger: { info: () => {}, warn: (m) => warnings.push(m) } },
-        manualMergeBody: async (id, { targetId, label }) => {
-          calls.merge.push([id, { targetId, label }]);
-          setManualTarget(target);
-          return { success: true, message: 'merged' };
-        },
+        tpPlacementInFlight: inFlight,
+        core: { orphanGate: { blocks: (id) => gated.has(id) } },
+        batchRollupBodies: async (o) => { opts = o; return { mergedIds: [], refusal: null, unsold: false }; },
       },
     });
+    await runRecoveryPass();
 
-    const result = await runRecoveryPass();
-
-    assert.deepEqual(calls.merge, [['a', MERGE]]);
-    assert.deepEqual(result.collapsed, { source: 'ema200h', targetId: 'b', mergeIds: ['a'] });
-    assert.equal(getCollapseRetryAfter(), 0);
-    assert.deepEqual(warnings, []);
+    const [a] = core.positionState.celestialBodies;
+    const refused = [
+      { ...a, manualTpPct: 2.5 },
+      { ...a, tpOrderId: null },
+      { ...a, recovery: rec({ source: 'ema50d' }) },
+      { ...a, recovery: rec({ reshapePending: true }) },
+      { ...a, pendingTpCancelExecution: { orderId: 'tp-a', filledSize: 0.001 } },
+    ];
+    for (const eligible of [opts.isTargetEligible, opts.isSourceEligible]) {
+      assert.equal(eligible(a), true);
+      assert.deepEqual(refused.map(eligible), refused.map(() => false));
+      gated.add('a');
+      assert.equal(eligible(a), false, 'orphan-gated');
+      gated.clear();
+      inFlight.add('a');
+      assert.equal(eligible(a), false, 'TP placement in flight');
+      inFlight.clear();
+    }
+    assert.equal(opts.canContinue(), true);
+    core.config.recoveryTargetsEnabled = false;
+    assert.equal(opts.canContinue(), false);
   });
 
-  it('passes deferPlacement: true, allows deferred target state across merges, and places one capped TP in finally', async () => {
-    const bodies = group();
-    const target = bodies.find((b) => b.id === 'b');
-    const mergeOpts = [];
+  it('places one sell on the merged body, capped at the price of the target sell', async () => {
     const placedCaps = [];
     const { runRecoveryPass, calls, getCollapseRetryAfter } = make({
-      bodies, floors,
+      bodies: group(), floors,
       over: {
-        manualMergeBody: async (id, opts) => {
-          mergeOpts.push([id, opts.deferPlacement]);
-          assert.equal(opts.canBegin(), true, `canBegin must hold for ${id}`);
-          bodies.splice(bodies.findIndex((b) => b.id === id), 1);
-          target.tpOrderId = null;
-          target.tpPrice = 0;
-          target.recovery = { ...target.recovery, reshapePending: true };
-          return { success: true, message: 'merged' };
-        },
-        placeBodyTpWithRetry: async (b, context) => {
-          calls.placeRetry.push([b.id, context]);
+        placeBodyTpWithRetry: async (b) => {
           placedCaps.push(b._maxTpPct);
-          b.tpOrderId = 'tp-combined';
-          b.tpPrice = 56500;
-          delete b.recovery.reshapePending;
+          Object.assign(b, { tpOrderId: 'tp-combined', tpPrice: 56500 });
           return true;
         },
       },
     });
 
-    const events = await captureTradeEvents(async () => {
-      const result = await runRecoveryPass();
-      assert.deepEqual(result.collapsed, { source: 'ema200h', targetId: 'b', mergeIds: ['a', 'c'] });
-    });
+    const events = await captureTradeEvents(runRecoveryPass);
 
-    assert.deepEqual(mergeOpts, [['a', true], ['c', true]]);
     assert.deepEqual(calls.placeRetry, [['b', 'Auto-collapse']]);
-    assert.equal(calls.saves, 1);
     assert.ok(Math.abs(placedCaps[0] - (56500 / 52000 - 1) * 100) < 1e-9);
     assert.equal(getCollapseRetryAfter(), 0);
     assert.deepEqual(events.filter((e) => e.type === 'body_auto_collapse').map((e) => e.data.tpPrice), [56500]);
   });
 
-  it('backs off five minutes if finally TP placement leaves the target without a tpOrderId', async () => {
-    const bodies = group();
-    const target = bodies.find((b) => b.id === 'b');
+  it('backs off five minutes when the merged sell could not be placed', async () => {
     const { runRecoveryPass, calls, getCollapseRetryAfter } = make({
-      bodies, floors,
-      over: {
-        manualMergeBody: async (id) => {
-          bodies.splice(bodies.findIndex((b) => b.id === id), 1);
-          target.tpOrderId = null;
-          target.tpPrice = 0;
-          return { success: true, message: 'merged' };
-        },
-        placeBodyTpWithRetry: async (b, context) => {
-          calls.placeRetry.push([b.id, context]);
-          return false;
-        },
-      },
+      bodies: group(), floors,
+      over: { placeBodyTpWithRetry: async () => false },
     });
 
     const result = await runRecoveryPass();
 
     assert.deepEqual(result.collapsed, { source: 'ema200h', targetId: 'b', mergeIds: ['a', 'c'] });
     assert.deepEqual(calls.placeRetry, [['b', 'Auto-collapse']]);
-    assert.equal(calls.saves, 1);
     assert.equal(getCollapseRetryAfter(), 1_300_000);
-  });
-
-  it('stops later merges when orphanGate blocks the deferred target mid-collapse and still runs finally placement', async () => {
-    const bodies = group();
-    const target = bodies.find((b) => b.id === 'b');
-    let gated = false;
-    const { runRecoveryPass, calls, getCollapseRetryAfter } = make({
-      bodies, floors,
-      over: {
-        core: { orphanGate: { blocks: (id) => gated && id === 'b' } },
-        manualMergeBody: async (id, { targetId, label }) => {
-          calls.merge.push([id, { targetId, label }]);
-          bodies.splice(bodies.findIndex((b) => b.id === id), 1);
-          target.tpOrderId = null;
-          target.tpPrice = 0;
-          target.recovery = { ...target.recovery, reshapePending: true };
-          gated = true;
-          return { success: true, message: 'merged' };
-        },
-        placeBodyTpWithRetry: async (b, context) => {
-          calls.placeRetry.push([b.id, context]);
-          b.tpOrderId = 'tp-protected';
-          b.tpPrice = 56500;
-          return true;
-        },
-      },
-    });
-
-    const result = await runRecoveryPass();
-
-    assert.deepEqual(calls.merge, [['a', MERGE]], 'c is not merged after orphanGate blocks b');
-    assert.deepEqual(result.collapsed, { source: 'ema200h', targetId: 'b', mergeIds: ['a'] });
-    assert.deepEqual(calls.placeRetry, [['b', 'Auto-collapse']]);
-    assert.equal(calls.saves, 1);
-    assert.equal(target.tpOrderId, 'tp-protected');
-    assert.equal(getCollapseRetryAfter(), 0);
   });
 
   it('adopts floor in place when EMA falls below floor within retargetPct and prevents invalid auto-collapse', async () => {
@@ -775,33 +790,30 @@ describe('events', () => {
   it('announces an adopt, a re-target and a collapsed group', async () => {
     const planet = body('planet', { avgPrice: 51405, tpPrice: 57000, costBasis: 5140.5 });
     const satellite = body('satellite', { avgPrice: 49675, tpPrice: 50900 });
-    const bodies = [planet, satellite];
     const { runRecoveryPass } = make({
-      bodies, floors: { planet: 51600, satellite: 49900 },
+      bodies: [planet, satellite], floors: { planet: 51600, satellite: 49900 },
       over: {
         // As the real ones do: placement strands the body at its target, and the
-        // merge removes the source and re-places the merged sell.
+        // merge's placement prices the merged sell.
         core: {
           placeBodyTp: async (b) => {
             Object.assign(b, { tpOrderId: `tp-new-${b.id}`, tpPrice: 56500, recovery: rec({ strandedAt: 1_000_000, updatedAt: 1_000_000 }) });
             return true;
           },
         },
-        manualMergeBody: async (id, { targetId }) => {
-          bodies.splice(bodies.findIndex((b) => b.id === id), 1);
-          bodies.find((b) => b.id === targetId).tpPrice = 56800;
-          return { success: true, message: 'merged' };
-        },
+        placeBodyTpWithRetry: async (b) => { Object.assign(b, { tpOrderId: 'tp-combined', tpPrice: 56800 }); return true; },
       },
     });
 
     const events = await captureTradeEvents(runRecoveryPass);
 
-    assert.deepEqual(events.map((e) => [e.type, e.exchange, e.data]), [
+    assert.deepEqual(events.map((e) => e.type), ['body_recovery_target', 'body_recovery_target', 'body_rollup', 'body_auto_collapse']);
+    const announced = events.filter((e) => e.type !== 'body_rollup');
+    assert.deepEqual(announced.map((e) => [e.type, e.exchange, e.data]), [
       ['body_recovery_target', 'coinbase', { pair: 'BTC-USDC', bodyId: 'planet', tier: 'planet', source: 'ema200h', fromPrice: 57000, toPrice: 57000, kind: 'adopt' }],
       ['body_recovery_target', 'coinbase', { pair: 'BTC-USDC', bodyId: 'satellite', tier: 'planet', source: 'ema200h', fromPrice: 50900, toPrice: 56500, kind: 'retarget' }],
       ['body_auto_collapse', 'coinbase', { pair: 'BTC-USDC', count: 2, source: 'ema200h', targetBodyId: 'planet', tpPrice: 56800 }],
     ]);
-    for (const event of events) assert.match(event.message, /200h EMA/);
+    for (const event of announced) assert.match(event.message, /200h EMA/);
   });
 });

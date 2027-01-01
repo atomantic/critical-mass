@@ -12,7 +12,7 @@
  * while a fill is being handled (#3166).
  *
  * Merge reentrancy uses AsyncLocalStorage so a nested call from the same
- * holder (collapse-all → per-body merge) runs through, while a concurrent
+ * holder runs through, while a concurrent
  * second holder is refused. A depth counter would treat overlapping awaits
  * as the same holder.
  *
@@ -223,7 +223,7 @@ const createEngineLocks = (opts = {}) => {
 
   /**
    * Acquire the merge lock for `fn`. Reentrant: a nested call from the same
-   * holder runs `fn` directly (collapse-all wrapping per-body merges).
+   * holder runs `fn` directly.
    * Never waits on fills. With `refuseDuringFill` it is refused while one is
    * being handled: that fill may be about to place a take-profit for a body
    * the merge removes (#3166). A nested call ignores fills still waiting on

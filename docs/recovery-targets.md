@@ -73,12 +73,13 @@ Each pass, after re-places, `pickCollapseGroup` takes eligible bodies with a res
 groups them by source, and picks one group of at least two (lowest current target first). The member with the largest `costBasis` (ties: lower id) is the
 merge target; the others merge into it, smallest cost first. Different floors are different targets, so floor bodies never merge.
 
-The collapse runs under one `withMergeLock` hold through `manualMergeBody(id, { targetId, label: 'Auto-collapse' })`. Inside the hold each member's TP is looked up
-with `getOrder`; unknown or partially filled members are dropped and the group is re-picked. Before each merge the target and the member are re-checked: eligible
-(as above) with a settled target (no pending reshape) on the group's source. A member that no longer qualifies (for example, the operator just set its target by hand)
-is skipped; a target that no longer qualifies stops the group. Any failed merge stops the group and sets a 5-minute backoff.
-A busy lock (or `isMutatingPosition()`), a target that no longer qualifies or a pass that is no longer active (see Pass wiring) skips or stops the collapse with no backoff.
-`body_auto_collapse` reports only the bodies actually merged. The merged body's TP is re-placed by the merge primitive with the capped recompute. P&L is untouched: merges go only through `_mergeBodyImpl` / `manualMergeBody`.
+The collapse runs under one `withMergeLock` hold. Inside the hold each member's TP is looked up with `getOrder`; unknown or partially filled members are
+dropped and the group is re-picked. The group is then merged by one `batchRollupBodies` call, the merge every roll-up uses. It re-checks the target and each
+member before it cancels their TPs: eligible (as above) with a settled target (no pending reshape) on the group's source. A member that no longer qualifies
+(for example, the operator just set its target by hand) is left out; a target that no longer qualifies stops the group. A refused merge or a sell that could
+not be placed sets a 5-minute backoff. A busy lock (or `isMutatingPosition()`), a target that no longer qualifies before the cancels, or a pass that is no
+longer active (see Pass wiring) before the cancels skips the collapse with no backoff.
+`body_auto_collapse` reports only the bodies actually merged. The merged body's TP is re-placed by the merge with the capped recompute. P&L is untouched: merges go only through `batchRollupBodies`.
 
 ## `planBodyTp` precedence
 
@@ -130,8 +131,9 @@ whichever side the save changes, with "Recovery Targets needs Macro Regime: turn
   and `placeBodyTp` only if the cancel returned `cancelled`. State is saved if anything changed.
 - **Collapse phase**: one group per pass under the merge lock, as above.
 - **Mid-pass re-checks**: every exchange call awaits, so the pass re-checks that it is still active (`recoveryTargetsEnabled === true` and the engine running)
-  before each body, before the collapse and before each merge. Once inactive it stops quietly: no backoff, no warning. A sell the pass already cancelled
-  is still re-placed, so no body is left without a TP.
+  before each body and before the collapse, and the merge re-checks it around its exchange calls. Once inactive before the cancels it stops quietly: no
+  backoff, no warning. Inactive during the cancels, the merge is refused and sets the backoff. A sell the pass already cancelled is still re-placed, so no
+  body is left without a TP.
 
 ## Dry-run inertness
 
