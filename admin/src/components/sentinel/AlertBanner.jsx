@@ -1,17 +1,20 @@
 import RetryBanner from '../ui/RetryBanner'
 import Button from '../ui/Button'
 import { plural } from '../../utils/plural.mjs'
-import { useState, useCallback, useEffect, useLayoutEffect, useRef } from 'react'
+import { countExposedRunningFunds } from '../../utils/sentinelFundMatcher.mjs'
+import { useState, useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import { Link } from '../../lib/router'
 import { apiPost } from '../../utils/apiClient'
 import { useSentinelContext } from './SentinelContext'
 import SentinelProvider from './SentinelProvider'
 
+const EMPTY_FUNDS = Object.freeze([])
+
 /**
  * Compact alert banner shown globally when critical/warning sentinel alerts are active.
  * Keyboard-accessible link that navigates to /sentinel.
  */
-function AlertBannerContent() {
+function AlertBannerContent({ funds = EMPTY_FUNDS }) {
   const { banner, registerBanner, subscribeBannerData } = useSentinelContext()
   const [dismissError, setDismissError] = useState(null)
   const [politeAnnouncement, setPoliteAnnouncement] = useState({ text: '', revision: 0 })
@@ -175,6 +178,10 @@ function AlertBannerContent() {
   const headlineText = headline?.title || (hasCritical
     ? 'Critical alert details not loaded.'
     : 'Active alert details unavailable.')
+  const exposedRunningCount = useMemo(
+    () => countExposedRunningFunds(activeAlerts, funds),
+    [activeAlerts, funds],
+  )
 
   return (
     <>
@@ -201,7 +208,18 @@ function AlertBannerContent() {
         {headline && bannerCount > 1 && ` (+${bannerCount - 1} more)`}
         {!headline && bannerCount > 0 && ` (${plural(bannerCount, 'active alert')})`}
       </span>
-      <span className="ml-auto text-xs opacity-75 shrink-0">View details</span>
+      {exposedRunningCount > 0 && (
+        <span
+          className={`ml-auto shrink-0 px-2.5 py-0.5 rounded-full text-xs font-medium border ${
+            hasCritical
+              ? 'bg-red-950/80 text-red-100 border-red-400/40'
+              : 'bg-yellow-950/80 text-yellow-100 border-yellow-400/40'
+          }`}
+        >
+          {plural(exposedRunningCount, 'running fund')} exposed
+        </span>
+      )}
+      <span className={`${exposedRunningCount > 0 ? '' : 'ml-auto '}text-xs opacity-75 shrink-0`}>View details</span>
     </Link>
     {activeAlerts.length > 0 && <Button
       ref={setDismissNode}
@@ -232,14 +250,14 @@ function AlertBannerContent() {
   )
 }
 
-export default function AlertBanner() {
+export default function AlertBanner({ funds = EMPTY_FUNDS } = {}) {
   const context = useSentinelContext()
   if (!context) {
     return (
       <SentinelProvider>
-        <AlertBannerContent />
+        <AlertBannerContent funds={funds} />
       </SentinelProvider>
     )
   }
-  return <AlertBannerContent />
+  return <AlertBannerContent funds={funds} />
 }

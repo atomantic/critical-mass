@@ -1,0 +1,341 @@
+import React from 'react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { render, screen, waitFor } from '@testing-library/react'
+import {
+  countExposedRunningFunds,
+  fundDashboardPath,
+  matchAlertToFunds,
+} from '../src/utils/sentinelFundMatcher.mjs'
+import { SentinelAlertCard } from '../src/components/sentinel/Dashboard.jsx'
+import AlertBanner from '../src/components/sentinel/AlertBanner.jsx'
+import Overview from '../src/components/Overview.jsx'
+import { FLEET_PREFS_STORAGE_KEY } from '../src/utils/fleetTriage.mjs'
+import { apiGet } from '../src/utils/apiClient'
+import { fakeRealtime } from './fixtures/fakeRealtime'
+import { mockApi } from './fixtures/vitestApi'
+
+vi.mock('../src/lib/router', () => ({
+  Link: ({ to, children, ...props }) => <a href={to} {...props}>{children}</a>,
+}))
+vi.mock('../src/lib/routerContext', async (importOriginal) => ({
+  ...await importOriginal(),
+  useNavigate: () => vi.fn(),
+}))
+vi.mock('../src/utils/apiClient', () => ({
+  apiGet: vi.fn(),
+  apiPost: vi.fn(),
+  apiPut: vi.fn(),
+  apiDelete: vi.fn(),
+  describeMutationFailure: vi.fn(() => 'Request failed'),
+}))
+vi.mock('../src/components/AddFundModal', () => ({ default: () => null }))
+vi.mock('../src/components/ClosedFundCard', () => ({ default: () => null }))
+vi.mock('../src/components/icons', () => ({ ExternalLink: () => null, Pause: () => null, Play: () => null }))
+vi.mock('../src/components/celestial/CelestialVisualization', () => ({
+  default: () => <div data-testid="celestial-visualization" />,
+}))
+
+const SAMPLE_FUNDS = [
+  { name: 'coinbase', pair: 'BTC-USDC', regimeRunning: true, lifecycle: 'active' },
+  { name: 'coinbase', pair: 'ETH-USDC', regimeRunning: true, lifecycle: 'active' },
+  { name: 'gemini', pair: 'BTCUSD', regimeRunning: false, lifecycle: 'active' },
+  { name: 'cryptocom', pair: 'SOL_USD', regimeRunning: true, lifecycle: 'active' },
+  { name: 'cryptocom', pair: 'CRO_USD', regimeRunning: false, lifecycle: 'closed' },
+]
+
+describe('sentinelFundMatcher', () => {
+  it('matches alerts by exchange name (including display names like Crypto.com) and sets single-exchange overviewPath', () => {
+    const coinbaseAlert = {
+      title: 'Coinbase Advanced Trade API experiencing elevated order latency',
+      summary: 'Order placement degraded across spot pairs.',
+      source: 'CoinDesk',
+      category: 'market_event',
+      matchedKeywords: ['outage'],
+    }
+    const result = matchAlertToFunds(coinbaseAlert, SAMPLE_FUNDS)
+    expect(result.scope).toBe('matched')
+    expect(result.funds.map(fundDashboardPath)).toEqual([
+      '/coinbase/BTC-USDC',
+      '/coinbase/ETH-USDC',
+    ])
+    expect(result.matchedExchanges).toEqual(['coinbase'])
+    expect(result.overviewPath).toBe('/?exchange=coinbase')
+    expect(result.runningCount).toBe(2)
+
+    const cryptoComAlert = {
+      title: 'Crypto.com schedules spot maintenance window',
+      summary: 'Brief pause expected.',
+      source: 'Status',
+      category: 'market_event',
+    }
+    const cryptoMatch = matchAlertToFunds(cryptoComAlert, SAMPLE_FUNDS)
+    expect(cryptoMatch.scope).toBe('matched')
+    expect(cryptoMatch.funds.map(fundDashboardPath)).toEqual(['/cryptocom/SOL_USD'])
+    expect(cryptoMatch.overviewPath).toBe('/?exchange=cryptocom')
+  })
+
+  it('uses word-boundary token checks so short asset symbols do not match substrings', () => {
+    const falsePositiveAlert = {
+      title: 'Macro solution consolidates whether crypto methods evolve',
+      summary: 'No specific venue or ticker mentioned in this macro digest.',
+      source: 'CoinDesk',
+      category: 'other',
+      matchedKeywords: ['consolidate', 'macro'],
+    }
+    const noMatch = matchAlertToFunds(falsePositiveAlert, SAMPLE_FUNDS)
+    expect(noMatch.scope).toBe('none')
+    expect(noMatch.funds).toEqual([])
+
+    // USDC must not trigger USD-quoted funds (gemini/BTCUSD, cryptocom/SOL_USD)
+    const usdcAlert = {
+      title: 'USDC issuer publishes monthly reserve attestation',
+      summary: 'Full backing confirmed.',
+      source: 'Reuters',
+      category: 'regulatory',
+      matchedKeywords: ['USDC'],
+    }
+    const usdcMatch = matchAlertToFunds(usdcAlert, SAMPLE_FUNDS)
+    expect(usdcMatch.scope).toBe('matched')
+    expect(usdcMatch.funds.map(fundDashboardPath)).toEqual([
+      '/coinbase/BTC-USDC',
+      '/coinbase/ETH-USDC',
+    ])
+
+    // BTC across multiple exchanges -> overviewPath falls back to unfiltered '/'
+    const btcAlert = {
+      title: 'BTC volatility spikes on ETF flows',
+      summary: 'Large spot volume across venues.',
+      source: 'Bloomberg',
+      category: 'market_event',
+      matchedKeywords: ['BTC'],
+    }
+    const btcMatch = matchAlertToFunds(btcAlert, SAMPLE_FUNDS)
+    expect(btcMatch.scope).toBe('matched')
+    expect(btcMatch.funds.map(fundDashboardPath)).toEqual([
+      '/coinbase/BTC-USDC',
+      '/gemini/BTCUSD',
+    ])
+    expect(btcMatch.overviewPath).toBe('/')
+  })
+
+  it('classifies macro categories with no explicit exchange or asset match as market-wide across active funds', () => {
+    for (const category of ['monetary_policy', 'economic_data', 'geopolitical']) {
+      const alert = {
+        title: 'Central bank signals slower pace of rate cuts',
+        summary: 'Broad risk-asset repricing expected.',
+        source: 'Reuters',
+        category,
+        matchedKeywords: ['rates'],
+      }
+      const result = matchAlertToFunds(alert, SAMPLE_FUNDS)
+      expect(result.scope).toBe('market-wide')
+      // Excludes the closed CRO_USD fund
+      expect(result.funds).toHaveLength(4)
+      expect(result.runningCount).toBe(3)
+      expect(result.overviewPath).toBe('/')
+    }
+  })
+
+  it('deduplicates exposed running funds across multiple alerts', () => {
+    const alerts = [
+      {
+        id: 'a1',
+        title: 'Coinbase API latency',
+        category: 'market_event',
+      },
+      {
+        id: 'a2',
+        title: 'ETH gas fees surge',
+        category: 'market_event',
+      },
+    ]
+    // coinbase/BTC-USDC + coinbase/ETH-USDC (ETH-USDC matched by both, counted once)
+    expect(countExposedRunningFunds(alerts, SAMPLE_FUNDS)).toBe(2)
+
+    // Adding a macro alert brings in cryptocom/SOL_USD (running), excludes gemini/BTCUSD (stopped) and closed CRO_USD
+    const withMacro = [
+      ...alerts,
+      { id: 'a3', title: 'Federal Reserve holds rates steady', category: 'monetary_policy' },
+    ]
+    expect(countExposedRunningFunds(withMacro, SAMPLE_FUNDS)).toBe(3)
+
+    // Empty funds returns 0
+    expect(countExposedRunningFunds(withMacro, [])).toBe(0)
+  })
+})
+
+describe('SentinelAlertCard inline Affected funds strip', () => {
+  it('renders clickable matched fund chips with status and exchange-filtered View in Overview link', () => {
+    const alert = {
+      id: 'a1',
+      severity: 'critical',
+      category: 'market_event',
+      source: 'CoinDesk',
+      title: 'Coinbase Advanced Trade API experiencing elevated order latency',
+      summary: 'Order placement endpoints are degraded.',
+      suggestedAction: 'Monitor open Coinbase orders.',
+      publishedAt: Date.now() - 120_000,
+    }
+    render(<SentinelAlertCard alert={alert} funds={SAMPLE_FUNDS} onDismiss={() => {}} />)
+
+    expect(screen.getByText('Affected funds:')).toBeTruthy()
+    const btcLink = screen.getByRole('link', { name: 'coinbase / BTC-USDC · Running' })
+    const ethLink = screen.getByRole('link', { name: 'coinbase / ETH-USDC · Running' })
+    const overviewLink = screen.getByRole('link', { name: /View in Overview/ })
+
+    expect(btcLink.getAttribute('href')).toBe('/coinbase/BTC-USDC')
+    expect(ethLink.getAttribute('href')).toBe('/coinbase/ETH-USDC')
+    expect(overviewLink.getAttribute('href')).toBe('/?exchange=coinbase')
+  })
+
+  it('caps inline fund chips at 4 with a +N more overflow link to the filtered overview', () => {
+    const manyCoinbaseFunds = [
+      { name: 'coinbase', pair: 'BTC-USDC', regimeRunning: true, lifecycle: 'active' },
+      { name: 'coinbase', pair: 'ETH-USDC', regimeRunning: true, lifecycle: 'active' },
+      { name: 'coinbase', pair: 'SOL-USDC', regimeRunning: true, lifecycle: 'active' },
+      { name: 'coinbase', pair: 'LINK-USDC', regimeRunning: false, lifecycle: 'active' },
+      { name: 'coinbase', pair: 'AVAX-USDC', regimeRunning: false, lifecycle: 'active' },
+      { name: 'coinbase', pair: 'DOGE-USDC', regimeRunning: false, lifecycle: 'active' },
+    ]
+    const alert = {
+      id: 'a2',
+      severity: 'critical',
+      category: 'market_event',
+      source: 'CoinDesk',
+      title: 'Coinbase API degraded',
+      publishedAt: Date.now(),
+    }
+    render(<SentinelAlertCard alert={alert} funds={manyCoinbaseFunds} onDismiss={() => {}} />)
+
+    expect(screen.getByRole('link', { name: 'coinbase / BTC-USDC · Running' })).toBeTruthy()
+    expect(screen.getByRole('link', { name: 'coinbase / ETH-USDC · Running' })).toBeTruthy()
+    expect(screen.getByRole('link', { name: 'coinbase / SOL-USDC · Running' })).toBeTruthy()
+    expect(screen.getByRole('link', { name: 'coinbase / AVAX-USDC · Stopped' })).toBeTruthy()
+    expect(screen.queryByRole('link', { name: /LINK-USDC/ })).toBeNull()
+
+    const moreLink = screen.getByRole('link', { name: '+2 more' })
+    expect(moreLink.getAttribute('href')).toBe('/?exchange=coinbase')
+  })
+
+  it('labels macro alerts with no explicit match as Market-wide and links to fleet overview', () => {
+    const alert = {
+      id: 'a3',
+      severity: 'warning',
+      category: 'monetary_policy',
+      source: 'Reuters',
+      title: 'Federal Reserve signals slower pace of rate cuts',
+      suggestedAction: 'Review leverage and volatility exposure across active funds.',
+      publishedAt: Date.now(),
+    }
+    render(<SentinelAlertCard alert={alert} funds={SAMPLE_FUNDS} onDismiss={() => {}} />)
+
+    expect(screen.getByText('Affected funds:')).toBeTruthy()
+    expect(screen.getByText('Market-wide (4 active funds)')).toBeTruthy()
+    expect(screen.getByRole('link', { name: /View in Overview/ }).getAttribute('href')).toBe('/')
+  })
+})
+
+describe('AlertBanner exposed running funds count', () => {
+  beforeEach(() => {
+    fakeRealtime({ shared: true, startConnected: true })
+  })
+
+  afterEach(() => {
+    vi.clearAllMocks()
+  })
+
+  it('shows deduplicated running fund exposure count when funds are loaded and omits it when no funds are loaded', async () => {
+    const items = [
+      {
+        id: 'c1',
+        title: 'Coinbase API experiencing intermittent 503 errors',
+        severity: 'critical',
+        category: 'market_event',
+        detectedAt: new Date().toISOString(),
+      },
+      {
+        id: 'w1',
+        title: 'ETH staking queue lengthens',
+        severity: 'warning',
+        category: 'market_event',
+        detectedAt: new Date().toISOString(),
+      },
+    ]
+    apiGet.mockImplementation(async (url) => (
+      url.endsWith('/status')
+        ? { ok: true, data: { criticalAlerts: 1, warningAlerts: 1 } }
+        : { ok: true, data: { items, total: items.length, limit: 500, offset: 0 } }
+    ))
+
+    const { rerender } = render(<AlertBanner funds={SAMPLE_FUNDS} />)
+    await screen.findByText('2 running funds exposed')
+    expect(screen.getByRole('link', { name: /View details/ })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Dismiss all (2)' })).toBeTruthy()
+
+    rerender(<AlertBanner funds={[]} />)
+    expect(screen.queryByText(/running fund.*exposed/)).toBeNull()
+  })
+})
+
+describe('Overview ?exchange= URL hydration', () => {
+  beforeEach(() => {
+    localStorage.clear()
+    window.history.replaceState({}, '', '/')
+    fakeRealtime({ shared: true, startConnected: true })
+  })
+
+  afterEach(() => {
+    localStorage.clear()
+    window.history.replaceState({}, '', '/')
+    vi.restoreAllMocks()
+  })
+
+  it('hydrates exchangeFilter from ?exchange= on mount and overrides stored localStorage preference', async () => {
+    localStorage.setItem(FLEET_PREFS_STORAGE_KEY, JSON.stringify({
+      viewMode: 'cards',
+      triageFilter: 'all',
+      exchangeFilter: 'gemini',
+      sortField: 'api',
+      sortDir: 'asc',
+    }))
+    window.history.replaceState({}, '', '/?exchange=Coinbase')
+
+    const funds = [
+      { name: 'coinbase', pair: 'BTC-USDC' },
+      { name: 'gemini', pair: 'BTCUSD' },
+    ]
+    mockApi([
+      'GET /api/coinbase/regime/status?pair=BTC-USDC',
+      'GET /api/gemini/regime/status?pair=BTCUSD',
+    ], async () => Response.json({
+      status: {
+        isRunning: true,
+        health: { mode: 'ACTIVE' },
+        regime: { mode: 'HARVEST' },
+        entryGate: {},
+        positionCoverage: { hasLedgerGap: false },
+        position: { totalAsset: 1, totalCostBasis: 1000, unrealizedPnL: 50, realizedPnL: 100, cyclesCompleted: 5 },
+        market: { lastPrice: 100 },
+        apy: {
+          deployedInPosition: 1000,
+          availableCapital: 200,
+          capitalBasis: 1200,
+          realizedReturn: 100,
+          totalReturn: 150,
+          estimatedApy: 20,
+          elapsedDays: 30,
+          projectionReady: true,
+        },
+        celestial: { bodiesActive: 1, bodies: [{ id: 'sun-1', tier: 'sun', costBasis: 1000 }] },
+      },
+    }))
+
+    render(<Overview funds={funds} fundsLoaded={true} fundsError={null} refreshFunds={() => {}} onAddFund={() => {}} />)
+
+    await waitFor(() => {
+      expect(screen.getByText('1 of 2 active funds shown')).toBeTruthy()
+    })
+    expect(screen.getByRole('link', { name: /BTC-USDC/ })).toBeTruthy()
+    expect(screen.queryByRole('link', { name: /BTCUSD/ })).toBeNull()
+  })
+})

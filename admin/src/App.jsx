@@ -59,7 +59,7 @@ const globalRoutes = [
   { path: routePaths.ai, Page: AIProviders },
   { path: routePaths.updownAnalysis, Page: ScorecardAnalysis },
   { path: routePaths.updown, Page: UpDownDashboard },
-  { path: routePaths.sentinel, Page: SentinelDashboard },
+  { path: routePaths.sentinel, render: props => <SentinelDashboard funds={props.funds} /> },
   { path: routePaths.arbitrage, render: props => <ArbitrageDashboard funds={props.funds} /> },
   { path: routePaths.gateway, Page: GatewayAccess },
   { path: routePaths.gatewayLogs, Page: LogViewer, props: { processName: 'critical-mass' }, title: 'Gateway Logs' },
@@ -416,7 +416,7 @@ function AppContent() {
 
         <SentinelProvider isSentinelRoute={Boolean(matchPath(routePaths.sentinel, location.pathname))}>
         {/* Global Alert Banner */}
-        <AlertBanner />
+        <AlertBanner funds={exchanges} />
 
         {/* Funds that still hold unconverted Simple DCA records */}
         <LegacyDcaBanner />

@@ -28,6 +28,15 @@ import { apiGet, apiPost, apiPut, apiDelete, describeMutationFailure } from '../
 import { formatOperatorErrorText } from '../../utils/formatOperatorError.mjs'
 import { useNotify } from '../useToast'
 import { Link } from '../../lib/router'
+import {
+  MAX_VISIBLE_FUND_CHIPS,
+  fundDashboardPath,
+  getFundExchange,
+  getFundKey,
+  getFundPair,
+  isRunningFund,
+  matchAlertToFunds,
+} from '../../utils/sentinelFundMatcher.mjs'
 import { SENTINEL_EVENTS, alertPageUrl, useSentinelContext } from './SentinelContext'
 import { fetchAlertPages } from './fetchAlertPages'
 import SentinelProvider from './SentinelProvider'
@@ -38,6 +47,7 @@ import {
 } from '../../../../shared/settings-sections.mjs'
 
 const SENTINEL_TAB_IDS = Object.freeze(['alerts', 'settings'])
+const EMPTY_FUNDS = Object.freeze([])
 
 const SEVERITY_COLORS = {
   critical: 'bg-red-900/50 border-red-700 border-l-4 border-l-red-500 text-red-200',
@@ -200,7 +210,7 @@ function SentinelSettings({
   )
 }
 
-function SentinelDashboardContent() {
+function SentinelDashboardContent({ funds = EMPTY_FUNDS }) {
   const {
     status,
     statusError,
@@ -868,6 +878,7 @@ function SentinelDashboardContent() {
         togglingFeed={togglingThisFeed}
         configWriteBlocked={configWriteBlocked}
         onOpenFeedSettings={handleOpenFeedSettings}
+        funds={funds}
       />
     )
   }
@@ -1292,10 +1303,18 @@ export const SentinelAlertCard = memo(function SentinelAlertCard({
   togglingFeed = false,
   configWriteBlocked = false,
   onOpenFeedSettings,
+  funds = EMPTY_FUNDS,
 }) {
   const sourceActive = Boolean(
     alert.source && activeSourceFilter && alert.source.trim().toLowerCase() === activeSourceFilter.trim().toLowerCase(),
   )
+  const fundMatch = useMemo(() => matchAlertToFunds(alert, funds), [alert, funds])
+  const visibleFunds = fundMatch.scope === 'matched'
+    ? fundMatch.funds.slice(0, MAX_VISIBLE_FUND_CHIPS)
+    : EMPTY_FUNDS
+  const overflowFundCount = fundMatch.scope === 'matched'
+    ? Math.max(0, fundMatch.funds.length - MAX_VISIBLE_FUND_CHIPS)
+    : 0
   return (
     <div
       className={`rounded-lg p-4 border ${alert.dismissed ? DARK_SURFACE_TOKENS.mutedAlertSurface : (SEVERITY_COLORS[alert.severity] || SEVERITY_COLORS.info)}`}
@@ -1337,6 +1356,47 @@ export const SentinelAlertCard = memo(function SentinelAlertCard({
           {alert.summary && <p className="text-sm mb-1">{alert.summary}</p>}
           {alert.suggestedAction && (
             <p className="text-sm font-medium mt-1">Action: {alert.suggestedAction}</p>
+          )}
+          {fundMatch.scope !== 'none' && (
+            <div className="flex flex-wrap items-center gap-2 mt-2 text-xs">
+              <span className="text-gray-400 font-medium">Affected funds:</span>
+              {fundMatch.scope === 'matched' ? (
+                <>
+                  {visibleFunds.map((fund) => {
+                    const exchange = getFundExchange(fund)
+                    const pair = getFundPair(fund)
+                    const running = isRunningFund(fund)
+                    return (
+                      <Link
+                        key={getFundKey(fund)}
+                        to={fundDashboardPath(fund)}
+                        className="inline-flex items-center px-2.5 py-1 rounded-sm bg-blue-950/60 hover:bg-blue-900/70 text-blue-200 border border-blue-700/60 font-medium transition-colors"
+                      >
+                        {`${exchange} / ${pair} · ${running ? 'Running' : 'Stopped'}`}
+                      </Link>
+                    )
+                  })}
+                  {overflowFundCount > 0 && (
+                    <Link
+                      to={fundMatch.overviewPath}
+                      className="inline-flex items-center px-2.5 py-1 rounded-sm bg-gray-800/80 hover:bg-gray-700 text-gray-200 border border-gray-600/70 font-medium transition-colors"
+                    >
+                      {`+${overflowFundCount} more`}
+                    </Link>
+                  )}
+                </>
+              ) : (
+                <span className="text-gray-200">
+                  {`Market-wide (${plural(fundMatch.funds.length, 'active fund')})`}
+                </span>
+              )}
+              <Link
+                to={fundMatch.overviewPath}
+                className="text-gray-300 hover:text-white underline-offset-2 hover:underline ml-1 transition-colors"
+              >
+                View in Overview →
+              </Link>
+            </div>
           )}
           {alert.matchedKeywords?.length > 0 && (
             <div className="flex gap-1.5 mt-1.5 flex-wrap">
@@ -1404,14 +1464,14 @@ export const SentinelAlertCard = memo(function SentinelAlertCard({
   )
 })
 
-export default function SentinelDashboard() {
+export default function SentinelDashboard({ funds = EMPTY_FUNDS } = {}) {
   const context = useSentinelContext()
   if (!context) {
     return (
       <SentinelProvider isSentinelRoute>
-        <SentinelDashboardContent />
+        <SentinelDashboardContent funds={funds} />
       </SentinelProvider>
     )
   }
-  return <SentinelDashboardContent />
+  return <SentinelDashboardContent funds={funds} />
 }
