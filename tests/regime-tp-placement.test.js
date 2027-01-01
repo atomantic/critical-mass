@@ -333,16 +333,125 @@ describe('createTpPlacement (issue #1980)', () => {
   });
 
   it('stops before the next body once yieldWhile turns true', async () => {
-    const { api, calls, positionState } = make();
+    const { api, calls, positionState, live } = make();
     const first = body('buy-1', 0.4, 100);
     const second = body('buy-2', 0.4, 100);
     positionState.celestialBodies = [first, second];
     let yieldNow = false;
-    const placing = api.placeTakeProfitOrder({ yieldWhile: () => yieldNow });
-    yieldNow = true;
-    await placing;
+    const basePlace = live.orderExecutor.placeBodyTpOrder;
+    live.orderExecutor = {
+      ...live.orderExecutor,
+      placeBodyTpOrder: async (sellQty, tpPrice, bodyId, avgPrice, opts) => {
+        yieldNow = true;
+        return basePlace(sellQty, tpPrice, bodyId, avgPrice, opts);
+      },
+    };
+    await api.placeTakeProfitOrder({ yieldWhile: () => yieldNow });
     assert.deepEqual(calls.filter((call) => call[0] === 'placeBodyTpOrder').map((call) => call[3]), [first.id]);
     assert.equal(second.tpOrderId, null);
+  });
+
+  it('placeTakeProfitOrder runs missing body placements in parallel capped at concurrency 5', async () => {
+    const { api, positionState, live } = make();
+    const bodies = Array.from({ length: 8 }, (_, i) => body(`buy-par-${i}`, 0.4, 100));
+    positionState.celestialBodies = bodies;
+    let inFlight = 0;
+    let maxInFlight = 0;
+    live.orderExecutor = {
+      ...live.orderExecutor,
+      placeBodyTpOrder: async (_sellQty, _tpPrice, bodyId, _avgPrice, opts) => {
+        inFlight += 1;
+        maxInFlight = Math.max(maxInFlight, inFlight);
+        await new Promise((r) => setTimeout(r, 15));
+        inFlight -= 1;
+        const orderId = `tp-${bodyId}`;
+        if (opts.onAccepted) opts.onAccepted({ orderId });
+        return { success: true, orderId };
+      },
+    };
+
+    await api.placeTakeProfitOrder();
+
+    assert.equal(maxInFlight, 5, `expected max concurrency 5, got ${maxInFlight}`);
+    for (const b of bodies) {
+      assert.equal(b.tpOrderId, `tp-${b.id}`);
+    }
+  });
+
+  it('placeTakeProfitOrder skips unstarted bodies when yieldWhile turns true mid-wave', async () => {
+    const { api, positionState, live } = make();
+    const bodies = Array.from({ length: 8 }, (_, i) => body(`buy-yield-${i}`, 0.4, 100));
+    positionState.celestialBodies = bodies;
+    let yieldNow = false;
+    const started = [];
+    /** @type {PromiseWithResolvers<void>} */
+    const gate = Promise.withResolvers();
+    live.orderExecutor = {
+      ...live.orderExecutor,
+      placeBodyTpOrder: async (_sellQty, _tpPrice, bodyId, _avgPrice, opts) => {
+        started.push(bodyId);
+        await gate.promise;
+        const orderId = `tp-${bodyId}`;
+        if (opts.onAccepted) opts.onAccepted({ orderId });
+        return { success: true, orderId };
+      },
+    };
+
+    const placing = api.placeTakeProfitOrder({ yieldWhile: () => yieldNow });
+    await Promise.resolve();
+    assert.equal(started.length, 5, 'first wave of 5 workers is in flight');
+    yieldNow = true;
+    gate.resolve();
+    await placing;
+
+    assert.equal(started.length, 5, 'unstarted bodies 5..7 are skipped once yieldWhile is true');
+    for (let i = 0; i < 5; i++) assert.equal(bodies[i].tpOrderId, `tp-${bodies[i].id}`);
+    for (let i = 5; i < 8; i++) assert.equal(bodies[i].tpOrderId, null);
+  });
+
+  it('placeTakeProfitOrder drains in-flight workers and rethrows firstError on unexpected rejection', async () => {
+    const bodies = Array.from({ length: 8 }, (_, i) => body(`buy-err-${i}`, 0.4, 100));
+    const { api, positionState, live } = make({
+      fillLedger: {
+        annotateFillsByOrderIds: (_ids, annotation) => {
+          if (annotation.bodyId === bodies[1].id) {
+            throw new Error('boom-tp-placement');
+          }
+        },
+        getCurrentCycleFills: () => [],
+      },
+    });
+    positionState.celestialBodies = bodies;
+    const started = [];
+    const settled = [];
+    /** @type {PromiseWithResolvers<void>} */
+    const gate = Promise.withResolvers();
+    live.orderExecutor = {
+      ...live.orderExecutor,
+      placeBodyTpOrder: async (_sellQty, _tpPrice, bodyId, _avgPrice, opts) => {
+        started.push(bodyId);
+        if (bodyId === bodies[1].id) {
+          await new Promise((r) => setTimeout(r, 5));
+          const orderId = `tp-${bodyId}`;
+          if (opts.onAccepted) opts.onAccepted({ orderId });
+          return { success: true, orderId };
+        }
+        await gate.promise;
+        settled.push(bodyId);
+        const orderId = `tp-${bodyId}`;
+        if (opts.onAccepted) opts.onAccepted({ orderId });
+        return { success: true, orderId };
+      },
+    };
+
+    const placing = api.placeTakeProfitOrder();
+    await new Promise((r) => setTimeout(r, 20));
+    assert.equal(started.length, 5, 'only first wave of 5 workers started');
+    gate.resolve();
+
+    await assert.rejects(placing, /boom-tp-placement/);
+    assert.equal(settled.length, 4, 'all 4 non-failing in-flight workers drained cleanly');
+    assert.equal(started.length, 5, 'unstarted bodies 5..7 were not dispatched');
   });
 });
 

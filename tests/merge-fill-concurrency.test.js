@@ -1343,18 +1343,23 @@ describe('TP safety net and roll-ups across awaits (review round 1)', () => {
   const placedFor = [];
   beforeEach(() => { placedFor.length = 0; });
 
-  /** Executor whose TP placement for `heldBody` waits on a gate. */
-  const gatedExecutor = (heldBody, gate, started, over = {}) => ({
-    placeBodyTpOrder: async (_qty, _price, bodyId) => {
-      if (bodyId === heldBody) {
-        started.resolve();
-        await gate.promise;
-      }
-      placedFor.push(bodyId);
-      return { success: true, orderId: `tp-await-${bodyId}-${placedFor.length}` };
-    },
-    ...over,
-  });
+  /** Executor whose TP placement for `heldBody` (one id or an array of ids) waits on a gate. */
+  const gatedExecutor = (heldBody, gate, started, over = {}) => {
+    const held = new Set(Array.isArray(heldBody) ? heldBody : [heldBody]);
+    let startedCount = 0;
+    return {
+      placeBodyTpOrder: async (_qty, _price, bodyId) => {
+        if (held.has(bodyId)) {
+          startedCount += 1;
+          if (startedCount >= held.size) started.resolve();
+          await gate.promise;
+        }
+        placedFor.push(bodyId);
+        return { success: true, orderId: `tp-await-${bodyId}-${placedFor.length}` };
+      },
+      ...over,
+    };
+  };
 
   it('a merge that starts while the pass awaits body A, and is still running when A returns, gets no TP for its source', async () => {
     /** @type {PromiseWithResolvers<void>} */
@@ -1365,9 +1370,15 @@ describe('TP safety net and roll-ups across awaits (review round 1)', () => {
     const targetCancel = Promise.withResolvers();
     /** @type {PromiseWithResolvers<void>} */
     const targetCancelStarted = Promise.withResolvers();
+    // Fill the bounded-concurrency wave (5 workers) so await-src sits queued behind it.
+    const waveIds = ['await-a0', 'await-a1', 'await-a2', 'await-a3', 'await-a4'];
     const eng = makeEngine({
-      bodies: [makeBody('await-a', 49000, 0.01, null), makeBody('await-src', 50000, 0.01, null), makeBody('await-tgt', 51000, 0.02, 'tp-await-tgt')],
-      executor: gatedExecutor('await-a', gateA, startedA, {
+      bodies: [
+        ...waveIds.map((id, i) => makeBody(id, 49000 + i * 10, 0.01, null)),
+        makeBody('await-src', 50000, 0.01, null),
+        makeBody('await-tgt', 51000, 0.02, 'tp-await-tgt'),
+      ],
+      executor: gatedExecutor(waveIds, gateA, startedA, {
         cancelBodyTpOrder: async (bodyId) => {
           if (bodyId === 'await-tgt') {
             targetCancelStarted.resolve();
@@ -1385,11 +1396,11 @@ describe('TP safety net and roll-ups across awaits (review round 1)', () => {
 
     gateA.resolve();
     await pass;
-    assert.deepEqual(placedFor, ['await-a'], 'the pass stops once a merge is mutating the position');
+    assert.deepEqual([...placedFor].sort(), [...waveIds].sort(), 'the pass stops once a merge is mutating the position');
 
     targetCancel.resolve();
     assert.equal((await merge).success, true);
-    assert.deepEqual(placedFor, ['await-a', 'await-tgt'], 'only the merged body gets a TP');
+    assert.deepEqual([...placedFor].sort(), [...waveIds, 'await-tgt'].sort(), 'only the merged body gets a TP');
   });
 
   it('a body the merge removed while the pass awaited another body is skipped, not given a TP', async () => {
@@ -1397,9 +1408,15 @@ describe('TP safety net and roll-ups across awaits (review round 1)', () => {
     const gateA = Promise.withResolvers();
     /** @type {PromiseWithResolvers<void>} */
     const startedA = Promise.withResolvers();
+    // Fill the bounded-concurrency wave (5 workers) so gone-src sits queued behind it.
+    const waveIds = ['gone-a0', 'gone-a1', 'gone-a2', 'gone-a3', 'gone-a4'];
     const eng = makeEngine({
-      bodies: [makeBody('gone-a', 49000, 0.01, null), makeBody('gone-src', 50000, 0.01, null), makeBody('gone-tgt', 51000, 0.02, 'tp-gone-tgt')],
-      executor: gatedExecutor('gone-a', gateA, startedA),
+      bodies: [
+        ...waveIds.map((id, i) => makeBody(id, 49000 + i * 10, 0.01, null)),
+        makeBody('gone-src', 50000, 0.01, null),
+        makeBody('gone-tgt', 51000, 0.02, 'tp-gone-tgt'),
+      ],
+      executor: gatedExecutor(waveIds, gateA, startedA),
     });
 
     const pass = eng._test.ensureTakeProfitPlaced();
@@ -1410,7 +1427,7 @@ describe('TP safety net and roll-ups across awaits (review round 1)', () => {
 
     gateA.resolve();
     await pass;
-    assert.deepEqual(placedFor, ['gone-tgt', 'gone-a'], 'the removed source is never given a TP');
+    assert.deepEqual([...placedFor].sort(), [...waveIds, 'gone-tgt'].sort(), 'the removed source is never given a TP');
   });
 
   it('a roll-up is refused while a TP placement for its source or target is in flight', async () => {
@@ -1535,13 +1552,21 @@ describe('TP safety net runs after each reconcile pass (#2486)', () => {
     /** @type {PromiseWithResolvers<void>} */
     const started = Promise.withResolvers();
     const attempts = [];
+    // Fill the bounded-concurrency wave (5 workers) so ov-b sits queued behind it.
+    const waveIds = ['ov-a0', 'ov-a1', 'ov-a2', 'ov-a3', 'ov-a4'];
+    const waveSet = new Set(waveIds);
+    let startedCount = 0;
     const eng = makeEngine({
-      bodies: [makeBody('ov-a', 49000, 0.01, null), makeBody('ov-b', 50000, 0.01, null)],
+      bodies: [
+        ...waveIds.map((id, i) => makeBody(id, 49000 + i * 10, 0.01, null)),
+        makeBody('ov-b', 50000, 0.01, null),
+      ],
       executor: {
         placeBodyTpOrder: async (_qty, _price, bodyId) => {
           attempts.push(bodyId);
-          if (bodyId === 'ov-a') {
-            started.resolve();
+          if (waveSet.has(bodyId)) {
+            startedCount += 1;
+            if (startedCount >= waveSet.size) started.resolve();
             await gate.promise;
           }
           return { success: true, orderId: `tp-ov-${bodyId}` };
@@ -1549,7 +1574,7 @@ describe('TP safety net runs after each reconcile pass (#2486)', () => {
       },
     });
 
-    // The metrics-path pass is mid-placement for the first body...
+    // The metrics-path pass is mid-placement for the first wave...
     const metricsPass = eng._test.ensureTakeProfitPlaced();
     await started.promise;
 
@@ -1558,14 +1583,14 @@ describe('TP safety net runs after each reconcile pass (#2486)', () => {
     t.mock.timers.tick(eng._getConfig().reconcileIntervalMs);
     await settle(() => !eng._test.getFlags().reconcileInProgress);
     await settle();
-    assert.deepEqual(attempts, ['ov-a'], 'the reconcile-path call does not start a second pass');
+    assert.deepEqual(attempts, waveIds, 'the reconcile-path call does not start a second pass');
 
     gate.resolve();
     await metricsPass;
-    assert.deepEqual(attempts, ['ov-a', 'ov-b'], 'one placement per body');
+    assert.deepEqual(attempts, [...waveIds, 'ov-b'], 'one placement per body');
 
     await eng._test.ensureTakeProfitPlaced();
-    assert.deepEqual(attempts, ['ov-a', 'ov-b'], 'nothing left without a TP');
+    assert.deepEqual(attempts, [...waveIds, 'ov-b'], 'nothing left without a TP');
   });
 
   it('still warns after 10 minutes while a merge genuinely holds the lock across reconcile and metrics ticks', async (t) => {

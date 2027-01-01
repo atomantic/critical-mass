@@ -318,6 +318,130 @@ describe('re-place phase', () => {
       assert.equal(harness.calls.saves, 1, `${stop}: the re-place is saved`);
     }
   });
+
+  it('retargets bodies in bounded parallel (max 5) and preserves input order in adopted/retargeted', async () => {
+    // 8 bodies: b0 and b4 adopt in place; the other 6 cancel-and-replace with
+    // staggered delays so later bodies finish before earlier ones.
+    const bodies = [
+      body('b0', { avgPrice: 51405, tpPrice: 57000, costBasis: 5140.5 }),
+      body('b1', { avgPrice: 49675, tpPrice: 50900 }),
+      body('b2', { avgPrice: 49675, tpPrice: 50900 }),
+      body('b3', { avgPrice: 49675, tpPrice: 50900 }),
+      body('b4', { avgPrice: 51405, tpPrice: 57000, costBasis: 5140.5 }),
+      body('b5', { avgPrice: 49675, tpPrice: 50900 }),
+      body('b6', { avgPrice: 49675, tpPrice: 50900 }),
+      body('b7', { avgPrice: 49675, tpPrice: 50900 }),
+    ];
+    const floors = Object.fromEntries(bodies.map((b) => [b.id, b.avgPrice + 200]));
+    const delays = { b1: 30, b2: 25, b3: 20, b5: 15, b6: 10, b7: 5 };
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const { runRecoveryPass, calls } = make({
+      bodies, floors,
+      over: {
+        batchRollupBodies: async () => ({ mergedIds: [], refusal: null, unsold: false }),
+        core: {
+          cancelBodyTpForReplace: async (b) => {
+            inFlight += 1;
+            maxInFlight = Math.max(maxInFlight, inFlight);
+            await new Promise((r) => setTimeout(r, delays[b.id] ?? 5));
+            inFlight -= 1;
+            return /** @type {const} */ ('cancelled');
+          },
+        },
+      },
+    });
+
+    const result = await runRecoveryPass();
+
+    assert.equal(maxInFlight, 5, `expected max concurrency 5, got ${maxInFlight}`);
+    assert.deepEqual(result.adopted, ['b0', 'b4']);
+    assert.deepEqual(result.retargeted, ['b1', 'b2', 'b3', 'b5', 'b6', 'b7']);
+    assert.equal(calls.saves, 1);
+  });
+
+  it('stops scheduling unstarted bodies when inactive mid-wave while finishing in-flight replacements', async () => {
+    for (const stop of ['setting off', 'engine stopped']) {
+      const bodies = Array.from({ length: 8 }, (_, i) => body(`b${i}`, { avgPrice: 49675, tpPrice: 50900 }));
+      const floors = Object.fromEntries(bodies.map((b) => [b.id, 49900]));
+      const cancelled = [];
+      /** @type {PromiseWithResolvers<void>} */
+      const gate = Promise.withResolvers();
+      const harness = makeGoingInactive(stop, {
+        bodies, floors,
+        over: (goInactive) => ({
+          core: {
+            cancelBodyTpForReplace: async (b) => {
+              cancelled.push(b.id);
+              await gate.promise;
+              if (b.id === 'b0') goInactive();
+              return /** @type {const} */ ('cancelled');
+            },
+          },
+        }),
+      });
+
+      const run = harness.runRecoveryPass();
+      // Wait a microtask so the first 5 workers are in flight.
+      await Promise.resolve();
+      assert.deepEqual(cancelled, ['b0', 'b1', 'b2', 'b3', 'b4'], stop);
+      gate.resolve();
+
+      const result = await run;
+
+      assert.deepEqual(result.retargeted, ['b0', 'b1', 'b2', 'b3', 'b4'], `${stop}: all cancelled bodies are re-placed in order`);
+      assert.deepEqual([...harness.calls.place].sort(), ['b0', 'b1', 'b2', 'b3', 'b4'], `${stop}: no cancelled body left without a TP`);
+      assert.equal(cancelled.length, 5, `${stop}: unstarted bodies 5..7 are skipped`);
+      assert.equal(harness.calls.saves, 1, stop);
+    }
+  });
+
+  it('rolls back recovery on unresolved/throwing cancel, drains in-flight workers, saves state, and rethrows firstError', async () => {
+    const bodies = Array.from({ length: 8 }, (_, i) =>
+      body(`b${i}`, { avgPrice: 51405, tpPrice: 56500, recovery: rec() }));
+    const floors = Object.fromEntries(bodies.map((b) => [b.id, 51600]));
+    const started = [];
+    const finished = [];
+    /** @type {PromiseWithResolvers<void>} */
+    const gate = Promise.withResolvers();
+    const { runRecoveryPass, calls } = make({
+      bodies,
+      levels: { ...LEVELS, ema200h: 55000 },
+      floors,
+      over: {
+        core: {
+          cancelBodyTpForReplace: async (b) => {
+            started.push(b.id);
+            if (b.id === 'b2') {
+              await new Promise((r) => setTimeout(r, 5));
+              throw new Error('cancel-boom-b2');
+            }
+            if (b.id === 'b1') {
+              await gate.promise;
+              return /** @type {const} */ ('unresolved');
+            }
+            await gate.promise;
+            finished.push(b.id);
+            return /** @type {const} */ ('cancelled');
+          },
+        },
+      },
+    });
+
+    const run = runRecoveryPass();
+    await new Promise((r) => setTimeout(r, 20));
+    assert.deepEqual(started, ['b0', 'b1', 'b2', 'b3', 'b4']);
+    gate.resolve();
+
+    await assert.rejects(run, /cancel-boom-b2/);
+    assert.deepEqual(finished.sort(), ['b0', 'b3', 'b4'], 'in-flight workers drained before rethrowing');
+    assert.deepEqual([...calls.place].sort(), ['b0', 'b3', 'b4'], 'cleanly cancelled siblings still get re-placed');
+    assert.equal(started.length, 5, 'unstarted bodies 5..7 are not dispatched after error');
+    assert.equal(bodies[1].recovery.targetPrice, 56500, 'unresolved cancel rolled back recovery');
+    assert.equal(bodies[2].recovery.targetPrice, 56500, 'throwing cancel rolled back recovery');
+    assert.equal(bodies[0].recovery.targetPrice, 55000, 'completed sibling kept new target');
+    assert.equal(calls.saves, 1, 'completed state changes persisted in finally');
+  });
 });
 
 describe('guards', () => {

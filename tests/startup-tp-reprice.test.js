@@ -345,3 +345,129 @@ describe('startup TP reprice with Recovery Targets', () => {
     assert.notEqual(size, 0.004);
   });
 });
+
+describe('startup TP bounded concurrency', () => {
+  it('reprices multiple bodies in parallel capped at concurrency 5', async () => {
+    const count = 8;
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const cancelledIds = [];
+    const placedBodyIds = [];
+    const pair = '__startup_tp_reprice_parallel__';
+    const bodies = Array.from({ length: count }, (_, i) => ({
+      ...makeBody(),
+      id: `body-par-${i}`,
+      tpOrderId: `tp-old-${i}`,
+      needsTpReprice: true,
+      sourceOrderIds: [`buy-par-${i}`],
+      buyOrders: [{ orderId: `buy-par-${i}`, price: 90333.33, assetQty: 0.006, sizeUsdc: 542 }],
+    }));
+
+    const { eng } = makeEngine(pair, {
+      getOrder: async () => ({ status: 'OPEN', filledSize: 0 }),
+    }, {
+      cancelBodyTpOrder: async (bodyId, orderId) => {
+        inFlight += 1;
+        maxInFlight = Math.max(maxInFlight, inFlight);
+        await new Promise((r) => setTimeout(r, 15));
+        inFlight -= 1;
+        cancelledIds.push(orderId);
+        return { cancelled: true, filled: false, filledSize: 0 };
+      },
+      placeBodyTpOrder: async (_size, _price, bodyId) => {
+        placedBodyIds.push(bodyId);
+        return { success: true, orderId: `tp-new-${bodyId}` };
+      },
+    });
+    eng._getPositionState().celestialBodies = bodies;
+
+    const result = await eng.start();
+    assert.equal(result.success, true, `start() must succeed: ${result.error}`);
+    assert.equal(maxInFlight, 5, `expected max concurrency 5, got ${maxInFlight}`);
+    assert.equal(cancelledIds.length, count);
+    assert.equal(placedBodyIds.length, count);
+    for (const b of eng._getPositionState().celestialBodies) {
+      assert.equal(b.needsTpReprice, false);
+      assert.equal(b.tpOrderId, `tp-new-${b.id}`);
+    }
+  });
+
+  it('places missing body TPs in parallel capped at concurrency 5', async () => {
+    const count = 8;
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const pair = '__startup_tp_missing_parallel__';
+    const bodies = Array.from({ length: count }, (_, i) => ({
+      ...makeBody(),
+      id: `body-miss-${i}`,
+      tpOrderId: null,
+      assetOnOrder: 0,
+      needsTpReprice: false,
+      sourceOrderIds: [`buy-miss-${i}`],
+      buyOrders: [{ orderId: `buy-miss-${i}`, price: 90333.33, assetQty: 0.006, sizeUsdc: 542 }],
+    }));
+
+    const { eng } = makeEngine(pair, {}, {
+      placeBodyTpOrder: async (_size, _price, bodyId) => {
+        inFlight += 1;
+        maxInFlight = Math.max(maxInFlight, inFlight);
+        await new Promise((r) => setTimeout(r, 15));
+        inFlight -= 1;
+        return { success: true, orderId: `tp-placed-${bodyId}` };
+      },
+    });
+    eng._getPositionState().celestialBodies = bodies;
+
+    const result = await eng.start();
+    assert.equal(result.success, true, `start() must succeed: ${result.error}`);
+    assert.equal(maxInFlight, 5, `expected max concurrency 5, got ${maxInFlight}`);
+    for (const b of eng._getPositionState().celestialBodies) {
+      assert.equal(b.tpOrderId, `tp-placed-${b.id}`);
+    }
+  });
+
+  it('drains in-flight startup reprice workers and stops dispatching new bodies on error', async () => {
+    const count = 8;
+    const started = [];
+    const settled = [];
+    /** @type {PromiseWithResolvers<void>} */
+    const gate = Promise.withResolvers();
+    const pair = '__startup_tp_reprice_error_drain__';
+    const bodies = Array.from({ length: count }, (_, i) => ({
+      ...makeBody(),
+      id: `body-err-${i}`,
+      tpOrderId: `tp-err-${i}`,
+      needsTpReprice: true,
+      sourceOrderIds: [`buy-err-${i}`],
+      buyOrders: [{ orderId: `buy-err-${i}`, price: 90333.33, assetQty: 0.006, sizeUsdc: 542 }],
+    }));
+
+    const { eng } = makeEngine(pair, {
+      getOrder: async () => ({ status: 'OPEN', filledSize: 0 }),
+    }, {
+      cancelBodyTpOrder: async (bodyId) => {
+        started.push(bodyId);
+        if (bodyId === 'body-err-1') {
+          await new Promise((r) => setTimeout(r, 5));
+          throw new Error('boom-startup-reprice');
+        }
+        await gate.promise;
+        settled.push(bodyId);
+        return { cancelled: true, filled: false, filledSize: 0 };
+      },
+      placeBodyTpOrder: async (_size, _price, bodyId) => ({ success: true, orderId: `tp-new-${bodyId}` }),
+    });
+    eng._getPositionState().celestialBodies = bodies;
+
+    const startPromise = eng.start();
+    // Wait until the first 5 workers have started and body-err-1 has rejected.
+    await new Promise((r) => setTimeout(r, 20));
+    assert.deepEqual(started, ['body-err-0', 'body-err-1', 'body-err-2', 'body-err-3', 'body-err-4']);
+    // Release the remaining 4 in-flight workers so they drain cleanly.
+    gate.resolve();
+
+    await assert.rejects(startPromise, /boom-startup-reprice/);
+    assert.deepEqual(settled.sort(), ['body-err-0', 'body-err-2', 'body-err-3', 'body-err-4']);
+    assert.equal(started.length, 5, 'unstarted bodies 5..7 must not be dispatched after error');
+  });
+});
