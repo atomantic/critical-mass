@@ -515,7 +515,6 @@ const createCycleLifecycle = ({
       if (restored) executorLadderOrders = ctx.getOrderExecutor().getPendingLadderOrders();
     }
 
-    const attemptedIds = new Set(executorLadderOrders.map(o => o.orderId));
     let result = null;
     let cancelError = null;
     try {
@@ -524,38 +523,12 @@ const createCycleLifecycle = ({
       cancelError = err;
     }
 
-    const remainingOrders = ctx.getOrderExecutor().getPendingLadderOrders();
-    const remainingIds = new Set(remainingOrders.map(o => o.orderId));
+    const { remainingTracked, unbookedFillIds, uncancelledOrders, uncancelledCount } =
+      syncLadderStateAfterCancel(positionState, ctx.getOrderExecutor(), result);
+    const uncancelledOrderIds = uncancelledOrders.map(o => o.orderId);
     const cancelled = result?.cancelled || 0;
     const partialFills = result?.partialFills || 0;
-    const remainingTracked = result
-      ? (result.remainingTracked ?? remainingOrders.length)
-      : remainingOrders.length;
 
-    // Retain any rung still tracked by the executor (cancel failed or filled
-    // during cancel), any rung carrying an unbooked known partial fill, and
-    // any saved rung the executor wasn't tracking (never attempted by this
-    // sweep — left for reconcile's orphan sweep).
-    if (positionState.pendingLadderOrders?.length > 0) {
-      positionState.pendingLadderOrders = isDryRun
-        ? positionState.pendingLadderOrders.filter(o => remainingIds.has(o.orderId))
-        : positionState.pendingLadderOrders.filter(
-            (o) => remainingIds.has(o.orderId) || (o.knownFilledSize || 0) > 0 || !attemptedIds.has(o.orderId)
-          );
-    }
-
-    const hasRemaining = remainingTracked > 0 || (positionState.pendingLadderOrders?.length || 0) > 0;
-    if (!hasRemaining) {
-      positionState.ladderActive = false;
-      positionState.ladderPlacedAt = null;
-      positionState.ladderLowerBound = 0;
-    } else {
-      // Keep ladderActive true whenever any rung remains tracked so a restart
-      // runs restoreStartupLadderOrders and re-adopts/cancels it (#2810).
-      positionState.ladderActive = true;
-    }
-
-    const unbookedFillIds = new Set((result?.unbookedFills || []).map(u => u.orderId));
     if (cancelled > 0 || unbookedFillIds.size > 0) {
       logger.info(
         `🧹 [${exchange}] Cancelled ${cancelled} ladder order(s) during close`
@@ -568,20 +541,14 @@ const createCycleLifecycle = ({
     if (cancelError) {
       logger.warn(
         `⚠️ [${exchange}] Failed to cancel ladder orders during close: ${cancelError.message}`
-        + `${remainingOrders.length > 0 ? ` (${remainingOrders.length} rung(s) retained in pendingLadderOrders)` : ''}`,
-        { error: cancelError.message, remainingTracked, orderIds: remainingOrders.map(o => o.orderId) }
+        + `${uncancelledOrderIds.length > 0 ? ` (${uncancelledOrderIds.length} rung(s) retained in pendingLadderOrders)` : ''}`,
+        { error: cancelError.message, remainingTracked, orderIds: uncancelledOrderIds }
       );
-    } else {
-      const failedOrderIds = remainingOrders
-        .map(o => o.orderId)
-        .filter(id => !unbookedFillIds.has(id));
-      const failedCount = Math.max(failedOrderIds.length, Math.max(0, remainingTracked - unbookedFillIds.size));
-      if (failedCount > 0) {
-        logger.warn(
-          `⚠️ [${exchange}] ${failedCount} ladder order(s) failed to cancel during close — retaining in pendingLadderOrders`,
-          { remainingTracked, failedCount, orderIds: failedOrderIds }
-        );
-      }
+    } else if (uncancelledCount > 0) {
+      logger.warn(
+        `⚠️ [${exchange}] ${uncancelledCount} ladder order(s) failed to cancel during close — retaining in pendingLadderOrders`,
+        { remainingTracked, failedCount: uncancelledCount, orderIds: uncancelledOrderIds }
+      );
     }
 
     if (!isDryRun) {

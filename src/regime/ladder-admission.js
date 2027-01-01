@@ -300,15 +300,6 @@ const syncLadderStateAfterCancel = (positionState, orderExecutor, cancelResult =
     Math.max(0, remainingTracked - unbookedFillIds.size),
   );
 
-  // If a partial/stub executor reported uncancelled remainingTracked > 0
-  // without returning rows from getPendingLadderOrders(), preserve prior
-  // saved rungs rather than wiping them.
-  if (syncedById.size === 0 && uncancelledCount > 0 && existingPending.length > 0) {
-    for (const prev of existingPending) {
-      if (prev?.orderId) syncedById.set(prev.orderId, prev);
-    }
-  }
-
   const nextPending = Array.from(syncedById.values());
   positionState.pendingLadderOrders = nextPending;
 

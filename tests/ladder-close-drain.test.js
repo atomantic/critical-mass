@@ -299,6 +299,7 @@ describe('close() cancels resting ladder buy orders (issue #2810)', () => {
       'only the uncancelled rung must remain in pendingLadderOrders'
     );
     assert.equal(pos.ladderActive, true, 'ladderActive remains true while an uncancelled rung is still resting');
+    assert.equal(pos.ladderLowerBound, 95, 'the ladder floor moves to the lowest remaining rung');
 
     const persisted = loadRegimeState('coinbase', pair);
     assert.deepEqual(
@@ -312,6 +313,42 @@ describe('close() cancels resting ladder buy orders (issue #2810)', () => {
       warnings.some(line => line.includes('failed to cancel during close')),
       `expected a warning about failed ladder cancel during close, got: ${JSON.stringify(warnings)}`
     );
+  });
+
+  it('retains a rung that filled during close() and a rung with a known partial fill', async () => {
+    const adapter = {
+      cancelOrder: async (orderId) => (
+        orderId === 'rung-filled-1' ? { success: false, error: 'already filled' } : { success: true }
+      ),
+      getOrder: async (orderId) => (
+        orderId === 'rung-filled-1'
+          ? { orderId, status: 'FILLED', filledSize: 1, filledValue: 95, side: 'BUY' }
+          : { orderId, status: 'CANCELLED', filledSize: 0, side: 'BUY' }
+      ),
+      getOrderFills: async () => [],
+      getAccountBalance: async () => ({ available: 10000 }),
+      getProductIncrements: async () => null,
+      loadCredentials: () => ({}),
+    };
+
+    const { eng, exec } = makeLiveEngine('__test3742_live_filled_partial__', adapter);
+    const now = Date.now();
+    seedLadderAndBodyTp(eng, exec, [
+      { orderId: 'rung-ok-0', price: 98, assetQty: 1, sizeUsdc: 98, ladderIndex: 0, placedAt: now },
+      { orderId: 'rung-filled-1', price: 95, assetQty: 1, sizeUsdc: 95, ladderIndex: 1, placedAt: now },
+    ]);
+    // Never restored into the executor: the close sweep must not attempt it.
+    eng._getPositionState().pendingLadderOrders.push(
+      { orderId: 'rung-partial-2', price: 92, assetQty: 1, sizeUsdc: 92, ladderIndex: 2, placedAt: now, knownFilledSize: 0.4 },
+    );
+
+    eng.close('operator drain');
+    await eng._test.getCloseCancelSweep();
+
+    const pos = eng._getPositionState();
+    assert.deepEqual(pos.pendingLadderOrders.map(o => o.orderId), ['rung-filled-1', 'rung-partial-2']);
+    assert.equal(pos.ladderActive, true);
+    assert.equal(pos.ladderLowerBound, 92);
   });
 
   it('retains uncancelled rungs and logs a warning without unhandled rejection if cancelAllLadderOrders throws', async () => {
