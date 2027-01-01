@@ -440,7 +440,7 @@ describe('buildRuntimeHealth', () => {
 
 const { deferred, until, startEngineIpc } = require('./helpers/ipc-command-harness');
 const { createIPCClient } = require('../src/ipc/ipc-client');
-const { IPC_CHANNELS } = require('../src/ipc/ipc-protocol');
+const { IPC_CHANNELS, IPC_ERROR_CODE } = require('../src/ipc/ipc-protocol');
 
 const monitorDeps = (exchangeIPCMap, getConfiguredFunds, extra = {}) => ({
   exchangeIPCMap,
@@ -676,5 +676,164 @@ describe('runtime health with real regime:health IPC handler', () => {
     assert.equal(h.funds.coinbase['CORRUPT-USDC'].status, 'error');
     assert.equal(h.funds.coinbase['CORRUPT-USDC'].reason, 'Corrupted regime-state.json');
     assert.deepEqual(h.funds.coinbase['CORRUPT-USDC'].startup, startStatus['coinbase/CORRUPT-USDC']);
+  });
+});
+
+describe('mixed-revision regime:health compatibility fallback', () => {
+  it('falls back to regime:status over production IPC when an older engine has no regime:health handler, and switches back after upgrade', async (t) => {
+    const statusPairs = [];
+    const healthPairs = [];
+    const engine = await startEngineIpc((server) => {
+      server.onRequest(IPC_CHANNELS.REGIME_STATUS, async (_payload, _exchange, pair) => {
+        statusPairs.push(pair);
+        return pair === 'SOL-USDC' ? envelope('STOPPED', {}, false) : envelope('ACTIVE');
+      });
+    });
+    t.after(() => engine.server.stop());
+    const ipc = createIPCClient(engine.url, 'legacy-engine');
+    t.after(() => ipc.disconnect());
+    ipc.connect();
+    await until(() => ipc.isConnected(), 'legacy engine IPC connected');
+
+    const funds = [
+      { exchange: 'coinbase', pair: 'BTC-USDC' },
+      { exchange: 'coinbase', pair: 'ETH-USDC' },
+      { exchange: 'coinbase', pair: 'SOL-USDC' },
+    ];
+    const hLegacy = await run({ coinbase: ipc }, { funds, maxConcurrentProbes: 1 });
+    assert.equal(hLegacy.status, 'ok');
+    assert.equal(hLegacy.engines.coinbase.status, 'ok');
+    assert.equal(hLegacy.funds.coinbase['BTC-USDC'].status, 'ok');
+    assert.equal(hLegacy.funds.coinbase['ETH-USDC'].status, 'ok');
+    assert.equal(hLegacy.funds.coinbase['SOL-USDC'].status, 'stopped');
+    assert.deepEqual(statusPairs, ['BTC-USDC', 'ETH-USDC', 'SOL-USDC']);
+
+    // Once the engine supports regime:health (e.g. after upgrade/restart),
+    // the next sweep uses regime:health directly without calling regime:status.
+    statusPairs.length = 0;
+    engine.server.onRequest(IPC_CHANNELS.REGIME_HEALTH, async (_payload, _exchange, pair) => {
+      healthPairs.push(pair);
+      return pair === 'SOL-USDC' ? envelope('STOPPED', {}, false) : envelope('ACTIVE');
+    });
+    const hUpgraded = await run({ coinbase: ipc }, { funds, maxConcurrentProbes: 1 });
+    assert.equal(hUpgraded.status, 'ok');
+    assert.deepEqual(healthPairs, ['BTC-USDC', 'ETH-USDC', 'SOL-USDC']);
+    assert.deepEqual(statusPairs, []);
+  });
+
+  it('reuses regime:status for remaining queued funds in the same sweep after unsupported-channel detection', async () => {
+    const ipc = makeIPC((channel) => {
+      if (channel === IPC_CHANNELS.REGIME_HEALTH) {
+        throw Object.assign(new Error(`No handler for channel: ${IPC_CHANNELS.REGIME_HEALTH}`), { code: IPC_ERROR_CODE.HANDLER });
+      }
+      return envelope('ACTIVE');
+    });
+    const funds = [
+      { exchange: 'coinbase', pair: 'BTC-USDC' },
+      { exchange: 'coinbase', pair: 'ETH-USDC' },
+      { exchange: 'coinbase', pair: 'SOL-USDC' },
+    ];
+    const h = await run({ coinbase: ipc }, { funds, maxConcurrentProbes: 1 });
+    assert.equal(h.status, 'ok');
+    assert.deepEqual(ipc.calls.map((c) => [c[0], c[3]]), [
+      [IPC_CHANNELS.REGIME_HEALTH, 'BTC-USDC'],
+      [IPC_CHANNELS.REGIME_STATUS, 'BTC-USDC'],
+      [IPC_CHANNELS.REGIME_STATUS, 'ETH-USDC'],
+      [IPC_CHANNELS.REGIME_STATUS, 'SOL-USDC'],
+    ]);
+  });
+
+  it('surfaces health errors and timeouts returned by the regime:status fallback', async () => {
+    const fallbackTimeout = Object.assign(new Error('IPC request timeout: regime:status (coinbase)'), { code: IPC_ERROR_CODE.TIMEOUT });
+    const ipcTimeout = makeIPC((channel) => {
+      if (channel === IPC_CHANNELS.REGIME_HEALTH) {
+        throw Object.assign(new Error(`No handler for channel: ${IPC_CHANNELS.REGIME_HEALTH}`), { code: IPC_ERROR_CODE.HANDLER });
+      }
+      throw fallbackTimeout;
+    });
+    const funds = [
+      { exchange: 'coinbase', pair: 'BTC-USDC' },
+      { exchange: 'coinbase', pair: 'ETH-USDC' },
+    ];
+    const hTimeout = await run({ coinbase: ipcTimeout }, { funds, maxConcurrentProbes: 1 });
+    assert.equal(hTimeout.status, 'degraded');
+    assert.equal(hTimeout.engines.coinbase.status, 'timeout');
+    assert.equal(hTimeout.funds.coinbase['ETH-USDC'].status, 'timeout');
+    assert.equal(ipcTimeout.calls.length, 2, 'fallback timeout short-circuits queued probes');
+
+    const ipcSafe = makeIPC((channel) => {
+      if (channel === IPC_CHANNELS.REGIME_HEALTH) {
+        throw Object.assign(new Error(`No handler for channel: ${IPC_CHANNELS.REGIME_HEALTH}`), { code: IPC_ERROR_CODE.HANDLER });
+      }
+      return envelope('SAFE', { reason: 'ws' });
+    });
+    const hSafe = await run({ coinbase: ipcSafe });
+    assert.equal(hSafe.status, 'degraded');
+    assert.equal(hSafe.engines.coinbase.status, 'safe');
+    assert.equal(hSafe.engines.coinbase.reason, 'ws');
+  });
+
+  it('does not fall back to regime:status on transport, timeout, uncoded, other handler, or health failures', async () => {
+    const unsupportedMsg = `No handler for channel: ${IPC_CHANNELS.REGIME_HEALTH}`;
+    const cases = [
+      {
+        name: 'timeout error',
+        handler: () => { throw Object.assign(new Error('IPC request timeout: regime:health (coinbase)'), { code: IPC_ERROR_CODE.TIMEOUT }); },
+        expectedStatus: 'timeout',
+      },
+      {
+        name: 'timeout error with spoofed message',
+        handler: () => { throw Object.assign(new Error(unsupportedMsg), { code: IPC_ERROR_CODE.TIMEOUT }); },
+        expectedStatus: 'timeout',
+      },
+      {
+        name: 'transport error',
+        handler: () => { throw Object.assign(new Error('IPC connection closed (coinbase)'), { code: IPC_ERROR_CODE.TRANSPORT }); },
+        expectedStatus: 'error',
+      },
+      {
+        name: 'transport error with spoofed message',
+        handler: () => { throw Object.assign(new Error(unsupportedMsg), { code: IPC_ERROR_CODE.TRANSPORT }); },
+        expectedStatus: 'error',
+      },
+      {
+        name: 'uncoded error with unsupported message',
+        handler: () => { throw new Error(unsupportedMsg); },
+        expectedStatus: 'error',
+      },
+      {
+        name: 'other handler error',
+        handler: () => { throw Object.assign(new Error('Internal server error'), { code: IPC_ERROR_CODE.HANDLER }); },
+        expectedStatus: 'error',
+      },
+      {
+        name: 'unsupported error for a different channel',
+        handler: () => { throw Object.assign(new Error('No handler for channel: regime:status'), { code: IPC_ERROR_CODE.HANDLER }); },
+        expectedStatus: 'error',
+      },
+      {
+        name: 'health failure reply',
+        handler: () => ({ success: false, status: null, error: 'Corrupted state' }),
+        expectedStatus: 'error',
+      },
+      {
+        name: 'SAFE reply',
+        handler: () => envelope('SAFE', { reason: 'ws' }),
+        expectedStatus: 'safe',
+      },
+    ];
+
+    for (const { name, handler, expectedStatus } of cases) {
+      const ipc = makeIPC((channel) => {
+        if (channel === IPC_CHANNELS.REGIME_STATUS) {
+          assert.fail(`must not fall back to regime:status for ${name}`);
+        }
+        return handler();
+      });
+      const h = await run({ coinbase: ipc });
+      assert.equal(h.status, 'degraded', name);
+      assert.equal(h.engines.coinbase.status, expectedStatus, name);
+      assert.deepEqual(ipc.calls.map((c) => c[0]), [IPC_CHANNELS.REGIME_HEALTH], name);
+    }
   });
 });

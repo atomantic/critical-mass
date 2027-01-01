@@ -15,7 +15,7 @@
  *   fund is not required, since nothing is expected to be trading there).
  */
 
-const { IPC_CHANNELS } = require('../ipc/ipc-protocol');
+const { IPC_CHANNELS, IPC_ERROR_CODE } = require('../ipc/ipc-protocol');
 
 const DEFAULT_PROBE_TIMEOUT_MS = 3000;
 const DEFAULT_MAX_CONCURRENT_PROBES = 4;
@@ -35,9 +35,40 @@ const MODE_TO_STATUS = {
 
 const { isPlainObject: isObject } = require('../value-guards');
 
+const UNSUPPORTED_HEALTH_CHANNEL_ERROR = `No handler for channel: ${IPC_CHANNELS.REGIME_HEALTH}`;
+
 /**
- * Interpret a raw `regime:health` IPC reply (envelope
- * `{ success, running, status, error, startup }`) for one fund.
+ * Only an explicit unsupported-channel rejection from an older engine's IPC
+ * server (`No handler for channel: regime:health`, tagged as a handler error
+ * by `ipc-client.js`) is eligible for legacy `regime:status` fallback.
+ * Transport, timeout, and other handler/health failures must never fall back.
+ * @param {*} err
+ * @returns {boolean}
+ */
+const isUnsupportedHealthChannelError = (err) => (
+  err?.code === IPC_ERROR_CODE.HANDLER
+  && err?.message === UNSUPPORTED_HEALTH_CHANNEL_ERROR
+);
+
+/**
+ * Convert a rejected IPC probe error into a fund probe result.
+ * @param {string} exchange
+ * @param {string} pair
+ * @param {*} err
+ */
+const probeErrorResult = (exchange, pair, err) => {
+  const msg = err?.message || String(err);
+  const isTimeout = err?.code === IPC_ERROR_CODE.TIMEOUT || /timeout/i.test(msg);
+  return {
+    exchange, pair,
+    status: isTimeout ? 'timeout' : 'error',
+    mode: null, reason: msg, isRunning: false, uptime: null,
+  };
+};
+
+/**
+ * Interpret a raw `regime:health` (or legacy `regime:status` fallback) IPC
+ * reply (envelope `{ success, running, status, error, startup }`) for one fund.
  * @param {*} reply
  * @returns {{status: string, mode: string|null, reason: string|null, isRunning: boolean, uptime: number|null, startup: {state: unknown, error: string|null, nextRetryAt: number|null}|null}}
  */
@@ -75,19 +106,29 @@ const interpretFundReply = (reply) => {
 
 /**
  * Probe one fund with an explicit pair and bounded timeout.
+ * Falls back to `IPC_CHANNELS.REGIME_STATUS` only when an older engine
+ * explicitly rejects `IPC_CHANNELS.REGIME_HEALTH` as an unsupported channel.
+ * @param {{request: Function}} ipc
+ * @param {string} exchange
+ * @param {string} pair
+ * @param {number} timeoutMs
+ * @param {{ channel: string }} [probeState]
  */
-const probeFund = async (ipc, exchange, pair, timeoutMs) => {
+const probeFund = async (ipc, exchange, pair, timeoutMs, probeState) => {
+  const channel = probeState ? probeState.channel : IPC_CHANNELS.REGIME_HEALTH;
   let reply;
   try {
-    reply = await ipc.request(IPC_CHANNELS.REGIME_HEALTH, {}, exchange, pair, timeoutMs);
+    reply = await ipc.request(channel, {}, exchange, pair, timeoutMs);
   } catch (err) {
-    const msg = err?.message || String(err);
-    const isTimeout = /timeout/i.test(msg);
-    return {
-      exchange, pair,
-      status: isTimeout ? 'timeout' : 'error',
-      mode: null, reason: msg, isRunning: false, uptime: null,
-    };
+    if (channel !== IPC_CHANNELS.REGIME_HEALTH || !isUnsupportedHealthChannelError(err)) {
+      return probeErrorResult(exchange, pair, err);
+    }
+    if (probeState) probeState.channel = IPC_CHANNELS.REGIME_STATUS;
+    try {
+      reply = await ipc.request(IPC_CHANNELS.REGIME_STATUS, {}, exchange, pair, timeoutMs);
+    } catch (fallbackErr) {
+      return probeErrorResult(exchange, pair, fallbackErr);
+    }
   }
   return { exchange, pair, ...interpretFundReply(reply) };
 };
@@ -158,6 +199,8 @@ const buildRuntimeHealth = async ({
       results = new Array(exchangeFunds.length);
       /** @type {{ status: 'timeout' | 'unreachable' | null, reason: string | null }} */
       const abortState = { status: null, reason: null };
+      /** @type {{ channel: string }} */
+      const probeState = { channel: IPC_CHANNELS.REGIME_HEALTH };
       let nextIndex = 0;
       const workerCount = Math.min(exchangeFunds.length, probeLimit);
       const workerResults = await Promise.allSettled(Array.from({ length: workerCount }, async () => {
@@ -175,7 +218,7 @@ const buildRuntimeHealth = async ({
             results[index] = makeTransportFailure(name, pair, abortState.status, abortState.reason);
             continue;
           }
-          const result = await probeFund(ipc, name, pair, timeoutMs);
+          const result = await probeFund(ipc, name, pair, timeoutMs, probeState);
           results[index] = result;
           if (result.status === 'timeout' && !abortState.status) {
             abortState.status = 'timeout';
