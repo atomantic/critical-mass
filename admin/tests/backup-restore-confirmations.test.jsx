@@ -844,3 +844,55 @@ it('fund-state RestoreDialog shows blocker alert, keeps Restore Fund State disab
   expect(calls).toBe(2)
   expect(writes).toHaveLength(0)
 })
+
+it('formats compatibility error, exchange names, droppedFields, and layoutConflicts with collapsed Technical details', async () => {
+  compatibility = {
+    success: true,
+    compatible: false,
+    legacy: false,
+    error: 'Engine coinbase is disconnected',
+    droppedFields: [
+      'global.backup',
+      'coinbase/BTC-USDC.regime.futureThreshold',
+      'cryptocom/ETH-USD.custom_flag',
+    ],
+    layoutConflicts: [
+      { artifact: 'regime-state.json', existing: 'coinbase/BTC-USDC/regime-state.json', reason: 'archive holds a different generation' },
+      { artifact: 'state.json', existing: 'cryptocom/state.json', reason: 'archive holds a different generation' },
+    ],
+    unresolvableLayoutExchanges: ['coinbase', 'cryptocom'],
+  }
+
+  render(<BackupRestore />)
+  await openArchivesTab()
+  fireEvent.click(await screen.findByRole('button', { name: ROW_RESTORE }))
+  const dialog = await screen.findByRole('dialog')
+
+  // Plain-language summaries shown by default
+  expect(await within(dialog).findByText(/Coinbase engine is offline/)).toBeTruthy()
+  expect(within(dialog).getByText(/Global backup settings, Coinbase BTC-USDC strategy: future threshold, Crypto\.com ETH-USD: custom flag/)).toBeTruthy()
+  expect(within(dialog).getByText(/conflicting regime strategy state for Coinbase BTC-USDC, conflicting legacy fund state for Crypto\.com/)).toBeTruthy()
+  expect(within(dialog).getByText(/Configure a destination fund before restoring: Coinbase, Crypto\.com\./)).toBeTruthy()
+
+  // Raw internal paths, filenames, and backend transport error are hidden until Technical details is expanded
+  expect(dialog.textContent).not.toContain('Engine coinbase is disconnected')
+  expect(dialog.textContent).not.toContain('coinbase/BTC-USDC.regime.futureThreshold')
+  expect(dialog.textContent).not.toContain('coinbase/BTC-USDC/regime-state.json')
+  expect(dialog.textContent).not.toContain('cryptocom/state.json')
+
+  // Expanding each Technical details toggle reveals the exact raw diagnostics
+  const toggles = within(dialog).getAllByRole('button', { name: 'Technical details' })
+  expect(toggles).toHaveLength(3)
+  for (const toggle of toggles) {
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(toggle)
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+  }
+
+  expect(dialog.textContent).toContain('global.backup')
+  expect(dialog.textContent).toContain('coinbase/BTC-USDC.regime.futureThreshold')
+  expect(dialog.textContent).toContain('cryptocom/ETH-USD.custom_flag')
+  expect(dialog.textContent).toContain('Engine coinbase is disconnected')
+  expect(dialog.textContent).toContain('regime-state.json (vs coinbase/BTC-USDC/regime-state.json)')
+  expect(dialog.textContent).toContain('state.json (vs cryptocom/state.json)')
+})

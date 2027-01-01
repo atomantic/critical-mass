@@ -7,7 +7,8 @@ import WorkspaceTabs from './ui/WorkspaceTabs'
 import { getPriceDecimals } from '../utils/format.mjs'
 import { fieldValue } from '../utils/regimeFieldValue.mjs'
 import Button from './ui/Button'
-import { useState, useMemo, useCallback, useRef, lazy, Suspense } from 'react'
+import { useState, useMemo, useCallback, useRef, Suspense } from 'react'
+import { lazyRetry } from '../lib/lazyRetry'
 import { useLivePrice } from './celestial/livePrice'
 import CelestialLoadingShell from './celestial/CelestialLoadingShell'
 import { useDerivedDashboardStatus } from './regime/deriveDashboardStatus'
@@ -62,7 +63,7 @@ import { START_LABELS } from '../utils/startState.mjs'
 import BannerStack from './ui/BannerStack'
 import { useRegisterBanners, useReportActiveLegacyDcaFund } from './ui/bannerStackStore'
 
-const CelestialVisualization = lazy(() => import('./celestial/CelestialVisualization'))
+const CelestialVisualization = lazyRetry(() => import('./celestial/CelestialVisualization'))
 const EMPTY_BODIES = []
 const EMPTY_FILLS = []
 const DASHBOARD_TAB_IDS = ['overview', 'orders', 'analytics']
@@ -583,7 +584,7 @@ function RegimeDashboard({ exchange = 'coinbase', pair, onStart, starting = fals
           )}
           {/* Live Status Bar pinned above workspace tabs */}
           <PanelErrorBoundary title="Live status">
-            <LiveStatusBar quoteCurrency={quoteCurrency} asset={asset} market={market} position={position} config={config}
+            <LiveStatusBar exchange={exchange} pair={pair} quoteCurrency={quoteCurrency} asset={asset} market={market} position={position} config={config}
               prevPrice={prevPrice} health={health} regime={regime} celestial={status?.celestial}
               macro={status?.macro} aggressiveness={status?.aggressiveness} entryMode={status?.entryMode} singleOrders={status?.entryGate?.singleOrders} ladder={status?.ladder} autoSwitch={status?.autoSwitch}
               entryBlock={deriveEntryBlock(status, config)} maxIntervalMs={status?.entryGate?.maxIntervalMs}

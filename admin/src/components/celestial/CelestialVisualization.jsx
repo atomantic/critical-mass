@@ -1,6 +1,7 @@
 import Card from '../ui/Card'
 import LoadingState from '../ui/LoadingState'
-import { lazy, memo, useId, useMemo, useRef, useState, Suspense } from 'react'
+import { memo, useId, useMemo, useRef, useState, Suspense } from 'react'
+import { lazyRetry } from '../../lib/lazyRetry'
 import { TIER_COLORS, TIER_EMOJIS, TIER_ORDER, RECOVERY_RING_COLOR, MANUAL_MARKER_COLOR } from './celestialConstants'
 import useMotionPaused from '../../hooks/useMotionPaused'
 import useCanvasActive from '../../hooks/useCanvasActive'
@@ -11,7 +12,7 @@ import MotionPauseButton from './MotionPauseButton'
 import CelestialCameraToolbar from './CelestialCameraToolbar'
 import CelestialDataTable from './CelestialDataTable'
 
-const CelestialCanvas = lazy(() => import('./CelestialCanvas'))
+const CelestialCanvas = lazyRetry(() => import('./CelestialCanvas'))
 
 const EMPTY_BODIES = []
 const EMPTY_ORDERS = []

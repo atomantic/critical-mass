@@ -14,12 +14,17 @@ import { FundLedgerHealthContext } from './components/shell/FundLedgerHealthCont
 import PositionCoverageBanner from './components/regime/PositionCoverageBanner'
 import ReconcileLedgerDrawer from './components/regime/ReconcileLedgerDrawer'
 import Button from './components/ui/Button'
+import Card from './components/ui/Card'
 import PageHeader from './components/ui/PageHeader'
 import RetryBanner from './components/ui/RetryBanner'
+import TechnicalDetails from './components/ui/TechnicalDetails'
+import { TOUCH_TARGET_RESET } from './components/ui/touchTarget'
+import { formatExchangeName } from './components/exchangeStyles'
+import { isChunkLoadError, reloadPage, resetFailedLazyChunks } from './lib/lazyRetry'
 
 import {
   routePaths, ConfigEditor, TransactionsRegime,
-  Overview, ExchangeKeysPage, NotificationsConfig, AggressivenessPresets,
+  Overview, ExchangeKeysPage, KeysConfig, NotificationsConfig, AggressivenessPresets,
   BackupRestore, RegimeDashboard, Systems, AIProviders, LogViewer, GatewayAccess, UpDownDashboard,
   ScorecardAnalysis, SentinelDashboard, ArbitrageDashboard,
 } from './routeChunks'
@@ -66,18 +71,36 @@ const globalRoutes = [
 ]
 
 class AppErrorBoundary extends Component {
-  state = { hasError: false, resetKey: 0 }
+  state = { hasError: false, errorMessage: null, isChunkError: false, resetKey: 0 }
 
-  static getDerivedStateFromError() {
-    return { hasError: true }
+  static getDerivedStateFromError(error) {
+    const rawMessage = error instanceof Error ? (error.message || error.name) : String(error)
+    const message = formatOperatorErrorText(rawMessage) || 'An unexpected error occurred.'
+    return {
+      hasError: true,
+      errorMessage: message,
+      isChunkError: isChunkLoadError(error),
+    }
   }
 
   componentDidCatch(error, errorInfo) {
     console.error(this.props.logPrefix, error, errorInfo)
   }
 
+  componentWillUnmount() {
+    if (this.state.hasError && this.state.isChunkError) {
+      resetFailedLazyChunks()
+    }
+  }
+
   handleRetry = () => {
-    this.setState((prev) => ({ hasError: false, resetKey: prev.resetKey + 1 }))
+    resetFailedLazyChunks()
+    this.setState((prev) => ({
+      hasError: false,
+      errorMessage: null,
+      isChunkError: false,
+      resetKey: prev.resetKey + 1,
+    }))
   }
 
   render() {
@@ -86,6 +109,69 @@ class AppErrorBoundary extends Component {
     }
 
     const { className, title, description, hasPageHeader = false } = this.props
+
+    if (this.state.isChunkError) {
+      const HeadingTag = hasPageHeader ? 'h2' : 'h1'
+      return (
+        <div className="min-h-[24rem] flex items-center justify-center px-4 py-12">
+          <Card
+            as="section"
+            role="alert"
+            padding="p-0"
+            border="border-red-900/60"
+            className="w-full max-w-[560px] rounded-xl shadow-2xl shadow-black/60 overflow-hidden text-left"
+          >
+            <div className="px-6 pt-6 pb-6 bg-linear-to-b from-red-950/35 via-red-950/10 to-transparent">
+              <div className="flex items-start gap-3.5">
+                <div className="shrink-0 mt-0.5">
+                  <svg
+                    aria-hidden="true"
+                    className="w-6 h-6 text-red-400"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    strokeWidth="2"
+                    viewBox="0 0 24 24"
+                  >
+                    <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
+                    <line x1="12" x2="12" y1="9" y2="13" />
+                    <line x1="12" x2="12.01" y1="17" y2="17" />
+                  </svg>
+                </div>
+                <div className="flex-1 min-w-0">
+                  <HeadingTag className="text-lg font-semibold text-white tracking-tight">
+                    Page module could not be loaded
+                  </HeadingTag>
+                  <p className="mt-2 text-sm text-gray-300 leading-relaxed">
+                    A network drop or recent app update prevented this view from loading. Try fetching the module again or reload to get the latest version.
+                  </p>
+                  <div className="mt-5 flex flex-wrap items-center gap-3">
+                    <Button variant="primary" size="md" onClick={() => reloadPage()}>
+                      Reload page
+                    </Button>
+                    <Button
+                      variant="secondary"
+                      size="md"
+                      className="border border-gray-600/80"
+                      onClick={this.handleRetry}
+                    >
+                      Try again
+                    </Button>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <TechnicalDetails
+              detail={this.state.errorMessage}
+              tone="neutral"
+              className="px-6 py-3.5 bg-gray-900/50"
+              resetKey={`${this.state.resetKey}\0${this.state.errorMessage}`}
+            />
+          </Card>
+        </div>
+      )
+    }
 
     return (
       <div className={className} role="alert">
@@ -99,7 +185,7 @@ class AppErrorBoundary extends Component {
           retryLabel="Try again"
           size="md"
           actions={
-            <Button variant="secondary" size="md" onClick={() => window.location.reload()}>
+            <Button variant="secondary" size="md" onClick={() => reloadPage()}>
               Reload page
             </Button>
           }
@@ -255,6 +341,20 @@ function AppContent() {
     ? `${fundTitle} - ${currentExchange}/${currentPair}`
     : fundTitle
 
+  const wantsReconcile = useMemo(
+    () => Boolean(location.search && new URLSearchParams(location.search).get('reconcile') === '1'),
+    [location.search],
+  )
+  const consumeReconcileQuery = useCallback(() => {
+    if (!location.search) return
+    const params = new URLSearchParams(location.search)
+    if (params.get('reconcile') !== '1') return
+    params.delete('reconcile')
+    const nextSearch = params.toString()
+    const nextUrl = `${location.pathname}${nextSearch ? `?${nextSearch}` : ''}${location.hash}`
+    navigate(nextUrl, { replace: true, skipBlocker: true })
+  }, [location.pathname, location.search, location.hash, navigate])
+
   const ledgerHealth = useFundLedgerHealth({
     enabled: pollRegime,
     exchange: currentExchange,
@@ -266,6 +366,8 @@ function AppContent() {
     positionCoverage,
     fillDrift,
     fetchRegimeStatus,
+    autoOpenReconcile: wantsReconcile,
+    onAutoOpenReconcileConsumed: consumeReconcileQuery,
   })
 
   const [addFundDialogOpen, setAddFundDialogOpen] = useState(false)
@@ -534,8 +636,32 @@ function AppContent() {
                     <Route path={routePaths.costBasis} element={<Navigate to={buildPath('')} replace />} />
                     <Route path={routePaths.config} element={<ConfigEditor key={`${currentExchange}-${currentPair}`} onSave={() => { fetchExchanges(); fetchRegimeStatus({ replace: true }) }} exchange={currentExchange} pair={currentPair} engineRunning={regimeRunning} engineStarting={fundActions.pendingAction === 'start'} />} />
 
-                    {/* Legacy per-fund API Keys route redirects to global Exchange Keys with return context */}
-                    <Route path={routePaths.keys} element={<Navigate to={buildExchangeKeysPath(currentExchange, { exchange: currentExchange, pair: currentPair })} replace />} />
+                    {/* Exchange API Keys rendered inline within the fund workspace */}
+                    <Route path={routePaths.keys} element={
+                      <>
+                        <section
+                          aria-label="Exchange API key scope"
+                          className="bg-gray-800/80 border border-gray-700 rounded-lg px-4 py-2.5 mb-4 flex flex-wrap items-center justify-between gap-2 text-xs"
+                        >
+                          <p className="text-gray-300">
+                            Shared across {formatExchangeName(currentExchange)} funds — changes apply to {currentPair} and any other {formatExchangeName(currentExchange)} fund.
+                          </p>
+                          <Link
+                            to={buildExchangeKeysPath(currentExchange)}
+                            className={`shrink-0 min-h-11 ${TOUCH_TARGET_RESET} inline-flex items-center text-gray-300 hover:text-white transition-colors whitespace-nowrap`}
+                          >
+                            Manage all exchanges →
+                          </Link>
+                        </section>
+                        <KeysConfig
+                          key={currentExchange}
+                          exchange={currentExchange}
+                          funds={exchanges.filter(fund => fund.name === currentExchange)}
+                          onSave={fetchExchanges}
+                          onDelete={fetchExchanges}
+                        />
+                      </>
+                    } />
 
                     {/* Logs - per exchange engine */}
                     <Route path={routePaths.logs} element={<LogViewer key={currentExchange} processName={`critical-mass-${currentExchange}`} exchange={currentExchange} pair={currentPair} />} />

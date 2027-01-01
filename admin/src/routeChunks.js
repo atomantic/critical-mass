@@ -1,4 +1,4 @@
-import { lazy } from 'react'
+import { lazyRetry } from './lib/lazyRetry'
 import { matchPath, rankRoutes } from './lib/routeMatching'
 
 export const routePaths = {
@@ -28,7 +28,7 @@ export const routePaths = {
 const loadChunks = new Map()
 const lazyRoute = (path, load) => {
   loadChunks.set(path, load)
-  return lazy(load)
+  return lazyRetry(load)
 }
 
 export const ConfigEditor = lazyRoute(routePaths.config, () => import('./components/ConfigEditor'))
@@ -38,7 +38,7 @@ export const AggressivenessPresets = lazyRoute(routePaths.presets, () => import(
 const loadExchangeKeys = () => import('./components/ExchangeKeysPage')
 export const ExchangeKeysPage = lazyRoute(routePaths.globalKeys, loadExchangeKeys)
 loadChunks.set(routePaths.globalKeysExchange, loadExchangeKeys)
-loadChunks.set(routePaths.keys, loadExchangeKeys)
+export const KeysConfig = lazyRoute(routePaths.keys, () => import('./components/KeysConfig'))
 export const NotificationsConfig = lazyRoute(routePaths.notifications, () => import('./components/NotificationsConfig'))
 export const BackupRestore = lazyRoute(routePaths.backups, () => import('./components/BackupRestore'))
 export const RegimeDashboard = lazyRoute(routePaths.fund, () => import('./components/RegimeDashboard'))

@@ -87,4 +87,28 @@ describe('TpSplitDialog', () => {
     expect(await screen.findByText('This TP covers a single buy — nothing to split')).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Split TP' }).disabled).toBe(true)
   })
+
+  it('formats raw plan.error through formatOperatorErrorText with exchange context and names the Edit button', async () => {
+    apiGet.mockResolvedValue({
+      ok: true,
+      data: {
+        ...preview,
+        cuts: [
+          ...preview.cuts.slice(0, 2),
+          { cut: 3, error: 'IPC request timeout', moved: half(3, 0.03, 3000, 102000, 2), kept: half(1, 0.01, 1200, 0, 0) },
+        ],
+      },
+    })
+    open({ exchange: 'gemini' })
+    const dialog = await screen.findByRole('dialog', { name: 'Split TP' })
+    await within(dialog).findByText('New TP (cheaper buys)')
+
+    expect(within(dialog).getByText(/until you change them with the Edit button\./)).toBeTruthy()
+    expect(dialog.textContent).not.toContain('✎')
+
+    fireEvent.change(within(dialog).getByLabelText(/move to the new TP/), { target: { value: '3' } })
+    const status = within(dialog).getByRole('status')
+    expect(status.textContent).toContain('Gemini engine did not respond in time')
+    expect(status.textContent).not.toContain('IPC request timeout')
+  })
 })

@@ -301,3 +301,87 @@ it('supports optional header and footer slots with overflow-hidden flex-column l
   fireEvent.click(dialog)
   expect(onClose).toHaveBeenCalledTimes(2)
 })
+
+it('shows a bottom scroll cue on overflowing slotted modals, hides it at the bottom, cleans up ResizeObserver, and guards missing ResizeObserver', () => {
+  let resizeCallback = null
+  const observe = vi.fn()
+  const disconnect = vi.fn()
+  const originalResizeObserver = globalThis.ResizeObserver
+
+  class FakeResizeObserver {
+    constructor(cb) {
+      resizeCallback = cb
+    }
+    observe(...args) {
+      observe(...args)
+    }
+    disconnect() {
+      disconnect()
+    }
+  }
+
+  try {
+    globalThis.ResizeObserver = FakeResizeObserver
+
+    const { unmount } = render(
+      <ModalDialog
+        labelledBy="overflow-title"
+        onClose={vi.fn()}
+        header={<h2 id="overflow-title">Overflowing Dialog</h2>}
+        footer={<button type="button">Done</button>}
+      >
+        <div>Tall content</div>
+      </ModalDialog>,
+    )
+
+    const dialog = screen.getByRole('dialog', { name: 'Overflowing Dialog' })
+    const body = dialog.firstElementChild.children[1]
+    let scrollHeight = 600
+    let clientHeight = 300
+    let scrollTop = 0
+    Object.defineProperties(body, {
+      scrollHeight: { configurable: true, get: () => scrollHeight },
+      clientHeight: { configurable: true, get: () => clientHeight },
+      scrollTop: { configurable: true, get: () => scrollTop, set: (v) => { scrollTop = v } },
+    })
+
+    expect(observe).toHaveBeenCalled()
+    expect(dialog.querySelector('[data-scroll-cue="bottom"]')).toBeNull()
+
+    // ResizeObserver reports overflow -> bottom fade appears.
+    act(() => { resizeCallback() })
+    const cue = dialog.querySelector('[data-scroll-cue="bottom"]')
+    expect(cue).toBeTruthy()
+    expect(cue.getAttribute('aria-hidden')).toBe('true')
+    expect(cue.className).toContain('pointer-events-none')
+
+    // Scrolling to the bottom hides the cue.
+    scrollTop = 300
+    act(() => { fireEvent.scroll(body) })
+    expect(dialog.querySelector('[data-scroll-cue="bottom"]')).toBeNull()
+
+    // Scrolling back up shows the cue again.
+    scrollTop = 100
+    act(() => { fireEvent.scroll(body) })
+    expect(dialog.querySelector('[data-scroll-cue="bottom"]')).toBeTruthy()
+
+    // Unmounting disconnects ResizeObserver.
+    unmount()
+    expect(disconnect).toHaveBeenCalledTimes(1)
+
+    // Missing ResizeObserver in test environments does not throw.
+    globalThis.ResizeObserver = undefined
+    expect(() => render(
+      <ModalDialog
+        labelledBy="no-ro-title"
+        onClose={vi.fn()}
+        header={<h2 id="no-ro-title">No RO Dialog</h2>}
+        footer={<button type="button">Close</button>}
+      >
+        <div>Content</div>
+      </ModalDialog>,
+    )).not.toThrow()
+  } finally {
+    globalThis.ResizeObserver = originalResizeObserver
+  }
+})

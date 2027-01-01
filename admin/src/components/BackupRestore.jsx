@@ -21,6 +21,7 @@ import { pairQuery } from '../utils/api'
 import { apiGet, apiPost, apiPut, apiDelete, describeMutationFailure } from '../utils/apiClient'
 import { formatExchangeName } from './exchangeStyles'
 import { formatHttpStatusError, formatOperatorErrorText, formatOperatorReason, scrubOperatorErrorText } from '../utils/formatOperatorError.mjs'
+import { formatDroppedFieldLabel, formatLayoutConflictSummary } from '../utils/backupCompatibilityFormat.mjs'
 import ConfirmDialog from './ui/ConfirmDialog'
 import DestructiveConfirmation from './ui/DestructiveConfirmation'
 import Button from './ui/Button'
@@ -421,6 +422,127 @@ function FundStateDiffPreview({ preview, onRefresh, refreshing = false, disabled
   )
 }
 
+function DroppedFieldsNotice({ fields }) {
+  const [showDetails, setShowDetails] = useState(false)
+  const detailsId = useId()
+  const labels = fields.map(formatDroppedFieldLabel)
+
+  return (
+    <div className="space-y-1.5">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <p className="min-w-0 flex-1">
+          Settings from a newer build will be skipped: {labels.join(', ')}.
+        </p>
+        <Button
+          type="button"
+          variant="quiet-muted"
+          size="xs"
+          className="whitespace-nowrap shrink-0"
+          aria-expanded={showDetails}
+          aria-controls={detailsId}
+          onClick={() => setShowDetails(open => !open)}
+        >
+          {showDetails ? 'Hide technical details' : 'Technical details'}
+        </Button>
+      </div>
+      {showDetails && (
+        <div
+          id={detailsId}
+          className="rounded-sm border border-gray-700 bg-gray-950/60 px-3 py-2 font-mono text-xs text-gray-300 space-y-1 wrap-break-word"
+        >
+          {fields.map(field => <div key={field}>{field}</div>)}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function CompatibilityErrorAlert({ error }) {
+  const [showDetails, setShowDetails] = useState(false)
+  const detailsId = useId()
+  const rawError = typeof error === 'string' ? error.trim() : ''
+  const scrubbedRaw = scrubOperatorErrorText(rawError)
+  const formattedError = rawError ? formatOperatorErrorText(rawError) : ''
+  const technicalDetail = scrubbedRaw && formattedError && formattedError !== scrubbedRaw
+    ? scrubbedRaw
+    : null
+
+  return (
+    <StatusAlert
+      tone="error"
+      variant="banner"
+      size="compact"
+      action={technicalDetail && (
+        <Button
+          type="button"
+          variant="quiet-muted"
+          size="xs"
+          className="whitespace-nowrap shrink-0"
+          aria-expanded={showDetails}
+          aria-controls={detailsId}
+          onClick={() => setShowDetails(open => !open)}
+        >
+          {showDetails ? 'Hide technical details' : 'Technical details'}
+        </Button>
+      )}
+    >
+      <p>
+        Archive configuration cannot be applied.{formattedError ? ` ${formattedError}` : ''}
+      </p>
+      {technicalDetail && showDetails && (
+        <div
+          id={detailsId}
+          className="mt-2 rounded-sm border border-red-800/60 bg-gray-950/60 px-3 py-2 font-mono text-xs text-red-200 wrap-break-word"
+        >
+          {technicalDetail}
+        </div>
+      )}
+    </StatusAlert>
+  )
+}
+
+function LayoutConflictsAlert({ conflicts }) {
+  const [showDetails, setShowDetails] = useState(false)
+  const detailsId = useId()
+  const summaries = conflicts.map(formatLayoutConflictSummary)
+
+  return (
+    <StatusAlert
+      tone="error"
+      variant="banner"
+      size="compact"
+      action={(
+        <Button
+          type="button"
+          variant="quiet-muted"
+          size="xs"
+          className="whitespace-nowrap shrink-0"
+          aria-expanded={showDetails}
+          aria-controls={detailsId}
+          onClick={() => setShowDetails(open => !open)}
+        >
+          {showDetails ? 'Hide technical details' : 'Technical details'}
+        </Button>
+      )}
+    >
+      <p>
+        Resolve conflicting archive copies before restoring: {summaries.join(', ')}.
+      </p>
+      {showDetails && (
+        <div
+          id={detailsId}
+          className="mt-2 rounded-sm border border-red-800/60 bg-gray-950/60 px-3 py-2 font-mono text-xs text-red-200 space-y-1 wrap-break-word"
+        >
+          {conflicts.map((conflict, index) => (
+            <div key={`${conflict.artifact}-${conflict.existing}-${index}`}>
+              {conflict.artifact} (vs {conflict.existing})
+            </div>
+          ))}
+        </div>
+      )}
+    </StatusAlert>
+  )
+}
 function RestoreDialog({ blockedWriters, stillStopped, busy, blocked = false, onRestore, children, confirmLabel, ...props }) {
   return (
     <ConfirmDialog
@@ -1196,11 +1318,13 @@ function BackupRestore() {
                 <p>This archive carries no configured funds.</p>
               )
             )}
-            {compatibility?.droppedFields?.length > 0 && <p>Settings from a newer build will be skipped: {compatibility.droppedFields.join(', ')}.</p>}
+            {compatibility?.droppedFields?.length > 0 && (
+              <DroppedFieldsNotice fields={compatibility.droppedFields} />
+            )}
             {compatibility?.legacyLayout && <p>Legacy data files will move into the per-fund layout.</p>}
           </div>
           {compatibility && !compatibility.legacy && !compatibility.compatible && (
-            <StatusAlert tone="error" variant="inline">Archive configuration cannot be applied. {compatibility.error}</StatusAlert>
+            <CompatibilityErrorAlert error={compatibility.error} />
           )}
           {removedFunds.length > 0 && (
             <div role="alert" className="text-red-200">
@@ -1211,10 +1335,10 @@ function BackupRestore() {
             </div>
           )}
           {compatibility?.layoutConflicts?.length > 0 && (
-            <StatusAlert tone="error" variant="inline">Resolve conflicting archive copies before restoring: {compatibility.layoutConflicts.map(c => `${c.artifact} (vs ${c.existing})`).join(', ')}.</StatusAlert>
+            <LayoutConflictsAlert conflicts={compatibility.layoutConflicts} />
           )}
           {compatibility?.unresolvableLayoutExchanges?.length > 0 && (
-            <StatusAlert tone="error" variant="inline">Configure a destination fund before restoring: {compatibility.unresolvableLayoutExchanges.join(', ')}.</StatusAlert>
+            <StatusAlert tone="error" variant="inline">Configure a destination fund before restoring: {compatibility.unresolvableLayoutExchanges.map(formatExchangeName).filter(Boolean).join(', ')}.</StatusAlert>
           )}
         </RestoreDialog>
       )}

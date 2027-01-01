@@ -15,6 +15,7 @@ import { pnlColorClass } from '../utils/pnlFormat.mjs'
 import { isFundSelectable } from '../utils/fleetBulk.mjs'
 import { START_LABELS } from '../utils/startState.mjs'
 import { formatOperatorErrorText } from '../utils/formatOperatorError.mjs'
+import { resolveRemediationTarget } from '../utils/resolveRemediationTarget.mjs'
 
 const COLUMNS = [
   { id: 'pair', label: 'Fund', align: 'left' },
@@ -82,6 +83,38 @@ const FleetComparisonRow = memo(function FleetComparisonRow({
   const regimeStyle = REGIME_COLORS[card.regimeMode] || {}
   const regimeLabel = regimeStyle.label || card.regimeMode
   const regimeTone = REGIME_BADGE_TONES[card.regimeMode] || 'muted'
+  const unavailableLabel = card.startup ? START_LABELS[card.startup.state] : 'Status unavailable'
+  const unavailableTarget = card.statusUnavailable
+    ? resolveRemediationTarget({
+        kind: 'unavailable',
+        startup: card.startup,
+        exchange: card.exchange,
+        pair: card.pair,
+        label: unavailableLabel,
+      })
+    : null
+  const healthTarget = resolveRemediationTarget({
+    kind: 'health',
+    healthMode: card.healthMode,
+    exchange: card.exchange,
+    pair: card.pair,
+    label: healthLabel,
+  })
+  const entryBlockTarget = card.entryBlock
+    ? resolveRemediationTarget({
+        kind: 'entryBlock',
+        entryBlock: card.entryBlock,
+        exchange: card.exchange,
+        pair: card.pair,
+      })
+    : null
+  const ledgerGapTarget = card.hasLedgerGap
+    ? resolveRemediationTarget({
+        kind: 'ledgerGap',
+        exchange: card.exchange,
+        pair: card.pair,
+      })
+    : null
 
   return (
     <tr
@@ -130,9 +163,12 @@ const FleetComparisonRow = memo(function FleetComparisonRow({
               appearance="soft"
               size="pill"
               className="whitespace-nowrap"
-              role="status"
+              to={unavailableTarget?.to}
+              title={unavailableTarget?.hint}
+              aria-label={unavailableTarget?.ariaLabel}
+              role={unavailableTarget ? undefined : 'status'}
             >
-              {card.startup ? START_LABELS[card.startup.state] : 'Status unavailable'}
+              {unavailableLabel}
             </StatusBadge>
             {card.startup?.error && (
               <p className="mt-1 text-xs text-gray-400">{formatOperatorErrorText(card.startup.error, { exchange: card.exchange })}</p>
@@ -147,7 +183,14 @@ const FleetComparisonRow = memo(function FleetComparisonRow({
                 {engineStatus.label}
               </StatusBadge>
             )}
-            <StatusBadge tone={healthTone} appearance="soft" size="compact">
+            <StatusBadge
+              tone={healthTone}
+              appearance="soft"
+              size="compact"
+              to={healthTarget?.to}
+              title={healthTarget?.hint}
+              aria-label={healthTarget?.ariaLabel}
+            >
               {healthLabel}
             </StatusBadge>
             {card.regimeMode && (
@@ -161,12 +204,26 @@ const FleetComparisonRow = memo(function FleetComparisonRow({
               </StatusBadge>
             )}
             {card.entryBlock && (
-              <StatusBadge tone="warning" appearance="soft" size="compact">
+              <StatusBadge
+                tone="warning"
+                appearance="soft"
+                size="compact"
+                to={entryBlockTarget?.to}
+                title={entryBlockTarget?.hint}
+                aria-label={entryBlockTarget?.ariaLabel}
+              >
                 Buys blocked: {card.entryBlock}
               </StatusBadge>
             )}
             {card.hasLedgerGap && (
-              <StatusBadge tone="warning" appearance="soft" size="compact">
+              <StatusBadge
+                tone="warning"
+                appearance="soft"
+                size="compact"
+                to={ledgerGapTarget?.to}
+                title={ledgerGapTarget?.hint}
+                aria-label={ledgerGapTarget?.ariaLabel}
+              >
                 Ledger gap
               </StatusBadge>
             )}

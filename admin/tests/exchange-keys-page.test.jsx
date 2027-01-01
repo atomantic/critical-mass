@@ -67,7 +67,75 @@ it('lets an operator with zero funds open /keys, inspect all three exchange stat
   })
 })
 
-it('redirects legacy /:exchange/:pair/keys links to /keys/:exchange and returns to fund setup after saving', async () => {
+it('renders exchange API keys inline within the fund workspace without redirecting or showing setup copy, and refreshes funds on save/delete', async () => {
+  let coinbaseConfigured = false
+  let exchangesCalls = 0
+  mockApi([
+    'GET /api/exchanges',
+    'GET /api/coinbase/keys',
+    'PUT /api/coinbase/keys',
+    'DELETE /api/coinbase/keys',
+    'GET /api/coinbase/regime/status?pair=BTC-USDC',
+    'GET /api/coinbase/regime/manual-trades?pair=BTC-USDC',
+  ], async (url, options) => {
+    if (url === '/api/exchanges') {
+      exchangesCalls += 1
+      return jsonReply({ exchanges: [{ name: 'coinbase', pair: 'BTC-USDC', productId: 'BTC-USDC' }] })
+    }
+    if (options?.method === 'PUT' && url === '/api/coinbase/keys') {
+      coinbaseConfigured = true
+      return jsonReply({ success: true })
+    }
+    if (options?.method === 'DELETE' && url === '/api/coinbase/keys') {
+      coinbaseConfigured = false
+      return jsonReply({ success: true })
+    }
+    if (url === '/api/coinbase/keys') return jsonReply({ configured: coinbaseConfigured, fields: {} })
+    if (url.includes('/regime/manual-trades')) return jsonReply({ success: true, trades: [] })
+    return jsonReply({ status: { isRunning: false } })
+  })
+
+  window.history.replaceState({}, '', '/coinbase/BTC-USDC/keys')
+  render(<BrowserRouter><App /></BrowserRouter>)
+
+  // Stays on /:exchange/:pair/keys with API Keys heading and FundSubNav mounted
+  expect(await screen.findByRole('heading', { level: 1, name: 'API Keys' })).toBeTruthy()
+  expect(window.location.pathname).toBe('/coinbase/BTC-USDC/keys')
+
+  // Top nav highlights Funds (not Exchange Keys)
+  const sectionsNav = screen.getByRole('navigation', { name: 'Sections' })
+  expect(within(sectionsNav).getByRole('link', { name: 'Funds' }).getAttribute('aria-current')).toBe('page')
+  expect(within(sectionsNav).getByRole('link', { name: 'Exchange Keys' }).getAttribute('aria-current')).toBeNull()
+
+  // FundSubNav stays mounted with API Keys active
+  const fundNav = screen.getByRole('navigation', { name: 'Fund views' })
+  expect(within(fundNav).getByRole('link', { name: 'API Keys' }).getAttribute('aria-current')).toBe('page')
+
+  // Never shows Setting up banner on routine fund API Keys visits
+  expect(screen.queryByRole('region', { name: 'Fund setup return' })).toBeNull()
+  expect(screen.queryByText(/Setting up/i)).toBeNull()
+
+  // Compact shared-scope notice names the exchange and links to /keys/:exchange
+  const scopeNotice = await screen.findByRole('region', { name: 'Exchange API key scope' })
+  expect(scopeNotice.textContent).toContain('Shared across Coinbase funds')
+  expect(scopeNotice.textContent).toContain('BTC-USDC')
+  expect(within(scopeNotice).getByRole('link', { name: /Manage all exchanges/ }).getAttribute('href')).toBe('/keys/coinbase')
+
+  // KeysConfig renders inline and refreshes fund list on save and delete
+  expect(await screen.findByRole('heading', { level: 2, name: 'Coinbase Advanced Trade API' })).toBeTruthy()
+  const initialExchangesCalls = exchangesCalls
+
+  fireEvent.change(await screen.findByLabelText(/API Key Name/), { target: { value: 'organizations/org/apiKeys/key' } })
+  fireEvent.change(screen.getByLabelText(/Private Key/), { target: { value: '-----BEGIN EC PRIVATE KEY-----\nabc\n-----END EC PRIVATE KEY-----' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Save Keys' }))
+  await waitFor(() => expect(exchangesCalls).toBe(initialExchangesCalls + 1))
+
+  fireEvent.click(await screen.findByRole('button', { name: 'Delete Keys' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Delete Coinbase keys' }))
+  await waitFor(() => expect(exchangesCalls).toBe(initialExchangesCalls + 2))
+})
+
+it('shows SetupReturnBanner on /keys/:exchange when arriving from EmptyRegimeState setup link and returns to fund setup after saving', async () => {
   let coinbaseConfigured = false
   mockApi([
     'GET /api/exchanges',
@@ -89,10 +157,9 @@ it('redirects legacy /:exchange/:pair/keys links to /keys/:exchange and returns 
     return jsonReply({ status: { isRunning: false } })
   })
 
-  window.history.replaceState({}, '', '/coinbase/BTC-USDC/keys')
+  window.history.replaceState({}, '', '/keys/coinbase?returnTo=%2Fcoinbase%2FBTC-USDC&setup=1')
   render(<BrowserRouter><App /></BrowserRouter>)
 
-  await waitFor(() => expect(window.location.pathname).toBe('/keys/coinbase'))
   const returnBanner = await screen.findByRole('region', { name: 'Fund setup return' })
   expect(returnBanner.textContent).toContain('Setting up Coinbase / BTC-USDC')
 
@@ -116,7 +183,7 @@ it('shows the Return to fund setup bar on ConfigEditor when arriving from fund s
     return jsonReply({ productId: 'BTC-USDC', dryRun: true, regime: {} })
   })
 
-  window.history.replaceState({}, '', '/coinbase/BTC-USDC/config?returnTo=%2Fcoinbase%2FBTC-USDC')
+  window.history.replaceState({}, '', '/coinbase/BTC-USDC/config?returnTo=%2Fcoinbase%2FBTC-USDC&setup=1')
   renderWithToasts(
     <BrowserRouter>
       <ConfigEditor exchange="coinbase" pair="BTC-USDC" engineRunning={false} />
@@ -195,12 +262,19 @@ it('preserves AddFundModal draft across Exchange Keys setup, updates banner afte
   expect(await within(restoredDialog).findByText('Configured')).toBeTruthy()
 })
 
-it('rejects external or traversal returnTo parameters to prevent open redirects', async () => {
+it('rejects external, traversal, or non-setup returnTo parameters', async () => {
   const { parseSetupReturn, buildExchangeKeysPath } = await import('../src/utils/setupReturn.mjs')
   expect(parseSetupReturn('?returnTo=https%3A%2F%2Fevil.example&resume=add-fund')).toBeNull()
   expect(parseSetupReturn('?returnTo=%2F%2Fevil.example&resume=add-fund')).toBeNull()
   expect(parseSetupReturn('?returnTo=%2F..%2Fsecret&resume=add-fund')).toBeNull()
   expect(parseSetupReturn('?returnTo=%2Ffoo%3Fbar%3D1&resume=add-fund')).toBeNull()
+  expect(parseSetupReturn('?returnTo=%2Fcoinbase%2FBTC-USDC')).toBeNull()
+  expect(parseSetupReturn('?returnTo=%2Fcoinbase%2FBTC-USDC&setup=1')).toEqual({
+    mode: 'fund',
+    path: '/coinbase/BTC-USDC',
+    exchange: 'coinbase',
+    pair: 'BTC-USDC',
+  })
   expect(parseSetupReturn('?returnTo=%2F&resume=add-fund')).toEqual({
     mode: 'add-fund',
     path: '/?resume=add-fund',
@@ -208,6 +282,8 @@ it('rejects external or traversal returnTo parameters to prevent open redirects'
     resume: 'add-fund',
   })
   expect(buildExchangeKeysPath('coinbase', { returnTo: '//evil.example', resume: 'add-fund' })).toBe('/keys/coinbase')
+  expect(buildExchangeKeysPath('coinbase', { exchange: 'coinbase', pair: 'BTC-USDC' })).toBe('/keys/coinbase')
+  expect(buildExchangeKeysPath('coinbase', { exchange: 'coinbase', pair: 'BTC-USDC', fromSetup: true })).toBe('/keys/coinbase?returnTo=%2Fcoinbase%2FBTC-USDC&setup=1')
 })
 
 it('does not open AddFundModal on ?resume=add-fund when draft is missing, malformed, or belongs to a different origin', async () => {
@@ -407,7 +483,7 @@ function renderSetupReturnFlow(initialConfigured) {
     if (url.includes('/regime/manual-trades')) return jsonReply({ success: true, trades: [] })
     return jsonReply({ status: { isRunning: false } })
   })
-  window.history.replaceState({}, '', '/coinbase/BTC-USDC/keys')
+  window.history.replaceState({}, '', '/keys/coinbase?returnTo=%2Fcoinbase%2FBTC-USDC&setup=1')
   render(<BrowserRouter><App /></BrowserRouter>)
   return { requests }
 }

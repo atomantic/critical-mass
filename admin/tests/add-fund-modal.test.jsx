@@ -639,3 +639,80 @@ it('retains AddFundModal on sessionStorage failure when dirty and offers explici
     setItemSpy.mockRestore()
   }
 })
+
+it('pins #addFundDryRun in the sticky footer outside the scrolling form and places Pair and Initial Capital in a responsive 2-column grid', () => {
+  render(<AddFundModal open exchanges={[]} />)
+
+  const form = document.getElementById('add-fund-form')
+  const dryRunCheckbox = document.getElementById('addFundDryRun')
+  const submitButton = screen.getByRole('button', { name: 'Create Fund' })
+  const cancelButton = screen.getByRole('button', { name: 'Cancel' })
+
+  expect(form.contains(dryRunCheckbox)).toBe(false)
+  expect(dryRunCheckbox.getAttribute('form')).toBe('add-fund-form')
+  expect(dryRunCheckbox.checked).toBe(true)
+
+  const dialog = screen.getByRole('dialog', { name: 'Add Fund' })
+  const footerSlot = dialog.firstElementChild.children[2]
+  expect(footerSlot.contains(dryRunCheckbox)).toBe(true)
+  expect(footerSlot.contains(cancelButton)).toBe(true)
+  expect(footerSlot.contains(submitButton)).toBe(true)
+
+  const pairInput = screen.getByLabelText('Pair')
+  const capitalInput = screen.getByLabelText('Initial Capital (quote currency)')
+  const pairCapitalRow = pairInput.closest('.sm\\:grid-cols-2')
+  expect(pairCapitalRow).toBeTruthy()
+  expect(pairCapitalRow.contains(capitalInput)).toBe(true)
+})
+
+it('leaves Pair empty when the exchange default pair already exists, preserves clean isDirty and draft restore, and updates cleanly on exchange switch', () => {
+  const existingFunds = [
+    { name: 'coinbase', pair: 'BTC-USDC' },
+    { name: 'cryptocom', productId: 'BTC_USD' },
+  ]
+  const onClose = vi.fn()
+  const { unmount } = render(
+    <AddFundModal open exchanges={existingFunds} onClose={onClose} />,
+  )
+
+  const exchange = screen.getByLabelText('Exchange')
+  const pair = screen.getByLabelText('Pair')
+  expect(exchange.value).toBe('coinbase')
+  expect(pair.value).toBe('')
+  expect(pair.getAttribute('placeholder')).toBe('BTC-USDC')
+
+  // Unmodified empty pair is not dirty: backdrop click closes without a discard prompt.
+  fireEvent.click(screen.getByRole('dialog', { name: 'Add Fund' }))
+  expect(screen.queryByRole('dialog', { name: 'Discard Unsaved Changes?' })).toBeNull()
+  expect(onClose).toHaveBeenCalledTimes(1)
+  unmount()
+
+  // Switching exchanges fills defaultPair only when that exchange does not already have it.
+  const { unmount: unmountSwitch } = render(<AddFundModal open exchanges={existingFunds} onClose={vi.fn()} />)
+  const exchangeSelect = screen.getByLabelText('Exchange')
+  const pairInput = screen.getByLabelText('Pair')
+  expect(pairInput.value).toBe('')
+
+  fireEvent.change(exchangeSelect, { target: { value: 'gemini' } })
+  expect(pairInput.value).toBe('BTCUSD')
+
+  fireEvent.change(exchangeSelect, { target: { value: 'cryptocom' } })
+  expect(pairInput.value).toBe('')
+
+  // Custom pair input still reformats when switching exchanges.
+  fireEvent.change(pairInput, { target: { value: 'ETH_USD' } })
+  fireEvent.change(exchangeSelect, { target: { value: 'coinbase' } })
+  expect(pairInput.value).toBe('ETH-USD')
+  unmountSwitch()
+
+  // Restoring an explicit draft pair works even when the exchange's default pair exists.
+  render(
+    <AddFundModal
+      open
+      exchanges={existingFunds}
+      initialDraft={{ exchange: 'coinbase', pair: 'SOL-USDC', totalAllocation: '2500', dryRun: false, preset: 'aggressive' }}
+      onClose={vi.fn()}
+    />,
+  )
+  expect(screen.getByLabelText('Pair').value).toBe('SOL-USDC')
+})

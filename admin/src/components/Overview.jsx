@@ -14,7 +14,8 @@ import EmptyState from './ui/EmptyState'
 import { FormCheckbox } from './ui/FormControls'
 import StatusAlert from './ui/StatusAlert'
 import { TOUCH_TARGET_RESET } from './ui/touchTarget'
-import { lazy, memo, Suspense, useState, useEffect, useEffectEvent, useCallback, useLayoutEffect, useMemo, useRef } from 'react'
+import { memo, Suspense, useState, useEffect, useEffectEvent, useCallback, useLayoutEffect, useMemo, useRef } from 'react'
+import { lazyRetry } from '../lib/lazyRetry'
 import { Link } from '../lib/router'
 import { getRealtimeClient, subscribeToReconnect } from '../lib/realtime'
 import { ExternalLink } from './icons'
@@ -33,6 +34,7 @@ import { EXCHANGE_ICONS, EXCHANGE_COLORS, formatExchangeName } from './exchangeS
 import { REGIME_COLORS, HEALTH_COLORS } from './regime/regimeStyles'
 import { apyLabel, pnlColorClass, signedPrefix } from '../utils/pnlFormat.mjs'
 import { deriveEntryBlock } from '../utils/deriveEntryBlock.mjs'
+import { resolveRemediationTarget } from '../utils/resolveRemediationTarget.mjs'
 import { START_LABELS } from '../utils/startState.mjs'
 import { formatOperatorErrorText } from '../utils/formatOperatorError.mjs'
 import {
@@ -141,7 +143,7 @@ const STATUS_REFRESH_INTERVAL_MS = 1000
 const TICK_BATCH_MS = 1000
 
 // Three.js loads only when a fund card with celestial bodies renders.
-const CelestialVisualization = lazy(() => import('./celestial/CelestialVisualization'))
+const CelestialVisualization = lazyRetry(() => import('./celestial/CelestialVisualization'))
 
 // Each keyed observer can settle independently while Overview derives totals
 // and closed/active grouping from the current list of funds.
@@ -1315,43 +1317,56 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
               className={card.statusUnavailable ? 'flex flex-col justify-between' : 'min-h-80 flex flex-col justify-between'}
             >
               <div>
-                <div className="flex flex-nowrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 min-w-0 flex-1">
-                    <FormCheckbox
-                      label={`Select ${formatExchangeName(card.exchange)} ${card.pair}`}
-                      labelClassName="sr-only"
-                      checked={false}
-                      disabled
-                      onChange={() => {}}
-                    />
-                    <span
-                      aria-hidden="true"
-                      className={`w-7 h-7 flex items-center justify-center rounded-sm shrink-0 ${EXCHANGE_COLORS[card.exchange] || 'bg-gray-600'}`}
-                    >
-                      {EXCHANGE_ICONS[card.exchange] || '?'}
-                    </span>
-                    <Link
-                      to={`/${card.exchange}/${card.pair}`}
-                      title={`${formatExchangeName(card.exchange)} / ${card.pair}`}
-                      className="flex items-center gap-1.5 min-w-0 text-white hover:text-blue-400 transition-colors"
-                    >
-                      <span className="font-medium truncate">{formatExchangeName(card.exchange)}</span>
-                      <span className="text-gray-400 shrink-0">/</span>
-                      <span className="text-sm text-gray-300 truncate">{card.pair}</span>
-                      <ExternalLink className="w-3.5 h-3.5 text-gray-400 shrink-0" />
-                    </Link>
-                  </div>
-                  {card.statusUnavailable ? (
-                    <StatusBadge
-                      tone={card.startup ? getEngineStatusBadge(card).tone : 'warning'}
-                      appearance="soft"
-                      size="pill"
-                      className="whitespace-nowrap shrink-0"
-                      role="status"
-                    >
-                      {card.startup ? START_LABELS[card.startup.state] : 'Status unavailable'}
-                    </StatusBadge>
-                  ) : (
+                <div className="flex items-center gap-2 min-w-0">
+                  <FormCheckbox
+                    label={`Select ${formatExchangeName(card.exchange)} ${card.pair}`}
+                    labelClassName="sr-only"
+                    checked={false}
+                    disabled
+                    onChange={() => {}}
+                  />
+                  <span
+                    aria-hidden="true"
+                    className={`w-7 h-7 flex items-center justify-center rounded-sm shrink-0 ${EXCHANGE_COLORS[card.exchange] || 'bg-gray-600'}`}
+                  >
+                    {EXCHANGE_ICONS[card.exchange] || '?'}
+                  </span>
+                  <Link
+                    to={`/${card.exchange}/${card.pair}`}
+                    title={`${formatExchangeName(card.exchange)} / ${card.pair}`}
+                    className={`flex flex-1 items-center gap-1.5 min-w-0 min-h-11 ${TOUCH_TARGET_RESET} text-white hover:text-blue-400 transition-colors`}
+                  >
+                    <span className="font-medium truncate">{formatExchangeName(card.exchange)}</span>
+                    <span className="text-gray-400 shrink-0">/</span>
+                    <span className="text-sm text-gray-300 truncate">{card.pair}</span>
+                    <ExternalLink className="w-3.5 h-3.5 text-gray-400 shrink-0" />
+                  </Link>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 mt-2">
+                  {card.statusUnavailable ? (() => {
+                    const unavailableLabel = card.startup ? START_LABELS[card.startup.state] : 'Status unavailable'
+                    const unavailableTarget = resolveRemediationTarget({
+                      kind: 'unavailable',
+                      startup: card.startup,
+                      exchange: card.exchange,
+                      pair: card.pair,
+                      label: unavailableLabel,
+                    })
+                    return (
+                      <StatusBadge
+                        tone={card.startup ? getEngineStatusBadge(card).tone : 'warning'}
+                        appearance="soft"
+                        size="pill"
+                        className="whitespace-nowrap shrink-0"
+                        to={unavailableTarget?.to}
+                        title={unavailableTarget?.hint}
+                        aria-label={unavailableTarget?.ariaLabel}
+                        role={unavailableTarget ? undefined : 'status'}
+                      >
+                        {unavailableLabel}
+                      </StatusBadge>
+                    )
+                  })() : (
                     <LoadingState as="span" message="Loading status…" className="text-xs shrink-0" />
                   )}
                 </div>
@@ -1584,6 +1599,28 @@ const FundCard = memo(function FundCard({
   const healthTone = HEALTH_BADGE_TONES[card.healthMode] || 'muted'
   const regimeLabel = regimeColor.label || card.regimeMode
   const regimeTone = REGIME_BADGE_TONES[card.regimeMode] || 'muted'
+  const healthTarget = resolveRemediationTarget({
+    kind: 'health',
+    healthMode: card.healthMode,
+    exchange: card.exchange,
+    pair: card.pair,
+    label: healthLabel,
+  })
+  const entryBlockTarget = card.entryBlock
+    ? resolveRemediationTarget({
+        kind: 'entryBlock',
+        entryBlock: card.entryBlock,
+        exchange: card.exchange,
+        pair: card.pair,
+      })
+    : null
+  const ledgerGapTarget = card.hasLedgerGap
+    ? resolveRemediationTarget({
+        kind: 'ledgerGap',
+        exchange: card.exchange,
+        pair: card.pair,
+      })
+    : null
   const { formatMoney, formatPrice, quoteLabel } = quoteFormatters(card.quoteCurrency)
   // Price ticks brighten bodies near their take-profit without re-rendering the scene.
   const celestialPrice = useLivePrice(card.lastPrice)
@@ -1647,7 +1684,13 @@ const FundCard = memo(function FundCard({
 
       {/* Status pills */}
       <div className="flex flex-wrap items-center gap-2 mb-3">
-        <StatusBadge tone={healthTone} appearance="soft">
+        <StatusBadge
+          tone={healthTone}
+          appearance="soft"
+          to={healthTarget?.to}
+          title={healthTarget?.hint}
+          aria-label={healthTarget?.ariaLabel}
+        >
           {healthLabel}
         </StatusBadge>
         {card.regimeMode && (
@@ -1656,12 +1699,24 @@ const FundCard = memo(function FundCard({
           </StatusBadge>
         )}
         {card.entryBlock && (
-          <StatusBadge tone="warning" appearance="soft">
+          <StatusBadge
+            tone="warning"
+            appearance="soft"
+            to={entryBlockTarget?.to}
+            title={entryBlockTarget?.hint}
+            aria-label={entryBlockTarget?.ariaLabel}
+          >
             Buys blocked: {card.entryBlock}
           </StatusBadge>
         )}
         {card.hasLedgerGap && (
-          <StatusBadge tone="warning" appearance="soft">
+          <StatusBadge
+            tone="warning"
+            appearance="soft"
+            to={ledgerGapTarget?.to}
+            title={ledgerGapTarget?.hint}
+            aria-label={ledgerGapTarget?.ariaLabel}
+          >
             Ledger gap
           </StatusBadge>
         )}
