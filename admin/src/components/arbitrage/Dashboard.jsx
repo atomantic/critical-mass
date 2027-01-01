@@ -505,6 +505,8 @@ export default function ArbitrageDashboard({ funds = [] } = {}) {
   const [activeTab, setActiveTab] = useQueryTab(ARBITRAGE_TAB_IDS, 'monitor')
   const [focusedVenueId, setFocusedVenueId] = useState(null)
   const venueFieldsetRefs = useRef(new Map())
+  // Set by the Venue settings shortcut until its venue has been focused.
+  const pendingVenueFocusRef = useRef(false)
   const [historyStatusFilter, setHistoryStatusFilter] = useState('closed')
   const [historyTypeFilter, setHistoryTypeFilter] = useState('all')
   const [historySearch, setHistorySearch] = useState('')
@@ -664,15 +666,6 @@ export default function ArbitrageDashboard({ funds = [] } = {}) {
       historyLoadMoreControllerRef.current?.abort()
     }
   }, [hasServerHistoryFilter, activeTab, fetchFilteredHistory])
-
-  useEffect(() => {
-    if (activeTab !== 'settings' || !focusedVenueId) return
-    const node = venueFieldsetRefs.current.get(focusedVenueId)
-    if (!node) return
-    node.scrollIntoView?.({ block: 'center', behavior: 'smooth' })
-    const focusTarget = node.querySelector('input[type="text"], input[type="checkbox"]') || node
-    focusTarget.focus?.()
-  }, [activeTab, focusedVenueId, status?.config?.venues])
 
   useEffect(() => {
     if (activeTab !== 'monitor') cancelLoadMore()
@@ -848,6 +841,7 @@ export default function ArbitrageDashboard({ funds = [] } = {}) {
 
   const handleOpenVenueSettings = useCallback((venueId) => {
     setFocusedVenueId(venueId || null)
+    pendingVenueFocusRef.current = true
     setActiveTab('settings')
   }, [setActiveTab])
 
@@ -918,6 +912,26 @@ export default function ArbitrageDashboard({ funds = [] } = {}) {
 
   const savedSettings = useMemo(() => settingsDraft(config), [config])
   const { draft, baseline, dirty, saving, setField, reset, submit } = useDraftConfig({ saved: savedSettings, save: saveSettings })
+
+  // The venue rows come from the draft, which can arrive after the tab opens.
+  useEffect(() => {
+    if (activeTab !== 'settings' || !focusedVenueId || !pendingVenueFocusRef.current) return
+    const node = venueFieldsetRefs.current.get(focusedVenueId)
+    if (!node) return
+    node.scrollIntoView?.({ block: 'center', behavior: 'smooth' })
+    const focusTarget = node.querySelector('input[type="text"], input[type="checkbox"]') || node
+    focusTarget.focus?.()
+    pendingVenueFocusRef.current = false
+  }, [activeTab, focusedVenueId, draft?.venues])
+
+  // Leaving the settings tab, by any route, drops the highlight and any unmet focus.
+  useEffect(() => {
+    if (activeTab !== 'settings') return undefined
+    return () => {
+      pendingVenueFocusRef.current = false
+      setFocusedVenueId(null)
+    }
+  }, [activeTab])
   const allValidationErrors = useMemo(
     () => (activeTab === 'settings' ? validateArbitrageDraft(draft, baseline) : EMPTY_VALIDATION_ERRORS),
     [activeTab, draft, baseline],

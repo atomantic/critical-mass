@@ -236,6 +236,8 @@ function SentinelDashboardContent() {
   const [serverError, setServerError] = useState(null)
   const [focusedFeedName, setFocusedFeedName] = useState(null)
   const feedRowRefs = useRef(new Map())
+  // Set by the Feed settings shortcut until its row has been focused.
+  const pendingFeedFocusRef = useRef(false)
   const serverFetchControllerRef = useRef(null)
   const serverLoadMoreControllerRef = useRef(null)
   const [polling, setPolling] = useState(false)
@@ -358,14 +360,24 @@ function SentinelDashboardContent() {
   }, [hasServerFilter, fetchFilteredAlerts])
 
   useEffect(() => {
-    if (activeTab !== 'settings' || !focusedFeedName) return
+    if (activeTab !== 'settings' || !focusedFeedName || !pendingFeedFocusRef.current) return
     const key = focusedFeedName.toLowerCase()
     const row = feedRowRefs.current.get(key)
     if (!row) return
     row.scrollIntoView?.({ block: 'center', behavior: 'smooth' })
     const focusTarget = row.querySelector('[role="switch"]') || row
     focusTarget.focus?.()
+    pendingFeedFocusRef.current = false
   }, [activeTab, focusedFeedName, status?.config?.feeds])
+
+  // Leaving the settings tab, by any route, drops the highlight and any unmet focus.
+  useEffect(() => {
+    if (activeTab !== 'settings') return undefined
+    return () => {
+      pendingFeedFocusRef.current = false
+      setFocusedFeedName(null)
+    }
+  }, [activeTab])
 
   const totalMismatch = Number.isSafeInteger(status?.totalAlerts) && status.totalAlerts >= 0
     && alertTotalKnown && status.totalAlerts !== alertTotal
@@ -637,6 +649,7 @@ function SentinelDashboardContent() {
   const handleOpenFeedSettings = (sourceName) => {
     const trimmed = String(sourceName || '').trim()
     setFocusedFeedName(trimmed || null)
+    pendingFeedFocusRef.current = true
     setActiveTab('settings')
   }
 
