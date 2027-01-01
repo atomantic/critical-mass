@@ -317,3 +317,65 @@ it('opens overwrite confirmation if server returns 409 KEYS_CORRUPT during an un
   await waitFor(() => expect(screen.getByText('Configured')).toBeTruthy())
 })
 
+it('formats raw adapter errors on failed saved-key test, announces formatted copy, and tucks raw detail behind Technical details', async () => {
+  mockApi(['GET /api/coinbase/keys', 'POST /api/coinbase/test-connection'], async url => Response.json(
+    url.endsWith('/keys')
+      ? { configured: true, fields: { name: true, privateKey: true } }
+      : { success: false, error: 'Coinbase API 401: Unauthorized' },
+    { status: url.endsWith('/keys') ? 200 : 400 },
+  ))
+
+  render(<KeysConfig exchange="coinbase" funds={[]} />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Test Connection' }))
+
+  const expectedMessage = 'Coinbase could not verify these credentials. Check that the ECDSA private key matches your API key name and has account read permissions.'
+  expect(await screen.findByText(expectedMessage)).toBeTruthy()
+  expect(screen.queryByText('Coinbase API 401: Unauthorized')).toBeNull()
+
+  // Screen-reader live region announces the formatted operator message, not the raw backend string
+  const srAlert = document.querySelector('[role="alert"].sr-only')
+  await waitFor(() => expect(srAlert.textContent).toBe(`Connection failed ${expectedMessage}`))
+  expect(srAlert.textContent).not.toContain('Coinbase API 401')
+
+  // Technical details toggle is collapsed by default and reveals raw error when expanded
+  const toggle = screen.getByRole('button', { name: 'Technical details' })
+  expect(toggle.getAttribute('aria-expanded')).toBe('false')
+  fireEvent.click(toggle)
+  expect(toggle.getAttribute('aria-expanded')).toBe('true')
+  expect(screen.getByText('Coinbase API 401: Unauthorized')).toBeTruthy()
+})
+
+it('formats raw transport errors with exchange context and omits Technical details when error is already plain language', async () => {
+  let attempt = 0
+  mockApi(['GET /api/gemini/keys', 'POST /api/gemini/test-connection'], async url => {
+    if (url.endsWith('/keys')) return Response.json({ configured: true, fields: { apiKey: true, apiSecret: true } })
+    attempt += 1
+    return Response.json(
+      {
+        success: false,
+        error: attempt === 1
+          ? 'IPC request timeout'
+          : 'API keys not configured or invalid. Please save valid API keys first.',
+      },
+      { status: 400 },
+    )
+  })
+
+  render(<KeysConfig exchange="gemini" funds={[]} />)
+  const testButton = await screen.findByRole('button', { name: 'Test Connection' })
+
+  // First test: raw transport error gets formatted with active exchange context and offers Technical details
+  fireEvent.click(testButton)
+  expect(await screen.findByText(/Gemini engine did not respond in time/)).toBeTruthy()
+  expect(screen.queryByText('IPC request timeout')).toBeNull()
+  const toggle = screen.getByRole('button', { name: 'Technical details' })
+  fireEvent.click(toggle)
+  expect(screen.getByText('IPC request timeout')).toBeTruthy()
+
+  // Second test: plain-language error does not show a redundant Technical details toggle
+  fireEvent.click(testButton)
+  expect(await screen.findByText('API keys not configured or invalid. Please save valid API keys first.')).toBeTruthy()
+  expect(screen.queryByRole('button', { name: /technical details/i })).toBeNull()
+})
+
+

@@ -6,6 +6,8 @@ const IPC_NOT_CONNECTED_RE = /^(?:Engine unavailable:\s*)?IPC not connected(?:\s
 const IPC_WS_CLOSED_RE = /^(?:Engine unavailable:\s*)?IPC (?:WebSocket not open|connection closed|client disconnected)(?:\s*\(([^)]+)\))?$/i
 const IPC_TIMEOUT_RE = /^(?:Engine unavailable:\s*)?IPC request timeout(?::\s*[^\s(]+)?(?:\s*\(([^)]+)\))?$/i
 const ENGINE_DISCONNECTED_RE = /^(?:Engine unavailable:\s*)?Engine\s+([a-z0-9_-]+)\s+is disconnected$/i
+const EXCHANGE_API_HTTP_ERROR_RE = /^(Coinbase|Gemini|Crypto\.com)\s+API\s+(\d{3})(?::\s*(.*))?$/i
+const EXCHANGE_AUTH_DETAIL_RE = /\b(?:InvalidSignature|InvalidApiKey|InvalidNonce|BadNonce|Unauthorized|Forbidden|AUTHENTICATION_ERROR|UNAUTHENTICATED|PERMISSION_DENIED|10002)\b/i
 
 const OPERATOR_REASON_LABELS = {
   // Restore blocked writer reasons
@@ -336,6 +338,31 @@ function rewriteSegmentTransportError(part, exchange) {
   return part
 }
 
+function formatExchangeApiHttpError(text, exchange) {
+  const match = text.match(EXCHANGE_API_HTTP_ERROR_RE)
+  if (!match) return null
+  const [, matchedName, statusStr, detail = ''] = match
+  const status = Number(statusStr)
+  const exchangeKey = typeof exchange === 'string' && exchange.trim()
+    ? exchange.trim().toLowerCase()
+    : matchedName.toLowerCase().replace(/\./g, '')
+  const exchangeName = formatExchangeName(exchangeKey) || matchedName
+
+  if (status === 401 || status === 403 || EXCHANGE_AUTH_DETAIL_RE.test(detail)) {
+    if (exchangeKey === 'coinbase') {
+      return 'Coinbase could not verify these credentials. Check that the ECDSA private key matches your API key name and has account read permissions.'
+    }
+    return `${exchangeName} could not verify these credentials. Check your API key, secret, and account permissions.`
+  }
+  if (status === 429) {
+    return `${exchangeName} rate-limited the request. Wait a moment and try again.`
+  }
+  if (status >= 500 && status <= 599) {
+    return `${exchangeName} is temporarily unavailable. Wait a moment and try again.`
+  }
+  return null
+}
+
 export function formatOperatorErrorText(rawError, { exchange } = {}) {
   const trimmed = scrubOperatorErrorText(rawError)
   if (!trimmed) return ''
@@ -343,6 +370,8 @@ export function formatOperatorErrorText(rawError, { exchange } = {}) {
     const { headline, summary } = formatOperatorError(trimmed, { exchange })
     return `${headline}. ${summary}`
   }
+  const exchangeApiError = formatExchangeApiHttpError(trimmed, exchange)
+  if (exchangeApiError) return exchangeApiError
   const parts = trimmed.split(/\.\s+/)
   const rewritten = parts.map(part => rewriteSegmentTransportError(part, exchange))
   if (rewritten.some((part, i) => part !== parts[i])) {

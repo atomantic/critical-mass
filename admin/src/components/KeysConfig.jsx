@@ -10,7 +10,7 @@ import Button from './ui/Button'
 import { TOUCH_TARGET_RESET } from './ui/touchTarget'
 import { FormInput } from './ui/FormControls'
 import RetryBanner from './ui/RetryBanner'
-import { useState, useEffect, useMemo, useRef } from 'react'
+import { useState, useEffect, useId, useMemo, useRef } from 'react'
 import DestructiveConfirmation from './ui/DestructiveConfirmation'
 import { plural } from '../utils/plural.mjs'
 import { apiGet, apiPost, apiPut, apiDelete, describeMutationFailure } from '../utils/apiClient'
@@ -18,10 +18,23 @@ import { computeKeysDiffItems } from '../utils/settingsDiff.mjs'
 import { useNotify } from './useToast'
 import { useUnsavedChanges } from '../lib/routerContext'
 import { formatExchangeName } from './exchangeStyles'
+import { formatOperatorErrorText, scrubOperatorErrorText } from '../utils/formatOperatorError.mjs'
 
-function getConnectionResult(testResult, exchangeName) {
+function getConnectionResult(testResult, exchangeName, exchange) {
   if (!testResult) return null
-  if (!testResult.success) return { heading: '✗ Connection failed', details: testResult.error || '' }
+  if (!testResult.success) {
+    const rawError = typeof testResult.error === 'string' ? testResult.error.trim() : ''
+    const scrubbedRaw = scrubOperatorErrorText(rawError)
+    const formattedError = rawError ? formatOperatorErrorText(rawError, { exchange }) : ''
+    const technicalDetail = scrubbedRaw && formattedError && formattedError !== scrubbedRaw
+      ? scrubbedRaw
+      : null
+    return {
+      heading: 'Connection failed',
+      details: formattedError,
+      technicalDetail,
+    }
+  }
 
   let details = ''
   if (testResult.balance) {
@@ -91,6 +104,8 @@ function KeysConfig({ exchange, funds = [], onSave, onDelete, onStatusRefresh })
   const [showSecrets, setShowSecrets] = useState(false)
   const [testing, setTesting] = useState(false)
   const [testResult, setTestResult] = useState(null)
+  const [expandedTestResult, setExpandedTestResult] = useState(null)
+  const testDetailsId = useId()
   // Bumped whenever the keys under test change, so a test still in flight
   // cannot report on keys that are no longer the ones on screen or on disk.
   const [testRequest] = useState(createRequestOwner)
@@ -99,7 +114,8 @@ function KeysConfig({ exchange, funds = [], onSave, onDelete, onStatusRefresh })
   const [alertAnnouncement, setAlertAnnouncement] = useState('')
 
   const exchangeName = formatExchangeName(exchange)
-  const connectionResult = getConnectionResult(testResult, exchangeName)
+  const connectionResult = getConnectionResult(testResult, exchangeName, exchange)
+  const showTestDetails = expandedTestResult === testResult
   const config = EXCHANGE_FIELD_CONFIGS[exchange] || {
     title: `${exchangeName} API`,
     description: 'Configure your API credentials.',
@@ -187,7 +203,7 @@ function KeysConfig({ exchange, funds = [], onSave, onDelete, onStatusRefresh })
       setStatusAnnouncement('')
       setAlertAnnouncement('')
     } else if (testResult) {
-      const result = getConnectionResult(testResult, exchangeName)
+      const result = getConnectionResult(testResult, exchangeName, exchange)
       const announcement = [result.heading, result.details].filter(Boolean).join(' ')
 
       if (testResult.success) {
@@ -198,7 +214,7 @@ function KeysConfig({ exchange, funds = [], onSave, onDelete, onStatusRefresh })
         setStatusAnnouncement('')
       }
     }
-  }, [testResult, exchangeName])
+  }, [testResult, exchangeName, exchange])
 
   const handleChange = (key, value) => {
     if (writePendingRef.current) return
@@ -536,23 +552,52 @@ function KeysConfig({ exchange, funds = [], onSave, onDelete, onStatusRefresh })
 
         {/* Test Connection Result */}
         {testResult && (
-          <div className={`mt-4 p-3 rounded-lg ${
-            testResult.success
-              ? 'bg-green-900/50 border border-green-700'
-              : 'bg-red-900/50 border border-red-700'
-          }`}>
-            <div className={`font-medium ${testResult.success ? 'text-green-200' : 'text-red-200'}`}>
-              {connectionResult.heading}
-            </div>
-            {testResult.success && connectionResult.details && (
-              <div className="text-sm text-gray-300 mt-1">
-                {connectionResult.details}
+          testResult.success ? (
+            <div className="mt-4 p-3 rounded-lg bg-green-900/50 border border-green-700">
+              <div className="font-medium text-green-200">
+                {connectionResult.heading}
               </div>
-            )}
-            {testResult.error && (
-              <div className="text-sm text-red-300 mt-1">{testResult.error}</div>
-            )}
-          </div>
+              {connectionResult.details && (
+                <div className="text-sm text-gray-300 mt-1">
+                  {connectionResult.details}
+                </div>
+              )}
+            </div>
+          ) : (
+            <StatusAlert
+              tone="error"
+              variant="banner"
+              className="mt-4"
+              action={connectionResult.technicalDetail && (
+                <Button
+                  type="button"
+                  variant="quiet-muted"
+                  size="xs"
+                  className="whitespace-nowrap shrink-0"
+                  aria-expanded={showTestDetails}
+                  aria-controls={testDetailsId}
+                  onClick={() => setExpandedTestResult(open => (open === testResult ? null : testResult))}
+                >
+                  {showTestDetails ? 'Hide technical details' : 'Technical details'}
+                </Button>
+              )}
+            >
+              <div className="text-sm leading-snug">
+                <span className="font-semibold text-red-100">{connectionResult.heading}</span>
+                {connectionResult.details && (
+                  <span className="text-red-200 ml-1.5">{connectionResult.details}</span>
+                )}
+              </div>
+              {connectionResult.technicalDetail && showTestDetails && (
+                <div
+                  id={testDetailsId}
+                  className="mt-2 rounded-sm border border-red-800/60 bg-gray-950/60 px-3 py-2 font-mono text-xs text-red-200 wrap-break-word"
+                >
+                  {connectionResult.technicalDetail}
+                </div>
+              )}
+            </StatusAlert>
+          )
         )}
 
         {/* Action Buttons */}
