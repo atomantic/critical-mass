@@ -95,7 +95,8 @@ describe('Sentinel dashboard Force Poll', () => {
     await screen.findByText('Polls: 4')
     await screen.findByText('New critical alert')
     expect(screen.getByText('Alerts: 2')).toBeTruthy()
-    expect(screen.getByText('Active: 2')).toBeTruthy()
+    expect(screen.getByText('Active (last 48 h): 2')).toBeTruthy()
+    expect(screen.getByLabelText('Active (last 48 h): 2', { selector: '[aria-label]' })).toBeTruthy()
     expect(screen.getByRole('tab', { name: /Alerts/ }).textContent).toContain('2')
     // status.config must remain intact (feeds and enabled state preserved).
     expect(screen.getByRole('button', { name: 'Disable service' })).toBeTruthy()

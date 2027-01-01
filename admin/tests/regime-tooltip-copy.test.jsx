@@ -42,7 +42,9 @@ it('describes the total Celestial Body cap and how new fills merge at capacity',
 
 it('describes the inputs to the base size and take-profit optimizers', () => {
   expect(CONFIG_TOOLTIPS.baseSize).toContain('completed cycles and fund equity')
-  expect(CONFIG_TOOLTIPS.tpRange).toContain('completed cycles and streaming volatility samples')
+  expect(CONFIG_TOOLTIPS.tpRange).toContain('completed take-profit sales and streaming volatility samples')
+  expect(CONFIG_TOOLTIPS.tpRange).toContain('for the smallest bodies. Larger bodies multiply the range. Manual and recovery targets ignore it.')
+  expect(CONFIG_TOOLTIPS.baseSize).toContain('Live trading only, and only while no other fund on this exchange uses the same quote currency.')
 })
 
 it('describes the best-bid offset and configurable Harvest Scale', () => {

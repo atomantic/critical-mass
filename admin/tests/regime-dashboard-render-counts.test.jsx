@@ -276,7 +276,7 @@ describe('RegimeDashboard render counts on 1s status pushes', () => {
     withNewTp.tpOptimizer = { ...withNewTp.tpOptimizer, sampleCount: 4 }
     await push(withNewTp)
     expect(renders.tpOptimizer).toBe(before.tpOptimizer + 1)
-    expect(document.body.textContent).toContain('4 cycles')
+    expect(document.body.textContent).toContain('4 sales')
     expect(renders.macroRegime).toBe(before.macroRegime)
     expect(renders.ladderPanel).toBe(before.ladderPanel)
 

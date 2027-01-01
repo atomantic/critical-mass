@@ -585,7 +585,7 @@ function RegimeDashboard({ exchange = 'coinbase', pair, onStart, starting = fals
           <PanelErrorBoundary title="Live status">
             <LiveStatusBar quoteCurrency={quoteCurrency} asset={asset} market={market} position={position} config={config}
               prevPrice={prevPrice} health={health} regime={regime} celestial={status?.celestial}
-              macro={status?.macro} aggressiveness={status?.aggressiveness} entryMode={status?.entryMode} ladder={status?.ladder} autoSwitch={status?.autoSwitch}
+              macro={status?.macro} aggressiveness={status?.aggressiveness} entryMode={status?.entryMode} singleOrders={status?.entryGate?.singleOrders} ladder={status?.ladder} autoSwitch={status?.autoSwitch}
               entryBlock={deriveEntryBlock(status, config)} maxIntervalMs={status?.entryGate?.maxIntervalMs}
               minimumBuy={status?.entryGate?.minimumBuy} dailyBuy={status?.entryGate?.dailyBuy} />
           </PanelErrorBoundary>

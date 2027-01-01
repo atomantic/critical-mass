@@ -31,7 +31,7 @@ function formatFieldLabel(field, tokens) {
   return rawLabel.replace(/\{(\w+)\}/g, (_, key) => (key in tokens ? String(tokens[key]) : `{${key}}`))
 }
 
-export function formatConfigDiffValue(field, value) {
+function formatConfigDiffValue(field, value) {
   if (value === null || value === undefined || value === '') return '—'
   if (field?.type === 'boolean') return value ? 'On' : 'Off'
   if (field?.key === 'aggressiveness') {
@@ -48,7 +48,7 @@ export function formatConfigDiffValue(field, value) {
 }
 
 /**
- * Build structured StickySaveBar summary (`statusMessage`, `diffItems`, `diffNote`)
+ * Build structured StickySaveBar summary (`statusMessage`, `diffItems`, `dirtyCards`, `diffNote`)
  * for ConfigEditor from the pending save payload, REGIME_FIELDS, and CONFIG_TABS.
  */
 export function buildConfigSaveSummary({
@@ -59,16 +59,18 @@ export function buildConfigSaveSummary({
   quoteCurrency = 'USD',
 }) {
   if (!draft || !baseline) {
-    return { diffItems: [], statusMessage: '', diffNote: '' }
+    return { diffItems: [], dirtyCards: new Set(), statusMessage: '', diffNote: '' }
   }
 
   const pendingPayload = buildSavePayload(draft, baseline, unappliedPayload)
   const pendingRegime = pendingPayload.regime ?? {}
   const tokens = { baseCurrency, quoteCurrency }
   const diffItems = []
+  const dirtyCards = new Set()
   const affectedTabIds = new Set()
 
   if (Object.hasOwn(pendingPayload, 'productId')) {
+    dirtyCards.add('volatilityClock')
     affectedTabIds.add('core')
     diffItems.push({
       id: 'productId',
@@ -81,6 +83,7 @@ export function buildConfigSaveSummary({
 
   for (const field of ORDERED_REGIME_FIELDS) {
     if (!Object.hasOwn(pendingRegime, field.key)) continue
+    if (field.card) dirtyCards.add(field.card)
     const tab = TAB_BY_CARD.get(field.card)
     if (tab) affectedTabIds.add(tab.id)
     const beforeRaw = fieldValue(baseline.regime, field.key)
@@ -114,5 +117,5 @@ export function buildConfigSaveSummary({
     ? (willTurnAutoFollowOff ? `${LIVE_APPLY_NOTE} ${AUTO_FOLLOW_OFF_NOTE}` : LIVE_APPLY_NOTE)
     : ''
 
-  return { diffItems, statusMessage, diffNote }
+  return { diffItems, dirtyCards, statusMessage, diffNote }
 }

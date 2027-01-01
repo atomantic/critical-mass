@@ -22,7 +22,6 @@ const registerWith = (overrides) => {
       stop: async () => {},
       ...overrides,
     },
-    candleCache: { getAllCandles: () => [] },
     readJSON: (_filepath, def) => def,
     DATA_DIR: '/nonexistent',
     writeJSON: () => {},

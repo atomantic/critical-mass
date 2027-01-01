@@ -1014,6 +1014,8 @@ const createEntryEvaluator = ({
     const ladderShort = !singleOrders && !positionState.pendingLadderOrders?.length
       && isLadderBudgetShort(config.maxUsdcDeployed - getAllocatedCapital());
     return {
+      // Single-order rules apply. Never while ladder rungs rest: no single order goes out then.
+      singleOrders: singleOrders && !positionState.pendingLadderOrders?.length,
       assetCapReached: price > 0
         ? assetRoomUsdc(positionState, price) < minSize
         : !riskManager.checkAssetCap(positionState.totalAsset, 0).allowed,
