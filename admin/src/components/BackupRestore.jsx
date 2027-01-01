@@ -237,8 +237,33 @@ function formatRegimeModeLabel(mode) {
   return lower.charAt(0).toUpperCase() + lower.slice(1)
 }
 
-function FundStateDiffPreview({ preview }) {
-  if (!preview?.diff || !preview?.live || !preview?.snapshot) return null
+function FundStateDiffPreview({ preview, onRefresh, refreshing = false, disabled = false }) {
+  if (!preview) return null
+  const hasDiff = Boolean(preview.diff && preview.live && preview.snapshot)
+  const inspectedLabel = preview.inspectedAt ? formatDateTime(preview.inspectedAt, 'local') : null
+
+  if (!hasDiff) {
+    return (
+      <div className="flex items-center justify-between gap-2 text-xs text-gray-400">
+        <span>
+          {inspectedLabel ? `Checked ${inspectedLabel}` : 'Pre-restore check'}
+        </span>
+        {onRefresh && (
+          <Button
+            type="button"
+            variant="secondary"
+            size="xs"
+            touchTarget="always"
+            disabled={disabled || refreshing}
+            onClick={onRefresh}
+          >
+            Refresh
+          </Button>
+        )}
+      </div>
+    )
+  }
+
   const { live, snapshot, diff, files = [] } = preview
   const liveFillsUnavailable = live.fillCount === null
   const liveRegimeUnavailable = live.regimeAvailable === false
@@ -248,15 +273,34 @@ function FundStateDiffPreview({ preview }) {
   return (
     <div className="space-y-3">
       <div className="space-y-1.5">
-        <h4 className="text-[11px] font-semibold uppercase tracking-wider text-gray-400">
-          Pre-Restore State Diff
-        </h4>
+        <div className="flex items-center justify-between gap-2">
+          <h4 className="text-[11px] font-semibold uppercase tracking-wider text-gray-400">
+            Pre-Restore State Diff
+          </h4>
+          {onRefresh && (
+            <Button
+              type="button"
+              variant="secondary"
+              size="xs"
+              touchTarget="always"
+              disabled={disabled || refreshing}
+              onClick={onRefresh}
+            >
+              Refresh
+            </Button>
+          )}
+        </div>
+        <p className="text-xs text-gray-400">
+          {inspectedLabel
+            ? `Advisory preview as of ${inspectedLabel}. Live state can change before engines stop for restore.`
+            : 'Advisory preview. Live state can change before engines stop for restore.'}
+        </p>
         <div className="border border-gray-700/80 rounded-md overflow-hidden bg-gray-900/70">
           <table className="w-full text-left border-collapse text-xs">
             <thead>
               <tr className="border-b border-gray-700/80 bg-gray-800/70 text-gray-400">
                 <th className="py-2 px-3 font-medium">Field</th>
-                <th className="py-2 px-3 font-medium">Current Live</th>
+                <th className="py-2 px-3 font-medium">Observed Live</th>
                 <th className="py-2 px-3 font-medium">Snapshot</th>
               </tr>
             </thead>
@@ -274,12 +318,12 @@ function FundStateDiffPreview({ preview }) {
                   </div>
                   {diff.fillsRolledBack > 0 && (
                     <div className="mt-1 inline-block text-[11px] text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded-sm px-1.5 py-0.5">
-                      {plural(diff.fillsRolledBack, 'recent fill')} will be rolled back
+                      {plural(diff.fillsRolledBack, 'recent fill')} would be rolled back
                     </div>
                   )}
                   {diff.fillsRolledBack === 0 && diff.fillsRestored > 0 && (
                     <div className="mt-1 inline-block text-[11px] text-blue-300 bg-blue-500/10 border border-blue-500/30 rounded-sm px-1.5 py-0.5">
-                      {plural(diff.fillsRestored, 'fill')} restored from snapshot
+                      {plural(diff.fillsRestored, 'fill')} would be restored from snapshot
                     </div>
                   )}
                 </td>
@@ -921,7 +965,9 @@ function BackupRestore() {
     || (!compatibility.compatible && !compatibility.legacy)
     || compatibility.unresolvableLayoutExchanges?.length > 0
     || compatibility.layoutConflicts?.length > 0
-  const fundStateRestoreBlocked = fundStatePreviewLoading || !fundStatePreview
+  const fundStateRestoreBlocked = fundStatePreviewLoading
+    || Boolean(fundStatePreviewError)
+    || !fundStatePreview
     || fundStatePreview.restorable === false
     || Boolean(fundStatePreview.blocked)
 
@@ -1082,7 +1128,12 @@ function BackupRestore() {
           {/* Mounted with the dialog so the async diff result is announced. Alerts
               announce themselves, so they stay outside to avoid reading twice. */}
           <div aria-live="polite" className="space-y-3">
-            <FundStateDiffPreview preview={fundStatePreview} />
+            <FundStateDiffPreview
+              preview={fundStatePreview}
+              onRefresh={reloadFundStatePreview}
+              refreshing={fundStatePreviewLoading}
+              disabled={fundStateRestoring}
+            />
             {(fundStateRestoreConfirm.placementIntentsCaptured === false || fundStatePreview?.placementIntentsCaptured === false) && (
               <p className="text-yellow-200">This snapshot did not capture unresolved orders. Check the exchange for open or duplicate orders before restarting.</p>
             )}

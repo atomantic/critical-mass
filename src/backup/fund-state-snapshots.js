@@ -1267,6 +1267,7 @@ const inspectFundStateSnapshotDiffAsync = async (snapshotId, exchange, pair, { p
   }
   const paths = resolvePaths(pathOverrides);
   const snapshotDir = path.join(paths.fundStateBackupsDir, snapshotId);
+  const inspectedAt = new Date().toISOString();
   try {
     const stat = await fs.promises.lstat(snapshotDir);
     if (!stat.isDirectory()) {
@@ -1276,6 +1277,7 @@ const inspectFundStateSnapshotDiffAsync = async (snapshotId, exchange, pair, { p
         exchange,
         pair,
         createdAt: null,
+        inspectedAt,
         restorable: false,
         blocked: { code: 'snapshot-invalid', error: 'Fund-state snapshot is invalid' },
         placementIntentsCaptured: null,
@@ -1301,6 +1303,7 @@ const inspectFundStateSnapshotDiffAsync = async (snapshotId, exchange, pair, { p
       exchange,
       pair,
       createdAt: null,
+      inspectedAt,
       restorable: false,
       blocked: { code: 'snapshot-invalid', error: resolved.error },
       placementIntentsCaptured: null,
@@ -1416,6 +1419,15 @@ const inspectFundStateSnapshotDiffAsync = async (snapshotId, exchange, pair, { p
         const hasNewFromSnapshot = snapIntents.parsed.some((row) => !liveIds.has(row?.id));
         action = hasNewFromSnapshot ? 'replace' : 'unchanged';
       }
+      if (blocked === null && liveIntents?.present && liveIntents.available === false) {
+        // mergePlacementIntentsForRestoreAsync refuses during staging when the
+        // destination placement-intents document cannot be read/parsed so
+        // unresolved order blockers are never dropped.
+        blocked = {
+          code: 'placement-intents-unreadable',
+          error: `Live ${PLACEMENT_INTENTS_FILENAME} for ${exchange}/${pair} cannot be parsed (${liveIntents.error}). Restore must merge snapshot intents with the live file to avoid dropping unresolved order blockers; repair or inspect the live file before restoring.`,
+        };
+      }
       files.push({
         filename: PLACEMENT_INTENTS_FILENAME,
         action,
@@ -1439,6 +1451,7 @@ const inspectFundStateSnapshotDiffAsync = async (snapshotId, exchange, pair, { p
     exchange,
     pair,
     createdAt: resolved.manifest.createdAt,
+    inspectedAt,
     restorable: blocked === null,
     blocked,
     placementIntentsCaptured: resolved.manifest.placementIntentsCaptured === true,

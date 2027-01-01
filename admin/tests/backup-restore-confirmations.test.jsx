@@ -18,6 +18,7 @@ const DEFAULT_FUND_PREVIEW = {
   snapshotId: 'snap-1',
   exchange: 'coinbase',
   pair: 'ETH-USDC',
+  inspectedAt: '2027-01-01T01:55:00.000Z',
   restorable: true,
   blocked: null,
   placementIntentsCaptured: true,
@@ -708,9 +709,12 @@ it('fund-state RestoreDialog disables confirm while loading preview, announces d
 
   await act(async () => { held.resolve(json(200, DEFAULT_FUND_PREVIEW)) })
   expect(confirm.disabled).toBe(false)
+  expect(region.textContent).toContain('Observed Live')
+  expect(region.textContent).toContain(`Advisory preview as of ${formatDateTime(DEFAULT_FUND_PREVIEW.inspectedAt, 'local')}`)
+  expect(region.textContent).toContain('Live state can change before engines stop for restore.')
   expect(region.textContent).toContain('412 fills')
   expect(region.textContent).toContain('409 fills')
-  expect(region.textContent).toContain('3 recent fills will be rolled back')
+  expect(region.textContent).toContain('3 recent fills would be rolled back')
   expect(region.textContent).toContain('fill-ledger.json')
   expect(region.textContent).toContain('Replace')
   expect(region.textContent).toContain('manual-trades.json')
@@ -730,7 +734,7 @@ it('fund-state RestoreDialog shows both state diff and unresolved-orders warning
   fireEvent.click(await screen.findByRole('button', { name: ROW_FUND_RESTORE }))
 
   const dialog = screen.getByRole('dialog')
-  expect(await within(dialog).findByText('3 recent fills will be rolled back')).toBeTruthy()
+  expect(await within(dialog).findByText('3 recent fills would be rolled back')).toBeTruthy()
   expect(within(dialog).getByText(/This snapshot did not capture unresolved orders/)).toBeTruthy()
   expect(within(dialog).getByRole('button', { name: 'Restore Fund State' }).disabled).toBe(false)
 })
@@ -752,20 +756,78 @@ it('fund-state RestoreDialog shows inline error alert with Retry when preview fa
   expect(within(dialog).getByRole('button', { name: 'Restore Fund State' }).disabled).toBe(true)
 
   fireEvent.click(within(dialog).getByRole('button', { name: 'Retry' }))
-  expect(await within(dialog).findByText('3 recent fills will be rolled back')).toBeTruthy()
+  expect(await within(dialog).findByText('3 recent fills would be rolled back')).toBeTruthy()
   expect(within(dialog).getByRole('button', { name: 'Restore Fund State' }).disabled).toBe(false)
   expect(calls).toBe(2)
 })
 
-it('fund-state RestoreDialog shows blocker alert and keeps Restore Fund State disabled when DCA import journal is pending', async () => {
-  fundPreview = () => json(200, {
-    ...DEFAULT_FUND_PREVIEW,
-    restorable: false,
-    blocked: {
-      code: 'dca-import-pending',
-      error: 'coinbase/ETH-USDC has an interrupted DCA import awaiting recovery (.dca-import-journal.json). No files were changed.',
-    },
-  })
+it('fund-state RestoreDialog Refresh updates changed live data and disables confirmation after a failed refresh until a fresh preview succeeds', async () => {
+  let calls = 0
+  const updatedInspectedAt = '2027-01-01T02:00:00.000Z'
+  const finalInspectedAt = '2027-01-01T02:05:00.000Z'
+  fundPreview = () => {
+    calls += 1
+    if (calls === 1) return json(200, DEFAULT_FUND_PREVIEW)
+    if (calls === 2) {
+      return json(200, {
+        ...DEFAULT_FUND_PREVIEW,
+        inspectedAt: updatedInspectedAt,
+        live: { ...DEFAULT_FUND_PREVIEW.live, fillCount: 415 },
+        diff: { ...DEFAULT_FUND_PREVIEW.diff, totalFillsDelta: -6, fillsRolledBack: 6 },
+      })
+    }
+    if (calls === 3) return json(500, { success: false, error: 'preview timed out' })
+    return json(200, {
+      ...DEFAULT_FUND_PREVIEW,
+      inspectedAt: finalInspectedAt,
+      live: { ...DEFAULT_FUND_PREVIEW.live, fillCount: 416 },
+      diff: { ...DEFAULT_FUND_PREVIEW.diff, totalFillsDelta: -7, fillsRolledBack: 7 },
+    })
+  }
+  render(<BackupRestore />)
+  await expandSnapshot()
+  fireEvent.click(await screen.findByRole('button', { name: ROW_FUND_RESTORE }))
+
+  const dialog = screen.getByRole('dialog')
+  const confirm = within(dialog).getByRole('button', { name: 'Restore Fund State' })
+  expect(await within(dialog).findByText('3 recent fills would be rolled back')).toBeTruthy()
+  expect(confirm.disabled).toBe(false)
+
+  // Refresh picks up changed live state and updates the inspection timestamp.
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Refresh' }))
+  expect(await within(dialog).findByText('6 recent fills would be rolled back')).toBeTruthy()
+  expect(within(dialog).getByText(new RegExp(formatDateTime(updatedInspectedAt, 'local').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))).toBeTruthy()
+  expect(confirm.disabled).toBe(false)
+
+  // A failed refresh retains last-good data in useOwnedResource, so confirm must stay disabled until a fresh preview succeeds.
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Refresh' }))
+  expect(await within(dialog).findByText(/Could not load pre-restore state diff: preview timed out/)).toBeTruthy()
+  expect(confirm.disabled).toBe(true)
+
+  // Retrying succeeds with fresh data and re-enables confirmation.
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Retry' }))
+  expect(await within(dialog).findByText('7 recent fills would be rolled back')).toBeTruthy()
+  expect(confirm.disabled).toBe(false)
+  expect(calls).toBe(4)
+  expect(writes).toHaveLength(0)
+})
+
+it('fund-state RestoreDialog shows blocker alert, keeps Restore Fund State disabled, and allows Refresh after resolving the blocker', async () => {
+  let calls = 0
+  fundPreview = () => {
+    calls += 1
+    if (calls === 1) {
+      return json(200, {
+        ...DEFAULT_FUND_PREVIEW,
+        restorable: false,
+        blocked: {
+          code: 'dca-import-pending',
+          error: 'coinbase/ETH-USDC has an interrupted DCA import awaiting recovery (.dca-import-journal.json). No files were changed.',
+        },
+      })
+    }
+    return json(200, DEFAULT_FUND_PREVIEW)
+  }
   render(<BackupRestore />)
   await expandSnapshot()
   fireEvent.click(await screen.findByRole('button', { name: ROW_FUND_RESTORE }))
@@ -773,6 +835,12 @@ it('fund-state RestoreDialog shows blocker alert and keeps Restore Fund State di
   const dialog = screen.getByRole('dialog')
   const alert = await within(dialog).findByRole('alert')
   expect(alert.textContent).toContain('interrupted DCA import awaiting recovery')
-  expect(within(dialog).getByRole('button', { name: 'Restore Fund State' }).disabled).toBe(true)
+  const confirm = within(dialog).getByRole('button', { name: 'Restore Fund State' })
+  expect(confirm.disabled).toBe(true)
+
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Refresh' }))
+  await waitFor(() => expect(confirm.disabled).toBe(false))
+  expect(within(dialog).queryByRole('alert')).toBeNull()
+  expect(calls).toBe(2)
   expect(writes).toHaveLength(0)
 })

@@ -1428,11 +1428,14 @@ describe('inspectFundStateSnapshotDiffAsync', () => {
     const created = await createFundStateBackupAsync({ paths: fixturePaths, now: new Date('2026-10-20T04:00:00Z') });
     assert.equal(created.success, true, created.error);
 
-    // Corrupt the live fill-ledger.json
+    // Corrupt the live fill-ledger.json (replaced on restore, not merged -> still restorable)
     fs.writeFileSync(path.join(fixtureFundDir, 'fill-ledger.json'), '{not valid json');
     const previewCorruptLive = await inspectFundStateSnapshotDiffAsync(created.snapshotId, 'coinbase', 'BTC-USDC', { paths: fixturePaths });
     assert.equal(previewCorruptLive.success, true);
     assert.equal(previewCorruptLive.restorable, true);
+    assert.equal(previewCorruptLive.blocked, null);
+    assert.equal(typeof previewCorruptLive.inspectedAt, 'string');
+    assert.equal(Number.isNaN(Date.parse(previewCorruptLive.inspectedAt)), false);
     assert.equal(previewCorruptLive.live.fillCount, null);
     assert.equal(previewCorruptLive.snapshot.fillCount, 1);
     assert.equal(previewCorruptLive.diff.fillsRolledBack, null);
@@ -1447,5 +1450,34 @@ describe('inspectFundStateSnapshotDiffAsync', () => {
     assert.equal(previewCorruptSnap.success, true);
     assert.equal(previewCorruptSnap.restorable, false);
     assert.equal(previewCorruptSnap.blocked?.code, 'snapshot-invalid');
+  });
+
+  it('blocks preview when snapshot carries placement-intents.json and live placement-intents.json is unreadable', async (t) => {
+    const { fixtureFundDir, fixturePaths } = makePreviewFixture(t);
+    writeJson(path.join(fixtureFundDir, 'fill-ledger.json'), [makeFill('tr-1', 1700000001000)]);
+    writeJson(path.join(fixtureFundDir, 'placement-intents.json'), {
+      version: 1,
+      intents: [{ id: 'intent-snap-1', status: 'unresolved' }],
+    });
+    const created = await createFundStateBackupAsync({ paths: fixturePaths, now: new Date('2026-10-20T05:00:00Z') });
+    assert.equal(created.success, true, created.error);
+
+    // Corrupt the destination placement-intents.json so mergePlacementIntentsForRestoreAsync would refuse during staging
+    const corruptRaw = '{not valid placement intents';
+    fs.writeFileSync(path.join(fixtureFundDir, 'placement-intents.json'), corruptRaw);
+
+    const preview = await inspectFundStateSnapshotDiffAsync(created.snapshotId, 'coinbase', 'BTC-USDC', { paths: fixturePaths });
+    assert.equal(preview.success, true);
+    assert.equal(preview.restorable, false);
+    assert.equal(preview.blocked?.code, 'placement-intents-unreadable');
+    assert.match(preview.blocked?.error || '', /merge/i);
+    assert.equal(preview.live.placementIntentCount, null);
+    assert.equal(preview.diff.placementIntentsAfterMerge, null);
+    const intentsFile = preview.files.find((f) => f.filename === 'placement-intents.json');
+    assert.ok(intentsFile);
+    assert.equal(intentsFile.mergeUnion, true);
+    assert.equal(intentsFile.liveAvailable, false);
+    // Preview-only: destination file remains untouched
+    assert.equal(fs.readFileSync(path.join(fixtureFundDir, 'placement-intents.json'), 'utf8'), corruptRaw);
   });
 });
