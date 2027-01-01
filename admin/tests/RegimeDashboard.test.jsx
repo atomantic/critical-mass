@@ -1052,8 +1052,8 @@ describe('RegimeDashboard EmptyRegimeState setup checklist', () => {
     expect(within(checklist).getByText('Regime Engine is not running')).toBeTruthy()
     expect(within(checklist).getByText(/Dry-run mode is enabled.*Press Start below/)).toBeTruthy()
     expect(await within(checklist).findByText('Configured')).toBeTruthy()
-    expect(within(checklist).getByRole('link', { name: 'Exchange Keys' }).getAttribute('href')).toBe('/keys/coinbase?returnTo=%2Fcoinbase%2FBTC-USDC')
-    expect(within(checklist).getByRole('link', { name: 'Config' }).getAttribute('href')).toBe('/coinbase/BTC-USDC/config?returnTo=%2Fcoinbase%2FBTC-USDC')
+    expect(within(checklist).getByRole('link', { name: 'Exchange Keys' }).getAttribute('href')).toBe('/keys/coinbase?returnTo=%2Fcoinbase%2FBTC-USDC&setup=1')
+    expect(within(checklist).getByRole('link', { name: 'Config' }).getAttribute('href')).toBe('/coinbase/BTC-USDC/config?returnTo=%2Fcoinbase%2FBTC-USDC&setup=1')
 
     fireEvent.click(within(checklist).getByRole('button', { name: 'Start' }))
     expect(onStart).toHaveBeenCalledTimes(1)
@@ -1075,8 +1075,8 @@ describe('RegimeDashboard EmptyRegimeState setup checklist', () => {
 
     const checklist = await screen.findByRole('region', { name: 'Fund setup checklist' })
     expect(await within(checklist).findByText('Status unavailable')).toBeTruthy()
-    expect(within(checklist).getByRole('link', { name: 'Exchange Keys' }).getAttribute('href')).toBe('/keys/coinbase?returnTo=%2Fcoinbase%2FBTC-USDC')
-    expect(within(checklist).getByRole('link', { name: 'Config' }).getAttribute('href')).toBe('/coinbase/BTC-USDC/config?returnTo=%2Fcoinbase%2FBTC-USDC')
+    expect(within(checklist).getByRole('link', { name: 'Exchange Keys' }).getAttribute('href')).toBe('/keys/coinbase?returnTo=%2Fcoinbase%2FBTC-USDC&setup=1')
+    expect(within(checklist).getByRole('link', { name: 'Config' }).getAttribute('href')).toBe('/coinbase/BTC-USDC/config?returnTo=%2Fcoinbase%2FBTC-USDC&setup=1')
 
     fireEvent.click(within(checklist).getByRole('button', { name: 'Start' }))
     expect(onStart).toHaveBeenCalledTimes(1)

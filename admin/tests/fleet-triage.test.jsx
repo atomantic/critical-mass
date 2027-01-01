@@ -301,6 +301,50 @@ describe('Fleet triage toolbar and card/table view switcher', () => {
     })
   })
 
+  it('renders actionable triage badges as deep links without nested anchors in Cards and Table views', async () => {
+    setupFleetApi()
+    const { container } = render(<OverviewHost />)
+    await screen.findByText('Status unavailable')
+
+    // Cards mode: no nested anchor tags
+    expect(container.querySelectorAll('a a')).toHaveLength(0)
+
+    const capLink = screen.getByRole('link', { name: 'Buys blocked: capital cap — Open Risk & Safety settings' })
+    expect(capLink.getAttribute('href')).toBe('/gemini/BTCUSD/config?tab=risk')
+
+    const safeLink = screen.getByRole('link', { name: 'Safe mode — Open Engine Logs' })
+    expect(safeLink.getAttribute('href')).toBe('/cryptocom/SOL_USD/logs')
+
+    const gapLink = screen.getByRole('link', { name: 'Ledger gap — Open ledger reconciliation' })
+    expect(gapLink.getAttribute('href')).toBe('/cryptocom/SOL_USD?reconcile=1')
+
+    const unavailableLink = screen.getByRole('link', { name: 'Status unavailable — Open Engine Logs' })
+    expect(unavailableLink.getAttribute('href')).toBe('/cryptocom/CRO_USD/logs')
+
+    // Non-actionable badges remain static spans
+    for (const activeBadge of screen.getAllByText('Active')) {
+      expect(activeBadge.tagName).toBe('SPAN')
+    }
+    for (const harvestBadge of screen.getAllByText('Harvest')) {
+      expect(harvestBadge.tagName).toBe('SPAN')
+    }
+
+    // Switch to Table mode and verify the same deep links
+    const viewGroup = screen.getByRole('group', { name: 'View mode' })
+    fireEvent.click(within(viewGroup).getByRole('button', { name: 'Table' }))
+
+    const table = await screen.findByRole('table')
+    expect(table.querySelectorAll('a a')).toHaveLength(0)
+    expect(within(table).getByRole('link', { name: 'Buys blocked: capital cap — Open Risk & Safety settings' }).getAttribute('href'))
+      .toBe('/gemini/BTCUSD/config?tab=risk')
+    expect(within(table).getByRole('link', { name: 'Safe mode — Open Engine Logs' }).getAttribute('href'))
+      .toBe('/cryptocom/SOL_USD/logs')
+    expect(within(table).getByRole('link', { name: 'Ledger gap — Open ledger reconciliation' }).getAttribute('href'))
+      .toBe('/cryptocom/SOL_USD?reconcile=1')
+    expect(within(table).getByRole('link', { name: 'Status unavailable — Open Engine Logs' }).getAttribute('href'))
+      .toBe('/cryptocom/CRO_USD/logs')
+  })
+
   it('sorts by Attention first, Estimated APY, Deployed Capital, Unrealized P&L, and Pair in Cards mode', async () => {
     setupFleetApi()
     render(<OverviewHost />)
@@ -312,7 +356,7 @@ describe('Fleet triage toolbar and card/table view switcher', () => {
     const cardPairsInOrder = () => screen
       .getAllByRole('link')
       .map((link) => link.getAttribute('href'))
-      .filter((href) => /^\/(coinbase|gemini|cryptocom)\/[^/]+$/.test(href || ''))
+      .filter((href) => /^\/(coinbase|gemini|cryptocom)\/[^/?]+$/.test(href || ''))
 
     // Sort by Attention first (default desc): CRO_USD (unavailable=8), SOL_USD (safe=4 + gap=1 = 5), BTCUSD (blocked=2), then healthy
     fireEvent.change(sortSelect, { target: { value: 'attention' } })

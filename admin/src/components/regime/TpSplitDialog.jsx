@@ -8,6 +8,7 @@ import StatusBadge from '../ui/StatusBadge'
 import ScrollableTableRegion from '../ui/ScrollableTableRegion'
 import { useOwnedResource } from '../../hooks/useOwnedResource'
 import { formatAsset, formatQuote, formatQuotePrice } from '../../utils/format.mjs'
+import { formatOperatorErrorText } from '../../utils/formatOperatorError.mjs'
 import { plural } from '../../utils/plural.mjs'
 
 const PRESETS = [
@@ -58,6 +59,8 @@ function TpSplitBody({ split, exchange, pairQuery, busy, error, onClose, onConfi
   const cuts = data?.cuts ?? []
   const cut = pickedCut ?? data?.suggestions?.value ?? 1
   const plan = cuts.find(c => c.cut === cut)
+  const planError = plan?.error ? formatOperatorErrorText(plan.error, { exchange }) : ''
+  const formattedError = error ? formatOperatorErrorText(error, { exchange }) : ''
   const canSplit = Boolean(plan && !plan.error)
 
   return (
@@ -160,14 +163,14 @@ function TpSplitBody({ split, exchange, pairQuery, busy, error, onClose, onConfi
             <HalfSummary title="New TP (cheaper buys)" half={plan?.moved} quoteCurrency={quoteCurrency} asset={asset} accent />
             <HalfSummary title="Kept TP (pricier buys)" half={plan?.kept} quoteCurrency={quoteCurrency} asset={asset} />
           </div>
-          <p role="status" className={plan?.error ? 'text-yellow-300 text-xs mt-2' : 'sr-only'}>{plan?.error && `${plan.error} — move the line.`}</p>
+          <p role="status" className={planError ? 'text-yellow-300 text-xs mt-2' : 'sr-only'}>{planError && `${planError} — move the line.`}</p>
           <p className="text-gray-400 text-xs mt-2">
-            Both TPs start at these automatic targets and stay there until you change them with ✎.
+            Both TPs start at these automatic targets and stay there until you change them with the Edit button.
           </p>
         </>
       )}
 
-      {error && <StatusAlert tone="error" variant="inline" className="mt-3 text-sm">{error}</StatusAlert>}
+      {formattedError && <StatusAlert tone="error" variant="inline" className="mt-3 text-sm">{formattedError}</StatusAlert>}
       <div className="flex justify-end gap-3 mt-4">
         <Button variant="cancel" onClick={onClose} disabled={busy}>Cancel</Button>
         <Button variant="accent" loading={busy} loadingLabel="Splitting..." disabled={!canSplit} onClick={() => onConfirm(units.slice(0, cut).map(u => u.orderId))}>
