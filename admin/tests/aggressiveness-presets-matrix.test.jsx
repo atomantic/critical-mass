@@ -605,6 +605,69 @@ describe('AggressivenessPresets fleet impact and side-by-side matrix', () => {
     expect(saveBar.queryByText(/Fix .* validation error/)).toBeNull()
     expect(saveBar.getByRole('button', { name: 'Save Presets' }).disabled).toBe(false)
   })
+
+  it('blocks saving and counts per-tier errors when Min Interval exceeds Max Interval', async () => {
+    const putPayloads = []
+    mockApi(
+      ['GET /api/presets/aggressiveness', 'PUT /api/presets/aggressiveness'],
+      async (url, options = {}) => {
+        if (options.method === 'PUT') {
+          const body = JSON.parse(options.body)
+          putPayloads.push(body)
+          return jsonReply({ presets: mergePresetPatch(FULL_PRESETS, body) })
+        }
+        return jsonReply({ presets: FULL_PRESETS })
+      },
+    )
+
+    const { container } = render(
+      <BrowserRouter>
+        <AggressivenessPresets funds={SAMPLE_FUNDS} fundsLoaded={true} />
+      </BrowserRouter>,
+    )
+
+    // Moderate defaults: minIntervalMs = 120000 (2 min), maxIntervalMs = 3600000 (60 min)
+    const moderateMax = await screen.findByLabelText('Moderate Max Interval')
+    // Lower Max Interval to 1 min (individually valid, but < 2 min Min Interval)
+    fireEvent.change(moderateMax, { target: { value: '1' } })
+
+    const moderateMinCell = container.querySelector('[data-preset-cell="moderate.minIntervalMs"]')
+    expect(within(moderateMinCell).getByText('Min Interval must not exceed Max Interval.')).toBeTruthy()
+
+    const saveBar = within(container.querySelector('[data-settings-save-bar]'))
+    const saveButton = saveBar.getByRole('button', { name: 'Save Presets' })
+    expect(saveButton.disabled).toBe(true)
+    expect(saveBar.getByText('Fix 1 validation error to save')).toBeTruthy()
+
+    fireEvent.click(saveButton)
+    expect(putPayloads).toHaveLength(0)
+
+    // Invert Aggressive as well (defaults: min = 90 s, max = 40 min -> set min to 3000 s = 50 min)
+    const aggressiveMin = screen.getByLabelText('Aggressive Min Interval')
+    fireEvent.change(aggressiveMin, { target: { value: '3000' } })
+    expect(saveBar.getByText('Fix 2 validation errors to save')).toBeTruthy()
+    expect(saveButton.disabled).toBe(true)
+
+    // Equal values (Moderate Max Interval = 2 min === Min Interval 2 min) are valid
+    fireEvent.change(moderateMax, { target: { value: '2' } })
+    expect(within(moderateMinCell).queryByText('Min Interval must not exceed Max Interval.')).toBeNull()
+    expect(saveBar.getByText('Fix 1 validation error to save')).toBeTruthy()
+    expect(saveButton.disabled).toBe(true)
+
+    // Fix Aggressive Min Interval to 120 s (2 min <= 40 min) -> Save Presets re-enables and submits
+    fireEvent.change(aggressiveMin, { target: { value: '120' } })
+    expect(saveBar.queryByText(/Fix .* validation error/)).toBeNull()
+    expect(saveButton.disabled).toBe(false)
+
+    fireEvent.click(saveButton)
+    await waitFor(() => {
+      expect(container.querySelector('[data-settings-save-bar]')).toBeNull()
+    })
+    expect(putPayloads).toEqual([{
+      moderate: { maxIntervalMs: 120_000 },
+      aggressive: { minIntervalMs: 120_000 },
+    }])
+  })
 })
 
 describe('validatePresetMatrix and formatRegimeFieldHint', () => {
@@ -626,6 +689,32 @@ describe('validatePresetMatrix and formatRegimeFieldHint', () => {
     expect(result.errorsByTier.conservative.kFactor).toContain('greater than 0')
     expect(result.errorsByTier.conservative.minIntervalMs).toContain('1 s')
     expect(result.errorsByTier.maximum.mergeProximityScale).toContain('0.25')
+  })
+
+  it('enforces per-tier Min Interval <= Max Interval without double-counting bound errors', () => {
+    const inverted = {
+      ...FULL_PRESETS,
+      moderate: { ...FULL_PRESETS.moderate, minIntervalMs: 100_000, maxIntervalMs: 90_000 },
+      aggressive: { ...FULL_PRESETS.aggressive, minIntervalMs: 90_000, maxIntervalMs: 90_000 },
+    }
+    const result = validatePresetMatrix(inverted, PRESET_FIELDS, ['conservative', 'moderate', 'aggressive', 'maximum'])
+    expect(result.hasErrors).toBe(true)
+    expect(result.totalErrors).toBe(1)
+    expect(result.errorCountByTier).toEqual({ conservative: 0, moderate: 1, aggressive: 0, maximum: 0 })
+    expect(result.errorsByTier.moderate.minIntervalMs).toBe('Min Interval must not exceed Max Interval.')
+    expect(result.errorsByTier.moderate.maxIntervalMs).toBeUndefined()
+    expect(result.errorsByTier.aggressive).toEqual({})
+
+    // When an individual bound error already exists on either field, preserve it without adding an ordering error
+    const outOfBounds = {
+      ...FULL_PRESETS,
+      moderate: { ...FULL_PRESETS.moderate, minIntervalMs: 100_000, maxIntervalMs: 500 },
+    }
+    const boundResult = validatePresetMatrix(outOfBounds, PRESET_FIELDS, ['moderate'])
+    expect(boundResult.totalErrors).toBe(1)
+    expect(boundResult.errorCountByTier).toEqual({ moderate: 1 })
+    expect(boundResult.errorsByTier.moderate.maxIntervalMs).toContain('1 s')
+    expect(boundResult.errorsByTier.moderate.minIntervalMs).toBeUndefined()
   })
 
   it('handles null or missing drafts and partial tier snapshots safely', () => {

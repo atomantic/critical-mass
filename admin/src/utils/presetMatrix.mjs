@@ -1,6 +1,6 @@
 // Pure helpers for the Aggressiveness Presets side-by-side comparison matrix
 // and fleet impact summary.
-import { formatDurationBound, validateNumericField } from './formValidation.mjs'
+import { formatDurationBound, parseStrictNumber, validateNumericField } from './formValidation.mjs'
 
 /**
  * Format a preset field value concisely for inline "was ..." baselines and save diffs.
@@ -339,7 +339,8 @@ export function validatePresetField(field, value) {
 
 /**
  * Validate all tiers and all preset fields across the entire draft matrix,
- * independent of which mobile tier tab is currently mounted.
+ * independent of which mobile tier tab is currently mounted. Also enforces
+ * per-tier cross-field constraints (Min Interval <= Max Interval).
  * @param {Record<string, Record<string, unknown>> | null | undefined} draft
  * @param {readonly Array<{ key: string, type?: string, input?: string, min?: number, max?: number, integer?: boolean, exclusiveMin?: boolean, allowZero?: boolean, required?: boolean }>} fields
  * @param {readonly string[]} levels
@@ -361,6 +362,9 @@ export function validatePresetMatrix(draft, fields, levels) {
     return { errorsByTier, errorCountByTier, totalErrors, hasErrors: false }
   }
 
+  const fieldKeys = new Set(fields.map(field => field.key))
+  const checkIntervalOrder = fieldKeys.has('minIntervalMs') && fieldKeys.has('maxIntervalMs')
+
   for (const level of levels) {
     const tierValues = draft[level]
     if (!tierValues || typeof tierValues !== 'object') continue
@@ -370,6 +374,22 @@ export function validatePresetMatrix(draft, fields, levels) {
       const error = validatePresetField(field, tierValues[field.key])
       if (error) {
         tierErrors[field.key] = error
+        errorCountByTier[level] += 1
+        totalErrors += 1
+      }
+    }
+
+    if (
+      checkIntervalOrder
+      && Object.hasOwn(tierValues, 'minIntervalMs')
+      && Object.hasOwn(tierValues, 'maxIntervalMs')
+      && !tierErrors.minIntervalMs
+      && !tierErrors.maxIntervalMs
+    ) {
+      const minInterval = parseStrictNumber(tierValues.minIntervalMs)
+      const maxInterval = parseStrictNumber(tierValues.maxIntervalMs)
+      if (minInterval !== null && maxInterval !== null && minInterval > maxInterval) {
+        tierErrors.minIntervalMs = 'Min Interval must not exceed Max Interval.'
         errorCountByTier[level] += 1
         totalErrors += 1
       }
