@@ -790,4 +790,30 @@ describe('engine regime:fills paging', () => {
       h.ipc.stop();
     });
   }
+
+  it('reuses the cached standalone ledger for stopped-fund unaccounted-fills scans until the file changes', async (t) => {
+    const h = createHarness('coinbase', false, true);
+    t.after(() => fs.rmSync(h.ledgerPath, { force: true }));
+    const done = h.run();
+    h.servers[0].emit('listening');
+    await settle();
+    await done;
+    // The scan's job fails fast on the fake adapter, which is fine here: only
+    // the ledger resolution in the handler is under test (#3814).
+    const scan = async () => {
+      h.send('request', 'regime:unaccounted-fills', { startDate: '2026-01-01' });
+      await settle();
+    };
+    await scan();
+    assert.equal(h.getLedgerCreations(), 1);
+    await scan();
+    await scan();
+    assert.equal(h.getLedgerCreations(), 1, 'unchanged file must reuse the cached ledger');
+    assert.equal(h.getLedgerLoads(), 1);
+    h.hooks.addPersistedFill();
+    await scan();
+    assert.equal(h.getLedgerCreations(), 2, 'a changed file must reload the ledger');
+    assert.equal(h.getLedgerLoads(), 2);
+    h.ipc.stop();
+  });
 });
