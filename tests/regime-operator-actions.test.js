@@ -902,6 +902,28 @@ describe('Body split', () => {
     assert.equal(target.buyOrders.length, 4);
   });
 
+  for (const [name, cancelResult] of /** @type {const} */ ([
+    ['has already filled', { cancelled: false, filled: true, filledSize: 0.036 }],
+    ['could not be cancelled', { cancelled: false, filled: false, filledSize: 0 }],
+  ])) {
+    it(`places no new sell when the old TP ${name}`, async () => {
+      const pendingMergeTpOrders = new Map();
+      const { api, positionState, live, placed } = splitHarness({ pendingMergeTpOrders });
+      const target = fourBuyBody();
+      positionState.celestialBodies = [target];
+      const before = structuredClone(target);
+      live.orderExecutor = { cancelBodyTpOrder: async () => cancelResult };
+
+      const res = await api.splitBody(target.id, { movedOrderIds: ['buy-b'] });
+
+      assert.equal(res.success, false);
+      assert.match(res.message, /split aborted/);
+      assert.deepEqual(placed, []);
+      assert.deepEqual(positionState.celestialBodies, [before]);
+      assert.equal(pendingMergeTpOrders.size, 0);
+    });
+  }
+
   it('books a sale reported by the cancel and leaves the body whole', async () => {
     const booked = [];
     const pendingMergeTpOrders = new Map();

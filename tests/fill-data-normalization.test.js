@@ -25,9 +25,7 @@ const { useVirtualClock } = require('./virtual-clock');
 const isolatedData = createIsolatedDataDir('cm-fill-data-normalization-test');
 
 const configUtils = require('../src/config/config-utils');
-const originalUpdateRegimeConfig = configUtils.updateRegimeConfig;
-configUtils.updateRegimeConfig = () => configUtils.loadConfig();
-
+const { tradeEvents } = require('../src/trade-events');
 const { createRegimeEngine } = require('../src/regime/regime-engine');
 const { createOrderExecutor } = require('../src/engine/order-executor');
 const { createCryptocomAdapter } = require('../src/adapters/cryptocom/api');
@@ -40,7 +38,6 @@ after(() => {
     eng._test.setRunning(false);
     eng._test.clearTimers();
   }
-  configUtils.updateRegimeConfig = originalUpdateRegimeConfig;
   isolatedData.cleanup();
 });
 
@@ -101,7 +98,7 @@ const makeEngine = ({ exchange = 'coinbase', adapter = {}, executor = {}, bodies
   pos.totalAsset = bodies.reduce((sum, b) => sum + b.assetQty, 0);
   pos.totalCostBasis = bodies.reduce((sum, b) => sum + b.costBasis, 0);
   engines.push(eng);
-  return eng;
+  return Object.assign(eng, { pair });
 };
 
 describe('normalizeOrderStatusToFillData (#2808)', () => {
@@ -282,15 +279,23 @@ describe('Coinbase terminal fallback fee preservation (#2808)', () => {
       },
     });
     const capitalBefore = eng._getConfig().maxUsdcDeployed;
+    const alerts = [];
+    const onTrade = (event) => { if (event.type === 'body_tp_filled') alerts.push(event); };
+    tradeEvents.on('trade', onTrade);
+    t.after(() => tradeEvents.off('trade', onTrade));
 
     await clock.run(Promise.all(eng._test.reconcileBodyTps()));
 
+    assert.equal(alerts.length, 1);
+    near(alerts[0].data.pnl, 9.49, 'alerted net profit');
     const rows = eng.getFillLedger().getFillsForOrder(orderId);
     assert.equal(rows.length, 1);
     near(rows[0].netFee, 0.51, 'synthetic sell fee');
     // Proceeds = 510 - 0.51 = 509.49; costBasis = 500; P&L = 9.49
     near(eng._getPositionState().realizedPnL, 9.49, 'realizedPnL');
     near(eng._getConfig().maxUsdcDeployed - capitalBefore, 9.49, 'maxUsdcDeployed capital growth');
+    // Read back from the config file: a restart must keep the growth.
+    near(configUtils.getRegimeConfig('coinbase', eng.pair).maxUsdcDeployed, eng._getConfig().maxUsdcDeployed, 'saved maxUsdcDeployed');
     assert.equal(eng._getPositionState().celestialBodies.length, 0);
   });
 

@@ -15,6 +15,7 @@ const { createEngineLocks } = require('../src/engine/engine-locks');
 const { tradeEvents } = require('../src/trade-events');
 const { REGIME_DEFAULTS } = require('../shared/regime-fields.mjs');
 const { createRiskManager } = require('../src/regime/risk-manager');
+const { createRegimeDetector } = require('../src/regime/regime-detector');
 const { heldBody } = require('./helpers/held-body');
 const { resolveEffectiveEntryMode, sizeEntry } = require('../src/regime/regime-pure-helpers');
 const { createDryRunExecutor } = require('../src/engine/dry-run-executor');
@@ -32,6 +33,45 @@ describe('getEntryGate', () => {
     live.macroRegime = { getMultipliers: () => ({ sizeMult: 0 }) };
     assert.deepEqual(api.getEntryGate(), { ...open, assetCapReached: true, capitalCapReached: true, macroPaused: true, scalingDisabled: true });
   });
+});
+
+// No later check repeats these holds, so each must stop the order on its own.
+describe('holds on new buys (#3747)', () => {
+  const trendDetector = () => {
+    const detector = createRegimeDetector('coinbase', REGIME_DEFAULTS, {}, 'BTC-USD');
+    detector.forceTransition('TREND', 'test');
+    return detector;
+  };
+  const refused = (reason) => () => ({ canPlaceEntry: () => ({ allowed: false, reason }) });
+  /** @param {'reactive'|'ladder'} entryMode @param {Record<string, any>} [overrides] */
+  const placed = async (entryMode, overrides = {}) => {
+    const { api, calls, live } = make({
+      config: { ...REGIME_DEFAULTS, entryMode, minIntervalMs: 0, maxIntervalMs: 1, kFactor: 1, entryOffsetBps: 5,
+        maxUsdcDeployed: 500, baseSizeUsdc: 10, minOrderSizeUsdc: 1, maxOpenOrders: 50 },
+      ...overrides,
+    });
+    live.marketState.atr1m = 1;
+    await api.evaluateEntryTrigger();
+    return calls.map((call) => call[0]).filter((name) => name === 'placeEntryBid' || name === 'placeLadderOrders');
+  };
+
+  for (const [entryMode, order] of /** @type {const} */ ([['reactive', 'placeEntryBid'], ['ladder', 'placeLadderOrders']])) {
+    it(`control: a ${entryMode} fund with nothing holding it places an order`, async () => {
+      assert.deepEqual(await placed(entryMode), [order]);
+    });
+  }
+
+  for (const [name, entryMode, hold] of /** @type {[string, 'reactive'|'ladder', () => Record<string, any>][]} */ ([
+    ['SAFE mode or a denied key stops a single order', 'reactive', () => ({ healthMonitor: refused('safe_mode')() })],
+    ['a spread pause or a flash move stops a single order', 'reactive', () => ({ tailEvents: refused('spread_pause')() })],
+    ['SAFE mode or a denied key stops a new ladder', 'ladder', () => ({ healthMonitor: refused('safe_mode')() })],
+    ['a drawdown pause stops a new ladder', 'ladder', () => ({ riskManager: { getState: () => ({ isDrawdownPaused: true }) } })],
+    ['TREND with the default Trend Scale stops a new ladder', 'ladder', () => ({ regimeDetector: trendDetector() })],
+  ])) {
+    it(name, async () => {
+      assert.deepEqual(await placed(entryMode, hold()), []);
+    });
+  }
 });
 
 describe('entry spacing settings', () => {
