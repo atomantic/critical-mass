@@ -143,10 +143,16 @@ const CelestialScene = ({ bodies = [], buyOrders = [], maxUsdcDeployed, baseCurr
       <directionalLight position={[5, 3, 5]} intensity={0.45} color="#ffffff" />
       <directionalLight position={[-4, 2, 6]} intensity={0.2} color="#FDBA74" />
 
-      {/* Multi-layer starfield background */}
-      <Starfield radius={60} depth={50} count={1800} factor={3.2} saturation={0.15} seed={1} />
-      <Starfield radius={100} depth={80} count={1600} factor={2.1} saturation={0.25} seed={2} />
-      <Starfield radius={140} depth={110} count={2400} factor={1.2} saturation={0.4} seed={3} />
+      {/* Starfield background — single lightweight layer on compact preview cards */}
+      {compact ? (
+        <Starfield radius={60} depth={50} count={500} factor={3.2} saturation={0.15} seed={1} />
+      ) : (
+        <>
+          <Starfield radius={60} depth={50} count={1800} factor={3.2} saturation={0.15} seed={1} />
+          <Starfield radius={100} depth={80} count={1600} factor={2.1} saturation={0.25} seed={2} />
+          <Starfield radius={140} depth={110} count={2400} factor={1.2} saturation={0.4} seed={3} />
+        </>
+      )}
 
       {/* Hierarchical celestial bodies - largest at center, each smaller orbits the next-larger */}
       <HierarchicalOrbit
@@ -175,8 +181,8 @@ const CelestialScene = ({ bodies = [], buyOrders = [], maxUsdcDeployed, baseCurr
         />
       ))}
 
-      {/* Bloom post-processing */}
-      <BloomEffect threshold={0.75} strength={0.25} radius={0.45} smoothWidth={0.18} samples={compact ? 0 : 4} />
+      {/* Bloom post-processing (skipped on compact previews so R3F renders directly) */}
+      {!compact && <BloomEffect threshold={0.75} strength={0.25} radius={0.45} smoothWidth={0.18} samples={4} />}
     </>
   )
 }

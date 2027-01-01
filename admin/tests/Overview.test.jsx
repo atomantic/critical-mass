@@ -2,6 +2,7 @@ import React, { useCallback, useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import Overview from '../src/components/Overview'
+import PanelErrorBoundary from '../src/components/ui/PanelErrorBoundary'
 import OpenOrdersTable from '../src/components/regime/OpenOrdersTable'
 import PositionCard from '../src/components/regime/PositionCard'
 import { STATUS_STALE_MS } from '../src/hooks/useFundStatus'
@@ -10,13 +11,21 @@ import { getRealtimeClient } from '../src/lib/realtime'
 import { fakeRealtime } from './fixtures/fakeRealtime'
 import * as deriveEntryBlockModule from '../src/utils/deriveEntryBlock.mjs'
 
-const renderCounts = vi.hoisted(() => ({ links: {}, toolbar: 0, suspendCelestial: null }))
+const renderCounts = vi.hoisted(() => ({
+  links: {},
+  toolbar: 0,
+  bulkActionBar: 0,
+  comparisonTable: 0,
+  suspendCelestial: null,
+}))
 
 let socket
 beforeEach(() => {
   socket = fakeRealtime({ shared: true, startConnected: true })
   renderCounts.links = {}
   renderCounts.toolbar = 0
+  renderCounts.bulkActionBar = 0
+  renderCounts.comparisonTable = 0
   renderCounts.suspendCelestial = null
   localStorage.clear()
   window.history.replaceState({}, '', '/')
@@ -40,6 +49,30 @@ vi.mock('../src/components/ui/SegmentedControl', async (importOriginal) => {
       renderCounts.toolbar += 1
       return actual.default(props)
     },
+  }
+})
+vi.mock('../src/components/FleetBulkActionBar', async (importOriginal) => {
+  const { memo } = await import('react')
+  const actual = await importOriginal()
+  const Actual = actual.default
+  return {
+    ...actual,
+    default: memo(function TrackedFleetBulkActionBar(props) {
+      renderCounts.bulkActionBar += 1
+      return <Actual {...props} />
+    }),
+  }
+})
+vi.mock('../src/components/FleetComparisonTable', async (importOriginal) => {
+  const { memo } = await import('react')
+  const actual = await importOriginal()
+  const Actual = actual.default
+  return {
+    ...actual,
+    default: memo(function TrackedFleetComparisonTable(props) {
+      renderCounts.comparisonTable += 1
+      return <Actual {...props} />
+    }),
   }
 })
 vi.mock('../src/components/icons', () => ({ ExternalLink: () => null, Pause: () => null, Play: () => null }))
@@ -1121,6 +1154,183 @@ describe('Overview 1 Hz tick memoization and layout read isolation', () => {
 
     // ScrollableTableRegion performed zero layout reads on the 1 Hz tick
     expect(layoutReads).toBe(0)
+  })
+
+  it('skips FleetBulkActionBar, unchanged FundCard, and card PanelErrorBoundary renders on quiet and single-fund 1-second ticks', async () => {
+    const funds = [
+      { name: 'coinbase', pair: 'BTC-USDC' },
+      { name: 'gemini', pair: 'ETH-USDC' },
+      { name: 'coinbase', pair: 'BTC-EUR' },
+    ]
+    const initialCelestial = { enabled: true, bodies: [{ id: 'sun-1', tier: 'sun', costBasis: 900 }] }
+    const initialPendingOrders = [{ id: 'ord-1', side: 'BUY' }]
+    replyToApi.mockImplementation(async (url) => {
+      if (url.includes('BTC-EUR')) {
+        return Response.json({
+          status: {
+            ...status(0, 42),
+            isRunning: false,
+            lifecycle: { lifecycle: 'closed' },
+            health: { mode: 'STOPPED' },
+            position: { totalAsset: 0, totalCostBasis: 0, realizedPnL: 42, cyclesCompleted: 5 },
+          },
+        })
+      }
+      if (url.includes('/gemini/')) {
+        return Response.json({
+          status: {
+            ...status(900, 90),
+            celestial: initialCelestial,
+            pendingOrders: initialPendingOrders,
+          },
+        })
+      }
+      return Response.json({ status: status(100, 7) })
+    })
+
+    renderOverview(funds)
+    await screen.findByText('$100.00 cost')
+    await screen.findByTestId('celestial-visualization')
+    await screen.findByRole('heading', { name: 'Closed Funds' })
+
+    // Select one active fund so FleetBulkActionBar is actively mounted and visible
+    fireEvent.click(screen.getByLabelText('Select Coinbase BTC-USDC'))
+    expect(screen.getByText('1 selected')).toBeTruthy()
+
+    const boundaryRenderSpy = vi.spyOn(PanelErrorBoundary.prototype, 'render')
+    const beforeLinks = { ...renderCounts.links }
+    const beforeBulk = renderCounts.bulkActionBar
+    boundaryRenderSpy.mockClear()
+
+    vi.useFakeTimers()
+
+    // Quiet 1-second heartbeat with identical displayed fields and an unread raw status field
+    act(() => {
+      pushStatus({ ...status(100, 7), heartbeatSeq: 2 }, 'coinbase', 'BTC-USDC')
+    })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000)
+    })
+
+    expect(renderCounts.bulkActionBar).toBe(beforeBulk)
+    expect(renderCounts.links['/coinbase/BTC-USDC']).toBe(beforeLinks['/coinbase/BTC-USDC'])
+    expect(renderCounts.links['/gemini/ETH-USDC']).toBe(beforeLinks['/gemini/ETH-USDC'])
+    expect(renderCounts.links['/coinbase/BTC-EUR']).toBe(beforeLinks['/coinbase/BTC-EUR'])
+    expect(boundaryRenderSpy).toHaveBeenCalledTimes(0)
+
+    // Real single-fund update re-renders only that fund's card and boundary, not siblings or bulk bar
+    act(() => {
+      pushStatus(status(125, 9), 'coinbase', 'BTC-USDC')
+    })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000)
+    })
+
+    expect(screen.getByText('$125.00 cost')).toBeTruthy()
+    expect(renderCounts.bulkActionBar).toBe(beforeBulk)
+    expect(renderCounts.links['/coinbase/BTC-USDC']).toBe(beforeLinks['/coinbase/BTC-USDC'] + 1)
+    expect(renderCounts.links['/gemini/ETH-USDC']).toBe(beforeLinks['/gemini/ETH-USDC'])
+    expect(renderCounts.links['/coinbase/BTC-EUR']).toBe(beforeLinks['/coinbase/BTC-EUR'])
+    expect(boundaryRenderSpy).toHaveBeenCalledTimes(1)
+
+    // Nested celestial reference change emits a new card and updates the visualization
+    boundaryRenderSpy.mockClear()
+    const nextCelestial = {
+      enabled: true,
+      bodies: [
+        { id: 'sun-1', tier: 'sun', costBasis: 900 },
+        { id: 'planet-1', tier: 'planet', costBasis: 100 },
+      ],
+    }
+    act(() => {
+      pushStatus({
+        ...status(900, 90),
+        celestial: nextCelestial,
+        pendingOrders: [{ id: 'ord-1', side: 'BUY' }, { id: 'ord-2', side: 'SELL' }],
+      }, 'gemini', 'ETH-USDC')
+    })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000)
+    })
+
+    const viz = screen.getByTestId('celestial-visualization')
+    expect(viz.dataset.bodies).toBe('2')
+    expect(viz.dataset.orders).toBe('2')
+    expect(renderCounts.links['/gemini/ETH-USDC']).toBe(beforeLinks['/gemini/ETH-USDC'] + 1)
+    expect(renderCounts.links['/coinbase/BTC-USDC']).toBe(beforeLinks['/coinbase/BTC-USDC'] + 1)
+    expect(renderCounts.links['/coinbase/BTC-EUR']).toBe(beforeLinks['/coinbase/BTC-EUR'])
+    expect(renderCounts.bulkActionBar).toBe(beforeBulk)
+  })
+
+  it('skips FleetComparisonTable and FleetBulkActionBar renders on off-filter 1-second ticks in Table mode', async () => {
+    vi.stubGlobal('ResizeObserver', class MockResizeObserver {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    })
+    window.history.replaceState({}, '', '/?view=table')
+
+    const funds = [
+      { name: 'coinbase', pair: 'BTC-USDC' },
+      { name: 'gemini', pair: 'ETH-USDC' },
+    ]
+    replyToApi.mockImplementation(async (url) => (
+      url.includes('/gemini/')
+        ? Response.json({ status: status(900, 90) })
+        : Response.json({ status: status(100, 7) })
+    ))
+
+    renderOverview(funds)
+    const tableRegion = await screen.findByRole('region', { name: 'Active funds comparison table' })
+    await within(tableRegion).findByText('$100.00')
+    await within(tableRegion).findByText('$900.00')
+
+    // Filter to Coinbase and select the visible fund so both table and bulk bar are active
+    fireEvent.change(screen.getByLabelText('Filter by exchange'), { target: { value: 'coinbase' } })
+    expect(within(tableRegion).queryByText('ETH-USDC')).toBeNull()
+    fireEvent.click(screen.getByLabelText('Select Coinbase BTC-USDC'))
+    expect(screen.getByText('1 selected')).toBeTruthy()
+
+    const beforeTable = renderCounts.comparisonTable
+    const beforeBulk = renderCounts.bulkActionBar
+    const beforeLinks = { ...renderCounts.links }
+
+    vi.useFakeTimers()
+    act(() => {
+      pushStatus(status(950, 95), 'gemini', 'ETH-USDC')
+    })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000)
+    })
+
+    expect(renderCounts.comparisonTable).toBe(beforeTable)
+    expect(renderCounts.bulkActionBar).toBe(beforeBulk)
+    expect(renderCounts.links['/coinbase/BTC-USDC']).toBe(beforeLinks['/coinbase/BTC-USDC'])
+  })
+
+  it('prunes stale selections immediately when a selected fund becomes unreachable', async () => {
+    replyToApi.mockImplementation(async (url) => (
+      url.includes('/gemini/')
+        ? Response.json({ status: status(900, 90) })
+        : Response.json({ status: status(100, 7) })
+    ))
+
+    renderOverview()
+    await screen.findByText('$100.00 cost')
+
+    fireEvent.click(screen.getByLabelText('Select Coinbase BTC-USDC'))
+    expect(screen.getByText('1 selected')).toBeTruthy()
+
+    act(() => {
+      emit('regime:state', {
+        exchange: 'coinbase',
+        pair: 'BTC-USDC',
+        isRunning: false,
+        engineDown: true,
+      })
+    })
+
+    expect(screen.queryByText('1 selected')).toBeNull()
   })
 
   it('renders CelestialLoadingShell compact fallback while suspended and omits pointer-events-none wrapper when mounted', async () => {

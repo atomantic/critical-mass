@@ -30,6 +30,7 @@ const { RECOVERY_SOURCE_LABELS } = require('../../shared/recovery-sources.mjs');
 const { tradeEvents } = require('../trade-events');
 const { fmtCurrency: fmtPrice } = require('../shared-utils');
 const { fetchOrdersByIds } = require('../adapters/base-adapter');
+const { mapWithConcurrencySettled } = require('../concurrency');
 
 /** @typedef {import('./celestial-hierarchy').CelestialBody} CelestialBody */
 /** @typedef {'disabled'|'dry-run'|'not-running'|'in-flight'|'busy'|'safe-mode'|'metrics-fetch-failed'|'no-levels'|'no-price'} RecoverySkipReason */
@@ -38,6 +39,8 @@ const { fetchOrdersByIds } = require('../adapters/base-adapter');
 
 /** Backoff after a failed auto-collapse merge. */
 const COLLAPSE_RETRY_MS = 300_000;
+/** Bounded concurrency cap for per-body take-profit exchange operations. */
+const BODY_TP_CONCURRENCY = 5;
 
 /** @typedef {import('./regime-engine-context').FundContext} FundContext */
 /** @typedef {Pick<FundContext, 'exchange'|'pair'|'isDryRun'|'tpPlacementInFlight'|'isRunning'|
@@ -151,50 +154,62 @@ const createRecoveryPass = ({
     const retargetPct = config.recoveryRetargetPct ?? 1.5;
     let changed = false;
     try {
-      for (const body of [...bodies()]) {
-        // Re-checked per body: each re-place awaits the exchange. Once the
-        // setting is off or the engine stopped, no later body is touched.
-        if (!isActive()) break;
-        if (!bodies().includes(body) || !isEligible(body)) continue;
-        const floorPlan = planBodyTp(body, { overrideTpPct: 0, mayCross: true });
-        if (floorPlan.skip) continue;
-        const action = decideRecoveryAction({
-          recovery: body.recovery, avgPrice: body.avgPrice, restingTpPrice: body.tpPrice, lastPrice, levels,
-          expected, floor: floorPlan.tpPrice, strandedPct, retargetPct, now: now(),
-        });
-        if (action.kind === 'none') continue;
-        changed = true;
-        const fromPrice = body.tpPrice;
-        if (action.kind === 'adopt') {
-          body.recovery = action.recovery;
-          adopted.push(body.id);
-          announceTarget(body, 'adopt', fromPrice);
-          continue;
-        }
-        // Set before the cancel, so a re-place by the cancel's own outcome
-        // handling (a sale booked during the cancel) uses the new target too.
-        const previousRecovery = body.recovery;
-        const previousOrderId = body.tpOrderId;
-        if (action.recovery) body.recovery = action.recovery;
-        let outcome;
-        try {
-          outcome = await cancelBodyTpForReplace(body, 'Recovery retarget');
-        } finally {
-          // An unresolved cancel leaves the old sell live. Keep its target
-          // label, unless a fill or hand-back already changed the body.
-          if ((!outcome || outcome === 'unresolved') && body.tpOrderId === previousOrderId
-              && body.recovery === action.recovery) {
-            if (previousRecovery) body.recovery = previousRecovery;
-            else delete body.recovery;
+      const settled = await mapWithConcurrencySettled(
+        [...bodies()],
+        BODY_TP_CONCURRENCY,
+        /**
+         * @param {CelestialBody} body
+         * @returns {Promise<{kind: 'adopt'|'retarget', id: string}|null>}
+         */
+        async (body) => {
+          if (!bodies().includes(body) || !isEligible(body)) return null;
+          const floorPlan = planBodyTp(body, { overrideTpPct: 0, mayCross: true });
+          if (floorPlan.skip) return null;
+          const action = decideRecoveryAction({
+            recovery: body.recovery, avgPrice: body.avgPrice, restingTpPrice: body.tpPrice, lastPrice, levels,
+            expected, floor: floorPlan.tpPrice, strandedPct, retargetPct, now: now(),
+          });
+          if (action.kind === 'none') return null;
+          changed = true;
+          const fromPrice = body.tpPrice;
+          if (action.kind === 'adopt') {
+            body.recovery = action.recovery;
+            announceTarget(body, 'adopt', fromPrice);
+            return { kind: 'adopt', id: body.id };
           }
-        }
-        if (outcome !== 'cancelled') continue;
-        // The sell is gone: re-place it even if the pass went inactive during
-        // the cancel, so the body is never left without a TP.
-        if (await placeBodyTp(body)) {
-          retargeted.push(body.id);
-          if (body.recovery) announceTarget(body, 'retarget', fromPrice);
-        }
+          // Set before the cancel, so a re-place by the cancel's own outcome
+          // handling (a sale booked during the cancel) uses the new target too.
+          const previousRecovery = body.recovery;
+          const previousOrderId = body.tpOrderId;
+          if (action.recovery) body.recovery = action.recovery;
+          let outcome;
+          try {
+            outcome = await cancelBodyTpForReplace(body, 'Recovery retarget');
+          } finally {
+            // An unresolved cancel leaves the old sell live. Keep its target
+            // label, unless a fill or hand-back already changed the body.
+            if ((!outcome || outcome === 'unresolved') && body.tpOrderId === previousOrderId
+                && body.recovery === action.recovery) {
+              if (previousRecovery) body.recovery = previousRecovery;
+              else delete body.recovery;
+            }
+          }
+          if (outcome !== 'cancelled') return null;
+          // The sell is gone: re-place it even if the pass went inactive during
+          // the cancel, so the body is never left without a TP.
+          if (await placeBodyTp(body)) {
+            if (body.recovery) announceTarget(body, 'retarget', fromPrice);
+            return { kind: 'retarget', id: body.id };
+          }
+          return null;
+        },
+        isActive
+      );
+      if (settled.hasError) throw settled.firstError;
+      for (const entry of settled.results) {
+        if (entry.status !== 'fulfilled' || !entry.value) continue;
+        if (entry.value.kind === 'adopt') adopted.push(entry.value.id);
+        else retargeted.push(entry.value.id);
       }
     } finally {
       if (changed) saveLiveState();

@@ -480,3 +480,161 @@ describe('live cycle completion count (issue #3099)', () => {
   });
 });
 
+describe('deriveAttributedAnnotations pre-indexing and edge cases', () => {
+  it('copies from the first non-attributed sibling per orderId and shallow-copies consumedBy', () => {
+    const b1a = fill('b1a', 'buy', 'o-b1', 0.001, 90000, 1000, 'cycle-1', {
+      isBodyOwned: true, bodyId: 'body-first', bodyTier: 'small', sellOrderId: 'o-s1', consumedBy: { 'o-s1': 0.001 },
+    });
+    const b1b = fill('b1b', 'buy', 'o-b1', 0.001, 90000, 1050, 'cycle-1', {
+      isBodyOwned: true, bodyId: 'body-second', bodyTier: 'large', sellOrderId: 'o-s2', consumedBy: { 'o-s2': 0.002 },
+    });
+    const b1c = fill('b1c', 'buy', 'o-b1', 0.0005, 90000, 1100, null);
+    const s1a = fill('s1a', 'sell', 'o-s1', 0.001, 95000, 2000, 'cycle-1', {
+      isBodyOwned: true, bodyId: 'body-first', bodyTier: 'small', bodyPnl: 10,
+    });
+    const s1b = fill('s1b', 'sell', 'o-s1', 0.001, 95000, 2050, 'cycle-1', {
+      isBodyOwned: true, bodyId: 'body-second', bodyTier: 'large', bodyPnl: 99,
+    });
+    const s1c = fill('s1c', 'sell', 'o-s1', 0.0005, 95000, 2100, null);
+
+    const plan = planCycleRecalculation({
+      fills: [b1a, b1b, b1c, s1a, s1b, s1c],
+      liveCycleId: 'cycle-1',
+      liveCycleStartedAt: 900,
+    });
+
+    const buyPatch = plan.patches.get(b1c);
+    assert.deepStrictEqual(buyPatch, {
+      isBodyOwned: true,
+      bodyId: 'body-first',
+      bodyTier: 'small',
+      sellOrderId: 'o-s1',
+      consumedBy: { 'o-s1': 0.001 },
+    });
+    assert.notEqual(buyPatch.consumedBy, b1a.consumedBy, 'consumedBy must be shallow-copied');
+    assert.deepStrictEqual(plan.patches.get(s1c), {
+      isBodyOwned: true,
+      bodyId: 'body-first',
+      bodyTier: 'small',
+      bodyPnl: 10,
+    });
+  });
+
+  it('Pass 2 sees Pass 1 buy patches when deriving ownership for sibling-less sells', () => {
+    const b1 = fill('b1', 'buy', 'o-b1', 0.001, 90000, 1000, 'cycle-1', {
+      isBodyOwned: true, bodyId: 'body-a', bodyTier: 'medium', isSatellite: true, sellOrderId: 'o-s1',
+    });
+    // Pre-linked to o-s1 but missing body ownership: only becomes body-owned in Pass 1.
+    const b1Partial = fill('b1p', 'buy', 'o-b1', 0.001, 90000, 1100, null, { sellOrderId: 'o-s1' });
+    const s1 = fill('s1', 'sell', 'o-s1', 0.0018, 95000, 2000, null);
+
+    const plan = planCycleRecalculation({
+      fills: [b1, b1Partial, s1],
+      liveCycleId: 'cycle-1',
+      liveCycleStartedAt: 900,
+    });
+
+    assert.deepStrictEqual(plan.patches.get(b1Partial), {
+      isBodyOwned: true,
+      bodyId: 'body-a',
+      bodyTier: 'medium',
+      isSatellite: true,
+    });
+    assert.deepStrictEqual(plan.patches.get(s1), {
+      isBodyOwned: true,
+      bodyId: 'body-a',
+      bodyTier: 'medium',
+      isSatellite: true,
+    });
+  });
+
+  it('deduplicates buys linked via both sellOrderId and consumedBy and rejects mixed-body sells', () => {
+    const b1 = fill('b1', 'buy', 'o-b1', 0.002, 90000, 1000, 'cycle-1', {
+      isBodyOwned: true,
+      bodyId: 'body-x',
+      bodyTier: 'small',
+      sellOrderId: 'o-s1',
+      consumedBy: { 'o-s1': 0.001, 'o-s2': 0.0005, 'o-s3': 0.0005 },
+    });
+    const b2 = fill('b2', 'buy', 'o-b2', 0.001, 91000, 1100, 'cycle-1', {
+      isBodyOwned: true,
+      bodyId: 'body-y',
+      bodyTier: 'small',
+      sellOrderId: 'o-s3',
+    });
+    const s1 = fill('s1', 'sell', 'o-s1', 0.001, 95000, 2000, null);
+    const s2 = fill('s2', 'sell', 'o-s2', 0.0005, 95000, 2100, null);
+    const s3 = fill('s3', 'sell', 'o-s3', 0.0015, 95000, 2200, null);
+
+    const plan = planCycleRecalculation({
+      fills: [b1, b2, s1, s2, s3],
+      liveCycleId: 'cycle-1',
+      liveCycleStartedAt: 900,
+    });
+
+    assert.deepStrictEqual(plan.patches.get(s1), { isBodyOwned: true, bodyId: 'body-x', bodyTier: 'small' });
+    assert.deepStrictEqual(plan.patches.get(s2), { isBodyOwned: true, bodyId: 'body-x', bodyTier: 'small' });
+    assert.equal(plan.patches.has(s3), false, 'sell linked from multiple bodies must not be patched');
+  });
+
+  it('produces exact patches on a large 2,000-fill cycle with persisted attributed buys and sells', () => {
+    /** @type {Array<import('../src/types').Fill>} */
+    const fills = [];
+    /** @type {Array<{fill: import('../src/types').Fill, sibling: import('../src/types').Fill, bodyId: string, sellOrderId: string}>} */
+    const expectedBuys = [];
+    /** @type {Array<{fill: import('../src/types').Fill, bodyId: string}>} */
+    const expectedSells = [];
+
+    let ts = 1000;
+    for (let i = 0; i < 1000; i++) {
+      const bodyId = `body-${i % 5}`;
+      const sellOrderId = `o-s-${i}`;
+      const baseBuy = fill(`b-${i}`, 'buy', `o-b-${i}`, 0.001, 90000, ts++, 'cycle-1', {
+        isBodyOwned: true,
+        bodyId,
+        bodyTier: 'small',
+        sellOrderId,
+        consumedBy: { [sellOrderId]: 0.001 },
+      });
+      fills.push(baseBuy);
+      if (i % 2 === 0) {
+        const attrBuy = fill(`b-attr-${i}`, 'buy', `o-b-${i}`, 0.0005, 90000, ts++, 'cycle-1', {
+          cycleAttribution: 'order',
+        });
+        fills.push(attrBuy);
+        expectedBuys.push({ fill: attrBuy, sibling: baseBuy, bodyId, sellOrderId });
+      } else {
+        const attrSell = fill(`s-attr-${i}`, 'sell', sellOrderId, 0.0009, 95000, ts++, 'cycle-1', {
+          cycleAttribution: 'link',
+        });
+        fills.push(attrSell);
+        expectedSells.push({ fill: attrSell, bodyId });
+      }
+    }
+
+    const before = JSON.stringify(fills);
+    const plan = planCycleRecalculation({ fills, liveCycleId: 'cycle-1', liveCycleStartedAt: 500 });
+
+    assert.equal(JSON.stringify(fills), before, 'input fills must not be mutated');
+    assert.equal(plan.patches.size, 1000);
+    for (const { fill: attrBuy, sibling, bodyId, sellOrderId } of expectedBuys) {
+      const patch = plan.patches.get(attrBuy);
+      assert.deepStrictEqual(patch, {
+        isBodyOwned: true,
+        bodyId,
+        bodyTier: 'small',
+        sellOrderId,
+        consumedBy: { [sellOrderId]: 0.001 },
+      });
+      assert.notEqual(patch.consumedBy, sibling.consumedBy);
+    }
+    for (const { fill: attrSell, bodyId } of expectedSells) {
+      assert.deepStrictEqual(plan.patches.get(attrSell), {
+        isBodyOwned: true,
+        bodyId,
+        bodyTier: 'small',
+      });
+    }
+  });
+});
+

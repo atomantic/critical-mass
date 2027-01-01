@@ -232,7 +232,6 @@ function buildFundCard(ex, snapshot, key) {
     exchange: ex.name,
     pair,
     key,
-    status,
     hasSnapshot,
     statusUnavailable,
     statusPending,
@@ -288,6 +287,18 @@ function buildFundCard(ex, snapshot, key) {
     totalAssetCostBasis,
     maxUsdcDeployed,
   }
+}
+
+function areCardsEqual(prevCard, nextCard) {
+  if (prevCard === nextCard) return true
+  if (!prevCard || !nextCard) return false
+  const keys = Object.keys(nextCard)
+  if (keys.length !== Object.keys(prevCard).length) return false
+  for (let i = 0; i < keys.length; i += 1) {
+    const key = keys[i]
+    if (!Object.is(prevCard[key], nextCard[key])) return false
+  }
+  return true
 }
 
 function SummaryBarSkeleton() {
@@ -632,7 +643,8 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
         nextCache.set(key, cached)
         return cached.card
       }
-      const card = buildFundCard(ex, snapshot, key)
+      const nextCard = buildFundCard(ex, snapshot, key)
+      const card = cached && areCardsEqual(cached.card, nextCard) ? cached.card : nextCard
       nextCache.set(key, { fund: ex, snapshot, card })
       return card
     })
@@ -728,13 +740,22 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
     return next
   }, [scopedCards])
 
-  const visibleActiveCards = useMemo(() => sortFleetCards(
-    triageFilter === 'all'
-      ? scopedCards
-      : scopedCards.filter(c => matchesTriageFilter(c, triageFilter)),
-    sortField,
-    sortDir,
-  ), [scopedCards, triageFilter, sortField, sortDir])
+  const visibleActiveCardsRef = useRef([])
+  const visibleActiveCards = useMemo(() => {
+    const next = sortFleetCards(
+      triageFilter === 'all'
+        ? scopedCards
+        : scopedCards.filter(c => matchesTriageFilter(c, triageFilter)),
+      sortField,
+      sortDir,
+    )
+    const prev = visibleActiveCardsRef.current
+    if (prev.length === next.length && prev.every((card, i) => card === next[i])) {
+      return prev
+    }
+    visibleActiveCardsRef.current = next
+    return next
+  }, [scopedCards, triageFilter, sortField, sortDir])
   const fundsFiltered = triageFilter !== 'all' || exchangeFilter !== 'all' || Boolean(searchQuery.trim())
   const activeFundsStatus = !fundsFiltered || activeCards.length === 0 ? ''
     : visibleActiveCards.length === 0 ? 'No active funds match the filters'
@@ -744,10 +765,23 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
     () => visibleActiveCards.filter((card) => isFundSelectable(card)),
     [visibleActiveCards],
   )
-  const selectableVisibleKeySet = useMemo(
-    () => new Set(selectableVisibleCards.map((card) => card.key)),
-    [selectableVisibleCards],
-  )
+  const selectableVisibleKeySetRef = useRef(new Set())
+  const selectableVisibleKeySet = useMemo(() => {
+    const next = new Set(selectableVisibleCards.map((card) => card.key))
+    const prev = selectableVisibleKeySetRef.current
+    if (prev.size === next.size) {
+      let same = true
+      for (const key of next) {
+        if (!prev.has(key)) {
+          same = false
+          break
+        }
+      }
+      if (same) return prev
+    }
+    selectableVisibleKeySetRef.current = next
+    return next
+  }, [selectableVisibleCards])
 
   // Clear selections for funds that disappear from the visible filter scope
   // or become pending, unavailable, engineDown, or closed.
@@ -768,11 +802,27 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
     () => selectableVisibleCards.filter((card) => selectedKeys.has(card.key)),
     [selectableVisibleCards, selectedKeys],
   )
-  const eligibleBulkCounts = useMemo(
-    () => countEligibleBulkActions(selectedCards),
-    [selectedCards],
-  )
+  const eligibleBulkCountsRef = useRef(null)
+  const eligibleBulkCounts = useMemo(() => {
+    const next = countEligibleBulkActions(selectedCards)
+    const prev = eligibleBulkCountsRef.current
+    if (
+      prev &&
+      prev.stop === next.stop &&
+      prev.start === next.start &&
+      prev.reactivate === next.reactivate
+    ) {
+      return prev
+    }
+    eligibleBulkCountsRef.current = next
+    return next
+  }, [selectedCards])
   const allVisibleSelected = selectableVisibleCards.length > 0 && selectedCards.length === selectableVisibleCards.length
+
+  const selectionStateRef = useRef({ selectableVisibleCards, selectedCards })
+  useLayoutEffect(() => {
+    selectionStateRef.current = { selectableVisibleCards, selectedCards }
+  }, [selectableVisibleCards, selectedCards])
 
   const handleToggleSelect = useCallback((key, checked) => {
     if (bulkPending || pendingActionsRef.current.has(key)) return
@@ -791,11 +841,11 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
       return
     }
     setSelectedKeys(new Set(
-      selectableVisibleCards
+      selectionStateRef.current.selectableVisibleCards
         .filter((card) => !pendingActionsRef.current.has(card.key))
         .map((card) => card.key),
     ))
-  }, [bulkPending, selectableVisibleCards])
+  }, [bulkPending])
 
   const handleSelectAllVisible = useCallback(() => {
     handleToggleSelectAll(true)
@@ -821,7 +871,7 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
 
   const handleBulkActionRequest = useCallback((actionId) => {
     if (bulkPending || !BULK_ACTIONS[actionId]) return
-    const { eligible, skipped } = partitionBulkTargets(selectedCards, actionId)
+    const { eligible, skipped } = partitionBulkTargets(selectionStateRef.current.selectedCards, actionId)
     if (eligible.length === 0) return
     setBulkConfirmSnapshot({
       actionId,
@@ -831,7 +881,7 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
         reason,
       })),
     })
-  }, [bulkPending, selectedCards])
+  }, [bulkPending])
 
   const bulkConfirmPlan = useMemo(() => {
     if (!bulkConfirmSnapshot) return null
@@ -1039,6 +1089,11 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
     return [...cardsByQuote].map(([label, group]) => summarizeQuoteGroup(label, group))
   }, [availableCards])
   const mixed = quoteGroups.length > 1
+
+  const tableResetKeys = useMemo(
+    () => [viewMode, triageFilter, exchangeFilter, searchQuery, sortField, sortDir],
+    [viewMode, triageFilter, exchangeFilter, searchQuery, sortField, sortDir],
+  )
 
   if (!fundsLoaded && !fundsError) {
     return (
@@ -1302,7 +1357,7 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
       ) : viewMode === 'table' && visibleActiveCards.length > 0 ? (
         <PanelErrorBoundary
           title="Fleet comparison table"
-          resetKeys={[viewMode, triageFilter, exchangeFilter, searchQuery, sortField, sortDir]}
+          resetKeys={tableResetKeys}
           onRetry={load}
         >
           <FleetComparisonTable
@@ -1322,9 +1377,9 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
         </PanelErrorBoundary>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-          {visibleActiveCards.map(({ key, ...card }) => card.statusPending || card.statusUnavailable ? (
+          {visibleActiveCards.map((card) => card.statusPending || card.statusUnavailable ? (
             <Card
-              key={key}
+              key={card.key}
               border={card.statusUnavailable ? 'border-amber-700' : 'border-gray-700'}
               className={card.statusUnavailable ? 'flex flex-col justify-between' : 'min-h-80 flex flex-col justify-between'}
             >
@@ -1416,24 +1471,17 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
               )}
             </Card>
           ) : (
-            <PanelErrorBoundary
-              key={key}
-              title={`${formatExchangeName(card.exchange)} / ${card.pair}`}
-              compact
-              resetKeys={[key]}
-              onRetry={() => retryFund(key)}
-            >
-              <FundCard
-                fundKey={key}
-                retryFund={retryFund}
-                pendingAction={pendingActions[key] || null}
-                onEngineAction={handleEngineAction}
-                selected={selectedKeys.has(key)}
-                selectionDisabled={bulkPending}
-                onToggleSelect={handleToggleSelect}
-                {...card}
-              />
-            </PanelErrorBoundary>
+            <ActiveFundCardPanel
+              key={card.key}
+              fundKey={card.key}
+              card={card}
+              retryFund={retryFund}
+              pendingAction={pendingActions[card.key] || null}
+              onEngineAction={handleEngineAction}
+              selected={selectedKeys.has(card.key)}
+              selectionDisabled={bulkPending}
+              onToggleSelect={handleToggleSelect}
+            />
           ))}
         </div>
       )}
@@ -1443,24 +1491,13 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
         <div className="mt-6">
           <h2 className="text-sm font-medium text-gray-400 mb-2">{closedFundsHeading}</h2>
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
-            {visibleClosedCards.map(card => {
-              const closedKey = `${card.exchange}-${card.pair}`
-              return (
-                <PanelErrorBoundary
-                  key={closedKey}
-                  title={`${formatExchangeName(card.exchange)} / ${card.pair}`}
-                  compact
-                  resetKeys={[closedKey]}
-                  onRetry={load}
-                >
-                  <ClosedFundCard
-                    card={card}
-                    icon={EXCHANGE_ICONS[card.exchange] || '?'}
-                    iconClass={EXCHANGE_COLORS[card.exchange] || 'bg-gray-600'}
-                  />
-                </PanelErrorBoundary>
-              )
-            })}
+            {visibleClosedCards.map((card) => (
+              <ClosedFundCardPanel
+                key={`${card.exchange}-${card.pair}`}
+                card={card}
+                onRetry={load}
+              />
+            ))}
           </div>
         </div>
       )}
@@ -1591,6 +1628,62 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
     </div>
   )
 }
+
+const ActiveFundCardPanel = memo(function ActiveFundCardPanel({
+  fundKey,
+  card,
+  retryFund,
+  pendingAction,
+  onEngineAction,
+  selected,
+  selectionDisabled,
+  onToggleSelect,
+}) {
+  const resetKeys = useMemo(() => [fundKey], [fundKey])
+  const handleRetry = useCallback(() => retryFund(fundKey), [retryFund, fundKey])
+  const cardProps = { ...card }
+  delete cardProps.key
+
+  return (
+    <PanelErrorBoundary
+      title={`${formatExchangeName(card.exchange)} / ${card.pair}`}
+      compact
+      resetKeys={resetKeys}
+      onRetry={handleRetry}
+    >
+      <FundCard
+        fundKey={fundKey}
+        retryFund={retryFund}
+        pendingAction={pendingAction}
+        onEngineAction={onEngineAction}
+        selected={selected}
+        selectionDisabled={selectionDisabled}
+        onToggleSelect={onToggleSelect}
+        {...cardProps}
+      />
+    </PanelErrorBoundary>
+  )
+})
+
+const ClosedFundCardPanel = memo(function ClosedFundCardPanel({ card, onRetry }) {
+  const closedKey = `${card.exchange}-${card.pair}`
+  const resetKeys = useMemo(() => [closedKey], [closedKey])
+
+  return (
+    <PanelErrorBoundary
+      title={`${formatExchangeName(card.exchange)} / ${card.pair}`}
+      compact
+      resetKeys={resetKeys}
+      onRetry={onRetry}
+    >
+      <ClosedFundCard
+        card={card}
+        icon={EXCHANGE_ICONS[card.exchange] || '?'}
+        iconClass={EXCHANGE_COLORS[card.exchange] || 'bg-gray-600'}
+      />
+    </PanelErrorBoundary>
+  )
+})
 
 const FundCard = memo(function FundCard({
   retryFund,

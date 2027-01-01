@@ -49,6 +49,22 @@ import {
 
 const SENTINEL_TAB_IDS = Object.freeze(['alerts', 'settings'])
 const EMPTY_FUNDS = Object.freeze([])
+const EMPTY_FEEDS = Object.freeze([])
+
+function shallowEqualFeed(a, b) {
+  if (a === b) return true
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false
+  const keysA = Object.keys(a)
+  const keysB = Object.keys(b)
+  if (keysA.length !== keysB.length) return false
+  for (let i = 0; i < keysA.length; i += 1) {
+    const key = keysA[i]
+    if (!Object.prototype.hasOwnProperty.call(b, key) || !Object.is(a[key], b[key])) {
+      return false
+    }
+  }
+  return true
+}
 
 const SEVERITY_COLORS = {
   critical: 'bg-red-900/50 border-red-700 border-l-4 border-l-red-500 text-red-200',
@@ -439,8 +455,15 @@ function SentinelDashboardContent({ funds = EMPTY_FUNDS }) {
     }
   }
 
+  const activeAlertsRef = useRef(activeAlerts)
+  const filterMutationBlockedRef = useRef(filterMutationBlocked)
+  useLayoutEffect(() => {
+    activeAlertsRef.current = activeAlerts
+    filterMutationBlockedRef.current = filterMutationBlocked
+  }, [activeAlerts, filterMutationBlocked])
+
   const handleDismiss = useCallback((alertId) => {
-    if (filterMutationBlocked || isLocked('dismiss-all') || !activeAlerts?.some(alert => alert.id === alertId)) return
+    if (filterMutationBlockedRef.current || isLocked('dismiss-all') || !activeAlertsRef.current?.some(alert => alert.id === alertId)) return
     return runLocked(`dismiss:${alertId}`, async () => {
     if (await request('Could not dismiss alert', () => apiPost(`/api/sentinel/dismiss/${alertId}`))) {
       setAlerts(prev => prev?.map(a => a.id === alertId ? { ...a, dismissed: true } : a))
@@ -448,7 +471,7 @@ function SentinelDashboardContent({ funds = EMPTY_FUNDS }) {
       fetchStatus()
     }
   })
-  }, [runLocked, request, setAlerts, fetchStatus, filterMutationBlocked, activeAlerts, isLocked])
+  }, [runLocked, request, setAlerts, fetchStatus, isLocked])
 
   const handleDismissAllActive = () => {
     if (filterMutationBlocked || hasLock(key => key.startsWith('dismiss:'))) return
@@ -605,38 +628,51 @@ function SentinelDashboardContent({ funds = EMPTY_FUNDS }) {
     if (!(await updateFeeds(feeds.filter((_, i) => i !== index), { throwOnError: true }))) throw new Error('Feeds are being saved. Please try again.')
   }
 
-  const handleToggleFeedByName = async (sourceName) => {
-    const configuredFeeds = status?.config?.feeds || []
-    const normalized = String(sourceName || '').trim().toLowerCase()
-    const index = configuredFeeds.findIndex(feed => String(feed.name || '').trim().toLowerCase() === normalized)
-    if (index < 0) return
-    await handleToggleFeed(index)
-  }
+  const toggleFeedByNameRef = useRef(null)
+  useLayoutEffect(() => {
+    toggleFeedByNameRef.current = async (sourceName) => {
+      const configuredFeeds = status?.config?.feeds || []
+      const normalized = String(sourceName || '').trim().toLowerCase()
+      const index = configuredFeeds.findIndex(feed => String(feed.name || '').trim().toLowerCase() === normalized)
+      if (index < 0) return
+      await handleToggleFeed(index)
+    }
+  })
 
-  const handleFilterBySource = (sourceName) => {
+  const handleToggleFeedByName = useCallback(
+    (sourceName) => toggleFeedByNameRef.current?.(sourceName),
+    [],
+  )
+
+  const handleFilterBySource = useCallback((sourceName) => {
     const trimmed = String(sourceName || '').trim()
     if (!trimmed) return
     setSourceFilter(prev => (prev.toLowerCase() === trimmed.toLowerCase() ? '' : trimmed))
-  }
+  }, [])
 
-  const handleFilterByKeyword = (keyword) => {
+  const searchQueryRef = useRef(searchQuery)
+  useLayoutEffect(() => {
+    searchQueryRef.current = searchQuery
+  }, [searchQuery])
+
+  const handleFilterByKeyword = useCallback((keyword) => {
     const trimmed = String(keyword || '').trim()
     if (!trimmed) return
-    if (searchQuery.toLowerCase() === trimmed.toLowerCase()) {
+    if (searchQueryRef.current.toLowerCase() === trimmed.toLowerCase()) {
       setSearchInput('')
       setSearchQuery('')
     } else {
       setSearchInput(trimmed)
       setSearchQuery(trimmed)
     }
-  }
+  }, [])
 
-  const handleOpenFeedSettings = (sourceName) => {
+  const handleOpenFeedSettings = useCallback((sourceName) => {
     const trimmed = String(sourceName || '').trim()
     setFocusedFeedName(trimmed || null)
     pendingFeedFocusRef.current = true
     setActiveTab('settings')
-  }
+  }, [setActiveTab])
 
   const handleResetFilters = () => {
     setFilter('all')
@@ -774,7 +810,26 @@ function SentinelDashboardContent({ funds = EMPTY_FUNDS }) {
     }
   }
 
-  const feeds = useMemo(() => status?.config?.feeds || [], [status?.config?.feeds])
+  const prevFeedsRef = useRef(EMPTY_FEEDS)
+  const rawFeeds = status?.config?.feeds
+  const feeds = useMemo(() => {
+    if (!Array.isArray(rawFeeds) || rawFeeds.length === 0) {
+      return EMPTY_FEEDS
+    }
+    const prev = prevFeedsRef.current
+    let allSame = prev.length === rawFeeds.length
+    const next = rawFeeds.map((feed, index) => {
+      if (index < prev.length && shallowEqualFeed(prev[index], feed)) {
+        return prev[index]
+      }
+      allSame = false
+      return feed
+    })
+    return allSame ? prev : next
+  }, [rawFeeds])
+  useLayoutEffect(() => {
+    prevFeedsRef.current = feeds
+  }, [feeds])
   const feedsByName = useMemo(() => {
     const map = new Map()
     feeds.forEach((feed, index) => {
@@ -860,7 +915,7 @@ function SentinelDashboardContent({ funds = EMPTY_FUNDS }) {
     },
   ]
 
-  const renderAlertCard = (alert) => {
+  const renderAlertCard = useCallback((alert) => {
     const feedEntry = alert.source ? feedsByName.get(String(alert.source).trim().toLowerCase()) : null
     const togglingThisFeed = Boolean(feedEntry && togglingFeed === feedEntry.index)
     return (
@@ -882,7 +937,22 @@ function SentinelDashboardContent({ funds = EMPTY_FUNDS }) {
         funds={funds}
       />
     )
-  }
+  }, [
+    feedsByName,
+    togglingFeed,
+    handleDismiss,
+    isBusy,
+    dismissingAll,
+    filterMutationBlocked,
+    sourceFilter,
+    searchQuery,
+    handleFilterBySource,
+    handleFilterByKeyword,
+    handleToggleFeedByName,
+    configWriteBlocked,
+    handleOpenFeedSettings,
+    funds,
+  ])
 
   return (
     <div className="space-y-6">

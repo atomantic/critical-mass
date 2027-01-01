@@ -332,12 +332,34 @@ const deriveAttributedAnnotations = (attributed, cycleMap) => {
   if (!attributed || attributed.length === 0) return patches;
   const attributedFills = new Set(attributed.map(a => a.fill));
 
+  // Build per-cycle sibling indexes once per referenced cycle (first non-attributed
+  // row per orderId and side, matching Array.prototype.find tie-breaking).
+  /** @type {Map<string, { buy: Map<string, Fill>, sell: Map<string, Fill> }>} */
+  const siblingsByCycle = new Map();
+  for (const { cycleId } of attributed) {
+    if (siblingsByCycle.has(cycleId)) continue;
+    /** @type {Map<string, Fill>} */
+    const buy = new Map();
+    /** @type {Map<string, Fill>} */
+    const sell = new Map();
+    for (const f of cycleMap.get(cycleId) || []) {
+      if (attributedFills.has(f) || !f.orderId) continue;
+      if (f.side === 'buy') {
+        if (!buy.has(f.orderId)) buy.set(f.orderId, f);
+      } else if (f.side === 'sell') {
+        if (!sell.has(f.orderId)) sell.set(f.orderId, f);
+      }
+    }
+    siblingsByCycle.set(cycleId, { buy, sell });
+  }
+
   // 1. Sibling copy.
   for (const { fill, cycleId } of attributed) {
     const fields = ORDER_LEVEL_FIELDS[fill.side];
     if (!fields || !fill.orderId) continue;
-    const sibling = (cycleMap.get(cycleId) || []).find(f =>
-      f !== fill && !attributedFills.has(f) && f.orderId === fill.orderId && f.side === fill.side);
+    const siblings = siblingsByCycle.get(cycleId);
+    const sideSiblings = siblings ? (fill.side === 'buy' ? siblings.buy : fill.side === 'sell' ? siblings.sell : null) : null;
+    const sibling = sideSiblings ? sideSiblings.get(fill.orderId) : undefined;
     if (!sibling) continue;
     const patch = {};
     for (const field of fields) {
@@ -349,17 +371,60 @@ const deriveAttributedAnnotations = (attributed, cycleMap) => {
   }
 
   // 2. Linked-buy ownership for sibling-less sells (sees step-1 patches).
-  const view = (f) => (patches.has(f) ? { ...f, ...patches.get(f) } : f);
-  for (const { fill, cycleId } of attributed) {
+  /** @type {Array<{fill: Fill, cycleId: string}>} */
+  const candidateSells = [];
+  /** @type {Set<string>} */
+  const pass2Cycles = new Set();
+  for (const entry of attributed) {
+    const { fill, cycleId } = entry;
     if (fill.side !== 'sell' || !fill.orderId || patches.has(fill) || isBodyOwnedFill(fill)) continue;
-    const cycleFills = cycleMap.get(cycleId) || [];
-    if (cycleFills.some(f => !attributedFills.has(f) && f.orderId === fill.orderId && f.side === 'sell')) continue;
-    const linkedBuys = cycleFills.map(view).filter(f => f.side === 'buy' && (
-      f.sellOrderId === fill.orderId
-      || (f.consumedBy && typeof f.consumedBy === 'object'
-        && Object.hasOwn(f.consumedBy, fill.orderId))
-    ));
-    if (linkedBuys.length === 0 || !linkedBuys.every(isBodyOwnedFill)) continue;
+    if (siblingsByCycle.get(cycleId)?.sell.has(fill.orderId)) continue;
+    candidateSells.push(entry);
+    pass2Cycles.add(cycleId);
+  }
+  if (candidateSells.length === 0) return patches;
+
+  const view = (f) => (patches.has(f) ? { ...f, ...patches.get(f) } : f);
+  /** @type {Map<string, Map<string, Fill[]>>} */
+  const linkedBuysByCycle = new Map();
+  for (const cycleId of pass2Cycles) {
+    /** @type {Map<string, Fill[]>} */
+    const bySellOrderId = new Map();
+    for (const f of cycleMap.get(cycleId) || []) {
+      if (f.side !== 'buy') continue;
+      const buyView = view(f);
+      const directSellId = buyView.sellOrderId;
+      const consumedBy = buyView.consumedBy && typeof buyView.consumedBy === 'object'
+        ? buyView.consumedBy
+        : null;
+      if (!directSellId && !consumedBy) continue;
+      if (directSellId) {
+        let list = bySellOrderId.get(directSellId);
+        if (!list) {
+          list = [];
+          bySellOrderId.set(directSellId, list);
+        }
+        list.push(buyView);
+      }
+      if (consumedBy) {
+        for (const sellOrderId of Object.keys(consumedBy)) {
+          if (sellOrderId === directSellId) continue;
+          let list = bySellOrderId.get(sellOrderId);
+          if (!list) {
+            list = [];
+            bySellOrderId.set(sellOrderId, list);
+          }
+          list.push(buyView);
+        }
+      }
+    }
+    linkedBuysByCycle.set(cycleId, bySellOrderId);
+  }
+
+  for (const { fill, cycleId } of candidateSells) {
+    if (!fill.orderId || patches.has(fill)) continue;
+    const linkedBuys = linkedBuysByCycle.get(cycleId)?.get(fill.orderId);
+    if (!linkedBuys || linkedBuys.length === 0 || !linkedBuys.every(isBodyOwnedFill)) continue;
     const bodyIds = new Set(linkedBuys.map(f => f.bodyId || null));
     if (bodyIds.size !== 1) continue;
     const [bodyId] = bodyIds;

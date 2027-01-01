@@ -114,12 +114,13 @@ it('renders the starfield without subscribing to the frame loop', () => {
   expect(fiber.useFrame).not.toHaveBeenCalled()
 })
 
-it('uses 4x MSAA bloom by default and 0 samples in compact preview mode', () => {
+it('uses 4x MSAA bloom by default and skips bloom in compact preview mode', () => {
   vi.spyOn(console, 'error').mockImplementation(() => {})
   render(<CelestialScene bodies={[]} reducedMotion />)
-  expect(fiber.bloomSamples.at(-1)).toBe(4)
+  expect(fiber.bloomSamples).toEqual([4])
+  fiber.bloomSamples.length = 0
   render(<CelestialScene bodies={[]} reducedMotion compact />)
-  expect(fiber.bloomSamples.at(-1)).toBe(0)
+  expect(fiber.bloomSamples).toEqual([])
 })
 
 it('disables OrbitControlsLite pointer interaction in compact mode and stops autoRotate when paused', () => {
