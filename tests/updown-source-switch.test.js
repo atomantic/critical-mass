@@ -280,7 +280,6 @@ const harness = (t, { setting = 'coinbase', state, cryptocomCandles = [candle(T0
     writeJSON: writeState,
     asyncJsonWriter,
     DATA_DIR,
-    scorecardDir,
     priceSources: createPriceSources({
       candleCache: { getCandles: (exchange, tf) => (exchange === 'coinbase' && tf === '1m' ? [candle(T0 - 60_000, 100)] : []), isSeeded: () => true },
       cryptocomCandles: {
@@ -556,6 +555,7 @@ describe('switchPriceSource', () => {
   it('a mismatch resolved back to the stamped source archives nothing', async t => {
     const h = harness(t, { setting: 'cryptocom', state: coinbaseState })
     await h.service.start()
+    const heldResets = h.calls.resetHistory // the held start drops the unhydrated scorecard
     const result = await h.service.switchPriceSource('coinbase')
     assert.deepEqual(result, { archiveDir: null, summary: null })
     assert.equal(h.setting(), 'coinbase')
@@ -564,7 +564,7 @@ describe('switchPriceSource', () => {
     assert.equal(status.priceSource, 'coinbase')
     assert.equal(status.pauseReason, 'stale-price')
     assert.deepEqual(status.signalHistory.map(s => s.type), ['BUY'], 'history kept')
-    assert.equal(h.calls.resetHistory, 0)
+    assert.equal(h.calls.resetHistory, heldResets, 'the switch itself resets nothing')
   })
 
   it('refuses the same source and an unknown one', async t => {

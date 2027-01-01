@@ -24,8 +24,9 @@
  * per socket, `id`, `rooms`, `on(event, handler)` (client events plus the local
  * `disconnect`), `emit`, `join`, `leave` and `disconnect()`.
  */
+const { fundDataSignature } = require('../ipc/status-demand');
 const crypto = require('node:crypto');
-const { handshakeRefusal, refuseUpgrade, acceptUpgrade } = require('../ipc/ws-server');
+const { handshakeRefusal, refuseUpgrade, acceptUpgrade, encodeTextFrame } = require('../ipc/ws-server');
 
 const DEFAULT_PATH = '/realtime';
 const PING_INTERVAL_MS = 25_000;
@@ -35,10 +36,10 @@ const MAX_CLIENT_PAYLOAD = 64 * 1024;
 // A tab that stopped reading is dropped (it reconnects) instead of growing
 // the gateway's write buffer without bound.
 const MAX_BUFFERED_BYTES = 8 * 1024 * 1024;
-const PING_FRAME = JSON.stringify({ t: 'ping' });
+const PING_FRAME = encodeTextFrame(JSON.stringify({ t: 'ping' }));
 
-/** @param {string} event @param {unknown} payload */
-const eventFrame = (event, payload) => JSON.stringify({ t: 'event', e: event, p: payload });
+/** Encoded once per broadcast and shared by every recipient. @param {string} event @param {unknown} payload */
+const eventFrame = (event, payload) => encodeTextFrame(JSON.stringify({ t: 'event', e: event, p: payload }));
 
 /** @param {string | undefined} url */
 const pathnameOf = (url) => {
@@ -71,6 +72,7 @@ const pathnameOf = (url) => {
  *   maxPayload?: number,
  *   maxFragments?: number,
  *   maxBufferedBytes?: number,
+ *   onStatusDemand?: () => void,
  *   log?: (level: string, message: string) => void,
  * }} [options]
  */
@@ -85,6 +87,8 @@ const createRealtimeBus = ({
   maxPayload = MAX_CLIENT_PAYLOAD,
   maxFragments,
   maxBufferedBytes = MAX_BUFFERED_BYTES,
+  // Called when `statusDemand()` may have changed.
+  onStatusDemand = () => {},
   log = () => {},
 } = {}) => {
   const joinable = rooms ? new Set(rooms) : null;
@@ -94,7 +98,7 @@ const createRealtimeBus = ({
   const members = new Map();
   /** @type {Set<(socket: RealtimeSocket, req: import('node:http').IncomingMessage) => void>} */
   const connectionHandlers = new Set();
-  /** @type {WeakMap<RealtimeSocket, (text: string) => void>} */
+  /** @type {WeakMap<RealtimeSocket, (frame: Buffer) => void>} */
   const senders = new WeakMap();
   /**
    * Last `regime:state` sent per fund, so only a change in the header-level
@@ -117,8 +121,8 @@ const createRealtimeBus = ({
   let resolveClose = null;
 
   const refusing = () => closing || isStopping();
-  /** @param {RealtimeSocket} socket @param {string} text */
-  const sendRaw = (socket, text) => senders.get(socket)?.(text);
+  /** @param {RealtimeSocket} socket @param {Buffer} frame */
+  const sendRaw = (socket, frame) => senders.get(socket)?.(frame);
 
   /**
    * @param {{exchange: string, pair: string, isRunning: boolean, isDryRun: boolean, lifecycle: string, engineDown?: boolean, startup?: {state: string}}} state
@@ -130,8 +134,8 @@ const createRealtimeBus = ({
     if (!force && prev && prev.isRunning === state.isRunning && prev.isDryRun === state.isDryRun && prev.lifecycle === state.lifecycle && Boolean(prev.engineDown) === Boolean(state.engineDown) && prev.startup?.state === state.startup?.state) return;
     lastRegimeState.set(key, state);
     if (sockets.size === 0) return;
-    const text = eventFrame('regime:state', state);
-    for (const socket of sockets.values()) sendRaw(socket, text);
+    const frame = eventFrame('regime:state', state);
+    for (const socket of sockets.values()) sendRaw(socket, frame);
   };
 
   /**
@@ -160,8 +164,8 @@ const createRealtimeBus = ({
   /** @param {string} exchange @param {string} pair */
   const announceRegimeChanged = (exchange, pair) => {
     if (sockets.size === 0) return;
-    const text = eventFrame('regime:changed', { exchange, pair });
-    for (const socket of sockets.values()) sendRaw(socket, text);
+    const frame = eventFrame('regime:changed', { exchange, pair });
+    for (const socket of sockets.values()) sendRaw(socket, frame);
   };
 
   /**
@@ -177,16 +181,7 @@ const createRealtimeBus = ({
     const data = /** @type {{exchange?: unknown, pair?: unknown, status?: any} | null} */ (payload);
     const status = data?.status;
     if (typeof data?.exchange !== 'string' || typeof data?.pair !== 'string' || !status || typeof status !== 'object') return;
-    const position = status.position || {};
-    const orderIds = Array.isArray(status.pendingOrders)
-      ? status.pendingOrders.map((order) => order?.orderId ?? order?.id ?? '').join(',')
-      : '';
-    const signature = [
-      status.orders?.total, status.orders?.entries, status.orders?.bodies, orderIds,
-      position.cyclesCompleted, position.cycleBuys, position.realizedPnL, position.realizedAssetPnL,
-      // Held quantity and cost move on every fill, including a partial one that keeps its order id.
-      position.totalAsset, position.totalCostBasis, position.assetOnOrder,
-    ].join('|');
+    const signature = fundDataSignature(status);
     const key = `${data.exchange}::${data.pair}`;
     const prev = lastRegimeData.get(key);
     if (prev === signature) return;
@@ -218,15 +213,15 @@ const createRealtimeBus = ({
     let pongTimer = null;
     let connected = true;
 
-    /** @param {string} text */
-    const send = (text) => {
+    /** @param {Buffer} frame */
+    const send = (frame) => {
       if (!connected) return;
       if (connection.bufferedAmount > maxBufferedBytes) {
         log('WARN', `Realtime client ${id} stopped reading; dropping it`);
         connection.terminate();
         return;
       }
-      connection.send(text);
+      connection.sendEncoded(frame);
     };
 
     /** @param {string} event @param {unknown[]} args */
@@ -262,6 +257,7 @@ const createRealtimeBus = ({
       pingTimer = pongTimer = null;
       for (const room of [...joined]) socket.leave(room);
       sockets.delete(id);
+      onStatusDemand();
       dispatch('disconnect', [reason]);
       handlers.clear();
     };
@@ -284,6 +280,7 @@ const createRealtimeBus = ({
         joined.add(room);
         if (!members.has(room)) members.set(room, new Set());
         members.get(room)?.add(socket);
+        onStatusDemand();
       },
       leave: (room) => {
         joined.delete(room);
@@ -291,6 +288,7 @@ const createRealtimeBus = ({
         if (!set) return;
         set.delete(socket);
         if (set.size === 0) members.delete(room);
+        onStatusDemand();
       },
       // Synchronous: handlers registered for `disconnect` (log-stream cleanup)
       // have run, and nothing more is delivered, before this returns.
@@ -338,6 +336,7 @@ const createRealtimeBus = ({
     live.add(connection);
     sockets.set(id, socket);
     senders.set(socket, send);
+    onStatusDemand();
     connection.on('message', (data, isBinary) => {
       if (!connected) return;
       if (isBinary) socket.disconnect(1003, 'binary frames are not supported');
@@ -436,11 +435,11 @@ const createRealtimeBus = ({
           ? `regime:status:${encodeURIComponent(data.exchange)}:${encodeURIComponent(data.pair)}`
           : null;
       }
-      let text = null;
+      let frame = null;
       for (const socket of sockets.values()) {
         if (isRegimeStatus && !socket.rooms.has('regime:status:all') && !(statusRoom && socket.rooms.has(statusRoom))) continue;
-        if (text === null) text = eventFrame(event, payload);
-        sendRaw(socket, text);
+        if (frame === null) frame = eventFrame(event, payload);
+        sendRaw(socket, frame);
       }
     },
     /** @param {string} room */
@@ -449,14 +448,27 @@ const createRealtimeBus = ({
       emit: (event, payload) => {
         const set = members.get(room);
         if (!set || set.size === 0) return;
-        const text = eventFrame(event, payload);
-        for (const socket of set) sendRaw(socket, text);
+        const frame = eventFrame(event, payload);
+        for (const socket of set) sendRaw(socket, frame);
       },
     }),
     /** Close every connection now (credential change); clients reconnect and re-authenticate. */
     disconnectSockets: (code = 1008, reason = 'Operator credentials changed') => {
       credentialRevision += 1;
       for (const socket of [...sockets.values()]) socket.disconnect(code, reason);
+    },
+    /**
+     * Which of an exchange's funds need their full status every second.
+     * @param {string} exchange
+     * @returns {import('../ipc/status-demand').StatusDemand}
+     */
+    statusDemand: (exchange) => {
+      const prefix = `regime:status:${encodeURIComponent(exchange)}:`;
+      return {
+        clients: sockets.size > 0,
+        all: members.has('regime:status:all'),
+        pairs: [...members.keys()].filter((room) => room.startsWith(prefix)).map((room) => room.slice(prefix.length)),
+      };
     },
     /**
      * The gateway lost an exchange's engine: no status will follow, so announce
@@ -477,8 +489,8 @@ const createRealtimeBus = ({
      * @param {string} exchange
      */
     engineUp: (exchange) => {
-      const text = eventFrame('engine:up', { exchange });
-      for (const socket of sockets.values()) sendRaw(socket, text);
+      const frame = eventFrame('engine:up', { exchange });
+      for (const socket of sockets.values()) sendRaw(socket, frame);
     },
     /** Refuse new upgrades and close every connection; resolves once all are gone. */
     close: () => {

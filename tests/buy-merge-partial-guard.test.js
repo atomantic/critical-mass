@@ -756,3 +756,33 @@ describe('merge pre-check lookup failure is logged, not swallowed', () => {
     assert.match(lookupWarnings[0], new RegExp(TEST_PAIR));
   });
 });
+
+describe('#3808 buy-fill merge skips a target with a known TP fill', () => {
+  for (const [label, stampedDuringLookup] of [['before the buy fills', false], ['during the pre-check', true]]) {
+    it(`routes the buy to its own body when the fill is recorded ${label}`, async () => {
+      let cancelCalls = 0;
+      const target = makeBody('target', 50000, 0.01, 'tp-target');
+      const known = { orderId: 'tp-target', filledSize: 0.004 };
+      if (!stampedDuringLookup) target.knownTpFilled = known;
+      const eng = makeEngine({
+        bodies: [target],
+        adapter: {
+          getOrder: async () => {
+            if (stampedDuringLookup) target.knownTpFilled = known;
+            return { filledSize: 0, status: 'CANCELLED' };
+          },
+          getOpenOrders: async () => [],
+          getOrderFills: async () => buyFills(`buy-known-${stampedDuringLookup}`, 0.01, 50000),
+        },
+        executor: { cancelBodyTpOrder: async () => { cancelCalls++; return { cancelled: true }; } },
+      });
+
+      await eng._test.handleOrderFill({ orderId: `buy-known-${stampedDuringLookup}`, side: 'buy', filledSize: 0.01, averageFilledPrice: 50000 });
+
+      assert.equal(cancelCalls, 0);
+      assert.equal(target.tpOrderId, 'tp-target');
+      assert.equal(target.assetQty, 0.01);
+      assert.equal(eng._getPositionState().celestialBodies.length, 2);
+    });
+  }
+});

@@ -2,7 +2,7 @@
 
 const { classifyBodyTpCancellation } = require('../engine/cancellation-result');
 const { fmtCurrency: fmtPrice, isTerminalStatus, isOrderConfirmedAbsent, parseFiniteNumber, sleep } = require('../shared-utils');
-const { normalizeOrderStatusToFillData, isFullTpExecution } = require('./regime-pure-helpers');
+const { normalizeOrderStatusToFillData, isFullTpExecution, hasPendingTpExecution } = require('./regime-pure-helpers');
 const { planTerminalFillGap, buildSyntheticGapFill } = require('./regime-sell-booking');
 const { FILL_RETRY_DELAY_MS } = require('../timing-constants');
 const { createContextLogger } = require('../logger');
@@ -552,6 +552,10 @@ const createFillHandler = ({
    *   'booking_failed' if the booking threw. The caller must NOT re-place.
    * - `filled` / `unresolved`: leaves the TP untouched → returned as-is.
    *
+   * A TP whose sale still waits to be booked (hasPendingTpExecution) is not
+   * cancelled at all → 'unresolved'. Reconcile and startup recovery book that
+   * sale without going through this helper.
+   *
    * Books through the handleOrderFill wrapper so an operator edit waits out
    * an in-flight merge like any other fill (none of the callers hold the
    * merge lock, so this cannot self-stall), and a failed booking releases its
@@ -565,11 +569,14 @@ const createFillHandler = ({
   const cancelBodyTpForReplace = async (body, context) => {
     const oldTp = body.tpOrderId;
     if (!oldTp) return 'cancelled';
+    if (hasPendingTpExecution(body)) return 'unresolved';
     const cancelResult = await getOrderExecutor().cancelBodyTpOrder(body.id, oldTp);
     const outcome = classifyBodyTpCancellation(cancelResult);
     // A fill re-placed this body's TP during the cancel: clearing it here
-    // would leave that sell live with no owner.
-    if (outcome === 'cancelled' && body.tpOrderId && body.tpOrderId !== oldTp) return 'unresolved';
+    // would leave that sell live with no owner. A sale recorded during the
+    // cancel, which this result under-reports, keeps the old identity.
+    if (outcome === 'cancelled' && body.tpOrderId
+      && (body.tpOrderId !== oldTp || hasPendingTpExecution(body))) return 'unresolved';
     if (outcome === 'cancelled') {
       getOrderExecutor().removeBodyTracking(oldTp);
       body.tpOrderId = null;

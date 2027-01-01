@@ -15,6 +15,7 @@ const ipcServerPath = require.resolve('../src/ipc/ipc-server');
 const { createTransactionsReadView } = require('../src/ledger/transactions-regime-query');
 const { registerEngineLifecycleHandlers: registerLifecycleHandlers } = require('../src/engine/engine-lifecycle-handlers');
 const { createRealtimeProxy } = require('../src/ipc/realtime-proxy');
+const { createBtcTickListener } = require('../src/btc-tick-filter');
 const { createMarketDataRegistry } = require('../src/engine/market-data-registry');
 const { registerEngineBackupHandlers } = require('../src/engine/engine-backup-window');
 const engineMaintenance = require('../src/engine/engine-maintenance');
@@ -82,7 +83,7 @@ const createHarness = (exchange = 'coinbase', failFirst = false, stopped = false
   }
   const logger = { info: (message) => logs.push(message), warn: () => {}, error: () => {} };
   const ipcDependencies = {
-    '../src/ipc/ws-server': { WebSocketServer: MockServer, OPEN: 1, DEFAULT_MAX_PAYLOAD: 100 * 1024 * 1024 },
+    '../src/ipc/ws-server': { ...require('../src/ipc/ws-server'), WebSocketServer: MockServer },
     '../src/storage/pending-writes': { trackPendingWrite: (_, run) => Promise.resolve().then(run) },
     '../src/logger': { createContextLogger: () => logger },
     '../src/engine/engine-maintenance': marketData ? engineMaintenance : { setEngineMaintenance: () => { calls.push('maintenance'); }, refuseDuringMaintenance: () => null },
@@ -94,8 +95,8 @@ const createHarness = (exchange = 'coinbase', failFirst = false, stopped = false
     const socket = new EventEmitter();
     socket.readyState = 1;
     socket.bufferedAmount = 0;
-    socket.send = (frame, callback) => {
-      const message = JSON.parse(frame);
+    socket.sendEncoded = (frame, callback) => {
+      const message = JSON.parse(String(frame.subarray(frame[1] < 126 ? 2 : frame[1] === 126 ? 4 : 10)));
       socket.frames.push(message);
       events.push(`frame:${message.channel}`);
       callback?.();
@@ -104,6 +105,7 @@ const createHarness = (exchange = 'coinbase', failFirst = false, stopped = false
     socket.close = () => {};
     socket.terminate = () => {};
     servers.at(-1).emit('connection', socket);
+    hooks.socket = socket;
     socket.emit('message', protocol.serialize(protocol.createMessage(type, channel, payload, { exchange, pair: 'BTC-USD' })));
     return socket.frames;
   };
@@ -131,12 +133,14 @@ const createHarness = (exchange = 'coinbase', failFirst = false, stopped = false
       getFundsForExchange: () => { calls.push('funds'); return failFirst ? ['BTC-USD', 'ETH-USD'] : ['BTC-USD']; },
       resolveConfiguredPair,
       isDryRunFund: () => false,
+      getDefaultPair: () => 'BTC-USD',
+      getBaseCurrency: (pair) => pair.split('-')[0],
     },
     '../src/regime/regime-engine': { createRegimeEngine: (_, pair, config, callbacks) => {
       calls.push('construct');
       constructedPairs.push(pair);
       hooks.engineCallbacks = callbacks;
-      return { isDryRun: false, start: () => { calls.push('trade'); if (failFirst && pair === 'BTC-USD') return Promise.reject(new Error('fetch failed')); return fundStarted; }, stop: async () => { calls.push('cleanup'); events.push('engine.stop'); }, getStatus: () => ({}), getFillPage: query => makeRunningReadView.query(query), getFillAggregates: () => makeRunningReadView.aggregates(), getFills: () => pageRows, getFillStats: () => ({}) };
+      return { isDryRun: false, start: () => { calls.push('trade'); if (failFirst && pair === 'BTC-USD') return Promise.reject(new Error('fetch failed')); return fundStarted; }, stop: async () => { calls.push('cleanup'); events.push('engine.stop'); }, getStatus: () => hooks.engineStatus ?? {}, getHealth: () => ({ isRunning: true, health: null }), getFillPage: query => makeRunningReadView.query(query), getFillAggregates: () => makeRunningReadView.aggregates(), getFills: () => pageRows, getFillStats: () => ({}) };
     } },
     '../src/engine/market-data-service': marketData || {
       getMarketDataService: () => null,
@@ -282,12 +286,13 @@ describe('IPC bind ownership and exchange startup', () => {
     const marketData = createMarketDataRegistry({
       createMarketDataService: () => {
         let onStatusUpdate = null;
+        let onSample = null;
         return {
           start: async () => ({ success: true }),
-          stop: () => { onStatusUpdate = null; },
-          setOnStatusUpdate: (callback) => { onStatusUpdate = callback; },
+          stop: () => { onStatusUpdate = onSample = null; },
+          setOnStatusUpdate: (callback, options) => { onStatusUpdate = callback; onSample = options.onSample; },
           hasStatusCallback: () => onStatusUpdate !== null,
-          emitStatus: (status) => onStatusUpdate?.(status),
+          emitStatus: (status) => { onSample?.(status); onStatusUpdate?.(status); },
         };
       },
       isSupported: (exchange) => exchange === fund.exchange,
@@ -714,6 +719,120 @@ describe('stopped-fund status carries the start state (#3735)', () => {
   });
 });
 
+describe('status demand in the engine process (#3813)', () => {
+  const fund = { exchange: 'coinbase', pair: 'BTC-USD' };
+  const NOBODY = { clients: false, all: false, pairs: [] };
+  const BROWSING = { ...NOBODY, clients: true };
+  const WATCHING = { ...BROWSING, pairs: ['BTC-USD'] };
+  const market = { lastPrice: 61000, volume24h: 5, atr1m: 3 };
+  const pushed = (frames) => frames.filter((frame) => frame.channel === 'regime:status').map((frame) => frame.payload);
+  // One gateway connection, which may send its demand many times.
+  const connect = (h, demand) => {
+    const frames = h.send(protocol.MSG_TYPE.STATUS_DEMAND, 'status', demand);
+    const { socket } = h.hooks;
+    return { frames, socket, say: (next) => socket.emit('message', protocol.serialize(protocol.createMessage(protocol.MSG_TYPE.STATUS_DEMAND, 'status', next))) };
+  };
+  const startRunning = async (t, exchange = 'coinbase') => {
+    const h = createHarness(exchange);
+    const done = h.run();
+    t.after(() => h.ipc.stop());
+    h.servers[0].emit('listening');
+    h.finishFund({ success: true });
+    await done;
+    h.hooks.engineStatus = { isRunning: true, market };
+    return h;
+  };
+
+  it('answers the first browser, a newly opened page and a reconnected gateway at once', async (t) => {
+    const h = await startRunning(t);
+    const full = { ...fund, status: h.hooks.engineStatus };
+    const { getStatusDemand } = h.hooks.engineCallbacks;
+    assert.equal(getStatusDemand(), 'stream', 'streams until a gateway says otherwise');
+
+    const gateway = connect(h, NOBODY);
+    assert.equal(getStatusDemand(), 'none');
+    assert.deepEqual(pushed(gateway.frames), []);
+    gateway.say(BROWSING);
+    assert.equal(getStatusDemand(), 'changes');
+    assert.deepEqual(pushed(gateway.frames), [full], 'the gateway learns the fund\'s state for its first browser');
+    gateway.say(WATCHING);
+    assert.equal(getStatusDemand(), 'stream');
+    assert.deepEqual(pushed(gateway.frames), [full, full], 'a page does not wait for the next tick');
+    gateway.say({ ...WATCHING, pairs: ['BTC-USD', 'ETH-USD'] });
+    gateway.say(NOBODY);
+    assert.equal(pushed(gateway.frames).length, 2, 'another fund\'s page, or the last browser leaving, pushes nothing');
+
+    gateway.socket.emit('close');
+    assert.equal(getStatusDemand(), 'stream');
+    assert.deepEqual(pushed(connect(h, BROWSING).frames), [full], 'a restarted gateway has seen no fund yet');
+  });
+
+  it('keeps Coinbase BTC ticks flowing to the gateway for a running fund nobody watches', async (t) => {
+    const h = await startRunning(t);
+    const gateway = connect(h, NOBODY);
+    const ticks = [];
+    const onTick = createBtcTickListener({ getDefaultPair: () => 'BTC-USD', candleCache: { processTick: (name, price, _at, volume) => ticks.push([name, price, volume]) } });
+    for (const demand of [NOBODY, BROWSING]) {
+      gateway.say(demand);
+      gateway.frames.length = 0;
+      h.hooks.engineCallbacks.onMarketSample({ market, regime: { mode: 'HARVEST' } });
+      assert.deepEqual(pushed(gateway.frames), [{ ...fund, market: { lastPrice: 61000, volume24h: 5 } }]);
+      for (const frame of gateway.frames) onTick('coinbase', frame);
+    }
+    gateway.say(WATCHING);
+    gateway.frames.length = 0;
+    h.hooks.engineCallbacks.onMarketSample({ market, regime: { mode: 'HARVEST' } });
+    assert.deepEqual(pushed(gateway.frames), [], 'the streamed status carries the price itself');
+    assert.deepEqual(ticks, [['coinbase', 61000, 5], ['coinbase', 61000, 5]]);
+  });
+
+  it('sends no price tick for a fund of another exchange', async (t) => {
+    const h = await startRunning(t, 'gemini');
+    const gateway = connect(h, NOBODY);
+    h.hooks.engineCallbacks.onMarketSample({ market, regime: { mode: 'HARVEST' } });
+    assert.deepEqual(pushed(gateway.frames), []);
+  });
+
+  it('samples the chart and the BTC tick for a stopped fund nobody watches, and pushes its status when a page opens', async (t) => {
+    const clock = useVirtualClock(t);
+    const isolated = createIsolatedDataDir('cm-status-demand-stopped');
+    let wired = null;
+    const service = {
+      setOnStatusUpdate: (_callback, options) => { wired = options; },
+      getStatus: () => ({ market, regime: { mode: 'HARVEST' } }),
+    };
+    const h = createHarness('coinbase', false, true, {
+      marketData: { getMarketDataService: () => service, stopMarketDataService: () => {}, startMarketDataService: async () => ({ success: true }) },
+    });
+    t.after(async () => {
+      h.ipc.stop();
+      await chartData.removeAllChartDataBuffers();
+      isolated.cleanup();
+    });
+    const done = h.run();
+    h.servers[0].emit('listening');
+    await done;
+    for (let i = 0; i < 20 && !wired; i++) await settle();
+
+    const gateway = connect(h, NOBODY);
+    assert.equal(wired.getStatusDemand(), 'none');
+    for (const lastPrice of [61000, 61001]) {
+      wired.onSample({ market: { ...market, lastPrice }, regime: { mode: 'HARVEST', since: 1 } });
+      await clock.advance(1000);
+    }
+    assert.deepEqual(pushed(gateway.frames).map((payload) => payload.market), [{ lastPrice: 61000, volume24h: 5 }, { lastPrice: 61001, volume24h: 5 }]);
+    const chart = chartData.getChartData('coinbase', 'BTC-USD');
+    assert.deepEqual(chart.priceHistory.map(({ price, atr1m }) => [price, atr1m]), [[61000, 3], [61001, 3]]);
+    assert.deepEqual(chart.regimeHistory.map(({ mode }) => mode), ['HARVEST']);
+
+    gateway.frames.length = 0;
+    gateway.say(WATCHING);
+    const [{ status }] = pushed(gateway.frames);
+    assert.equal(status.isRunning, false);
+    assert.equal(status.market.lastPrice, 61000);
+  });
+});
+
 describe('engine-main module load', () => {
   it('starts no IPC server, timer or signal handler until runEngine runs', () => {
     const created = [];
@@ -790,4 +909,30 @@ describe('engine regime:fills paging', () => {
       h.ipc.stop();
     });
   }
+
+  it('reuses the cached standalone ledger for stopped-fund unaccounted-fills scans until the file changes', async (t) => {
+    const h = createHarness('coinbase', false, true);
+    t.after(() => fs.rmSync(h.ledgerPath, { force: true }));
+    const done = h.run();
+    h.servers[0].emit('listening');
+    await settle();
+    await done;
+    // The scan's job fails fast on the fake adapter, which is fine here: only
+    // the ledger resolution in the handler is under test (#3814).
+    const scan = async () => {
+      h.send('request', 'regime:unaccounted-fills', { startDate: '2026-01-01' });
+      await settle();
+    };
+    await scan();
+    assert.equal(h.getLedgerCreations(), 1);
+    await scan();
+    await scan();
+    assert.equal(h.getLedgerCreations(), 1, 'unchanged file must reuse the cached ledger');
+    assert.equal(h.getLedgerLoads(), 1);
+    h.hooks.addPersistedFill();
+    await scan();
+    assert.equal(h.getLedgerCreations(), 2, 'a changed file must reload the ledger');
+    assert.equal(h.getLedgerLoads(), 2);
+    h.ipc.stop();
+  });
 });

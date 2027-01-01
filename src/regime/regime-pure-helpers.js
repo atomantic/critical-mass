@@ -452,6 +452,26 @@ const splitTpHoldback = (netHoldback) => ({
 });
 
 /**
+ * Reconcile saw trades for the body's current TP that are not booked yet
+ * (`knownTpFilled`). The exchange's order status may still report 0 filled.
+ * @param {{tpOrderId?: string|null, knownTpFilled?: {orderId: string, filledSize: number}}|null|undefined} body
+ */
+const hasKnownTpFilled = (body) => Boolean(body?.tpOrderId
+  && body.knownTpFilled?.orderId === body.tpOrderId
+  && Number(body.knownTpFilled.filledSize) > 0);
+
+/**
+ * The body's current TP carries a sale that still waits to be booked: a known
+ * fill, or an execution a cancel reported (`pendingTpCancelExecution`). Until
+ * reconcile books it, the TP must not be cancelled, cleared or re-placed, and
+ * the body must not be merged, split or grown — any of those can list the sold
+ * inventory a second time.
+ * @param {{tpOrderId?: string|null, knownTpFilled?: {orderId: string, filledSize: number}, pendingTpCancelExecution?: {orderId: string}}|null|undefined} body
+ */
+const hasPendingTpExecution = (body) => Boolean(body?.tpOrderId
+  && (body.pendingTpCancelExecution?.orderId === body.tpOrderId || hasKnownTpFilled(body)));
+
+/**
  * Drop a persisted `pendingTpCancelExecution` marker once the body's TP has
  * moved off the order it was recorded for (issue #744). The marker is only
  * ever honoured while `body.tpOrderId === marker.orderId` (see
@@ -575,6 +595,8 @@ module.exports = {
   boundRecoveredBuyRows,
   isFullTpExecution,
   splitTpHoldback,
+  hasKnownTpFilled,
+  hasPendingTpExecution,
   pruneStaleTpCancelMarkers,
   isStrandedDustBody,
   snapshotBody,

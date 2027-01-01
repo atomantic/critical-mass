@@ -377,3 +377,82 @@ describe('scorecard journal reader prediction cache', () => {
     assert.deepEqual(JSON.parse(JSON.stringify(result)), JSON.parse(JSON.stringify({ ...buildScorecardAnalysis(rows), priceSource: 'coinbase' })))
   })
 })
+
+describe('scorecard journal reader with journals removed mid-read', () => {
+  const NEXT_DATE = '2026-09-08'
+  const dayRows = (id) => [outcome(id)]
+  const expectedFor = (rows) => JSON.parse(JSON.stringify({ ...buildScorecardAnalysis(rows), priceSource: 'coinbase' }))
+
+  const setupTwoDays = (t) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'scorecard-vanish-'))
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+    const journalDir = path.join(dir, 'scorecard')
+    fs.mkdirSync(journalDir)
+    const write = (date, rows) => fs.writeFileSync(path.join(journalDir, date + '.jsonl'), rows.map(r => JSON.stringify(r)).join('\n') + '\n')
+    write(DATE, dayRows('gone'))
+    write(NEXT_DATE, dayRows('kept'))
+    return journalDir
+  }
+  const range = [new Date(DATE), new Date(NEXT_DATE)]
+
+  it('skips a cached journal that vanishes at stat and evicts it from the cache', async (t) => {
+    const journalDir = setupTwoDays(t)
+    // The listing still names the day after it is unlinked, as when a prune lands between readdir and stat.
+    let staleListing = false
+    const storage = {
+      readdir: async (dir) => {
+        const names = await fs.promises.readdir(dir)
+        return staleListing ? [...names, DATE + '.jsonl'] : names
+      },
+      stat: fs.promises.stat,
+      open: fs.promises.open,
+    }
+    const read = createScorecardJournalReader(journalDir, storage)
+    await read(...range, 'coinbase')
+    assert.ok(read.cachedDayRecords().has(DATE + '.jsonl'))
+    fs.unlinkSync(path.join(journalDir, DATE + '.jsonl'))
+    staleListing = true
+    const result = await read(...range, 'coinbase')
+    assert.deepEqual(JSON.parse(JSON.stringify(result)), expectedFor(dayRows('kept')))
+    assert.equal(read.cachedDayRecords().has(DATE + '.jsonl'), false)
+    assert.equal(read.cachedDayRecords().has(NEXT_DATE + '.jsonl'), true)
+  })
+
+  it('skips a journal that vanishes at open and returns the remaining days', async (t) => {
+    const journalDir = setupTwoDays(t)
+    const storage = {
+      readdir: fs.promises.readdir,
+      stat: fs.promises.stat,
+      open: (file, flags) => {
+        if (file.endsWith(DATE + '.jsonl')) return Promise.reject(Object.assign(new Error('gone'), { code: 'ENOENT' }))
+        return fs.promises.open(file, flags)
+      },
+    }
+    const read = createScorecardJournalReader(journalDir, storage)
+    const result = await read(...range, 'coinbase')
+    assert.deepEqual(JSON.parse(JSON.stringify(result)), expectedFor(dayRows('kept')))
+    assert.equal(read.cachedDayRecords().has(DATE + '.jsonl'), false)
+    assert.equal(read.cachedDayRecords().has(NEXT_DATE + '.jsonl'), true)
+  })
+
+  it('still propagates non-ENOENT errors from stat and open', async (t) => {
+    const journalDir = setupTwoDays(t)
+    const eacces = Object.assign(new Error('denied'), { code: 'EACCES' })
+    const openDenied = createScorecardJournalReader(journalDir, {
+      readdir: fs.promises.readdir,
+      stat: fs.promises.stat,
+      open: (file, flags) => (file.endsWith(DATE + '.jsonl') ? Promise.reject(eacces) : fs.promises.open(file, flags)),
+    })
+    await assert.rejects(openDenied(...range, 'coinbase'), { code: 'EACCES' })
+
+    const eio = Object.assign(new Error('io'), { code: 'EIO' })
+    // stat runs only for a cached day, so the first read caches it and the second hits the failing stat.
+    const statFails = createScorecardJournalReader(journalDir, {
+      readdir: fs.promises.readdir,
+      stat: (file) => (file.endsWith(DATE + '.jsonl') ? Promise.reject(eio) : fs.promises.stat(file)),
+      open: fs.promises.open,
+    })
+    await statFails(...range, 'coinbase')
+    await assert.rejects(statFails(...range, 'coinbase'), { code: 'EIO' })
+  })
+})

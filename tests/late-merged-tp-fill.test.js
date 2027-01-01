@@ -317,16 +317,18 @@ describe('late fill of a merged-away body\'s old take-profit (#3167)', () => {
     t.assertSellsOwned();
   });
 
-  it('leaves a survivor\'s sell alone while a known sale of it waits to be booked', async () => {
-    const t = setup([['src', 0.01, 50000], ['tgt', 0.01, 51500]]);
-    await rollUp(t.eng, 'src', 'tgt');
-    const tp = t.bodyOf('tgt').tpOrderId;
-    t.bodyOf('tgt').pendingTpCancelExecution = { orderId: tp, filledSize: 0.003 };
-    await t.sell('tp-src', 0.0099);
-    assert.equal(t.bodyOf('tgt').tpOrderId, tp);
-    assert.equal(t.bodyOf('tgt').pendingTpCancelExecution.filledSize, 0.003);
-    near(t.bodyOf('tgt').assetQty, 0.0101, 'the late sale is still deducted');
-  });
+  for (const marker of ['pendingTpCancelExecution', 'knownTpFilled']) {
+    it(`leaves a survivor's sell alone while a known sale of it waits to be booked (${marker})`, async () => {
+      const t = setup([['src', 0.01, 50000], ['tgt', 0.01, 51500]]);
+      await rollUp(t.eng, 'src', 'tgt');
+      const tp = t.bodyOf('tgt').tpOrderId;
+      t.bodyOf('tgt')[marker] = { orderId: tp, filledSize: 0.003 };
+      await t.sell('tp-src', 0.0099);
+      assert.equal(t.bodyOf('tgt').tpOrderId, tp);
+      assert.equal(t.bodyOf('tgt')[marker].filledSize, 0.003);
+      near(t.bodyOf('tgt').assetQty, 0.0101, 'the late sale is still deducted');
+    });
+  }
 
   it('takes the sale from both halves of a split survivor', async () => {
     const t = setup([['src', 0.01, 50000], ['tgt', 0.01, 51500]]);

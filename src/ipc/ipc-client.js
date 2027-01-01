@@ -47,6 +47,7 @@ const ipcClientLogger = (name) => createContextLogger({ module: 'ipc-client', pe
  * @param {((msg: Object) => void)} [options.onEvent] - Callback for incoming events
  * @param {(() => void)} [options.onConnect] - Callback when connected
  * @param {(() => void)} [options.onDisconnect] - Callback when disconnected
+ * @param {(() => import('./status-demand').StatusDemand)} [options.getStatusDemand] - Which status updates the gateway needs from this engine; sent on every connect and by `sendStatusDemand()`
  * @param {number} [options.reconnectMin] - Min reconnect delay (default: 1000ms)
  * @param {number} [options.reconnectMax] - Max reconnect delay (default: 30000ms)
  * @param {string} [options.secret] - Shared IPC secret (default: env/file via getIpcSecret)
@@ -58,6 +59,7 @@ const createIPCClient = (url, name, options = {}) => {
     onEvent = null,
     onConnect = null,
     onDisconnect = null,
+    getStatusDemand = null,
     reconnectMin = 1000,
     reconnectMax = 30000,
     secret = null,
@@ -76,6 +78,8 @@ const createIPCClient = (url, name, options = {}) => {
   let handshakeTimer = null;
   let missedPings = 0;
   let lastInboundAt = 0;
+  /** @type {string | null} Status demand this connection last sent. */
+  let sentDemand = null;
 
   const clearSocketTimers = () => {
     if (pingTimer) clearInterval(pingTimer);
@@ -113,6 +117,16 @@ const createIPCClient = (url, name, options = {}) => {
         error: message,
       });
     }
+  };
+
+  /** Tell the engine which status updates are needed, if that changed on this connection. */
+  const sendStatusDemand = () => {
+    if (!getStatusDemand || !ws?.isOpen()) return;
+    const demand = getStatusDemand();
+    const signature = JSON.stringify(demand);
+    if (signature === sentDemand) return;
+    sentDemand = signature;
+    ws.send(serialize(createMessage(MSG_TYPE.STATUS_DEMAND, 'status', demand)));
   };
 
   const connect = () => {
@@ -171,6 +185,8 @@ const createIPCClient = (url, name, options = {}) => {
       // connects just to issue requests must not swallow them. Older engines
       // ignore the unknown message type.
       if (onEvent) socket.send(serialize(createMessage(MSG_TYPE.SUBSCRIBE, 'events', null)));
+      sentDemand = null;
+      sendStatusDemand();
 
       if (onConnect) containCallback('onConnect', onConnect);
     });
@@ -353,6 +369,7 @@ const createIPCClient = (url, name, options = {}) => {
     connect,
     disconnect,
     request,
+    sendStatusDemand,
     isConnected: () => connected,
   };
 };

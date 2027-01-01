@@ -33,7 +33,7 @@ const { classifyBodyTpCancellation } = require('../engine/cancellation-result');
 const { tradeEvents } = require('../trade-events');
 const celestialHierarchy = require('./celestial-hierarchy');
 const { fmtCurrency: fmtPrice } = require('../shared-utils');
-const { snapshotBody, spendableQuote, createQuoteBalanceReader, sumRestingBuyHolds } = require('./regime-pure-helpers');
+const { snapshotBody, spendableQuote, createQuoteBalanceReader, sumRestingBuyHolds, hasPendingTpExecution } = require('./regime-pure-helpers');
 const { NO_CASH_PACING, levelLabel } = require('./aggressiveness-controller');
 const { reshapeRecovery, markReshaped } = require('./recovery-targets');
 const { restorePersistedCycleId, planBodyGrowthFromRecoveredBuyRows } = require('./regime-fill-annotations');
@@ -332,7 +332,7 @@ const createOperatorActions = ({
     if (orphanGate?.blocks(target.id)) {
       return empty(gatedMessage('Merge refused', target), true);
     }
-    if (target.tpOrderId && target.pendingTpCancelExecution?.orderId === target.tpOrderId) {
+    if (hasPendingTpExecution(target)) {
       return empty(`Body ${target.id.slice(-8)} has a TP sale pending reconciliation — cannot merge`, true);
     }
 
@@ -352,7 +352,7 @@ const createOperatorActions = ({
         refusal ??= gatedMessage('Merge refused', source);
         continue;
       }
-      if (source.tpOrderId && source.pendingTpCancelExecution?.orderId === source.tpOrderId) {
+      if (hasPendingTpExecution(source)) {
         refusal ??= `Body ${source.id.slice(-8)} has a TP sale pending reconciliation — cannot merge`;
         continue;
       }
@@ -1039,7 +1039,7 @@ const createOperatorActions = ({
       return { success: false, message: `A TP placement for body ${body.id.slice(-8)} is in flight — try again` };
     }
     if (body.tpOrderId) {
-      if (body.pendingTpCancelExecution?.orderId === body.tpOrderId) {
+      if (hasPendingTpExecution(body)) {
         return { success: false, message: `Body ${body.id.slice(-8)} has a TP sale pending reconciliation — cannot split` };
       }
       const orderStatus = await lookupOrNull('getOrder', body.tpOrderId, getAdapter().getOrder(body.tpOrderId));
@@ -1211,6 +1211,12 @@ const createOperatorActions = ({
     return { success: false, message: `Existing TP ${reason}`, status: state };
   };
 
+  /** @param {{id: string}} body */
+  const refusePendingTpEdit = (body) => ({
+    success: /** @type {const} */ (false),
+    message: `Body ${body.id.slice(-8)} has a TP sale pending reconciliation — cannot edit its TP`,
+  });
+
   // Hold the same structure lock as the recovery reprice so an operator edit
   // cannot race either recovery phase. Fills can still book during cancellation.
   /** @param {() => Promise<{success: boolean, message: string, status?: Object}>} edit */
@@ -1237,6 +1243,7 @@ const createOperatorActions = ({
     if (!body) return { success: false, message: `Body ${bodyId.slice(-8)} not found` };
     // Refused before the cancel: a candidate's TP could not be re-placed.
     if (orphanGate?.blocks(body.id)) return { success: false, message: gatedMessage('TP edit refused', body) };
+    if (hasPendingTpExecution(body)) return refusePendingTpEdit(body);
 
     // Refused before the cancel: an unplaceable target must not cost the body its sell.
     const planned = planBodyTp(body, { overrideTpPct: tpPct, mayCross: true, sellNow });
@@ -1326,6 +1333,7 @@ const createOperatorActions = ({
     if (!body) return { success: false, message: `Body ${bodyId.slice(-8)} not found` };
     if (orphanGate?.blocks(body.id)) return { success: false, message: gatedMessage('TP edit refused', body) };
     if (body.manualTpPct == null) return { success: false, message: `Body ${bodyId.slice(-8)} has no manual target` };
+    if (hasPendingTpExecution(body)) return refusePendingTpEdit(body);
 
     const planned = planBodyTp({ ...body, manualTpPct: undefined });
     if ('skip' in planned) {
@@ -2147,6 +2155,9 @@ const createOperatorActions = ({
     }
     // Refused before the cancel: a candidate's TP could not be re-placed.
     if (orphanGate?.blocks(body.id)) return { success: false, error: gatedMessage('Extend refused', body) };
+    if (hasPendingTpExecution(body)) {
+      return { success: false, error: `Body ${body.id.slice(-8)} has a TP sale pending reconciliation — retry the extend once it is booked` };
+    }
 
     // Cancel the existing TP BEFORE growing the body, so the re-place below
     // sizes against the grown assetQty, not the stale one.

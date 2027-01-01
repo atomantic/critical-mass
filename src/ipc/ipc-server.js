@@ -7,7 +7,7 @@
  * - Broadcasts events back to the gateway (for realtime bus forwarding)
  */
 
-const { WebSocketServer, OPEN, DEFAULT_MAX_PAYLOAD } = require('./ws-server');
+const { WebSocketServer, OPEN, DEFAULT_MAX_PAYLOAD, encodeTextFrame } = require('./ws-server');
 const { MSG_TYPE, IPC_CHANNELS, IPC_SECRET_HEADER, getIpcSecret, ipcSecretMatches, createMessage, serialize, deserialize } = require('./ipc-protocol');
 const { createContextLogger } = require('../logger');
 const { trackPendingWrite } = require('../storage/pending-writes');
@@ -38,12 +38,10 @@ const MAX_PENDING_BYTES = 8 * 1024 * 1024;
 // alone; the socket is dropped only when even that cannot fit. PONG is exempt
 // (see sendFrame).
 const MAX_REPLY_BYTES = DEFAULT_MAX_PAYLOAD;
-// Room for a full event backlog plus one wire-limit reply and its frame header.
-const MAX_REPLY_BACKLOG_BYTES = MAX_PENDING_BYTES + MAX_REPLY_BYTES + 10;
-const encodedFrameBytes = (data) => {
-  const bytes = Buffer.byteLength(data);
-  return bytes + (bytes < 126 ? 2 : bytes < 65536 ? 4 : 10);
-};
+// A wire-limit reply with its frame header (10 bytes at that size).
+const MAX_REPLY_FRAME_BYTES = MAX_REPLY_BYTES + 10;
+// Room for a full event backlog plus that reply.
+const MAX_REPLY_BACKLOG_BYTES = MAX_PENDING_BYTES + MAX_REPLY_FRAME_BYTES;
 
 /**
  * Create an IPC server for an engine process
@@ -73,7 +71,7 @@ const createIPCServer = (port, name, options = {}) => {
   const requestHandlers = new Map();
   /** @type {Set<(remaining: number) => void>} Observers of a gateway socket closing. */
   const disconnectListeners = new Set();
-  /** @type {string[]} Serialized held event frames, oldest first. */
+  /** @type {Buffer[]} Encoded held event frames, oldest first. */
   let heldFrames = [];
   let droppedHeldFrames = 0;
   // Built-in, registered for every engine: the gateway opens a maintenance
@@ -90,6 +88,16 @@ const createIPCServer = (port, name, options = {}) => {
     );
     return ack;
   });
+
+  // What the gateway needs of the 1 Hz status, and the connection that said so.
+  // null until one does, and again once it is gone: an engine then streams
+  // everything, as it does for a gateway that sends no demand.
+  /** @type {import('./status-demand').StatusDemand | null} */
+  let statusDemand = null;
+  /** @type {object | null} */
+  let statusDemandFrom = null;
+  /** @type {((previous: import('./status-demand').StatusDemand | null) => void) | null} */
+  let statusDemandListener = null;
 
   const start = () => {
     if (startPromise) return startPromise;
@@ -162,6 +170,7 @@ const createIPCServer = (port, name, options = {}) => {
 
       ws.on('close', () => {
         clients.delete(ws);
+        if (statusDemandFrom === ws) statusDemand = statusDemandFrom = null;
         logger.info(`ℹ️ 🔗 [${name}] IPC client disconnected (${clients.size} remaining)`, {
           event: 'close',
           clients: clients.size,
@@ -208,13 +217,21 @@ const createIPCServer = (port, name, options = {}) => {
     if (msg.type === MSG_TYPE.PING) {
       // One queued PONG already answers: a peer that stopped draining cannot
       // grow the queue one PONG per ping.
-      if (!pongQueued.has(ws)) sendFrame(ws, serialize(createMessage(MSG_TYPE.PONG, 'ping', null)), 'ping', 'pong');
+      if (!pongQueued.has(ws)) sendFrame(ws, encodeTextFrame(serialize(createMessage(MSG_TYPE.PONG, 'ping', null))), 'ping', 'pong');
       return;
     }
 
     // Admitted while initializing: startup alerts are what the hold is for.
     if (msg.type === MSG_TYPE.SUBSCRIBE) {
       replayHeldFrames(ws);
+      return;
+    }
+
+    if (msg.type === MSG_TYPE.STATUS_DEMAND) {
+      const previous = statusDemandFrom === ws ? statusDemand : null;
+      statusDemand = msg.payload;
+      statusDemandFrom = ws;
+      statusDemandListener?.(previous);
       return;
     }
 
@@ -327,10 +344,10 @@ const createIPCServer = (port, name, options = {}) => {
   /**
    * Whether a reply frame may be queued on `client` now.
    * @param {InstanceType<typeof import('./ws-server').WebSocketConnection>} client
-   * @param {string} data - Serialized frame
+   * @param {Buffer} frame - Encoded frame
    */
-  const replyFits = (client, data) => Buffer.byteLength(data) <= MAX_REPLY_BYTES
-    && client.bufferedAmount + encodedFrameBytes(data) <= MAX_REPLY_BACKLOG_BYTES;
+  const replyFits = (client, frame) => frame.length <= MAX_REPLY_FRAME_BYTES
+    && client.bufferedAmount + frame.length <= MAX_REPLY_BACKLOG_BYTES;
 
   /**
    * Send an RPC RESPONSE. One that does not fit becomes an error RESPONSE for
@@ -340,21 +357,22 @@ const createIPCServer = (port, name, options = {}) => {
    * @param {{ id: string, channel: string }} message
    */
   const sendReply = (client, message) => {
-    let data = serialize(message);
-    if (client.readyState === OPEN && !replyFits(client, data)) {
+    const data = serialize(message);
+    let frame = encodeTextFrame(data);
+    if (client.readyState === OPEN && !replyFits(client, frame)) {
       const bytes = Buffer.byteLength(data);
       const oversized = bytes > MAX_REPLY_BYTES;
       logger.warn(`⚠️ 🔗 [${name}] IPC reply cannot be queued (${bytes} bytes, ${client.bufferedAmount} buffered); sending an error reply instead`, {
         channel: message.channel, event: 'oversized-reply', bytes, buffered: client.bufferedAmount,
       });
-      data = serialize(createMessage(MSG_TYPE.RESPONSE, message.channel, null, {
+      frame = encodeTextFrame(serialize(createMessage(MSG_TYPE.RESPONSE, message.channel, null, {
         id: message.id,
         error: oversized
           ? `Engine reply for ${message.channel} is too large to send over IPC (${bytes} bytes); narrow the request`
           : `Engine reply queue is full; retry ${message.channel} shortly`,
-      }));
+      })));
     }
-    return sendFrame(client, data, message.channel, 'reply');
+    return sendFrame(client, frame, message.channel, 'reply');
   };
 
   /** @type {WeakMap<object, number>} Reply bytes queued per client and not yet flushed. */
@@ -369,18 +387,18 @@ const createIPCServer = (port, name, options = {}) => {
    * at most one is outstanding per peer, and dropping the socket for it would fail every
    * pending request of an engine that is still answering.
    * @param {InstanceType<typeof import('./ws-server').WebSocketConnection>} client
-   * @param {string} data - Serialized frame
+   * @param {Buffer} frame - Encoded frame, possibly shared with other clients
    * @param {string} channel - For the failure log
    * @param {'event' | 'reply' | 'pong'} [kind]
    */
-  const sendFrame = (client, data, channel, kind = 'event') => {
+  const sendFrame = (client, frame, channel, kind = 'event') => {
     if (client.readyState !== OPEN) return false;
-    // bufferedAmount includes encoded WebSocket bytes, so include the next
-    // frame's UTF-8 payload and unmasked framing header before queueing it.
-    const bytes = encodedFrameBytes(data);
+    // bufferedAmount includes encoded WebSocket bytes, so include the whole
+    // next frame before queueing it.
+    const bytes = frame.length;
     const reply = kind !== 'event';
     const fits = kind === 'pong'
-      || (kind === 'reply' ? replyFits(client, data)
+      || (kind === 'reply' ? replyFits(client, frame)
         : client.bufferedAmount - (queuedReplyBytes.get(client) ?? 0) + bytes <= MAX_PENDING_BYTES);
     if (!fits) {
       logger.warn(`⚠️ 🔗 [${name}] Disconnecting slow IPC client`, { channel, event: 'backpressure' });
@@ -408,7 +426,7 @@ const createIPCServer = (port, name, options = {}) => {
       }
     };
     try {
-      client.send(data, onSent);
+      client.sendEncoded(frame, onSent);
     } catch (err) {
       onSent(err);
       client.terminate();
@@ -426,20 +444,20 @@ const createIPCServer = (port, name, options = {}) => {
    */
   const broadcast = (channel, payload, options = {}) => {
     const msg = createMessage(MSG_TYPE.EVENT, channel, payload, options);
-    const data = serialize(msg);
+    const frame = encodeTextFrame(serialize(msg));
     let delivered = false;
     for (const client of clients) {
-      if (sendFrame(client, data, channel)) delivered = true;
+      if (sendFrame(client, frame, channel)) delivered = true;
     }
     if (!delivered && options.hold) {
       // A permanently oversized event can never be replayed. Do not let it
       // poison the head of the hold and disconnect every future subscriber.
-      if (encodedFrameBytes(data) > MAX_PENDING_BYTES) {
+      if (frame.length > MAX_PENDING_BYTES) {
         droppedHeldFrames++;
         logger.warn(`⚠️ 🔗 [${name}] Dropped oversized held IPC event`, { channel, event: 'oversized-held-event' });
         return;
       }
-      heldFrames.push(data);
+      heldFrames.push(frame);
       if (heldFrames.length > MAX_HELD_EVENTS) {
         droppedHeldFrames += heldFrames.length - MAX_HELD_EVENTS;
         heldFrames = heldFrames.slice(-MAX_HELD_EVENTS);
@@ -495,6 +513,13 @@ const createIPCServer = (port, name, options = {}) => {
     flush,
     onRequest,
     onClientDisconnect,
+    getStatusDemand: () => statusDemand,
+    /**
+     * Observe demand messages. `previous` is what the same connection sent
+     * before, or null for its first one: it has been told nothing yet.
+     * @param {(previous: import('./status-demand').StatusDemand | null) => void} listener
+     */
+    onStatusDemand: (listener) => { statusDemandListener = listener; },
     setInitializing: (value) => { initializing = Boolean(value); },
     setShuttingDown: (value) => { shuttingDown = Boolean(value); },
     isShuttingDown: () => shuttingDown,

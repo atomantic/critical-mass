@@ -223,8 +223,16 @@ const createScorecardJournalReader = (directory = SCORECARD_DIR, storage = fs.pr
     const promise = (async () => {
       const filePath = path.join(directory, file);
       const cached = dayRecordCache.get(file);
-      if (cached && cached.sig === signature(await storage.stat(filePath))) return cached;
-      const handle = await storage.open(filePath, 'r');
+      let handle;
+      try {
+        if (cached && cached.sig === signature(await storage.stat(filePath))) return cached;
+        handle = await storage.open(filePath, 'r');
+      } catch (err) {
+        // The journal was pruned or archived after the directory listing: it is gone, not unreadable.
+        if (err?.code !== 'ENOENT') throw err;
+        dayRecordCache.delete(file);
+        return null;
+      }
       const entry = await readChanged(handle, cached).finally(() => handle.close());
       dayRecordCache.set(file, entry);
       // Evict the oldest journal date (file names sort chronologically) rather than
@@ -277,7 +285,8 @@ const createScorecardJournalReader = (directory = SCORECARD_DIR, storage = fs.pr
     const days = [];
     for (const file of files) {
       const entry = await readDayRecords(file);
-      days.push({ file, entry });
+      // null: the journal vanished after the listing, so it contributes no day.
+      if (entry) days.push({ file, entry });
     }
     // Build signatures synchronously after all awaits so each day's signature matches
     // the exact state of its cached partial aggregate.

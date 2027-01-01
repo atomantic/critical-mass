@@ -642,3 +642,26 @@ describe('a not-found body TP with fills is booked, not re-placed (issue #2992)'
     assert.equal(body.tpOrderId, null);
   });
 });
+
+describe('reconcile keeps a resting TP whose sale is not booked yet (#3808)', () => {
+  for (const marker of ['knownTpFilled', 'pendingTpCancelExecution']) {
+    it(`does not cancel an OPEN, stale-size TP carrying ${marker}`, async () => {
+      const replaced = [];
+      const { api, positionState } = make({
+        orphanGate: /** @type {any} */ ({ blocks: () => false }),
+        sizeBodyTpAt: () => ({ sellQty: 2, holdbackQty: 0, fullQtyFallback: false, incrementApplied: true }),
+        cancelBodyTpForReplace: async () => { replaced.push('cancel'); return /** @type {const} */ ('cancelled'); },
+        placeBodyTp: async () => { replaced.push('place'); return true; },
+      });
+      const body = bodyFixture({ id: 'body-1', tpOrderId: 'tp-1', assetOnOrder: 1, needsTpReprice: true });
+      Object.assign(body, { [marker]: { orderId: 'tp-1', filledSize: 0.4 } });
+      positionState.celestialBodies = [body];
+
+      await Promise.all(api.reconcileBodyTps());
+
+      assert.deepEqual(replaced, []);
+      assert.equal(body.tpOrderId, 'tp-1');
+      assert.equal(body.needsTpReprice, true);
+    });
+  }
+});

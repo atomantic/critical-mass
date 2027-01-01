@@ -20,6 +20,7 @@ const { createGatewayFeatures } = require('../src/gateway/gateway-features');
 const { createGatewayWriters } = require('../src/gateway/gateway-features');
 const { buildRuntimeHealth } = require('../src/gateway/runtime-health');
 const { createRealtimeBus } = require('../src/gateway/realtime-bus');
+const { WebSocketConnection } = require('../src/ipc/ws-server');
 const { createOperatorAuth, COOKIE_NAME } = require('../src/gateway/operator-auth');
 const { readJSON, writeJSON } = require('../src/shared-utils');
 
@@ -442,6 +443,41 @@ describe('realtime bus: delivery', () => {
     bus.to('updown').emit('updown:tick', { price: 2 });
     await roundTrip(subscriber);
     assert.deepEqual(events(subscriber, 'updown:tick'), [{ price: 1 }]);
+  });
+
+  it('encodes each broadcast once and delivers past a connection that just died', async (t) => {
+    const sent = t.mock.method(WebSocketConnection.prototype, 'sendEncoded');
+    const { bus, hosts: [host] } = await startBus(t, { rooms: ['updown'] });
+    const dying = await connect(t, host);
+    const clients = [await connect(t, host), await connect(t, host)];
+    for (const client of [dying, ...clients]) {
+      send(client, { t: 'sub', r: 'updown' });
+      await roundTrip(client);
+    }
+    const dyingConnection = /** @type {InstanceType<typeof WebSocketConnection>} */ (sent.mock.calls[0].this);
+
+    const broadcasts = [
+      () => bus.emit('trade:event', { note: 'é€🚀' }),
+      () => bus.to('updown').emit('updown:tick', { price: 1 }),
+      () => bus.emit('regime:closed', { exchange: 'coinbase', pair: 'BTC-USDC' }),
+      () => bus.engineUp('coinbase'),
+    ];
+    // Still registered until its close event, so the fan-out reaches it first.
+    dyingConnection.terminate();
+    sent.mock.resetCalls();
+    for (const broadcast of broadcasts) broadcast();
+    // regime:closed is three broadcasts: state, changed and the event itself.
+    const frames = sent.mock.calls.map((call) => call.arguments[0]);
+    assert.equal(frames.length, 6 * 3);
+    assert.equal(new Set(frames).size, 6);
+
+    for (const client of clients) {
+      await roundTrip(client);
+      assert.deepEqual(events(client, 'trade:event'), [{ note: 'é€🚀' }]);
+      assert.deepEqual(events(client, 'updown:tick'), [{ price: 1 }]);
+      assert.deepEqual(events(client, 'engine:up'), [{ exchange: 'coinbase' }]);
+      assert.equal(events(client, 'regime:closed').length, 1);
+    }
   });
 
   it('dispatches client events to socket handlers, isolates handler failures and never lets a client fire disconnect', async (t) => {

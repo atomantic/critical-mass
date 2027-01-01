@@ -787,3 +787,46 @@ describe('batch parallel body roll-up', () => {
     );
   });
 });
+
+describe('bodies with an unbooked TP sale are never merged (#3808)', () => {
+  const evidence = {
+    'a known TP fill': (body) => { body.knownTpFilled = { orderId: body.tpOrderId, filledSize: 0.004 }; },
+    'a pending TP execution': (body) => { body.pendingTpCancelExecution = { orderId: body.tpOrderId, filledSize: 0.004 }; },
+  };
+
+  for (const [label, stamp] of Object.entries(evidence)) {
+    it(`refuses a target with ${label} before touching any order`, async () => {
+      const h = makeHarness();
+      const source = makeBody('s1', 0.01, 50000, 51000);
+      const target = makeBody('t1', 0.01, 50200, 51200);
+      stamp(target);
+      h.positionState.celestialBodies = [source, target];
+
+      const res = await h.api.rollupAllBodies();
+
+      assert.equal(res.success, false);
+      assert.match(res.message, /pending reconciliation/);
+      assert.equal(h.counts.cancelBodyTpOrder, 0);
+      assert.equal(target.tpOrderId, 'tp-t1');
+      assert.equal(source.tpOrderId, 'tp-s1');
+    });
+
+    it(`skips a source with ${label} and merges the clean ones`, async () => {
+      const h = makeHarness();
+      const held = makeBody('s1', 0.01, 50000, 51000);
+      const clean = makeBody('s2', 0.01, 50100, 51100);
+      const target = makeBody('t1', 0.01, 50200, 51200);
+      stamp(held);
+      h.positionState.celestialBodies = [held, clean, target];
+
+      const res = await h.api.rollupAllBodies();
+
+      assert.equal(res.success, false);
+      assert.match(res.message, /pending reconciliation/);
+      assert.equal(res.mergedCount, 1);
+      assert.equal(h.counts.cancelBodyTpOrder, 2, 'only the clean source and the target');
+      assert.equal(held.tpOrderId, 'tp-s1');
+      assert.equal(h.positionState.celestialBodies.length, 2);
+    });
+  }
+});

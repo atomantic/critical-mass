@@ -1426,3 +1426,36 @@ describe('#1123 merge-snapshot sell settlement is complete before stale-TP recov
     assert.equal(cancelCalls, 1, 'no stale-TP cancel: the in-flight merge cancel owns the order');
   });
 });
+
+describe('#3808 cancel-for-replace leaves a TP with an unbooked sale alone', () => {
+  const { createFillHandler } = require('../src/regime/regime-fill-handler');
+
+  for (const marker of ['knownTpFilled', 'pendingTpCancelExecution']) {
+    it(`neither cancels nor clears a TP carrying ${marker}`, async () => {
+      const { cancelBodyTpForReplace } = createFillHandler(/** @type {any} */ ({
+        ctx: { getOrderExecutor: () => assert.fail('must not reach the executor') },
+      }));
+      const body = { id: 'body-1', tpOrderId: 'tp-1', tpPrice: 101, assetOnOrder: 1, [marker]: { orderId: 'tp-1', filledSize: 0.4 } };
+      const before = structuredClone(body);
+      assert.equal(await cancelBodyTpForReplace(/** @type {any} */ (body), 'test'), 'unresolved');
+      assert.deepEqual(body, before);
+    });
+  }
+
+  it('keeps the TP when a fill is recorded while the cancel is in flight', async () => {
+    const body = { id: 'body-1', tpOrderId: 'tp-1', tpPrice: 101, assetOnOrder: 1 };
+    const { cancelBodyTpForReplace } = createFillHandler(/** @type {any} */ ({
+      ctx: {
+        getOrderExecutor: () => ({
+          cancelBodyTpOrder: async () => {
+            Object.assign(body, { knownTpFilled: { orderId: 'tp-1', filledSize: 0.4 } });
+            return { cancelled: true, filled: false, filledSize: 0 };
+          },
+          removeBodyTracking: () => assert.fail('must keep tracking'),
+        }),
+      },
+    }));
+    assert.equal(await cancelBodyTpForReplace(/** @type {any} */ (body), 'test'), 'unresolved');
+    assert.equal(body.tpOrderId, 'tp-1');
+  });
+});
