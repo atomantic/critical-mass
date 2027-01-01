@@ -454,6 +454,43 @@ const createOperatorActions = ({
 
     const isRollupActive = () => Boolean(ctx.isRunning && (!canContinue || canContinue()));
 
+    /**
+     * Whether a fill that outwaited the merge lock consumed this order's
+     * snapshot and committed everything the cancel reports as sold. Booking it
+     * again would take the sale twice (same rule as recordBuyMergeCancellation).
+     * @param {string} orderId
+     * @param {number} [filledSize]
+     */
+    const isExecutionBooked = (orderId, filledSize = 0) => {
+      if (pendingMergeTpOrders.has(orderId)) return false;
+      const committed = fillLedger.getSellBooking(orderId);
+      return Boolean(committed?.hasMarker) && committed.bookedSize + 1e-9 >= filledSize;
+    };
+
+    /**
+     * That fill reduced the body but left the cancelled order on it for this
+     * roll-up to clear. Re-place a sell for what the body still holds. The leg
+     * stays out of the merge, so its new sell keeps its owner. A body the fill
+     * closed, or already gave another sell, is left alone.
+     * @param {import('./celestial-hierarchy').CelestialBody} body
+     * @param {string} orderId
+     * @returns {Promise<'booked'>}
+     */
+    const rearmBookedLeg = async (body, orderId) => {
+      if (body.tpOrderId !== orderId) return 'booked';
+      body.tpOrderId = null;
+      body.tpPrice = 0;
+      body.assetOnOrder = 0;
+      saveLiveState();
+      try {
+        if (isHeld(body)) await placeBodyTp(body);
+      } catch (err) {
+        // The sale is booked and the body has no sell: the TP safety net places one.
+        logger.warn(`⚠️ [${exchange}] Failed to re-place the TP of body ${body.id.slice(-8)} after its booked sale: ${err.message}`, { bodyId: body.id, error: err.message });
+      }
+      return 'booked';
+    };
+
     try {
       // Bounded-parallel TP cancellations across all participating bodies.
       // Stops dispatching new cancellations if any leg throws or the engine/caller
@@ -515,7 +552,9 @@ const createOperatorActions = ({
         if (outcome === 'cancelled_with_execution') {
           let booking = 'booking deferred to reconciliation';
           try {
-            const bookingResult = await bookMergeTpCancelExecution(entry.body, entry.snapshot, cancelResult, label);
+            const bookingResult = isExecutionBooked(cancelledOrderId, cancelResult.filledSize)
+              ? await rearmBookedLeg(entry.body, cancelledOrderId)
+              : await bookMergeTpCancelExecution(entry.body, entry.snapshot, cancelResult, label);
             booking = bookingResult === 'booked' ? 'booked' : 'booking deferred to reconciliation';
           } catch (bookErr) {
             if (entry.snapshot.tpOrderId) completeMergeSnapshot(entry.snapshot);

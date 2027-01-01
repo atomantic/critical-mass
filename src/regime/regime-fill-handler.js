@@ -688,7 +688,12 @@ const createFillHandler = ({
       if (!fillLedger.getSellBooking(orderId)?.hasMarker) completedMergeTpOrders.delete(orderId);
       return 'booking_failed';
     }
-    if (body.pendingTpCancelExecution?.orderId === orderId) delete body.pendingTpCancelExecution;
+    if (body.pendingTpCancelExecution?.orderId === orderId) {
+      // The handler skipped this delivery: the cancelled order is still the
+      // body's TP. Keep the known execution so reconcile retries it.
+      if (body.tpOrderId === orderId && (positionState.celestialBodies || []).includes(body)) return 'booking_failed';
+      delete body.pendingTpCancelExecution;
+    }
     return 'booked';
   };
 

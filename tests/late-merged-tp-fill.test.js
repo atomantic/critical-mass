@@ -8,6 +8,8 @@
 // take-profit must be refused, or that take-profit is left live with no owner.
 const { describe, it, after } = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
 
 const { createIsolatedDataDir } = require('./test-data-dir');
 const isolatedData = createIsolatedDataDir('cm-late-merged-tp-fill-test');
@@ -92,7 +94,7 @@ const setup = (/** @type {Array<[string, number, number]>} */ specs) => {
   let bought = specs.reduce((sum, [, qty]) => sum + qty, 0);
   let spent = specs.reduce((sum, [, qty, price]) => sum + qty * price, 0);
   return {
-    eng, pos, ledger, book, fills, adapter, executor, bodies, bodyOf, newEngine,
+    eng, pair, pos, ledger, book, fills, adapter, executor, bodies, bodyOf, newEngine,
     addBought: (/** @type {number} */ qty, /** @type {number} */ price) => { bought += qty; spent += qty * price; },
     /** Deliver a sell fill of `size` (a new trade) on `orderId`. */
     sell: (/** @type {string} */ orderId, /** @type {number} */ size, price = 52000) => {
@@ -530,4 +532,151 @@ describe('roll-up while a fill is in flight (#3166)', () => {
     await fill;
     t.assertSellsOwned();
   });
+});
+
+// A partial fill that outwaits the merge lock books while the roll-up is still
+// cancelling that same take-profit. It leaves the cancelled order on the body
+// for the roll-up to clear, so the roll-up (or, when it cannot, reconcile) must
+// put a sell back on what the body still holds.
+describe('a fill booked while a roll-up cancels the same take-profit (#3809)', () => {
+  /**
+   * Roll `src` into `tgt` while a fill of `orderId` books `booked` mid-cancel.
+   * The cancel then reports `reported`, or is not confirmed when that is null.
+   */
+  const rollUpWithFill = async (/** @type {{orderId: string, booked: number, reported: number|null, afterFill?: (t: any) => Promise<void>}} */ { orderId, booked, reported, afterFill }) => {
+    const t = setup([['src', 0.01, 50000], ['tgt', 0.01, 51500]]);
+    const order = /** @type {any} */ (t.book.get(orderId));
+    const sold = () => (t.fills[orderId] || []).reduce((/** @type {number} */ sum, /** @type {any} */ row) => sum + Number(row.size), 0);
+    t.adapter.getOrder = async id => id === orderId && !order.open
+      ? { status: 'CANCELLED', filledSize: sold(), averageFilledPrice: 53000, totalFees: 0 }
+      : { status: 'OPEN', filledSize: 0 };
+    const cancel = t.executor.cancelBodyTpOrder;
+    t.executor.cancelBodyTpOrder = async (bodyId, id) => {
+      if (id !== orderId) return cancel(bodyId, id);
+      order.open = false;
+      t.fills[orderId] = [rawFill('sell', orderId, `${orderId}-first`, booked, 53000)];
+      // The fill has waited out the merge lock.
+      t.eng._test.setMergeInProgress(false);
+      await t.eng._test.handleOrderFill({
+        orderId, side: 'sell', status: 'CANCELLED', isPartialFill: true, filledSize: booked, averageFilledPrice: 53000, totalFees: 0,
+      });
+      t.eng._test.setMergeInProgress(true);
+      await afterFill?.(t);
+      if (reported == null) return { cancelled: false, filled: false, filledSize: 0, filledValue: 0, averageFilledPrice: 0, totalFees: 0 };
+      if (reported > booked) t.fills[orderId].push(rawFill('sell', orderId, `${orderId}-rest`, reported - booked, 53000));
+      order.filledOnCancel = reported;
+      return cancel(bodyId, id);
+    };
+    const result = await t.eng.manualMergeBody('src', { targetId: 'tgt' });
+    t.executor.cancelBodyTpOrder = cancel;
+    assert.equal(result.success, false, 'a body that sold during its cancel is not merged');
+    return { t, result };
+  };
+  const reconcile = async (/** @type {any} */ eng) => {
+    eng._test.expiringStores.sell.clear(); // past the five-minute dedup window
+    await eng._test.reconcileTick();
+  };
+
+  for (const leg of ['src', 'tgt']) {
+    for (const [name, booked] of /** @type {Array<[string, number]>} */ ([['all', 0.004], ['part', 0.003]])) {
+      it(`re-sizes the ${leg} sell when the fill booked ${name} of what the cancel reports`, async () => {
+        const orderId = `tp-${leg}`;
+        const { t, result } = await rollUpWithFill({ orderId, booked, reported: 0.004 });
+
+        assert.match(result.message, /filled during cancel \(0\.004 .*— booked/);
+        const check = () => {
+          assert.equal(t.bodies().length, 2);
+          near(t.bodyOf(leg).assetQty, 0.006, 'the sale is deducted once');
+          assert.equal(t.bodyOf(leg).pendingTpCancelExecution, undefined);
+          near(t.ledger.getSellBooking(orderId).bookedSize, 0.004, 'booked size');
+          t.assertIdentities();
+          t.assertSellsOwned();
+        };
+        check();
+        const sells = t.bodies().map((/** @type {any} */ b) => b.tpOrderId);
+        await reconcile(t.eng);
+        check();
+        assert.deepEqual(t.bodies().map((/** @type {any} */ b) => b.tpOrderId), sells, 'reconcile leaves the sells alone');
+      });
+    }
+  }
+
+  it('books a whole take-profit once and places nothing for the closed body', async () => {
+    const { t } = await rollUpWithFill({ orderId: 'tp-src', booked: 0.0099, reported: 0.0099 });
+
+    assert.deepEqual(t.bodies().map((/** @type {any} */ b) => b.id), ['tgt']);
+    assert.equal(t.pos.celestialState.bodiesCompleted, 1);
+    assert.equal(t.eng._test.getMergeTpSnapshots().completed.has('tp-src'), false);
+    t.assertIdentities();
+    t.assertSellsOwned();
+  });
+
+  it('a repeat of the fill places no sell while the roll-up is still cancelling', async () => {
+    /** @type {string|undefined} */
+    let tpDuringCancel;
+    const { t } = await rollUpWithFill({
+      orderId: 'tp-src', booked: 0.004, reported: 0.004,
+      afterFill: async (running) => {
+        running.eng._test.expiringStores.sell.clear();
+        // Past the lock wait, but the roll-up still holds the lock when it is handled.
+        running.eng._test.setMergeInProgress(false);
+        const getOrderFills = running.adapter.getOrderFills;
+        running.adapter.getOrderFills = async (/** @type {string} */ id) => {
+          running.eng._test.setMergeInProgress(true);
+          return getOrderFills(id);
+        };
+        await running.eng._test.handleOrderFill({
+          orderId: 'tp-src', side: 'sell', status: 'CANCELLED', isPartialFill: true, filledSize: 0.004, averageFilledPrice: 53000, totalFees: 0,
+        });
+        assert.equal(running.eng._test.getFlags().mergeInProgress, true);
+        tpDuringCancel = running.bodyOf('src').tpOrderId;
+      },
+    });
+    assert.equal(tpDuringCancel, 'tp-src', 'the roll-up still owns the cancelled order');
+    near(t.bodyOf('src').assetQty, 0.006, 'the sale is deducted once');
+    t.assertIdentities();
+    t.assertSellsOwned();
+  });
+
+  it('reconcile re-sizes the sell when the roll-up could not confirm its cancel', async () => {
+    const { t } = await rollUpWithFill({ orderId: 'tp-src', booked: 0.004, reported: null });
+    assert.equal(t.bodyOf('src').tpOrderId, 'tp-src', 'an unconfirmed cancel keeps the order on its body');
+
+    await reconcile(t.eng);
+
+    near(t.bodyOf('src').assetQty, 0.006, 'the sale is deducted once');
+    t.assertIdentities();
+    t.assertSellsOwned();
+  });
+
+  for (const ledgerSaved of [true, false]) {
+    it(`a restart during the cancel re-sizes the sell when the sale ${ledgerSaved ? 'was' : 'was not'} saved to the ledger`, async () => {
+      /** @type {any} */
+      let restored;
+      const { t } = await rollUpWithFill({
+        orderId: 'tp-src', booked: 0.004, reported: 0.004,
+        afterFill: async (running) => {
+          if (!ledgerSaved) {
+            const file = path.join(isolatedData.fundDir('coinbase', running.pair), 'fill-ledger.json');
+            const rows = JSON.parse(fs.readFileSync(file, 'utf8'));
+            fs.writeFileSync(file, JSON.stringify(rows.filter((/** @type {any} */ row) => row.orderId !== 'tp-src')));
+          }
+          restored = running.newEngine();
+          assert.equal(restored._test.loadLiveState(), true);
+        },
+      });
+      const body = restored._getPositionState().celestialBodies.find((/** @type {any} */ b) => b.id === 'src');
+      assert.equal(body.tpOrderId, 'tp-src', 'the saved body still names the cancelled order');
+      const before = restored.getFillLedger().getSellBooking('tp-src');
+      assert.equal(before?.bookedSize, ledgerSaved ? 0.004 : undefined);
+
+      t.adapter.getOpenOrders = async () => /** @type {any} */ ([{ orderId: 'tp-tgt' }]);
+      await restored._test.checkOfflineOrderFills();
+
+      near(body.assetQty, 0.006, 'the sale is deducted once');
+      assert.match(body.tpOrderId, /^new-tp-/);
+      assert.ok(/** @type {any} */ (t.book.get(body.tpOrderId)).size <= 0.006, 'the new sell is covered by the body');
+      assert.deepEqual(restored.getFillLedger().getSellBooking('tp-src'), before, 'not booked again');
+    });
+  }
 });

@@ -335,6 +335,45 @@ describe('batch parallel body roll-up', () => {
     assert.equal(h.pendingMergeTpOrders.size, 0);
   });
 
+  for (const placement of ['succeeds', 'throws']) {
+    it(`keeps a source out of the merge when a fill already booked its cancelled sale and its new sell ${placement} (#3809)`, async () => {
+      const h = makeHarness({
+        fillLedger: {
+          annotateFillsByOrderId() {},
+          persist() {},
+          getSellBooking: (orderId) => (orderId === 'tp-b1' ? { hasMarker: true, bookedSize: 0.004 } : null),
+        },
+        placeBodyTp: async (b) => {
+          if (placement === 'throws') throw new Error('exchange down');
+          b.tpOrderId = `tp-restored-${b.id}`;
+          return true;
+        },
+      });
+      const sold = makeBody('b1', 0.01, 50000, 51000);
+      const clean = makeBody('b2', 0.01, 50100, 51100);
+      const target = makeBody('b3', 0.01, 50200, 51200);
+      h.positionState.celestialBodies = [sold, clean, target];
+      h.live.orderExecutor.cancelBodyTpOrder = async (_bodyId, orderId) => {
+        if (orderId !== 'tp-b1') return { cancelled: true, filled: false, filledSize: 0 };
+        // The fill consumed the snapshot and reduced the body during the cancel.
+        h.pendingMergeTpOrders.delete(orderId);
+        Object.assign(sold, { assetQty: 0.006, costBasis: 300 });
+        return { cancelled: true, filled: false, filledSize: 0.004 };
+      };
+
+      const res = await h.api.rollupAllBodies();
+
+      assert.match(res.message, /Source TP filled during cancel \(0\.004 BTC\) — booked/);
+      assert.deepEqual(h.bookedExecutions, [], 'the sale is not booked a second time');
+      assert.deepEqual(h.positionState.celestialBodies.map((b) => b.id), [sold.id, target.id]);
+      assert.equal(sold.assetQty, 0.006);
+      assert.equal(sold.tpOrderId, placement === 'succeeds' ? `tp-restored-${sold.id}` : null, 'never the cancelled order');
+      assert.equal(target.assetQty, 0.02);
+      assert.equal(target.tpOrderId, 'tp-combined');
+      assert.equal(h.pendingMergeTpOrders.size, 0);
+    });
+  }
+
   it('rolls back cleanly when target leg fails or has cancelled_with_execution, restoring cleanly cancelled source TPs', async () => {
     for (const targetOutcome of [
       { cancelled: false, filled: false, filledSize: 0 },

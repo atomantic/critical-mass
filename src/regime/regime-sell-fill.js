@@ -3,7 +3,7 @@
 const { updateRegimeConfig } = require('../config/config-utils');
 const { classifyBodyTpCancellation } = require('../engine/cancellation-result');
 const { roundAsset, roundUSDC } = require('./volatility-utils');
-const { fmtCurrency: fmtPrice } = require('../shared-utils');
+const { fmtCurrency: fmtPrice, isTerminalStatus } = require('../shared-utils');
 const { tradeEvents } = require('../trade-events');
 const celestialHierarchy = require('./celestial-hierarchy');
 const { makeFillDedupKey, snapshotBody } = require('./regime-pure-helpers');
@@ -37,7 +37,7 @@ const createSellFillBooking = ({
   ctx: {
     exchange, pair, productId, baseCurrency, config, logger, positionState, fillLedger,
     pendingMergeTpOrders, completedMergeTpOrders, recentlyProcessedSellFills,
-    getOrderExecutor, placeBodyTp, saveLiveState, clearDustWaitLog = () => {},
+    engineLocks, getOrderExecutor, placeBodyTp, saveLiveState, clearDustWaitLog = () => {},
     orphanGate,
   },
   callbacks,
@@ -660,6 +660,35 @@ const createSellFillBooking = ({
   };
 
   /**
+   * A finished order whose whole execution is booked can still be its body's
+   * TP: the sale was booked during a cancel that was then never confirmed, or
+   * cut short by a restart. Clear it and re-place a sell for what is left.
+   * While a roll-up or split runs, its own cancel still owns that order, until
+   * it records what the cancel sold (`pendingTpCancelExecution`).
+   * @param {Object} args
+   * @param {Object} args.fillData
+   * @param {Object} args.booking - Planned sell booking
+   * @param {number} args.bookedSize - Quantity already taken from the bodies
+   */
+  const rearmBodyOfBookedTp = async ({ fillData, booking, bookedSize }) => {
+    const { orderId } = fillData;
+    const body = (positionState.celestialBodies || []).find(b => b.tpOrderId === orderId);
+    if (!body || !isTerminalStatus(fillData)) return;
+    const execution = body.pendingTpCancelExecution?.orderId === orderId ? body.pendingTpCancelExecution : null;
+    if (!execution && engineLocks.getFlags().mergeInProgress) return;
+    const soldSize = Math.max(Number(fillData.filledSize) || 0, Number(execution?.filledSize) || 0);
+    if (roundAsset(soldSize - bookedSize) > 1e-9) return;
+    logger.warn(`⚠️ [${exchange}] Body ${body.id.slice(-8)} still pointed at finished TP ${orderId.slice(0, 8)} whose sale is booked — re-placing its sell for ${body.assetQty} ${baseCurrency}`, { bodyId: body.id, orderId });
+    delete body.pendingTpCancelExecution;
+    body.tpOrderId = null;
+    body.tpPrice = 0;
+    body.assetOnOrder = 0;
+    saveLiveState();
+    await resizeMergedBodyTp({ fillData, booking, liveMerged: body, snapshotClosed: !(body.assetQty > 0) });
+    saveLiveState();
+  };
+
+  /**
    * Process a TP fill against a merge snapshot (body was removed/merged while its TP was in flight).
    * Deducts the sold tranche from the live merged body if present, commits the sell booking,
    * handles stale TP cancellation/replacement on the surviving body, and records events.
@@ -677,12 +706,14 @@ const createSellFillBooking = ({
     // writes). Booking against either figure could take it twice: leave it.
     if ((mergeSnapshot.bookedSize ?? 0) > (priorBooking?.bookedSize ?? 0) + 1e-9) {
       logger.warn(`⚠️ [${exchange}] Sell ${fillData.orderId.slice(0, 8)} was taken from the bodies but its ledger booking is missing — not booked again, review the fill ledger`);
+      await rearmBodyOfBookedTp({ fillData, booking, bookedSize: mergeSnapshot.bookedSize ?? 0 });
       return;
     }
     // The snapshot keeps ownership; only a committed ledger marker proves
     // its sell was booked.
     if (alreadyBooked && booking.replay) {
       logger.info(`⏭️ [${exchange}] Sell ${fillData.orderId.slice(0, 8)} already booked against the merged body, skipping`);
+      await rearmBodyOfBookedTp({ fillData, booking, bookedSize: priorBooking?.bookedSize ?? 0 });
       return;
     }
     // Process fill using snapshot data — body was already merged/removed
