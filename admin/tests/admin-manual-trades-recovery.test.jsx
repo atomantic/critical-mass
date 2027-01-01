@@ -1,5 +1,5 @@
 import React from 'react'
-import { expect, it } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { act, fireEvent, screen, cleanup as unmountRendered } from '@testing-library/react'
 import ManualTrades from '../src/components/manual-trades/ManualTrades'
 import { mockApi } from './fixtures/vitestApi'
@@ -406,4 +406,124 @@ it('shows an unconfirmed recovery after a Retry recovery whose outcome is unknow
   expect(screen.queryByRole('button', { name: /^Retry recovery/ })).toBeNull()
   expect(screen.queryByRole('button', { name: /^Link replacement/ })).toBeNull()
   expect(screen.queryByLabelText('Recovery Buy Limit Price (USDC)')).toBeNull()
+})
+
+describe('focus after restoring a dismissed order (#3795)', () => {
+  const restoreRoute = `POST ${base}/undismiss-fills${pair}`
+  const scanRoute = `POST ${base}/unaccounted-fills${pair}`
+  const restoreButton = id => button(`Restore order ${id}`)
+  const listing = (dismissedOrderIds, overrides = {}) => ({
+    success: true, trades: [], dismissedOrderIds, scanStartDate: '2026-12-01T00:00:00Z', ...overrides,
+  })
+  // A fund whose dismissed list shrinks when a restore lands, as the server's re-read does.
+  function dismissedFund(initial, { restore = () => ({ success: true, restored: 1 }), scanStart = '2026-12-01T00:00:00Z' } = {}) {
+    let dismissed = initial
+    return mount(() => listing(dismissed, { scanStartDate: scanStart }), {
+      [restoreRoute]: async (request) => {
+        const { orderIds: [orderId] } = await request.json()
+        const result = restore(orderId)
+        if (result.success) dismissed = dismissed.filter(id => id !== orderId)
+        return result
+      },
+      [scanRoute]: () => ({ success: true, pending: false, unaccountedOrders: [] }),
+    })
+  }
+  async function openDismissed(count) {
+    click(/^Manual Trades/)
+    await act(async () => {})
+    click(`Dismissed (${count})`)
+  }
+  async function restoreAndSettle(name) {
+    await act(async () => { fireEvent.click(restoreButton(name)) })
+  }
+
+  it('moves focus to the next Restore button when one of several is restored', async () => {
+    await dismissedFund(['order-a', 'order-b', 'order-c'])
+    await openDismissed(3)
+    restoreButton('order-b').focus()
+    await restoreAndSettle('order-b')
+    expect(document.activeElement).toBe(restoreButton('order-c'))
+  })
+
+  it('clamps focus to the new last Restore button when the last-positioned one is restored', async () => {
+    await dismissedFund(['order-a', 'order-b', 'order-c'])
+    await openDismissed(3)
+    restoreButton('order-c').focus()
+    await restoreAndSettle('order-c')
+    expect(document.activeElement).toBe(restoreButton('order-b'))
+  })
+
+  it('moves focus to the next Restore button when a restore finds the order already on a tracked trade', async () => {
+    await dismissedFund(['order-a', 'order-b'], { restore: () => ({ success: true, restored: 0 }) })
+    await openDismissed(2)
+    restoreButton('order-a').focus()
+    await restoreAndSettle('order-a')
+    expect(document.activeElement).toBe(restoreButton('order-b'))
+  })
+
+  it('moves focus to Fetch when the only dismissed order is restored', async () => {
+    await dismissedFund(['order-a'])
+    await openDismissed(1)
+    restoreButton('order-a').focus()
+    await restoreAndSettle('order-a')
+    expect(document.activeElement).toBe(button(/^Fetch/))
+  })
+
+  it('moves focus to the unaccounted heading when the only dismissed order is restored and Fetch is disabled', async () => {
+    await dismissedFund(['order-a'], { scanStart: null })
+    await openDismissed(1)
+    restoreButton('order-a').focus()
+    await restoreAndSettle('order-a')
+    expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Unaccounted Exchange Fills' }))
+  })
+
+  it('leaves focus alone when the operator moved it elsewhere during the restore', async () => {
+    const reply = Promise.withResolvers()
+    let dismissed = ['order-a', 'order-b']
+    await mount(() => listing(dismissed), {
+      [restoreRoute]: () => reply.promise,
+      [scanRoute]: () => ({ success: true, pending: false, unaccountedOrders: [] }),
+    })
+    await openDismissed(2)
+    const toggle = button('Dismissed (2)')
+    restoreButton('order-a').focus()
+    await act(async () => { fireEvent.click(restoreButton('order-a')) })
+    toggle.focus()
+    dismissed = ['order-b']
+    await act(async () => { reply.resolve({ success: true, restored: 1 }) })
+    expect(document.activeElement).toBe(toggle)
+  })
+
+  it('does not move focus when a background refresh removes a dismissed order', async () => {
+    let dismissed = ['order-a', 'order-b']
+    await mount(() => listing(dismissed))
+    await openDismissed(2)
+    dismissed = ['order-b']
+    // Focus sits on the row that goes away, and nothing was restored from here.
+    restoreButton('order-a').focus()
+    await act(async () => { fireEvent.click(button('Refresh')) })
+    expect(screen.queryByRole('button', { name: 'Restore order order-a' })).toBeNull()
+    expect(document.activeElement).toBe(document.body)
+  })
+
+  it('keeps focus on the Restore button when the restore fails', async () => {
+    await dismissedFund(['order-a', 'order-b'], { restore: () => ({ success: false, error: 'Restore failed' }) })
+    await openDismissed(2)
+    restoreButton('order-a').focus()
+    await restoreAndSettle('order-a')
+    expect(document.activeElement).toBe(restoreButton('order-a'))
+  })
+
+  it('moves focus to Fetch when the error banner Dismiss button is used', async () => {
+    await mount(() => listing([]), {
+      [scanRoute]: () => ({ success: false, error: 'Scan failed' }),
+    })
+    click(/^Manual Trades/)
+    await act(async () => { fireEvent.click(button('Fetch')) })
+    const dismissError = screen.getByRole('button', { name: 'Dismiss error' })
+    dismissError.focus()
+    fireEvent.click(dismissError)
+    expect(screen.queryByRole('button', { name: 'Dismiss error' })).toBeNull()
+    expect(document.activeElement).toBe(button(/^Fetch/))
+  })
 })

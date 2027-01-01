@@ -89,3 +89,19 @@ it('explains the part of the fund total that no single sale accounts for', () =>
   render(section({ realizedReturn: 8, unattributedReturn: 0 }))
   expect(screen.queryByText(/older sales lost their buy links/)).toBeNull()
 })
+
+it('names the cycle P&L and holdback with a space between them for screen readers (#3795)', () => {
+  render(<FilledOrdersSection
+    liveFills={[]}
+    fillAggregates={{
+      fillCount: 2, cycleCount: 1, sellOrderCount: 1, latestCycleId: 'cycle-1',
+      totalPnl: 145.5, totalHoldback: 0.0012,
+      cycles: [{ cycleId: 'cycle-1', entryCount: 1, exitCount: 1, totalBought: 1, totalCost: 100, totalSold: 1, totalProceeds: 245.5, soldProceeds: 245.5, totalPnl: 145.5 }],
+      fillCycleGroups: [{ cycleId: 'cycle-1', sellCount: 1, buyCount: 1, totalSize: 1, totalPnl: 145.5, totalHoldback: 0.0012, minTs: 1, maxTs: 2 }],
+      fillCycleCount: 1,
+    }}
+    isDryRun={false} dryRunFilled={[]} pendingOrdersList={[]}
+    asset="BTC"
+  />)
+  expect(screen.getByRole('button', { name: /^Cycle\s+#1 .*\+\$145\.50 \+0\.00120000$/ })).toBeTruthy()
+})

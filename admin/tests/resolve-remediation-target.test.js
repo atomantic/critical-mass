@@ -48,6 +48,7 @@ describe('resolveRemediationTarget', () => {
     [{ health: { mode: 'SAFE' } }, '/coinbase/BTC-USDC/logs', undefined, undefined],
     [{ entryGate: { insufficientFundsUntil: NOW + 30_000 } }, '/coinbase/BTC-USDC/logs', undefined, undefined],
     [{ entryGate: { rejectedUntil: NOW + 30_000 } }, '/coinbase/BTC-USDC/logs', undefined, undefined],
+    [{ entryMode: 'ladder', entryGate: { insufficientFunds: true } }, '/coinbase/BTC-USDC/logs', undefined, undefined],
   ]
 
   it.each(actionableEntryBlockCases)(
