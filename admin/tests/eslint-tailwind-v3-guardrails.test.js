@@ -138,6 +138,46 @@ describe('ESLint Tailwind v3 deprecation guardrails', () => {
       snippet: 'export default function Demo({ from }) { return <div className={`bg-gradient-to-r ${from} to-transparent`} /> }\n',
       expectedMessage: 'bg-linear-to-*',
     },
+    {
+      name: 'deprecated outline-none in className literal',
+      snippet: 'export default function Demo() { return <div className="focus-visible:outline-none focus-visible:ring-2" /> }\n',
+      expectedMessage: 'outline-hidden',
+    },
+    {
+      name: 'deprecated bare outline-none in template literal',
+      snippet: 'export default function Demo({ extra }) { return <div className={`outline-none ${extra}`} /> }\n',
+      expectedMessage: 'outline-hidden',
+    },
+    {
+      name: 'deprecated outline-none with v4 important suffix (focus:outline-none!)',
+      snippet: 'export default function Demo() { return <div className="focus:outline-none! ring-2" /> }\n',
+      expectedMessage: 'outline-hidden',
+    },
+    {
+      name: 'deprecated leading ! important prefix in className literal (!bg-gray-900)',
+      snippet: 'export default function Demo() { return <div className="!bg-gray-900 text-xs" /> }\n',
+      expectedMessage: 'trailing `!`',
+    },
+    {
+      name: 'deprecated leading ! important prefix in custom *Class JSX attribute',
+      snippet: 'export default function Demo() { return <input inputClass="!bg-gray-900 text-xs" controlClassName="p-2 !bg-gray-900" /> }\n',
+      expectedMessage: 'trailing `!`',
+    },
+    {
+      name: 'deprecated leading ! important prefix with variant (hover:!bg-gray-900)',
+      snippet: 'export default function Demo() { return <div className="hover:!bg-gray-900" /> }\n',
+      expectedMessage: 'trailing `!`',
+    },
+    {
+      name: 'deprecated leading ! important prefix on negative utility (!-mt-2)',
+      snippet: 'export default function Demo() { return <div className="!-mt-2 p-2" /> }\n',
+      expectedMessage: 'trailing `!`',
+    },
+    {
+      name: 'deprecated leading ! important prefix in class variable template literal',
+      snippet: 'export default function Demo({ extra }) { const chipClass = `p-2 !rounded-sm ${extra}`; return <div className={chipClass} /> }\n',
+      expectedMessage: 'trailing `!`',
+    },
   ]
 
   for (const { name, snippet, expectedMessage } of rejectedCases) {
@@ -160,8 +200,12 @@ describe('ESLint Tailwind v3 deprecation guardrails', () => {
       snippet: 'export default function Demo({ extra }) { return <div className={`rounded-sm rounded-r-sm wrap-break-word bg-linear-to-l ${extra}`} /> }\n',
     },
     {
-      name: 'Tailwind v4 utilities with important suffix/prefix (rounded-sm!, rounded-r-sm!, rounded-full!, wrap-break-word!, bg-linear-to-l!)',
-      snippet: 'export default function Demo() { const className = "rounded-sm! rounded-r-sm! rounded-full! hover:wrap-break-word! bg-linear-to-l! !rounded-sm"; return <div className={className} /> }\n',
+      name: 'Tailwind v4 utilities with trailing important suffix (rounded-sm!, rounded-r-sm!, rounded-full!, wrap-break-word!, bg-linear-to-l!, bg-gray-900!, outline-hidden!)',
+      snippet: 'export default function Demo() { const className = "rounded-sm! rounded-r-sm! rounded-full! hover:wrap-break-word! bg-linear-to-l! bg-gray-900! focus-visible:outline-hidden!"; return <div className={className} /> }\n',
+    },
+    {
+      name: 'Tailwind v4 outline-hidden and trailing ! in JSX class attributes',
+      snippet: 'export default function Demo() { return <div className="focus-visible:outline-hidden focus-visible:ring-2" inputClass="bg-gray-900! text-xs" controlClassName="hover:bg-gray-900! text-xs" /> }\n',
     },
     {
       name: 'other valid rounded utilities (rounded-md, rounded-lg, rounded-full, rounded-none, rounded-[4px])',
@@ -182,6 +226,10 @@ describe('ESLint Tailwind v3 deprecation guardrails', () => {
     {
       name: 'English prose containing "rounded" or "rounded!" in non-class variables and object labels',
       snippet: 'const note = "Prices are rounded to 2 decimals";\nconst badge = { label: "Values are rounded!", className: "rounded-sm" };\nexport default function Demo({ n }) { const msg = `Value rounded to ${n} places`; return <p title={note} className={badge.className}>{badge.label} {msg}</p> }\n',
+    },
+    {
+      name: 'non-class strings and prose containing leading exclamation marks',
+      snippet: 'const note = "!important notice";\nconst badge = { label: "!alert", className: "bg-gray-900!" };\nexport default function Demo({ code }) { const msg = `Error: !${code}`; return <p title="!warning" aria-label="!info" className={badge.className}>!ok {note} {badge.label} {msg}</p> }\n',
     },
   ]
 

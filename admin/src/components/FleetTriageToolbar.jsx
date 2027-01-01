@@ -80,7 +80,7 @@ const FleetTriageToolbar = memo(function FleetTriageToolbar({
             clearLabel="Clear search"
             clearTitle="Clear search"
             className="w-44 sm:w-52"
-            inputClass="!bg-gray-900 min-h-11 md:pointer-fine:min-h-8 text-xs rounded-md"
+            inputClass="bg-gray-900! min-h-11 md:pointer-fine:min-h-8 text-xs rounded-md"
           />
         )}
         <FormSelect
@@ -97,7 +97,7 @@ const FleetTriageToolbar = memo(function FleetTriageToolbar({
               label: formatExchangeName(exchange),
             })),
           ]}
-          controlClassName="!bg-gray-900 min-h-11 md:pointer-fine:min-h-8 text-xs rounded-md"
+          controlClassName="bg-gray-900! min-h-11 md:pointer-fine:min-h-8 text-xs rounded-md"
         />
 
         <div className="inline-flex items-center gap-1">
@@ -112,7 +112,7 @@ const FleetTriageToolbar = memo(function FleetTriageToolbar({
               value: option.id,
               label: `Sort: ${option.label}`,
             }))}
-            controlClassName="!bg-gray-900 min-h-11 md:pointer-fine:min-h-8 text-xs rounded-md"
+            controlClassName="bg-gray-900! min-h-11 md:pointer-fine:min-h-8 text-xs rounded-md"
           />
           <Button
             type="button"
