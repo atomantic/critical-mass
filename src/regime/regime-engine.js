@@ -2469,7 +2469,7 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
   // Built here, after every collaborator it captures is declared.
   const {
     extendBodiesFromRecoveredBuyRows, recalculateAndRefresh,
-    _mergeBodyImpl, manualMergeBody, batchRollupBodies, rollupAllBodies, resetCycleBuys,
+    manualMergeBody, batchRollupBodies, rollupAllBodies, resetCycleBuys,
     setBodyTpPercent, setBodyTpPrice, clearBodyManualTp, previewBodySplit, splitBody,
     previewLadder, rebuildLadder, cancelLadder,
     injectBody, extendBody, isExtendInFlight,
@@ -2492,9 +2492,7 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
   const { runRecoveryPass } = createRecoveryPass({
     ctx: fundContext,
     planBodyTp,
-    placeBodyTpWithRetry,
     // Forwarded: createOperatorActions types its actions as bare Functions.
-    manualMergeBody: (bodyId, opts) => manualMergeBody(bodyId, opts),
     batchRollupBodies: (opts) => batchRollupBodies(opts),
     isSafeMode: () => healthMonitor.getState().mode === 'SAFE',
   });
@@ -2657,7 +2655,7 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
       consolidateDustBodies,
       getDustWaitLoggedQty,
       setDustWaitLoggedQtyForTest: setDustWaitLoggedQty,
-      mergeBody: _mergeBodyImpl,
+      mergeBody: manualMergeBody,
       handleOrderFill,
       handlePolledFill: (orderId, status) => liveCallbacks.onFillDetected(orderId, status),
       handleWsOrderUpdate: (data) => onWsOrderUpdate(data),

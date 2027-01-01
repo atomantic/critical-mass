@@ -295,17 +295,18 @@ describe('batch parallel body roll-up', () => {
     assert.ok(maxActiveCancels >= 4, `expected parallel cancellations (>=4 in flight), got ${maxActiveCancels}`);
   });
 
-  it('regression: _mergeBodyImpl with deferPlacement: true calls saveLiveState once (not twice)', async () => {
+  it('a single roll-up saves before and after placing its sell, and persists the ledger once', async () => {
     const h = makeHarness();
     const low = makeBody('b1', 0.01, 50000, 51000);
     const high = makeBody('b2', 0.01, 50100, 51100);
     h.positionState.celestialBodies = [low, high];
 
-    const res = await h.api._mergeBodyImpl(low.id, { targetId: high.id, deferPlacement: true });
-    assert.equal(res.success, true);
-    assert.equal(h.counts.saveLiveState, 1, 'deferPlacement must not call saveLiveState twice');
+    const res = await h.api.manualMergeBody(low.id, { targetId: high.id });
+    assert.equal(res.success, true, res.message);
+    assert.equal(h.counts.saveLiveState, 2);
     assert.equal(h.counts.persist, 1);
-    assert.equal(h.counts.placeBodyTpWithRetry, 0);
+    assert.equal(h.counts.placeBodyTpWithRetry, 1);
+    assert.equal(h.counts.onStatusUpdate, 1);
   });
 
   it('detects cancelled_with_execution on a source leg, books it via bookMergeTpCancelExecution, and merges clean sources', async () => {
@@ -612,12 +613,6 @@ describe('batch parallel body roll-up', () => {
         tpPrice: body.avgPrice * 1.004, sellQty: body.assetQty, holdbackQty: 0, finalTpPct: 0.4,
         tierCfg: celestialHierarchy.getTierConfig(body.tier), fullQtyFallback: null,
       }),
-      placeBodyTpWithRetry: async (body) => {
-        body.tpOrderId = 'tp-combined';
-        body.tpPrice = 56500;
-        return true;
-      },
-      manualMergeBody: async () => assert.fail('collapseOneGroup should use batchRollupBodies, not sequential manualMergeBody'),
       batchRollupBodies: (opts) => h.api.batchRollupBodies(opts),
       isSafeMode: () => false,
       now: () => 1_000_000,
@@ -631,6 +626,49 @@ describe('batch parallel body roll-up', () => {
     assert.deepEqual([...fetchedOrderIds].sort(), ['tp-a', 'tp-b', 'tp-c'], 'zero redundant getOrder calls');
     assert.ok(maxActiveCancels >= 3, `expected parallel group TP cancels (>=3 in flight), got ${maxActiveCancels}`);
   });
+
+  // A buy that outwaits the merge lock can fill into a body and give it a new
+  // take-profit while the roll-up's cancels run. The single roll-up once cleared
+  // that order (or removed its body), leaving a live sell nobody tracked (#3740).
+  for (const which of /** @type {const} */ (['source', 'target'])) {
+    for (const placement of /** @type {const} */ (['placed', 'still in flight'])) {
+      it(`a single roll-up is refused when the ${which} gets a take-profit that is ${placement} during the cancels`, async () => {
+        const tpPlacementInFlight = new Set();
+        const h = makeHarness({
+          tpPlacementInFlight,
+          placeBodyTp: async (b) => {
+            if (tpPlacementInFlight.has(b.id)) return false;
+            b.tpOrderId = `tp-restored-${b.id}`;
+            return true;
+          },
+        });
+        const source = makeBody('src', 0.01, 50000, 51000);
+        const target = makeBody('tgt', 0.02, 51000, 52000);
+        h.positionState.celestialBodies = [source, target];
+        const hit = which === 'source' ? source : target;
+        const other = which === 'source' ? target : source;
+        h.live.orderExecutor.cancelBodyTpOrder = async (_bodyId, orderId) => {
+          // The fill lands while the target's cancel is still running.
+          if (orderId === 'tp-tgt') {
+            await delay(5);
+            if (placement === 'placed') hit.tpOrderId = 'tp-from-fill';
+            else tpPlacementInFlight.add(hit.id);
+          }
+          return { cancelled: true, filled: false, filledSize: 0 };
+        };
+
+        const res = await h.api.manualMergeBody(source.id, { targetId: target.id });
+
+        assert.equal(res.success, false, res.message);
+        assert.match(res.message, /new take-profit during the roll-up/);
+        assert.deepEqual(h.positionState.celestialBodies.map((b) => b.id), [source.id, target.id], 'nothing merged');
+        // A placement still in flight owns the body's sell; nothing else places one.
+        assert.equal(hit.tpOrderId, placement === 'placed' ? 'tp-from-fill' : null);
+        assert.ok(other.tpOrderId, 'the other body has its sell back');
+        assert.equal(h.pendingMergeTpOrders.size, 0);
+      });
+    }
+  }
 
   it('preserves exact cycle-pairing P&L across a multi-body collapse via annotateMergedSourceBuys and fillLedger.persist', async () => {
     const ledger = createFillLedger('coinbase', 'BTC-USD', 'BTC-USD');

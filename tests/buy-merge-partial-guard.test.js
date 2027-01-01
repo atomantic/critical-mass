@@ -4,7 +4,7 @@
 // into a merge target whose TP has already partially filled. Folding onto the
 // target's stale assetQty/costBasis (which still include the sold tranche) would
 // leave the body claiming asset the account no longer holds and double-attribute
-// the sold tranche's cost. The guard mirrors _mergeBodyImpl's filledSize>0 check.
+// the sold tranche's cost. The guard mirrors batchRollupBodies' filledSize>0 check.
 //
 // Disk safety: throwaway pair '__test201__' lives under a disposable temp root
 // that is removed in after().

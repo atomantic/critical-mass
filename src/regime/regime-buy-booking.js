@@ -566,7 +566,7 @@ const createBuyBooking = ({
     // reconcile re-incremented. Deferring the counter to post-commit keeps the
     // increment and the body atomic with respect to a retry.
 
-    // Partial-fill pre-check (mirror _mergeBodyImpl's guard, issue #201). If the
+    // Partial-fill pre-check (mirror batchRollupBodies' guard, issue #201). If the
     // merge target's TP has ALREADY partially filled, merging would fold the new
     // buy onto the target's stale assetQty/costBasis (which still include the
     // sold tranche) — leaving the body claiming asset the account no longer
