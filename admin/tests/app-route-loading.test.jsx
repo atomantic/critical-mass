@@ -116,10 +116,10 @@ it('starts fetching a known route while the session check gates its UI and data'
   expect(await screen.findByRole('heading', { name: 'Operator sign-in' })).toBeTruthy()
 })
 
-it('preloads ExchangeKeysPage instead of KeysConfig for legacy per-fund keys URLs', async () => {
+it('preloads KeysConfig instead of ExchangeKeysPage for per-fund keys URLs', async () => {
   preloadInitialRoute('/coinbase/BTC-USDC/keys')
-  await waitFor(() => expect(mocks.loadExchangeKeysPage).toHaveBeenCalledOnce())
-  expect(mocks.loadKeysConfig).not.toHaveBeenCalled()
+  await waitFor(() => expect(mocks.loadKeysConfig).toHaveBeenCalledOnce())
+  expect(mocks.loadExchangeKeysPage).not.toHaveBeenCalled()
 })
 
 it('recovers from a failed route with Try again in-place reset, logging, and a Reload page button', async () => {

@@ -239,15 +239,13 @@ describe('SignalBanner StatusBadge adoption', () => {
   })
 })
 
-describe('API Keys route redirect and global chrome', () => {
-  it('redirects legacy fund keys route to /keys/:exchange and renders Exchange Keys h1, return banner, switcher, and Coinbase card', async () => {
+describe('API Keys route inline fund workspace chrome', () => {
+  it('renders API Keys inline inside the fund workspace with scope notice, Coinbase card, and no setup banner', async () => {
     mockApi([
       'GET /api/exchanges',
       'GET /api/sentinel/status',
       'GET /api/coinbase/regime/status?pair=BTC-USDC',
       'GET /api/coinbase/keys',
-      'GET /api/gemini/keys',
-      'GET /api/cryptocom/keys',
     ], async (url) => {
       if (url === '/api/exchanges') {
         return jsonReply({ exchanges: [{ name: 'coinbase', pair: 'BTC-USDC', productId: 'BTC-USDC', engineDown: true }] })
@@ -261,21 +259,22 @@ describe('API Keys route redirect and global chrome', () => {
     window.history.replaceState({}, '', '/coinbase/BTC-USDC/keys')
     render(<BrowserRouter><App /></BrowserRouter>)
 
-    const h1 = await screen.findByRole('heading', { level: 1, name: 'Exchange Keys' })
-    const returnLink = await screen.findByRole('link', { name: 'Return to BTC-USDC setup' })
+    const h1 = await screen.findByRole('heading', { level: 1, name: 'API Keys' })
+    const manageAllLink = await screen.findByRole('link', { name: /Manage all exchanges/ })
     const h2 = await screen.findByRole('heading', { level: 2, name: 'Coinbase Advanced Trade API' })
     const badges = await screen.findAllByText('Not configured')
     const showSecretsBtn = screen.getByRole('button', { name: 'Show Secrets' })
 
-    expect(window.location.pathname).toBe('/keys/coinbase')
+    expect(window.location.pathname).toBe('/coinbase/BTC-USDC/keys')
     expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1)
+    expect(screen.queryByRole('region', { name: 'Fund setup return' })).toBeNull()
     expect(badges.every(badge => badge.className.includes('forced-colors:border-[CanvasText]'))).toBe(true)
     expect(showSecretsBtn).toBeTruthy()
-    expect(returnLink.getAttribute('href')).toBe('/coinbase/BTC-USDC')
+    expect(manageAllLink.getAttribute('href')).toBe('/keys/coinbase')
 
-    // DOM order: h1 -> guided return banner -> h2
-    expect(h1.compareDocumentPosition(returnLink) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    expect(returnLink.compareDocumentPosition(h2) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    // DOM order: h1 -> shared-scope notice link -> h2
+    expect(h1.compareDocumentPosition(manageAllLink) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(manageAllLink.compareDocumentPosition(h2) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
 
     window.history.replaceState({}, '', '/')
   })

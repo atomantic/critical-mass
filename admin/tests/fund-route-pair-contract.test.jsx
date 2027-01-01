@@ -163,7 +163,7 @@ it.each([
   // There are no Charts or Cost Basis tabs: old links open the Dashboard.
   [regimePair, '/charts', 'Regime Engine is not running', '/candles', undefined, `/coinbase/${regimePair}`],
   [regimePair, '/cost-basis', 'Regime Engine is not running', '/regime/fills/cycles', undefined, `/coinbase/${regimePair}`],
-  [regimePair, '/keys', 'Coinbase Advanced Trade API', '/keys', undefined, '/keys/coinbase'],
+  [regimePair, '/keys', 'Coinbase Advanced Trade API', '/keys'],
   [regimePair, '/logs', 'Lines:'],
 ])('opens %s%s with the selected fund', async (pair, tab, visible, endpoint, action, landsAt) => {
   selectedPair = pair
