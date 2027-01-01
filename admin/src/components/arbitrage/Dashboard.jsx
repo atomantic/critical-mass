@@ -1000,7 +1000,7 @@ export default function ArbitrageDashboard({ funds = [] } = {}) {
   const openOpportunityCount = activeTab === 'monitor' && alerts
     ? openOpportunities.length
     : (status?.openOpportunities ?? (alerts ? openOpportunities.length : 0))
-  const arbitrageTabs = [
+  const arbitrageTabs = useMemo(() => [
     {
       id: 'monitor',
       label: 'Monitor',
@@ -1019,7 +1019,7 @@ export default function ArbitrageDashboard({ funds = [] } = {}) {
         ? { label: 'Modified', tone: 'warning', ariaLabel: 'Unsaved settings changes' }
         : null,
     },
-  ]
+  ], [openOpportunityCount, dirty])
 
   return (
     <div className="space-y-6">

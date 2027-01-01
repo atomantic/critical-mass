@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useRef, useState } from 'react'
 import { Link } from '../../lib/router'
 import useMinWidth from '../../hooks/useMinWidth'
 import StatusBadge from './StatusBadge'
@@ -12,12 +12,26 @@ const BADGE_TONES = {
   info: 'bg-blue-900/50 text-blue-300 border border-blue-700/40',
 }
 
+function getBadgeText(badge) {
+  const badgeText = badge?.label ?? (badge?.count > 0 ? badge.count : null)
+  return badgeText === null || badgeText === '' ? null : badgeText
+}
+
+function getBadgeLayoutKey(badge) {
+  const badgeText = getBadgeText(badge)
+  if (badgeText === null) return ''
+  if (badge.appearance) {
+    return `${badgeText}\u0002${badge.appearance}\u0002${badge.size ?? 'compact'}`
+  }
+  return `${badgeText}\u0002\u0002`
+}
+
 /**
  * Accessible horizontal workspace tab bar with keyboard navigation
  * (ArrowLeft / ArrowRight / Home / End), optional count badges, and an
  * optional right-aligned trailing slot (e.g., collapsed help toggle).
  */
-export default function WorkspaceTabs({
+const WorkspaceTabs = memo(function WorkspaceTabs({
   label,
   tabs,
   activeTab,
@@ -67,14 +81,16 @@ export default function WorkspaceTabs({
     updateScrollCue()
   }, [isDesktop, updateScrollCue])
 
+  const isLinkNav = tabs.some(tab => typeof tab.to === 'string')
+  const tabsLayoutKey = `${isLinkNav ? 'nav' : 'tabs'}\u0001${tabs
+    .map(tab => `${tab.id}\u0000${tab.label ?? ''}\u0000${isLinkNav && typeof tab.to === 'string' ? 'link' : 'button'}\u0000${getBadgeLayoutKey(tab.badge)}`)
+    .join('\u0001')}`
+  const activeIndex = tabs.findIndex(tab => tab.id === activeTab)
+
   useEffect(() => {
     const listEl = tablistRef.current
-    if (!listEl) return undefined
-    const rafId = typeof requestAnimationFrame === 'function'
-      ? requestAnimationFrame(updateScrollCue)
-      : null
-    if (rafId === null) updateScrollCue()
-
+    const expectedTag = isLinkNav ? 'NAV' : 'DIV'
+    if (!listEl || listEl.tagName !== expectedTag) return undefined
     let observer = null
     if (typeof ResizeObserver !== 'undefined') {
       observer = new ResizeObserver(updateScrollCue)
@@ -82,22 +98,28 @@ export default function WorkspaceTabs({
     }
     window.addEventListener('resize', updateScrollCue)
     return () => {
-      if (rafId !== null && typeof cancelAnimationFrame === 'function') {
-        cancelAnimationFrame(rafId)
-      }
       observer?.disconnect()
       window.removeEventListener('resize', updateScrollCue)
     }
-  }, [tabs, updateScrollCue])
+  }, [isLinkNav, updateScrollCue])
 
   useEffect(() => {
-    const activeIndex = tabs.findIndex(tab => tab.id === activeTab)
-    if (activeIndex >= 0) {
-      scrollTabIntoView(tabRefs.current[activeIndex])
+    if (!tablistRef.current || tabsLayoutKey === null) return undefined
+    const rafId = typeof requestAnimationFrame === 'function'
+      ? requestAnimationFrame(updateScrollCue)
+      : null
+    if (rafId === null) updateScrollCue()
+    return () => {
+      if (rafId !== null && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(rafId)
+      }
     }
-  }, [activeTab, tabs, scrollTabIntoView])
+  }, [tabsLayoutKey, updateScrollCue])
 
-  const isLinkNav = tabs.some(tab => typeof tab.to === 'string')
+  useEffect(() => {
+    if (activeIndex < 0 || activeTab === undefined || tabsLayoutKey === null) return
+    scrollTabIntoView(tabRefs.current[activeIndex])
+  }, [activeTab, activeIndex, tabsLayoutKey, scrollTabIntoView])
 
   const handleKeyDown = (event, index) => {
     let nextIndex = null
@@ -122,8 +144,8 @@ export default function WorkspaceTabs({
   )
 
   const renderBadge = (badge) => {
-    const badgeText = badge?.label ?? (badge?.count > 0 ? badge.count : null)
-    if (badgeText === null || badgeText === '') return null
+    const badgeText = getBadgeText(badge)
+    if (badgeText === null) return null
     if (badge.appearance) {
       return (
         <StatusBadge
@@ -219,4 +241,6 @@ export default function WorkspaceTabs({
       {isDesktop && trailingSlot}
     </div>
   )
-}
+})
+
+export default WorkspaceTabs

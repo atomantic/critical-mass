@@ -391,6 +391,29 @@ function RegimeDashboard({ exchange = 'coinbase', pair, onStart, starting = fals
 
   const registeredInParentStack = useRegisterBanners('regime-dashboard', dashboardBanners)
 
+  const unresolvedCount = !isDryRun ? placementIntents.length : 0
+  const dashboardTabs = useMemo(() => [
+    { id: 'overview', label: 'Overview' },
+    {
+      id: 'orders',
+      label: 'Orders & Execution',
+      badge: unresolvedCount > 0 ? {
+        count: unresolvedCount,
+        tone: 'warning',
+        ariaLabel: `${unresolvedCount} unresolved ${unresolvedCount === 1 ? 'placement' : 'placements'}`,
+      } : null,
+    },
+    {
+      id: 'analytics',
+      label: 'Analytics & Risk',
+      badge: risk?.isDrawdownPaused ? {
+        count: 1,
+        tone: 'warning',
+        ariaLabel: 'Drawdown pause active',
+      } : null,
+    },
+  ], [unresolvedCount, risk?.isDrawdownPaused])
+
   if (loading) {
     return (
       <>
@@ -414,29 +437,6 @@ function RegimeDashboard({ exchange = 'coinbase', pair, onStart, starting = fals
   )
   const isUnstartedStopped = Boolean(status && !error && !isRunning && !hasFundActivity)
   const isEmptyState = Boolean(isUnstartedStopped && !dismissedChecklist)
-  const unresolvedCount = !isDryRun ? placementIntents.length : 0
-
-  const dashboardTabs = [
-    { id: 'overview', label: 'Overview' },
-    {
-      id: 'orders',
-      label: 'Orders & Execution',
-      badge: unresolvedCount > 0 ? {
-        count: unresolvedCount,
-        tone: 'warning',
-        ariaLabel: `${unresolvedCount} unresolved ${unresolvedCount === 1 ? 'placement' : 'placements'}`,
-      } : null,
-    },
-    {
-      id: 'analytics',
-      label: 'Analytics & Risk',
-      badge: risk?.isDrawdownPaused ? {
-        count: 1,
-        tone: 'warning',
-        ariaLabel: 'Drawdown pause active',
-      } : null,
-    },
-  ]
 
   const openOrdersCard = (
     <Card>

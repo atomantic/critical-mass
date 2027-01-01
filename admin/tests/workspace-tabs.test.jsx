@@ -212,9 +212,11 @@ describe('ConfigEditor workspace tabs and UX improvements', () => {
 })
 
 describe('RegimeDashboard workspace tabs', () => {
+  let realtime
+
   beforeEach(() => {
     window.history.replaceState(null, '', '/')
-    fakeRealtime({ shared: true, startConnected: true })
+    realtime = fakeRealtime({ shared: true, startConnected: true })
     fixture.status = runningStatus()
     const config = {
       productId: 'BTC-USDC',
@@ -288,6 +290,77 @@ describe('RegimeDashboard workspace tabs', () => {
     render(<RegimeDashboard exchange="coinbase" pair="BTC-USDC" />)
     await screen.findByRole('heading', { name: 'Risk Limits' })
     expect(screen.getByRole('tab', { name: 'Analytics & Risk' }).getAttribute('aria-selected')).toBe('true')
+  })
+
+  it('keeps WorkspaceTabs ResizeObserver and layout reads stable across repeated regime:status ticks', async () => {
+    const originalResizeObserver = globalThis.ResizeObserver
+    const observerConstructed = vi.fn()
+    const observerDisconnected = vi.fn()
+    const observerObserved = vi.fn()
+    globalThis.ResizeObserver = class MockResizeObserver {
+      constructor(cb) {
+        observerConstructed(cb)
+      }
+      observe(el) {
+        observerObserved(el)
+      }
+      unobserve() {}
+      disconnect() {
+        observerDisconnected()
+      }
+    }
+
+    try {
+      render(<RegimeDashboard exchange="coinbase" pair="BTC-USDC" />)
+      await screen.findByRole('heading', { name: 'Position' })
+
+      const tablist = screen.getByRole('tablist', { name: 'Dashboard sections' })
+      const overviewTab = screen.getByRole('tab', { name: 'Overview' })
+      await waitFor(() => {
+        expect(observerObserved).toHaveBeenCalledWith(tablist)
+      })
+      const tablistConstructCount = observerConstructed.mock.calls.length
+      const tablistDisconnectCount = observerDisconnected.mock.calls.length
+
+      Object.defineProperty(tablist, 'clientWidth', { configurable: true, value: 300 })
+      Object.defineProperty(tablist, 'scrollWidth', { configurable: true, value: 500 })
+      const listRectSpy = vi.fn(() => ({ left: 0, right: 300, width: 300, top: 0, bottom: 44, height: 44 }))
+      const tabRectSpy = vi.fn(() => ({ left: 0, right: 90, width: 90, top: 0, bottom: 44, height: 44 }))
+      tablist.getBoundingClientRect = listRectSpy
+      overviewTab.getBoundingClientRect = tabRectSpy
+
+      for (let tick = 1; tick <= 10; tick++) {
+        const nextStatus = runningStatus()
+        nextStatus.market.lastPrice = 60000 + tick
+        act(() => {
+          realtime.emit('regime:status', { exchange: 'coinbase', pair: 'BTC-USDC', status: nextStatus })
+        })
+      }
+
+      // Confirm RegimeDashboard actually processed the ticks
+      expect(screen.getByText(/\$60,010/)).toBeTruthy()
+      // WorkspaceTabs must not tear down ResizeObserver or re-read layout on unchanged ticks
+      expect(observerConstructed.mock.calls.length).toBe(tablistConstructCount)
+      expect(observerDisconnected.mock.calls.length).toBe(tablistDisconnectCount)
+      expect(listRectSpy).not.toHaveBeenCalled()
+      expect(tabRectSpy).not.toHaveBeenCalled()
+
+      // When a tab badge actually changes, layout recalculation runs without recreating ResizeObserver
+      const pausedStatus = runningStatus()
+      pausedStatus.market.lastPrice = 60011
+      pausedStatus.risk.isDrawdownPaused = true
+      act(() => {
+        realtime.emit('regime:status', { exchange: 'coinbase', pair: 'BTC-USDC', status: pausedStatus })
+      })
+
+      expect(within(screen.getByRole('tab', { name: /Analytics & Risk/ })).getByLabelText('Drawdown pause active')).toBeTruthy()
+      expect(listRectSpy).toHaveBeenCalledTimes(1)
+      expect(tabRectSpy).toHaveBeenCalledTimes(1)
+      expect(observerConstructed.mock.calls.length).toBe(tablistConstructCount)
+      expect(observerDisconnected.mock.calls.length).toBe(tablistDisconnectCount)
+    } finally {
+      globalThis.ResizeObserver = originalResizeObserver
+    }
   })
 })
 
@@ -397,6 +470,287 @@ describe('WorkspaceTabs badges and keyboard navigation', () => {
       expect(screen.queryByTestId('workspace-tabs-scroll-fade')).toBeNull()
     } finally {
       Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: originalInnerWidth })
+    }
+  })
+
+  it('constructs ResizeObserver once and skips layout reads when re-rendered with fresh equivalent tabs arrays', () => {
+    const originalResizeObserver = globalThis.ResizeObserver
+    const observerConstructed = vi.fn()
+    const observerDisconnected = vi.fn()
+    globalThis.ResizeObserver = class MockResizeObserver {
+      constructor(cb) {
+        observerConstructed(cb)
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {
+        observerDisconnected()
+      }
+    }
+
+    const onChange = vi.fn()
+    const makeTabs = (count = 2) => [
+      { id: 'overview', label: 'Overview' },
+      { id: 'orders', label: 'Orders & Execution', badge: count > 0 ? { count, tone: 'warning', ariaLabel: `${count} unresolved` } : null },
+      { id: 'analytics', label: 'Analytics & Risk' },
+    ]
+
+    try {
+      const { rerender } = render(
+        <WorkspaceTabs
+          label="Dashboard sections"
+          idPrefix="stable-tab"
+          activeTab="overview"
+          onChange={onChange}
+          tabs={makeTabs(2)}
+        />,
+      )
+
+      const tablist = screen.getByRole('tablist', { name: 'Dashboard sections' })
+      const overviewTab = screen.getByRole('tab', { name: 'Overview' })
+      Object.defineProperty(tablist, 'clientWidth', { configurable: true, value: 300 })
+      Object.defineProperty(tablist, 'scrollWidth', { configurable: true, value: 500 })
+      const listRectSpy = vi.fn(() => ({ left: 0, right: 300, width: 300, top: 0, bottom: 44, height: 44 }))
+      const tabRectSpy = vi.fn(() => ({ left: 0, right: 90, width: 90, top: 0, bottom: 44, height: 44 }))
+      tablist.getBoundingClientRect = listRectSpy
+      overviewTab.getBoundingClientRect = tabRectSpy
+
+      expect(observerConstructed).toHaveBeenCalledTimes(1)
+      expect(observerDisconnected).toHaveBeenCalledTimes(0)
+
+      // Re-render 5 times with brand new tabs array references but identical content
+      for (let i = 0; i < 5; i++) {
+        rerender(
+          <WorkspaceTabs
+            label="Dashboard sections"
+            idPrefix="stable-tab"
+            activeTab="overview"
+            onChange={onChange}
+            tabs={makeTabs(2)}
+          />,
+        )
+      }
+
+      expect(observerConstructed).toHaveBeenCalledTimes(1)
+      expect(observerDisconnected).toHaveBeenCalledTimes(0)
+      expect(listRectSpy).not.toHaveBeenCalled()
+      expect(tabRectSpy).not.toHaveBeenCalled()
+
+      // Changing a badge text triggers layout recalculation without re-creating ResizeObserver
+      rerender(
+        <WorkspaceTabs
+          label="Dashboard sections"
+          idPrefix="stable-tab"
+          activeTab="overview"
+          onChange={onChange}
+          tabs={makeTabs(3)}
+        />,
+      )
+
+      expect(observerConstructed).toHaveBeenCalledTimes(1)
+      expect(observerDisconnected).toHaveBeenCalledTimes(0)
+      expect(listRectSpy).toHaveBeenCalledTimes(1)
+      expect(tabRectSpy).toHaveBeenCalledTimes(1)
+    } finally {
+      globalThis.ResizeObserver = originalResizeObserver
+    }
+  })
+
+  it('reattaches ResizeObserver and rechecks layout when switching between button tabs and link navigation with identical IDs and labels', () => {
+    const originalResizeObserver = globalThis.ResizeObserver
+    const observerConstructed = vi.fn()
+    const observerDisconnected = vi.fn()
+    const observerObserved = vi.fn()
+    globalThis.ResizeObserver = class MockResizeObserver {
+      constructor(cb) {
+        observerConstructed(cb)
+      }
+      observe(el) {
+        observerObserved(el)
+      }
+      unobserve() {}
+      disconnect() {
+        observerDisconnected()
+      }
+    }
+
+    const onChange = vi.fn()
+    const buttonTabs = () => [
+      { id: 'overview', label: 'Overview' },
+      { id: 'orders', label: 'Orders' },
+    ]
+    const linkTabs = () => [
+      { id: 'overview', label: 'Overview', to: '/overview' },
+      { id: 'orders', label: 'Orders', to: '/orders' },
+    ]
+
+    try {
+      const { rerender } = render(
+        <WorkspaceTabs
+          label="Workspace sections"
+          idPrefix="mode-tab"
+          activeTab="overview"
+          onChange={onChange}
+          tabs={buttonTabs()}
+        />,
+      )
+
+      const initialList = screen.getByRole('tablist', { name: 'Workspace sections' })
+      expect(initialList.tagName).toBe('DIV')
+      expect(observerConstructed).toHaveBeenCalledTimes(1)
+      expect(observerDisconnected).toHaveBeenCalledTimes(0)
+      expect(observerObserved).toHaveBeenLastCalledWith(initialList)
+
+      // Switch to link navigation (div -> nav) with identical tab IDs and labels
+      const rafSpy = vi.spyOn(window, 'requestAnimationFrame')
+      let navList
+      try {
+        rerender(
+          <WorkspaceTabs
+            label="Workspace sections"
+            idPrefix="mode-tab"
+            activeTab="overview"
+            onChange={onChange}
+            tabs={linkTabs()}
+          />,
+        )
+
+        navList = screen.getByRole('navigation', { name: 'Workspace sections' })
+        expect(navList.tagName).toBe('NAV')
+        expect(navList).not.toBe(initialList)
+        expect(observerDisconnected).toHaveBeenCalledTimes(1)
+        expect(observerConstructed).toHaveBeenCalledTimes(2)
+        expect(observerObserved).toHaveBeenLastCalledWith(navList)
+        expect(rafSpy).toHaveBeenCalledTimes(1)
+
+        // Equivalent link-mode re-renders stay stable
+        rerender(
+          <WorkspaceTabs
+            label="Workspace sections"
+            idPrefix="mode-tab"
+            activeTab="overview"
+            onChange={onChange}
+            tabs={linkTabs()}
+          />,
+        )
+        expect(observerDisconnected).toHaveBeenCalledTimes(1)
+        expect(observerConstructed).toHaveBeenCalledTimes(2)
+        expect(rafSpy).toHaveBeenCalledTimes(1)
+      } finally {
+        rafSpy.mockRestore()
+      }
+
+      // Switch back to button tabs (nav -> div)
+      rerender(
+        <WorkspaceTabs
+          label="Workspace sections"
+          idPrefix="mode-tab"
+          activeTab="overview"
+          onChange={onChange}
+          tabs={buttonTabs()}
+        />,
+      )
+
+      const restoredList = screen.getByRole('tablist', { name: 'Workspace sections' })
+      expect(restoredList.tagName).toBe('DIV')
+      expect(restoredList).not.toBe(navList)
+      expect(observerDisconnected).toHaveBeenCalledTimes(2)
+      expect(observerConstructed).toHaveBeenCalledTimes(3)
+      expect(observerObserved).toHaveBeenLastCalledWith(restoredList)
+    } finally {
+      globalThis.ResizeObserver = originalResizeObserver
+    }
+  })
+
+  it('rechecks tab geometry when visible badge size or appearance changes with unchanged label while keeping unchanged live ticks stable', () => {
+    const originalResizeObserver = globalThis.ResizeObserver
+    const observerConstructed = vi.fn()
+    const observerDisconnected = vi.fn()
+    globalThis.ResizeObserver = class MockResizeObserver {
+      constructor(cb) {
+        observerConstructed(cb)
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {
+        observerDisconnected()
+      }
+    }
+
+    const onChange = vi.fn()
+    const makeTabs = (badge) => [
+      { id: 'overview', label: 'Overview' },
+      { id: 'live', label: 'Monitor', badge },
+    ]
+
+    try {
+      const { rerender } = render(
+        <WorkspaceTabs
+          label="Live sections"
+          idPrefix="badge-tab"
+          activeTab="live"
+          onChange={onChange}
+          tabs={makeTabs({ label: 'Live', tone: 'success', appearance: 'solid', size: 'compact' })}
+        />,
+      )
+
+      const tablist = screen.getByRole('tablist', { name: 'Live sections' })
+      const liveTab = screen.getByRole('tab', { name: /Monitor/ })
+      Object.defineProperty(tablist, 'clientWidth', { configurable: true, value: 300 })
+      Object.defineProperty(tablist, 'scrollWidth', { configurable: true, value: 500 })
+      tablist.scrollLeft = 0
+      const listRectSpy = vi.fn(() => ({ left: 0, right: 300, width: 300, top: 0, bottom: 44, height: 44 }))
+      const tabRectSpy = vi.fn(() => ({ left: 220, right: 360, width: 140, top: 0, bottom: 44, height: 44 }))
+      tablist.getBoundingClientRect = listRectSpy
+      liveTab.getBoundingClientRect = tabRectSpy
+
+      // Unchanged badge (including omitted size defaulting to 'compact') skips layout reads
+      rerender(
+        <WorkspaceTabs
+          label="Live sections"
+          idPrefix="badge-tab"
+          activeTab="live"
+          onChange={onChange}
+          tabs={makeTabs({ label: 'Live', tone: 'success', appearance: 'solid' })}
+        />,
+      )
+      expect(listRectSpy).not.toHaveBeenCalled()
+      expect(tabRectSpy).not.toHaveBeenCalled()
+      expect(observerConstructed).toHaveBeenCalledTimes(1)
+      expect(observerDisconnected).toHaveBeenCalledTimes(0)
+
+      // Changing badge size compact -> pill with unchanged 'Live' text rechecks geometry and scrolls active tab into view
+      rerender(
+        <WorkspaceTabs
+          label="Live sections"
+          idPrefix="badge-tab"
+          activeTab="live"
+          onChange={onChange}
+          tabs={makeTabs({ label: 'Live', tone: 'success', appearance: 'solid', size: 'pill' })}
+        />,
+      )
+      expect(listRectSpy).toHaveBeenCalledTimes(1)
+      expect(tabRectSpy).toHaveBeenCalledTimes(1)
+      expect(tablist.scrollLeft).toBeGreaterThan(0)
+      expect(observerConstructed).toHaveBeenCalledTimes(1)
+      expect(observerDisconnected).toHaveBeenCalledTimes(0)
+
+      // Changing badge appearance (solid -> soft) with unchanged text also rechecks geometry
+      rerender(
+        <WorkspaceTabs
+          label="Live sections"
+          idPrefix="badge-tab"
+          activeTab="live"
+          onChange={onChange}
+          tabs={makeTabs({ label: 'Live', tone: 'success', appearance: 'soft', size: 'pill' })}
+        />,
+      )
+      expect(listRectSpy).toHaveBeenCalledTimes(2)
+      expect(tabRectSpy).toHaveBeenCalledTimes(2)
+      expect(observerConstructed).toHaveBeenCalledTimes(1)
+      expect(observerDisconnected).toHaveBeenCalledTimes(0)
+    } finally {
+      globalThis.ResizeObserver = originalResizeObserver
     }
   })
 })
