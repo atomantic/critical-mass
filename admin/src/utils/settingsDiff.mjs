@@ -1,33 +1,4 @@
-import { REGIME_FIELDS } from '../../../shared/regime-fields.mjs'
 import { formatPresetValue } from './presetMatrix.mjs'
-import { fieldValue } from './regimeFieldValue.mjs'
-
-const CARD_GROUPS = {
-  aggressiveness: 'Preset',
-  volatilityClock: 'Volatility Clock',
-  regimeScaling: 'Regime Scaling',
-  entryModeLadder: 'Entry Mode & Ladder',
-  takeProfit: 'Take-Profit',
-  tpAutoManagement: 'TP Auto-Management',
-  sizeAutoManagement: 'Size Auto-Management',
-  macro: 'Macro Regime',
-  riskCaps: 'Risk Caps',
-  safetyTail: 'Safety & Tail Events',
-  regimeDetection: 'Regime Detection',
-  celestialHierarchy: 'Celestial Hierarchy',
-  orderExecution: 'Order Execution',
-  systemHealth: 'System Health',
-}
-
-const AGGRESSIVENESS_LABELS = {
-  conservative: 'Conservative',
-  moderate: 'Moderate',
-  aggressive: 'Aggressive',
-  maximum: 'Maximum',
-  custom: 'Custom',
-}
-
-const EDITABLE_REGIME_FIELDS = REGIME_FIELDS.filter(field => field.editable !== false)
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
 
@@ -324,62 +295,4 @@ export function computeBackupDiffItems({
   }
 
   return items
-}
-
-function interpolateLabel(label, tokens) {
-  return String(label ?? '').replace(/\{(\w+)\}/g, (_, key) => (key in tokens ? String(tokens[key]) : `{${key}}`))
-}
-
-function formatRegimeFieldValue(field, value) {
-  if (field.key === 'aggressiveness') {
-    return AGGRESSIVENESS_LABELS[value] ?? formatSettingDiffValue(value)
-  }
-  return formatSettingDiffValue(value, field)
-}
-
-/**
- * Compute SaveBar diffItems and dirty card IDs for ConfigEditor.
- */
-export function computeConfigEditorDiff({
-  draft,
-  baseline,
-  baseCurrency = 'BTC',
-  quoteCurrency = 'USD',
-}) {
-  const diffItems = []
-  const dirtyCards = new Set()
-  if (!draft || !baseline) return { diffItems, dirtyCards }
-
-  const tokens = { baseCurrency, quoteCurrency }
-
-  if (!same(draft.productId, baseline.productId)) {
-    dirtyCards.add('volatilityClock')
-    diffItems.push({
-      id: 'config.productId',
-      group: CARD_GROUPS.volatilityClock,
-      label: 'Product ID',
-      before: formatSettingDiffValue(baseline.productId),
-      after: formatSettingDiffValue(draft.productId),
-    })
-  }
-
-  const draftRegime = draft.regime || {}
-  const baselineRegime = baseline.regime || {}
-
-  for (const field of EDITABLE_REGIME_FIELDS) {
-    if (same(draftRegime[field.key], baselineRegime[field.key])) continue
-    if (field.card) dirtyCards.add(field.card)
-    const beforeVal = fieldValue(baselineRegime, field.key)
-    const afterVal = fieldValue(draftRegime, field.key)
-    const rawLabel = field.card === 'macro' && field.errorLabel ? field.errorLabel : field.label
-    diffItems.push({
-      id: `config.regime.${field.key}`,
-      group: CARD_GROUPS[field.card] || 'Regime',
-      label: interpolateLabel(rawLabel, tokens),
-      before: formatRegimeFieldValue(field, beforeVal),
-      after: formatRegimeFieldValue(field, afterVal),
-    })
-  }
-
-  return { diffItems, dirtyCards }
 }

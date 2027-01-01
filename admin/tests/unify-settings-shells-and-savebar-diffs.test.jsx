@@ -478,6 +478,8 @@ describe('Dirty section feedback and redacted SaveBar diffs', () => {
     await screen.findByText(/Save again to retry/)
 
     fireEvent.change(kFactorInput, { target: { value: '0.65' } })
+    expect(screen.getByText('Modified')).toBeTruthy()
+    expect(container.querySelector('.border-amber-500\\/60')).toBeTruthy()
     const retryDiffTray = container.querySelector('[data-save-bar-diff]')
     expect(retryDiffTray).toBeTruthy()
     expect(retryDiffTray.textContent).toContain('Core Strategy · k Factor')
