@@ -1,9 +1,9 @@
 export const CONFIG_TOOLTIPS = {
-  baseSize: 'Base quote-currency amount per buy order. In Auto mode, base size adjusts using completed cycles and fund equity.',
+  baseSize: 'Base quote-currency amount per buy order. In Auto mode, base size adjusts using completed cycles and fund equity. Live trading only, and only while no other fund on this exchange uses the same quote currency.',
   kFactor: 'ATR multiplier controlling trigger sensitivity. Lower = more frequent trades on smaller moves. Higher = fewer trades, only on larger price swings',
   minInterval: 'Minimum wait time between consecutive buy orders to prevent over-trading during rapid price movement',
   maxInterval: 'Maximum time before placing another buy, even without a strong trigger signal',
-  tpRange: 'Take-profit target range. Sell orders are placed within this band above cost basis. In Auto mode, the range adjusts using completed cycles and streaming volatility samples.',
+  tpRange: 'Take-profit range above cost basis for the smallest bodies. Larger bodies multiply the range. Manual and recovery targets ignore it. In Auto mode, the range adjusts using completed take-profit sales and streaming volatility samples.',
   entryOffset: 'Basis points below the current best bid for limit buy entry. Higher values target a deeper discount but may fill less often',
   cautionScale: 'Scales down order size during high-volatility regimes. Lower values = more cautious sizing when markets are volatile',
   trendScale: 'Size multiplier for buys while the micro regime is TREND (strong up or down moves). 0 = no buys in TREND.',

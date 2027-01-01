@@ -18,16 +18,18 @@ function MinimumBuyLine({ minimumBuy, entryBlock, quoteCurrency }) {
   )
 }
 
-export default function EntryStatusCard({ healthMode, regimeMode, celestial, macroEnabled, maxCelestialBodies, macro, trendScale, entryBlock, minimumBuy, dailyBuy, quoteCurrency }) {
+export default function EntryStatusCard({ healthMode, regimeMode, entryMode, celestial, macroEnabled, maxCelestialBodies, macro, trendScale, entryBlock, minimumBuy, dailyBuy, quoteCurrency }) {
   const isTrend = regimeMode === 'TREND'
   const scaleNum = Number(trendScale)
   const trendBuys = isTrend && !Number.isNaN(scaleNum) && scaleNum > 0
+  // A ladder is not resized by Trend Scale. Only a scale of 0 stops it.
+  const isLadder = entryMode === 'ladder'
 
   const regimeDotClass = isTrend
-    ? (trendBuys ? 'bg-yellow-400' : 'bg-red-400')
+    ? (trendBuys ? (isLadder ? 'bg-green-400' : 'bg-yellow-400') : 'bg-red-400')
     : 'bg-green-400'
   const regimeStatusText = isTrend
-    ? (trendBuys ? `Reduced (${trendScale}×)` : 'Blocked')
+    ? (trendBuys ? (isLadder ? 'Allowed' : `Reduced (${trendScale}×)`) : 'Blocked')
     : 'Allowed'
 
   return (

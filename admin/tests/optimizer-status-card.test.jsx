@@ -58,6 +58,24 @@ describe('OptimizerStatusCard and optimizer panels', () => {
     expect(screen.queryByText('Recent Adjustments')).toBeNull()
   })
 
+  it('shows a dash for Fund equity when there is no reading', () => {
+    render(
+      <SizeOptimizerPanel
+        quoteCurrency="USDC"
+        sizeOptimizer={{
+          enabled: true,
+          totalCycleCount: 3,
+          lastKnownBalance: 0,
+          stats: { avgStepsUsed: 2, p90StepsUsed: 3 },
+          currentConfig: { baseSizeUsdc: 50, maxUsdcDeployed: 1000, maxCycleBuys: 5 },
+          adjustmentHistory: [],
+        }}
+      />
+    )
+    expect(screen.getByText('—')).toBeTruthy()
+    expect(screen.queryByText('$0.00')).toBeNull()
+  })
+
   it('renders SizeOptimizerPanel stats at >= 3 cycles with purple accent and white Fund equity', () => {
     const history = [
       { timestamp: 1700000001000, reason: 'oldest' },
@@ -119,8 +137,8 @@ describe('OptimizerStatusCard and optimizer panels', () => {
       expect(screen.getByText('1.25%')).toBeTruthy()
       expect(screen.getByText('3.50%')).toBeTruthy()
       expect(screen.getByText('0.20')).toBeTruthy()
-      expect(screen.getByText('Last eval: 1 cycle ago')).toBeTruthy()
-      expect(screen.getByText('2 cycles + 0 vol')).toBeTruthy()
+      expect(screen.getByText('Last eval: 1 sale ago')).toBeTruthy()
+      expect(screen.getByText('2 sales + 0 vol')).toBeTruthy()
       expect(screen.queryByText(/Observed Percentiles/)).toBeNull()
 
       const history = [
@@ -146,7 +164,7 @@ describe('OptimizerStatusCard and optimizer panels', () => {
         />,
       )
 
-      expect(screen.getByText('Observed Percentiles (1 cycle + 2 vol)')).toBeTruthy()
+      expect(screen.getByText('Observed Percentiles (1 sale + 2 vol)')).toBeTruthy()
       expect(screen.getByText('1.10%').className).toBe('text-cyan-400 font-mono')
       expect(screen.getByText('1.80%').className).toBe('text-cyan-400 font-mono')
       expect(screen.getByText('2.75%').className).toBe('text-cyan-400 font-mono')

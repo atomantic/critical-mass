@@ -77,6 +77,21 @@ describe('EntryStatusCard', () => {
     expect(screen.getByText('Ready')).toBeTruthy()
   })
 
+  it('renders Allowed with green dot for a ladder in TREND with trendScale > 0', () => {
+    const { container } = render(
+      <EntryStatusCard healthMode="ACTIVE" regimeMode="TREND" entryMode="ladder" trendScale={0.25} />
+    )
+    expect(screen.getByText('Allowed')).toBeTruthy()
+    expect(screen.queryByText(/Reduced/)).toBeNull()
+    expect(container.querySelector('.bg-green-400')).toBeTruthy()
+    expect(container.querySelector('.bg-yellow-400')).toBeNull()
+  })
+
+  it('renders Blocked for a ladder in TREND with trendScale 0', () => {
+    render(<EntryStatusCard healthMode="ACTIVE" regimeMode="TREND" entryMode="ladder" trendScale={0} />)
+    expect(screen.getByText('Blocked')).toBeTruthy()
+  })
+
   it('renders Reduced with yellow dot when regimeMode is TREND and trendScale > 0', () => {
     const { container } = render(
       <EntryStatusCard
