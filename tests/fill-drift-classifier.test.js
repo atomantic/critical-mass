@@ -216,10 +216,10 @@ describe('createFillDriftClassifier', () => {
     const orders = Array.from({ length: 8 }, (_, i) => ({ orderId: `ord-${i}` }));
     const result = await classifier.classify(orders, controller.signal);
 
-    // Only the first batch (3 orders) should have been launched; batch 2+ must not start.
-    assert.deepEqual(fetched, ['ord-0', 'ord-1', 'ord-2']);
-    assert.deepEqual(result.own.map((o) => o.orderId), ['ord-0', 'ord-1', 'ord-2']);
-    assert.deepEqual(result.unknown.map((o) => o.orderId), ['ord-3', 'ord-4', 'ord-5', 'ord-6', 'ord-7']);
+    // Aborting during ord-1 stops further dispatches immediately before ord-2+ start.
+    assert.deepEqual(fetched, ['ord-0', 'ord-1']);
+    assert.deepEqual(result.own.map((o) => o.orderId), ['ord-0', 'ord-1']);
+    assert.deepEqual(result.unknown.map((o) => o.orderId), ['ord-2', 'ord-3', 'ord-4', 'ord-5', 'ord-6', 'ord-7']);
 
     // Already-aborted signal launches zero lookups.
     fetched.length = 0;

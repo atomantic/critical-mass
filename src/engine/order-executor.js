@@ -27,7 +27,7 @@ const { createExecutorOrderState } = require('./executor-order-state');
 const { TAKER_BUY_STALE_MS, computeEntryBid, computeTakerBuy, fillUnitCost, newFillCost } = require('./executor-order-math');
 const { createEngineClientOrderId } = require('./engine-client-order-id');
 const { isAuthDeniedError } = require('./health-monitor');
-const { isIncomplete } = require('../adapters/base-adapter');
+const { isIncomplete, fetchOrdersByIds } = require('../adapters/base-adapter');
 
 /**
  * @typedef {import('../types').RegimeStrategyConfig} RegimeStrategyConfig
@@ -184,15 +184,13 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
   const lookupFailureLoggedAt = new Map();
 
   /**
-   * adapter.getOrder() that resolves null on failure — callers treat null as
-   * "unknown, keep tracking" — but leaves a rate-limited warning so a
-   * persistent auth/rate-limit/transport failure is not silent.
+   * Rate-limited warning logger for per-order lookup failures so persistent
+   * auth/rate-limit/transport failures are visible without flooding the log.
    * @param {string} orderId
    * @param {string} context - Short label for the call site (also the rate-limit key)
-   * @param {(error: Error) => void} [onError] - Retain the failed read when another consumer shares it
-   * @returns {Promise<any|null>}
+   * @param {any} err
    */
-  const lookupOrderOrNull = (orderId, context, onError) => adapter.getOrder(orderId).catch(err => {
+  const logLookupFailure = (orderId, context, err) => {
     const now = Date.now();
     if (now - (lookupFailureLoggedAt.get(context) || 0) >= LOOKUP_FAILURE_LOG_INTERVAL_MS) {
       lookupFailureLoggedAt.set(context, now);
@@ -202,6 +200,19 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
         error: err?.message || String(err),
       });
     }
+  };
+
+  /**
+   * adapter.getOrder() that resolves null on failure — callers treat null as
+   * "unknown, keep tracking" — but leaves a rate-limited warning so a
+   * persistent auth/rate-limit/transport failure is not silent.
+   * @param {string} orderId
+   * @param {string} context - Short label for the call site (also the rate-limit key)
+   * @param {(error: Error) => void} [onError] - Retain the failed read when another consumer shares it
+   * @returns {Promise<any|null>}
+   */
+  const lookupOrderOrNull = (orderId, context, onError) => adapter.getOrder(orderId).catch(err => {
+    logLookupFailure(orderId, context, err);
     onError?.(err);
     return null;
   });
@@ -993,23 +1004,23 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
       }
     }
 
-    const batchSize = 8;
-    for (let start = 0; start < needsPoll.length; start += batchSize) {
-      const batch = needsPoll.slice(start, start + batchSize);
-      const results = await Promise.all(batch.map(async ([orderId]) => {
-        let hasError = false;
-        let lookupError;
-        const status = await lookupOrderOrNull(orderId, 'pending-order fill poll', err => {
-          hasError = true;
-          lookupError = err;
-        });
-        return { status, hasError, lookupError };
-      }));
+    if (needsPoll.length > 0) {
+      const outcomes = await fetchOrdersByIds(adapter, needsPoll.map(([orderId]) => orderId), {
+        concurrency: 8,
+        context: 'pending-order fill poll',
+        onWarn: (msg, meta) => logger.warn(`⚠️ [${exchange}] ${msg} (${productId})`, meta),
+      });
 
-      for (const [index, [orderId, order]] of batch.entries()) {
-        const { status, hasError, lookupError } = results[index];
-        if (hasError) statuses.set(orderId, { lookupError });
-        else statuses.set(orderId, status);
+      for (const [orderId, order] of needsPoll) {
+        const outcome = outcomes.get(orderId);
+        let status = null;
+        if (outcome?.status === 'rejected') {
+          logLookupFailure(orderId, 'pending-order fill poll', outcome.reason);
+          statuses.set(orderId, { lookupError: outcome.reason });
+        } else {
+          status = outcome?.value ?? null;
+          statuses.set(orderId, status);
+        }
         if (!status) continue;
         polled++; // a non-null status proves the order-status REST path is alive
         if (pendingOrders.get(orderId) !== order) continue;
@@ -1707,17 +1718,20 @@ const createOrderExecutor = (exchange, config, adapter, productId, callbacks = {
     /** @type {Map<string, any>} */
     const fallbackStatuses = new Map();
     if (needsFallback.length > 0) {
-      let verifyIndex = 0;
-      const runVerifyWorker = async () => {
-        while (verifyIndex < needsFallback.length) {
-          const slot = needsFallback[verifyIndex++];
-          fallbackStatuses.set(slot.orderId, await lookupOrderOrNull(slot.orderId, 'ladder order verify'));
+      const outcomes = await fetchOrdersByIds(adapter, needsFallback.map(slot => slot.orderId), {
+        concurrency,
+        context: 'ladder order verify',
+        onWarn: (msg, meta) => logger.warn(`⚠️ [${exchange}] ${msg} (${productId})`, meta),
+      });
+      for (const slot of needsFallback) {
+        const outcome = outcomes.get(slot.orderId);
+        if (outcome?.status === 'rejected') {
+          logLookupFailure(slot.orderId, 'ladder order verify', outcome.reason);
+          fallbackStatuses.set(slot.orderId, null);
+        } else {
+          fallbackStatuses.set(slot.orderId, outcome?.value ?? null);
         }
-      };
-      const verifyWorkers = [];
-      const verifyWorkerCount = Math.min(concurrency, needsFallback.length);
-      for (let i = 0; i < verifyWorkerCount; i++) verifyWorkers.push(runVerifyWorker());
-      await Promise.all(verifyWorkers);
+      }
     }
 
     /** @type {AcceptedLadderSlot[]} */

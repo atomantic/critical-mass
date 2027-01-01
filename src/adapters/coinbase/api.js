@@ -645,12 +645,14 @@ const createCoinbaseAdapter = (keysPath = null, { sleep = defaultSleep, random =
         } catch {
           continue;
         }
+        const status = normalizeOrderStatus(order.status);
+        if (status === 'PARTIALLY_FILLED' && filledSize === 0) continue;
         seenOrderIds.add(id);
         orders.push({
           orderId: id,
           productId: order.product_id,
           side: order.side,
-          status: normalizeOrderStatus(order.status),
+          status,
           filledSize,
           filledValue: parseFloat(order.filled_value || 0),
           averageFilledPrice: parseFloat(order.average_filled_price || 0),

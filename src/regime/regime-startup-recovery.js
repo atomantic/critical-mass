@@ -26,7 +26,7 @@ const { tradeEvents } = require('../trade-events');
 const { backfillEngineStart: _backfillEngineStart } = require('../ledger/apy-calculator');
 const { roundAsset, roundPrice } = require('./volatility-utils');
 const { hasOrderExecution } = require('../engine/order-status');
-const { isIncomplete } = require('../adapters/base-adapter');
+const { isIncomplete, fetchOrdersByIds } = require('../adapters/base-adapter');
 const { fmtCurrency: fmtPrice, isOpenStatus, isFilledStatus, isCancelledStatus, isTerminalStatus, isOrderConfirmedAbsent } = require('../shared-utils');
 const { normalizeOrderStatusToFillData, isBuyAlreadyCommitted, isUnsettledBuyRow } = require('./regime-pure-helpers');
 const { restorePersistedCycleId, repairHistoricalFillAnnotations } = require('./regime-fill-annotations');
@@ -99,6 +99,37 @@ const createStartupRecovery = ({
   syncActiveCycleIdAfterRecalc, resyncLiveCycleCountersAfterRecalc,
 }) => {
   /**
+   * Batch-fetch order statuses via the shared helper and route per-order
+   * rejections through `lookupOrNull` so rate-limited warning logging stays
+   * identical to single-order lookups.
+   * @param {readonly (string|null|undefined)[]} orderIds
+   * @param {string} context
+   * @returns {Promise<Map<string, import('../types').OrderDetails|null>>}
+   */
+  const fetchOrdersOrNull = async (orderIds, context) => {
+    const outcomes = await fetchOrdersByIds(getAdapter(), orderIds, {
+      concurrency: STARTUP_ORDER_LOOKUP_BATCH_SIZE,
+      context,
+      onWarn: (msg, meta) => logger.warn(`⚠️ [${exchange}] ${msg}`, meta),
+    });
+    /** @type {Map<string, import('../types').OrderDetails|null>} */
+    const result = new Map();
+    for (const [orderId, outcome] of outcomes) {
+      result.set(
+        orderId,
+        await lookupOrNull(
+          'getOrder',
+          orderId,
+          outcome.status === 'rejected'
+            ? Promise.reject(outcome.reason)
+            : Promise.resolve(outcome.value ?? null),
+        ),
+      );
+    }
+    return result;
+  };
+
+  /**
    * Check for orders that filled while offline and return the initial
    * open-order snapshot plus whether this phase mutated exchange orders.
    * @returns {Promise<{entriesFilled: number, openOrders: import('../types').OpenOrder[], mutatedExchangeOrders: boolean}>}
@@ -116,16 +147,14 @@ const createStartupRecovery = ({
     // with many bodies (the 51-orphan ETHUSD case took ~25s on Gemini).
     const offlineBodies = positionState.celestialBodies || [];
     const bodiesToCheck = offlineBodies.filter(b => b.tpOrderId && !openOrderIds.has(b.tpOrderId));
-    const bodyStatuses = await Promise.all(
-      bodiesToCheck.map(b => lookupOrNull('getOrder', /** @type {string} */ (b.tpOrderId), getAdapter().getOrder(/** @type {string} */ (b.tpOrderId))))
-    );
-    const bodyStatusByOrderId = new Map(
-      bodiesToCheck.map((b, i) => [b.tpOrderId, bodyStatuses[i]])
+    const bodyStatusByOrderId = await fetchOrdersOrNull(
+      bodiesToCheck.map(b => b.tpOrderId),
+      'startup offline body TPs',
     );
 
     for (const body of [...offlineBodies]) {
       if (body.tpOrderId && !openOrderIds.has(body.tpOrderId)) {
-        const orderStatus = bodyStatusByOrderId.get(body.tpOrderId);
+        const orderStatus = bodyStatusByOrderId.get(body.tpOrderId) ?? null;
 
         // A cancel-for-replace whose booking failed before the restart (#670)
         // persisted the execution it knew about. Retry from that evidence when
@@ -233,17 +262,10 @@ const createStartupRecovery = ({
     // Check for entry orders that filled while offline
     const pendingEntries = getOrderExecutor().getPendingEntries();
     const absentPendingOrderIds = [...pendingEntries.keys()].filter(orderId => !openOrderIds.has(orderId));
-    /** @type {Map<string, import('../types').OrderDetails|null>} */
-    const pendingStatusByOrderId = new Map();
-    for (let start = 0; start < absentPendingOrderIds.length; start += STARTUP_ORDER_LOOKUP_BATCH_SIZE) {
-      const batch = absentPendingOrderIds.slice(start, start + STARTUP_ORDER_LOOKUP_BATCH_SIZE);
-      const statuses = await Promise.all(
-        batch.map(orderId => lookupOrNull('getOrder', orderId, getAdapter().getOrder(orderId)))
-      );
-      for (const [index, orderId] of batch.entries()) {
-        pendingStatusByOrderId.set(orderId, statuses[index]);
-      }
-    }
+    const pendingStatusByOrderId = await fetchOrdersOrNull(
+      absentPendingOrderIds,
+      'startup offline pending entries',
+    );
 
     for (const orderId of absentPendingOrderIds) {
       const orderStatus = pendingStatusByOrderId.get(orderId) ?? null;
@@ -519,28 +541,34 @@ const createStartupRecovery = ({
     // that already cleared on the exchange skip its partial-fill ingest path;
     // without this catch-up they would be purged below with no ledger record.
     const terminalSavedEntries = savedPendingEntries.filter(e => !allOpenIds.has(e.orderId));
-    // Prefetch statuses in parallel; handleOrderFill is still sequential
-    // since it mutates positionState.
-    /** @type {OfflineOrderLookup[]} */
-    const entryStatuses = await Promise.all(
-      terminalSavedEntries.map(e => getAdapter().getOrder(e.orderId).catch(err => ({ __err: err })))
+    // Prefetch statuses via batch-or-bounded helper; handleOrderFill is still
+    // sequential since it mutates positionState.
+    const entryOutcomes = await fetchOrdersByIds(
+      getAdapter(),
+      terminalSavedEntries.map(e => e.orderId),
+      {
+        concurrency: STARTUP_ORDER_LOOKUP_BATCH_SIZE,
+        context: 'startup saved entries',
+        onWarn: (msg, meta) => logger.warn(`⚠️ [${exchange}] ${msg}`, meta),
+      },
     );
     let caughtUpEntries = 0;
     // The reconcile sweep retries uncertain statuses and unsuccessful bookings.
     const failedCatchUpIds = new Set();
-    for (let i = 0; i < terminalSavedEntries.length; i++) {
-      const savedEntry = terminalSavedEntries[i];
-      const orderStatus = entryStatuses[i];
-      if (!orderStatus || orderStatus.__err) {
-        if (orderStatus?.__err) {
+    for (const savedEntry of terminalSavedEntries) {
+      const outcome = entryOutcomes.get(savedEntry.orderId);
+      if (!outcome || outcome.status === 'rejected' || !outcome.value) {
+        if (outcome?.status === 'rejected') {
+          const err = outcome.reason;
           logger.warn(
-            `⚠️ [${exchange}] Failed to catch up offline entry ${savedEntry.orderId.slice(0, 8)}: ${orderStatus.__err.message}`,
-            { orderId: savedEntry.orderId, error: orderStatus.__err.message }
+            `⚠️ [${exchange}] Failed to catch up offline entry ${savedEntry.orderId.slice(0, 8)}: ${err?.message ?? err}`,
+            { orderId: savedEntry.orderId, error: err?.message ?? String(err) }
           );
         }
         failedCatchUpIds.add(savedEntry.orderId);
         continue;
       }
+      const orderStatus = outcome.value;
       if (!isTerminalStatus(orderStatus)) {
         // The open-order snapshot and the individual status can race.
         failedCatchUpIds.add(savedEntry.orderId);
@@ -607,23 +635,29 @@ const createStartupRecovery = ({
     const terminalSavedLadder = savedLadderSnapshot.filter(o => !allOpenIds.has(o.orderId));
     const failedLadderCatchUpIds = new Set();
     if (terminalSavedLadder.length > 0) {
-      /** @type {OfflineOrderLookup[]} */
-      const ladderStatuses = await Promise.all(
-        terminalSavedLadder.map(o => getAdapter().getOrder(o.orderId).catch(err => ({ __err: err })))
+      const ladderOutcomes = await fetchOrdersByIds(
+        getAdapter(),
+        terminalSavedLadder.map(o => o.orderId),
+        {
+          concurrency: STARTUP_ORDER_LOOKUP_BATCH_SIZE,
+          context: 'startup ladder orders',
+          onWarn: (msg, meta) => logger.warn(`⚠️ [${exchange}] ${msg}`, meta),
+        },
       );
-      for (let i = 0; i < terminalSavedLadder.length; i++) {
-        const savedRung = terminalSavedLadder[i];
-        const orderStatus = ladderStatuses[i];
-        if (!orderStatus || orderStatus.__err) {
+      for (const savedRung of terminalSavedLadder) {
+        const outcome = ladderOutcomes.get(savedRung.orderId);
+        if (!outcome || outcome.status === 'rejected' || !outcome.value) {
           // Unknown status — keep the row rather than drop a possible fill;
           // the reconcile sweep re-polls it.
+          const errMessage = outcome?.status === 'rejected' ? outcome.reason?.message : undefined;
           logger.warn(
-            `⚠️ [${exchange}] Failed to check offline ladder rung ${savedRung.orderId.slice(0, 8)}: ${orderStatus?.__err?.message || 'no status'} — keeping it for the reconcile sweep`,
-            { orderId: savedRung.orderId, orderType: 'ladder_entry', error: orderStatus?.__err?.message }
+            `⚠️ [${exchange}] Failed to check offline ladder rung ${savedRung.orderId.slice(0, 8)}: ${errMessage || 'no status'} — keeping it for the reconcile sweep`,
+            { orderId: savedRung.orderId, orderType: 'ladder_entry', error: errMessage }
           );
           failedLadderCatchUpIds.add(savedRung.orderId);
           continue;
         }
+        const orderStatus = outcome.value;
         if (!isTerminalStatus(orderStatus)) {
           // Missing from the open-orders snapshot but not terminal (a
           // listing race) — keep it for the sweep, which re-arms live rungs.
@@ -820,21 +854,26 @@ const createStartupRecovery = ({
           bodiesNeedingLookup.push(body);
         }
       }
-      for (let start = 0; start < bodiesNeedingLookup.length; start += STARTUP_ORDER_LOOKUP_BATCH_SIZE) {
-        const batch = bodiesNeedingLookup.slice(start, start + STARTUP_ORDER_LOOKUP_BATCH_SIZE);
-        const results = await Promise.all(batch.map(async (body) => {
-          try {
-            const bodyStatus = await getAdapter().getOrder(/** @type {string} */ (body.tpOrderId));
-            return { body, bodyStatus, bodyLookupFailed: false };
-          } catch {
+      if (bodiesNeedingLookup.length > 0) {
+        const tpOutcomes = await fetchOrdersByIds(
+          getAdapter(),
+          bodiesNeedingLookup.map(body => body.tpOrderId),
+          {
+            concurrency: STARTUP_ORDER_LOOKUP_BATCH_SIZE,
+            context: 'startup body take-profits',
+            onWarn: (msg, meta) => logger.warn(`⚠️ [${exchange}] ${msg}`, meta),
+          },
+        );
+        for (const body of bodiesNeedingLookup) {
+          const outcome = tpOutcomes.get(/** @type {string} */ (body.tpOrderId));
+          if (!outcome || outcome.status === 'rejected') {
             // A failed lookup leaves tracking in place, a not-found one too:
             // the TP may have filled, and only the reconcile loop reads the
             // trade history before it re-places or books it.
-            return { body, bodyStatus: null, bodyLookupFailed: true };
+            bodyLookups.set(body, { bodyStatus: null, bodyLookupFailed: true });
+          } else {
+            bodyLookups.set(body, { bodyStatus: outcome.value, bodyLookupFailed: false });
           }
-        }));
-        for (const { body, bodyStatus, bodyLookupFailed } of results) {
-          bodyLookups.set(body, { bodyStatus, bodyLookupFailed });
         }
       }
 
@@ -1160,26 +1199,22 @@ const createStartupRecovery = ({
    */
   const recoverRetiredTps = async (orderIds) => {
     let bookedAny = false;
-    for (let start = 0; start < orderIds.length; start += STARTUP_ORDER_LOOKUP_BATCH_SIZE) {
-      const batch = orderIds.slice(start, start + STARTUP_ORDER_LOOKUP_BATCH_SIZE);
-      const statuses = await Promise.all(batch.map(orderId =>
-        lookupOrNull('getOrder', orderId, getAdapter().getOrder(orderId))));
-      for (const [index, orderId] of batch.entries()) {
-        const status = statuses[index];
-        const attempts = (owedRetiredTps.get(orderId) ?? 0) + 1;
-        if (status || attempts >= RETIRED_TP_LOOKUP_ATTEMPTS) owedRetiredTps.delete(orderId);
-        else owedRetiredTps.set(orderId, attempts);
-        if (!status || !isTerminalStatus(status) || !hasOrderExecution(status)) continue;
-        const bookedSize = fillLedger.getSellBooking(orderId)?.bookedSize ?? 0;
-        if (status.filledSize > 0 && status.filledSize <= bookedSize + 1e-9
-          && !fillLedger.getUnbookedSellFills(orderId).length) continue;
-        bookedAny = true;
-        try {
-          await handleOrderFill(normalizeOrderStatusToFillData(orderId, 'sell', status));
-        } catch (err) {
-          logger.error(`❌ [${exchange}] Retired TP ${orderId.slice(0, 8)} offline fill recovery failed: ${err.message}`,
-            { orderId, orderType: 'retired_tp', error: err.message });
-        }
+    const statusesById = await fetchOrdersOrNull(orderIds, 'startup retired TPs');
+    for (const orderId of orderIds) {
+      const status = statusesById.get(orderId) ?? null;
+      const attempts = (owedRetiredTps.get(orderId) ?? 0) + 1;
+      if (status || attempts >= RETIRED_TP_LOOKUP_ATTEMPTS) owedRetiredTps.delete(orderId);
+      else owedRetiredTps.set(orderId, attempts);
+      if (!status || !isTerminalStatus(status) || !hasOrderExecution(status)) continue;
+      const bookedSize = fillLedger.getSellBooking(orderId)?.bookedSize ?? 0;
+      if (status.filledSize > 0 && status.filledSize <= bookedSize + 1e-9
+        && !fillLedger.getUnbookedSellFills(orderId).length) continue;
+      bookedAny = true;
+      try {
+        await handleOrderFill(normalizeOrderStatusToFillData(orderId, 'sell', status));
+      } catch (err) {
+        logger.error(`❌ [${exchange}] Retired TP ${orderId.slice(0, 8)} offline fill recovery failed: ${err.message}`,
+          { orderId, orderType: 'retired_tp', error: err.message });
       }
     }
     return bookedAny;

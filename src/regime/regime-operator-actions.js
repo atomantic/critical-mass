@@ -25,7 +25,8 @@
  */
 
 const { trackPendingWrite } = require('../storage/pending-writes');
-const { mapWithConcurrency, mapWithConcurrencySettled } = require('../concurrency');
+const { mapWithConcurrencySettled } = require('../concurrency');
+const { fetchOrdersByIds } = require('../adapters/base-adapter');
 const { getQuoteCurrency } = require('../config/config-utils');
 const { LIFECYCLE } = require('./regime-state-store');
 const { classifyBodyTpCancellation } = require('../engine/cancellation-result');
@@ -363,18 +364,34 @@ const createOperatorActions = ({
     // Capture target pricing before any TP cancellation clears it.
     const targetBefore = { tpPrice: target.tpPrice, avgPrice: target.avgPrice };
 
-    // Phase 1: Bounded-parallel getOrder partial-fill checks for orders not pre-fetched.
+    // Phase 1: Batch-or-bounded-parallel order partial-fill checks for orders not pre-fetched.
     const orderStatuses = new Map(prefetchedOrders || []);
     const bodiesToCheck = [...eligibleSources, target].filter(
       (b) => b.tpOrderId && !orderStatuses.has(b.tpOrderId)
     );
     if (bodiesToCheck.length > 0) {
-      const checked = await mapWithConcurrency(bodiesToCheck, concurrency, async (b) => ({
-        orderId: b.tpOrderId,
-        status: await lookupOrNull('getOrder', b.tpOrderId, getAdapter().getOrder(b.tpOrderId)),
-      }));
-      for (const { orderId, status } of checked) {
-        orderStatuses.set(orderId, status);
+      const outcomes = await fetchOrdersByIds(
+        getAdapter(),
+        bodiesToCheck.map((b) => /** @type {string} */ (b.tpOrderId)),
+        {
+          concurrency,
+          context: 'batch body rollup',
+          onWarn: (msg, meta) => logger.warn(`⚠️ [${exchange}] ${msg}`, meta),
+        }
+      );
+      for (const b of bodiesToCheck) {
+        const orderId = /** @type {string} */ (b.tpOrderId);
+        const outcome = outcomes.get(orderId);
+        orderStatuses.set(
+          orderId,
+          await lookupOrNull(
+            'getOrder',
+            orderId,
+            outcome?.status === 'rejected'
+              ? Promise.reject(outcome.reason)
+              : Promise.resolve(outcome?.value ?? null),
+          ),
+        );
       }
     }
 
