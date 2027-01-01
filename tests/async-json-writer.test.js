@@ -337,12 +337,13 @@ describe('createAsyncJsonWriter', () => {
       track: (p) => Promise.resolve(p),
       log() {},
       isMaintenanceActive: () => false,
-      flushers: [['quotes', () => quotes.flush()], ['held', () => held.flush()]],
+      flushers: [['quotes', () => quotes.flush()]],
     });
     const upDipLife = upDipLifecycle({
       upDipPaper: paper,
       upDipShadow: null,
       upDipSwing: null,
+      upDipHeld: held,
       cryptocomCandles: { start() {}, stop() {} },
     }, () => false);
     const monLife = monitorLifecycle('Arbitrage', monitor, () => false);

@@ -166,12 +166,9 @@ const createFeature = (ctx, built) => {
     }),
     ...updownLifecycle(updownService, {
       isMaintenanceActive, track, log,
-      flushers: [
-        ...(typeof appQuotes?.flush === 'function' ? [/** @type {const} */ (['UpDown app quotes', () => appQuotes.flush()])] : []),
-        ...(typeof upDipHeld?.flush === 'function' ? [/** @type {const} */ (['UpDown held contract', () => upDipHeld.flush()])] : []),
-      ],
+      flushers: typeof appQuotes?.flush === 'function' ? [/** @type {const} */ (['UpDown app quotes', () => appQuotes.flush()])] : [],
     }),
-    consumers: [upDipLifecycle({ upDipPaper, upDipShadow, upDipSwing, cryptocomCandles }, isMaintenanceActive)],
+    consumers: [upDipLifecycle({ upDipPaper, upDipShadow, upDipSwing, upDipHeld, cryptocomCandles }, isMaintenanceActive)],
     health: () => summarizeUpDown(updownService.getHealthStatus()),
   };
 };
