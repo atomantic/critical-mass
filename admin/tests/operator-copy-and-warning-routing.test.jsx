@@ -17,6 +17,7 @@ import {
   scrubOperatorErrorText,
 } from '../src/utils/formatOperatorError.mjs'
 import { formatDroppedFieldLabel, formatLayoutConflictSummary } from '../src/utils/backupCompatibilityFormat.mjs'
+import { describeMutationFailure } from '../src/utils/apiClient'
 import { isBackgroundSystemWarning, tradeEventToToast } from '../src/utils/tradeEventToToast.mjs'
 import { fakeRealtime } from './fixtures/fakeRealtime'
 import { jsonReply, mockApi } from './fixtures/vitestApi'
@@ -325,8 +326,35 @@ describe('formatOperatorError, formatOperatorReason, and formatOperatorAction', 
       'Crypto.com rate-limited the request. Wait a moment and try again.',
     )
     expect(formatOperatorErrorText('Coinbase API 503: Service Unavailable', { exchange: 'coinbase' })).toBe(
+      'Coinbase is temporarily unavailable.',
+    )
+    expect(formatOperatorErrorText('Coinbase API 503: Service Unavailable', { exchange: 'coinbase', allowRetry: true })).toBe(
       'Coinbase is temporarily unavailable. Wait a moment and try again.',
     )
+  })
+
+  it('preserves refresh-before-retry guidance without contradictory retry advice when describeMutationFailure formats exchange 5xx errors', () => {
+    const message = describeMutationFailure(
+      { status: 503, error: 'Gemini API 503: Service Unavailable' },
+      'Failed',
+      { exchange: 'gemini' },
+    )
+    expect(message).toBe(
+      'Gemini is temporarily unavailable. The request may have been applied; refresh status before retrying.',
+    )
+    expect(message).not.toMatch(/wait a moment and try again/i)
+    expect(message).not.toContain('Gemini API 503')
+
+    // Even if a caller passes allowRetry: true, mutation failures never emit blind retry advice
+    const guarded = describeMutationFailure(
+      { status: 502, error: 'Coinbase API 502: Bad Gateway' },
+      'Failed',
+      { exchange: 'coinbase', allowRetry: true },
+    )
+    expect(guarded).toBe(
+      'Coinbase is temporarily unavailable. The request may have been applied; refresh status before retrying.',
+    )
+    expect(guarded).not.toMatch(/wait a moment and try again/i)
   })
 
   it('humanizes known and unknown backup droppedFields and layoutConflicts safely', () => {

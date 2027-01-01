@@ -25,7 +25,7 @@ function getConnectionResult(testResult, exchangeName, exchange) {
   if (!testResult.success) {
     const rawError = typeof testResult.error === 'string' ? testResult.error.trim() : ''
     const scrubbedRaw = scrubOperatorErrorText(rawError)
-    const formattedError = rawError ? formatOperatorErrorText(rawError, { exchange }) : ''
+    const formattedError = rawError ? formatOperatorErrorText(rawError, { exchange, allowRetry: true }) : ''
     const technicalDetail = scrubbedRaw && formattedError && formattedError !== scrubbedRaw
       ? scrubbedRaw
       : null
@@ -567,6 +567,8 @@ function KeysConfig({ exchange, funds = [], onSave, onDelete, onStatusRefresh })
             <StatusAlert
               tone="error"
               variant="banner"
+              role="group"
+              aria-label="Connection test result"
               className="mt-4"
               action={connectionResult.technicalDetail && (
                 <Button

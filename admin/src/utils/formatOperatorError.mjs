@@ -321,7 +321,7 @@ export function formatOperatorError(rawError, {
  * default operator views.
  *
  * @param {string | null | undefined} rawError
- * @param {{ exchange?: string }} [options]
+ * @param {{ exchange?: string, allowRetry?: boolean }} [options]
  * @returns {string}
  */
 function rewriteSegmentTransportError(part, exchange) {
@@ -338,7 +338,7 @@ function rewriteSegmentTransportError(part, exchange) {
   return part
 }
 
-function formatExchangeApiHttpError(text, exchange) {
+function formatExchangeApiHttpError(text, exchange, { allowRetry = false } = {}) {
   const match = text.match(EXCHANGE_API_HTTP_ERROR_RE)
   if (!match) return null
   const [, matchedName, statusStr, detail = ''] = match
@@ -358,19 +358,21 @@ function formatExchangeApiHttpError(text, exchange) {
     return `${exchangeName} rate-limited the request. Wait a moment and try again.`
   }
   if (status >= 500 && status <= 599) {
-    return `${exchangeName} is temporarily unavailable. Wait a moment and try again.`
+    return allowRetry
+      ? `${exchangeName} is temporarily unavailable. Wait a moment and try again.`
+      : `${exchangeName} is temporarily unavailable.`
   }
   return null
 }
 
-export function formatOperatorErrorText(rawError, { exchange } = {}) {
+export function formatOperatorErrorText(rawError, { exchange, allowRetry = false } = {}) {
   const trimmed = scrubOperatorErrorText(rawError)
   if (!trimmed) return ''
   if (isTransportError(trimmed)) {
     const { headline, summary } = formatOperatorError(trimmed, { exchange })
     return `${headline}. ${summary}`
   }
-  const exchangeApiError = formatExchangeApiHttpError(trimmed, exchange)
+  const exchangeApiError = formatExchangeApiHttpError(trimmed, exchange, { allowRetry })
   if (exchangeApiError) return exchangeApiError
   const parts = trimmed.split(/\.\s+/)
   const rewritten = parts.map(part => rewriteSegmentTransportError(part, exchange))

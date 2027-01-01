@@ -82,7 +82,7 @@ export const apiDelete = (url, opts) => apiRequest('DELETE', url, opts)
 // already have been applied upstream so operators refresh status before retrying.
 export const describeMutationFailure = (result, fallback = 'Request failed', options) => {
   const rawReason = result?.error || fallback
-  const reason = formatOperatorErrorText(rawReason, options) || fallback
+  const reason = formatOperatorErrorText(rawReason, { ...options, allowRetry: false }) || fallback
   if (result?.status === 0) {
     if (REFRESH_BEFORE_RETRY_RE.test(reason)) return reason
     return `${reason.replace(/\.+$/, '')}. The request may have reached the server; refresh status before retrying.`

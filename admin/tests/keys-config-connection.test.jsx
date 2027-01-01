@@ -333,16 +333,43 @@ it('formats raw adapter errors on failed saved-key test, announces formatted cop
   expect(screen.queryByText('Coinbase API 401: Unauthorized')).toBeNull()
 
   // Screen-reader live region announces the formatted operator message, not the raw backend string
-  const srAlert = document.querySelector('[role="alert"].sr-only')
-  await waitFor(() => expect(srAlert.textContent).toBe(`Connection failed ${expectedMessage}`))
+  const populatedAlerts = () => screen.getAllByRole('alert').filter(el => el.textContent.trim().length > 0)
+  await waitFor(() => expect(populatedAlerts()).toHaveLength(1))
+  const [srAlert] = populatedAlerts()
+  expect(srAlert.className).toContain('sr-only')
+  expect(srAlert.textContent).toBe(`Connection failed ${expectedMessage}`)
   expect(srAlert.textContent).not.toContain('Coinbase API 401')
 
-  // Technical details toggle is collapsed by default and reveals raw error when expanded
+  // Visible styled result container is non-live (role="group") so the error is not announced twice
+  const resultGroup = screen.getByRole('group', { name: 'Connection test result' })
+  expect(resultGroup.textContent).toContain('Connection failed')
+  expect(resultGroup.textContent).toContain(expectedMessage)
+
+  // Technical details toggle is collapsed by default, remains accessible, and reveals raw error without duplicating alerts
   const toggle = screen.getByRole('button', { name: 'Technical details' })
   expect(toggle.getAttribute('aria-expanded')).toBe('false')
   fireEvent.click(toggle)
   expect(toggle.getAttribute('aria-expanded')).toBe('true')
   expect(screen.getByText('Coinbase API 401: Unauthorized')).toBeTruthy()
+  expect(populatedAlerts()).toHaveLength(1)
+  expect(populatedAlerts()[0].textContent).toBe(`Connection failed ${expectedMessage}`)
+})
+
+it('includes safe retry guidance on read-only connection test 5xx failures', async () => {
+  mockApi(['GET /api/gemini/keys', 'POST /api/gemini/test-connection'], async url => Response.json(
+    url.endsWith('/keys')
+      ? { configured: true, fields: { apiKey: true, apiSecret: true } }
+      : { success: false, error: 'Gemini API 503: Service Unavailable' },
+    { status: url.endsWith('/keys') ? 200 : 503 },
+  ))
+
+  render(<KeysConfig exchange="gemini" funds={[]} />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Test Connection' }))
+
+  expect(await screen.findByText('Gemini is temporarily unavailable. Wait a moment and try again.')).toBeTruthy()
+  const populatedAlerts = () => screen.getAllByRole('alert').filter(el => el.textContent.trim().length > 0)
+  await waitFor(() => expect(populatedAlerts()).toHaveLength(1))
+  expect(populatedAlerts()[0].textContent).toBe('Connection failed Gemini is temporarily unavailable. Wait a moment and try again.')
 })
 
 it('formats raw transport errors with exchange context and omits Technical details when error is already plain language', async () => {
