@@ -29,7 +29,7 @@ describe('getEntryGate', () => {
       tailEvents: { canPlaceEntry: () => ({ allowed: true }), isScalingDisabled: () => ({ disabled: true }) },
       riskManager: createRiskManager('coinbase', config, 'BTC-USD'),
     });
-    const open = { assetCapReached: false, capitalCapReached: false, insufficientFundsUntil: null, rejectedUntil: null, macroPaused: false, scalingDisabled: false, spacingHold: null, ladderHistoryPending: false, maxIntervalMs: 1, dailyBuy: null, minimumBuy: null, sizeIsZero: false, ladderHold: null, singleOrders: true };
+    const open = { assetCapReached: false, capitalCapReached: false, insufficientFundsUntil: null, rejectedUntil: null, macroPaused: false, scalingDisabled: false, spacingHold: null, ladderHistoryPending: false, maxIntervalMs: 1, dailyBuy: null, minimumBuy: null, sizeIsZero: false, ladderHold: null, singleOrders: true, insufficientFunds: false };
     assert.deepEqual(api.getEntryGate(), open);
 
     Object.assign(positionState, { cycleBuys: 1, totalAsset: 10, totalCostBasis: 500 });

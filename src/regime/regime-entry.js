@@ -1030,6 +1030,9 @@ const createEntryEvaluator = ({
         || (singleOrders && positionSizer.getRegimeScale(regimeDetector.getMode()) === 0),
       // Why the last ladder plan placed nothing, while that answer is fresh and no rungs rest.
       ladderHold: !hasRestingLadder && !singleOrders && ladderHold && ladderHold.until > Date.now() ? ladderHold : null,
+      // A paced ladder waits for the next wallet reading without arming the cooldown.
+      insufficientFunds: isLadder && !hasRestingLadder && cashPacing.isPacing()
+        && (cashPacing.getSpendable() ?? Infinity) < minSize,
       insufficientFundsUntil: insufficientFundsCooldownUntil > Date.now() ? insufficientFundsCooldownUntil : null,
       rejectedUntil: rejectionCooldownUntil > Date.now() ? rejectionCooldownUntil : null,
       // The reactive maximum wait in force (Cash Pacing may stretch it).
