@@ -2,12 +2,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { BrowserRouter } from '../src/lib/router'
+import * as chartMath from '../src/lib/chart-math'
 import { TooltipContent } from '../src/components/charts/primitives/Tooltip'
 import { CartesianChart } from '../src/components/charts/primitives/CartesianChart'
 import BTCPriceChart from '../src/components/charts/BTCPriceChart'
 import ScorecardAnalysis from '../src/components/updown/ScorecardAnalysis'
 import PriceChart from '../src/components/updown/PriceChart'
 import { mockApi, scorecardRoute } from './fixtures/vitestApi'
+
+vi.mock('../src/lib/chart-math', { spy: true })
 
 const candles = vi.hoisted(() => ({ chartData: [] }))
 vi.mock('../src/hooks/useCandleData', () => ({
@@ -521,6 +524,111 @@ describe('CartesianChart', () => {
       />,
     )
     expect(hiddenFormatter).not.toHaveBeenCalled()
+  })
+
+  it('skips linePath and SVG path nodes for transparent non-area series while preserving default-stroke series', () => {
+    stubBox(400, 200)
+    const data = [{ t: 'a', a: 10, b: 20, c: 30, d: 40 }, { t: 'b', a: 15, b: 25, c: 35, d: 45 }]
+    vi.mocked(chartMath.linePath).mockClear()
+    const { container, rerender } = render(
+      <CartesianChart
+        data={data}
+        height={200}
+        series={[
+          { dataKey: 'a', stroke: 'transparent' },
+          { dataKey: 'b', stroke: 'none' },
+          { dataKey: 'c', strokeWidth: 0 },
+        ]}
+      />,
+    )
+    expect(chartMath.linePath).not.toHaveBeenCalled()
+    expect(container.querySelectorAll('.series')).toHaveLength(0)
+    expect(container.querySelectorAll('.series-line')).toHaveLength(0)
+    expect(container.querySelectorAll('svg.cartesian-chart g.series path')).toHaveLength(0)
+
+    // Omitting stroke falls back to DEFAULT_COLOR and still renders its path.
+    rerender(
+      <CartesianChart
+        data={data}
+        height={200}
+        series={[
+          { dataKey: 'a', stroke: 'transparent' },
+          { dataKey: 'd' },
+        ]}
+      />,
+    )
+    expect(chartMath.linePath).toHaveBeenCalledTimes(1)
+    expect(container.querySelectorAll('.series-line')).toHaveLength(1)
+    const visiblePath = container.querySelector('.series-line path')
+    expect(visiblePath).toBeTruthy()
+    expect(visiblePath.getAttribute('stroke')).toBe('#3182bd')
+  })
+
+  it('preserves hover tooltips, keyboard announcements, active dots, y-axis domains, and legend items for transparent series', () => {
+    stubBox(400, 200)
+    const data = [
+      { t: '10:00', close: 100, buyVolume: 200 },
+      { t: '10:01', close: 150, buyVolume: 250 },
+    ]
+    const { container } = render(
+      <CartesianChart
+        data={data}
+        height={200}
+        xAxis={{ dataKey: 't' }}
+        tooltip={{}}
+        legend={{}}
+        series={[
+          { dataKey: 'close', name: 'Coinbase', stroke: 'transparent' },
+          { dataKey: 'buyVolume', name: 'Buy', stroke: 'transparent' },
+        ]}
+      />,
+    )
+
+    expect(container.querySelectorAll('.series')).toHaveLength(0)
+
+    // Y-axis domain reflects transparent series values (0..250).
+    const [, yAxis] = axes(container)
+    expect(tickLabels(yAxis)).toContain('250')
+
+    // Legend includes transparent series entries.
+    expect([...container.querySelectorAll('.chart-legend li')].map((li) => li.textContent)).toEqual(['Buy', 'Coinbase'])
+
+    // Hover populates tooltip rows and active dots.
+    const overlay = container.querySelector('rect.overlay')
+    fireEvent.mouseMove(overlay, { clientX: 330, clientY: 20 })
+    expect(container.querySelector('.chart-tooltip p').textContent).toBe('10:01')
+    expect(tooltipRows(container)).toEqual(['Buy : 250', 'Coinbase : 150'])
+    expect(container.querySelectorAll('circle.active-dot')).toHaveLength(2)
+
+    // Keyboard navigation announces transparent series values.
+    fireEvent.mouseLeave(overlay)
+    const svg = screen.getByRole('application')
+    fireEvent.keyDown(svg, { key: 'ArrowRight' })
+    expect(container.querySelector('[aria-live="polite"]').textContent).toBe('10:00, Buy : 200, Coinbase : 100')
+    expect(container.querySelectorAll('circle.active-dot')).toHaveLength(2)
+  })
+
+  it('renders area path without stroke path for transparent-stroke area series', () => {
+    stubBox(400, 200)
+    const data = [{ v: 10 }, { v: 25 }, { v: 15 }]
+    vi.mocked(chartMath.linePath).mockClear()
+    vi.mocked(chartMath.areaPath).mockClear()
+    const { container } = render(
+      <CartesianChart
+        data={data}
+        height={200}
+        series={[{ type: 'area', dataKey: 'v', stroke: 'transparent', fill: '#10b981', fillOpacity: 0.4 }]}
+      />,
+    )
+    expect(chartMath.areaPath).toHaveBeenCalledTimes(1)
+    expect(chartMath.linePath).not.toHaveBeenCalled()
+    const areaGroup = container.querySelector('.series-area')
+    expect(areaGroup).toBeTruthy()
+    const paths = areaGroup.querySelectorAll('path')
+    expect(paths).toHaveLength(1)
+    expect(paths[0].getAttribute('fill')).toBe('#10b981')
+    expect(paths[0].getAttribute('stroke')).toBe('none')
+    expect(paths[0].getAttribute('d')).toBeTruthy()
   })
 })
 
