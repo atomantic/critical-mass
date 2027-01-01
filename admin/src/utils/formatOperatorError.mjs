@@ -77,7 +77,7 @@ const REGIME_HEALTH_TOASTS = {
 const UNDERSCORE_TOKEN_RE = /^[a-z0-9]+(?:_[a-z0-9]+)+$/i
 const KEBAB_TOKEN_RE = /^[a-z0-9]+(?:-[a-z0-9]+)+$/
 
-export const REDACTED_VALUE = '[REDACTED]'
+const REDACTED_VALUE = '[REDACTED]'
 
 // Matches V8 stack frames so raw paths/frames never surface in operator copy.
 const STACK_FRAMES_RE = /\r?\n[ \t]*at [^\n]*(?:\D:\d+:\d+|\.[cm]?[jt]sx?:\d+|<anonymous>|\(native|\(index \d+)\)?[ \t\r]*(?:\n[\s\S]*)?$/

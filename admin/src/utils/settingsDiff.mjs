@@ -23,7 +23,7 @@ export function formatSecretTransition({ hasSaved = false, entered = false, clea
  * @param {{ input?: string, type?: string, options?: Array<{ value: unknown, label: string }>, emptyLabel?: string }} [meta]
  * @returns {string}
  */
-export function formatSettingDiffValue(value, meta = {}) {
+function formatSettingDiffValue(value, meta = {}) {
   const emptyLabel = meta.emptyLabel ?? 'Not set'
   if (value === null || value === undefined || value === '') return emptyLabel
   if (typeof value === 'boolean' || meta.type === 'boolean') return value ? 'On' : 'Off'
