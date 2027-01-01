@@ -148,6 +148,128 @@ describe('Alert card memoization', () => {
     expect(screen.getByTestId('tick').textContent).toBe('3')
     expect(counts).toEqual({ opportunity: 1, venue: 1, sentinel: 1 })
   })
+
+  it('preserves VirtualizedList and SentinelAlertCard memoization in SentinelDashboard across unchanged polls and showDismissed toggles, while propagating feed enabled changes', async () => {
+    let now = Date.UTC(2026, 0, 1, 3, 0, 0)
+    vi.spyOn(Date, 'now').mockImplementation(() => now)
+
+    const socket = fakeRealtime({ shared: true, startConnected: true })
+    const alerts = [
+      makeSentinelAlert(0, { source: 'Market News' }),
+      makeSentinelAlert(1, { source: 'Macro Desk' }),
+      makeSentinelAlert(2, { source: 'Market News', dismissed: true }),
+    ]
+    let status = {
+      running: true,
+      config: {
+        enabled: true,
+        feeds: [
+          { name: 'Market News', url: 'https://news.example/rss', enabled: true },
+          { name: 'Macro Desk', url: 'https://macro.example/rss', enabled: true },
+        ],
+      },
+      pollCount: 5,
+      totalAlerts: alerts.length,
+      activeAlerts: 2,
+      undismissedAlerts: 2,
+      criticalAlerts: 1,
+      warningAlerts: 1,
+      alertRevision: 1,
+      alertEpoch: 'epoch-1',
+    }
+
+    mockApi([
+      'GET /api/sentinel/status',
+      'GET /api/sentinel/alerts?limit=50',
+    ], async (url) => {
+      if (url === '/api/sentinel/status') return Response.json(JSON.parse(JSON.stringify(status)))
+      if (url.startsWith('/api/sentinel/alerts')) {
+        return Response.json({
+          items: alerts,
+          total: alerts.length,
+          alertRevision: 1,
+          alertEpoch: 'epoch-1',
+        })
+      }
+      return Response.json({ success: true })
+    })
+
+    const listRenders = { active: 0, dismissed: 0 }
+    const cardRenders = new Map()
+    const origListType = VirtualizedList.type
+    const origCardType = SentinelAlertCard.type
+    vi.spyOn(VirtualizedList, 'type').mockImplementation((props) => {
+      if (props.ariaLabel === 'Undismissed alerts') listRenders.active += 1
+      else if (props.ariaLabel === 'Dismissed alerts') listRenders.dismissed += 1
+      return origListType(props)
+    })
+    vi.spyOn(SentinelAlertCard, 'type').mockImplementation((props) => {
+      cardRenders.set(props.alert.id, (cardRenders.get(props.alert.id) ?? 0) + 1)
+      return origCardType(props)
+    })
+
+    render(<SentinelDashboard />)
+    await screen.findByText('Sentinel Alert #0')
+    await screen.findByText('Polls: 5')
+    expect(screen.getAllByRole('button', { name: 'Pause feed' })).toHaveLength(2)
+
+    const baselineListActive = listRenders.active
+    const baselineCard0 = cardRenders.get('sent-0') ?? 0
+    const baselineCard1 = cardRenders.get('sent-1') ?? 0
+    expect(baselineListActive).toBeGreaterThan(0)
+    expect(baselineCard0).toBeGreaterThan(0)
+    expect(baselineCard1).toBeGreaterThan(0)
+
+    // Unchanged status polls return fresh status.config.feeds objects with identical fields.
+    for (const nextPollCount of [6, 7]) {
+      status = { ...status, pollCount: nextPollCount }
+      now += 3000
+      await act(async () => {
+        socket.emit('sentinel:status', { pollCount: nextPollCount, alertRevision: 1, alertEpoch: 'epoch-1' })
+      })
+      await screen.findByText(`Polls: ${nextPollCount}`)
+    }
+
+    expect(listRenders.active).toBe(baselineListActive)
+    expect(cardRenders.get('sent-0')).toBe(baselineCard0)
+    expect(cardRenders.get('sent-1')).toBe(baselineCard1)
+
+    // Toggling showDismissed must not re-render the active VirtualizedList or its alert cards.
+    fireEvent.click(screen.getByRole('button', { name: 'Show 1 dismissed alert' }))
+    await screen.findByText('Sentinel Alert #2')
+    expect(listRenders.active).toBe(baselineListActive)
+    expect(cardRenders.get('sent-0')).toBe(baselineCard0)
+    expect(cardRenders.get('sent-1')).toBe(baselineCard1)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Hide 1 dismissed alert' }))
+    expect(screen.queryByText('Sentinel Alert #2')).toBeNull()
+    expect(listRenders.active).toBe(baselineListActive)
+    expect(cardRenders.get('sent-0')).toBe(baselineCard0)
+    expect(cardRenders.get('sent-1')).toBe(baselineCard1)
+
+    // A subsequent status poll with a changed feed enabled flag updates only the affected card.
+    status = {
+      ...status,
+      pollCount: 8,
+      config: {
+        ...status.config,
+        feeds: [
+          { name: 'Market News', url: 'https://news.example/rss', enabled: false },
+          { name: 'Macro Desk', url: 'https://macro.example/rss', enabled: true },
+        ],
+      },
+    }
+    now += 3000
+    await act(async () => {
+      socket.emit('sentinel:status', { pollCount: 8, alertRevision: 1, alertEpoch: 'epoch-1' })
+    })
+    await screen.findByText('Polls: 8')
+
+    expect(screen.getByTitle('Resume Market News feed').textContent).toBe('Resume feed')
+    expect(screen.getByTitle('Pause Macro Desk feed').textContent).toBe('Pause feed')
+    expect(cardRenders.get('sent-0')).toBe(baselineCard0 + 1)
+    expect(cardRenders.get('sent-1')).toBe(baselineCard1)
+  })
 })
 
 describe('Alert list virtualization in ArbitrageDashboard and SentinelDashboard', () => {
