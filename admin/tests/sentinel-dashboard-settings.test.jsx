@@ -214,7 +214,11 @@ describe('Sentinel dashboard settings', () => {
     await openSettings()
     change('Info', 'New keyword')
     let finishWrite
-    write.mockImplementationOnce(() => new Promise(resolve => { finishWrite = resolve }))
+    write.mockImplementationOnce(() => {
+      const { promise, resolve } = Promise.withResolvers()
+      finishWrite = resolve
+      return promise
+    })
     fireEvent.click(button('Disable service'))
 
     for (const name of ['Poll Interval', 'Poll Interval unit', 'Max Alerts Retained', 'AI Classification', 'Max AI Classifications / Hour', 'Critical', 'Warning', 'Info']) {

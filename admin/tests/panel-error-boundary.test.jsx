@@ -83,6 +83,36 @@ describe('PanelErrorBoundary', () => {
     expect(consoleError).toHaveBeenCalled()
   })
 
+  it('collapses Technical details when a retried panel throws the exact same error message again', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    let attempts = 0
+
+    function SameErrorPanel() {
+      attempts += 1
+      throw new Error('Identical panel failure')
+    }
+
+    render(
+      <PanelErrorBoundary title="Risk limits">
+        <SameErrorPanel />
+      </PanelErrorBoundary>,
+    )
+
+    const initialAttempts = attempts
+    const toggle = screen.getByRole('button', { name: 'Technical details' })
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+
+    fireEvent.click(toggle)
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    expect(screen.getByText('Identical panel failure')).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry panel' }))
+    expect(attempts).toBeGreaterThan(initialAttempts)
+    expect(screen.getByText('Risk limits unavailable')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Technical details' }).getAttribute('aria-expanded')).toBe('false')
+    expect(screen.queryByText('Identical panel failure')).toBeNull()
+  })
+
   it('supports compact layout mode while preserving alert semantics and technical details disclosure', () => {
     vi.spyOn(console, 'error').mockImplementation(() => {})
 
@@ -171,12 +201,14 @@ describe('PanelErrorBoundary', () => {
 
     function Harness() {
       const [payload, setPayload] = useState({ malformed: true, label: 'stale' })
-      const handleRetry = () => new Promise((resolve) => {
+      const handleRetry = () => {
+        const { promise, resolve } = Promise.withResolvers()
         resolveRetry = () => {
           setPayload({ malformed: false, label: 'fresh' })
           resolve()
         }
-      })
+        return promise
+      }
       return (
         <StrictMode>
           <PanelErrorBoundary title="Async panel" onRetry={handleRetry}>
@@ -213,9 +245,11 @@ describe('PanelErrorBoundary', () => {
       throw new Error(`Broken for ${keyId}`)
     }
 
-    const onRetry = vi.fn(() => new Promise((resolve) => {
+    const onRetry = vi.fn(() => {
+      const { promise, resolve } = Promise.withResolvers()
       resolveFirstRetry = resolve
-    }))
+      return promise
+    })
 
     const { rerender } = render(
       <PanelErrorBoundary title="Scorecard" resetKeys={['range-7d']} onRetry={onRetry}>

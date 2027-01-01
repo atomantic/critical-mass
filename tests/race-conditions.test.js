@@ -50,10 +50,8 @@ describe('Mutex utility', () => {
     const release = await mutex.acquire();
     assert.equal(mutex.isLocked(), true);
 
-    let resolveSecondAcquired;
-    const secondAcquired = new Promise(resolve => {
-      resolveSecondAcquired = resolve;
-    });
+    /** @type {PromiseWithResolvers<void>} */
+    const { promise: secondAcquired, resolve: resolveSecondAcquired } = Promise.withResolvers();
     const secondReleasePromise = mutex.acquire().then(secondHolderRelease => {
       resolveSecondAcquired();
       return secondHolderRelease;

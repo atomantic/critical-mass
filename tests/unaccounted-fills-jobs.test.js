@@ -16,7 +16,10 @@ const controllable = () => {
   const calls = [];
   const run = (ctx) => {
     calls.push(ctx);
-    return new Promise((res, rej) => { resolve = res; reject = rej; });
+    const deferred = Promise.withResolvers();
+    resolve = deferred.resolve;
+    reject = deferred.reject;
+    return deferred.promise;
   };
   return { run, calls, resolve: (v) => resolve(v), reject: (e) => reject(e) };
 };

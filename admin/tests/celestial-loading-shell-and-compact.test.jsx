@@ -14,12 +14,6 @@ const state = vi.hoisted(() => ({
   sceneProps: [],
 }))
 
-function createDeferred() {
-  let resolve
-  const promise = new Promise((r) => { resolve = r })
-  return { promise, resolve }
-}
-
 vi.mock('@react-three/fiber', () => ({
   useFrame: () => {},
   useThree: (selector) => selector({
@@ -214,8 +208,8 @@ describe('CelestialLoadingShell', () => {
 
 describe('Systems loading indicators', () => {
   it('shows centered loading indicators while showcase and tier scenes suspend and clears them once mounted', async () => {
-    state.showcaseDeferred = createDeferred()
-    state.tierDeferred = createDeferred()
+    state.showcaseDeferred = Promise.withResolvers()
+    state.tierDeferred = Promise.withResolvers()
     state.suspendShowcase = true
     state.suspendTierBody = true
 
@@ -258,8 +252,8 @@ describe('Systems loading indicators', () => {
     // Retry while the retried scenes suspend: error alert clears and loading overlay reappears
     state.throwShowcaseError = false
     state.throwTierError = false
-    state.showcaseDeferred = createDeferred()
-    state.tierDeferred = createDeferred()
+    state.showcaseDeferred = Promise.withResolvers()
+    state.tierDeferred = Promise.withResolvers()
     state.suspendShowcase = true
     state.suspendTierBody = true
 
@@ -300,8 +294,8 @@ describe('Systems loading indicators', () => {
     expect(within(sunCardBox).queryByTestId('canvas-host')).toBeNull()
 
     // Scroll back into view with suspending scenes: stale ready state from mount 0 must NOT suppress spinners
-    state.showcaseDeferred = createDeferred()
-    state.tierDeferred = createDeferred()
+    state.showcaseDeferred = Promise.withResolvers()
+    state.tierDeferred = Promise.withResolvers()
     state.suspendShowcase = true
     state.suspendTierBody = true
     state.canvas = { active: true, nearView: true }

@@ -117,7 +117,7 @@ It is read-only and needs no API keys. It reads the fund's saved config (cap, ba
 Its figures are estimates. What it leaves out that matters most:
 
 - **Macro multipliers.** Live buys are smaller in the macro DECLINE mode (0.4× by default), so the replay can overstate spending in a fall, for the new rules most of all.
-- **CAUTION and TREND size scaling.** A level changes only the wait between buys in the replay. Live, it also scales buy size in CAUTION and TREND (at the shipped presets, Conservative buys nothing in TREND).
+- **CAUTION and TREND size scaling.** A level changes only the wait between buys in the replay. Live, it also scales reactive buy size in CAUTION and TREND (at the shipped presets, Conservative buys nothing in TREND).
 - **`maxCycleBuys`.** The replay has no limit on buys per cycle.
 
 It also leaves out intraday fills, fees, ladders and volatility scaling. Buys are priced at the day's close, and each lot sells whole at +1.5% on the first later day whose high reaches it. Review it before turning either switch on.

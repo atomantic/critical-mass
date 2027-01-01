@@ -195,8 +195,7 @@ describe('close() cancels resting ladder buy orders (issue #2810)', () => {
 
   it('refuses to reactivate while the close cancel sweep is still running', async () => {
     const pair = '__test2810_reactivate_during_sweep__';
-    let releaseCancel;
-    const cancelGate = new Promise((resolve) => { releaseCancel = resolve; });
+    const { promise: cancelGate, resolve: releaseCancel } = Promise.withResolvers();
     const adapter = {
       cancelOrder: () => cancelGate,
       getOrder: async (orderId) => ({ orderId, status: 'CANCELLED', filledSize: 0, side: 'BUY' }),
@@ -453,10 +452,10 @@ describe('close() cancels resting ladder buy orders (issue #2810)', () => {
   it('serializes on the ladder lock so rungs placed just before close() hits admission are also cancelled', async () => {
     const pair = '__test2810_mid_placement__';
     let placeSeq = 0;
-    let releaseFirstVerify;
-    const firstVerifyReady = new Promise((resolve) => { releaseFirstVerify = resolve; });
-    let continueSecondRung;
-    const gateSecondRung = new Promise((resolve) => { continueSecondRung = resolve; });
+    /** @type {PromiseWithResolvers<void>} */
+    const { promise: firstVerifyReady, resolve: releaseFirstVerify } = Promise.withResolvers();
+    /** @type {PromiseWithResolvers<void>} */
+    const { promise: gateSecondRung, resolve: continueSecondRung } = Promise.withResolvers();
     const cancelledIds = [];
 
     const placedIds = [];
@@ -559,10 +558,10 @@ describe('close() cancels resting ladder buy orders (issue #2810)', () => {
   it('cancels newly placed rungs immediately when close() fires mid-rebuildLadder()', async () => {
     const pair = '__test2810_mid_rebuild__';
     let placeSeq = 0;
-    let releaseFirstVerify;
-    const firstVerifyReady = new Promise((resolve) => { releaseFirstVerify = resolve; });
-    let continueSecondRung;
-    const gateSecondRung = new Promise((resolve) => { continueSecondRung = resolve; });
+    /** @type {PromiseWithResolvers<void>} */
+    const { promise: firstVerifyReady, resolve: releaseFirstVerify } = Promise.withResolvers();
+    /** @type {PromiseWithResolvers<void>} */
+    const { promise: gateSecondRung, resolve: continueSecondRung } = Promise.withResolvers();
     const cancelledIds = [];
 
     const placedIds = [];
@@ -751,10 +750,10 @@ describe('close() cancels resting ladder buy orders (issue #2810)', () => {
   it('sets ladderActive=true when a mid-placement close() retains an uncancelled rung, and restores/cancels saved rungs even if ladderActive was false', async () => {
     const pair = '__test2810_r2_inactive_rung__';
     let placeSeq = 0;
-    let releaseFirstVerify;
-    const firstVerifyReady = new Promise((resolve) => { releaseFirstVerify = resolve; });
-    let continueSecondRung;
-    const gateSecondRung = new Promise((resolve) => { continueSecondRung = resolve; });
+    /** @type {PromiseWithResolvers<void>} */
+    const { promise: firstVerifyReady, resolve: releaseFirstVerify } = Promise.withResolvers();
+    /** @type {PromiseWithResolvers<void>} */
+    const { promise: gateSecondRung, resolve: continueSecondRung } = Promise.withResolvers();
     const cancelledIds = [];
     let allowCancel = false;
 

@@ -292,7 +292,7 @@ describe('/api/updown/up-dip/held', () => {
     const handlers = {};
     const reg = (m) => (route, h) => { handlers[`${m} ${route}`] = h; };
     require('../src/routes/updown-routes')({ get: reg('GET'), put: reg('PUT'), patch: reg('PATCH'), post: reg('POST'), delete: reg('DELETE') }, {
-      updownService: { getTradeContext: () => ({}) }, candleCache: { getAllCandles: () => [] },
+      updownService: { getTradeContext: () => ({}) },
       readJSON: () => ({ trades: [], nextId: 1 }), writeJSON: () => {}, DATA_DIR: os.tmpdir(),
       upDipPaper: { getStatus: () => ({ latest: latest(61375) }) }, upDipHeld,
     });

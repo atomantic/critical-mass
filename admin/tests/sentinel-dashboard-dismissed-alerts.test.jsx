@@ -94,16 +94,16 @@ describe('Sentinel dashboard dismissed alerts separation and bulk dismissal', ()
     expect(screen.queryByText('Exchange outage')).toBeNull()
     expect(screen.getByRole('button', { name: 'Show 1 dismissed alert' })).toBeTruthy()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Dismiss matching active (1)' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss matching (1)' }))
 
     await waitFor(() => {
       expect(screen.getByRole('button', { name: 'Show 2 dismissed alerts' })).toBeTruthy()
     })
     expect(dismissAllRequests).toEqual([{ ids: ['alert-warn'] }])
     expect(screen.queryByText('Elevated volatility')).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Dismiss matching active (1)' })).toBeNull()
-    expect(screen.getByText('No active matching alerts.')).toBeTruthy()
-    expect(screen.getByText('Active: 1')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Dismiss matching (1)' })).toBeNull()
+    expect(screen.getByText('No undismissed matching alerts.')).toBeTruthy()
+    expect(screen.getByText('Active (last 48 h): 1')).toBeTruthy()
 
     // Switching back to All still shows the untouched critical alert as active and 3 dismissed.
     fireEvent.change(screen.getByLabelText('Alert filter'), { target: { value: 'all' } })
@@ -111,13 +111,13 @@ describe('Sentinel dashboard dismissed alerts separation and bulk dismissal', ()
     expect(screen.getByRole('button', { name: 'Show 3 dismissed alerts' })).toBeTruthy()
 
     // Dismissing the remaining active alert moves everything into dismissed without deleting history.
-    fireEvent.click(screen.getByRole('button', { name: 'Dismiss all active' }))
+    fireEvent.click(screen.getByRole('button', { name: /^Dismiss all in list \(\d+\)$/ }))
     await waitFor(() => {
       expect(screen.getByRole('button', { name: 'Show 4 dismissed alerts' })).toBeTruthy()
     })
     expect(dismissAllRequests).toEqual([{ ids: ['alert-warn'] }, { ids: ['alert-crit'] }])
-    expect(screen.getByText('No active alerts')).toBeTruthy()
-    expect(screen.getByText('Active: 0')).toBeTruthy()
+    expect(screen.getByText('No undismissed alerts')).toBeTruthy()
+    expect(screen.getByText('Active (last 48 h): 0')).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Clear all alerts' })).toBeTruthy()
   })
 
@@ -126,12 +126,12 @@ describe('Sentinel dashboard dismissed alerts separation and bulk dismissal', ()
     render(<SentinelDashboard />)
     await screen.findByText('Exchange outage')
 
-    fireEvent.click(screen.getByRole('button', { name: 'Dismiss all active' }))
+    fireEvent.click(screen.getByRole('button', { name: /^Dismiss all in list \(\d+\)$/ }))
 
     expect((await screen.findByRole('alert')).textContent).toContain('Dismiss service unavailable')
     expect(screen.getByText('Exchange outage')).toBeTruthy()
     expect(screen.getByText('Elevated volatility')).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Show 2 dismissed alerts' })).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Dismiss all active' }).disabled).toBe(false)
+    expect(screen.getByRole('button', { name: /^Dismiss all in list \(\d+\)$/ }).disabled).toBe(false)
   })
 })

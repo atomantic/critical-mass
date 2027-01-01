@@ -47,7 +47,6 @@ const setup = (initialTrades = { trades: [], nextId: 1 }, updownService = { getT
   const app = createFakeApp();
   registerFeatureRoutes(app, {
     updownService,
-    candleCache: { getAllCandles: () => [] },
     readJSON: () => JSON.parse(JSON.stringify(stored)),
     writeJSON: (filepath, data) => {
       // Mock atomic write: just update stored
@@ -190,7 +189,6 @@ describe('POST /api/updown/trades does not infer DOWN from a SELL signal (UP-onl
       updownService: {
         getTradeContext: () => ({ latestSignal: { type: 'SELL', score: -20, confidence: 50 } }),
       },
-      candleCache: { getAllCandles: () => [] },
       readJSON: () => ({ trades: [], nextId: 1 }),
       writeJSON: (_, data) => { stored = data; },
       DATA_DIR: '/tmp/updown-test',
@@ -211,7 +209,6 @@ describe('POST /api/updown/trades does not infer DOWN from a SELL signal (UP-onl
       updownService: {
         getTradeContext: () => ({ latestSignal: { type: 'BUY', score: 20, confidence: 50 } }),
       },
-      candleCache: { getAllCandles: () => [] },
       readJSON: () => ({ trades: [], nextId: 1 }),
       writeJSON: (_, data) => { stored = data; },
       DATA_DIR: '/tmp/updown-test',
@@ -291,7 +288,7 @@ describe('UpDown trade descriptive fields (issue #1204)', () => {
   it('validates and canonicalizes position entryTime before persistence', async () => {
     let position;
     const app = createFakeApp();
-    registerFeatureRoutes(app, { updownService: { setPosition: (p) => { position = p; } }, candleCache: { getAllCandles: () => [] }, DATA_DIR: '/tmp/updown-test' });
+    registerFeatureRoutes(app, { updownService: { setPosition: (p) => { position = p; } }, DATA_DIR: '/tmp/updown-test' });
     for (const entryTime of ['junk', '', '2026-02-30T00:00:00Z', new Date(Date.now() + 60_000).toISOString(), {}, -1e20]) {
       const res = await invoke(app, 'PUT /api/updown/position', { body: { entryPrice: 100, contracts: 1, direction: 'up', entryTime } });
       assert.equal(res.statusCode, 400);
@@ -319,7 +316,6 @@ describe('PUT /api/updown/position strictly validates numeric fields', () => {
         setPosition: position => calls.push(position),
         getTradeContext: () => ({}),
       },
-      candleCache: { getAllCandles: () => [] },
       readJSON: () => ({ trades: [], nextId: 1 }),
       DATA_DIR: '/tmp/updown-position-test',
     });
@@ -361,7 +357,6 @@ describe('Atomic write safety (issue #417) — corrupt trades file is detected a
     const app = createFakeApp();
     registerFeatureRoutes(app, {
       updownService: { getTradeContext: () => ({}) },
-      candleCache: { getAllCandles: () => [] },
       readJSON: (filepath, def) => {
         // Simulate the actual readJSON behavior: if file can't be parsed, return default
         if (!fs.existsSync(filepath)) return def;
@@ -403,7 +398,6 @@ describe('Atomic write safety (issue #417) — corrupt trades file is detected a
     const app = createFakeApp();
     registerFeatureRoutes(app, {
       updownService: { getTradeContext: () => ({}) },
-      candleCache: { getAllCandles: () => [] },
       readJSON: (filepath, def) => {
         if (!fs.existsSync(filepath)) return def;
         const content = fs.readFileSync(filepath, 'utf8');
@@ -473,7 +467,6 @@ describe('Atomic write safety (issue #417) — corrupt trades file is detected a
     const app = createFakeApp();
     registerFeatureRoutes(app, {
       updownService: { getTradeContext: () => ({}) },
-      candleCache: { getAllCandles: () => [] },
       readJSON: () => ({ trades: [], nextId: 1 }),
       DATA_DIR: tmpDir,
       writeJSON: (filepath, data) => {

@@ -62,14 +62,12 @@ it('delivers engine faults over IPC to Telegram and the realtime bus exactly onc
     emit: (channel, payload) => socketEvents.push({ channel, payload }),
     to: () => { throw new Error('Trade events must use the gateway trade bus'); },
   };
-  let delivered;
-  const delivery = new Promise((resolve) => { delivered = resolve; });
+  const { promise: delivery, resolve: delivered } = Promise.withResolvers();
   const onTrade = (event) => { io.emit('trade:event', event); delivered(event); };
   tradeEvents.on('trade', onTrade);
   t.after(() => tradeEvents.removeListener('trade', onTrade));
 
-  let connected;
-  const connection = new Promise((resolve) => { connected = resolve; });
+  const { promise: connection, resolve: connected } = Promise.withResolvers();
   const client = createIPCClient(`ws://127.0.0.1:${port}`, 'test-gateway', {
     onConnect: () => connected(),
     onEvent: (msg) => forwardIPCEvent(io, msg),
@@ -143,8 +141,7 @@ const reserveTestPort = async () => {
 };
 
 const connectGateway = async (t, port, options = {}) => {
-  let connected;
-  const connection = new Promise((resolve) => { connected = resolve; });
+  const { promise: connection, resolve: connected } = Promise.withResolvers();
   const client = createIPCClient(`ws://127.0.0.1:${port}`, 'test-gateway', { ...options, onConnect: () => connected() });
   t.after(() => client.disconnect());
   client.connect();

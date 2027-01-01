@@ -135,10 +135,10 @@ describe('scorecard journal health', () => {
     const files = Array.from({ length: 32 }, (_, day) => `2026-02-${String(day + 1).padStart(2, '0')}.jsonl`);
     await Promise.all(files.map(file => fs.writeFile(path.join(dir, file), '')));
     const attempted = [];
-    let releaseFirst;
-    let firstStarted;
-    const firstStartedPromise = new Promise(resolve => { firstStarted = resolve; });
-    const firstUnlinkGate = new Promise(resolve => { releaseFirst = resolve; });
+    /** @type {PromiseWithResolvers<void>} */
+    const { promise: firstStartedPromise, resolve: firstStarted } = Promise.withResolvers();
+    /** @type {PromiseWithResolvers<void>} */
+    const { promise: firstUnlinkGate, resolve: releaseFirst } = Promise.withResolvers();
     const scorecard = createScorecard({
       io: { to: () => ({ emit: () => {} }) },
       lastPriceFn: () => 100,

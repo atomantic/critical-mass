@@ -515,10 +515,9 @@ describe('rebuildLadder — budget after a fill during the cancel (#711)', () =>
   });
 
   it('reserves a polled partial whose booking is still in flight across the rebuild sweep', async () => {
-    let resolveFillRows;
-    let signalFillRowsRead;
-    const fillRowsRead = new Promise(resolve => { signalFillRowsRead = resolve; });
-    const fillRows = new Promise(resolve => { resolveFillRows = resolve; });
+    /** @type {PromiseWithResolvers<void>} */
+    const { promise: fillRowsRead, resolve: signalFillRowsRead } = Promise.withResolvers();
+    const { promise: fillRows, resolve: resolveFillRows } = Promise.withResolvers();
     let booking;
     let poll;
     let orderStatusPolls = 0;

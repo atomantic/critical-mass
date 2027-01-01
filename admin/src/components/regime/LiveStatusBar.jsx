@@ -115,7 +115,7 @@ function TriggerDistance({ currentPrice, anchorPrice, atr, kFactor, quoteCurrenc
 
 // `maxIntervalMs`: the maximum wait in force from the status (Cash Pacing may
 // stretch it); the configured value when the status does not carry one.
-function LiveStatusBar({ asset, market, position, config, prevPrice, health, regime, celestial, macro, aggressiveness, entryMode, ladder, autoSwitch, entryBlock, maxIntervalMs, minimumBuy, dailyBuy, quoteCurrency = 'USD' }) {
+function LiveStatusBar({ asset, market, position, config, prevPrice, health, regime, celestial, macro, aggressiveness, entryMode, singleOrders, ladder, autoSwitch, entryBlock, maxIntervalMs, minimumBuy, dailyBuy, quoteCurrency = 'USD' }) {
   const { formatPrice } = quoteFormatters(quoteCurrency)
   const maxWaitMs = Number.isFinite(maxIntervalMs) ? maxIntervalMs : fieldValue(config, 'maxIntervalMs')
   return (
@@ -159,7 +159,7 @@ function LiveStatusBar({ asset, market, position, config, prevPrice, health, reg
         />
 
         {/* Entry Status */}
-        <EntryStatusCard healthMode={health.mode} regimeMode={regime.mode} celestial={celestial} macroEnabled={config?.macroEnabled} maxCelestialBodies={config?.maxCelestialBodies} macro={macro} trendScale={config?.trendScale} entryBlock={entryBlock} minimumBuy={minimumBuy} dailyBuy={dailyBuy} quoteCurrency={quoteCurrency} />
+        <EntryStatusCard healthMode={health.mode} regimeMode={regime.mode} entryMode={entryMode} singleOrders={singleOrders} celestial={celestial} macroEnabled={config?.macroEnabled} maxCelestialBodies={config?.maxCelestialBodies} macro={macro} trendScale={config?.trendScale} entryBlock={entryBlock} minimumBuy={minimumBuy} dailyBuy={dailyBuy} quoteCurrency={quoteCurrency} />
 
         {/* Compact Current Regime */}
         <CurrentRegimeCard regime={regime} healthMode={health.mode} macroEnabled={config?.macroEnabled} macro={macro} aggressiveness={aggressiveness} />

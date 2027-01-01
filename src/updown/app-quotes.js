@@ -9,12 +9,10 @@
  * The file is checked on every call, so a backup restore needs no reload hook.
  */
 
-const fs = require('fs');
-const path = require('path');
 const { expiryMs, maxPayoutForRange } = require('./app-order-history');
 const { nextExpiryMs } = require('./up-dip-setup');
 const { parseFiniteNumber } = require('./vision-client');
-const { quarantineIfUnreadable } = require('../storage/state-file-quarantine');
+const { createStatJsonStore } = require('./stat-json-store');
 const { round2 } = require('../value-guards');
 
 const HOUR_MS = 3_600_000;
@@ -87,153 +85,19 @@ const pickOnGrid = (price, seenFloor, expiry, params) => {
  *   getLatest: () => {coinbase: Latest, index: Latest, btcUsd?: Latest}, clock?: () => number, logger: {warn: Function, error: Function}}} deps
  */
 const createAppQuotes = ({ statePath, readJSON, writeJSON, asyncJsonWriter, getLatest, clock = Date.now, logger }) => {
-  /** @type {{signature: string, quotes: AppQuote[]} | null} */
-  let cache = null;
-  /** @type {AppQuote[] | null} */
-  let pendingQuotes = null;
-  let writeGen = 0;
-  /** @type {string | null} */
-  let lastLoggedCorruptSig = null;
-
-  /** @param {fs.BigIntStats} stat */
-  const fileSignature = (stat) => `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`;
-
-  /** @returns {AppQuote[]} */
-  const read = () => {
-    if (asyncJsonWriter && pendingQuotes !== null) {
-      if (asyncJsonWriter.isPending(statePath)) return pendingQuotes;
-      pendingQuotes = null;
-    }
-    const stat = fs.statSync(statePath, { throwIfNoEntry: false, bigint: true });
-    if (!stat) {
-      cache = null;
-      return [];
-    }
-    const signature = fileSignature(stat);
-    if (cache?.signature === signature) return cache.quotes;
-    if (quarantineIfUnreadable(statePath, logger)) {
-      cache = null;
-      return [];
-    }
-    const stored = readJSON(statePath, null)?.quotes;
-    const quotes = Array.isArray(stored) ? stored : [];
-    cache = { signature, quotes };
-    lastLoggedCorruptSig = null;
-    return quotes;
-  };
-
-  /**
-   * Read-only async reader for HTTP GET paths. Never renames or quarantines
-   * `statePath` so a concurrent writer or backup restore cannot lose valid
-   * state to a blind rename; synchronous write/background paths still
-   * quarantine corrupt files via `read()` before any persist can overwrite them.
-   * @param {boolean} [retried]
-   * @returns {Promise<AppQuote[]>}
-   */
-  const readAsync = async (retried = false) => {
-    if (asyncJsonWriter && pendingQuotes !== null) {
-      if (asyncJsonWriter.isPending(statePath)) return pendingQuotes;
-      pendingQuotes = null;
-    }
-    const startGen = writeGen;
-    let stat;
-    try {
-      stat = await fs.promises.stat(statePath, { bigint: true });
-    } catch (err) {
-      if (err?.code === 'ENOENT') {
-        if (writeGen === startGen) {
-          cache = null;
-          lastLoggedCorruptSig = null;
-        }
-        return [];
-      }
-      throw err;
-    }
-    const signature = fileSignature(stat);
-    if (cache?.signature === signature && writeGen === startGen) return cache.quotes;
-
-    let content;
-    try {
-      content = await fs.promises.readFile(statePath, 'utf8');
-    } catch (err) {
-      if (err?.code === 'ENOENT') {
-        if (writeGen === startGen) {
-          cache = null;
-          lastLoggedCorruptSig = null;
-        }
-        return [];
-      }
-      throw err;
-    }
-    if (asyncJsonWriter && pendingQuotes !== null && asyncJsonWriter.isPending(statePath)) {
-      return pendingQuotes;
-    }
-    let afterStat = null;
-    try {
-      afterStat = await fs.promises.stat(statePath, { bigint: true });
-    } catch (err) {
-      if (err?.code === 'ENOENT') {
-        if (writeGen === startGen) {
-          cache = null;
-          lastLoggedCorruptSig = null;
-        }
-        return [];
-      }
-      throw err;
-    }
-    const afterSignature = fileSignature(afterStat);
-    const unchanged = afterSignature === signature && writeGen === startGen;
-
-    if (!content.trim()) {
-      if (unchanged) {
-        cache = { signature, quotes: [] };
-        lastLoggedCorruptSig = null;
-      }
-      return [];
-    }
-    let parsed;
-    let reason = null;
-    try {
-      parsed = JSON.parse(content);
-      if (!(parsed && typeof parsed === 'object' && !Array.isArray(parsed))) {
-        reason = 'not a JSON object';
-      }
-    } catch (err) {
-      reason = err.message;
-    }
-    if (reason !== null) {
-      // File or in-process writer changed while reading; re-read once to observe the replacement.
-      if (!unchanged && !retried) return readAsync(true);
-      if (writeGen === startGen) cache = null;
-      if (lastLoggedCorruptSig !== signature) {
-        lastLoggedCorruptSig = signature;
-        logger.error(`❌ ${path.basename(statePath)} is unreadable (${reason}); leaving file untouched on read-only async GET and using defaults`, {
-          filePath: statePath,
-          error: reason,
-        });
-      }
-      return [];
-    }
-    const quotes = Array.isArray(parsed.quotes) ? parsed.quotes : [];
-    if (unchanged) {
-      cache = { signature, quotes };
-      lastLoggedCorruptSig = null;
-    }
-    return quotes;
-  };
-
-  const save = (quotes) => {
-    writeGen++;
-    cache = null;
-    lastLoggedCorruptSig = null;
-    if (asyncJsonWriter) {
-      pendingQuotes = quotes;
-      asyncJsonWriter.enqueue(statePath, { quotes });
-    } else {
-      writeJSON(statePath, { quotes });
-    }
-  };
-  const flush = () => (asyncJsonWriter ? asyncJsonWriter.flush(statePath) : Promise.resolve());
+  const { read, readAsync, write: save, flush } = createStatJsonStore({
+    statePath,
+    readJSON,
+    writeJSON,
+    asyncJsonWriter,
+    logger,
+    emptyValue: () => /** @type {AppQuote[]} */ ([]),
+    extract: (parsed) => (Array.isArray(parsed?.quotes) ? parsed.quotes : []),
+    serialize: (quotes) => ({ quotes }),
+    cacheSyncReads: true,
+    treatBlankAsEmpty: true,
+    retryOnConcurrentChange: false,
+  });
 
   const fresh = (latest, now) => (latest && now - latest.at <= SOURCE_FRESH_MS ? latest.value : null);
 

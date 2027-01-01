@@ -328,12 +328,12 @@ describe('a restore refused after stop-all restarts the funds it stopped', () =>
           startResult: (pair) => {
             inFlight++;
             maxInFlight = Math.max(maxInFlight, inFlight);
-            return new Promise((resolve, reject) => {
-              deferreds.set(pair, {
-                resolve: (value) => { inFlight--; resolve(value); },
-                reject: (err) => { inFlight--; reject(err); },
-              });
+            const { promise, resolve, reject } = Promise.withResolvers();
+            deferreds.set(pair, {
+              resolve: (value) => { inFlight--; resolve(value); },
+              reject: (err) => { inFlight--; reject(err); },
             });
+            return promise;
           },
         }),
       },
@@ -390,12 +390,12 @@ describe('a restore refused after stop-all restarts the funds it stopped', () =>
           startResult: (pair) => {
             inFlight++;
             maxInFlight = Math.max(maxInFlight, inFlight);
-            return new Promise((resolve, reject) => {
-              deferreds.set(pair, {
-                resolve: (value) => { inFlight--; resolve(value); },
-                reject: (err) => { inFlight--; reject(err); },
-              });
+            const { promise, resolve, reject } = Promise.withResolvers();
+            deferreds.set(pair, {
+              resolve: (value) => { inFlight--; resolve(value); },
+              reject: (err) => { inFlight--; reject(err); },
             });
+            return promise;
           },
         }),
       },

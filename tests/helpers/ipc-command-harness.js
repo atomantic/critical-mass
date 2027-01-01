@@ -37,12 +37,11 @@ const until = async (predicate, label = 'condition', timeoutMs = 2000) => {
   }
 };
 
-/** Resolve-on-demand promise used to hold a handler open and release it in a chosen order. */
-const deferred = () => {
-  let resolve;
-  const promise = new Promise((res) => { resolve = res; });
-  return { promise, resolve };
-};
+/**
+ * Resolve-on-demand promise used to hold a handler open and release it in a chosen order.
+ * @returns {PromiseWithResolvers<void>}
+ */
+const deferred = () => Promise.withResolvers();
 
 /**
  * Frames the client wrote, parsed, excluding keep-alive pings (they accrue as

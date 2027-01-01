@@ -267,8 +267,8 @@ describe('log stream subscription', () => {
     it(`ends ${label} at once when the viewer leaves during a read`, async (t) => {
       const { socket, outFile, until } = setup(t);
       fs.writeFileSync(outFile, content);
-      let release;
-      const gate = new Promise((resolve) => { release = resolve; });
+      /** @type {PromiseWithResolvers<void>} */
+      const { promise: gate, resolve: release } = Promise.withResolvers();
       const heldRead = label === 'a delivery' ? 2 : 1; // 5 lines are found in the first read
       let reads = 0;
       let closed = false;

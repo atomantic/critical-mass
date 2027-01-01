@@ -136,8 +136,8 @@ describe('RegimeDashboard panel errors', () => {
   })
 
   it('renders full CelestialLoadingShell while CelestialVisualization chunk is suspended', async () => {
-    let resolveCelestial
-    fixture.suspendCelestial = new Promise(resolve => { resolveCelestial = resolve })
+    const { promise: celestialPromise, resolve: resolveCelestial } = Promise.withResolvers()
+    fixture.suspendCelestial = celestialPromise
 
     await renderDashboard()
     const shell = screen.getByTestId('celestial-loading-shell')
@@ -174,7 +174,9 @@ describe('RegimeDashboard progressive paint', () => {
       const key = Object.keys(bodies).find(k => url.includes(k.includes('/') || k === 'chart-data' || k === 'presets' ? `/${k}` : `/regime/${k}`))
       const respond = () => Response.json(bodies[key] ?? {})
       if (!pending.includes(key)) return Promise.resolve(respond())
-      return new Promise(resolve => { gates[key] = () => resolve(respond()) })
+      const { promise, resolve } = Promise.withResolvers()
+      gates[key] = () => resolve(respond())
+      return promise
     })
     return gates
   }
@@ -787,7 +789,7 @@ describe('RegimeDashboard recalculate apply', () => {
       },
     }
     render(
-      <FundLedgerHealthContext.Provider value={contextValue}>
+      <FundLedgerHealthContext value={contextValue}>
         <RegimeDashboard exchange="coinbase" pair="BTC-USDC" />
         <ReconcileLedgerDrawer
           open
@@ -798,7 +800,7 @@ describe('RegimeDashboard recalculate apply', () => {
           quoteCurrency="USDC"
           fetchFills={() => { listeners.forEach(fn => fn()) }}
         />
-      </FundLedgerHealthContext.Provider>,
+      </FundLedgerHealthContext>,
     )
     await screen.findByRole('heading', { name: 'Position' })
     openTab(/Orders & Execution/)
@@ -900,7 +902,11 @@ describe('RegimeDashboard cumulative P&L card', () => {
 
   it('shows a placeholder during the first fills read, then an unavailable line when it fails', async () => {
     let fail
-    serve(() => new Promise(resolve => { fail = () => resolve(Response.json({}, { status: 500 })) }))
+    serve(() => {
+      const { promise, resolve } = Promise.withResolvers()
+      fail = () => resolve(Response.json({}, { status: 500 }))
+      return promise
+    })
     await renderDashboard()
     openTab(/Analytics & Risk/)
     expect(screen.getByText('Loading cumulative P&L...')).toBeTruthy()

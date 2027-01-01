@@ -7,12 +7,6 @@ const pageUrl = (offset = 0) => (
   offset ? `/api/alerts?limit=2&offset=${offset}` : '/api/alerts?limit=2'
 )
 
-const deferred = () => {
-  let resolve
-  const promise = new Promise((res) => { resolve = res })
-  return { promise, resolve }
-}
-
 describe('loadAlertPages', () => {
   it('exports ALERT_RELOAD_CONCURRENCY set to 4', () => {
     expect(ALERT_RELOAD_CONCURRENCY).toBe(4)
@@ -114,7 +108,7 @@ describe('loadAlertPages', () => {
       }
       inFlight += 1
       maxInFlight = Math.max(maxInFlight, inFlight)
-      const gate = deferred()
+      const gate = Promise.withResolvers()
       pending.set(offset, () => {
         inFlight -= 1
         gate.resolve(jsonReply({ items: [{ id: `a${offset}` }], total: 7 }))
@@ -166,7 +160,7 @@ describe('loadAlertPages', () => {
       const offset = Number(new URL(url, 'http://localhost').searchParams.get('offset') || 0)
       requestedOffsets.push(offset)
       if (offset === 0) return jsonReply({ items: [{ id: 'a0' }], total: 7 })
-      const gate = deferred()
+      const gate = Promise.withResolvers()
       gates.set(offset, gate)
       return gate.promise
     })
@@ -225,7 +219,7 @@ describe('loadAlertPages', () => {
 
   it('throws AbortError if signal aborts after page 0 resolves', async () => {
     const controller = new AbortController()
-    const gate = deferred()
+    const gate = Promise.withResolvers()
     mockApi(['GET /api/alerts?limit=2'], () => gate.promise)
 
     const loadPromise = loadAlertPages({
@@ -253,7 +247,7 @@ describe('loadAlertPages', () => {
       const offset = Number(new URL(url, 'http://localhost').searchParams.get('offset') || 0)
       requestedOffsets.push(offset)
       if (offset === 0) return jsonReply({ items: [{ id: 'a0' }], total: 7 })
-      const gate = deferred()
+      const gate = Promise.withResolvers()
       gates.set(offset, gate)
       return gate.promise
     })

@@ -549,7 +549,7 @@ describe('metrics updater tick guard (issue #1497)', () => {
 
     const pending = [];
     engine._test.setAdapter({
-      getCandles: () => new Promise((resolve, reject) => { pending.push({ resolve, reject }); }),
+      getCandles: () => { const { promise, resolve, reject } = Promise.withResolvers(); pending.push({ resolve, reject }); return promise; },
     });
 
     engine._test.startMetricsUpdater();
@@ -570,7 +570,7 @@ describe('metrics updater tick guard (issue #1497)', () => {
 
     const pending = [];
     engine._test.setAdapter({
-      getCandles: () => new Promise((resolve, reject) => { pending.push({ resolve, reject }); }),
+      getCandles: () => { const { promise, resolve, reject } = Promise.withResolvers(); pending.push({ resolve, reject }); return promise; },
     });
 
     engine._test.startMetricsUpdater();

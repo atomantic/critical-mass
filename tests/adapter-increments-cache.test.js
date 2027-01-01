@@ -75,8 +75,8 @@ describe('createIncrementsCache', () => {
   it('shares one in-flight load between concurrent callers', async () => {
     const cached = createIncrementsCache();
     let loads = 0;
-    let release;
-    const gate = new Promise((resolve) => { release = resolve; });
+    /** @type {PromiseWithResolvers<void>} */
+    const { promise: gate, resolve: release } = Promise.withResolvers();
     const load = async () => { loads += 1; await gate; return { v: 1 }; };
 
     const first = cached('ETH-USD', load);

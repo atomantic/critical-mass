@@ -3,10 +3,10 @@ import OptimizerStatusCard from './OptimizerStatusCard'
 import { plural } from '../../utils/plural.mjs'
 
 function TpOptimizerPanel({ tpOptimizer }) {
-  const sampleSummary = `${plural(tpOptimizer.sampleCount || 0, 'cycle')} + ${tpOptimizer.volSampleCount || 0} vol`
+  const sampleSummary = `${plural(tpOptimizer.sampleCount || 0, 'sale')} + ${tpOptimizer.volSampleCount || 0} vol`
   const evalAge = tpOptimizer.lastVolEvaluationTime
     ? `${Math.round((Date.now() - Math.max(tpOptimizer.lastEvaluationTime || 0, tpOptimizer.lastVolEvaluationTime || 0)) / 60000)}m ago`
-    : `${plural(tpOptimizer.cyclesSinceEval || 0, 'cycle')} ago`
+    : `${plural(tpOptimizer.cyclesSinceEval || 0, 'sale')} ago`
 
   return (
     <OptimizerStatusCard

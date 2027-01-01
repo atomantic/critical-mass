@@ -292,6 +292,17 @@ export const VenueCard = memo(function VenueCard({ venue, status, alertBps, moni
               <thead>
                 <tr className="text-left text-gray-400 border-b border-gray-700">
                   <th scope="col" className="py-1 pr-3 font-normal">Pair</th>
+                  <th scope="col" aria-labelledby={`${headingId}-edge`} className="py-1 pr-3 font-normal text-right whitespace-nowrap">
+                    <span className="inline-flex items-center justify-end gap-0.5">
+                      <span id={`${headingId}-edge`}>Exec. edge</span>
+                      <InfoTooltip
+                        tip="Best of: sell here and buy back on another pair, or buy here and sell on another pair. Real depth, taker fee on every leg."
+                        label="Exec. edge details"
+                        width="w-72"
+                        className="ml-0"
+                      />
+                    </span>
+                  </th>
                   <th scope="col" aria-labelledby={`${headingId}-ask`} className="py-1 pr-3 font-normal text-right whitespace-nowrap">
                     <span className="inline-flex items-center justify-end gap-0.5">
                       <span id={`${headingId}-ask`}>Market buy (ask)</span>
@@ -334,17 +345,6 @@ export const VenueCard = memo(function VenueCard({ venue, status, alertBps, moni
                       />
                     </span>
                   </th>
-                  <th scope="col" aria-labelledby={`${headingId}-edge`} className="py-1 pr-3 font-normal text-right whitespace-nowrap">
-                    <span className="inline-flex items-center justify-end gap-0.5">
-                      <span id={`${headingId}-edge`}>Exec. edge</span>
-                      <InfoTooltip
-                        tip="Best of: sell here and buy back on another pair, or buy here and sell on another pair. Real depth, taker fee on every leg."
-                        label="Exec. edge details"
-                        width="w-72"
-                        className="ml-0"
-                      />
-                    </span>
-                  </th>
                   <th scope="col" className="py-1 font-normal">Conversion</th>
                 </tr>
               </thead>
@@ -378,13 +378,13 @@ export const VenueCard = memo(function VenueCard({ venue, status, alertBps, moni
                           </span>
                         )}
                       </td>
+                      <td className={`py-1 pr-3 text-right tabular-nums whitespace-nowrap ${edgeClass(p, alertBps)}`}>
+                        {fmtBps(p.edgeBps)}{p.edgeSide && Number.isFinite(p.edgeBps) && p.edgeBps > 0 ? ` ${p.edgeSide}` : ''}{p.depthLimited ? '*' : ''}
+                      </td>
                       <td className="py-1 pr-3 text-right text-gray-300 tabular-nums">{fmtPrice(p.ask)}</td>
                       <td className="py-1 pr-3 text-right text-gray-300 tabular-nums">{fmtPrice(p.bid)}</td>
                       <td className={`py-1 pr-3 text-right tabular-nums ${p.spreadBps > 100 ? 'text-yellow-300' : 'text-gray-300'}`}>{fmtSpread(p.spreadBps)}</td>
                       <td className="py-1 pr-3 text-right text-gray-300 tabular-nums whitespace-nowrap">{formatHome(p.topAskHome, home, { compact: 'market' })} / {formatHome(p.topBidHome, home, { compact: 'market' })}</td>
-                      <td className={`py-1 pr-3 text-right tabular-nums whitespace-nowrap ${edgeClass(p, alertBps)}`}>
-                        {fmtBps(p.edgeBps)}{p.edgeSide && Number.isFinite(p.edgeBps) && p.edgeBps > 0 ? ` ${p.edgeSide}` : ''}{p.depthLimited ? '*' : ''}
-                      </td>
                       <td className="py-1 text-xs text-gray-400 whitespace-nowrap">
                         {SOURCE_LABELS[p.conversionSource] || 'none'}{p.conversionPath?.length ? ` (${p.conversionPath.join(' → ')})` : ''}
                       </td>
@@ -463,6 +463,28 @@ function validateArbitrageDraft(draft, baseline) {
   return errors
 }
 
+// On-screen order of the settings inputs, so the save bar names the topmost error.
+function firstInvalidKey(keys, draft) {
+  const order = [
+    'homeCurrency', ...SETTINGS_FIELDS.map(({ key }) => key), 'pollIntervalMs', 'quoteCurrencies',
+    'referenceFxRefreshMs', ...Object.keys(draft?.venues || {}).map(id => `venues.${id}.takerFeeBps`),
+  ]
+  return order.find(key => keys.includes(key)) ?? keys[0]
+}
+
+function settingsFieldLabel(key, status) {
+  const venueId = key.match(/^venues\.(.+)\.takerFeeBps$/)?.[1]
+  if (venueId) return `${status?.venues?.find(v => v.id === venueId)?.label || venueId} taker fee (bps)`
+  const labels = {
+    homeCurrency: 'Home currency',
+    pollIntervalMs: 'Poll every',
+    quoteCurrencies: 'Quote currencies',
+    referenceFxRefreshMs: 'Refresh Reference FX every',
+  }
+  // The parenthesised unit is noise in a one-line status.
+  return labels[key] ?? SETTINGS_FIELDS.find(field => field.key === key)?.label.replace(/ \(.*\)$/, '') ?? key
+}
+
 function settingsDraft(config) {
   if (!config) return null
   return {
@@ -484,11 +506,14 @@ export default function ArbitrageDashboard({ funds = [] } = {}) {
   const [activeTab, setActiveTab] = useQueryTab(ARBITRAGE_TAB_IDS, 'monitor')
   const [focusedVenueId, setFocusedVenueId] = useState(null)
   const venueFieldsetRefs = useRef(new Map())
+  // Set by the Venue settings shortcut until its venue has been focused.
+  const pendingVenueFocusRef = useRef(false)
   const [historyStatusFilter, setHistoryStatusFilter] = useState('closed')
   const [historyTypeFilter, setHistoryTypeFilter] = useState('all')
   const [historySearch, setHistorySearch] = useState('')
   const [historyServerLoadingMore, setHistoryServerLoadingMore] = useState(false)
   const historyPagesRef = useRef({ key: '', pages: 1 })
+  const historySearchRef = useRef(null)
   const historyLoadMoreControllerRef = useRef(null)
   const [polling, setPolling] = useState(false)
   const [clearHistoryOpen, setClearHistoryOpen] = useState(false)
@@ -616,15 +641,6 @@ export default function ArbitrageDashboard({ funds = [] } = {}) {
   )
   const historyServerAlerts = historyData?.alerts ?? null
   const historyServerTotal = historyData?.alertTotal ?? 0
-
-  useEffect(() => {
-    if (activeTab !== 'settings' || !focusedVenueId) return
-    const node = venueFieldsetRefs.current.get(focusedVenueId)
-    if (!node) return
-    node.scrollIntoView?.({ block: 'center', behavior: 'smooth' })
-    const focusTarget = node.querySelector('input[type="text"], input[type="checkbox"]') || node
-    focusTarget.focus?.()
-  }, [activeTab, focusedVenueId, status?.config?.venues])
 
   useEffect(() => {
     if (activeTab !== 'monitor') cancelLoadMore()
@@ -796,6 +812,7 @@ export default function ArbitrageDashboard({ funds = [] } = {}) {
 
   const handleOpenVenueSettings = useCallback((venueId) => {
     setFocusedVenueId(venueId || null)
+    pendingVenueFocusRef.current = true
     setActiveTab('settings')
   }, [setActiveTab])
 
@@ -803,6 +820,8 @@ export default function ArbitrageDashboard({ funds = [] } = {}) {
     setHistoryStatusFilter('closed')
     setHistoryTypeFilter('all')
     setHistorySearch('')
+    // The pressed button goes away with the filters, so move focus to a field that stays.
+    historySearchRef.current?.focus()
   }
 
   const findMatchingFund = useCallback(
@@ -865,6 +884,26 @@ export default function ArbitrageDashboard({ funds = [] } = {}) {
 
   const savedSettings = useMemo(() => settingsDraft(config), [config])
   const { draft, baseline, dirty, saving, setField, reset, submit } = useDraftConfig({ saved: savedSettings, save: saveSettings })
+
+  // The venue rows come from the draft, which can arrive after the tab opens.
+  useEffect(() => {
+    if (activeTab !== 'settings' || !focusedVenueId || !pendingVenueFocusRef.current) return
+    const node = venueFieldsetRefs.current.get(focusedVenueId)
+    if (!node) return
+    node.scrollIntoView?.({ block: 'center', behavior: 'smooth' })
+    const focusTarget = node.querySelector('input[type="text"], input[type="checkbox"]') || node
+    focusTarget.focus?.()
+    pendingVenueFocusRef.current = false
+  }, [activeTab, focusedVenueId, draft?.venues])
+
+  // Leaving the settings tab, by any route, drops the highlight and any unmet focus.
+  useEffect(() => {
+    if (activeTab !== 'settings') return undefined
+    return () => {
+      pendingVenueFocusRef.current = false
+      setFocusedVenueId(null)
+    }
+  }, [activeTab])
   const allValidationErrors = useMemo(
     () => (activeTab === 'settings' ? validateArbitrageDraft(draft, baseline) : EMPTY_VALIDATION_ERRORS),
     [activeTab, draft, baseline],
@@ -881,7 +920,8 @@ export default function ArbitrageDashboard({ funds = [] } = {}) {
       )),
     )
   }, [activeTab, allValidationErrors, attemptedSave, touched])
-  const hasVisibleErrors = Object.keys(validationErrors).length > 0
+  const visibleErrorKeys = Object.keys(validationErrors)
+  const hasVisibleErrors = visibleErrorKeys.length > 0
   const markTouched = key => {
     setTouched(prev => (prev.has(key) ? prev : new Set(prev).add(key)))
   }
@@ -1174,6 +1214,7 @@ export default function ArbitrageDashboard({ funds = [] } = {}) {
                 <h2 className="text-lg font-semibold text-white">History</h2>
                 <div className="flex flex-wrap items-center gap-2">
                   <FormInput
+                    ref={historySearchRef}
                     label="Filter history by venue or pair"
                     labelClassName="sr-only"
                     type="text"
@@ -1227,7 +1268,9 @@ export default function ArbitrageDashboard({ funds = [] } = {}) {
                       touchTarget="always"
                       className="shrink-0"
                     >
-                      Dismiss filtered ({filteredHistory.length})
+                      {hasAnyHistoryFilter
+                        ? 'Dismiss filtered'
+                        : historyListTotal > historyListRawCount ? 'Dismiss loaded closed' : 'Dismiss all closed'} ({filteredHistory.length})
                     </Button>
                   )}
                   {hasClearableHistory && (
@@ -1425,6 +1468,9 @@ export default function ArbitrageDashboard({ funds = [] } = {}) {
               saving={saving}
               disabled={isBusy('config')}
               saveDisabled={hasVisibleErrors}
+              statusMessage={hasVisibleErrors
+                ? `Fix ${plural(visibleErrorKeys.length, 'field')}: ${settingsFieldLabel(firstInvalidKey(visibleErrorKeys, draft), status)}`
+                : undefined}
               showDiscard={true}
               onSave={handleSaveSettings}
               onDiscard={handleDiscardSettings}

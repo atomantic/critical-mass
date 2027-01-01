@@ -317,14 +317,15 @@ describe('maintenance lock', () => {
     let release;
     const slow = performRestore({
       filename: 'first.zip',
-      exchangeIPCMap: { coinbase: { isConnected: () => true, request: (channel) => (
+      exchangeIPCMap: { coinbase: { isConnected: () => true, request: (channel) => {
         // Only the stop acknowledgement is held open; the maintenance window
         // handshake resolves immediately so the lock is genuinely held while
         // the second restore arrives.
-        channel === 'engine:maintenance'
-          ? Promise.resolve({ success: true })
-          : new Promise((r) => { release = () => r({ success: true, stopped: [] }); })
-      ) } },
+        if (channel === 'engine:maintenance') return Promise.resolve({ success: true });
+        const { promise, resolve } = Promise.withResolvers();
+        release = () => resolve({ success: true, stopped: [] });
+        return promise;
+      } } },
       configuredExchanges: ['coinbase'],
       restore: () => ({ success: true, filesRestored: 1 }),
       logger: silentLogger,
@@ -439,15 +440,12 @@ describe('engine stop-all honesty', () => {
   });
 
   it('starts stopping all engines concurrently before the first stop resolves', async () => {
-    const makeDeferred = () => {
-      /** @type {() => void} */
-      let resolve = () => {};
-      const promise = new Promise((r) => { resolve = () => r(undefined); });
-      return { promise, resolve };
-    };
-    const d1 = makeDeferred();
-    const d2 = makeDeferred();
-    const d3 = makeDeferred();
+    /** @type {PromiseWithResolvers<void>} */
+    const d1 = Promise.withResolvers();
+    /** @type {PromiseWithResolvers<void>} */
+    const d2 = Promise.withResolvers();
+    /** @type {PromiseWithResolvers<void>} */
+    const d3 = Promise.withResolvers();
     /** @type {string[]} */
     const started = [];
     let drainCalled = false;
@@ -502,21 +500,14 @@ describe('engine stop-all honesty', () => {
   });
 
   it('preserves registry order, drain sequencing, and error retention across mixed stop outcomes', async () => {
-    const makeDeferred = () => {
-      /** @type {() => void} */
-      let resolve = () => {};
-      /** @type {(err: Error) => void} */
-      let reject = () => {};
-      const promise = new Promise((res, rej) => {
-        resolve = () => res(undefined);
-        reject = rej;
-      });
-      return { promise, resolve, reject };
-    };
-    const btc = makeDeferred();
-    const eth = makeDeferred();
-    const avax = makeDeferred();
-    const link = makeDeferred();
+    /** @type {PromiseWithResolvers<void>} */
+    const btc = Promise.withResolvers();
+    /** @type {PromiseWithResolvers<void>} */
+    const eth = Promise.withResolvers();
+    /** @type {PromiseWithResolvers<void>} */
+    const avax = Promise.withResolvers();
+    /** @type {PromiseWithResolvers<void>} */
+    const link = Promise.withResolvers();
     /** @type {string[]} */
     const events = [];
     /** @type {string[]} */
@@ -826,9 +817,7 @@ describe('restore joins gateway work that was already in flight', () => {
 
   /** @returns {{promise: Promise<string>, finish: Function, fail: Function}} A cycle the test controls */
   const controllableCycle = (label = 'dca-cycle:coinbase') => {
-    let finish;
-    let fail;
-    const gate = new Promise((resolve, reject) => { finish = resolve; fail = reject; });
+    const { promise: gate, resolve: finish, reject: fail } = Promise.withResolvers();
     const promise = trackPendingWrite(label, () => gate);
     return { promise, finish, fail };
   };
@@ -906,10 +895,10 @@ describe('restore joins writes admitted after the initial drain (#1894)', () => 
    * @returns {{ipc: Object, admitLate: Function, releaseAppend: Function, settled: Promise<any>}} Controls
    */
   const lateAppendHarness = (order, disk) => {
-    let releaseAck;
-    const ackGate = new Promise((resolve) => { releaseAck = resolve; });
-    let releaseAppend;
-    const appendGate = new Promise((resolve) => { releaseAppend = resolve; });
+    /** @type {PromiseWithResolvers<void>} */
+    const { promise: ackGate, resolve: releaseAck } = Promise.withResolvers();
+    /** @type {PromiseWithResolvers<void>} */
+    const { promise: appendGate, resolve: releaseAppend } = Promise.withResolvers();
     let settled;
     const ipc = {
       isConnected: () => true,

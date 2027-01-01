@@ -92,7 +92,8 @@ it.each([1, 3])('clear counts all %i alerts including those hidden by filtering 
   expect(screen.getByText(/including 1 undismissed/)).toBeTruthy()
   expect(writes).toHaveLength(0)
   expect(document.activeElement.textContent).toBe('Cancel')
-  let finish; release = new Promise(resolve => { finish = resolve })
+  const { promise, resolve: finish } = Promise.withResolvers()
+  release = promise
   fireEvent.click(screen.getByRole('button', { name: 'Clear alerts' }))
   expect(escape().defaultPrevented).toBe(true)
   expect(screen.getByRole('button', { name: 'Cancel' }).disabled).toBe(true)

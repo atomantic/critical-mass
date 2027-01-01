@@ -462,10 +462,7 @@ describe('BackupRestore tabs, fund filter, grouping, pagination, and URL params'
 
   it('locks backup mutations while Start Fund is in flight and fences stale start completion', async () => {
     window.history.replaceState({}, '', '/backups?tab=snapshots&fund=coinbase/BTC-USD')
-    let resolveStart
-    const startPending = new Promise(resolve => {
-      resolveStart = resolve
-    })
+    const { promise: startPending, resolve: resolveStart } = Promise.withResolvers()
     mockApi([
       'GET /api/backups',
       'POST /api/backups/fund-state/snap-a/coinbase/BTC-USD/restore',

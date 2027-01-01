@@ -252,7 +252,6 @@ describe('seeding', () => {
     assert.equal(candles.getCandles('1h').length, 219);
     assert.equal(candles.getCandles('1d').length, 364);
     assert.ok(candles.getCandles('3m').length > 0 && candles.getCandles('1w').length > 0, 'derived timeframes are built');
-    assert.deepEqual(Object.keys(candles.getAllCandles()).sort(), ['10m', '15m', '1d', '1h', '1m', '1w', '2h', '30m', '3m', '4h', '5m']);
     assert.equal(last().substitute, true, 'seeded minutes are BTC_USD, not the index');
   });
 

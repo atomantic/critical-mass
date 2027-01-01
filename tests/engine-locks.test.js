@@ -64,8 +64,8 @@ describe('createEngineLocks — merge reentrancy', () => {
 
   it('a second holder is refused while the first holds, even if a fill is in flight', async () => {
     const locks = createEngineLocks();
-    let release;
-    const held = new Promise((r) => { release = r; });
+    /** @type {PromiseWithResolvers<void>} */
+    const { promise: held, resolve: release } = Promise.withResolvers();
     const first = locks.withMergeLock(async () => {
       await held;
       return { success: true };
@@ -178,8 +178,8 @@ describe('createEngineLocks — reconcile and entry', () => {
 
   it('withReconcileLock holds until the returned thenable settles', async () => {
     const locks = createEngineLocks();
-    let resolve;
-    const pending = new Promise((r) => { resolve = r; });
+    /** @type {PromiseWithResolvers<void>} */
+    const { promise: pending, resolve } = Promise.withResolvers();
     locks.withReconcileLock(() => pending);
     assert.equal(locks.getFlags().reconcileInProgress, true);
     resolve();

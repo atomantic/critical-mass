@@ -1133,8 +1133,7 @@ describe('operator authentication resource bounds', () => {
     seedPassword(authFile);
     const original = crypto.scrypt;
     let release;
-    let started;
-    const hashing = new Promise((resolve) => { started = resolve; });
+    const { promise: hashing, resolve: started } = Promise.withResolvers();
     t.mock.method(crypto, 'scrypt', (...args) => {
       if (release) return original(...args);
       release = () => original(...args);

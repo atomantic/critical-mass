@@ -37,7 +37,6 @@ const registerRoute = (dataDir, {
   const app = createFakeApp();
   registerFeatureRoutes(app, {
     updownService: {},
-    candleCache: { getAllCandles: () => [] },
     DATA_DIR: dataDir,
     providers: { ...createProviderStore({ dataDir, fetchImpl: async (url, options) => fetchImpl(url, options) }), get: (id) => id === 'vision' ? provider : null },
     ...overrides,

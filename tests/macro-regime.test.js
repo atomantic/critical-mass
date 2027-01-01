@@ -1341,7 +1341,7 @@ describe('createMacroRegime: candle reuse', () => {
     let release = () => {};
     const history = { candles: daily(), health: 'partial' };
     const source = exchange();
-    history.refresh = () => new Promise(resolve => { release = resolve; });
+    history.refresh = () => { const { promise, resolve } = Promise.withResolvers(); release = resolve; return promise; };
     const { regime, config } = await withStore(t, 'coinbase', source.adapter, history, { onUpdated: (ok) => results.push(ok) });
 
     // A config change replaces the store mid-refresh: the score lands, the old store's bias does not.

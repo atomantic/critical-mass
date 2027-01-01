@@ -125,12 +125,6 @@ const thirdSell = { ...sellOrder, orderId: 'sell-order-5555555555', avgPrice: 2.
 const dismissRoute = `POST ${base}/dismiss-fills${pair}`
 const importRoute = `POST ${base}/manual-trade${pair}`
 
-function deferred() {
-  let resolve
-  const promise = new Promise(done => { resolve = done })
-  return { promise, resolve }
-}
-
 it('focuses the form heading on Import, including a second press for the open order', async () => {
   await openImport([sellOrder, otherSell])
   const heading = () => screen.getByRole('heading', { name: /Import SELL/ })
@@ -149,7 +143,7 @@ it('returns focus to the Import button of the same order on Cancel', async () =>
 })
 
 it('moves focus to the next order after a successful import', async () => {
-  const reply = deferred()
+  const reply = Promise.withResolvers()
   await openImport([sellOrder, otherSell], { [importRoute]: () => reply.promise })
   const submit = screen.getByRole('button', { name: 'Record Sell' })
   await act(async () => { press(submit) })
@@ -162,7 +156,7 @@ it('moves focus to the next order after a successful import', async () => {
 })
 
 it('leaves focus where the operator moved it while an import was running', async () => {
-  const reply = deferred()
+  const reply = Promise.withResolvers()
   await openImport([sellOrder, otherSell], { [importRoute]: () => reply.promise })
   await act(async () => { press(screen.getByRole('button', { name: 'Record Sell' })) })
   screen.getByLabelText('Start Date').focus()
@@ -175,7 +169,7 @@ it.each([
   ['the next order after a middle row', 1, 1],
   ['the last remaining order after the last row', 2, 1],
 ])('moves focus on Dismiss to %s', async (_label, dismissed, expected) => {
-  const reply = deferred()
+  const reply = Promise.withResolvers()
   await openImport([sellOrder, otherSell, thirdSell], { [dismissRoute]: () => reply.promise })
   const button = dismissButtons()[dismissed]
   await act(async () => { press(button) })
@@ -195,7 +189,7 @@ it('moves focus to the section heading after the only order is dismissed', async
 })
 
 it('keeps focus on Dismiss when the request fails', async () => {
-  const reply = deferred()
+  const reply = Promise.withResolvers()
   await openImport([sellOrder, otherSell], { [dismissRoute]: () => reply.promise })
   const button = dismissButtons()[0]
   await act(async () => { press(button) })
@@ -205,7 +199,7 @@ it('keeps focus on Dismiss when the request fails', async () => {
 })
 
 it('leaves focus where the operator moved it while a dismiss was running', async () => {
-  const reply = deferred()
+  const reply = Promise.withResolvers()
   await openImport([sellOrder, otherSell], { [dismissRoute]: () => reply.promise })
   await act(async () => { press(dismissButtons()[0]) })
   screen.getByLabelText('Start Date').focus()

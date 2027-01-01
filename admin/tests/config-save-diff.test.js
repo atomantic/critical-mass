@@ -5,15 +5,41 @@ describe('buildConfigSaveSummary', () => {
   it('returns empty summary when clean or missing baseline/draft', () => {
     expect(buildConfigSaveSummary({ draft: null, baseline: null })).toEqual({
       diffItems: [],
+      dirtyCards: new Set(),
       statusMessage: '',
       diffNote: '',
     })
     const base = { productId: 'BTC-USDC', regime: { kFactor: 0.65 } }
     expect(buildConfigSaveSummary({ draft: base, baseline: base })).toEqual({
       diffItems: [],
+      dirtyCards: new Set(),
       statusMessage: '',
       diffNote: '',
     })
+  })
+
+  it('marks volatilityClock dirty when productId changes or is pending retry', () => {
+    const baseline = { productId: 'BTC-USDC', regime: { kFactor: 0.65 } }
+    const draft = { productId: 'ETH-USDC', regime: { kFactor: 0.65 } }
+    const edited = buildConfigSaveSummary({ draft, baseline, baseCurrency: 'ETH', quoteCurrency: 'USDC' })
+
+    expect(edited.dirtyCards).toEqual(new Set(['volatilityClock']))
+    expect(edited.statusMessage).toBe('1 field changed in Core Strategy')
+    expect(edited.diffItems).toEqual([
+      { id: 'productId', group: 'Core Strategy', label: 'Product ID', before: 'BTC-USDC', after: 'ETH-USDC' },
+    ])
+
+    const retried = buildConfigSaveSummary({
+      draft: baseline,
+      baseline,
+      unappliedPayload: { productId: 'ETH-USDC' },
+      baseCurrency: 'BTC',
+      quoteCurrency: 'USDC',
+    })
+    expect(retried.dirtyCards).toEqual(new Set(['volatilityClock']))
+    expect(retried.diffItems).toEqual([
+      { id: 'productId', group: 'Core Strategy', label: 'Product ID', before: 'BTC-USDC', after: 'BTC-USDC' },
+    ])
   })
 
   it('builds single-tab diffItems with formatted numbers, durations, booleans, and selects', () => {
@@ -43,6 +69,7 @@ describe('buildConfigSaveSummary', () => {
     })
 
     expect(summary.statusMessage).toBe('4 fields changed in Core Strategy')
+    expect(summary.dirtyCards).toEqual(new Set(['volatilityClock', 'entryModeLadder']))
     expect(summary.diffNote).toBe('Saved settings apply immediately to the running engine.')
     expect(summary.diffItems).toEqual([
       { id: 'regime.baseSizeUsdc', group: 'Core Strategy', label: 'Base Size (USDC)', before: '50', after: '75' },
@@ -85,6 +112,7 @@ describe('buildConfigSaveSummary', () => {
     })
 
     expect(summary.statusMessage).toBe('3 fields changed across 2 tabs')
+    expect(summary.dirtyCards).toEqual(new Set(['aggressiveness', 'volatilityClock', 'riskCaps']))
     expect(summary.diffNote).toBe(
       'Saved settings apply immediately to the running engine. Saving these preset-level changes will turn Auto-follow off.',
     )
@@ -171,6 +199,7 @@ describe('buildConfigSaveSummary', () => {
       quoteCurrency: 'USDC',
     })
     expect(summary.statusMessage).toBe('1 field changed in Core Strategy')
+    expect(summary.dirtyCards).toEqual(new Set(['regimeScaling']))
     expect(summary.diffItems).toEqual([
       { id: 'regime.minOrderSizeUsdc', group: 'Core Strategy', label: 'Min Order Size (USDC)', before: '5', after: '5' },
     ])

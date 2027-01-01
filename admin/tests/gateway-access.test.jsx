@@ -86,7 +86,11 @@ describe('gateway restart confirmation', () => {
 
   it('sends one POST on confirmation and reports acceptance after the pending state', async () => {
     let acceptRestart
-    const requestRestart = vi.fn(() => new Promise(resolve => { acceptRestart = resolve }))
+    const requestRestart = vi.fn(() => {
+      const { promise, resolve } = Promise.withResolvers()
+      acceptRestart = resolve
+      return promise
+    })
     const dialog = await openRestartDialog(requestRestart)
 
     fireEvent.click(within(dialog).getByRole('button', { name: 'Restart gateway' }))

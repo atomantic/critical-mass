@@ -93,7 +93,8 @@ it('startup hydrates after a bounded wait when an append stalls', async (t) => {
   const directory = tempDir(t, 'scorecard-append-');
   /** @type {() => void} */
   let release = () => {};
-  const stalled = new Promise(resolve => { release = () => resolve(undefined); });
+  const { promise: stalled, resolve: resolveStalled } = Promise.withResolvers();
+  release = () => resolveStalled(undefined);
   const original = fs.promises.appendFile;
   /** @type {Promise<unknown>[]} */
   const writes = [];

@@ -69,7 +69,12 @@ describe('up-dip paper reset', () => {
     const waiting = [];
     const asyncJsonWriter = {
       enqueue: () => {},
-      flush: () => holdFlushes ? new Promise((resolve, reject) => waiting.push({ resolve, reject })) : Promise.resolve(),
+      flush: () => {
+        if (!holdFlushes) return Promise.resolve();
+        const { promise, resolve, reject } = Promise.withResolvers();
+        waiting.push({ resolve, reject });
+        return promise;
+      },
     };
     const paper = open({ asyncJsonWriter });
     const reset = paper.reset({ now: NOW });

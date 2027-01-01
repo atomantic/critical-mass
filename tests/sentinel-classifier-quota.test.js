@@ -152,8 +152,7 @@ describe('Sentinel AI provider selection and cancellation', () => {
 
   it('cancels the in-flight provider request when the poll signal aborts', async () => {
     const deadline = new AbortController();
-    let signalForRequest;
-    const dispatched = new Promise((resolve) => { signalForRequest = resolve; });
+    const { promise: dispatched, resolve: signalForRequest } = Promise.withResolvers();
     const fixture = loadClassifier({
       fetch: (_url, { signal }) => new Promise((_resolve, reject) => {
         signal.addEventListener('abort', () => reject(signal.reason), { once: true });
@@ -257,13 +256,15 @@ describe('Sentinel process-local hourly AI attempt budget', () => {
 
   it('cannot oversubscribe when concurrent provider reads finish together', async () => {
     const pending = [];
-    let allReading;
-    const ready = new Promise((resolve) => { allReading = resolve; });
+    /** @type {PromiseWithResolvers<void>} */
+    const { promise: ready, resolve: allReading } = Promise.withResolvers();
     const fixture = loadClassifier({
-      beforeRead: () => new Promise((resolve) => {
+      beforeRead: () => {
+        const { promise, resolve } = Promise.withResolvers();
         pending.push(resolve);
         if (pending.length === 25) allReading();
-      }),
+        return promise;
+      },
       fetch: () => ({ ok: false }),
     });
     const calls = Array.from({ length: 25 }, () => fixture.classifier.classifyByAI(item, aiConfig));
@@ -287,14 +288,17 @@ describe('Sentinel process-local hourly AI attempt budget', () => {
 
   it('resets at reservation time when the provider read crosses the hourly boundary', async () => {
     const pending = [];
-    let allReading;
-    const ready = new Promise((resolve) => { allReading = resolve; });
+    /** @type {PromiseWithResolvers<void>} */
+    const { promise: ready, resolve: allReading } = Promise.withResolvers();
     let delay = false;
     const fixture = loadClassifier({
-      beforeRead: () => delay ? new Promise((resolve) => {
+      beforeRead: () => {
+        if (!delay) return Promise.resolve();
+        const { promise, resolve } = Promise.withResolvers();
         pending.push(resolve);
         if (pending.length === 25) allReading();
-      }) : Promise.resolve(),
+        return promise;
+      },
     });
     for (let i = 0; i < 9; i++) await fixture.classifier.classifyByAI(item, aiConfig);
     delay = true;

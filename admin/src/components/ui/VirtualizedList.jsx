@@ -435,7 +435,7 @@ const VirtualizedList = memo(function VirtualizedList({
       onBlurCapture={handleBlurCapture}
       className={
         shouldVirtualize
-          ? `overflow-y-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 rounded-lg ${maxHeightClassName}${className ? ` ${className}` : ''}`
+          ? `overflow-y-auto focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-400 rounded-lg ${maxHeightClassName}${className ? ` ${className}` : ''}`
           : (className || undefined)
       }
     >

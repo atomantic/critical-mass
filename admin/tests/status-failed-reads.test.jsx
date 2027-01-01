@@ -78,7 +78,7 @@ describe('Sentinel dashboard failed reads', () => {
     await screen.findByText('Critical alert')
 
     fireEvent.change(screen.getByRole('combobox', { name: 'Alert filter' }), { target: { value: 'critical' } })
-    await screen.findByRole('button', { name: 'Dismiss matching active (1)' })
+    await screen.findByRole('button', { name: 'Dismiss matching (1)' })
     expect(screen.queryByText('Info alert')).toBeNull()
 
     fireEvent.change(screen.getByRole('combobox', { name: 'Alert filter' }), { target: { value: 'warning' } })

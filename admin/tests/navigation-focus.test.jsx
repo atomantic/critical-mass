@@ -18,8 +18,7 @@ vi.mock('../src/hooks/useRealtimeConnection', () => ({ useRealtimeConnection: ()
 let socket
 beforeEach(() => { socket = fakeRealtime({ shared: true, startConnected: true }) })
 const lazyRoute = vi.hoisted(() => {
-  let resolve
-  const ready = new Promise(done => { resolve = done })
+  const { promise: ready, resolve } = Promise.withResolvers()
   return { ready, resolve }
 })
 vi.mock('../src/components/NotificationsConfig', async () => {

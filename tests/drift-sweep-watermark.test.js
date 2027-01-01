@@ -832,10 +832,10 @@ describe('incremental drift-sweep watermark and daily full backstop', () => {
           const snapshot = exchangeFills.filter(f => f.timestamp >= since && f.timestamp <= cutoff);
           if (pauseNextScan) {
             pauseNextScan = false;
-            await new Promise((resolve) => {
-              releasePendingScan = () => resolve(undefined);
-              if (notifyScanStarted) notifyScanStarted();
-            });
+            const { promise, resolve } = Promise.withResolvers();
+            releasePendingScan = () => resolve(undefined);
+            if (notifyScanStarted) notifyScanStarted();
+            await promise;
           }
           const out = [...snapshot];
           Object.defineProperty(out, 'coveredThrough', { value: cutoff });
@@ -867,7 +867,8 @@ describe('incremental drift-sweep watermark and daily full backstop', () => {
       clock.set(t1);
       nextCoveredThrough = t1;
       pauseNextScan = true;
-      const scanStarted = new Promise((resolve) => { notifyScanStarted = () => resolve(undefined); });
+      const { promise: scanStarted, resolve: resolveScanStarted } = Promise.withResolvers();
+      notifyScanStarted = () => resolveScanStarted(undefined);
       const sweep2Promise = monitor.sweepLedgerDrift();
       await scanStarted;
 
@@ -956,10 +957,10 @@ describe('incremental drift-sweep watermark and daily full backstop', () => {
             const snapshot = exchangeFills.filter(f => f.timestamp >= since);
             if (pauseNextScan) {
               pauseNextScan = false;
-              await new Promise((resolve) => {
-                releasePendingScan = () => resolve(undefined);
-                if (notifyScanStarted) notifyScanStarted();
-              });
+              const { promise, resolve } = Promise.withResolvers();
+              releasePendingScan = () => resolve(undefined);
+              if (notifyScanStarted) notifyScanStarted();
+              await promise;
             }
             // Plain array — NO coveredThrough property (Coinbase/Gemini contract).
             return [...snapshot];
@@ -976,7 +977,8 @@ describe('incremental drift-sweep watermark and daily full backstop', () => {
 
         // Sweep 1 (full history starting at t0): pause while the plain-array read is pending,
         // then book a newer 0.5 fill on the SAME order at t0 + 1s (absent from the snapshot).
-        const scanStarted = new Promise((resolve) => { notifyScanStarted = () => resolve(undefined); });
+        const { promise: scanStarted, resolve: resolveScanStarted } = Promise.withResolvers();
+        notifyScanStarted = () => resolveScanStarted(undefined);
         const sweep1Promise = monitor.sweepLedgerDrift();
         await scanStarted;
 
@@ -1064,10 +1066,10 @@ describe('incremental drift-sweep watermark and daily full backstop', () => {
             const snapshot = exchangeFills.filter(f => f.timestamp >= since);
             if (pauseNextScan) {
               pauseNextScan = false;
-              await new Promise((resolve) => {
-                releasePendingScan = () => resolve(undefined);
-                if (notifyScanStarted) notifyScanStarted();
-              });
+              const { promise, resolve } = Promise.withResolvers();
+              releasePendingScan = () => resolve(undefined);
+              if (notifyScanStarted) notifyScanStarted();
+              await promise;
             }
             // Plain array — NO coveredThrough property.
             return [...snapshot];
@@ -1083,7 +1085,8 @@ describe('incremental drift-sweep watermark and daily full backstop', () => {
         });
 
         // Sweep 1 (full at t0): concurrent ledger-only same-order fill booked at EXACT t0.
-        const scan1Started = new Promise((resolve) => { notifyScanStarted = () => resolve(undefined); });
+        const { promise: scan1Started, resolve: resolveScan1Started } = Promise.withResolvers();
+        notifyScanStarted = () => resolveScan1Started(undefined);
         const sweep1Promise = monitor.sweepLedgerDrift();
         await scan1Started;
 
@@ -1106,7 +1109,8 @@ describe('incremental drift-sweep watermark and daily full backstop', () => {
         // on cached order o-same-ms-inc at the EXACT request-start millisecond t1.
         clock.set(t1);
         pauseNextScan = true;
-        const scan2Started = new Promise((resolve) => { notifyScanStarted = () => resolve(undefined); });
+        const { promise: scan2Started, resolve: resolveScan2Started } = Promise.withResolvers();
+        notifyScanStarted = () => resolveScan2Started(undefined);
         const sweep2Promise = monitor.sweepLedgerDrift();
         await scan2Started;
 

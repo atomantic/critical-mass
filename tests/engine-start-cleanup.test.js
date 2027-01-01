@@ -38,8 +38,7 @@ it('stop disposes a websocket created by a failed partial start without saving i
 it('stop waits for a pending start, then clears the resources created by its late completion', async () => {
   const engine = makeEngine('__test818_pending__');
   disconnected = saved = 0;
-  let finishConnect;
-  const pending = new Promise(resolve => { finishConnect = resolve; });
+  const { promise: pending, resolve: finishConnect } = Promise.withResolvers();
   connect = () => {};
   engine._test.setAdapter({ getProductIncrements: () => pending, loadCredentials: () => ({}) });
   const started = engine.start();

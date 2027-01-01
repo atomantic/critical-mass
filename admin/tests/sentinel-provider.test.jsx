@@ -18,12 +18,6 @@ const baseConfig = {
   keywords: { critical: [], warning: [], info: [] },
 }
 
-const deferred = () => {
-  let resolve
-  const promise = new Promise(res => { resolve = res })
-  return { promise, resolve }
-}
-
 const Shell = ({ isSentinelRoute }) => (
   <BrowserRouter>
     <SentinelProvider isSentinelRoute={isSentinelRoute}>
@@ -157,7 +151,7 @@ describe('SentinelProvider route transitions and announcement ordering', () => {
   it('does not emit spurious screen-reader announcements on /sentinel when Sentinel is disabled and alerts resolve before status', async () => {
     fakeRealtime({ shared: true, startConnected: true })
     const now = new Date().toISOString()
-    const statusGate = deferred()
+    const statusGate = Promise.withResolvers()
 
     mockApi([
       'GET /api/sentinel/status',
@@ -200,7 +194,7 @@ describe('SentinelProvider route transitions and announcement ordering', () => {
   it('announces active alerts on /sentinel once status resolves enabled after alerts loaded first', async () => {
     fakeRealtime({ shared: true, startConnected: true })
     const now = new Date().toISOString()
-    const statusGate = deferred()
+    const statusGate = Promise.withResolvers()
 
     mockApi([
       'GET /api/sentinel/status',
@@ -500,7 +494,7 @@ describe('Sentinel partial snapshots and active-window changes', () => {
 
   it('announces known critical severity before a held dashboard page resolves', async () => {
     fakeRealtime({ shared: true, startConnected: true })
-    const pageGate = deferred()
+    const pageGate = Promise.withResolvers()
     const now = new Date().toISOString()
     mockApi(['GET /api/sentinel/status', 'GET /api/sentinel/alerts?limit=50'], async url => {
       if (url.endsWith('/status')) return jsonReply({
@@ -629,8 +623,8 @@ describe('Sentinel partial snapshots and active-window changes', () => {
     expect(screen.queryByRole('heading', { name: 'Warning 0' })).toBeNull()
 
     fireEvent.change(screen.getByLabelText('Alert filter'), { target: { value: 'all' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Dismiss loaded active (50)' }))
-    await screen.findByText('No active alerts in loaded results')
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss loaded (50)' }))
+    await screen.findByText('No undismissed alerts in loaded results')
     expect(dismissBodies).toEqual([{ ids: Array.from({ length: 50 }, (_, i) => 'w' + i) }])
     expect(screen.queryByText('All alerts have been dismissed.')).toBeNull()
     expect(link.textContent).toContain('ALERT')
@@ -737,7 +731,7 @@ describe('Sentinel partial snapshots and active-window changes', () => {
     })
     render(<Shell isSentinelRoute />)
     await screen.findByRole('heading', { name: 'Loaded warning' })
-    expect(screen.getByRole('button', { name: 'Dismiss loaded active (1)' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Dismiss loaded (1)' })).toBeTruthy()
     fireEvent.change(screen.getByLabelText('Alert filter'), { target: { value: 'critical' } })
     // The filtered view is complete and empty; it still says nothing about the other severities.
     await screen.findByText('No matching alerts.')

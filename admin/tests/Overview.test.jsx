@@ -195,8 +195,7 @@ describe('Overview realtime engine availability', () => {
   })
 
   it('keeps the engine unreachable when its initial HTTP snapshot arrives after the push', async () => {
-    let resolveStatus
-    const initialStatus = new Promise(resolve => { resolveStatus = resolve })
+    const { promise: initialStatus, resolve: resolveStatus } = Promise.withResolvers()
     replyToApi.mockReturnValue(initialStatus)
     const selectedFunds = [funds[0]]
     render(<Overview funds={selectedFunds} fundsLoaded />)
@@ -511,17 +510,17 @@ describe('Overview HTTP and realtime status snapshot arbitration (#1817)', () =>
     let resolveCoinbaseHttp
     replyToApi.mockImplementation(async (url) => {
       if (url.includes('/coinbase/')) {
-        return new Promise((resolve) => {
-          resolveCoinbaseHttp = () => resolve(Response.json({
-              status: {
-                isRunning: true,
-                position: { totalAsset: 1, totalCostBasis: 100, realizedPnL: 5 },
-                market: { lastPrice: 10 },
-                apy: { deployedInPosition: 100, estimatedApy: 12, availableCapital: 5 },
-                health: { mode: 'ACTIVE' },
-              },
-            }))
-        })
+        const { promise, resolve } = Promise.withResolvers()
+        resolveCoinbaseHttp = () => resolve(Response.json({
+          status: {
+            isRunning: true,
+            position: { totalAsset: 1, totalCostBasis: 100, realizedPnL: 5 },
+            market: { lastPrice: 10 },
+            apy: { deployedInPosition: 100, estimatedApy: 12, availableCapital: 5 },
+            health: { mode: 'ACTIVE' },
+          },
+        }))
+        return promise
       }
       return Response.json({})
     })
@@ -807,7 +806,9 @@ it('renders and totals the ready fund while another status read is pending', asy
   let resolveSlow
   replyToApi.mockImplementation(async url => {
     if (url.includes('/gemini/')) {
-      return new Promise(resolve => { resolveSlow = resolve })
+      const { promise, resolve } = Promise.withResolvers()
+      resolveSlow = resolve
+      return promise
     }
     return Response.json({ status: status(100, 7) })
   })
@@ -1123,8 +1124,8 @@ describe('Overview 1 Hz tick memoization and layout read isolation', () => {
   })
 
   it('renders CelestialLoadingShell compact fallback while suspended and omits pointer-events-none wrapper when mounted', async () => {
-    let resolveCelestial
-    renderCounts.suspendCelestial = new Promise(resolve => { resolveCelestial = resolve })
+    const { promise: celestialPromise, resolve: resolveCelestial } = Promise.withResolvers()
+    renderCounts.suspendCelestial = celestialPromise
     replyToApi.mockImplementation(async () => ({
       status: {
         ...status(100, 5),

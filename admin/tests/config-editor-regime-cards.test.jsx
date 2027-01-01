@@ -51,8 +51,10 @@ it('describes how regime risk, execution, health and take-profit settings are ap
       ['Max Rate Limits', /SAFE mode.*rate-limit responses exceed this count in a rolling 5-minute window/],
     ]],
     ['Automation', [
-      ['Eval Max Hours', /TP re-evaluation on the next completed cycle/],
-      ['Min Sample Size', /Minimum completed cycles before cycle-based auto-adjust/],
+      ['Eval Max Hours', /TP re-evaluation on the next completed take-profit sale/],
+      ['Min Sample Size', /Minimum completed take-profit sales before TP auto-adjust/],
+      ['TP Absolute Min %', /Lowest TP Min % that auto-management may set/],
+      ['TP Absolute Max %', /Highest TP Max % that auto-management may set\. Larger bodies can still sell above it\./],
     ]],
   ]
   for (const [tabName, hints] of hintsByTab) {
@@ -82,8 +84,8 @@ it('describes candle-based sizing, flash cooldowns and both TP evaluation paths'
   expect(screen.getByRole('textbox', { name: 'Flash Cooldown', description: /pauses additional buys in an active cycle.*first buy of a new cycle can still proceed/ })).toBeTruthy()
 
   openTab('Automation')
-  expect(screen.getByText(/After at least .* completed cycles, evaluates the TP range every .* cycles or on the next completed cycle/)).toBeTruthy()
-  expect(screen.getByText(/Streaming volatility can also trigger adjustments every 30 minutes once 10 combined cycle and volatility samples accumulate/)).toBeTruthy()
+  expect(screen.getByText(/After at least .* completed take-profit sales, evaluates the TP range every .* sales or on the next completed sale/)).toBeTruthy()
+  expect(screen.getByText(/Streaming volatility can also trigger adjustments every 30 minutes once 10 combined sale and volatility samples accumulate/)).toBeTruthy()
 })
 
 it('preserves zero values, input identity and partial numeric drafts through unrelated edits', async () => {
@@ -121,7 +123,7 @@ it('keeps reactive, ladder and auto-switch visibility with an edited-only payloa
   expect(screen.getByLabelText('Max Spread (bps)')).toBeTruthy()
   fireEvent.change(screen.getByLabelText('Entry Mode'), { target: { value: 'ladder' } })
   expect(screen.getByLabelText('Max ATH Drop %')).toBeTruthy()
-  expect(screen.queryByLabelText('Max Spread (bps)')).toBeNull()
+  expect(screen.getByLabelText('Max Spread (bps)')).toBeTruthy()
   fireEvent.change(screen.getByLabelText('Entry Mode'), { target: { value: 'reactive' } })
   fireEvent.click(screen.getByLabelText('Auto-Switch on Vol'))
   expect(screen.getByLabelText('Auto-Switch Vol Mult')).toBeTruthy()
@@ -239,9 +241,12 @@ it.each(['save', 'toggle'])('disables every extracted fund control while a %s is
   mockApi([
     'GET /api/presets/aggressiveness',
     'PUT /api/coinbase/config',
-  ], (url, options = {}) => options.method
-    ? new Promise(resolve => { finish = () => resolve(Response.json({ success: true, applied: true })) })
-    : Promise.resolve(Response.json({ presets: {} })))
+  ], (url, options = {}) => {
+    if (!options.method) return Promise.resolve(Response.json({ presets: {} }))
+    const { promise, resolve } = Promise.withResolvers()
+    finish = () => resolve(Response.json({ success: true, applied: true }))
+    return promise
+  })
   await renderFundConfig(render, { productId: 'BTC-USD', regime: { macroEnabled: true, tpAutoManaged: true, entryMode: 'ladder' } })
   if (action === 'save') fireEvent.change(screen.getByLabelText('Max Open Orders'), { target: { value: '9' } })
   fireEvent.click(action === 'save' ? screen.getByRole('button', { name: /Save Configuration/ }) : screen.getByRole('switch', { name: 'Dry Run' }))

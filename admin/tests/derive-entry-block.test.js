@@ -75,6 +75,25 @@ describe('deriveEntryBlock', () => {
     expect(derive({ entryGate: { ladderHistoryPending: true } })).toBeNull()
   })
 
+  it.each([
+    [spread, {}, 'spread pause (5s)'],
+    [{}, { dailyBuy: { reached: true } }, 'daily buy limit'],
+    [{}, { scalingDisabled: true }, 'flash move pause'],
+    [{}, { spacingHold: { reason: 'gap', nearPrice: 100 } }, 'too close to a position at $100.00'],
+    [{}, { spacingHold: { reason: 'unsold_wait', until: NOW + 5_400_000 } }, 'last buy not sold (1h 30m)'],
+  ])('reports %o %o for a ladder only while it buys single orders', (patch, gate, reason) => {
+    const ladder = singleOrders => derive({ ...patch, entryMode: 'ladder', entryGate: { ...gate, singleOrders } })
+    expect(ladder(true)).toBe(reason)
+    expect(ladder(false)).toBeNull()
+    // An engine that has not restarted sends no singleOrders.
+    expect(ladder(undefined)).toBeNull()
+  })
+
+  it.each([true, false])('waits for ladder price history with singleOrders %s', singleOrders => {
+    expect(derive({ entryMode: 'ladder', entryGate: { singleOrders, ladderHistoryPending: true } }))
+      .toBe('waiting for price history')
+  })
+
   it('ignores single-order pauses for a ladder and an expired spread pause', () => {
     expect(derive({ ...spread, entryMode: 'ladder', entryGate: { scalingDisabled: true } })).toBeNull()
     expect(derive({ pause: { spreadPaused: true, spreadPausedUntil: NOW - 1 } })).toBeNull()

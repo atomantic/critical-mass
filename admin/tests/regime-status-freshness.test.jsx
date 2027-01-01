@@ -247,7 +247,7 @@ describe('RegimeDashboard status freshness', () => {
     const { result } = renderHook(() => useRegimeDashboardData('coinbase', 'BTC-USDC', '?pair=BTC-USDC'))
     await waitFor(() => expect(result.current.loading).toBe(false))
     let respond
-    statusResponse = () => new Promise(resolve => { respond = resolve })
+    statusResponse = () => { const { promise, resolve } = Promise.withResolvers(); respond = resolve; return promise }
     let read
     act(() => { read = result.current.fetchStatus() })
     emitStatus(stoppedStatus(60500))
@@ -322,7 +322,7 @@ describe('mutation/socket status ordering', () => {
     await waitFor(() => expect(result.current.loading).toBe(false))
     if (action === 'handleSetTp' || action === 'handleClearManualTp') act(() => result.current.setTpEditModal({ bodyId: 'body-1', inputValue: '2', priceValue: '61000', avgPrice: 50000 }))
     let respond
-    mutationResponse = () => new Promise(resolve => { respond = resolve })
+    mutationResponse = () => { const { promise, resolve } = Promise.withResolvers(); respond = resolve; return promise }
     let mutation
     act(() => { mutation = result.current[action](...args) })
     await waitFor(() => expect(respond).toBeTypeOf('function'))
@@ -341,7 +341,7 @@ describe('mutation/socket status ordering', () => {
     await waitFor(() => expect(result.current.loading).toBe(false))
     mutationResponse = async () => reply({ success: true, status: runningStatus(60000) })
     let respond
-    statusResponse = () => new Promise(resolve => { respond = resolve })
+    statusResponse = () => { const { promise, resolve } = Promise.withResolvers(); respond = resolve; return promise }
     let mutation
     act(() => { mutation = result.current.handleResetCycle() })
     await waitFor(() => expect(respond).toBeTypeOf('function'))
@@ -357,7 +357,7 @@ describe('mutation/socket status ordering', () => {
     const { result } = renderHook(useDashboardWithActions)
     await waitFor(() => expect(result.current.loading).toBe(false))
     let respond
-    mutationResponse = () => new Promise(resolve => { respond = resolve })
+    mutationResponse = () => { const { promise, resolve } = Promise.withResolvers(); respond = resolve; return promise }
     let mutation
     act(() => { mutation = result.current[action]() })
     await waitFor(() => expect(respond).toBeTypeOf('function'))
@@ -374,7 +374,7 @@ describe('mutation/socket status ordering', () => {
     render(<RegimeDashboard exchange="coinbase" pair="BTC-USDC" />)
     await screen.findByRole('heading', { name: 'Position' })
     let respond
-    mutationResponse = () => new Promise(resolve => { respond = resolve })
+    mutationResponse = () => { const { promise, resolve } = Promise.withResolvers(); respond = resolve; return promise }
     if (action === 'rebuild ladder') {
       fireEvent.click(screen.getByRole('tab', { name: /Orders & Execution/ }))
       fireEvent.click(screen.getByRole('button', { name: 'Rebuild Ladder' }))
@@ -390,7 +390,7 @@ describe('mutation/socket status ordering', () => {
     httpStatus = stoppedStatus(62000)
     const readsBefore = statusReads()
     let respondStatus
-    statusResponse = () => new Promise(resolve => { respondStatus = resolve })
+    statusResponse = () => { const { promise, resolve } = Promise.withResolvers(); respondStatus = resolve; return promise }
     await act(async () => { respond(reply({ success: true, status: runningStatus() })) })
     await waitFor(() => expect(statusReads()).toBe(readsBefore + 1))
     // Check before the read completes: reconciliation used to briefly install
@@ -445,7 +445,7 @@ describe('shared per-fund status owner and freshness hook (#1816)', () => {
   it('arms watchdog only for running status, marks silent after STATUS_STALE_MS and probes', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     let releaseProbe
-    statusResponse = () => new Promise(resolve => { releaseProbe = resolve })
+    statusResponse = () => { const { promise, resolve } = Promise.withResolvers(); releaseProbe = resolve; return promise }
     const owner = createFundStatusOwner({ staleMs: STATUS_STALE_MS, ...fundProps })
     owner.acceptSnapshot(runningStatus())
 
@@ -531,7 +531,7 @@ describe('shared per-fund status owner and freshness hook (#1816)', () => {
 
   it('reads once more when a state event supersedes the first read, and not again after a failure (#3175)', async () => {
     const replies = []
-    statusResponse = () => new Promise(resolve => { replies.push(resolve) })
+    statusResponse = () => { const { promise, resolve } = Promise.withResolvers(); replies.push(resolve); return promise }
     const owner = createFundStatusOwner({ staleMs: STATUS_STALE_MS, ...fundProps })
     const event = (extra) => owner.updateStatus(previous => ({ ...previous, isRunning: false, engineDown: false, ...extra }))
     owner.probe()
@@ -613,7 +613,7 @@ describe('status shared by mounted regime tabs', () => {
   it('issues one status request while Dashboard and Transactions mount in parallel', async () => {
     window.history.replaceState(null, '', '/')
     let releaseStatus
-    statusResponse = () => new Promise(resolve => { releaseStatus = resolve })
+    statusResponse = () => { const { promise, resolve } = Promise.withResolvers(); releaseStatus = resolve; return promise }
     render(<><RegimeDashboard {...fundProps} /><TransactionsRegime {...fundProps} /></>)
     expect(statusReads()).toBe(1)
     expect(releaseStatus).toBeTypeOf('function')

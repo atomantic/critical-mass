@@ -181,9 +181,12 @@ it('announces only new fills, including successive same-action fills, with audio
     'GET /api/updown/config',
     'GET /api/updown/status',
     'GET /api/updown/up-dip',
-  ], async url => url === '/api/updown/status'
-    ? new Promise(resolve => { resolveStatus = resolve })
-    : Response.json({}))
+  ], async url => {
+    if (url !== '/api/updown/status') return Response.json({})
+    const { promise, resolve } = Promise.withResolvers()
+    resolveStatus = resolve
+    return promise
+  })
   const dashboard = () => <BrowserRouter><UpDownDashboard /></BrowserRouter>
   const { container, rerender } = render(dashboard())
   const region = container.querySelector('[aria-live="polite"][aria-atomic="true"]')
@@ -291,9 +294,12 @@ it('mounts no chart before status names the price source', async () => {
     'GET /api/updown/config',
     'GET /api/updown/status',
     'GET /api/updown/up-dip',
-  ], (url) => (url === '/api/updown/status'
-    ? new Promise((resolve) => { answer = resolve })
-    : Promise.resolve(Response.json({}))))
+  ], (url) => {
+    if (url !== '/api/updown/status') return Promise.resolve(Response.json({}))
+    const { promise, resolve } = Promise.withResolvers()
+    answer = resolve
+    return promise
+  })
   render(<BrowserRouter><UpDownDashboard /></BrowserRouter>)
   expect(screen.getByText('Loading UpDown dashboard...')).toBeTruthy()
   expect(screen.queryByText('PriceChart')).toBeNull()

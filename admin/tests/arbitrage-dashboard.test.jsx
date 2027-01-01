@@ -75,6 +75,8 @@ it('shows the open opportunity, the venue pair table and saves settings changes'
   expect(screen.getByRole('columnheader', { name: 'Market buy (ask)' })).toBeTruthy()
   expect(screen.getByRole('columnheader', { name: 'Market sell (bid)' })).toBeTruthy()
   expect(screen.getByRole('columnheader', { name: 'Spread' })).toBeTruthy()
+  // Edge ranks the rows, so it sits beside Pair where narrow cards still show it.
+  expect(screen.getAllByRole('columnheader').slice(0, 2).map(th => th.textContent)).toEqual(['Pair', expect.stringContaining('Exec. edge')])
   expect(screen.getByText('27.16%')).toBeTruthy()
   // A matching gateway shows no stale-build warning.
   expect(screen.queryByText(/This page is older than the gateway/)).toBeNull()
@@ -174,19 +176,21 @@ it('keeps dirty settings across refreshes and ignores a status read that predate
       const snapshot = { ...status, config: current }
       if (holdRead) {
         holdRead = false
-        return new Promise(resolve => { finishRead = () => resolve(ok(snapshot)) })
+        const { promise, resolve } = Promise.withResolvers()
+        finishRead = () => resolve(ok(snapshot))
+        return promise
       }
       return ok(snapshot)
     }
     if (url === '/api/arbitrage/config' && options.method === 'PUT') {
       const updates = JSON.parse(options.body)
       writes(updates)
-      return new Promise(resolve => {
-        finishWrite = () => {
-          current = { ...current, ...updates }
-          resolve(ok({ config: current }))
-        }
-      })
+      const { promise, resolve } = Promise.withResolvers()
+      finishWrite = () => {
+        current = { ...current, ...updates }
+        resolve(ok({ config: current }))
+      }
+      return promise
     }
     return defaultRead(url, options)
   })
@@ -336,9 +340,11 @@ it('confirms clearing history and serializes the delete while it is pending', as
   const closed = { ...opportunity, id: 'closed-1', status: 'closed' }
   let items = [opportunity, closed]
   replyToApi.mockImplementation(async (url, options) => {
-    if (options?.method === 'DELETE') return new Promise(resolve => {
+    if (options?.method === 'DELETE') {
+      const { promise, resolve } = Promise.withResolvers()
       finish = () => { items = [opportunity]; resolve(ok({ success: true })) }
-    })
+      return promise
+    }
     if (url === '/api/arbitrage/status') return ok(status)
     if (url === '/api/arbitrage/snapshot') return ok(snapshot)
     return ok({ success: true, items })
@@ -516,6 +522,10 @@ it('preserves out-of-range inputs, shows inline range errors on blur without fla
   const discard = screen.getByRole('button', { name: 'Discard' })
   expect(save.disabled).toBe(true)
   expect(discard.disabled).toBe(false)
+  expect(screen.getByText('Fix 3 fields: Alert at net edge')).toBeTruthy()
+  fireEvent.change(netEdge, { target: { value: '50' } })
+  fireEvent.change(confirmPolls, { target: { value: '2' } })
+  expect(screen.getByText('Fix 1 field: Kraken taker fee (bps)')).toBeTruthy()
 
   fireEvent.click(save)
   expect(fetch.mock.calls.filter(([, o]) => o?.method === 'PUT')).toHaveLength(0)
@@ -661,6 +671,7 @@ it('loads older alerts at the next offset and hides pagination once all alerts a
   ))
   expect(await screen.findByText('BTC/GBP')).toBeTruthy()
   expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull()
+  expect(screen.getByRole('button', { name: 'Dismiss all closed (1)' })).toBeTruthy()
 
   // Incremental Load more fetches only the next offset, never refetching status, snapshot, or offset 0.
   const callsAfter = replyToApi.mock.calls.slice(callsBeforeLoadMore).map(([url]) => url)
@@ -1279,4 +1290,14 @@ it('marks alertRevision unknown when Load more returns a restarted or missing re
   } finally {
     clock.mockRestore()
   }
+})
+
+it('says only the loaded closed alerts are dismissed while more remain unloaded', async () => {
+  const answer = replyToApi.getMockImplementation()
+  replyToApi.mockImplementation(async (url, options) => {
+    if (url === '/api/arbitrage/alerts?limit=500') return ok({ items: [{ ...opportunity, status: 'closed' }], total: 2 })
+    return answer(url, options)
+  })
+  render(<ArbitrageDashboard />)
+  expect(await screen.findByRole('button', { name: 'Dismiss loaded closed (1)' })).toBeTruthy()
 })

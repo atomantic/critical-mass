@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, screen, waitFor } from '@testing-library/react'
+import { StrictMode } from 'react'
+import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import { renderWithToasts as render } from './renderWithToasts'
 import SentinelDashboard from '../src/components/sentinel/Dashboard.jsx'
 import { mockApi } from './fixtures/vitestApi'
@@ -187,7 +188,7 @@ describe('Sentinel triage toolbar, server-backed filters, URL tab sync, and inli
     expect(screen.getByText('CoinDesk reports regulatory update')).toBeTruthy()
 
     // Dismiss matching active sends only the matching active CoinDesk IDs
-    const dismissBtn = screen.getByRole('button', { name: 'Dismiss matching active (2)' })
+    const dismissBtn = screen.getByRole('button', { name: 'Dismiss matching (2)' })
     fireEvent.click(dismissBtn)
 
     await waitFor(() => {
@@ -264,16 +265,16 @@ it('does not dismiss stale source results while the new query is pending', async
   render(<SentinelDashboard />)
   await screen.findByText(alerts[0].title)
   fireEvent.change(screen.getByLabelText('Filter by source'), { target: { value: 'CoinDesk' } })
-  await screen.findByRole('button', { name: 'Dismiss matching active (2)' })
+  await screen.findByRole('button', { name: 'Dismiss matching (2)' })
   fireEvent.change(screen.getByLabelText('Filter by source'), { target: { value: 'The Block' } })
   await waitFor(() => expect(queries).toBe(1))
-  const stale = screen.queryByRole('button', { name: 'Dismiss matching active (2)' })
+  const stale = screen.queryByRole('button', { name: 'Dismiss matching (2)' })
   if (stale) fireEvent.click(stale)
   expect(screen.queryByText(alerts[0].title)).toBeNull()
   pending.resolve(Response.json(filterAlertsLikeServer(alerts, '/api/sentinel/alerts?source=The+Block')))
   await screen.findByText(alerts[1].title)
   expect(submissions).toEqual([])
-  fireEvent.click(screen.getByRole('button', { name: 'Dismiss matching active (1)' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Dismiss matching (1)' }))
   await waitFor(() => expect(submissions).toEqual([{ ids: ['alert-2'] }]))
 })
 
@@ -328,10 +329,82 @@ it('re-reads a severity-filtered list on a live alert and keeps pages added with
   fireEvent.change(screen.getByLabelText('Alert filter'), { target: { value: 'critical' } })
   await screen.findByText('Showing 50 of 60 alerts')
   fireEvent.click(screen.getByRole('button', { name: 'Load more' }))
-  await screen.findByRole('button', { name: 'Dismiss matching active (60)' })
+  await screen.findByRole('button', { name: 'Dismiss matching (60)' })
 
   alerts = [{ id: 'new', severity: 'critical', title: 'Fresh critical', dismissed: false }, ...alerts]
   socket.emit('sentinel:alert', alerts[0])
-  await screen.findByRole('button', { name: 'Dismiss matching active (61)' }, { timeout: 4000 })
+  await screen.findByRole('button', { name: 'Dismiss matching (61)' }, { timeout: 4000 })
   expect(screen.getByText('Fresh critical')).toBeTruthy()
+})
+
+describe('Sentinel Feed settings shortcut focuses its feed once (#3756)', () => {
+  let status
+  let statusReads
+
+  beforeEach(() => {
+    status = makeStatus()
+    statusReads = 0
+    const alerts = makeAlerts()
+    mockApi(['GET /api/sentinel/status', 'GET /api/sentinel/alerts?limit=50', 'PUT /api/sentinel/config'], async (url, options) => {
+      if (url === '/api/sentinel/config') {
+        status = { ...status, config: { ...status.config, ...JSON.parse(options.body) } }
+        return Response.json({ success: true, config: status.config })
+      }
+      if (url !== '/api/sentinel/status') return Response.json(filterAlertsLikeServer(alerts, url))
+      statusReads++
+      return Response.json(status)
+    })
+  })
+
+  const feedSwitch = name => screen.getByRole('switch', { name: `Enable ${name} feed` })
+  // The Block is the second feed, so a jump is told apart from the default order.
+  const openTheBlock = async () => {
+    await screen.findByText('SEC delays ETF decision')
+    fireEvent.click(screen.getAllByRole('button', { name: 'Feed settings' })[1])
+  }
+  const tab = name => screen.getByRole('tab', { name })
+
+  it('keeps focus where the operator put it across a status refresh and a feed switch', async () => {
+    const realtime = fakeRealtime({ shared: true, startConnected: true })
+    render(<StrictMode><SentinelDashboard /></StrictMode>)
+    await openTheBlock()
+    await waitFor(() => expect(document.activeElement).toBe(feedSwitch('The Block')))
+
+    const field = screen.getByLabelText('Feed name')
+    field.focus()
+    const scroll = vi.fn()
+    document.querySelector('[data-feed-name="The Block"]').scrollIntoView = scroll
+    const reads = statusReads
+    status = { ...status, pollCount: 6 }
+    act(() => realtime.emit('sentinel:status', { pollCount: 6 }))
+    await waitFor(() => expect(statusReads).toBeGreaterThan(reads))
+    await act(async () => {})
+    expect(document.activeElement).toBe(field)
+
+    feedSwitch('CoinDesk').focus()
+    fireEvent.click(feedSwitch('CoinDesk'))
+    await waitFor(() => expect(feedSwitch('CoinDesk').getAttribute('aria-checked')).toBe('false'))
+    await act(async () => {})
+    expect(document.activeElement).toBe(feedSwitch('CoinDesk'))
+    expect(scroll).not.toHaveBeenCalled()
+  })
+
+  it('does not jump when the tab is opened by hand, and jumps again from the shortcut', async () => {
+    render(<SentinelDashboard />)
+    await openTheBlock()
+    await waitFor(() => expect(document.activeElement).toBe(feedSwitch('The Block')))
+
+    // Leave by keyboard, return by click.
+    fireEvent.keyDown(tab(/Feeds & Settings/), { key: 'Home' })
+    await screen.findByText('SEC delays ETF decision')
+    tab(/Feeds & Settings/).focus()
+    fireEvent.click(tab(/Feeds & Settings/))
+    await screen.findByText('RSS Feeds')
+    expect(document.activeElement).toBe(tab(/Feeds & Settings/))
+    expect(document.querySelector('[data-feed-name="The Block"]').className).not.toContain('ring-2')
+
+    fireEvent.click(tab(/Alerts/))
+    await openTheBlock()
+    await waitFor(() => expect(document.activeElement).toBe(feedSwitch('The Block')))
+  })
 })
