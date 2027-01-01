@@ -242,9 +242,9 @@ describe('scorecard.resetHistory', () => {
  * @param {import('node:test').TestContext} t
  * @param {{setting?: string, state?: object, cryptocomCandles?: ReturnType<typeof candle>[],
  *   isMaintenanceActive?: () => boolean, journalDrainMs?: number,
- *   asyncJsonWriter?: ReturnType<typeof createAsyncJsonWriter>, writeState?: typeof writeJSON, upDipBooks?: object}} [options]
+ *   asyncJsonWriter?: ReturnType<typeof createAsyncJsonWriter>, writeState?: typeof writeJSON, upDipBooks?: object, saveSetting?: (name: string) => void}} [options]
  */
-const harness = (t, { setting = 'coinbase', state, cryptocomCandles = [candle(T0 - 60_000, 200)], isMaintenanceActive, journalDrainMs, asyncJsonWriter, writeState = writeJSON, upDipBooks = {} } = {}) => {
+const harness = (t, { setting = 'coinbase', state, cryptocomCandles = [candle(T0 - 60_000, 200)], isMaintenanceActive, journalDrainMs, asyncJsonWriter, writeState = writeJSON, upDipBooks = {}, saveSetting = () => {} } = {}) => {
   t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: T0 })
   const DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'updown-source-switch-'))
   /** @type {any} */
@@ -291,7 +291,7 @@ const harness = (t, { setting = 'coinbase', state, cryptocomCandles = [candle(T0
       },
     }),
     getPriceSource: () => selected,
-    setPriceSource: (name) => { selected = name },
+    setPriceSource: (name) => { saveSetting(name); selected = name },
     isMaintenanceActive,
     journalDrainMs,
     upDipBooks: () => upDipBooks,
@@ -328,7 +328,74 @@ const coinbaseState = {
   ...sections,
 }
 
+/** A real async writer over a disk that can be made to fail. */
+const failingWriter = () => {
+  const disk = { full: false }
+  const writer = createAsyncJsonWriter({
+    writePayload: async (file, payload) => {
+      if (disk.full) throw new Error('ENOSPC')
+      fs.writeFileSync(file, payload)
+    },
+  })
+  /** Let the queued save settle without flush(), which would consume its error. */
+  const settle = async (file) => { while (writer.isPending(file)) await new Promise(setImmediate) }
+  return { disk, writer, settle }
+}
+
 describe('switchPriceSource', () => {
+  /** A running service whose last save, of a contract edit, failed. */
+  const afterFailedSave = async (t, options = {}) => {
+    const { disk, writer, settle } = failingWriter()
+    const h = harness(t, { state: coinbaseState, asyncJsonWriter: writer, ...options })
+    await h.service.start()
+    disk.full = true
+    h.service.setContract({ target: 123 })
+    await settle(h.statePath)
+    assert.equal(h.saved().contract.target, 120, 'the edit is only in memory')
+    return { h, disk }
+  }
+
+  it('succeeds after one failed state save once the disk recovers', async t => {
+    const { h, disk } = await afterFailedSave(t)
+    disk.full = false
+
+    await h.service.switchPriceSource('cryptocom')
+
+    assert.equal(h.service.getStatus().running, true)
+    assert.equal(h.service.getStatus().priceSource, 'cryptocom')
+    assert.equal(h.saved().contract.target, 123)
+  })
+
+  it('refuses with nothing stopped or cleared while saves still fail', async t => {
+    const { h, disk } = await afterFailedSave(t)
+    const before = h.service.getStatus()
+
+    await assert.rejects(h.service.switchPriceSource('cryptocom'), /ENOSPC/)
+
+    const status = h.service.getStatus()
+    assert.equal(status.running, true)
+    assert.equal(status.priceSource, 'coinbase')
+    assert.equal(h.setting(), 'coinbase')
+    assert.deepEqual(status.contract, before.contract)
+    assert.deepEqual(status.position, before.position)
+    assert.deepEqual(status.perp, before.perp)
+    assert.equal(h.service.isSwitching(), false)
+    assert.equal(h.calls.scorecardStart, 1, 'never stopped')
+    disk.full = false
+  })
+
+  it('restarts the old source with the latest state when the setting cannot be saved', async t => {
+    const { h, disk } = await afterFailedSave(t, { saveSetting: () => { throw new Error('config is read-only') } })
+    disk.full = false
+
+    await assert.rejects(h.service.switchPriceSource('cryptocom'), /config is read-only/)
+
+    const status = h.service.getStatus()
+    assert.equal(status.running, true)
+    assert.equal(status.priceSource, 'coinbase')
+    assert.equal(status.contract.target, 123)
+  })
+
   it('switch clears paper sections and keeps position, contract, trades and quotes', async t => {
     const h = harness(t, { state: coinbaseState, cryptocomCandles: [] })
     const trades = fs.readFileSync(h.tradesPath)
@@ -766,8 +833,9 @@ describe('UpDown config routes', () => {
         assert.equal(res.body.code, 'UPDOWN_SWITCH_BUSY')
         assert.match(res.body.error, /switch/)
       }
+      assert.equal(writeState.mock.callCount(), 1, 'the switch saves once before it stops')
       await h.service.stop()
-      assert.equal(writeState.mock.callCount(), 0, 'no old-source save during the switch')
+      assert.equal(writeState.mock.callCount(), 1, 'no old-source save from an outside stop')
     } finally {
       gate.resolve()
       await append
