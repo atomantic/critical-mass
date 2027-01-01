@@ -12,7 +12,7 @@ const { readFile, readdir, unlink } = require('fs/promises')
 const { existsSync } = require('fs')
 const path = require('path')
 const { createContextLogger } = require('../logger')
-const { UPDOWN_DATA_DIR } = require('../config/paths')
+const { DATA_DIR } = require('../config/paths')
 const { appendScorecardRecord, appendsSettled, parseJsonlRecords } = require('./scorecard-maintenance')
 const { INDICATORS } = require('../../shared/indicator-config.mjs')
 const { ALL_SIGNAL_TFS: ALL_TFS } = require('./signal-engine')
@@ -35,7 +35,9 @@ const {
  */
 const scorecardLogger = createContextLogger({ module: 'updown-scorecard' })
 
-const SCORECARD_DIR = path.join(UPDOWN_DATA_DIR, 'scorecard')
+/** The daily journal directory under a data root. @param {string} dataDir */
+const scorecardDirFor = (dataDir) => path.join(dataDir, 'updown', 'scorecard')
+const SCORECARD_DIR = scorecardDirFor(DATA_DIR)
 // Pending-write label of a journal append under the scorecard's directory.
 const JOURNAL_WRITE_LABEL = 'updown-scorecard-journal'
 const SAMPLE_INTERVAL_MS = 60_000
@@ -1381,6 +1383,7 @@ const createScorecard = ({ io, lastPriceFn, contractFn, getContractHalfSpread, r
 module.exports = {
   createScorecard,
   SCORECARD_DIR,
+  scorecardDirFor,
   recordSource,
   buildContractOutcomeRecord,
   pendingContractEntry,

@@ -246,7 +246,7 @@ describe('manual backups use the server writer-quiescence gate', () => {
     let source = 'coinbase';
     let sampling = false;
     const service = createUpDownService({ to: () => ({ emit() {} }) }, {
-      DATA_DIR, readJSON, writeJSON, scorecardDir: path.join(DATA_DIR, 'updown', 'scorecard'),
+      DATA_DIR, readJSON, writeJSON,
       priceSources: createPriceSources({
         candleCache: { getCandles: () => [], isSeeded: () => false }, cryptocomCandles: null,
       }),
