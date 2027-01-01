@@ -12,6 +12,9 @@ const { createTradeWindow } = require('../src/regime/trade-window');
 const { EventEmitter } = require('node:events');
 const { getFreePort, until } = require('./helpers/ipc-command-harness');
 
+/** The text of a server frame handed to `sendEncoded`. */
+const textOf = (frame) => frame.subarray(frame[1] < 126 ? 2 : frame[1] === 126 ? 4 : 10).toString();
+
 const fixture = async (t) => {
   const peers = [];
   const emit = WebSocketServer.prototype.emit;
@@ -140,10 +143,10 @@ it('bounds held replay and preserves the unaccepted tail for another subscribing
   let queued = 0;
   // Control remaining capacity rather than relying on platform TCP buffer sizes.
   Object.defineProperty(slow.peer, 'bufferedAmount', { get: () => MAX_PENDING_BYTES - 150000 + queued });
-  const send = slow.peer.send.bind(slow.peer);
-  t.mock.method(slow.peer, 'send', (...args) => {
+  const send = slow.peer.sendEncoded.bind(slow.peer);
+  t.mock.method(slow.peer, 'sendEncoded', (...args) => {
     send(...args);
-    queued += Buffer.byteLength(args[0]) + 10;
+    queued += args[0].length;
     peak = Math.max(peak, slow.peer.bufferedAmount);
   });
   command(slow.socket, MSG_TYPE.SUBSCRIBE);
@@ -167,7 +170,7 @@ for (const kind of ['response', 'initializing', 'shutting-down', 'unknown-handle
     if (kind === 'shutting-down') server.setShuttingDown(true);
     Object.defineProperty(client.peer, 'bufferedAmount', { get: () => MAX_PENDING_BYTES - 1 });
     const sent = [];
-    t.mock.method(client.peer, 'send', (data, cb) => { sent.push(JSON.parse(data)); cb(); });
+    t.mock.method(client.peer, 'sendEncoded', (frame, cb) => { sent.push(JSON.parse(textOf(frame))); cb(); });
     command(client.socket, kind === 'pong' ? MSG_TYPE.PING : MSG_TYPE.REQUEST, kind === 'unknown-handler' ? 'unknown' : 'test');
     await until(() => sent.length === 1, `${kind} reply`);
     assert.equal(sent[0].type, kind === 'pong' ? MSG_TYPE.PONG : MSG_TYPE.RESPONSE);
@@ -185,7 +188,7 @@ it('replaces a reply that does not fit the reply backlog with an error reply for
   const client = await connect(true);
   Object.defineProperty(client.peer, 'bufferedAmount', { get: () => MAX_PENDING_BYTES + MAX_REPLY_BYTES - 1024 });
   const sent = [];
-  t.mock.method(client.peer, 'send', (data, cb) => { sent.push(JSON.parse(data)); cb(); });
+  t.mock.method(client.peer, 'sendEncoded', (frame, cb) => { sent.push(JSON.parse(textOf(frame))); cb(); });
   command(client.socket, MSG_TYPE.REQUEST);
   await until(() => sent.length === 1, 'error reply');
   assert.equal(sent[0].type, MSG_TYPE.RESPONSE);
@@ -199,7 +202,7 @@ it('answers a ping even when the reply backlog is full', async (t) => {
   const client = await connect(true);
   Object.defineProperty(client.peer, 'bufferedAmount', { get: () => MAX_PENDING_BYTES + MAX_REPLY_BYTES });
   const sent = [];
-  t.mock.method(client.peer, 'send', (data, cb) => { sent.push(JSON.parse(data)); cb(); });
+  t.mock.method(client.peer, 'sendEncoded', (frame, cb) => { sent.push(JSON.parse(textOf(frame))); cb(); });
   command(client.socket, MSG_TYPE.PING);
   await until(() => sent.length === 1, 'pong');
   assert.equal(sent[0].type, MSG_TYPE.PONG);
@@ -212,7 +215,7 @@ it('keeps at most one PONG queued for a peer that stopped draining', async (t) =
   const sent = [];
   const callbacks = [];
   // Never complete the write, as for a peer whose socket stopped draining.
-  t.mock.method(client.peer, 'send', (data, cb) => { sent.push(JSON.parse(data)); callbacks.push(cb); });
+  t.mock.method(client.peer, 'sendEncoded', (frame, cb) => { sent.push(JSON.parse(textOf(frame))); callbacks.push(cb); });
   for (let i = 0; i < 5; i++) command(client.socket, MSG_TYPE.PING);
   await until(() => sent.length === 1, 'first pong');
   await new Promise((resolve) => setTimeout(resolve, 50));
@@ -227,7 +230,7 @@ it('disconnects when even the error reply cannot be queued', async (t) => {
   server.onRequest('test', async () => ({ success: true }));
   const client = await connect(true);
   Object.defineProperty(client.peer, 'bufferedAmount', { get: () => MAX_PENDING_BYTES + MAX_REPLY_BYTES });
-  t.mock.method(client.peer, 'send', () => assert.fail('over-cap reply must not be queued'));
+  t.mock.method(client.peer, 'sendEncoded', () => assert.fail('over-cap reply must not be queued'));
   command(client.socket, MSG_TYPE.REQUEST);
   await until(() => client.peer.readyState !== OPEN, 'stalled reader disconnect');
   await server.flush();
@@ -276,7 +279,7 @@ it('does not count queued reply bytes against the event cap', async (t) => {
   let queued = 0;
   Object.defineProperty(client.peer, 'bufferedAmount', { get: () => queued });
   // Hold every write in the buffer, as a paused gateway would.
-  t.mock.method(client.peer, 'send', (data) => { queued += Buffer.byteLength(data) + 10; });
+  t.mock.method(client.peer, 'sendEncoded', (frame) => { queued += frame.length; });
   command(client.socket, MSG_TYPE.REQUEST);
   await until(() => queued > MAX_PENDING_BYTES, 'large reply queued');
   server.broadcast('regime:tick', { tick: 1 });
@@ -299,4 +302,15 @@ it('drops a permanently oversized held event so later trade replay can progress'
   await server.flush();
   await until(() => Buffer.concat(received).includes(Buffer.from('after-oversized')), 'following trade delivery');
   assert.equal(client.peer.readyState, OPEN);
+});
+
+it('encodes a broadcast once for every connected peer', async (t) => {
+  const { server, connect } = await fixture(t);
+  const peers = [await connect(), await connect()];
+  const frames = [];
+  for (const { peer } of peers) t.mock.method(peer, 'sendEncoded', (frame, cb) => { frames.push(frame); cb(); });
+  server.broadcast('trade:event', { note: 'é€🚀' });
+  assert.equal(frames.length, 2);
+  assert.equal(frames[0], frames[1]);
+  assert.equal(JSON.parse(textOf(frames[0])).payload.note, 'é€🚀');
 });

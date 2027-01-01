@@ -82,7 +82,7 @@ const createHarness = (exchange = 'coinbase', failFirst = false, stopped = false
   }
   const logger = { info: (message) => logs.push(message), warn: () => {}, error: () => {} };
   const ipcDependencies = {
-    '../src/ipc/ws-server': { WebSocketServer: MockServer, OPEN: 1, DEFAULT_MAX_PAYLOAD: 100 * 1024 * 1024 },
+    '../src/ipc/ws-server': { ...require('../src/ipc/ws-server'), WebSocketServer: MockServer },
     '../src/storage/pending-writes': { trackPendingWrite: (_, run) => Promise.resolve().then(run) },
     '../src/logger': { createContextLogger: () => logger },
     '../src/engine/engine-maintenance': marketData ? engineMaintenance : { setEngineMaintenance: () => { calls.push('maintenance'); }, refuseDuringMaintenance: () => null },
@@ -94,8 +94,8 @@ const createHarness = (exchange = 'coinbase', failFirst = false, stopped = false
     const socket = new EventEmitter();
     socket.readyState = 1;
     socket.bufferedAmount = 0;
-    socket.send = (frame, callback) => {
-      const message = JSON.parse(frame);
+    socket.sendEncoded = (frame, callback) => {
+      const message = JSON.parse(String(frame.subarray(frame[1] < 126 ? 2 : frame[1] === 126 ? 4 : 10)));
       socket.frames.push(message);
       events.push(`frame:${message.channel}`);
       callback?.();
