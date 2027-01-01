@@ -34,7 +34,7 @@ const gates = (buildDir) => [
 ];
 
 const WINDOWS = process.platform === 'win32';
-const SIGNALS = /** @type {const} */ (['SIGINT', 'SIGTERM']);
+const SIGNALS = /** @type {const} */ (['SIGINT', 'SIGTERM', 'SIGHUP']);
 const KILL_GRACE_MS = 5000;
 
 /** @param {ReturnType<typeof gates>[number]} gate

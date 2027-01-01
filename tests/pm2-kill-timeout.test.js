@@ -78,7 +78,9 @@ describe('Docker container health', () => {
     const [command, flag, script] = JSON.parse(healthcheck[1]);
     assert.equal(command, 'node');
     assert.equal(flag, '-e');
-    assert.ok(script.includes(`fetch('http://127.0.0.1:' + (process.env.PORT || ${PORTS.API}) + '/api/auth/session'`));
+    // The gateway always listens on PORTS.API in the container, whatever PORT the operator sets.
+    assert.ok(script.includes(`fetch('http://127.0.0.1:${PORTS.API}/api/auth/session'`));
+    assert.equal(script.includes('process.env.PORT'), false);
     assert.match(script, /signal: AbortSignal\.timeout\(3000\)/);
   });
 });
