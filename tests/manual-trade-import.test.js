@@ -441,15 +441,11 @@ describe('Manual Trade Import', () => {
     });
 
     describe('concurrent imports of the same sell (#874)', () => {
-      const makeGate = () => {
-        let release;
-        const promise = new Promise((r) => { release = r; });
-        return { promise, release };
-      };
       const tick = () => new Promise((r) => setImmediate(r));
 
       it('submits one recovery buy for overlapping requests from separate importers', async () => {
-        const gate = makeGate();
+        /** @type {PromiseWithResolvers<void>} */
+        const gate = Promise.withResolvers();
         const adapter = createFakeAdapter({ fillsByOrder: { 'sell-1': sellFills } });
         const basePlace = adapter.placeLimitBuy;
         adapter.placeLimitBuy = async (...args) => { const r = await basePlace(...args); await gate.promise; return r; };
@@ -460,7 +456,7 @@ describe('Manual Trade Import', () => {
         const p2 = createImporter({ adapter }).importSell(payload);
         for (let i = 0; i < 5; i++) await tick();
         assert.equal(adapter.calls.placeLimitBuy.length, 1);
-        gate.release();
+        gate.resolve();
         const [r1, r2] = await Promise.all([p1, p2]);
 
         assert.equal(r1.success, true);
@@ -475,7 +471,8 @@ describe('Manual Trade Import', () => {
       });
 
       it('rejects an overlapping existing-buy link that conflicts with the committed buy', async () => {
-        const gate = makeGate();
+        /** @type {PromiseWithResolvers<void>} */
+        const gate = Promise.withResolvers();
         const adapter = createFakeAdapter({ fillsByOrder: { 'sell-1': sellFills } });
         const basePlace = adapter.placeLimitBuy;
         adapter.placeLimitBuy = async (...args) => { const r = await basePlace(...args); await gate.promise; return r; };
@@ -483,7 +480,7 @@ describe('Manual Trade Import', () => {
         const p1 = createImporter({ adapter }).importSell({ sellOrderId: 'sell-1', recoveryBuyPrice: '95000' });
         while (adapter.calls.placeLimitBuy.length < 1) await tick();
         const p2 = createImporter({ adapter }).importSell({ sellOrderId: 'sell-1', existingBuyOrderId: 'other-buy' });
-        gate.release();
+        gate.resolve();
         const [r1, r2] = await Promise.all([p1, p2]);
 
         assert.equal(r1.success, true);
@@ -493,7 +490,8 @@ describe('Manual Trade Import', () => {
       });
 
       it('does not block different sells and releases the lock after a rejection', async () => {
-        const gate = makeGate();
+        /** @type {PromiseWithResolvers<void>} */
+        const gate = Promise.withResolvers();
         const otherFills = [makeFill({ tradeId: 'o-1', side: 'sell', size: 0.001, price: 100000 })];
         const adapter = createFakeAdapter({ fillsByOrder: { 'sell-1': sellFills, 'sell-2': otherFills } });
         const basePlace = adapter.placeLimitBuy;
@@ -509,7 +507,7 @@ describe('Manual Trade Import', () => {
         assert.equal(other.success, true);
 
         const p3 = createImporter({ adapter }).importSell({ sellOrderId: 'sell-1', recoveryBuyPrice: '95000' });
-        gate.release();
+        gate.resolve();
         const r1 = await p1;
         const r3 = await p3;
         assert.equal(r1.success, false);
@@ -2469,8 +2467,8 @@ describe('Manual Trade Import', () => {
     it('places one replacement across concurrent retry requests', async () => {
       const ex = createExchange();
       const { tradeId } = await seedCancelled(ex);
-      let release;
-      const gate = new Promise((r) => { release = r; });
+      /** @type {PromiseWithResolvers<void>} */
+      const { promise: gate, resolve: release } = Promise.withResolvers();
       const basePlace = ex.adapter.placeLimitBuy;
       ex.adapter.placeLimitBuy = async (...args) => { const r = await basePlace(...args); await gate; return r; };
 
@@ -2577,8 +2575,8 @@ describe('Manual Trade Import', () => {
 
       // Different sell locks, but the shared buy's lock orders them (#3621).
       ex.orders['shared-buy'] = { side: 'BUY', productId: 'BTC-USDC', status: 'OPEN', filledSize: 0 };
-      let release;
-      const gate = new Promise((r) => { release = r; });
+      /** @type {PromiseWithResolvers<void>} */
+      const { promise: gate, resolve: release } = Promise.withResolvers();
       const baseGetOrder = ex.adapter.getOrder;
       let waiting = 0;
       ex.adapter.getOrder = async (id) => { const o = await baseGetOrder(id); waiting++; await gate; return o; };
@@ -4081,10 +4079,10 @@ describe('Manual Trade Import', () => {
       it('serializes concurrent resume actions without injecting a second body', async () => {
         const pending = await leaveInterruptedImport();
         const engine = createFakeEngine();
-        let release;
-        let entered;
-        const blocked = new Promise((resolve) => { release = resolve; });
-        const started = new Promise((resolve) => { entered = resolve; });
+        /** @type {PromiseWithResolvers<void>} */
+        const { promise: blocked, resolve: release } = Promise.withResolvers();
+        /** @type {PromiseWithResolvers<void>} */
+        const { promise: started, resolve: entered } = Promise.withResolvers();
         const injectBody = async (body) => { entered(); await blocked; return engine.injectBody(body); };
         const first = createImporter({ adapter: {}, injectBody }).resumeBodyImport({ tradeId: pending.id });
         await started;
@@ -4274,8 +4272,8 @@ describe('Manual Trade Import', () => {
 
       it('resumes one stable operation for concurrent same-buy imports from separate importers', async () => {
         const engine = createFakeEngine();
-        let release;
-        const gate = new Promise((resolve) => { release = resolve; });
+        /** @type {PromiseWithResolvers<void>} */
+        const { promise: gate, resolve: release } = Promise.withResolvers();
         const injectBody = async (body) => { await gate; return engine.injectBody(body); };
         const adapter = createFakeAdapter({ fillsByOrder: { 'buy-1': singleFill } });
 
@@ -4833,7 +4831,9 @@ describe('Manual Trade Import', () => {
           assert.ok(entry, `unexpected clientOrderId ${clientOrderId}`);
           inFlight += 1;
           maxInFlight = Math.max(maxInFlight, inFlight);
-          await new Promise((resolve) => { pendingLookups.push({ idx: entry.idx, resolve: () => resolve(undefined) }); });
+          const { promise, resolve } = Promise.withResolvers();
+          pendingLookups.push({ idx: entry.idx, resolve: () => resolve(undefined) });
+          await promise;
           inFlight -= 1;
           if (entry.idx === 2) throw new Error('exchange timeout on item 2');
           if (entry.idx === 5) return null;
@@ -4899,7 +4899,9 @@ describe('Manual Trade Import', () => {
         const idx = Number(body.id.replace('body-par-', ''));
         inFlight += 1;
         maxInFlight = Math.max(maxInFlight, inFlight);
-        await new Promise((resolve) => { pendingInjects.push({ idx, resolve: () => resolve(undefined) }); });
+        const { promise, resolve } = Promise.withResolvers();
+        pendingInjects.push({ idx, resolve: () => resolve(undefined) });
+        await promise;
         inFlight -= 1;
         if (idx === 1) throw new Error('inject threw on item 1');
         if (idx === 4) return { success: false, error: 'engine refused item 4' };

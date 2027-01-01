@@ -63,7 +63,11 @@ it('keeps the open Export menu and its focus through a live refresh', async () =
     'GET /api/coinbase/regime/status?pair=BTC-USDC': { status: { isRunning: true } },
     'GET /api/coinbase/regime/manual-trades?pair=BTC-USDC': { trades: [] },
     [fillsUrl]: page,
-    [`${fillsUrl}&revision=r1`]: () => new Promise(resolve => { finishRefresh = () => resolve(response(page)) }),
+    [`${fillsUrl}&revision=r1`]: () => {
+      const { promise, resolve } = Promise.withResolvers()
+      finishRefresh = () => resolve(response(page))
+      return promise
+    },
   })
   await act(async () => { render(<TransactionsRegime exchange="coinbase" pair="BTC-USDC" />) })
   fireEvent.click(screen.getByRole('button', { name: /Export/ }))

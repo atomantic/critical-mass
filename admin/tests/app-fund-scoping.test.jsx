@@ -123,8 +123,7 @@ it('reads nothing for a fund the list does not name and says so', async () => {
 })
 
 it('reads nothing on a fund route until the fund list has loaded', async () => {
-  let release
-  const gate = new Promise(resolve => { release = resolve })
+  const { promise: gate, resolve: release } = Promise.withResolvers()
   replyToApi.mockImplementation((url) => {
     urls.push(url)
     if (url === '/api/exchanges') return gate.then(() => response(exchangesPayload))
@@ -175,7 +174,11 @@ it('discards a status read that was in flight when the operator left the fund fo
   replyToApi.mockImplementation((url) => {
     urls.push(url)
     if (url === '/api/exchanges') return Promise.resolve(response(exchangesPayload))
-    if (url.includes('/regime/status')) return new Promise(resolve => { resolveStatus = () => resolve(response({ status: { isRunning: true, lifecycle: { lifecycle: 'active' } } })) })
+    if (url.includes('/regime/status')) {
+      const { promise, resolve } = Promise.withResolvers()
+      resolveStatus = () => resolve(response({ status: { isRunning: true, lifecycle: { lifecycle: 'active' } } }))
+      return promise
+    }
     return Promise.resolve(response({}))
   })
   mount('/coinbase/BTC-USDC')

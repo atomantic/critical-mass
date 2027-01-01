@@ -60,8 +60,8 @@ describe('quote from a screenshot', () => {
   })
 
   it('ignores a check that answers after a newer one', async () => {
-    let first
-    api.post.mockReturnValueOnce(new Promise((resolve) => { first = resolve }))
+    const { promise: firstPromise, resolve: first } = Promise.withResolvers()
+    api.post.mockReturnValueOnce(firstPromise)
     render(<ScreenshotQuote extracted={extracted} />)
     fireEvent.change(screen.getByLabelText(/captured/i), { target: { value: '2026-11-23T10:00' } })
     await screen.findByText(/spread \$49 a side/i)
@@ -116,8 +116,8 @@ describe('manual quote', () => {
   })
 
   it('locks the draft until the save finishes and shows Recording...', async () => {
-    let finish
-    api.post.mockReturnValue(new Promise(resolve => { finish = resolve }))
+    const { promise: pending, resolve: finish } = Promise.withResolvers()
+    api.post.mockReturnValue(pending)
     render(<AppQuoteForm onRecorded={() => {}} />)
     fill()
     fireEvent.click(record())
@@ -166,8 +166,8 @@ describe('manual quote', () => {
 describe('removing the last quote', () => {
   const last = { recordedAt: 123, range: 2000, up: 61172, down: 61074, floor: 60300 }
   it('opens a confirmation dialog naming the quote, shows Removing..., and removes on confirm', async () => {
-    let finish
-    api.del.mockReturnValue(new Promise(resolve => { finish = resolve }))
+    const { promise: pending, resolve: finish } = Promise.withResolvers()
+    api.del.mockReturnValue(pending)
     const onRecorded = vi.fn()
     render(<AppQuoteForm last={last} onRecorded={onRecorded} />)
     expect(screen.getByText(/last: up 61,172, down 61,074, floor 60,300/i)).toBeTruthy()

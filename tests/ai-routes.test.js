@@ -751,8 +751,8 @@ describe('providerStore.chat() timeout and abort composition', () => {
   const stalledFetch = () => {
     /** @type {AbortSignal[]} */
     const signals = [];
-    let markEntered;
-    const entered = new Promise((resolve) => { markEntered = resolve; });
+    /** @type {PromiseWithResolvers<void>} */
+    const { promise: entered, resolve: markEntered } = Promise.withResolvers();
     /** @type {typeof fetch} */
     const fetchImpl = async (_input, init) => {
       const signal = init?.signal;

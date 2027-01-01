@@ -67,8 +67,7 @@ describe('partial fill callback ownership', () => {
   });
 
   it('does not let an older failed booking clear a newer successful partial detection', async () => {
-    let rejectOlder;
-    const olderBooking = new Promise((resolve, reject) => { rejectOlder = reject; });
+    const { promise: olderBooking, reject: rejectOlder } = Promise.withResolvers();
     let calls = 0;
     let status = { status: 'PARTIALLY_FILLED', side: 'BUY', filledSize: 0.01 };
     const adapter = { getOrder: async () => status };
@@ -1527,7 +1526,9 @@ describe('stale check retry — a failed check re-arms one timer (issue #2911)',
       getOrder: () => {
         reads++;
         if (!stalling) return Promise.resolve({ status: 'OPEN', filledSize: 0, completionPercentage: 0 });
-        return new Promise((_, reject) => { hanging.push(() => reject(new Error('timeout'))); });
+        const { promise, reject } = Promise.withResolvers();
+        hanging.push(() => reject(new Error('timeout')));
+        return promise;
       },
     }, 'retry-after-stop');
 
@@ -1688,8 +1689,8 @@ describe('cancelAllLadderOrders — partial fill during a successful cancel (iss
   });
 
   it('keeps an in-flight polled partial in the sweep cost and returns a deployed-cap reservation', async () => {
-    let releaseBooking;
-    const booking = new Promise(resolve => { releaseBooking = resolve; });
+    /** @type {PromiseWithResolvers<void>} */
+    const { promise: booking, resolve: releaseBooking } = Promise.withResolvers();
     let recordedSize = 0;
     let callbackStarted = false;
     let status = { status: 'PARTIALLY_FILLED', filledSize: 0.004, filledValue: 204, averageFilledPrice: 51000, totalFees: 0.01, side: 'BUY' };

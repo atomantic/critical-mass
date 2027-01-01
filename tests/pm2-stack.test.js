@@ -392,7 +392,7 @@ test('npm upgrade runs both installs concurrently and waits for both before repo
   const finish = [];
   const fixture = upgradeFixture({
     intercept: ([program, action]) => program === 'npm' && action === 'ci'
-      ? new Promise(resolve => finish.push(resolve))
+      ? (() => { const { promise, resolve } = Promise.withResolvers(); finish.push(resolve); return promise; })()
       : undefined,
   });
   let settled = false;

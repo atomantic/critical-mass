@@ -56,9 +56,9 @@ describe('UpDown stale-price and lifecycle safety', () => {
   })
 
   it('lets stop win over an in-progress start', async () => {
-    let resolveStart
     let scorecardStops = 0
-    const deferredStart = new Promise(resolve => { resolveStart = resolve })
+    /** @type {PromiseWithResolvers<void>} */
+    const { promise: deferredStart, resolve: resolveStart } = Promise.withResolvers()
     const service = createUpDownService(io, {
       readJSON: () => null,
       writeJSON: () => {},

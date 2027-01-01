@@ -885,7 +885,7 @@ describe('createNotifier() integration (fs-mocked config, stubbed fetch)', () =>
         if (first) { first = false; return response(502, { description: 'Bad Gateway' }); }
         return response(200);
       });
-      notifier = createNotifier({ sleep: () => new Promise((resolve) => releaseSleep.push(resolve)) });
+      notifier = createNotifier({ sleep: () => { const { promise, resolve } = Promise.withResolvers(); releaseSleep.push(resolve); return promise; } });
       notifier.start();
 
       emit('buy_filled', 'batch A');
@@ -912,7 +912,7 @@ describe('createNotifier() integration (fs-mocked config, stubbed fetch)', () =>
       let down = true;
       const calls = stubFetch(async () => (down ? response(502, { description: 'Bad Gateway' }) : response(200)));
       const releaseSleep = [];
-      notifier = createNotifier({ sleep: () => new Promise((resolve) => releaseSleep.push(resolve)) });
+      notifier = createNotifier({ sleep: () => { const { promise, resolve } = Promise.withResolvers(); releaseSleep.push(resolve); return promise; } });
       notifier.start();
 
       let maxQueue = 0;
@@ -955,7 +955,7 @@ describe('createNotifier() integration (fs-mocked config, stubbed fetch)', () =>
         if (first) { first = false; return response(502, { description: 'Bad Gateway' }); }
         return response(200);
       });
-      notifier = createNotifier({ sleep: () => new Promise((resolve) => releaseSleep.push(resolve)) });
+      notifier = createNotifier({ sleep: () => { const { promise, resolve } = Promise.withResolvers(); releaseSleep.push(resolve); return promise; } });
       notifier.start();
 
       emit('buy_filled', 'batch A');
@@ -996,7 +996,7 @@ describe('createNotifier() integration (fs-mocked config, stubbed fetch)', () =>
       t.mock.timers.enable({ apis: ['setTimeout'] });
       setupFsMocks(RUNNING_CONFIG);
       const hung = [];
-      stubFetch(() => new Promise((resolve) => hung.push(resolve)));
+      stubFetch(() => { const { promise, resolve } = Promise.withResolvers(); hung.push(resolve); return promise; });
       notifier = createNotifier();
       notifier.start();
 
@@ -1060,7 +1060,7 @@ describe('createNotifier() integration (fs-mocked config, stubbed fetch)', () =>
     t.mock.timers.enable({ apis: ['setTimeout'] });
     setupFsMocks(RUNNING_CONFIG);
     const completions = [];
-    const calls = stubFetch(() => new Promise((resolve) => completions.push(() => resolve(Response.json({})))));
+    const calls = stubFetch(() => { const { promise, resolve } = Promise.withResolvers(); completions.push(() => resolve(Response.json({}))); return promise; });
     notifier = createNotifier();
     notifier.start();
     emit('buy_filled', 'a'.repeat(2500));
@@ -1093,7 +1093,7 @@ describe('createNotifier() integration (fs-mocked config, stubbed fetch)', () =>
   it('stop() waits for an already sending test notification', async () => {
     setupFsMocks(RUNNING_CONFIG);
     let complete;
-    stubFetch(() => new Promise((resolve) => { complete = () => resolve(Response.json({})); }));
+    stubFetch(() => { const { promise, resolve } = Promise.withResolvers(); complete = () => resolve(Response.json({})); return promise; });
     notifier = createNotifier();
     await notifier.stop(); // Settings may have disabled it before the test send.
     const sending = notifier.sendTest();

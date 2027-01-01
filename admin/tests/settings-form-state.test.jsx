@@ -38,9 +38,12 @@ describe('KeysConfig Test Connection', () => {
 
   it('drops a result that lands after the keys on screen changed', async () => {
     let finishTest
-    mockApi(['GET /api/gemini/keys', 'POST /api/gemini/test-connection'], url => url.endsWith('/test-connection')
-      ? new Promise(resolve => { finishTest = () => resolve(ok({ success: true, balance: { available: 1 } })) })
-      : Promise.resolve(ok({ configured: true, fields: {} })))
+    mockApi(['GET /api/gemini/keys', 'POST /api/gemini/test-connection'], url => {
+      if (!url.endsWith('/test-connection')) return Promise.resolve(ok({ configured: true, fields: {} }))
+      const { promise, resolve } = Promise.withResolvers()
+      finishTest = () => resolve(ok({ success: true, balance: { available: 1 } }))
+      return promise
+    })
     render(<KeysConfig exchange="gemini" funds={[]} />)
     fireEvent.click(await screen.findByRole('button', { name: 'Test Connection' }))
     await waitFor(() => expect(finishTest).toBeTypeOf('function'))
@@ -64,10 +67,14 @@ describe('KeysConfig Test Connection', () => {
     let keyReads = 0
     const fetchMock = vi.fn((url, options) => {
       if (options?.method === 'PUT') {
-        return new Promise(resolve => { finishSave = () => resolve(ok({})) })
+        const { promise, resolve } = Promise.withResolvers()
+        finishSave = () => resolve(ok({}))
+        return promise
       }
       if (url === `/api/${exchange}/keys` && ++keyReads > 1) {
-        return new Promise(resolve => { finishRefresh = () => resolve(ok({ configured: true, fields: { apiKey: true } })) })
+        const { promise, resolve } = Promise.withResolvers()
+        finishRefresh = () => resolve(ok({ configured: true, fields: { apiKey: true } }))
+        return promise
       }
       return Promise.resolve(ok({ configured: true, fields: { apiKey: true } }))
     })

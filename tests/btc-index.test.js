@@ -280,7 +280,7 @@ describe('index history', () => {
     /** @type {Array<() => void>} */
     const release = [];
     const { history, whole } = setup({
-      append: (_file, line) => new Promise((resolve) => { release.push(() => { written.push(JSON.parse(line).t); resolve(undefined); }); }),
+      append: (_file, line) => { const { promise, resolve } = Promise.withResolvers(); release.push(() => { written.push(JSON.parse(line).t); resolve(undefined); }); return promise; },
     });
     whole(BASE);
     whole(BASE + MINUTE);
@@ -304,7 +304,7 @@ describe('index history', () => {
   it('a minute queued behind an append in flight is not written after pause resolves', async () => {
     /** @type {Array<() => void>} */
     const release = [];
-    const { history, whole } = setup({ append: () => new Promise((resolve) => { release.push(() => resolve(undefined)); }) });
+    const { history, whole } = setup({ append: () => { const { promise, resolve } = Promise.withResolvers(); release.push(() => resolve(undefined)); return promise; } });
     for (let m = 0; m < 3; m++) whole(BASE + m * MINUTE);
     await settle();
     const pausing = history.pause();

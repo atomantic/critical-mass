@@ -378,7 +378,11 @@ it('a legacy archive that unexpectedly carries a funds array still renders no fu
 
 it('full archive Restore confirmation lives in a dialog, returns focus to Restore, and cannot be dismissed while restoring', async () => {
   let release
-  writeResponse = () => new Promise(resolve => { release = () => resolve(json(200, { success: true, message: 'Restored 1 files' })) })
+  writeResponse = () => {
+    const { promise, resolve } = Promise.withResolvers()
+    release = () => resolve(json(200, { success: true, message: 'Restored 1 files' }))
+    return promise
+  }
   render(<BackupRestore />)
   await openArchivesTab()
   const trigger = await screen.findByRole('button', { name: ROW_RESTORE })

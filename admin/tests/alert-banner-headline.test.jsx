@@ -85,9 +85,11 @@ it('sends one Dismiss all while busy, then moves focus to the main content as th
   apiGet.mockImplementation(async (url) => url.endsWith('/status')
     ? status(0, dismissed ? 0 : 1)
     : alerts(dismissed ? [] : [{ id: 'w1', title: 'First warning', severity: 'warning' }]))
-  apiPost.mockImplementation(() => new Promise(resolve => {
+  apiPost.mockImplementation(() => {
+    const { promise, resolve } = Promise.withResolvers()
     finish = () => { dismissed = true; resolve({ ok: true, data: { dismissed: 1 } }) }
-  }))
+    return promise
+  })
   render(<><main id="main-content" tabIndex={-1} /><AlertBanner /></>)
   const button = await screen.findByRole('button', { name: 'Dismiss all (1)' })
   button.focus()

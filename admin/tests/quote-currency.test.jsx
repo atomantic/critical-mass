@@ -57,7 +57,9 @@ it('keeps the ladder preview tied to saved settings and permits discarding befor
   mockApi(['GET /api/gemini/regime/preview-ladder?pair=BTC-USD', 'PUT /api/gemini/config?pair=BTC-USD'], async (url, options) => {
     if (options.method === 'PUT') {
       writes(JSON.parse(options.body))
-      return new Promise(resolve => { finishWrite = resolve })
+      const { promise, resolve } = Promise.withResolvers()
+      finishWrite = resolve
+      return promise
     }
     previews.push(url)
     return Response.json({

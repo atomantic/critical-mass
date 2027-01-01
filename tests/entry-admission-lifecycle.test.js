@@ -46,7 +46,7 @@ const makeAdapter = () => {
     getCandles: async () => { throw new Error('offline (test)'); },
     getOrder: async () => ({ filledSize: 0, status: 'OPEN' }),
     getOrderFills: async () => [],
-    getAccountBalance: () => new Promise((resolve) => { held.push(resolve); }),
+    getAccountBalance: () => { const { promise, resolve } = Promise.withResolvers(); held.push(resolve); return promise; },
     release: () => { for (const resolve of held.splice(0)) resolve({ available: 1_000_000 }); },
   };
 };

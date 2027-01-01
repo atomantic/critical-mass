@@ -171,12 +171,14 @@ describe('PanelErrorBoundary', () => {
 
     function Harness() {
       const [payload, setPayload] = useState({ malformed: true, label: 'stale' })
-      const handleRetry = () => new Promise((resolve) => {
+      const handleRetry = () => {
+        const { promise, resolve } = Promise.withResolvers()
         resolveRetry = () => {
           setPayload({ malformed: false, label: 'fresh' })
           resolve()
         }
-      })
+        return promise
+      }
       return (
         <StrictMode>
           <PanelErrorBoundary title="Async panel" onRetry={handleRetry}>
@@ -213,9 +215,11 @@ describe('PanelErrorBoundary', () => {
       throw new Error(`Broken for ${keyId}`)
     }
 
-    const onRetry = vi.fn(() => new Promise((resolve) => {
+    const onRetry = vi.fn(() => {
+      const { promise, resolve } = Promise.withResolvers()
       resolveFirstRetry = resolve
-    }))
+      return promise
+    })
 
     const { rerender } = render(
       <PanelErrorBoundary title="Scorecard" resetKeys={['range-7d']} onRetry={onRetry}>

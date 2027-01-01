@@ -11,8 +11,7 @@ const ok = data => Response.json(data)
 const trade = { id: 7, date: '2026-09-09', cost: 500, returnAmount: 650, note: 'test', direction: 'up' }
 
 it('every form and row control is disabled while a trade mutation is pending, and re-enabled afterwards', async () => {
-  let release
-  const gate = new Promise(resolve => { release = resolve })
+  const { promise: gate, resolve: release } = Promise.withResolvers()
   mockApi(['GET /api/updown/trades?order=desc&limit=50&offset=0', 'POST /api/updown/trades'], async (url, options = {}) => options.method === 'POST'
     ? gate
     : ok({ success: true, items: [trade], total: 1, summary: { count: 1, wins: 1 } }))

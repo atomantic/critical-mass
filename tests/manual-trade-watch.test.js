@@ -175,9 +175,8 @@ describe('pending manual trades on the reconcile tick (#3090)', () => {
 
   it('does not start a second lookup while a slow pass is still running', async () => {
     let lookups = 0;
-    /** @type {() => void} */
-    let release = () => {};
-    const gate = new Promise((resolve) => { release = () => resolve(undefined); });
+    /** @type {PromiseWithResolvers<void>} */
+    const { promise: gate, resolve: release } = Promise.withResolvers();
     let clock = 0;
     const settle = createPendingManualTradeSettler({
       getStore: () => ({ getAll: () => [{ id: 'slow', status: STATUS.BUY_PENDING }] }),
@@ -228,7 +227,9 @@ describe('pending manual trades on the reconcile tick (#3090)', () => {
           checkPendingBuy: async ({ tradeId }) => {
             inFlight += 1;
             maxInFlight = Math.max(maxInFlight, inFlight);
-            await new Promise((resolve) => { waiters.push(() => resolve(undefined)); });
+            const { promise, resolve } = Promise.withResolvers();
+            waiters.push(() => resolve(undefined));
+            await promise;
             inFlight -= 1;
             checked.push(tradeId);
           },
@@ -316,7 +317,9 @@ describe('pending manual trades on the reconcile tick (#3090)', () => {
         checkPendingBuy: async ({ tradeId }) => {
           started.push(tradeId);
           if (gates.length < 3 && started.length <= 3) {
-            await new Promise((resolve) => { gates.push(() => resolve(undefined)); });
+            const { promise, resolve } = Promise.withResolvers();
+            gates.push(() => resolve(undefined));
+            await promise;
           }
           finished.push(tradeId);
         },
@@ -393,7 +396,9 @@ describe('pending manual trades on the reconcile tick (#3090)', () => {
           checkPendingBuy: async ({ tradeId }) => {
             inFlight += 1;
             maxInFlight = Math.max(maxInFlight, inFlight);
-            await new Promise((resolve) => { waiters.push(() => resolve(undefined)); });
+            const { promise, resolve } = Promise.withResolvers();
+            waiters.push(() => resolve(undefined));
+            await promise;
             inFlight -= 1;
             checked.push(tradeId);
           },

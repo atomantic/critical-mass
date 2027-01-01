@@ -1079,8 +1079,7 @@ describe('ContractSetup app quote', () => {
   })
 
   it('holds the preview while the quote POST is pending: no second quote, no cancel', async () => {
-    let release
-    const gate = new Promise(resolve => { release = resolve })
+    const { promise: gate, resolve: release } = Promise.withResolvers()
     const calls = await uploadWithWrites({ quoteGate: gate })
     await waitFor(() => expect(screen.getByRole('button', { name: 'Apply and record quote' }).disabled).toBe(false))
     fireEvent.click(screen.getByRole('button', { name: 'Apply and record quote' }))

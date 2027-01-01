@@ -112,7 +112,9 @@ it('AI Providers disables Load Samples while a sample read is in flight instead 
     'GET /api/providers/samples',
   ], url => {
     if (url === '/api/providers') return Promise.resolve(ok({ providers: [], activeProvider: null }))
-    return new Promise(resolve => samples.push(resolve))
+    const { promise, resolve } = Promise.withResolvers()
+    samples.push(resolve)
+    return promise
   })
   render(<AIProviders />)
   const load = await screen.findByRole('button', { name: 'Load Samples' })

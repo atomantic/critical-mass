@@ -157,7 +157,11 @@ it('filters unsupported CLI samples and only submits API sample providers', asyn
 it('locks the ProviderForm modal against Cancel and Escape while saving', async () => {
   let resolveSave
   stubProviders({
-    'POST /api/providers': () => new Promise(resolve => { resolveSave = () => resolve(Response.json({})) }),
+    'POST /api/providers': () => {
+      const { promise, resolve } = Promise.withResolvers()
+      resolveSave = () => resolve(Response.json({}))
+      return promise
+    },
   })
   render(<Providers />)
   fireEvent.click(await screen.findByRole('button', { name: 'Add Provider' }))

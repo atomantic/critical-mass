@@ -67,8 +67,7 @@ it('shows fund health toasts across routes and releases the listener on unmount'
 })
 
 it('stays on a direct Arbitrage visit after the fund list arrives', async () => {
-  let release
-  const pending = new Promise(resolve => { release = resolve })
+  const { promise: pending, resolve: release } = Promise.withResolvers()
   mockApi(['GET /api/exchanges'], () => pending)
   mount('/arbitrage')
   await screen.findByRole('heading', { name: 'Arbitrage dashboard' })
@@ -79,8 +78,7 @@ it('stays on a direct Arbitrage visit after the fund list arrives', async () => 
 })
 
 it('waits for a configured pair before redirecting a legacy exchange URL', async () => {
-  let release
-  const pending = new Promise(resolve => { release = resolve })
+  const { promise: pending, resolve: release } = Promise.withResolvers()
   mockApi([
     'GET /api/exchanges',
     'GET /api/gemini/regime/status?pair=BTCUSD',
@@ -128,8 +126,7 @@ it('sends unmatched routes to Overview without selecting a fallback fund', async
 
 it('creates a fund from Overview and waits for the shell list before opening the fund dashboard', async () => {
   let created = false
-  let release
-  const pending = new Promise(resolve => { release = resolve })
+  const { promise: pending, resolve: release } = Promise.withResolvers()
   mockApi([
     'GET /api/exchanges',
     'GET /api/gemini/keys',

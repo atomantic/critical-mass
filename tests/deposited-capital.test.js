@@ -406,8 +406,8 @@ describe('stopped-fund depositedCapital edits (#2838)', () => {
     });
 
     // Simulate an engine registered in regimeEngines while start() is parked on getProductIncrements().
-    let releaseIncrements;
-    const incrementsGate = new Promise((resolve) => { releaseIncrements = resolve; });
+    /** @type {PromiseWithResolvers<any>} */
+    const { promise: incrementsGate, resolve: releaseIncrements } = Promise.withResolvers();
     const { createRegimeEngine } = require('../src/regime/regime-engine');
     const engine = createRegimeEngine(exchange, pair, {
       dryRun: false,

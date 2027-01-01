@@ -771,8 +771,8 @@ describe('BTC feed lifecycle', () => {
   });
 
   it('flushes buffered second recorder writes on stop and returns the flush promise', async (t) => {
-    let finishFlush;
-    const flushDone = new Promise((resolve) => { finishFlush = resolve; });
+    /** @type {PromiseWithResolvers<void>} */
+    const { promise: flushDone, resolve: finishFlush } = Promise.withResolvers();
     let flushed = false;
     const { service } = setup(t, {
       deps: {

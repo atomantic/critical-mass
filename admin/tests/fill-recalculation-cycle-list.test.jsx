@@ -83,7 +83,11 @@ it.each(['Close recalculate preview', 'Cancel', 'Apply Changes'])('focuses the p
 
 it('leaves focus where the operator moved it while the preview was loading', async () => {
   let resolve
-  await mountRecalculation(() => new Promise(done => { resolve = done }))
+  await mountRecalculation(() => {
+    const deferred = Promise.withResolvers()
+    resolve = deferred.resolve
+    return deferred.promise
+  })
   await act(async () => { press(trigger()) })
   screen.getByLabelText('Elsewhere').focus()
   await act(async () => { resolve(preview) })

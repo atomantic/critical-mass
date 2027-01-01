@@ -116,8 +116,7 @@ describe('createReconcileLoop (issue #1979)', () => {
   });
 
   it('a pass runs its steps in order under the reconcile lock and holds it until every chain settles', async () => {
-    let releasePoll;
-    const pollGate = new Promise((resolve) => { releasePoll = resolve; });
+    const { promise: pollGate, resolve: releasePoll } = Promise.withResolvers();
     const { api, calls, live, locks } = make();
     live.orderExecutor.checkPendingOrderFills = () => { calls.push('checkPendingOrderFills'); return pollGate; };
     const pass = api.reconcileTick();

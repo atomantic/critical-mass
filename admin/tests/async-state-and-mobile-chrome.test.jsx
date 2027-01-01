@@ -97,15 +97,15 @@ describe('TransactionsRegime async state & empty handling', () => {
       const parsed = new URL(url, 'http://localhost')
       const side = parsed.searchParams.get('side')
       if (side === 'buy') {
-        return new Promise((resolve) => {
-          resolveBuys = () => resolve(jsonReply({
-            revision: 'rev-2',
-            fills: [],
-            summary: { ...baseSummary, totalSells: 0 },
-            pageInfo: { page: 0, pageCount: 1, total: 0, start: 0, end: 0, hasPrev: false, hasNext: false },
-            cycleIds: ['cycle-1'],
-          }))
-        })
+        const { promise, resolve } = Promise.withResolvers()
+        resolveBuys = () => resolve(jsonReply({
+          revision: 'rev-2',
+          fills: [],
+          summary: { ...baseSummary, totalSells: 0 },
+          pageInfo: { page: 0, pageCount: 1, total: 0, start: 0, end: 0, hasPrev: false, hasNext: false },
+          cycleIds: ['cycle-1'],
+        }))
+        return promise
       }
       if (side === 'sell') {
         return jsonReply({ error: 'Ledger read timed out' }, 500)
@@ -189,15 +189,15 @@ describe('NotificationsConfig stats skeleton and inline error alert', () => {
       'GET /api/notifications/stats',
     ], async (url) => {
       if (url === '/api/notifications/config') return jsonReply(sampleConfig)
-      return new Promise((resolve) => {
-        resolveStats = () => resolve(jsonReply({
-          isRunning: true,
-          sent: 42,
-          errors: 0,
-          queueDepth: 1,
-          lastSentAt: null,
-        }))
-      })
+      const { promise, resolve } = Promise.withResolvers()
+      resolveStats = () => resolve(jsonReply({
+        isRunning: true,
+        sent: 42,
+        errors: 0,
+        queueDepth: 1,
+        lastSentAt: null,
+      }))
+      return promise
     })
 
     renderWithToasts(<NotificationsConfig />)
@@ -239,22 +239,22 @@ describe('SentinelDashboard skeletons, filter reset, and wrap-safe metrics', () 
       'GET /api/sentinel/alerts?limit=50',
     ], async (url) => {
       if (url.startsWith('/api/sentinel/alerts')) return jsonReply({ items: [] })
-      return new Promise((resolve) => {
-        resolveStatus = () => resolve(jsonReply({
-          running: true,
-          pollCount: 3,
-          totalAlerts: 1,
-          activeAlerts: 1,
-          config: {
-            enabled: true,
-            feeds: [{ name: 'CoinDesk', url: 'https://example.com/rss', enabled: true }],
-            pollIntervalMs: 300_000,
-            maxAlerts: 200,
-            aiClassification: { enabled: false, maxPerHour: 10 },
-            keywords: { critical: [], warning: [], info: [] },
-          },
-        }))
-      })
+      const { promise, resolve } = Promise.withResolvers()
+      resolveStatus = () => resolve(jsonReply({
+        running: true,
+        pollCount: 3,
+        totalAlerts: 1,
+        activeAlerts: 1,
+        config: {
+          enabled: true,
+          feeds: [{ name: 'CoinDesk', url: 'https://example.com/rss', enabled: true }],
+          pollIntervalMs: 300_000,
+          maxAlerts: 200,
+          aiClassification: { enabled: false, maxPerHour: 10 },
+          keywords: { critical: [], warning: [], info: [] },
+        },
+      }))
+      return promise
     })
 
     renderWithToasts(<SentinelDashboard />)
@@ -365,14 +365,14 @@ describe('ArbitrageDashboard settings error panel and Load more spinner', () => 
         return jsonReply({ running: true, pollCount: 1, openOpportunities: 0, venues: [], config: { enabled: true } })
       }
       if (url.includes('offset=1')) {
-        return new Promise((resolve) => {
-          resolvePage2 = () => resolve(jsonReply({
-            items: [
-              { id: '2', status: 'closed', kind: 'arbitrage', venue: 'coinbase', buyPair: 'BTC/GBP', sellPair: 'BTC/USD', netBps: 55, openedAt: '2026-10-20T00:05:00Z' },
-            ],
-            total: 2,
-          }))
-        })
+        const { promise, resolve } = Promise.withResolvers()
+        resolvePage2 = () => resolve(jsonReply({
+          items: [
+            { id: '2', status: 'closed', kind: 'arbitrage', venue: 'coinbase', buyPair: 'BTC/GBP', sellPair: 'BTC/USD', netBps: 55, openedAt: '2026-10-20T00:05:00Z' },
+          ],
+          total: 2,
+        }))
+        return promise
       }
       if (url.startsWith('/api/arbitrage/alerts')) {
         return jsonReply({

@@ -407,8 +407,7 @@ describe('Fleet triage toolbar and card/table view switcher', () => {
   })
 
   it('runs inline Start, Stop, and Reactivate actions with per-fund loading guard and error toasts in Cards and Table views', async () => {
-    let resolveStop
-    const stopPromise = new Promise((resolve) => { resolveStop = resolve })
+    const { promise: stopPromise, resolve: resolveStop } = Promise.withResolvers()
     const postCalls = []
 
     const funds = [

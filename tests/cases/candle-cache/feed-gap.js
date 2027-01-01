@@ -25,8 +25,8 @@ describe('candle feed gap reseed (issue #2922)', () => {
   afterEach(() => mock.restoreAll());
 
   it('reseeds after a gap: unseeded until the seed lands, then contiguous', async () => {
-    let release;
-    const gate = new Promise(r => { release = r; });
+    /** @type {PromiseWithResolvers<void>} */
+    const { promise: gate, resolve: release } = Promise.withResolvers();
     let fetches = 0;
     mock.method(global, 'fetch', async (url) => {
       fetches++;
@@ -88,8 +88,8 @@ describe('candle feed gap reseed (issue #2922)', () => {
 
   it('reseeds once per gap and never starts a second reseed while one is in flight', async () => {
     let fetches = 0;
-    let release;
-    const gate = new Promise(r => { release = r; });
+    /** @type {PromiseWithResolvers<void>} */
+    const { promise: gate, resolve: release } = Promise.withResolvers();
     mock.method(global, 'fetch', async (url) => { fetches++; await gate; return windowResponse(url); });
     const cache = createCandleCache(FAST);
     try {
