@@ -124,7 +124,7 @@ describe('Sentinel dashboard failed writes', () => {
 
     await renderDashboard()
     const dismissBtn = screen.getByRole('button', { name: 'Dismiss' })
-    const dismissAllBtn = screen.getByRole('button', { name: 'Dismiss all active' })
+    const dismissAllBtn = screen.getByRole('button', { name: /^Dismiss all in list \(\d+\)$/ })
 
     act(() => {
       fireEvent.click(dismissBtn)

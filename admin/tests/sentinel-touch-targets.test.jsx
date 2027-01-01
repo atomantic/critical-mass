@@ -34,7 +34,7 @@ it('keeps every operational control at a 44px target and the feed switch operabl
     screen.getByRole('button', { name: 'Disable service' }),
     screen.getByRole('tab', { name: /Alerts/ }),
     screen.getByRole('tab', { name: /Feeds & Settings/ }),
-    screen.getByRole('button', { name: 'Dismiss all active' }),
+    screen.getByRole('button', { name: /^Dismiss all in list \(\d+\)$/ }),
     screen.getByRole('button', { name: 'Dismiss' }),
     screen.getByRole('button', { name: /Clear all alerts/ }),
   ]

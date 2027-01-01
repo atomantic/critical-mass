@@ -615,7 +615,6 @@ const createCryptocomCandles = ({
     start, stop, poll, getCandles,
     /** getCandles once the seeded minutes have Coinbase's word or have waited two minutes for it. */
     getWitnessedCandles: (tf) => (witnessPendingSince === null ? getCandles(tf) : []),
-    getAllCandles: () => Object.fromEntries(TIMEFRAME_KEYS.map((tf) => [tf, getCandles(tf)])),
     isSeeded: () => agg !== null,
     getLastPrice: () => lastPrice,
     isSubstituteLatest: () => {

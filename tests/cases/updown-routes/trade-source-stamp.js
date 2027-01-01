@@ -42,7 +42,6 @@ describe('UpDown trades carry the price source', () => {
         getTradeContext: () => ({ priceSource: source, lastPrice: source === 'cryptocom' ? 200 : 100, contract: {}, position: null, latestSignal: null }),
         getPriceAt: () => (source === 'cryptocom' ? 201 : 101),
       },
-      candleCache: { getAllCandles: () => [] },
       readJSON: (file, fallback) => (fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : fallback),
       writeJSON,
       DATA_DIR: dir,

@@ -789,7 +789,7 @@ describe('RegimeDashboard recalculate apply', () => {
       },
     }
     render(
-      <FundLedgerHealthContext.Provider value={contextValue}>
+      <FundLedgerHealthContext value={contextValue}>
         <RegimeDashboard exchange="coinbase" pair="BTC-USDC" />
         <ReconcileLedgerDrawer
           open
@@ -800,7 +800,7 @@ describe('RegimeDashboard recalculate apply', () => {
           quoteCurrency="USDC"
           fetchFills={() => { listeners.forEach(fn => fn()) }}
         />
-      </FundLedgerHealthContext.Provider>,
+      </FundLedgerHealthContext>,
     )
     await screen.findByRole('heading', { name: 'Position' })
     openTab(/Orders & Execution/)

@@ -35,7 +35,6 @@ describe('UpDown trade store failures reach the error middleware (#1329)', () =>
       const app = createFakeApp();
       registerFeatureRoutes(app, {
         updownService: { getTradeContext: () => ({}) },
-        candleCache: { getAllCandles: () => [] },
         readJSON: (filepath, def) => {
           if (!fs.existsSync(filepath)) return def;
           return JSON.parse(fs.readFileSync(filepath, 'utf8'));

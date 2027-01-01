@@ -31,7 +31,7 @@ export function deriveEntryBlock(status, config = status?.config, now = Date.now
     : null
   if (status.isRunning === false) return stuckPlacement
   // Ladders rest through spread pauses and flash moves; only single orders wait.
-  const reactive = entryMode !== 'ladder'
+  const reactive = entryMode !== 'ladder' || entryGate?.singleOrders === true
 
   const state = lifecycle?.lifecycle
   if (state === 'draining' || state === 'closed') return `fund ${state}`
@@ -43,7 +43,7 @@ export function deriveEntryBlock(status, config = status?.config, now = Date.now
   if (maxCycleBuys != null && position?.cycleBuys >= maxCycleBuys) return 'cycle buy limit'
   if (entryGate?.assetCapReached) return 'asset cap'
   if (entryGate?.capitalCapReached) return 'capital cap'
-  // A ladder is not stopped by the daily limit.
+  // A resting ladder is not stopped by the daily limit.
   if (reactive && entryGate?.dailyBuy?.reached) return 'daily buy limit'
   if (stuckPlacement) return stuckPlacement
   const mode = health?.mode
@@ -62,7 +62,8 @@ export function deriveEntryBlock(status, config = status?.config, now = Date.now
   if (hold?.reason === 'unsold_wait' && hold.until > now) {
     return `last buy not sold (${formatDuration(hold.until - now, 'roundedMinutes')})`
   }
-  if (!reactive && entryGate?.ladderHistoryPending) return 'waiting for price history'
+  // A ladder fund waits for its history before it buys anything, single orders too.
+  if (entryMode === 'ladder' && entryGate?.ladderHistoryPending) return 'waiting for price history'
   const ladderHold = reactive ? null : entryGate?.ladderHold
   if (ladderHold?.until > now) return LADDER_HOLD_LABELS[ladderHold.reason] ?? ladderHold.reason
   return null

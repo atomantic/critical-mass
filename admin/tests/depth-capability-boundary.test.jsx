@@ -27,7 +27,9 @@ for (const entryMode of ['reactive', 'ladder']) {
     expect(screen.queryByText(/Depth-based entry protection is unavailable in this build/)).toBeNull()
     expect(screen.queryByLabelText(/Min Depth \(USDC\)|Depth Pause \(ms\)/)).toBeNull()
     if (entryMode === 'ladder') {
-      expect(screen.getByText(/Ladder mode bypasses tail event checks/)).toBeTruthy()
+      expect(screen.getByText(/Ladder rungs ignore these\. They still apply to single orders/)).toBeTruthy()
+      expect(screen.getByLabelText('Max Spread (bps)')).toBeTruthy()
+      expect(screen.getByLabelText('Flash Move Mult')).toBeTruthy()
       expect(screen.queryByRole('button', { name: 'Save Configuration' })).toBeNull()
       expect(calls.every(call => call.method === 'GET')).toBe(true)
       return

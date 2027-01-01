@@ -251,34 +251,6 @@ function applyPinnedHoldbackToRow(row, pinnedPrice) {
   return { ...row, holdbackValue: nextValue };
 }
 
-/**
- * Apply page 0's pinned valuation price to all rows in one page.
- * @param {Array<Record<string, unknown>>} rows
- * @param {number | null | undefined} pinnedPrice
- * @returns {Array<Record<string, unknown>>}
- */
-function pinExportPageHoldbackValuation(rows, pinnedPrice) {
-  if (pinnedPrice === undefined) return rows;
-  return rows.map(row => applyPinnedHoldbackToRow(row, pinnedPrice));
-}
-
-/**
- * Revalue holdback values on pages 1..N-1 using page 0's pinned valuation price
- * so every exported row matches page 0 and `summary.totalHoldbackValue`.
- * @param {Array<Array<Record<string, unknown>>>} pages
- * @param {Record<string, unknown> | null} summary
- * @param {unknown} valuationPrice
- * @returns {Array<Array<Record<string, unknown>>>}
- */
-function pinExportHoldbackValuation(pages, summary, valuationPrice) {
-  if (pages.length <= 1) return pages;
-  const pinnedPrice = resolveExportValuationPrice(pages[0] || [], summary, valuationPrice);
-  if (pinnedPrice === undefined) return pages;
-  return pages.map((rows, pageIndex) => (
-    pageIndex === 0 ? rows : pinExportPageHoldbackValuation(rows, pinnedPrice)
-  ));
-}
-
 module.exports = {
   EXPORT_PAGE_SIZE,
   CSV_COLUMNS,
@@ -290,6 +262,4 @@ module.exports = {
   buildExportFilename,
   resolveExportValuationPrice,
   applyPinnedHoldbackToRow,
-  pinExportPageHoldbackValuation,
-  pinExportHoldbackValuation,
 };

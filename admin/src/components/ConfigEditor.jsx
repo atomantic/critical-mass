@@ -38,7 +38,6 @@ import { getBaseCurrency, getQuoteCurrency } from '../utils/productId.mjs'
 import { AGGRESSIVENESS_LEVEL_META, detectAggressivenessLevel } from './regime/aggressiveness'
 import { PRESET_FIELDS, REGIME_FIELDS } from '../../../shared/regime-fields.mjs'
 import { formatDurationBound, validateNumericField } from '../utils/formValidation.mjs'
-import { computeConfigEditorDiff } from '../utils/settingsDiff.mjs'
 
 const EDITABLE_NUMERIC_REGIME_FIELDS_BY_KEY = new Map(
   REGIME_FIELDS
@@ -157,10 +156,6 @@ function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = nul
   const errorKeys = useMemo(() => Object.keys(activeFieldErrors), [activeFieldErrors])
   const quoteCurrency = getQuoteCurrency(config?.productId)
   const baseCurrency = getBaseCurrency(config?.productId)
-  const { dirtyCards } = useMemo(
-    () => computeConfigEditorDiff({ draft: config, baseline, baseCurrency, quoteCurrency }),
-    [config, baseline, baseCurrency, quoteCurrency],
-  )
 
   const trimmedSearch = searchQuery.trim()
   const searchGroups = useMemo(
@@ -201,6 +196,7 @@ function ConfigEditor({ onSave, exchange = 'coinbase', pair, engineRunning = nul
     }),
     [draft, baseline, unappliedPayload, baseCurrency, quoteCurrency],
   )
+  const dirtyCards = saveSummary.dirtyCards
 
   // The engine picks its paper or live executor when it starts, so a running
   // fund's Dry Run is fixed until it is stopped (the server refuses it too).

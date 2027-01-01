@@ -22,6 +22,12 @@ import {
 } from '../utils/logService.mjs'
 import { plural } from '../utils/plural.mjs'
 import { formatOperatorErrorText } from '../utils/formatOperatorError.mjs'
+import {
+  buildOffsets,
+  findIndexAtOffset,
+  measureElementHeight,
+  pruneHeightsCache,
+} from '../utils/virtualListLayout.mjs'
 import { formatExchangeName } from './exchangeStyles'
 import { useFundConnectivity } from './shell/FundConnectivityContext'
 
@@ -78,36 +84,12 @@ const getDomMaxScrollTop = (el, fallbackViewportHeight = DEFAULT_VIEWPORT_HEIGHT
   return Math.max(0, el.scrollHeight - clientHeight)
 }
 
-const buildWrapOffsets = (logs, heightsMap) => {
-  const count = logs.length
-  const offsets = new Float64Array(count + 1)
-  let cursor = 0
-  for (let i = 0; i < count; i += 1) {
-    offsets[i] = cursor
-    const h = heightsMap.get(logs[i].id) ?? ROW_HEIGHT
-    cursor += h + (i < count - 1 ? ROW_GAP : 0)
-  }
-  offsets[count] = cursor
-  return offsets
-}
-
-const findWrappedRowIndexAtOffset = (offsets, count, y) => {
-  if (count <= 0 || y <= 0) return 0
-  if (y >= offsets[count]) return count - 1
-  let lo = 0
-  let hi = count - 1
-  while (lo < hi) {
-    const mid = (lo + hi) >>> 1
-    if (offsets[mid + 1] <= y) lo = mid + 1
-    else hi = mid
-  }
-  return lo
-}
+const getLogEntryId = (entry) => entry.id
 
 const computeScrollAnchor = (scrollTop, logs, isWrap, offsets, filterKey, processName) => {
   if (logs.length === 0) return null
   if (isWrap && offsets) {
-    const anchorIdx = findWrappedRowIndexAtOffset(
+    const anchorIdx = findIndexAtOffset(
       offsets,
       logs.length,
       Math.max(0, scrollTop - CONTAINER_PADDING_TOP),
@@ -129,38 +111,6 @@ const computeScrollAnchor = (scrollTop, logs, isWrap, offsets, filterKey, proces
     subRowOffset: scrollTop - anchorIdx * ROW_STRIDE,
     filterKey,
     processName,
-  }
-}
-
-const measureRowElementHeight = (row) => {
-  if (!row) return 0
-  const rectHeight = row.getBoundingClientRect().height
-  if (rectHeight > 0) return rectHeight
-  return row.offsetHeight > 0 ? row.offsetHeight : 0
-}
-
-const pruneWrappedHeightsCache = (heightsMap, logs) => {
-  if (heightsMap.size === 0) return
-  if (logs.length === 0) {
-    heightsMap.clear()
-    return
-  }
-  const firstId = logs[0].id
-  if (typeof firstId === 'number') {
-    for (const key of heightsMap.keys()) {
-      if (typeof key === 'number' && key < firstId) {
-        heightsMap.delete(key)
-      }
-    }
-    return
-  }
-  if (heightsMap.size > logs.length + 64) {
-    const activeIds = new Set(logs.map((entry) => entry.id))
-    for (const key of heightsMap.keys()) {
-      if (!activeIds.has(key)) {
-        heightsMap.delete(key)
-      }
-    }
   }
 }
 
@@ -347,11 +297,15 @@ export default function LogViewer({ processName, exchange, pair, engineOffline }
 
   // Prune evicted entry IDs from the wrapped height cache so memory stays bounded.
   if (wrapLines) {
-    pruneWrappedHeightsCache(wrappedHeightsRef.current, logs)
+    pruneHeightsCache(wrappedHeightsRef.current, logs, getLogEntryId, { monotonicNumericIds: true })
   }
 
   const wrapOffsets = useMemo(
-    () => (wrapLines && wrapMeasureVersion >= 0 ? buildWrapOffsets(visibleLogs, wrappedHeightsRef.current) : null),
+    () => (
+      wrapLines && wrapMeasureVersion >= 0
+        ? buildOffsets(visibleLogs, getLogEntryId, wrappedHeightsRef.current, ROW_HEIGHT, ROW_GAP)
+        : null
+    ),
     [wrapLines, visibleLogs, wrapMeasureVersion],
   )
 
@@ -453,8 +407,8 @@ export default function LogViewer({ processName, exchange, pair, engineOffline }
   if (visibleLogs.length > 0) {
     if (wrapLines) {
       const contentTop = Math.max(0, effectiveScrollTop - CONTAINER_PADDING_TOP)
-      const firstVisible = findWrappedRowIndexAtOffset(wrapOffsets, visibleLogs.length, contentTop)
-      const lastVisible = findWrappedRowIndexAtOffset(wrapOffsets, visibleLogs.length, contentTop + effectiveViewportHeight)
+      const firstVisible = findIndexAtOffset(wrapOffsets, visibleLogs.length, contentTop)
+      const lastVisible = findIndexAtOffset(wrapOffsets, visibleLogs.length, contentTop + effectiveViewportHeight)
       startIndex = Math.max(0, firstVisible - OVERSCAN_ROWS)
       endIndex = Math.min(visibleLogs.length, lastVisible + 1 + OVERSCAN_ROWS)
       offsetY = wrapOffsets[startIndex]
@@ -658,7 +612,7 @@ export default function LogViewer({ processName, exchange, pair, engineOffline }
         const asNum = Number(rawId)
         const id = Number.isFinite(asNum) && String(asNum) === rawId ? asNum : rawId
         const boxHeight = entry.borderBoxSize?.[0]?.blockSize
-        const measured = boxHeight > 0 ? boxHeight : measureRowElementHeight(row)
+        const measured = boxHeight > 0 ? boxHeight : measureElementHeight(row)
         if (measured <= 0) continue
         const prev = wrappedHeightsRef.current.get(id) ?? ROW_HEIGHT
         if (!wrappedHeightsRef.current.has(id) || Math.abs(prev - measured) >= 0.5) {
@@ -825,7 +779,7 @@ export default function LogViewer({ processName, exchange, pair, engineOffline }
         const rowIndex = committedStartIndex + i
         const entry = visibleLogs[rowIndex]
         if (!entry || wrappedHeightsRef.current.has(entry.id)) continue
-        const measured = measureRowElementHeight(rows[i])
+        const measured = measureElementHeight(rows[i])
         if (measured > 0) {
           const prev = ROW_HEIGHT
           wrappedHeightsRef.current.set(entry.id, measured)
@@ -836,7 +790,7 @@ export default function LogViewer({ processName, exchange, pair, engineOffline }
         }
       }
       if (anyMeasured) {
-        activeOffsets = buildWrapOffsets(visibleLogs, wrappedHeightsRef.current)
+        activeOffsets = buildOffsets(visibleLogs, getLogEntryId, wrappedHeightsRef.current, ROW_HEIGHT, ROW_GAP)
         const nextTotalHeight = activeOffsets[visibleLogs.length]
         activeTotalScrollHeight = nextTotalHeight > 0 ? nextTotalHeight + CONTAINER_VERTICAL_PADDING : 0
         activeMaxScrollTop = Math.max(0, activeTotalScrollHeight - effectiveViewportHeight)
@@ -1017,14 +971,14 @@ export default function LogViewer({ processName, exchange, pair, engineOffline }
       for (let i = 0; i < rows.length; i += 1) {
         const entry = currentLogs[committedStart + i]
         if (!entry) continue
-        const measured = measureRowElementHeight(rows[i])
+        const measured = measureElementHeight(rows[i])
         if (measured > 0) {
           wrappedHeightsRef.current.set(entry.id, measured)
           anySynced = true
         }
       }
       if (anySynced) {
-        offsets = buildWrapOffsets(currentLogs, wrappedHeightsRef.current)
+        offsets = buildOffsets(currentLogs, getLogEntryId, wrappedHeightsRef.current, ROW_HEIGHT, ROW_GAP)
         const nextTotalHeight = offsets[currentLogs.length]
         const nextTotalScrollHeight = nextTotalHeight > 0 ? nextTotalHeight + CONTAINER_VERTICAL_PADDING : 0
         effectiveMaxScrollTop = Math.max(0, nextTotalScrollHeight - currentViewportHeight)
@@ -1043,8 +997,8 @@ export default function LogViewer({ processName, exchange, pair, engineOffline }
     if (currentLogs.length > 0) {
       if (isWrap && offsets) {
         const contentTop = Math.max(0, nextScrollTop - CONTAINER_PADDING_TOP)
-        const firstVisible = findWrappedRowIndexAtOffset(offsets, currentLogs.length, contentTop)
-        const lastVisible = findWrappedRowIndexAtOffset(offsets, currentLogs.length, contentTop + currentViewportHeight)
+        const firstVisible = findIndexAtOffset(offsets, currentLogs.length, contentTop)
+        const lastVisible = findIndexAtOffset(offsets, currentLogs.length, contentTop + currentViewportHeight)
         nextStartIndex = Math.max(0, firstVisible - OVERSCAN_ROWS)
         nextEndIndex = Math.min(currentLogs.length, lastVisible + 1 + OVERSCAN_ROWS)
       } else {

@@ -1,4 +1,10 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import {
+  buildOffsets,
+  findIndexAtOffset,
+  measureElementHeight,
+  pruneHeightsCache,
+} from '../../utils/virtualListLayout.mjs'
 
 const DEFAULT_ESTIMATED_HEIGHT = 128
 const DEFAULT_GAP = 12
@@ -7,59 +13,6 @@ const DEFAULT_VIRTUALIZE_THRESHOLD = 25
 const DEFAULT_VIEWPORT_HEIGHT = 600
 
 const defaultGetItemKey = (item) => item.id
-
-const buildOffsets = (items, getItemKey, heightsMap, estimatedHeight, gap) => {
-  const count = items.length
-  const offsets = new Float64Array(count + 1)
-  let cursor = 0
-  for (let i = 0; i < count; i += 1) {
-    offsets[i] = cursor
-    const key = String(getItemKey(items[i], i))
-    const h = heightsMap.get(key) ?? estimatedHeight
-    cursor += h + (i < count - 1 ? gap : 0)
-  }
-  offsets[count] = cursor
-  return offsets
-}
-
-const findIndexAtOffset = (offsets, count, y) => {
-  if (count <= 0 || y <= 0) return 0
-  if (y >= offsets[count]) return count - 1
-  let lo = 0
-  let hi = count - 1
-  while (lo < hi) {
-    const mid = (lo + hi) >>> 1
-    if (offsets[mid + 1] <= y) lo = mid + 1
-    else hi = mid
-  }
-  return lo
-}
-
-const measureElementHeight = (el) => {
-  if (!el) return 0
-  const rectHeight = el.getBoundingClientRect().height
-  if (rectHeight > 0) return rectHeight
-  return el.offsetHeight > 0 ? el.offsetHeight : 0
-}
-
-const pruneHeightsCache = (heightsMap, items, getItemKey) => {
-  if (heightsMap.size === 0) return
-  if (items.length === 0) {
-    heightsMap.clear()
-    return
-  }
-  if (heightsMap.size > items.length + 64) {
-    const activeKeys = new Set()
-    for (let i = 0; i < items.length; i += 1) {
-      activeKeys.add(String(getItemKey(items[i], i)))
-    }
-    for (const key of heightsMap.keys()) {
-      if (!activeKeys.has(key)) {
-        heightsMap.delete(key)
-      }
-    }
-  }
-}
 
 const FOCUSABLE_SELECTOR = 'button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
 
@@ -134,12 +87,18 @@ const VirtualizedList = memo(function VirtualizedList({
   })
 
   if (shouldVirtualize) {
-    pruneHeightsCache(heightsRef.current, items, getItemKey)
+    pruneHeightsCache(heightsRef.current, items, (item, i) => String(getItemKey(item, i)))
   }
 
   const offsets = useMemo(() => {
     if (!shouldVirtualize || measureVersion < 0) return null
-    return buildOffsets(items, getItemKey, heightsRef.current, estimatedItemHeight, gap)
+    return buildOffsets(
+      items,
+      (item, i) => String(getItemKey(item, i)),
+      heightsRef.current,
+      estimatedItemHeight,
+      gap,
+    )
   }, [shouldVirtualize, items, getItemKey, estimatedItemHeight, gap, measureVersion])
 
   const totalHeight = shouldVirtualize && offsets ? offsets[count] : 0

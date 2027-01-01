@@ -468,7 +468,7 @@ it('saves edited draft fields to sessionStorage and navigates directly to Exchan
   })
 })
 
-it('restores saved draft fields when restoreDraft is true and clears draft on cancel or successful creation', async () => {
+it('restores saved draft fields when initialDraft is provided and clears draft on cancel or successful creation', async () => {
   const postMock = vi.fn(async () => Response.json({ success: true }, { status: 201 }))
   mockApi([
     'GET /api/coinbase/keys',
@@ -480,19 +480,20 @@ it('restores saved draft fields when restoreDraft is true and clears draft on ca
     if (url.endsWith('/keys')) return Response.json({ configured: true })
     return Response.json({ presets: TEST_PRESETS })
   })
-  sessionStorage.setItem('critical-mass:add-fund-draft', JSON.stringify({
+  const initialDraft = {
     exchange: 'gemini',
     pair: 'ETHUSD',
     totalAllocation: '3200',
     dryRun: false,
     preset: 'aggressive',
     returnTo: '/',
-  }))
+  }
+  sessionStorage.setItem('critical-mass:add-fund-draft', JSON.stringify(initialDraft))
 
   const onClose = vi.fn()
   const { unmount } = render(
     <BrowserRouter>
-      <AddFundModal open restoreDraft exchanges={[{ name: 'coinbase' }]} onClose={onClose} />
+      <AddFundModal open initialDraft={initialDraft} exchanges={[{ name: 'coinbase' }]} onClose={onClose} />
     </BrowserRouter>,
   )
 
@@ -510,18 +511,19 @@ it('restores saved draft fields when restoreDraft is true and clears draft on ca
   unmount()
 
   // Successful fund creation also clears the saved draft.
-  sessionStorage.setItem('critical-mass:add-fund-draft', JSON.stringify({
+  const createdDraft = {
     exchange: 'gemini',
     pair: 'SOLUSD',
     totalAllocation: '1500',
     dryRun: true,
     preset: 'conservative',
     returnTo: '/',
-  }))
+  }
+  sessionStorage.setItem('critical-mass:add-fund-draft', JSON.stringify(createdDraft))
   const onCreated = vi.fn()
   render(
     <BrowserRouter>
-      <AddFundModal open restoreDraft exchanges={[{ name: 'coinbase' }]} onCreated={onCreated} onClose={vi.fn()} />
+      <AddFundModal open initialDraft={createdDraft} exchanges={[{ name: 'coinbase' }]} onCreated={onCreated} onClose={vi.fn()} />
     </BrowserRouter>,
   )
   const submitButton = screen.getByRole('button', { name: 'Create Fund' })

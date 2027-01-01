@@ -2,9 +2,7 @@ import { Component, Fragment } from 'react'
 import { formatOperatorErrorText } from '../../utils/formatOperatorError.mjs'
 import Button from './Button'
 import Card from './Card'
-import { TOUCH_TARGET_RESET } from './touchTarget'
-
-let nextDetailsId = 1
+import TechnicalDetails from './TechnicalDetails'
 
 function areResetKeysEqual(prevKeys, nextKeys) {
   if (prevKeys === nextKeys) return true
@@ -17,15 +15,14 @@ function areResetKeysEqual(prevKeys, nextKeys) {
 }
 
 export default class PanelErrorBoundary extends Component {
-  state = { errorMessage: null, detailsOpen: false, resetKey: 0 }
-  detailsId = `panel-error-details-${nextDetailsId++}`
+  state = { errorMessage: null, resetKey: 0 }
   unmounted = false
   retryEpoch = 0
 
   static getDerivedStateFromError(error) {
     const rawMessage = error instanceof Error ? (error.message || error.name) : String(error)
     const message = formatOperatorErrorText(rawMessage) || 'An unexpected error occurred.'
-    return { errorMessage: message, detailsOpen: false }
+    return { errorMessage: message }
   }
 
   componentDidMount() {
@@ -45,7 +42,6 @@ export default class PanelErrorBoundary extends Component {
       if (this.state.errorMessage !== null) {
         this.setState((prev) => ({
           errorMessage: null,
-          detailsOpen: false,
           resetKey: prev.resetKey + 1,
         }))
       }
@@ -69,7 +65,6 @@ export default class PanelErrorBoundary extends Component {
     const epoch = ++this.retryEpoch
     this.setState((prev) => ({
       errorMessage: null,
-      detailsOpen: false,
       resetKey: prev.resetKey + 1,
     }))
     const result = this.props.onRetry?.()
@@ -78,7 +73,6 @@ export default class PanelErrorBoundary extends Component {
         if (!this.unmounted && this.retryEpoch === epoch && this.state.errorMessage !== null) {
           this.setState((prev) => ({
             errorMessage: null,
-            detailsOpen: false,
             resetKey: prev.resetKey + 1,
           }))
         }
@@ -86,12 +80,8 @@ export default class PanelErrorBoundary extends Component {
     }
   }
 
-  toggleDetails = () => {
-    this.setState((prev) => ({ detailsOpen: !prev.detailsOpen }))
-  }
-
   render() {
-    const { errorMessage, detailsOpen, resetKey } = this.state
+    const { errorMessage, resetKey } = this.state
     if (errorMessage === null) {
       return <Fragment key={resetKey}>{this.props.children}</Fragment>
     }
@@ -146,37 +136,13 @@ export default class PanelErrorBoundary extends Component {
           </Button>
         </div>
 
-        <div className={`border-t border-gray-700/80 ${compact ? 'px-3 py-1.5' : 'px-5 py-2.5'}`}>
-          <button
-            type="button"
-            aria-expanded={detailsOpen}
-            aria-controls={this.detailsId}
-            onClick={this.toggleDetails}
-            className={`min-h-11 ${TOUCH_TARGET_RESET} flex items-center gap-1.5 text-xs font-medium text-gray-400 hover:text-gray-200 transition-colors`}
-          >
-            <span>Technical details</span>
-            <svg
-              aria-hidden="true"
-              className={`w-3.5 h-3.5 transition-transform duration-150 ${detailsOpen ? 'rotate-180' : ''}`}
-              fill="currentColor"
-              viewBox="0 0 20 20"
-            >
-              <path
-                fillRule="evenodd"
-                clipRule="evenodd"
-                d="M5.23 7.21a.75.75 0 011.06.02L10 11.168l3.71-3.938a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z"
-              />
-            </svg>
-          </button>
-          {detailsOpen && (
-            <div
-              id={this.detailsId}
-              className={`mt-2 pt-2 border-t border-gray-700/60 text-xs font-mono text-gray-400 wrap-break-word${compact ? ' max-h-24 overflow-y-auto' : ''}`}
-            >
-              {errorMessage}
-            </div>
-          )}
-        </div>
+        <TechnicalDetails
+          detail={errorMessage}
+          tone="neutral"
+          compact={compact}
+          className={compact ? '' : 'px-5 py-2.5'}
+          resetKey={`${resetKey}\0${errorMessage}`}
+        />
       </Card>
     )
   }

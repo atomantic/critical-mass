@@ -10,7 +10,7 @@ at the same average. Off by default; requires Macro Regime. Sources: `src/regime
 ## Terms and the floor
 
 - **Auto body**: a body without `manualTpPct`. Only auto bodies are ever stranded, re-targeted or auto-merged.
-- **Floor** (minimum profitable price): `planBodyTp(body, { overrideTpPct: 0 }).tpPrice`. It is always computed with
+- **Floor** (minimum profitable price): `planBodyTp(body, { overrideTpPct: 0, mayCross: true }).tpPrice`. It is always computed with
   that call, never with a second formula. It includes the fee floor
   `(buyFeeGap + f + $0.01/notional)/((1 − f)(1 − holdbackRatio))`, where `f` is `feeRate`, else the account's maker fee rate
   read from the exchange (`src/regime/account-fee-rate.js`), else 10 bps, or the body's observed buy fee rate when higher (#2915), the 1-satoshi holdback floor, price rounding and the
@@ -65,7 +65,7 @@ available at all, the pass does nothing.
 - **Tracking** (`trackTarget`): candidates are the current target, the body's own source level (clamped to the floor) and every available level at or above the floor.
   The lowest wins, clamped to the floor. The target never rises. `replace` happens only when `next <= restingTpPrice × (1 − recoveryRetargetPct/100)`.
   When the body's own EMA falls below the floor while the floor stays within `recoveryRetargetPct` of `restingTpPrice` (so no re-place occurs), `decideRecoveryAction` returns `adopt` with `source: 'floor'` at the resting price so the body does not keep a stale EMA source and cannot auto-collapse with active EMA-targeted bodies.
-- A re-placed sell can execute immediately against available bids at or above its limit. Any unfilled quantity can remain open.
+- A re-placed sell is post-only. It never crosses the book, so a target below the best ask is lifted to the ask (`restingSellFloor`).
 
 ## Auto-collapse
 
@@ -88,6 +88,7 @@ longer active (see Pass wiring) before the cancels skips the collapse with no ba
 3. Recovery: `config.recoveryTargetsEnabled === true` and not dry-run, via `planRecoveryTp`. Ignores the tier `effectiveMax`, keeps the fee/holdback floors and the P&L bump loop.
 4. Merge cap (`_maxTpPct`), only when there is no recovery target.
 5. Dynamic tier markup.
+6. Resting floor: unless `mayCross` or a sell-now edit is set, a price below the best ask is lifted to it (`restingSellFloor`).
 
 The recovery plan carries `recovery`. `placeBodyTp` saves it in `adoptTpOrder`, only on an order the exchange accepted and only when the body has no `manualTpPct` at that moment.
 If the setting was turned off while that order was in flight, `adoptTpOrder` hands the body back instead (see below): a manual target at the price just placed.
@@ -117,7 +118,7 @@ whichever side the save changes, with "Recovery Targets needs Macro Regime: turn
 | key | default | bounds |
 |---|---|---|
 | `recoveryTargetsEnabled` | `false` | boolean |
-| `recoveryStrandedPct` | `10` | 2–50 |
+| `recoveryStrandedPct` | `10` | 0–99.9 |
 | `recoveryRetargetPct` | `1.5` | 0.25–10 |
 
 ## Pass wiring

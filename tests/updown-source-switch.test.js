@@ -748,7 +748,7 @@ describe('UpDown config routes', () => {
     const handlers = {}
     const reg = (m) => (route, h) => { handlers[`${m} ${route}`] = h }
     require('../src/updown').registerFeatureRoutes({ get: reg('GET'), put: reg('PUT'), patch: reg('PATCH'), post: reg('POST'), delete: reg('DELETE') }, {
-      updownService: service, candleCache: { getAllCandles: () => [] },
+      updownService: service,
       readJSON: () => ({ trades: [], nextId: 1 }), writeJSON: () => {}, DATA_DIR, io: { to: () => ({ emit: () => {} }) },
     })
     const call = async (key, body) => {
