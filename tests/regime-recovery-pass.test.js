@@ -792,6 +792,7 @@ describe('collapse phase', () => {
       { ...a, recovery: rec({ source: 'ema50d' }) },
       { ...a, recovery: rec({ reshapePending: true }) },
       { ...a, pendingTpCancelExecution: { orderId: 'tp-a', filledSize: 0.001 } },
+      { ...a, knownTpFilled: { orderId: 'tp-a', filledSize: 0.001 } },
     ];
     for (const eligible of [opts.isTargetEligible, opts.isSourceEligible]) {
       assert.equal(eligible(a), true);

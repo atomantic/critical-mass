@@ -946,3 +946,40 @@ describe('Body split', () => {
     assert.equal(target.buyOrders.length, 4);
   });
 });
+
+describe('TP edits, splits and extends wait for an unbooked TP sale (#3808)', () => {
+  for (const [label, marker] of /** @type {const} */ ([
+    ['a known TP fill', 'knownTpFilled'],
+    ['a pending TP execution', 'pendingTpCancelExecution'],
+  ])) {
+    it(`refuses every replacing action on a body with ${label}`, async () => {
+      const { api, positionState, live } = make({
+        cancelBodyTpForReplace: async () => assert.fail('must not cancel'),
+        placeBodyTp: async () => assert.fail('must not place'),
+      });
+      const target = body('buy-a', 0.01, 120);
+      celestialHierarchy.mergeIntoBody(target, { assetQty: 0.01, costBasis: 0.9, avgPrice: 90 }, 500, 'buy-b');
+      Object.assign(target, {
+        tpOrderId: 'tp-1', tpPrice: 107.1, assetOnOrder: 0.018, manualTpPct: 3,
+        [marker]: { orderId: 'tp-1', filledSize: 0.004 },
+      });
+      positionState.celestialBodies = [target];
+      live.orderExecutor = { cancelBodyTpOrder: async () => assert.fail('must not cancel') };
+      const before = structuredClone(target);
+
+      for (const res of [
+        await api.setBodyTpPercent(target.id, 4),
+        await api.setBodyTpPrice(target.id, 130),
+        await api.clearBodyManualTp(target.id),
+        await api.splitBody(target.id, { movedOrderIds: ['buy-b'] }),
+      ]) {
+        assert.equal(res.success, false);
+        assert.match(res.message, /pending reconciliation/);
+      }
+      const extended = await api.extendBody(target.id, { assetQty: 0.03, costBasis: 3, avgPrice: 100 }, 'buy-9');
+      assert.equal(extended.success, false);
+      assert.match(extended.error, /pending reconciliation/);
+      assert.deepEqual(target, before);
+    });
+  }
+});

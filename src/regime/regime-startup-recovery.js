@@ -28,7 +28,7 @@ const { roundAsset, roundPrice } = require('./volatility-utils');
 const { hasOrderExecution } = require('../engine/order-status');
 const { isIncomplete, fetchOrdersByIds } = require('../adapters/base-adapter');
 const { fmtCurrency: fmtPrice, isOpenStatus, isFilledStatus, isCancelledStatus, isTerminalStatus, isOrderConfirmedAbsent } = require('../shared-utils');
-const { normalizeOrderStatusToFillData, isBuyAlreadyCommitted, isUnsettledBuyRow } = require('./regime-pure-helpers');
+const { normalizeOrderStatusToFillData, isBuyAlreadyCommitted, isUnsettledBuyRow, hasKnownTpFilled } = require('./regime-pure-helpers');
 const { restorePersistedCycleId, repairHistoricalFillAnnotations } = require('./regime-fill-annotations');
 const { planUntrackedSellRectification, placedSizeOf, sameQuantity } = require('../storage/orphan-sell-rectifier');
 const { isEngineClientOrderId } = require('../engine/engine-client-order-id');
@@ -207,6 +207,15 @@ const createStartupRecovery = ({
         // A truncated listing cannot corroborate an empty cancellation.
         if (orderStatus && isCancelledStatus(orderStatus) && !hasOrderExecution(orderStatus)) {
           if (isIncomplete(openOrders)) continue;
+          // The status under-reports a sale the trade history showed: keep
+          // the TP identity so reconcile can book it.
+          if (hasKnownTpFilled(body)) {
+            logger.warn(
+              `⚠️ [${exchange}] Body ${body.id.slice(-8)} TP ${body.tpOrderId.slice(0, 8)} ${orderStatus.status} while offline with 0 filled, but ${body.knownTpFilled?.filledSize} was previously observed — retaining tracking`,
+              { bodyId: body.id, orderId: body.tpOrderId, status: orderStatus.status, knownTpFilledSize: body.knownTpFilled?.filledSize }
+            );
+            continue;
+          }
           logger.warn(
             `⚠️ [${exchange}] Body ${body.id.slice(-8)} TP ${body.tpOrderId.slice(0, 8)} ${orderStatus.status} while offline (no partials) — clearing for re-placement`,
             { bodyId: body.id, orderId: body.tpOrderId, status: orderStatus.status }
@@ -758,7 +767,7 @@ const createStartupRecovery = ({
       if (!body.tpOrderId || body.avgPrice <= 0) continue;
       // Defer repricing until reconciliation books the pending execution.
       if (knownTpCancelExecution(body, null)) continue;
-      if (body.knownTpFilled?.orderId === body.tpOrderId && Number(body.knownTpFilled.filledSize) > 0) continue;
+      if (hasKnownTpFilled(body)) continue;
       // A body a gated orphan may be selling keeps its TP: the cancel side
       // is refused up front, since the gate forbids the re-place.
       if (orphanGate.blocks(body.id)) continue;
@@ -917,8 +926,7 @@ const createStartupRecovery = ({
           // A failed booking or durable positive fill high-water still needs
           // this TP identity and reprice flag so reconcile can resolve the
           // sale before replacing the order.
-          const hasKnownTpFill = body.knownTpFilled?.orderId === body.tpOrderId && Number(body.knownTpFilled.filledSize) > 0;
-          if (knownTpCancelExecution(body, null) || hasKnownTpFill) {
+          if (knownTpCancelExecution(body, null) || hasKnownTpFilled(body)) {
             uncertainBodyIds.add(body.id);
             continue;
           }
