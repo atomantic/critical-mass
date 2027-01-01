@@ -30,6 +30,7 @@ PM2 supervises them on native installs. The container image has no PM2; there
 | `ipc-server.js` | WS server for engine processes (request/response, Origin and secret refusal) |
 | `ipc-client.js` | WS client for gateway (auto-reconnect, backoff) over Node's global `WebSocket` |
 | `realtime-proxy.js` | Engine-side stand-in for the gateway realtime bus, forwarding over IPC |
+| `status-demand.js` | How much of a fund's `regime:status` the gateway needs: every second, on change, or nothing |
 | `ipc-secret.js` | Shared secret that the gateway and every engine read from `CRITICAL_MASS_IPC_SECRET` or `<data dir>/ipc-secret` |
 | `regime-ipc-handlers.js` | Engine-side `regime:*` request handlers registered on the engine's IPC server |
 
@@ -89,6 +90,23 @@ a heartbeat for 20 seconds is dropped. A password change closes every
 connection; shutdown closes them with 1001. `admin/src/lib/realtime.js` is the
 client: shared subscriptions re-sent after every reconnect, events queued while
 disconnected, and 1–30 second exponential backoff.
+
+The full `regime:status` is built only for a fund somebody is watching. The
+gateway sends each engine a `status-demand` message on every IPC connect and
+whenever its browsers or their `regime:status:*` rooms change. On its 1 Hz tick an
+engine then does one of three things per fund (`src/ipc/status-demand.js`):
+
+- a browser is in the fund's room or in `regime:status:all`: push the full status;
+- browsers are connected, but none watches the fund: push it only when its
+  lifecycle, orders or position change, which is what `regime:state` and
+  `regime:changed` are derived from;
+- no browser is connected: push nothing.
+
+When a fund moves into one of the first two cases, or the gateway reconnects while it
+is in one, the engine pushes that fund at once instead of at the next tick. An engine
+whose gateway has sent no demand streams everything. The chart buffer is sampled every
+second in all cases, and the Coinbase engine keeps sending
+`{exchange, pair, market: {lastPrice, volume24h}}` for its default BTC pair, which the gateway's BTC candle cache reads.
 
 ## BTC 1s feed (`src/btc-feed/`)
 

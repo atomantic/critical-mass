@@ -58,7 +58,7 @@ const {
   createInitialRegimePositionState,
 } = require('./regime-state-store');
 const { createEngineStatePersistence } = require('./regime-state-persistence');
-const { buildRegimeEngineStatus } = require('./regime-engine-status');
+const { buildRegimeEngineStatus, runningFundSignature } = require('./regime-engine-status');
 const { createPlacementReconciler } = require('./regime-placement-reconciler');
 const { createStartupRecovery } = require('./regime-startup-recovery');
 const { createOperatorActions } = require('./regime-operator-actions');
@@ -152,7 +152,8 @@ const MIN_FILL_DRIFT_SWEEP_MS = 60_000;
  * @param {string} exchange
  * @param {string} pair
  * @param {Object} exchangeConfig
- * @param {Object} [callbacks]
+ * @param {Object} [callbacks] - `onStatusUpdate(status)`; once a second `onMarketSample({ market, regime })`,
+ *   and `getStatusDemand()` (src/ipc/status-demand.js) decides whether that tick also builds a status
  * @returns {Object}
  */
 const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
@@ -203,6 +204,8 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
   // Throttled status update tracking
   let lastStatusUpdate = 0;
   const STATUS_UPDATE_INTERVAL = 1000; // 1 second throttle
+  /** @type {string | null} Signature of the last status pushed while nobody streamed this fund. */
+  let pushedSignature = null;
 
   // Dry-run mode flag - use exchange-level config (same as DCA engine)
   // This ensures the UI toggle at exchanges.coinbase.dryRun controls both engines
@@ -1316,8 +1319,21 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
     const now = Date.now();
     if (callbacks.onStatusUpdate && now - lastStatusUpdate >= STATUS_UPDATE_INTERVAL) {
       lastStatusUpdate = now;
-      callbacks.onStatusUpdate(getState());
+      publishTick();
     }
+  };
+
+  /** One 1 Hz tick: sample the market, then push the status if the gateway needs it. */
+  const publishTick = () => {
+    // Not only for display: risk limits and dry-run saves read these figures.
+    refreshRealizedFromCyclePairs();
+    callbacks.onMarketSample?.({ market: marketState, regime: regimeDetector.getState() });
+    const demand = callbacks.getStatusDemand?.() ?? 'stream';
+    if (demand === 'none') return;
+    const signature = demand === 'changes' ? runningFundSignature({ orderExecutor, positionState }) : null;
+    if (signature !== null && signature === pushedSignature) return;
+    callbacks.onStatusUpdate(getState());
+    pushedSignature = signature;
   };
 
   /**

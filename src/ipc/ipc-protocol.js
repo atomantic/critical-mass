@@ -13,6 +13,7 @@ const MSG_TYPE = {
   REQUEST: 'request',             // Two-way: gateway -> engine (expects response)
   RESPONSE: 'response',          // Two-way: engine -> gateway (reply to request)
   SUBSCRIBE: 'subscribe',         // One-way: gateway -> engine (deliver events held while no gateway was connected)
+  STATUS_DEMAND: 'status-demand', // One-way: gateway -> engine (a StatusDemand, see status-demand.js)
   PING: 'ping',
   PONG: 'pong',
 };

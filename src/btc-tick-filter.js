@@ -18,10 +18,20 @@ const acceptsBtcTick = (exchange, pair, getDefaultPair) => {
   return getBaseCurrency(defaultPair ?? pair) === 'BTC';
 };
 
+/**
+ * Whether a fund's price tick feeds the gateway's BTC candle cache: Coinbase's
+ * default pair, while that is BTC. Its engine sends that tick even when nobody
+ * watches the fund.
+ * @param {string} exchange
+ * @param {string | null | undefined} pair
+ * @param {(exchange: string) => string | null} getDefaultPair
+ */
+const isBtcFeedTick = (exchange, pair, getDefaultPair) => exchange === 'coinbase' && acceptsBtcTick(exchange, pair, getDefaultPair);
+
 // Both consumers see the same accepted price and timestamp. A cache failure
 // must still deliver the tick to the predictor before IPC reports the error.
 const createBtcTickListener = ({ getDefaultPair, candleCache, onCoinbaseTick = undefined }) => (name, msg) => {
-  if (name !== 'coinbase' || msg.channel !== IPC_CHANNELS.REGIME_STATUS || !acceptsBtcTick(name, msg.payload?.pair, getDefaultPair)) return;
+  if (msg.channel !== IPC_CHANNELS.REGIME_STATUS || !isBtcFeedTick(name, msg.payload?.pair, getDefaultPair)) return;
   const market = msg.payload?.status?.market || msg.payload?.market;
   const price = parseFloat(market?.lastPrice);
   if (!Number.isFinite(price) || price <= 0) return;
@@ -34,4 +44,4 @@ const createBtcTickListener = ({ getDefaultPair, candleCache, onCoinbaseTick = u
   if (cacheFailure) throw cacheFailure;
 };
 
-module.exports = { acceptsBtcTick, createBtcTickListener };
+module.exports = { acceptsBtcTick, isBtcFeedTick, createBtcTickListener };
