@@ -257,6 +257,20 @@ function AppContent() {
     ? `${fundTitle} - ${currentExchange}/${currentPair}`
     : fundTitle
 
+  const wantsReconcile = useMemo(
+    () => Boolean(location.search && new URLSearchParams(location.search).get('reconcile') === '1'),
+    [location.search],
+  )
+  const consumeReconcileQuery = useCallback(() => {
+    if (!location.search) return
+    const params = new URLSearchParams(location.search)
+    if (params.get('reconcile') !== '1') return
+    params.delete('reconcile')
+    const nextSearch = params.toString()
+    const nextUrl = `${location.pathname}${nextSearch ? `?${nextSearch}` : ''}${location.hash}`
+    navigate(nextUrl, { replace: true, skipBlocker: true })
+  }, [location.pathname, location.search, location.hash, navigate])
+
   const ledgerHealth = useFundLedgerHealth({
     enabled: pollRegime,
     exchange: currentExchange,
@@ -268,6 +282,8 @@ function AppContent() {
     positionCoverage,
     fillDrift,
     fetchRegimeStatus,
+    autoOpenReconcile: wantsReconcile,
+    onAutoOpenReconcileConsumed: consumeReconcileQuery,
   })
 
   const [addFundDialogOpen, setAddFundDialogOpen] = useState(false)

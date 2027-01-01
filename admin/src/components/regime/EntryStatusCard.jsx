@@ -1,8 +1,12 @@
 import { ConfigTooltip } from './RegimeHelp'
 import { REGIME_TOOLTIPS } from './regimeTooltips'
 import { HEALTH_COLORS, MACRO_COLORS } from './regimeStyles'
+import SafeLink from '../ui/SafeLink'
 import { useNow } from '../../hooks/useNow'
 import { dailyBuyStatus, minimumBuyStatus } from '../../utils/minimumBuyCopy.mjs'
+import { resolveRemediationTarget } from '../../utils/resolveRemediationTarget.mjs'
+
+const REMEDIATION_LINK_CLASS = 'inline-flex items-center gap-0.5 text-xs text-amber-300 hover:text-amber-200 hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-400 rounded-xs'
 
 // Its own component so only this line re-renders with the countdown.
 function MinimumBuyLine({ minimumBuy, entryBlock, quoteCurrency }) {
@@ -18,7 +22,7 @@ function MinimumBuyLine({ minimumBuy, entryBlock, quoteCurrency }) {
   )
 }
 
-export default function EntryStatusCard({ healthMode, regimeMode, entryMode, singleOrders, celestial, macroEnabled, maxCelestialBodies, macro, trendScale, entryBlock, minimumBuy, dailyBuy, quoteCurrency }) {
+export default function EntryStatusCard({ exchange, pair, healthMode, regimeMode, entryMode, singleOrders, celestial, macroEnabled, maxCelestialBodies, macro, trendScale, entryBlock, minimumBuy, dailyBuy, quoteCurrency }) {
   const isTrend = regimeMode === 'TREND'
   const scaleNum = Number(trendScale)
   const trendBuys = isTrend && !Number.isNaN(scaleNum) && scaleNum > 0
@@ -33,6 +37,23 @@ export default function EntryStatusCard({ healthMode, regimeMode, entryMode, sin
     ? (trendBuys ? (isLadder ? 'Allowed' : `Reduced (${trendScale}×)`) : 'Blocked')
     : 'Allowed'
 
+  const healthLabel = HEALTH_COLORS[healthMode]?.label || healthMode
+  const gateText = entryBlock
+    ? `Buys blocked: ${entryBlock}`
+    : healthMode === 'ACTIVE'
+      ? 'Ready'
+      : healthLabel
+  const gateTarget = entryBlock
+    ? resolveRemediationTarget({ kind: 'entryBlock', entryBlock, exchange, pair, label: gateText })
+    : healthMode && healthMode !== 'ACTIVE'
+      ? resolveRemediationTarget({ kind: 'health', healthMode, exchange, pair, label: healthLabel })
+      : null
+
+  const dailyBuyText = dailyBuy ? dailyBuyStatus(dailyBuy, quoteCurrency) : null
+  const dailyBuyTarget = dailyBuy?.reached
+    ? resolveRemediationTarget({ kind: 'dailyBuyLimit', exchange, pair, label: dailyBuyText })
+    : null
+
   return (
     <>
       <div className="col-span-1">
@@ -44,9 +65,21 @@ export default function EntryStatusCard({ healthMode, regimeMode, entryMode, sin
             <div className="flex items-center gap-1">
               <span className="text-2xs text-gray-400 shrink-0">Gate</span>
               <span aria-hidden="true" className={`w-1.5 h-1.5 shrink-0 rounded-full ${entryBlock ? 'bg-amber-400' : healthMode === 'ACTIVE' ? 'bg-green-400' : 'bg-yellow-400'}`} />
-              <span className={`text-xs ${entryBlock ? 'text-amber-300' : ''}`}>
-                {entryBlock ? `Buys blocked: ${entryBlock}` : healthMode === 'ACTIVE' ? 'Ready' : (HEALTH_COLORS[healthMode]?.label || healthMode)}
-              </span>
+              {gateTarget ? (
+                <SafeLink
+                  to={gateTarget.to}
+                  title={gateTarget.hint}
+                  aria-label={gateTarget.ariaLabel}
+                  className={REMEDIATION_LINK_CLASS}
+                >
+                  <span>{gateText}</span>
+                  <span aria-hidden="true" className="shrink-0 leading-none">→</span>
+                </SafeLink>
+              ) : (
+                <span className={`text-xs ${entryBlock ? 'text-amber-300' : ''}`}>
+                  {gateText}
+                </span>
+              )}
             </div>
             <div className="flex items-center gap-1">
               <span className="text-2xs text-gray-400 shrink-0">Regime</span>
@@ -81,9 +114,21 @@ export default function EntryStatusCard({ healthMode, regimeMode, entryMode, sin
             {dailyBuy && (
               <div className="flex items-center gap-1">
                 <span aria-hidden="true" className={`w-1.5 h-1.5 shrink-0 rounded-full ${dailyBuy.reached ? 'bg-amber-400' : 'bg-gray-500'}`} />
-                <span className={`text-xs ${dailyBuy.reached ? 'text-amber-300' : 'text-gray-400'}`}>
-                  {dailyBuyStatus(dailyBuy, quoteCurrency)}
-                </span>
+                {dailyBuyTarget ? (
+                  <SafeLink
+                    to={dailyBuyTarget.to}
+                    title={dailyBuyTarget.hint}
+                    aria-label={dailyBuyTarget.ariaLabel}
+                    className={REMEDIATION_LINK_CLASS}
+                  >
+                    <span>{dailyBuyText}</span>
+                    <span aria-hidden="true" className="shrink-0 leading-none">→</span>
+                  </SafeLink>
+                ) : (
+                  <span className={`text-xs ${dailyBuy.reached ? 'text-amber-300' : 'text-gray-400'}`}>
+                    {dailyBuyText}
+                  </span>
+                )}
               </div>
             )}
           </div>

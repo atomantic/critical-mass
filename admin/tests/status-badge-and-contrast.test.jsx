@@ -148,6 +148,28 @@ describe('StatusBadge', () => {
     const badge = screen.getByText('Fallback')
     expect(badge.className).toContain(STATUS_BADGE_TONES.muted.solid)
   })
+
+  it('renders an interactive link with trailing arrow and focus ring when `to` is provided', () => {
+    render(
+      <StatusBadge
+        tone="warning"
+        appearance="soft"
+        to="/coinbase/BTC-USDC/config?tab=risk"
+        title="Open Risk & Safety settings"
+        aria-label="Buys blocked: drawdown pause — Open Risk & Safety settings"
+      >
+        Buys blocked: drawdown pause
+      </StatusBadge>,
+    )
+    const link = screen.getByRole('link', { name: 'Buys blocked: drawdown pause — Open Risk & Safety settings' })
+    expect(link.tagName).toBe('A')
+    expect(link.getAttribute('href')).toBe('/coinbase/BTC-USDC/config?tab=risk')
+    expect(link.getAttribute('title')).toBe('Open Risk & Safety settings')
+    expect(link.className).toContain('focus-visible:ring-2')
+    expect(link.className).toContain('hover:border-current')
+    const arrow = link.querySelector('span[aria-hidden="true"]')
+    expect(arrow?.textContent).toBe('→')
+  })
 })
 
 describe('getEngineStatusBadge', () => {

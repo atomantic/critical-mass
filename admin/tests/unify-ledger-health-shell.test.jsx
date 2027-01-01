@@ -224,6 +224,38 @@ describe('Unified ledger health and reconciliation shell', () => {
     expect(fetch.mock.calls.some(([url]) => String(url).includes('/regime/manual-trades'))).toBe(false)
   })
 
+  it('auto-opens ReconcileLedgerDrawer on ?reconcile=1 once engine status loads and strips the query param', async () => {
+    window.history.replaceState({}, '', '/coinbase/BTC-USDC?reconcile=1&tab=orders')
+    const statusRef = { current: baseStatus({ positionCoverage: ledgerGapCoverage }) }
+    setupShellMocks({ statusRef })
+
+    render(<BrowserRouter><App /></BrowserRouter>)
+
+    const dialog = await screen.findByRole('dialog', { name: 'Reconcile Ledger' })
+    expect(dialog).toBeTruthy()
+    await waitFor(() => {
+      expect(window.location.pathname).toBe('/coinbase/BTC-USDC')
+      expect(window.location.search).toBe('?tab=orders')
+    })
+
+    // Closing the drawer does not reopen it
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }))
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: 'Reconcile Ledger' })).toBeNull()
+    })
+  })
+
+  it('does not auto-open ReconcileLedgerDrawer on ?reconcile=1 when the engine is unreachable', async () => {
+    window.history.replaceState({}, '', '/coinbase/BTC-USDC/transactions?reconcile=1')
+    const statusRef = { current: baseStatus({ positionCoverage: ledgerGapCoverage }), error: true }
+    setupShellMocks({ statusRef })
+
+    render(<BrowserRouter><App /></BrowserRouter>)
+    await screen.findByRole('group', { name: 'Filter transactions by side' })
+
+    expect(screen.queryByRole('dialog', { name: 'Reconcile Ledger' })).toBeNull()
+  })
+
   it('refreshes banner state and active Transactions fills after completing a manual trade import in the shared drawer', async () => {
     window.history.replaceState({}, '', '/coinbase/BTC-USDC/transactions')
     const statusRef = { current: baseStatus({ positionCoverage: ledgerGapCoverage }) }

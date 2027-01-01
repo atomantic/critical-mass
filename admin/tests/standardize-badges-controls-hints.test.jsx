@@ -21,8 +21,8 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-const expectStatusBadge = (el) => {
-  expect(el.tagName).toBe('SPAN')
+const expectStatusBadge = (el, { tagName = 'SPAN' } = {}) => {
+  expect(el.tagName).toBe(tagName)
   expect(el.className).toContain('border')
   expect(el.className).toContain('forced-colors:border-[CanvasText]')
 }
@@ -71,16 +71,16 @@ describe('StatusBadge standardization across admin views', () => {
       />,
     )
 
+    for (const label of ['Running', 'Caution', 'Status stale']) {
+      expectStatusBadge(screen.getByText(label))
+    }
     for (const label of [
-      'Running',
       'Safe mode',
-      'Caution',
-      'Status stale',
       'Buys blocked: capital cap',
       'Ledger gap',
       'Status unavailable',
     ]) {
-      expectStatusBadge(screen.getByText(label))
+      expectStatusBadge(screen.getByText(label), { tagName: 'A' })
     }
   })
 
