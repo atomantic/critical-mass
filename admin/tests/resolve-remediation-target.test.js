@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { deriveEntryBlock } from '../src/utils/deriveEntryBlock.mjs'
-import { CONFIG_TAB_IDS } from '../src/utils/regimeCardState.mjs'
+import { CONFIG_TAB_FIELDS, CONFIG_TAB_IDS } from '../src/utils/regimeCardState.mjs'
 import { resolveRemediationTarget } from '../src/utils/resolveRemediationTarget.mjs'
 
 const NOW = 1_000_000
@@ -24,35 +24,35 @@ const derive = (patch) => deriveEntryBlock({ ...healthyStatus, ...patch }, undef
 
 describe('resolveRemediationTarget', () => {
   const actionableEntryBlockCases = [
-    [{ risk: { isDrawdownPaused: true } }, '/coinbase/BTC-USDC/config?tab=risk', 'risk'],
-    [{ pause: { spreadPaused: true, spreadPausedUntil: NOW + 4200 } }, '/coinbase/BTC-USDC/config?tab=risk', 'risk'],
-    [{ position: { cycleBuys: 10 } }, '/coinbase/BTC-USDC/config?tab=risk', 'risk'],
-    [{ entryGate: { assetCapReached: true } }, '/coinbase/BTC-USDC/config?tab=risk', 'risk'],
-    [{ entryGate: { capitalCapReached: true } }, '/coinbase/BTC-USDC/config?tab=risk', 'risk'],
-    [{ entryGate: { dailyBuy: { reached: true } } }, '/coinbase/BTC-USDC/config?tab=risk', 'risk'],
-    [{ entryGate: { scalingDisabled: true } }, '/coinbase/BTC-USDC/config?tab=risk', 'risk'],
-    [{ entryGate: { macroPaused: true } }, '/coinbase/BTC-USDC/config?tab=automation', 'automation'],
-    [{ regime: { mode: 'TREND' }, entryGate: { sizeIsZero: true } }, '/coinbase/BTC-USDC/config?tab=core', 'core'],
-    [{ regime: { mode: 'CAUTION' }, entryGate: { sizeIsZero: true } }, '/coinbase/BTC-USDC/config?tab=core', 'core'],
-    [{ regime: { mode: 'HARVEST' }, entryGate: { sizeIsZero: true } }, '/coinbase/BTC-USDC/config?tab=core', 'core'],
-    [{ entryGate: { spacingHold: { reason: 'gap', nearPrice: 92000 } } }, '/coinbase/BTC-USDC/config?tab=core', 'core'],
-    [{ entryGate: { spacingHold: { reason: 'unsold_wait', until: NOW + 5_400_000 } } }, '/coinbase/BTC-USDC/config?tab=core', 'core'],
-    [{ entryMode: 'ladder', entryGate: { ladderHold: { reason: 'open_orders_limit', until: NOW + 1 } } }, '/coinbase/BTC-USDC/config?tab=core', 'core'],
-    [{ entryMode: 'ladder', entryGate: { ladderHold: { reason: 'empty_ladder', until: NOW + 1 } } }, '/coinbase/BTC-USDC/config?tab=core', 'core'],
-    [{ entryMode: 'ladder', entryGate: { ladderHold: { reason: 'asset_cap', until: NOW + 1 } } }, '/coinbase/BTC-USDC/config?tab=risk', 'risk'],
-    [{ entryMode: 'ladder', entryGate: { ladderHold: { reason: 'cycle_buys_limit', until: NOW + 1 } } }, '/coinbase/BTC-USDC/config?tab=risk', 'risk'],
-    [{ entryMode: 'ladder', entryGate: { ladderHold: { reason: 'macro_paused', until: NOW + 1 } } }, '/coinbase/BTC-USDC/config?tab=automation', 'automation'],
-    [{ placementIntents: [{ needsAttention: true }] }, '/coinbase/BTC-USDC/transactions', undefined],
-    [{ health: { mode: 'AUTH_DENIED' } }, '/keys/coinbase', undefined],
-    [{ health: { mode: 'ENGINE_DOWN' } }, '/coinbase/BTC-USDC/logs', undefined],
-    [{ health: { mode: 'SAFE' } }, '/coinbase/BTC-USDC/logs', undefined],
-    [{ entryGate: { insufficientFundsUntil: NOW + 30_000 } }, '/coinbase/BTC-USDC/logs', undefined],
-    [{ entryGate: { rejectedUntil: NOW + 30_000 } }, '/coinbase/BTC-USDC/logs', undefined],
+    [{ risk: { isDrawdownPaused: true } }, '/coinbase/BTC-USDC/config?tab=risk', 'risk', 'maxDrawdownPercent'],
+    [{ pause: { spreadPaused: true, spreadPausedUntil: NOW + 4200 } }, '/coinbase/BTC-USDC/config?tab=risk', 'risk', 'maxSpreadBps'],
+    [{ position: { cycleBuys: 10 } }, '/coinbase/BTC-USDC/config?tab=core', 'core', 'maxCycleBuys'],
+    [{ entryGate: { assetCapReached: true } }, '/coinbase/BTC-USDC/config?tab=risk', 'risk', 'maxAssetExposure'],
+    [{ entryGate: { capitalCapReached: true } }, '/coinbase/BTC-USDC/config?tab=risk', 'risk', 'maxUsdcDeployed'],
+    [{ entryGate: { dailyBuy: { reached: true } } }, '/coinbase/BTC-USDC/config?tab=risk', 'risk', 'dailyBuyLimitUsdc'],
+    [{ entryGate: { scalingDisabled: true } }, '/coinbase/BTC-USDC/config?tab=risk', 'risk', 'flashMoveMult'],
+    [{ entryGate: { macroPaused: true } }, '/coinbase/BTC-USDC/config?tab=automation', 'automation', 'macroEnabled'],
+    [{ regime: { mode: 'TREND' }, entryGate: { sizeIsZero: true } }, '/coinbase/BTC-USDC/config?tab=core', 'core', 'trendScale'],
+    [{ regime: { mode: 'CAUTION' }, entryGate: { sizeIsZero: true } }, '/coinbase/BTC-USDC/config?tab=core', 'core', 'cautionScale'],
+    [{ regime: { mode: 'HARVEST' }, entryGate: { sizeIsZero: true } }, '/coinbase/BTC-USDC/config?tab=core', 'core', 'harvestScale'],
+    [{ entryGate: { spacingHold: { reason: 'gap', nearPrice: 92000 } } }, '/coinbase/BTC-USDC/config?tab=core', 'core', 'entryMinGapPct'],
+    [{ entryGate: { spacingHold: { reason: 'unsold_wait', until: NOW + 5_400_000 } } }, '/coinbase/BTC-USDC/config?tab=core', 'core', 'entryUnsoldWaitMs'],
+    [{ entryMode: 'ladder', entryGate: { ladderHold: { reason: 'open_orders_limit', until: NOW + 1 } } }, '/coinbase/BTC-USDC/config?tab=engine', 'engine', 'maxOpenOrders'],
+    [{ entryMode: 'ladder', entryGate: { ladderHold: { reason: 'empty_ladder', until: NOW + 1 } } }, '/coinbase/BTC-USDC/config?tab=core', 'core', 'ladderMaxAthDropPct'],
+    [{ entryMode: 'ladder', entryGate: { ladderHold: { reason: 'asset_cap', until: NOW + 1 } } }, '/coinbase/BTC-USDC/config?tab=risk', 'risk', 'maxAssetExposure'],
+    [{ entryMode: 'ladder', entryGate: { ladderHold: { reason: 'cycle_buys_limit', until: NOW + 1 } } }, '/coinbase/BTC-USDC/config?tab=core', 'core', 'maxCycleBuys'],
+    [{ entryMode: 'ladder', entryGate: { ladderHold: { reason: 'macro_paused', until: NOW + 1 } } }, '/coinbase/BTC-USDC/config?tab=automation', 'automation', 'macroEnabled'],
+    [{ placementIntents: [{ needsAttention: true }] }, '/coinbase/BTC-USDC/transactions', undefined, undefined],
+    [{ health: { mode: 'AUTH_DENIED' } }, '/keys/coinbase', undefined, undefined],
+    [{ health: { mode: 'ENGINE_DOWN' } }, '/coinbase/BTC-USDC/logs', undefined, undefined],
+    [{ health: { mode: 'SAFE' } }, '/coinbase/BTC-USDC/logs', undefined, undefined],
+    [{ entryGate: { insufficientFundsUntil: NOW + 30_000 } }, '/coinbase/BTC-USDC/logs', undefined, undefined],
+    [{ entryGate: { rejectedUntil: NOW + 30_000 } }, '/coinbase/BTC-USDC/logs', undefined, undefined],
   ]
 
   it.each(actionableEntryBlockCases)(
     'maps derived entryBlock for %o to %s',
-    (patch, expectedUrl, expectedTabId) => {
+    (patch, expectedUrl, expectedTabId, expectedFieldKey) => {
       const entryBlock = derive(patch)
       expect(entryBlock).toBeTruthy()
       const target = resolveRemediationTarget({
@@ -70,6 +70,7 @@ describe('resolveRemediationTarget', () => {
         expect(CONFIG_TAB_IDS).toContain(target.tabId)
         const parsed = new URL(target.to, 'http://localhost')
         expect(CONFIG_TAB_IDS).toContain(parsed.searchParams.get('tab'))
+        expect(CONFIG_TAB_FIELDS[target.tabId]).toContain(expectedFieldKey)
       }
     },
   )
@@ -122,6 +123,7 @@ describe('resolveRemediationTarget', () => {
       tabId: 'risk',
     })
     expect(CONFIG_TAB_IDS).toContain(daily.tabId)
+    expect(CONFIG_TAB_FIELDS[daily.tabId]).toContain('dailyBuyLimitUsdc')
 
     expect(resolveRemediationTarget({ kind: 'unavailable', startup: null, exchange: EXCHANGE, pair: PAIR })).toMatchObject({
       to: '/coinbase/BTC-USDC/logs',

@@ -1,21 +1,30 @@
-import { CONFIG_TABS, CONFIG_TAB_IDS } from './regimeCardState.mjs'
+import { CONFIG_TABS, CONFIG_TAB_FIELDS, CONFIG_TAB_IDS } from './regimeCardState.mjs'
 
 const VALID_CONFIG_TABS = new Set(CONFIG_TAB_IDS)
 const CONFIG_TAB_LABELS = Object.fromEntries(CONFIG_TABS.map(tab => [tab.id, tab.label]))
+const FIELD_TO_CONFIG_TAB = Object.fromEntries(
+  Object.entries(CONFIG_TAB_FIELDS).flatMap(([tabId, fields]) => fields.map(fieldKey => [fieldKey, tabId])),
+)
 
-const RISK_BLOCK_EXACT = new Set([
-  'drawdown pause',
-  'cycle buy limit',
-  'asset cap',
-  'capital cap',
-  'daily buy limit',
-  'flash move pause',
-])
+// Map exact diagnostic labels to the governing regime config field key so tab
+// ownership is derived from CONFIG_TAB_FIELDS rather than hardcoded separately.
+const ENTRY_BLOCK_CONFIG_FIELDS = {
+  'drawdown pause': 'maxDrawdownPercent',
+  'cycle buy limit': 'maxCycleBuys',
+  'asset cap': 'maxAssetExposure',
+  'capital cap': 'maxUsdcDeployed',
+  'daily buy limit': 'dailyBuyLimitUsdc',
+  'flash move pause': 'flashMoveMult',
+  'macro pause': 'macroEnabled',
+  'open order limit': 'maxOpenOrders',
+  'no ladder rungs above the floor': 'ladderMaxAthDropPct',
+}
 
-const CORE_BLOCK_EXACT = new Set([
-  'open order limit',
-  'no ladder rungs above the floor',
-])
+const REGIME_SCALE_FIELDS = {
+  'harvest regime': 'harvestScale',
+  'caution regime': 'cautionScale',
+  'trend regime': 'trendScale',
+}
 
 /**
  * @typedef {{ to: string, hint: string, ariaLabel: string, tabId?: string }} RemediationTarget
@@ -42,6 +51,12 @@ function buildConfigTarget(exchange, pair, tabId, subjectLabel) {
     ariaLabel: `${subjectLabel} — ${hint}`,
     tabId,
   }
+}
+
+function buildConfigTargetForField(exchange, pair, fieldKey, subjectLabel) {
+  const tabId = FIELD_TO_CONFIG_TAB[fieldKey]
+  if (!tabId) return null
+  return buildConfigTarget(exchange, pair, tabId, subjectLabel)
 }
 
 function buildLogsTarget(exchange, pair, subjectLabel) {
@@ -94,21 +109,24 @@ function resolveEntryBlockTarget(entryBlock, exchange, pair, label) {
   const lower = normalized.toLowerCase()
   const subject = label || `Buys blocked: ${normalized}`
 
-  if (RISK_BLOCK_EXACT.has(lower) || lower.startsWith('spread pause')) {
-    return buildConfigTarget(exchange, pair, 'risk', subject)
+  if (Object.hasOwn(ENTRY_BLOCK_CONFIG_FIELDS, lower)) {
+    return buildConfigTargetForField(exchange, pair, ENTRY_BLOCK_CONFIG_FIELDS[lower], subject)
   }
 
-  if (lower === 'macro pause') {
-    return buildConfigTarget(exchange, pair, 'automation', subject)
+  if (lower.startsWith('spread pause')) {
+    return buildConfigTargetForField(exchange, pair, 'maxSpreadBps', subject)
   }
 
-  if (
-    CORE_BLOCK_EXACT.has(lower)
-    || lower.endsWith(' regime')
-    || lower.startsWith('too close to a position at ')
-    || lower.startsWith('last buy not sold')
-  ) {
-    return buildConfigTarget(exchange, pair, 'core', subject)
+  if (lower.endsWith(' regime')) {
+    return buildConfigTargetForField(exchange, pair, REGIME_SCALE_FIELDS[lower] || 'trendScale', subject)
+  }
+
+  if (lower.startsWith('too close to a position at ')) {
+    return buildConfigTargetForField(exchange, pair, 'entryMinGapPct', subject)
+  }
+
+  if (lower.startsWith('last buy not sold')) {
+    return buildConfigTargetForField(exchange, pair, 'entryUnsoldWaitMs', subject)
   }
 
   if (lower === 'unresolved order placement') {
@@ -195,7 +213,7 @@ export function resolveRemediationTarget({
     case 'ledgerGap':
       return buildReconcileTarget(exchange, pair, label || 'Ledger gap')
     case 'dailyBuyLimit':
-      return buildConfigTarget(exchange, pair, 'risk', label || 'Daily buy limit reached')
+      return buildConfigTargetForField(exchange, pair, 'dailyBuyLimitUsdc', label || 'Daily buy limit reached')
     default:
       return null
   }
