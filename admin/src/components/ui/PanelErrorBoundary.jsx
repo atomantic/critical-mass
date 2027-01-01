@@ -1,4 +1,5 @@
 import { Component, Fragment } from 'react'
+import { isChunkLoadError, reloadPage, resetFailedLazyChunks } from '../../lib/lazyRetry'
 import { formatOperatorErrorText } from '../../utils/formatOperatorError.mjs'
 import Button from './Button'
 import Card from './Card'
@@ -15,14 +16,14 @@ function areResetKeysEqual(prevKeys, nextKeys) {
 }
 
 export default class PanelErrorBoundary extends Component {
-  state = { errorMessage: null, resetKey: 0 }
+  state = { errorMessage: null, isChunkError: false, resetKey: 0 }
   unmounted = false
   retryEpoch = 0
 
   static getDerivedStateFromError(error) {
     const rawMessage = error instanceof Error ? (error.message || error.name) : String(error)
     const message = formatOperatorErrorText(rawMessage) || 'An unexpected error occurred.'
-    return { errorMessage: message }
+    return { errorMessage: message, isChunkError: isChunkLoadError(error) }
   }
 
   componentDidMount() {
@@ -40,8 +41,10 @@ export default class PanelErrorBoundary extends Component {
     if (!areResetKeysEqual(prevProps.resetKeys, this.props.resetKeys)) {
       this.retryEpoch += 1
       if (this.state.errorMessage !== null) {
+        if (this.state.isChunkError) resetFailedLazyChunks()
         this.setState((prev) => ({
           errorMessage: null,
+          isChunkError: false,
           resetKey: prev.resetKey + 1,
         }))
       }
@@ -57,22 +60,27 @@ export default class PanelErrorBoundary extends Component {
     this.unmounted = true
     this.retryEpoch += 1
     if (this.state.errorMessage !== null) {
+      if (this.state.isChunkError) resetFailedLazyChunks()
       this.props.onErrorChange?.(false)
     }
   }
 
   handleRetry = () => {
     const epoch = ++this.retryEpoch
+    resetFailedLazyChunks()
     this.setState((prev) => ({
       errorMessage: null,
+      isChunkError: false,
       resetKey: prev.resetKey + 1,
     }))
     const result = this.props.onRetry?.()
     if (result && typeof result.then === 'function') {
       result.then(() => {
         if (!this.unmounted && this.retryEpoch === epoch && this.state.errorMessage !== null) {
+          resetFailedLazyChunks()
           this.setState((prev) => ({
             errorMessage: null,
+            isChunkError: false,
             resetKey: prev.resetKey + 1,
           }))
         }
@@ -81,7 +89,7 @@ export default class PanelErrorBoundary extends Component {
   }
 
   render() {
-    const { errorMessage, resetKey } = this.state
+    const { errorMessage, isChunkError, resetKey } = this.state
     if (errorMessage === null) {
       return <Fragment key={resetKey}>{this.props.children}</Fragment>
     }
@@ -89,6 +97,9 @@ export default class PanelErrorBoundary extends Component {
     const panelTitle = this.props.title || 'Panel'
     const compact = Boolean(this.props.compact)
     const cardClassName = ['overflow-hidden shadow-xs', this.props.className].filter(Boolean).join(' ')
+    const guidance = isChunkError
+      ? 'A network drop or recent app update prevented this panel from loading. Try loading it again or reload the page.'
+      : 'This panel hit an unexpected error. Try reloading the panel.'
 
     return (
       <Card
@@ -100,11 +111,11 @@ export default class PanelErrorBoundary extends Component {
         <div
           className={
             compact
-              ? 'bg-red-950/25 px-3 py-2.5 flex items-start justify-between gap-2'
-              : 'bg-red-950/25 px-5 py-4 flex items-start justify-between gap-4'
+              ? 'bg-red-950/25 px-3 py-2.5 flex flex-wrap items-start justify-between gap-2'
+              : 'bg-red-950/25 px-5 py-4 flex flex-wrap items-start justify-between gap-4'
           }
         >
-          <div className={`${compact ? 'space-y-0.5' : 'space-y-1'} min-w-0`}>
+          <div className={`${compact ? 'space-y-0.5' : 'space-y-1'} min-w-[12rem] flex-1`}>
             <div className="flex items-center gap-2">
               <svg
                 aria-hidden="true"
@@ -123,17 +134,27 @@ export default class PanelErrorBoundary extends Component {
               </h3>
             </div>
             <p className={`${compact ? 'text-xs' : 'text-sm'} text-gray-300 pl-6`}>
-              This panel hit an unexpected error. Try reloading the panel.
+              {guidance}
             </p>
           </div>
-          <Button
-            variant="secondary"
-            size="compact-xs"
-            className="border border-gray-600/80 shrink-0"
-            onClick={this.handleRetry}
-          >
-            Retry panel
-          </Button>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <Button
+              variant="secondary"
+              size="compact-xs"
+              className="border border-gray-600/80 shrink-0"
+              onClick={this.handleRetry}
+            >
+              Retry panel
+            </Button>
+            <Button
+              variant={isChunkError ? 'primary' : 'secondary'}
+              size="compact-xs"
+              className={isChunkError ? 'shrink-0' : 'border border-gray-600/80 shrink-0'}
+              onClick={() => reloadPage()}
+            >
+              Reload page
+            </Button>
+          </div>
         </div>
 
         <TechnicalDetails
