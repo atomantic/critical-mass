@@ -59,21 +59,26 @@ const CONTRAST_SELECTORS = CONTRAST_PATTERNS.flatMap((pattern) => [
 ]);
 
 // Tailwind CSS v4 renamed these v3 utilities and moved the important modifier from
-// a leading prefix (`!bg-gray-900`) to a trailing suffix (`bg-gray-900!`). Optional
-// prefix and suffix important modifiers are matched on every utility rule. Bare
-// `rounded` and leading `!` are scoped to class-valued JSX attributes, variables,
-// assignments, defaults, and object properties so English prose containing the word
-// "rounded" or exclamation marks does not trigger false positives.
+// a leading prefix (`!bg-gray-900`) to a trailing suffix (`bg-gray-900!`). Local
+// accessibility policy also prefers `outline-hidden` over `outline-none` so focus
+// indicators remain visible in forced-colors mode. Optional prefix and suffix
+// important modifiers are matched on every utility rule. Bare `rounded`,
+// `outline-none`, and leading `!` are scoped to class-valued JSX attributes,
+// variables, assignments, defaults, and object properties matching class naming
+// conventions (e.g. `className`, `*Class`, `*ClassName`, `*Classes`) so non-class
+// strings, prose, and unrelated identifiers like `classification` do not trigger
+// false positives.
 const TAILWIND_V3_PREFIX = '(^|[\\s:])!?';
 const TAILWIND_V3_SUFFIX = '!?($|\\s)';
+const TAILWIND_V3_CLASS_NAME_PATTERN = '/(?:^|_)class(?:Names?|_?names?|es)?$|(?:^|_)CLASS(?:_?NAMES?|ES)?$|Class(?:Names?|es)?$/';
 const TAILWIND_V3_CLASS_CONTEXT = ':matches('
-  + 'JSXAttribute[name.name=/class/i], '
-  + 'VariableDeclarator[id.name=/class/i], '
-  + 'AssignmentExpression[left.name=/class/i], '
-  + 'AssignmentExpression[left.property.name=/class/i], '
-  + 'AssignmentPattern[left.name=/class/i], '
-  + 'Property[key.name=/class/i], '
-  + 'Property[key.value=/class/i]'
+  + `JSXAttribute[name.name=${TAILWIND_V3_CLASS_NAME_PATTERN}], `
+  + `VariableDeclarator[id.name=${TAILWIND_V3_CLASS_NAME_PATTERN}], `
+  + `AssignmentExpression[left.name=${TAILWIND_V3_CLASS_NAME_PATTERN}], `
+  + `AssignmentExpression[left.property.name=${TAILWIND_V3_CLASS_NAME_PATTERN}], `
+  + `AssignmentPattern[left.name=${TAILWIND_V3_CLASS_NAME_PATTERN}], `
+  + `Property[key.name=${TAILWIND_V3_CLASS_NAME_PATTERN}], `
+  + `Property[key.value=${TAILWIND_V3_CLASS_NAME_PATTERN}]`
   + ')';
 const TAILWIND_V3_CLASS_RULES = [
   {
@@ -95,7 +100,8 @@ const TAILWIND_V3_CLASS_RULES = [
   },
   {
     pattern: `${TAILWIND_V3_PREFIX}outline-none${TAILWIND_V3_SUFFIX}`,
-    message: 'Use Tailwind v4 `outline-hidden` instead of deprecated v3 `outline-none`',
+    message: 'Use `outline-hidden` instead of `outline-none` so focus indicators remain visible in forced-colors mode',
+    classContextOnly: true,
   },
   {
     pattern: '(^|[\\s:])!(-?[a-zA-Z]|\\[)',

@@ -139,17 +139,17 @@ describe('ESLint Tailwind v3 deprecation guardrails', () => {
       expectedMessage: 'bg-linear-to-*',
     },
     {
-      name: 'deprecated outline-none in className literal',
+      name: 'outline-none in className literal',
       snippet: 'export default function Demo() { return <div className="focus-visible:outline-none focus-visible:ring-2" /> }\n',
-      expectedMessage: 'outline-hidden',
+      expectedMessage: 'forced-colors',
     },
     {
-      name: 'deprecated bare outline-none in template literal',
+      name: 'bare outline-none in template literal',
       snippet: 'export default function Demo({ extra }) { return <div className={`outline-none ${extra}`} /> }\n',
       expectedMessage: 'outline-hidden',
     },
     {
-      name: 'deprecated outline-none with v4 important suffix (focus:outline-none!)',
+      name: 'outline-none with v4 important suffix (focus:outline-none!)',
       snippet: 'export default function Demo() { return <div className="focus:outline-none! ring-2" /> }\n',
       expectedMessage: 'outline-hidden',
     },
@@ -171,6 +171,11 @@ describe('ESLint Tailwind v3 deprecation guardrails', () => {
     {
       name: 'deprecated leading ! important prefix on negative utility (!-mt-2)',
       snippet: 'export default function Demo() { return <div className="!-mt-2 p-2" /> }\n',
+      expectedMessage: 'trailing `!`',
+    },
+    {
+      name: 'deprecated leading ! important prefix on arbitrary property (![color:red])',
+      snippet: 'export default function Demo() { return <div className="![color:red] hover:![margin:0]" /> }\n',
       expectedMessage: 'trailing `!`',
     },
     {
@@ -230,6 +235,14 @@ describe('ESLint Tailwind v3 deprecation guardrails', () => {
     {
       name: 'non-class strings and prose containing leading exclamation marks',
       snippet: 'const note = "!important notice";\nconst badge = { label: "!alert", className: "bg-gray-900!" };\nexport default function Demo({ code }) { const msg = `Error: !${code}`; return <p title="!warning" aria-label="!info" className={badge.className}>!ok {note} {badge.label} {msg}</p> }\n',
+    },
+    {
+      name: 'non-class prose containing "outline-none" in JSX attributes, variables, and labels',
+      snippet: 'const help = "Avoid outline-none when a visible forced-colors outline is required";\nconst item = { description: "Use outline-hidden instead of outline-none" };\nexport default function Demo() { return <p title="Use outline-none when drawing an alternative focus indicator">{help} {item.description}</p> }\n',
+    },
+    {
+      name: 'non-class identifiers containing "class" substring (e.g. classification, aiClassification)',
+      snippet: 'export default function Demo({ classification = "!critical" }) { const aiClassification = "!alert"; const info = { classification: "rounded outline-none !warn" }; return <p data-classification="!ok">{classification} {aiClassification} {info.classification}</p> }\n',
     },
   ]
 
