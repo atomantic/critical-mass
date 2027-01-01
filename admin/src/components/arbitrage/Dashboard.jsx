@@ -291,6 +291,17 @@ export const VenueCard = memo(function VenueCard({ venue, status, alertBps, moni
               <thead>
                 <tr className="text-left text-gray-400 border-b border-gray-700">
                   <th scope="col" className="py-1 pr-3 font-normal">Pair</th>
+                  <th scope="col" aria-labelledby={`${headingId}-edge`} className="py-1 pr-3 font-normal text-right whitespace-nowrap">
+                    <span className="inline-flex items-center justify-end gap-0.5">
+                      <span id={`${headingId}-edge`}>Exec. edge</span>
+                      <InfoTooltip
+                        tip="Best of: sell here and buy back on another pair, or buy here and sell on another pair. Real depth, taker fee on every leg."
+                        label="Exec. edge details"
+                        width="w-72"
+                        className="ml-0"
+                      />
+                    </span>
+                  </th>
                   <th scope="col" aria-labelledby={`${headingId}-ask`} className="py-1 pr-3 font-normal text-right whitespace-nowrap">
                     <span className="inline-flex items-center justify-end gap-0.5">
                       <span id={`${headingId}-ask`}>Market buy (ask)</span>
@@ -333,17 +344,6 @@ export const VenueCard = memo(function VenueCard({ venue, status, alertBps, moni
                       />
                     </span>
                   </th>
-                  <th scope="col" aria-labelledby={`${headingId}-edge`} className="py-1 pr-3 font-normal text-right whitespace-nowrap">
-                    <span className="inline-flex items-center justify-end gap-0.5">
-                      <span id={`${headingId}-edge`}>Exec. edge</span>
-                      <InfoTooltip
-                        tip="Best of: sell here and buy back on another pair, or buy here and sell on another pair. Real depth, taker fee on every leg."
-                        label="Exec. edge details"
-                        width="w-72"
-                        className="ml-0"
-                      />
-                    </span>
-                  </th>
                   <th scope="col" className="py-1 font-normal">Conversion</th>
                 </tr>
               </thead>
@@ -377,13 +377,13 @@ export const VenueCard = memo(function VenueCard({ venue, status, alertBps, moni
                           </span>
                         )}
                       </td>
+                      <td className={`py-1 pr-3 text-right tabular-nums whitespace-nowrap ${edgeClass(p, alertBps)}`}>
+                        {fmtBps(p.edgeBps)}{p.edgeSide && Number.isFinite(p.edgeBps) && p.edgeBps > 0 ? ` ${p.edgeSide}` : ''}{p.depthLimited ? '*' : ''}
+                      </td>
                       <td className="py-1 pr-3 text-right text-gray-300 tabular-nums">{fmtPrice(p.ask)}</td>
                       <td className="py-1 pr-3 text-right text-gray-300 tabular-nums">{fmtPrice(p.bid)}</td>
                       <td className={`py-1 pr-3 text-right tabular-nums ${p.spreadBps > 100 ? 'text-yellow-300' : 'text-gray-300'}`}>{fmtSpread(p.spreadBps)}</td>
                       <td className="py-1 pr-3 text-right text-gray-300 tabular-nums whitespace-nowrap">{formatHome(p.topAskHome, home, { compact: 'market' })} / {formatHome(p.topBidHome, home, { compact: 'market' })}</td>
-                      <td className={`py-1 pr-3 text-right tabular-nums whitespace-nowrap ${edgeClass(p, alertBps)}`}>
-                        {fmtBps(p.edgeBps)}{p.edgeSide && Number.isFinite(p.edgeBps) && p.edgeBps > 0 ? ` ${p.edgeSide}` : ''}{p.depthLimited ? '*' : ''}
-                      </td>
                       <td className="py-1 text-xs text-gray-400 whitespace-nowrap">
                         {SOURCE_LABELS[p.conversionSource] || 'none'}{p.conversionPath?.length ? ` (${p.conversionPath.join(' → ')})` : ''}
                       </td>
@@ -460,6 +460,28 @@ function validateArbitrageDraft(draft, baseline) {
     if (feeError) errors[`venues.${id}.takerFeeBps`] = feeError
   }
   return errors
+}
+
+// On-screen order of the settings inputs, so the save bar names the topmost error.
+function firstInvalidKey(keys, draft) {
+  const order = [
+    'homeCurrency', ...SETTINGS_FIELDS.map(({ key }) => key), 'pollIntervalMs', 'quoteCurrencies',
+    'referenceFxRefreshMs', ...Object.keys(draft?.venues || {}).map(id => `venues.${id}.takerFeeBps`),
+  ]
+  return order.find(key => keys.includes(key)) ?? keys[0]
+}
+
+function settingsFieldLabel(key, status) {
+  const venueId = key.match(/^venues\.(.+)\.takerFeeBps$/)?.[1]
+  if (venueId) return `${status?.venues?.find(v => v.id === venueId)?.label || venueId} taker fee (bps)`
+  const labels = {
+    homeCurrency: 'Home currency',
+    pollIntervalMs: 'Poll every',
+    quoteCurrencies: 'Quote currencies',
+    referenceFxRefreshMs: 'Refresh Reference FX every',
+  }
+  // The parenthesised unit is noise in a one-line status.
+  return labels[key] ?? SETTINGS_FIELDS.find(field => field.key === key)?.label.replace(/ \(.*\)$/, '') ?? key
 }
 
 function settingsDraft(config) {
@@ -909,7 +931,8 @@ export default function ArbitrageDashboard({ funds = [] } = {}) {
       )),
     )
   }, [activeTab, allValidationErrors, attemptedSave, touched])
-  const hasVisibleErrors = Object.keys(validationErrors).length > 0
+  const visibleErrorKeys = Object.keys(validationErrors)
+  const hasVisibleErrors = visibleErrorKeys.length > 0
   const markTouched = key => {
     setTouched(prev => (prev.has(key) ? prev : new Set(prev).add(key)))
   }
@@ -1255,7 +1278,9 @@ export default function ArbitrageDashboard({ funds = [] } = {}) {
                       touchTarget="always"
                       className="shrink-0"
                     >
-                      Dismiss filtered ({filteredHistory.length})
+                      {hasAnyHistoryFilter
+                        ? 'Dismiss filtered'
+                        : historyListTotal > historyListRawCount ? 'Dismiss loaded closed' : 'Dismiss all closed'} ({filteredHistory.length})
                     </Button>
                   )}
                   {hasClearableHistory && (
@@ -1453,6 +1478,9 @@ export default function ArbitrageDashboard({ funds = [] } = {}) {
               saving={saving}
               disabled={isBusy('config')}
               saveDisabled={hasVisibleErrors}
+              statusMessage={hasVisibleErrors
+                ? `Fix ${plural(visibleErrorKeys.length, 'field')}: ${settingsFieldLabel(firstInvalidKey(visibleErrorKeys, draft), status)}`
+                : undefined}
               showDiscard={true}
               onSave={handleSaveSettings}
               onDiscard={handleDiscardSettings}

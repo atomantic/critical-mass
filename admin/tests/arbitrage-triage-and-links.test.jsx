@@ -223,7 +223,7 @@ describe('Arbitrage Monitor URL tabs, history filters, bulk dismiss, and triage 
 
   it('filters History by type, status, and venue/pair without affecting Open opportunities, and dismisses filtered ids', async () => {
     render(<ArbitrageDashboard funds={[]} />)
-    await screen.findByRole('button', { name: 'Dismiss filtered (2)' })
+    await screen.findByRole('button', { name: 'Dismiss all closed (2)' })
 
     // Filter History by type = opportunity
     const typeSelect = screen.getByLabelText('History type filter')
@@ -298,7 +298,7 @@ it('does not dismiss stale history results while new status query is pending', a
     return Response.json(filterAlertsLikeServer(alerts, url))
   })
   render(<ArbitrageDashboard funds={[]} />)
-  await screen.findByRole('button', { name: 'Dismiss filtered (2)' })
+  await screen.findByRole('button', { name: 'Dismiss all closed (2)' })
   fireEvent.change(screen.getByLabelText('History type filter'), { target: { value: 'opportunity' } })
   await screen.findByRole('button', { name: 'Dismiss filtered (1)' })
   fireEvent.change(screen.getByLabelText('History status filter'), { target: { value: 'open' } })

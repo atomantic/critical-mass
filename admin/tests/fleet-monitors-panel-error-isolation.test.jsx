@@ -268,9 +268,9 @@ describe('SentinelDashboard panel error isolation', () => {
 
     renderWithToasts(<SentinelDashboard />)
 
-    // Active alerts list fails in place
+    // The undismissed alerts list fails in place
     const alert = await screen.findByRole('alert')
-    expect(alert.textContent).toContain('Active alerts unavailable')
+    expect(alert.textContent).toContain('Undismissed alerts unavailable')
 
     // Status bar and filter control stay interactive
     expect(screen.getByRole('button', { name: 'Force Poll' })).toBeTruthy()
