@@ -1186,3 +1186,33 @@ it('focuses the fund search after the empty state resets the filters', async () 
   expect(search.value).toBe('')
   expect(document.activeElement).toBe(search)
 })
+
+it('stacks unavailable and pending card status badges below the identity link with a 44px mobile touch target', async () => {
+  const pendingStatus = Promise.withResolvers()
+  replyToApi.mockImplementation(async url => {
+    if (url.includes('/coinbase/')) return Response.json({}, { status: 503 })
+    return pendingStatus.promise
+  })
+
+  renderOverview([
+    { name: 'coinbase', pair: 'BTC-USDC' },
+    { name: 'gemini', pair: 'ETH-USDC' },
+  ])
+
+  const unavailableBadge = await screen.findByText('Status unavailable')
+  const unavailableLink = screen.getByRole('link', { name: /Coinbase.*BTC-USDC/ })
+  expect(unavailableLink.className).toContain('min-h-11')
+  expect(unavailableLink.className).toContain('md:pointer-fine:min-h-6')
+  expect(unavailableLink.parentElement).not.toBe(unavailableBadge.parentElement)
+  expect(unavailableLink.parentElement.className).not.toContain('flex-nowrap')
+  expect(unavailableBadge.parentElement.className).toContain('flex-wrap')
+
+  const pendingLabel = screen.getByText('Loading status…')
+  const pendingLink = screen.getByRole('link', { name: /Gemini.*ETH-USDC/ })
+  expect(pendingLink.className).toContain('min-h-11')
+  expect(pendingLink.className).toContain('md:pointer-fine:min-h-6')
+  expect(pendingLink.parentElement).not.toBe(pendingLabel.closest('div'))
+  expect(pendingLabel.closest('div').className).toContain('flex-wrap')
+
+  pendingStatus.resolve(Response.json({ status: status(100, 0) }))
+})
