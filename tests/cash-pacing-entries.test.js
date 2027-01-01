@@ -403,13 +403,13 @@ describe('a paced buy re-planned on the fresh wallet reading', () => {
     assert.equal(fund.state.reads, 1);
   });
 
-  it('applies the risk checks to the re-planned size', async () => {
-    // The cached reading sizes $25 (0.25 BTC at $99.99), under the 1 BTC
-    // asset cap; the fresh one sizes $200, which would hold 2 BTC.
+  it('applies the limits to the re-planned size', async () => {
+    // The cached reading sizes $25, under the 1 BTC asset cap; the fresh one
+    // sizes $200, which would hold 2 BTC: 1 BTC at the $99.74 bid goes out.
     const fund = await paced({ config: { maxAssetExposure: 1 } });
     fund.state.wallet = 100_000;
-    assert.equal(await fund.enter(MIN_WAIT + 5000), null);
-    assert.equal(fund.bids.length, 0);
+    assert.equal(await fund.enter(MIN_WAIT + 5000), 99.74);
+    assert.equal(fund.bids.length, 1);
   });
 
   it('with pacing off, places the whole spendable after the normal wait with one read, as before', async () => {

@@ -39,6 +39,7 @@ const { getQuoteCurrency } = require('../config/config-utils');
 const { boostLimitedMult, uptrendMacroMult, stretchedInterval, pacedEntryRequest } = require('./cash-pacing');
 const { NO_CASH_PACING } = require('./aggressiveness-controller');
 const { isDefiniteRejectionError } = require('../engine/health-monitor');
+const { computeEntryBid } = require('../engine/executor-order-math');
 const { LIFECYCLE } = require('./regime-state-store');
 const { applyCycleBuysAutoReset } = require('../ledger/cycle-buys-baseline');
 const { tradeEvents } = require('../trade-events');
@@ -89,7 +90,7 @@ const CAP_ALERT_LABELS = {
  *   'macroRegime'|'cycleResetGeneration'|'flashCancelSweep'|'tpPlacementInFlight'> & {
  *   getAdapter: () => {getAccountBalance: (currency: string) => Promise<{available: number}>},
  *   getOrderExecutor: () => EntryExecutor,
- *   positionSizer: Pick<FundContext['positionSizer'], 'calculateBTCQuantity'> & {
+ *   positionSizer: Pick<FundContext['positionSizer'], 'calculateBTCQuantity'|'getRegimeScale'> & {
  *     calculateEntrySize: (...args: Parameters<FundContext['positionSizer']['calculateEntrySize']>) => {sizeUsdc: number, factors?: {liquidityFactor?: number}}
  *   }
  * }} EntryContext
@@ -148,6 +149,8 @@ const createEntryEvaluator = ({
   let insufficientFundsCooldownUntil = 0; // Cooldown after InsufficientFunds to prevent rapid retry spam
   let rejectionCooldownUntil = 0; // Cooldown after any other clean rejection
   let emptyLadderCooldownUntil = 0; // Internal backoff after planAdmittedLadder returns empty_ladder
+  /** @type {{reason: string, until: number}|null} */
+  let ladderHold = null; // The last ladder plan's refusal, for the dashboard
   let autoSwitchLogged = false; // One 'Auto-switch' line per switch; cleared when the trigger goes false
   let autoLadderCalmSince = 0; // When the trigger last went false over an unfilled auto-switched ladder
 
@@ -402,8 +405,7 @@ const createEntryEvaluator = ({
     // Cash Pacing: when the cap headroom or the last wallet reading already
     // leaves a share below the base size, take the reactive path without a
     // lock or a wallet read here; its interval guard runs before any network call.
-    const cachedSpendable = cashPacing.getSpendable();
-    const knownBudget = Math.min(config.maxUsdcDeployed - getAllocatedCapital(), cachedSpendable ?? Infinity);
+    const knownBudget = knownLadderBudget();
     if (pacedShareTooSmall(knownBudget)) {
       await evaluateReactiveEntry({ fallback: true });
       return;
@@ -440,7 +442,7 @@ const createEntryEvaluator = ({
       let remainingBudget = config.maxUsdcDeployed - getAllocatedCapital();
       // Check in-memory capital headroom before hitting the exchange balance API.
       // Preserve Cash Pacing's reactive fallback when a small share can still place a single order.
-      if (cashPacing.pacedLadderBudget(remainingBudget) < config.baseSizeUsdc && !pacedShareTooSmall(remainingBudget)) {
+      if (isLadderBudgetShort(remainingBudget)) {
         if (!budgetExhaustedWarningLogged) {
           logger.info(`ℹ️ [${exchange}] Insufficient budget for ladder: $${Math.max(0, remainingBudget).toFixed(2)} remaining under cap < $${config.baseSizeUsdc}`);
           budgetExhaustedWarningLogged = true;
@@ -495,6 +497,7 @@ const createEntryEvaluator = ({
           preCheckedCycle: true,
         });
         if (!plan.admitted) {
+          ladderHold = { reason: String(plan.reason), until: Date.now() + EMPTY_LADDER_COOLDOWN_MS };
           if (plan.riskCheck) reportEntryRiskCheck(plan.riskCheck);
           else if (plan.reason === 'empty_ladder') {
             emptyLadderCooldownUntil = Date.now() + EMPTY_LADDER_COOLDOWN_MS;
@@ -507,6 +510,7 @@ const createEntryEvaluator = ({
         }
         const ladder = /** @type {import('./ladder-calculator').LadderResult} */ (plan.ladder);
 
+        ladderHold = null;
         // Every ladder-level cap passed (the cycle-buys check above, the asset cap here)
         reportEntryRiskCheck({ allowed: true, reason: null });
 
@@ -541,6 +545,42 @@ const createEntryEvaluator = ({
     && cashPacing.pacedLadderBudget(budget) < config.baseSizeUsdc && budget >= minOrderSize();
 
   const minOrderSize = () => config.minOrderSizeUsdc || exchangeConfig.minOrderSize || 1;
+
+  /** What a new ladder may spend as far as known now: cap headroom, and the last wallet reading. */
+  const knownLadderBudget = () => Math.min(config.maxUsdcDeployed - getAllocatedCapital(), cashPacing.getSpendable() ?? Infinity);
+
+  /**
+   * True when a budget is too small for a ladder and no Cash Pacing single
+   * order goes out instead. `getEntryGate` reports the same answer.
+   * @param {number} budget
+   */
+  const isLadderBudgetShort = (budget) => cashPacing.pacedLadderBudget(budget) < config.baseSizeUsdc
+    && !pacedShareTooSmall(budget);
+
+  /**
+   * The limit price a single order placed now would rest at; the best bid when
+   * the book is unusable (the executor refuses that order).
+   */
+  const entryPrice = () => {
+    const { bid, ask, momentum } = ctx.marketState;
+    const macroMult = ctx.macroRegime?.getMultipliers?.() ?? NEUTRAL_MACRO;
+    const offsetBps = entryOffsetBps(momentum?.direction || 'neutral', config, macroMult);
+    const entry = computeEntryBid({ bestBid: bid, bestAsk: ask, offsetBps, priceIncrement: getPriceIncrement() });
+    return 'price' in entry ? entry.price : bid;
+  };
+
+  /**
+   * The largest order, in quote, that the asset cap still holds at a price.
+   * @param {typeof positionState} position
+   * @param {number} price
+   */
+  const assetRoomUsdc = (position, price) => {
+    if (!config.maxAssetExposure) return Infinity;
+    const usdc = floorToCent(Math.max(0, config.maxAssetExposure - position.totalAsset) * price);
+    // Rounding the quantity can pass the cap by a hair: then one cent less.
+    const fits = riskManager.checkAssetCap(position.totalAsset, positionSizer.calculateBTCQuantity(usdc, price)).allowed;
+    return fits ? usdc : floorToCent(Math.max(0, usdc - 0.01));
+  };
 
   /**
    * The Daily Buy Limit's alert, when it was sent and its episode still runs:
@@ -673,8 +713,8 @@ const createEntryEvaluator = ({
 
   /**
    * Size an order: the multiplier, the minimum-size floor / last-order rule,
-   * the capital cap and the Daily Buy Limit, then the risk caps' answer for
-   * that size. Sends no alert and leaves the position alone: the caller reports
+   * the capital cap, the Daily Buy Limit and the asset cap, then the risk caps'
+   * answer for that size. Sends no alert and leaves the position alone: the caller reports
    * `riskCheck` and must pass it to `applyCycleBuysReset`.
    * @param {{sizeUsdc: number, sizeMult: number, minSize: number, price: number, position?: typeof positionState}} order
    *   `position`: judge the limits on this instead of the fund's own position
@@ -689,6 +729,8 @@ const createEntryEvaluator = ({
     // With no room for a minimum order the size stays, so the risk check refuses it and names the limit.
     const dailyRoom = dailyBuyAllowance(position, config.dailyBuyLimitUsdc, Date.now());
     if (dailyRoom >= minSize) sizeUsdc = Math.min(sizeUsdc, dailyRoom);
+    const assetRoom = assetRoomUsdc(position, price);
+    if (assetRoom >= minSize) sizeUsdc = Math.min(sizeUsdc, assetRoom);
 
     const assetQty = positionSizer.calculateBTCQuantity(sizeUsdc, price);
     return { sizeUsdc, riskCheck: riskManager.canPlaceEntry(position, assetQty, sizeUsdc) };
@@ -716,7 +758,7 @@ const createEntryEvaluator = ({
    */
   const limitedEntrySize = (plan) => {
     if (plan.macroMult.sizeMult === 0) return null;
-    const { sizeUsdc, riskCheck } = limitOrderSize({ ...plan.request, minSize: plan.minSize, price: ctx.marketState.bid });
+    const { sizeUsdc, riskCheck } = limitOrderSize({ ...plan.request, minSize: plan.minSize, price: entryPrice() });
 
     if (!reportEntryRiskCheck(riskCheck)) return null;
     applyCycleBuysReset(riskCheck);
@@ -724,7 +766,8 @@ const createEntryEvaluator = ({
     // Check for zero/budget-exhausted (with spam protection)
     if (sizeUsdc <= 0) {
       if (!budgetExhaustedWarningLogged) {
-        logger.info(`ℹ️ [${exchange}] Budget exhausted`);
+        const reason = positionSizer.getRegimeScale(plan.regime) === 0 ? `${plan.regime} regime scale is 0` : 'Budget exhausted';
+        logger.info(`ℹ️ [${exchange}] ${reason}`);
         budgetExhaustedWarningLogged = true;
       }
       return null;
@@ -963,10 +1006,24 @@ const createEntryEvaluator = ({
   const getEntryGate = () => {
     // A cap is reached once not even a minimum order fits under it.
     const minSize = minOrderSize();
-    const minQty = ctx.marketState.bid > 0 ? minSize / ctx.marketState.bid : 0;
+    const price = entryPrice();
+    const isLadder = resolveEffectiveEntryMode(config, ctx.marketState, positionState) === 'ladder';
+    // A ladder fund buys single orders while its Cash Pacing share is too small.
+    const singleOrders = !isLadder || pacedShareTooSmall(knownLadderBudget());
+    // Resting rungs can still buy, whatever a new ladder would need.
+    const ladderShort = !singleOrders && !positionState.pendingLadderOrders?.length
+      && isLadderBudgetShort(config.maxUsdcDeployed - getAllocatedCapital());
     return {
-      assetCapReached: !riskManager.checkAssetCap(positionState.totalAsset, minQty).allowed,
-      capitalCapReached: !riskManager.checkUSDCCap(positionState.totalCostBasis, minSize).allowed,
+      assetCapReached: price > 0
+        ? assetRoomUsdc(positionState, price) < minSize
+        : !riskManager.checkAssetCap(positionState.totalAsset, 0).allowed,
+      capitalCapReached: ladderShort || !riskManager.checkUSDCCap(positionState.totalCostBasis, minSize).allowed,
+      // The regime leaves a buy no size. A ladder is not sized by the scales,
+      // but a regime that allows no entries still stops it.
+      sizeIsZero: !regimeDetector.allowsEntries()
+        || (singleOrders && positionSizer.getRegimeScale(regimeDetector.getMode()) === 0),
+      // Why the last ladder plan placed nothing, while that answer is fresh.
+      ladderHold: !singleOrders && ladderHold && ladderHold.until > Date.now() ? ladderHold : null,
       insufficientFundsUntil: insufficientFundsCooldownUntil > Date.now() ? insufficientFundsCooldownUntil : null,
       rejectedUntil: rejectionCooldownUntil > Date.now() ? rejectionCooldownUntil : null,
       // The reactive maximum wait in force (Cash Pacing may stretch it).
@@ -994,6 +1051,7 @@ const createEntryEvaluator = ({
     // suppress the next distinct low-balance episode's log (#187 review).
     lowBalancePauseLogged = false;
     emptyLadderCooldownUntil = 0;
+    ladderHold = null;
     autoSwitchLogged = false;
     autoLadderCalmSince = 0;
   };

@@ -75,6 +75,7 @@ const make = (overrides = {}) => {
     positionSizer: {
       calculateEntrySize: () => { calls.push('calculateEntrySize'); return { sizeUsdc: 10 }; },
       calculateBTCQuantity: (sizeUsdc, price) => sizeUsdc / price,
+      getRegimeScale: () => 1,
     },
     riskManager: {
       canPlaceEntry: () => { calls.push('riskManager.canPlaceEntry'); return riskCheck; },

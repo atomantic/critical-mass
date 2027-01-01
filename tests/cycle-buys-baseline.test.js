@@ -116,6 +116,7 @@ describe('cycle-buys auto-reset survives a restart (#2487)', () => {
       positionSizer: {
         calculateEntrySize: () => ({ sizeUsdc: 10 }),
         calculateBTCQuantity: (sizeUsdc, price) => sizeUsdc / price,
+        getRegimeScale: () => 1,
       },
       getAdapter: () => ({ getAccountBalance: async () => ({ available: 1000 }) }),
       getOrderExecutor: () => ({

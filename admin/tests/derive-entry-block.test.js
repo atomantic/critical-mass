@@ -12,7 +12,7 @@ const healthy = {
   regime: { mode: 'HARVEST' },
   entryMode: 'reactive',
   entryGate: { insufficientFundsUntil: null, macroPaused: false, scalingDisabled: false },
-  config: { maxCycleBuys: 10, trendScale: 0 },
+  config: { maxCycleBuys: 10 },
 }
 const derive = patch => deriveEntryBlock({ ...healthy, ...patch }, undefined, NOW)
 const spread = { pause: { spreadPaused: true, spreadPausedUntil: NOW + 4200 } }
@@ -39,12 +39,20 @@ describe('deriveEntryBlock', () => {
     [{ health: { mode: 'SAFE' } }, 'Safe mode'],
     [{ health: { mode: 'AUTH_DENIED' } }, 'API access denied'],
     [{ health: { mode: 'ENGINE_DOWN' } }, 'Engine offline'],
-    [{ regime: { mode: 'TREND' } }, 'Trend regime'],
+    [{ regime: { mode: 'TREND' }, entryGate: { sizeIsZero: true } }, 'Trend regime'],
+    [{ regime: { mode: 'CAUTION' }, entryGate: { sizeIsZero: true } }, 'Caution regime'],
+    [{ regime: { mode: 'HARVEST' }, entryGate: { sizeIsZero: true } }, 'Harvest regime'],
+    [{ entryMode: 'ladder', regime: { mode: 'TREND' }, entryGate: { sizeIsZero: true } }, 'Trend regime'],
     [{ entryGate: { insufficientFundsUntil: NOW + 30000 } }, 'insufficient funds (30s)'],
     [{ entryGate: { rejectedUntil: NOW + 30000 } }, 'order rejected (30s)'],
     [{ entryGate: { macroPaused: true } }, 'macro pause'],
     [{ entryGate: { scalingDisabled: true } }, 'flash move pause'],
     [{ entryMode: 'ladder', entryGate: { ladderHistoryPending: true } }, 'waiting for price history'],
+    [{ entryMode: 'ladder', entryGate: { ladderHold: { reason: 'asset_cap', until: NOW + 1 } } }, 'asset cap'],
+    [{ entryMode: 'ladder', entryGate: { ladderHold: { reason: 'open_orders_limit', until: NOW + 1 } } }, 'open order limit'],
+    [{ entryMode: 'ladder', entryGate: { ladderHold: { reason: 'empty_ladder', until: NOW + 1 } } }, 'no ladder rungs above the floor'],
+    [{ entryMode: 'ladder', entryGate: { ladderHold: { reason: 'asset_cap', until: NOW } } }, null],
+    [{ entryGate: { ladderHold: { reason: 'asset_cap', until: NOW + 1 } } }, null],
     [{ entryGate: { spacingHold: { reason: 'gap', nearPrice: 0.03312 } } }, 'too close to a position at $0.03312'],
     [{ entryGate: { spacingHold: { reason: 'unsold_wait', until: NOW + 5_400_000 } } }, 'last buy not sold (1h 30m)'],
     [{ entryMode: 'ladder', entryGate: { spacingHold: { reason: 'gap', nearPrice: 1 } } }, null],
@@ -67,8 +75,8 @@ describe('deriveEntryBlock', () => {
     expect(derive({ entryGate: { ladderHistoryPending: true } })).toBeNull()
   })
 
-  it('ignores single-order pauses for a ladder, an expired spread pause and scaled TREND', () => {
+  it('ignores single-order pauses for a ladder and an expired spread pause', () => {
     expect(derive({ ...spread, entryMode: 'ladder', entryGate: { scalingDisabled: true } })).toBeNull()
     expect(derive({ pause: { spreadPaused: true, spreadPausedUntil: NOW - 1 } })).toBeNull()
-    expect(deriveEntryBlock({ ...healthy, regime: { mode: 'TREND' } }, { trendScale: 0.25 }, NOW)).toBeNull()  })
+  })
 })

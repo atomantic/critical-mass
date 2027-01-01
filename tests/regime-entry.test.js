@@ -15,6 +15,7 @@ const { createEngineLocks } = require('../src/engine/engine-locks');
 const { tradeEvents } = require('../src/trade-events');
 const { REGIME_DEFAULTS } = require('../shared/regime-fields.mjs');
 const { createRiskManager } = require('../src/regime/risk-manager');
+const { createPositionSizer } = require('../src/regime/position-sizer');
 const { createRegimeDetector } = require('../src/regime/regime-detector');
 const { heldBody } = require('./helpers/held-body');
 const { resolveEffectiveEntryMode, sizeEntry } = require('../src/regime/regime-pure-helpers');
@@ -22,15 +23,17 @@ const { createDryRunExecutor } = require('../src/engine/dry-run-executor');
 
 describe('getEntryGate', () => {
   it('reports the caps, the macro pause and a flash-move lockout after the first buy', () => {
+    const config = { ...REGIME_DEFAULTS, entryMode: /** @type {const} */ ('reactive'), maxIntervalMs: 1, maxUsdcDeployed: 500, maxAssetExposure: 10 };
     const { api, positionState, live } = make({
+      config,
       tailEvents: { canPlaceEntry: () => ({ allowed: true }), isScalingDisabled: () => ({ disabled: true }) },
-      riskManager: createRiskManager('coinbase', { ...REGIME_DEFAULTS, maxUsdcDeployed: 500, maxAssetExposure: 10 }, 'BTC-USD'),
+      riskManager: createRiskManager('coinbase', config, 'BTC-USD'),
     });
-    const open = { assetCapReached: false, capitalCapReached: false, insufficientFundsUntil: null, rejectedUntil: null, macroPaused: false, scalingDisabled: false, spacingHold: null, ladderHistoryPending: false, maxIntervalMs: 1, dailyBuy: null, minimumBuy: null };
+    const open = { assetCapReached: false, capitalCapReached: false, insufficientFundsUntil: null, rejectedUntil: null, macroPaused: false, scalingDisabled: false, spacingHold: null, ladderHistoryPending: false, maxIntervalMs: 1, dailyBuy: null, minimumBuy: null, sizeIsZero: false, ladderHold: null };
     assert.deepEqual(api.getEntryGate(), open);
 
     Object.assign(positionState, { cycleBuys: 1, totalAsset: 10, totalCostBasis: 500 });
-    live.macroRegime = { getMultipliers: () => ({ sizeMult: 0 }) };
+    live.macroRegime = { getMultipliers: () => ({ sizeMult: 0, offsetMult: 1 }) };
     assert.deepEqual(api.getEntryGate(), { ...open, assetCapReached: true, capitalCapReached: true, macroPaused: true, scalingDisabled: true });
   });
 });
@@ -72,6 +75,93 @@ describe('holds on new buys (#3747)', () => {
       assert.deepEqual(await placed(entryMode, hold()), []);
     });
   }
+});
+
+describe('a buy the caps or scales refuse always has a reason on the page', () => {
+  /**
+   * The real sizer, regime detector and risk manager on the evaluator.
+   * `held` is the asset already held, `spent` the capital already committed.
+   */
+  const fund = ({ mode = 'HARVEST', held = 0, spent = 0, ...settings }) => {
+    const config = {
+      ...REGIME_DEFAULTS, entryMode: /** @type {const} */ ('reactive'), minIntervalMs: 0, maxIntervalMs: 1, kFactor: 1,
+      baseSizeUsdc: 50, minOrderSizeUsdc: 5, maxUsdcDeployed: 500, maxOpenOrders: 50, ...settings,
+    };
+    const regimeDetector = createRegimeDetector('coinbase', config);
+    if (mode !== 'HARVEST') regimeDetector.forceTransition(mode, 'test');
+    const harness = make({
+      config, regimeDetector,
+      riskManager: createRiskManager('coinbase', config, 'BTC-USD'),
+      positionSizer: createPositionSizer('coinbase', config),
+      getAllocatedCapital: () => spent,
+    });
+    Object.assign(harness.positionState, { totalAsset: held, totalCostBasis: spent });
+    return harness;
+  };
+  const placed = (calls) => calls.find((call) => Array.isArray(call) && /^place/.test(call[0]));
+
+  // One unit is about $100. `buys`: an order goes out; else `gate` names why not.
+  const cases = [
+    { name: 'room for the whole order', maxAssetExposure: 10, buys: true },
+    { name: '$40 of asset room', maxAssetExposure: 10, held: 9.6, buys: true },
+    { name: '$10 of asset room', maxAssetExposure: 10, held: 9.9, buys: true },
+    { name: 'less than a minimum order of asset room', maxAssetExposure: 10, held: 9.96, gate: 'assetCapReached' },
+    { name: 'the asset cap used up', maxAssetExposure: 10, held: 10, gate: 'assetCapReached' },
+    { name: '$30 under Max Deployed', spent: 470, buys: true },
+    { name: 'less than a minimum order under Max Deployed', spent: 496, gate: 'capitalCapReached' },
+    { name: 'a ladder with $30 under Max Deployed', entryMode: 'ladder', spent: 470, gate: 'capitalCapReached' },
+    { name: 'a ladder with a base size left', entryMode: 'ladder', spent: 450, buys: true },
+    { name: 'HARVEST with Harvest Scale 0', harvestScale: 0, gate: 'sizeIsZero' },
+    { name: 'CAUTION with Caution Scale 0', mode: 'CAUTION', cautionScale: 0, gate: 'sizeIsZero' },
+    { name: 'TREND with Trend Scale 0', mode: 'TREND', trendScale: 0, gate: 'sizeIsZero' },
+    { name: 'TREND with Trend Scale 0.5', mode: 'TREND', trendScale: 0.5, buys: true },
+    { name: 'a ladder with Caution Scale 0', entryMode: 'ladder', mode: 'CAUTION', cautionScale: 0, buys: true },
+    { name: 'a ladder in TREND with Trend Scale 0', entryMode: 'ladder', mode: 'TREND', trendScale: 0, gate: 'sizeIsZero' },
+    { name: 'a ladder whose first rung passes the asset cap', entryMode: 'ladder', maxAssetExposure: 0.3, plan: 'asset_cap' },
+    { name: 'a ladder short of order slots', entryMode: 'ladder', maxOpenOrders: 2, plan: 'open_orders_limit' },
+  ];
+
+  for (const { name, buys = false, gate, plan, ...setup } of cases) {
+    it(name, async () => {
+      const { api, calls, live, positionState } = fund(setup);
+      live.marketState.atr1m = 1;
+      await api.evaluateEntryTrigger();
+      const order = placed(calls);
+      const reasons = api.getEntryGate();
+      assert.equal(Boolean(order), buys);
+      assert.equal(reasons.ladderHold?.reason, plan);
+      for (const key of ['assetCapReached', 'capitalCapReached', 'sizeIsZero']) {
+        assert.equal(reasons[key], key === gate, key);
+      }
+      if (order?.[0] === 'placeEntryBid' && setup.maxAssetExposure) {
+        const [, sizeUsdc] = order;
+        const limitPrice = 99.9; // 99.95 best bid less the 10 bps offset, on the tick
+        assert.ok(positionState.totalAsset + sizeUsdc / limitPrice <= setup.maxAssetExposure);
+        assert.ok(sizeUsdc <= (setup.maxAssetExposure - positionState.totalAsset) * limitPrice);
+      }
+    });
+  }
+
+  it('drops a ladder refusal after its time and on a cycle reset', async (t) => {
+    t.mock.timers.enable({ apis: ['Date'], now: 1_000_000 });
+    const { api } = fund({ entryMode: 'ladder', maxOpenOrders: 2 });
+    await api.evaluateEntryTrigger();
+    const { ladderHold } = api.getEntryGate();
+    assert.equal(ladderHold?.reason, 'open_orders_limit');
+    t.mock.timers.setTime(ladderHold.until);
+    assert.equal(api.getEntryGate().ladderHold, null);
+    await api.evaluateEntryTrigger();
+    assert.ok(api.getEntryGate().ladderHold);
+    api.resetCycleLatches();
+    assert.equal(api.getEntryGate().ladderHold, null);
+  });
+
+  it('logs a zero regime scale by name, not as an exhausted budget', async () => {
+    const { api, logs } = fund({ mode: 'CAUTION', cautionScale: 0 });
+    await api.evaluateEntryTrigger();
+    await api.evaluateEntryTrigger();
+    assert.deepEqual(logs.map(([, message]) => message), ['ℹ️ [coinbase] CAUTION regime scale is 0']);
+  });
 });
 
 describe('entry spacing settings', () => {
@@ -222,7 +312,7 @@ describe('dry-run entries are sized against a paper balance (#3098)', () => {
       getAllocatedCapital: () => allocated,
       getAdapter: () => ({ getAccountBalance: async () => { balanceReads++; return { available: 0 }; } }),
       getOrderExecutor: () => executor,
-      positionSizer: { calculateEntrySize: () => ({ sizeUsdc: 40 }), calculateBTCQuantity: (usdc, price) => usdc / price },
+      positionSizer: { calculateEntrySize: () => ({ sizeUsdc: 40 }), calculateBTCQuantity: (usdc, price) => usdc / price, getRegimeScale: () => 1 },
     });
     const enter = async () => {
       harness.positionState.lastEntryTime = 0;
@@ -421,7 +511,7 @@ describe('createEntryEvaluator (issue #1980)', () => {
 
   it('an exhausted budget logs once until the engine clears the latch', async () => {
     const { api, logs } = make({
-      positionSizer: { calculateEntrySize: () => ({ sizeUsdc: 0 }), calculateBTCQuantity: () => 0 },
+      positionSizer: { calculateEntrySize: () => ({ sizeUsdc: 0 }), calculateBTCQuantity: () => 0, getRegimeScale: () => 1 },
     });
     await api.evaluateEntryTrigger();
     await api.evaluateEntryTrigger();
@@ -649,7 +739,7 @@ describe('reactive entry budget clamp (issue #2520)', () => {
       config,
       riskManager: realRisk(config),
       macroRegime: { getMode: () => 'ACCUMULATION', getMultipliers: () => ({ sizeMult: macroMult, tpMult: 1, offsetMult: 1 }) },
-      positionSizer: { calculateEntrySize: () => ({ sizeUsdc: sizerSize }), calculateBTCQuantity: (usdc, price) => usdc / price },
+      positionSizer: { calculateEntrySize: () => ({ sizeUsdc: sizerSize }), calculateBTCQuantity: (usdc, price) => usdc / price, getRegimeScale: () => 1 },
     });
     Object.assign(ctx.positionState, positionPatch);
     return ctx;
@@ -715,7 +805,7 @@ describe('Daily Buy Limit', () => {
     const harness = make({
       config,
       riskManager: createRiskManager('coinbase', config, 'BTC-USD'),
-      positionSizer: { calculateEntrySize: () => ({ sizeUsdc: 50 }), calculateBTCQuantity: (usdc, price) => usdc / price },
+      positionSizer: { calculateEntrySize: () => ({ sizeUsdc: 50 }), calculateBTCQuantity: (usdc, price) => usdc / price, getRegimeScale: () => 1 },
       ...overrides,
     });
     harness.positionState.celestialBodies = held;

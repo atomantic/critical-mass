@@ -162,7 +162,7 @@ const createMinimumBuy = ({
     if ('rejected' in buy) return { hold: buy.ownSell ? 'own_take_profit' : 'blocked', why: buy.rejected };
 
     const { sizeUsdc, riskCheck } = limitOrderSize({
-      sizeUsdc: minimumBuyShortfall(window, config.minBuyUsdc), sizeMult: 1, minSize: minOrderSize(), price: ask, position,
+      sizeUsdc: minimumBuyShortfall(window, config.minBuyUsdc), sizeMult: 1, minSize: minOrderSize(), price: buy.price, position,
     });
     if (!riskCheck.allowed) return blocked(riskCheck.reason);
     applyCycleBuysReset(riskCheck);
