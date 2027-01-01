@@ -2577,6 +2577,7 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
     releaseBackupHold,
     isBackupHeld: () => engineLocks.isBackupFenceHeld(),
     getStatus,
+    getHealth: () => ({ isRunning, health: healthMonitor.getState() }),
     getBodyBuyOrders: () => celestialHierarchy.buildBodyBuyOrders(positionState),
     resume,
     close,

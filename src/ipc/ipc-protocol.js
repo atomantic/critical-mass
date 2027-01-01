@@ -61,6 +61,7 @@ const IPC_CHANNELS = Object.freeze({
   REGIME_SET_BODY_TP: 'regime:set-body-tp',
   REGIME_SPLIT_BODY: 'regime:split-body',
   REGIME_SPLIT_BODY_PREVIEW: 'regime:split-body-preview',
+  REGIME_HEALTH: 'regime:health',
   REGIME_STATUS: 'regime:status',
   REGIME_START_STATUS: 'regime:start-status',
   REGIME_STOP_ALL: 'regime:stop-all',

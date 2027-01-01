@@ -171,6 +171,16 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
     ? { state: dryRunState.peekState(exchange, pair), error: null }
     : loadFundRegimeStateReadOnlySafe(exchange, pair));
 
+  const stateErrorResponse = (action, exchange, pair, error, startup) => {
+    // Report the descriptive repair instruction instead of throwing out of
+    // the handler — this is how an operator sees WHY a fund won't boot (#532).
+    logger?.(exchange, pair)?.error(
+      `❌ [${fundLabel ? fundLabel(exchange, pair) : `${exchange}/${pair}`}] ${action} unavailable — ${error}`,
+      { action, error }
+    );
+    return { success: false, exchange, pair, running: false, status: null, error, startup };
+  };
+
   ipcServer.onRequest(IPC_CHANNELS.REGIME_STATUS, async (payload, exchange, pair) => {
     const resolvedPair = resolvePair(exchange, pair);
     const key = fundKey(exchange, resolvedPair);
@@ -180,24 +190,15 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
     if (!engine) {
       const { buildStoppedRegimeStatus } = require('../regime/regime-status');
       const dryRun = isDryRunFund(exchange, resolvedPair);
-      const stateErrorResponse = (error) => {
-        // Report the descriptive repair instruction instead of throwing out of
-        // the handler — this is how an operator sees WHY a fund won't boot (#532).
-        logger(exchange, resolvedPair).error(
-          `❌ [${fundLabel(exchange, resolvedPair)}] regime:status unavailable — ${error}`,
-          { action: 'regime:status', error }
-        );
-        return { success: false, exchange, pair: resolvedPair, running: false, status: null, error, startup };
-      };
       const { state: savedState, error: stateError } = loadStoppedState(exchange, resolvedPair, dryRun);
-      if (stateError) return stateErrorResponse(stateError);
+      if (stateError) return stateErrorResponse(IPC_CHANNELS.REGIME_STATUS, exchange, resolvedPair, stateError, startup);
       const marketService = getMarketDataService(exchange, resolvedPair);
       const serviceStatus = marketService ? marketService.getStatus() : null;
 
       const { state: resolvedState, error: autoCloseError } = autoCloseDrainedFundWhileStopped(
         exchange, resolvedPair, savedState, dryRun
       );
-      if (autoCloseError) return stateErrorResponse(autoCloseError);
+      if (autoCloseError) return stateErrorResponse(IPC_CHANNELS.REGIME_STATUS, exchange, resolvedPair, autoCloseError, startup);
 
       // Delegate to the shared stopped/offline status synthesizer (issue #357)
       // so enrichment (P&L re-derivation, APY, pendingOrders, celestial) stays
@@ -224,6 +225,45 @@ const registerRegimeIpcHandlers = (ipcServer, deps) => {
   ipcServer.onRequest(IPC_CHANNELS.REGIME_START_STATUS, async (payload, exchange, pair) => ({
     success: true, startup: getStartStatus(exchange, resolvePair(exchange, pair)),
   }));
+
+  // Strictly read-only health probe for GET /api/health: avoids full dashboard
+  // status synthesis (P&L, APY, celestial, pendingOrders, placement intents)
+  // and stopped-fund side effects.
+  ipcServer.onRequest(IPC_CHANNELS.REGIME_HEALTH, async (payload, exchange, pair) => {
+    const resolvedPair = resolvePair(exchange, pair);
+    const key = fundKey(exchange, resolvedPair);
+    const engine = regimeEngines.get(key);
+    const startup = getStartStatus(exchange, resolvedPair);
+
+    if (!engine) {
+      const dryRun = isDryRunFund(exchange, resolvedPair);
+      const { error: stateError } = loadStoppedState(exchange, resolvedPair, dryRun);
+      if (stateError) return stateErrorResponse(IPC_CHANNELS.REGIME_HEALTH, exchange, resolvedPair, stateError, startup);
+      return {
+        success: true,
+        exchange,
+        pair: resolvedPair,
+        running: false,
+        status: { isRunning: false, health: { mode: 'STOPPED' } },
+        startup,
+      };
+    }
+
+    const running = !isStopInFlight(exchange, resolvedPair) && (!startup || startup.state === 'running');
+    const raw = engine.getHealth();
+    const health = raw?.health ? {
+      mode: raw.health.mode,
+      reason: raw.health.reason ?? null,
+      ...(raw.health.safeModeReason !== undefined ? { safeModeReason: raw.health.safeModeReason } : {}),
+      ...(raw.health.lastError !== undefined ? { lastError: raw.health.lastError } : {}),
+    } : null;
+    const status = {
+      isRunning: raw?.isRunning === true,
+      health,
+      ...(typeof raw?.uptime === 'number' ? { uptime: raw.uptime } : {}),
+    };
+    return { success: true, exchange, pair: resolvedPair, running, status, startup };
+  });
 
   // Read-only: the buy rows the status frame leaves out, from the same source
   // REGIME_STATUS reads for this fund.
