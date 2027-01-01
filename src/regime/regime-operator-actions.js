@@ -118,7 +118,7 @@ const ladderAmounts = (quote) => {
 
 /**
  * @param {OperatorActionsDeps} deps
- * @returns {{extendBodiesFromRecoveredBuyRows: Function, recalculateAndRefresh: Function, _mergeBodyImpl: Function, manualMergeBody: Function, batchRollupBodies: Function, rollupAllBodies: Function, resetCycleBuys: Function, setBodyTpPercent: Function, setBodyTpPrice: Function, clearBodyManualTp: Function, previewBodySplit: Function, splitBody: Function, previewLadder: Function, rebuildLadder: Function, cancelLadder: Function, injectBody: Function, extendBody: Function, isExtendInFlight: () => boolean}}
+ * @returns {{extendBodiesFromRecoveredBuyRows: Function, recalculateAndRefresh: Function, manualMergeBody: Function, batchRollupBodies: Function, rollupAllBodies: Function, resetCycleBuys: Function, setBodyTpPercent: Function, setBodyTpPrice: Function, clearBodyManualTp: Function, previewBodySplit: Function, splitBody: Function, previewLadder: Function, rebuildLadder: Function, cancelLadder: Function, injectBody: Function, extendBody: Function, isExtendInFlight: () => boolean}}
  */
 const createOperatorActions = ({
   ctx,
@@ -265,253 +265,12 @@ const createOperatorActions = ({
     ? (target.tpPrice / Math.max(target.avgPrice, mergedAvgPrice) - 1) * 100
     : null);
 
-  /**
-   * Manually merge a body into the next-highest body by TP price.
-   * Cancels both TPs, combines all buys, re-places a single merged TP.
-   * @param {string} bodyId - ID of the source body (lower TP) to roll up
-   * @returns {Promise<{success: boolean, message: string, mergedBody?: Object, skipped?: boolean}>}
-   */
-  // Inner merge primitive — assumes the caller holds the merge lock (see the
-  // manualMergeBody wrapper). opts.targetId forces a specific merge target
-  // (used by the dust consolidator, which must NOT rely on tpPrice ordering —
-  // a restored sub-min body can carry a stale tpPrice); opts.label customises
-  // the log prefix (#189). opts.deferPlacement leaves the merged body without a
-  // TP: Collapse All places one after its last merge.
-  const _mergeBodyImpl = async (bodyId, opts = {}) => {
-    const { targetId = null, label = 'Manual roll-up', canBegin, deferPlacement = false } = opts;
-    if (!ctx.isRunning) {
-      return { success: false, message: 'Engine not running' };
-    }
-    const bodies = positionState.celestialBodies || [];
-    if (bodies.length < 2) {
-      return { success: false, message: 'Need at least 2 bodies to merge' };
-    }
-    const source = bodies.find(b => b.id === bodyId);
-    if (!source) {
-      return { success: false, message: `Body ${bodyId} not found` };
-    }
-
-    let target;
-    if (targetId != null) {
-      // Explicit target (dust consolidation): merge source INTO this body.
-      target = bodies.find(b => b.id === targetId && b.id !== source.id);
-      if (!target) {
-        return { success: false, message: `Target body ${targetId} not found` };
-      }
-    } else {
-      // Default: merge into the next-highest body by tpPrice (lowest tpPrice
-      // above source's), else one tied with it.
-      const others = bodies.filter(b => b.id !== source.id).sort(byTpThenPrice);
-      target = others.find(b => b.tpPrice > source.tpPrice) || others.find(b => b.tpPrice === source.tpPrice);
-      if (!target) {
-        return { success: false, message: 'No higher body to merge into (this is the highest)' };
-      }
-    }
-
-    // A TP placement in flight for either body would land after the merge
-    // cleared (or removed) that body's TP — an orphaned sell (2026-11-21).
-    const placing = [source, target].find(b => tpPlacementInFlight?.has(b.id));
-    if (placing) {
-      return { success: false, message: `A TP placement for body ${placing.id.slice(-8)} is in flight — try again` };
-    }
-
-    // A gated orphan may be selling a candidate body's asset: never merge it
-    // (the merge cancels its TP and needs a new one the gate forbids).
-    const gated = [source, target].find(b => orphanGate?.blocks(b.id));
-    if (gated) return { success: false, message: gatedMessage('Merge refused', gated) };
-
-    // Check both orders for partial fills before merging
-    for (const body of [source, target]) {
-      if (body.tpOrderId) {
-        if (body.pendingTpCancelExecution?.orderId === body.tpOrderId) {
-          return { success: false, message: `Body ${body.id.slice(-8)} has a TP sale pending reconciliation — cannot merge` };
-        }
-        const orderStatus = await lookupOrNull('getOrder', body.tpOrderId, getAdapter().getOrder(body.tpOrderId));
-        if (orderStatus && orderStatus.filledSize > 0) {
-          const which = body === source ? 'Source' : 'Target';
-          return { success: false, message: `${which} body ${body.id.slice(-8)} has a partially filled TP order (${orderStatus.filledSize} filled) — cannot merge` };
-        }
-      }
-    }
-
-    // Automatic callers can lose eligibility during the exchange reads.
-    if (canBegin && !canBegin()) {
-      return { success: false, skipped: true, message: 'Merge is no longer eligible' };
-    }
-    if (!isHeld(source) || !isHeld(target)) {
-      return { success: false, message: 'A body closed while the merge was being checked — try again' };
-    }
-
-    logger.info(`🔗 [${exchange}] ${label}: merging body ${source.id.slice(-8)} (TP ${fmtPrice(source.tpPrice)}) → ${target.id.slice(-8)} (TP ${fmtPrice(target.tpPrice)})`);
-
-    // Race 3: snapshot both bodies before cancelling TPs
-    // If a TP fills between cancel and state removal, the fill handler uses the snapshot
-    const sourceSnapshot = snapshotBody(source);
-    const targetSnapshot = snapshotBody(target);
-    if (source.tpOrderId) pendingMergeTpOrders.set(source.tpOrderId, sourceSnapshot);
-    if (target.tpOrderId) pendingMergeTpOrders.set(target.tpOrderId, targetSnapshot);
-
-    // Snapshot holders are read after cancellation: the source's live TP ID
-    // is cleared before the target leg, so that leg uses sourceSnapshot.
-    const cancelMergeLeg = async ({ leg, body, snapshot, dropSnapshots, restoreSource }) => {
-      const cancelResult = await getOrderExecutor().cancelBodyTpOrder(body.id, body.tpOrderId);
-      const outcome = classifyBodyTpCancellation(cancelResult);
-      if (outcome === 'filled' || outcome === 'unresolved') {
-        for (const pending of dropSnapshots) {
-          if (pending.tpOrderId) pendingMergeTpOrders.delete(pending.tpOrderId);
-        }
-        const reason = outcome === 'filled' ? 'already filled' : 'cancel failed';
-        const action = restoreSource ? 'restoring source TP' : 'aborting roll-up';
-        logger.warn(`⚠️ [${exchange}] ${leg} body ${body.id.slice(-8)} TP ${reason}, ${action}`);
-        if (restoreSource) {
-          await placeBodyTp(source);
-          saveLiveState();
-        }
-        return { abort: { success: false, message: `${leg} TP ${reason}${restoreSource ? ', source restored' : ''}` } };
-      }
-      if (outcome === 'cancelled_with_execution') {
-        // Keep the executed body's snapshot until booking moves it to completed;
-        // the other leg has either not been touched or needs its TP restored.
-        for (const pending of dropSnapshots) {
-          if (pending !== body && pending.tpOrderId) pendingMergeTpOrders.delete(pending.tpOrderId);
-        }
-        const bookingResult = await bookMergeTpCancelExecution(body, snapshot, cancelResult, 'Roll-up');
-        const booking = bookingResult === 'booked' ? 'booked' : 'booking deferred to reconciliation';
-        logger.warn(`⚠️ [${exchange}] ${leg} body ${body.id.slice(-8)} TP filled ${cancelResult.filledSize} ${baseCurrency} during cancel — ${booking} ${snapshot.tpOrderId.slice(-8)}, ${restoreSource ? 'restoring source TP, ' : ''}aborting roll-up (#368)`);
-        if (restoreSource) {
-          await placeBodyTp(source);
-          saveLiveState();
-        }
-        return { abort: { success: false, message: `${leg} TP filled during cancel (${cancelResult.filledSize} ${baseCurrency}) — ${booking}, ${restoreSource ? 'source restored, ' : ''}roll-up aborted` } };
-      }
-      body.tpOrderId = null;
-      body.tpPrice = 0;
-      body.assetOnOrder = 0;
-      return { outcome };
-    };
-
-    // A throw (e.g. a rejected cancelOrder) must not leave the Race-3 snapshots
-    // registered: handleOrderFillImpl checks pendingMergeTpOrders BEFORE the live
-    // body, so a stale entry would book a later full TP fill without closing the
-    // cycle (#1342). Entries already moved by completeMergeSnapshot are gone from
-    // pending, so this only drops the unconsumed ones.
-    let merged;
-    try {
-      const sourceCancel = await cancelMergeLeg({
-        leg: 'Source', body: source, snapshot: sourceSnapshot,
-        dropSnapshots: [source, target], restoreSource: false,
-      });
-      if (sourceCancel.abort) return sourceCancel.abort;
-
-      const targetCancel = await cancelMergeLeg({
-        leg: 'Target', body: target, snapshot: targetSnapshot,
-        dropSnapshots: [sourceSnapshot, target], restoreSource: true,
-      });
-      if (targetCancel.abort) return targetCancel.abort;
-
-      // Only a fill that outwaited the merge lock can close a body here.
-      if (!isHeld(source) || !isHeld(target)) {
-        completeMergeSnapshot(sourceSnapshot);
-        completeMergeSnapshot(targetSnapshot);
-        for (const body of [source, target]) {
-          if (isHeld(body) && !body.tpOrderId) await placeBodyTpWithRetry(body, 'Roll-up aborted');
-        }
-        saveLiveState();
-        return { success: false, message: 'A body closed during the roll-up — roll-up aborted, try again' };
-      }
-
-      // Merge bodies (pure data)
-      // A stranded input keeps the result stranded, capped at the higher target.
-      // mergeBodies mutates and returns target, so a stale target.recovery is
-      // overwritten or removed below.
-      const reshaped = reshapeRecovery([source.recovery, target.recovery], Date.now());
-      merged = celestialHierarchy.mergeBodies(target, source, config.maxUsdcDeployed, logger);
-      if (merged.manualTpPct != null) delete merged.recovery;
-      else if (reshaped) merged.recovery = reshaped;
-
-      // Remove source from celestialBodies
-      positionState.celestialBodies = positionState.celestialBodies.filter(b => b.id !== source.id);
-      clearDustWaitLog(source.id);
-
-      // Retain both cancelled orders for late-arriving fills.
-      completeMergeSnapshot(sourceSnapshot);
-      completeMergeSnapshot(targetSnapshot);
-    } catch (err) {
-      for (const snap of [sourceSnapshot, targetSnapshot]) {
-        if (snap.tpOrderId && pendingMergeTpOrders.get(snap.tpOrderId) === snap) {
-          pendingMergeTpOrders.delete(snap.tpOrderId);
-        }
-      }
-      throw err;
-    }
-
-    // Check cascading promotions and sync aggregates
-    celestialHierarchy.checkPromotions(positionState.celestialBodies, config.maxUsdcDeployed, logger);
-    celestialHierarchy.syncPositionState(positionState, positionState.celestialBodies);
-
-    // Re-annotate source body's fills with merged body's ID
-    annotateMergedSourceBuys(source, merged);
-    // Persist the merged position and both old sells before placing a new TP.
-    saveLiveState();
-
-    // Place new combined TP (handles holdback, annotation for ALL source buy fills).
-    // Cap TP% from the pre-merge target so the merge does not push the sell price up.
-    if (!deferPlacement) {
-      const cap = mergeTpCap(targetSnapshot, merged.avgPrice);
-      if (cap != null) merged._maxTpPct = cap;
-      await placeBodyTpWithRetry(merged, 'Roll-up');
-      saveLiveState();
-    }
-
-    fillLedger.persist();
-
-    const tierCfg = celestialHierarchy.getTierConfig(merged.tier);
-    logger.info(`${tierCfg.emoji} [${exchange}] Roll-up complete: body ${merged.id.slice(-8)} now ${merged.tier} (${merged.assetQty.toFixed(6)} ${baseCurrency}, $${merged.costBasis.toFixed(2)}, ${merged.buyOrders?.length || 0} buys)`);
-
-    tradeEvents.emitTradeEvent('body_rollup', exchange, `${tierCfg.emoji} Merged → ${merged.tier}: ${merged.assetQty.toFixed(6)} ${baseCurrency}`, {
-      mergedBodyId: merged.id,
-      mergedTier: merged.tier,
-      assetQty: merged.assetQty,
-      costBasis: merged.costBasis,
-      avgPrice: merged.avgPrice,
-      sourceBodyId: source.id,
-      buyCount: merged.buyOrders?.length || 0,
-    });
-
-    // Push updated status via WebSocket so dashboard animation refreshes immediately
-    if (callbacks.onStatusUpdate) callbacks.onStatusUpdate(getState());
-
-    return {
-      success: true,
-      message: `Merged ${source.id.slice(-8)} → ${merged.id.slice(-8)} (${merged.tier})`,
-      mergedBody: {
-        id: merged.id,
-        tier: merged.tier,
-        assetQty: merged.assetQty,
-        costBasis: merged.costBasis,
-        avgPrice: merged.avgPrice,
-        buyCount: merged.buyOrders?.length || 0,
-      },
-    };
-  };
-
-  /**
-   * Public single-body merge. Acquires the merge lock (deferring if a merge or
-   * reconcile is already running) so a metrics-timer dust merge can't interleave
-   * with an operator roll-up or the reconcile loop (#189). Nested callers that
-   * already hold the lock (rollupAllBodies) reenter rather than self-deadlocking.
-   * Refused while a fill is being handled, as are Collapse All and a split (#3166).
-   * @param {string} bodyId
-   * @param {{targetId?: string, label?: string, canBegin?: () => boolean, deferPlacement?: boolean}} [opts]
-   */
-  const manualMergeBody = async (bodyId, opts = {}) =>
-    engineLocks.withMergeLock(() => _mergeBodyImpl(bodyId, opts), { refuseDuringFill: true });
-
   /** Bounded concurrency cap for exchange getOrder / cancelBodyTpOrder calls during batch roll-ups. */
   const ROLLUP_EXCHANGE_CONCURRENCY = 12;
 
   /**
-   * Shared batch roll-up primitive for Collapse All and recovery auto-collapse.
+   * The one body merge: single roll-up, dust consolidation, Collapse All and
+   * recovery auto-collapse.
    * Assumes the caller already holds `engineLocks.withMergeLock`.
    *
    * Validates all participating bodies up front, runs missing `getOrder`
@@ -999,6 +758,50 @@ const createOperatorActions = ({
       throw err;
     }
   };
+
+  /**
+   * Merge one body into the next-highest body by TP price. Takes the merge lock
+   * (deferring if a merge or reconcile is already running) so a metrics-timer
+   * dust merge can't interleave with an operator roll-up or the reconcile loop
+   * (#189). Refused while a fill is being handled, as are Collapse All and a
+   * split (#3166). A merge whose sell could not be placed still succeeds: the
+   * TP safety net places it.
+   * @param {string} bodyId - ID of the source body (lower TP) to roll up
+   * @param {{targetId?: string, label?: string}} [opts] - `targetId` forces the
+   *   target (the dust consolidator must not rely on tpPrice ordering: a
+   *   restored sub-min body can carry a stale tpPrice); `label` is the log
+   *   prefix (#189).
+   * @returns {Promise<{success: boolean, message: string, mergedBody?: Object}>}
+   */
+  const manualMergeBody = async (bodyId, { targetId, label = 'Manual roll-up' } = {}) =>
+    engineLocks.withMergeLock(async () => {
+      if (!ctx.isRunning) return { success: false, message: 'Engine not running' };
+      const bodies = positionState.celestialBodies || [];
+      if (bodies.length < 2) return { success: false, message: 'Need at least 2 bodies to merge' };
+      const source = bodies.find(b => b.id === bodyId);
+      if (!source) return { success: false, message: `Body ${bodyId} not found` };
+
+      let target;
+      if (targetId != null) {
+        target = bodies.find(b => b.id === targetId && b.id !== source.id);
+        if (!target) return { success: false, message: `Target body ${targetId} not found` };
+      } else {
+        // The lowest tpPrice above source's, else one tied with it.
+        const others = bodies.filter(b => b.id !== source.id).sort(byTpThenPrice);
+        target = others.find(b => b.tpPrice > source.tpPrice) || others.find(b => b.tpPrice === source.tpPrice);
+        if (!target) return { success: false, message: 'No higher body to merge into (this is the highest)' };
+      }
+
+      logger.info(`🔗 [${exchange}] ${label}: merging body ${source.id.slice(-8)} (TP ${fmtPrice(source.tpPrice)}) → ${target.id.slice(-8)} (TP ${fmtPrice(target.tpPrice)})`);
+      const { finalBody, refusal } = await batchRollupBodies({ target, sources: [source], label });
+      // No reason given: a body closed and was skipped.
+      if (!finalBody) return { success: false, message: refusal ?? 'A body closed while the merge was being checked — try again' };
+      return {
+        success: true,
+        message: `Merged ${source.id.slice(-8)} → ${finalBody.id.slice(-8)} (${finalBody.tier})`,
+        mergedBody: finalBody,
+      };
+    }, { refuseDuringFill: true });
 
   /**
    * Collapse every celestial body into a single body with one TP order.
@@ -2324,7 +2127,6 @@ const createOperatorActions = ({
   return {
     extendBodiesFromRecoveredBuyRows,
     recalculateAndRefresh,
-    _mergeBodyImpl,
     manualMergeBody,
     batchRollupBodies,
     rollupAllBodies,

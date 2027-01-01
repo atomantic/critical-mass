@@ -111,7 +111,7 @@ describe('createOperatorActions (issue #1978)', () => {
   it('exposes the engine-facing actions', () => {
     const { api } = make();
     assert.deepEqual(Object.keys(api).sort(), [
-      '_mergeBodyImpl', 'batchRollupBodies', 'cancelLadder', 'clearBodyManualTp', 'extendBodiesFromRecoveredBuyRows', 'extendBody', 'injectBody',
+      'batchRollupBodies', 'cancelLadder', 'clearBodyManualTp', 'extendBodiesFromRecoveredBuyRows', 'extendBody', 'injectBody',
       'isExtendInFlight', 'manualMergeBody', 'previewBodySplit', 'previewLadder', 'rebuildLadder',
       'recalculateAndRefresh', 'resetCycleBuys', 'rollupAllBodies', 'setBodyTpPercent', 'setBodyTpPrice', 'splitBody',
     ]);
@@ -121,7 +121,6 @@ describe('createOperatorActions (issue #1978)', () => {
     const { api, live } = make();
     live.isRunning = false;
     const stopped = { success: false, message: 'Engine not running' };
-    assert.deepEqual(await api._mergeBodyImpl('b'), stopped);
     assert.deepEqual(await api.manualMergeBody('b'), stopped);
     assert.deepEqual(await api.rollupAllBodies(), stopped);
     assert.deepEqual(await api.resetCycleBuys(), stopped);
@@ -254,6 +253,25 @@ describe('createOperatorActions (issue #1978)', () => {
       assert.equal(res.success, false);
       assert.equal(res.mergedCount, 1);
       assert.match(res.message, /combined sell could not be placed/);
+    });
+
+    it('reports a single roll-up that merged but could not place its sell as merged', async () => {
+      const { api, positionState, live } = make({
+        fillLedger: { annotateFillsByOrderId() {}, persist() {} },
+        placeBodyTpWithRetry: async () => false,
+      });
+      live.adapter = { getOrder: async () => ({ filledSize: 0 }) };
+      live.orderExecutor = { cancelBodyTpOrder: async () => ({ cancelled: true, filled: false }) };
+      const source = tied('buy-1', 100, 110);
+      const target = tied('buy-2', 100, 120);
+      positionState.celestialBodies = [source, target];
+      const res = await api.manualMergeBody(source.id);
+      assert.deepEqual(res, {
+        success: true,
+        message: `Merged ${source.id.slice(-8)} → ${target.id.slice(-8)} (${target.tier})`,
+        mergedBody: { id: target.id, tier: target.tier, assetQty: 0.02, costBasis: 2, avgPrice: 100, buyCount: 2 },
+      });
+      assert.equal(positionState.celestialBodies.length, 1);
     });
 
     it('caps a tied roll-up at the shared sell price when the source cost more', async () => {
