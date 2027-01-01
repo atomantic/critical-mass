@@ -1,5 +1,6 @@
 // Pure helpers for the Aggressiveness Presets side-by-side comparison matrix
 // and fleet impact summary.
+import { formatDurationBound, validateNumericField } from './formValidation.mjs'
 
 /**
  * Format a preset field value concisely for inline "was ..." baselines and save diffs.
@@ -316,5 +317,69 @@ export function buildSaveBarSummary({
     stoppedAutoFollowCount,
     inactiveAutoFollowCount,
     manualCount,
+  }
+}
+
+/**
+ * Validate a single preset field value using the same numeric/duration rules
+ * shown inline in PresetMatrixCell.
+ * @param {{ type?: string, input?: string, min?: number, max?: number, integer?: boolean, exclusiveMin?: boolean, allowZero?: boolean, required?: boolean }} field
+ * @param {unknown} value
+ * @returns {string | null}
+ */
+export function validatePresetField(field, value) {
+  if (field?.type !== 'number') return null
+  return validateNumericField(
+    value,
+    field.input === 'duration'
+      ? { ...field, formatValue: formatDurationBound, noun: 'duration' }
+      : field,
+  )
+}
+
+/**
+ * Validate all tiers and all preset fields across the entire draft matrix,
+ * independent of which mobile tier tab is currently mounted.
+ * @param {Record<string, Record<string, unknown>> | null | undefined} draft
+ * @param {readonly Array<{ key: string, type?: string, input?: string, min?: number, max?: number, integer?: boolean, exclusiveMin?: boolean, allowZero?: boolean, required?: boolean }>} fields
+ * @param {readonly string[]} levels
+ * @returns {{
+ *   errorsByTier: Record<string, Record<string, string>>,
+ *   errorCountByTier: Record<string, number>,
+ *   totalErrors: number,
+ *   hasErrors: boolean,
+ * }}
+ */
+export function validatePresetMatrix(draft, fields, levels) {
+  /** @type {Record<string, Record<string, string>>} */
+  const errorsByTier = Object.fromEntries(levels.map(level => [level, {}]))
+  /** @type {Record<string, number>} */
+  const errorCountByTier = Object.fromEntries(levels.map(level => [level, 0]))
+  let totalErrors = 0
+
+  if (!draft || typeof draft !== 'object') {
+    return { errorsByTier, errorCountByTier, totalErrors, hasErrors: false }
+  }
+
+  for (const level of levels) {
+    const tierValues = draft[level]
+    if (!tierValues || typeof tierValues !== 'object') continue
+    const tierErrors = errorsByTier[level]
+    for (const field of fields) {
+      if (!Object.hasOwn(tierValues, field.key)) continue
+      const error = validatePresetField(field, tierValues[field.key])
+      if (error) {
+        tierErrors[field.key] = error
+        errorCountByTier[level] += 1
+        totalErrors += 1
+      }
+    }
+  }
+
+  return {
+    errorsByTier,
+    errorCountByTier,
+    totalErrors,
+    hasErrors: totalErrors > 0,
   }
 }

@@ -5,6 +5,8 @@ import { renderWithToasts as render } from './renderWithToasts'
 import { BrowserRouter } from '../src/lib/router'
 import AggressivenessPresets from '../src/components/AggressivenessPresets'
 import { PRESET_FIELDS } from '../../shared/regime-fields.mjs'
+import { formatRegimeFieldHint } from '../src/utils/regimeFieldHint.mjs'
+import { validatePresetMatrix } from '../src/utils/presetMatrix.mjs'
 import { jsonReply, mockApi } from './fixtures/vitestApi'
 
 const FULL_PRESETS = Object.fromEntries(
@@ -464,5 +466,185 @@ describe('AggressivenessPresets fleet impact and side-by-side matrix', () => {
       expect(document.activeElement).toBe(screen.getByRole('tab', { name: next }))
       expectSelected(next)
     }
+  })
+
+  it('displays formatted hints and numeric bounds in desktop row headers without repeating them in cells', async () => {
+    mockApi(['GET /api/presets/aggressiveness'], async () => jsonReply({ presets: FULL_PRESETS }))
+
+    const { container } = render(
+      <BrowserRouter>
+        <AggressivenessPresets funds={SAMPLE_FUNDS} fundsLoaded={true} />
+      </BrowserRouter>,
+    )
+
+    await screen.findByLabelText('Moderate k Factor')
+
+    const table = screen.getByRole('table', { name: 'Global aggressiveness presets' })
+    const rowHeaders = Array.from(table.querySelectorAll('tbody th[scope="row"]'))
+    expect(rowHeaders).toHaveLength(PRESET_FIELDS.length)
+
+    for (const field of PRESET_FIELDS) {
+      const expectedHint = formatRegimeFieldHint(field)
+      expect(expectedHint.length).toBeGreaterThan(0)
+      expect(expectedHint).not.toMatch(/\{\w+\}/)
+
+      // Hint appears exactly once (in the row header, never duplicated in the 4 tier cells)
+      const matches = screen.getAllByText(expectedHint)
+      expect(matches).toHaveLength(1)
+      expect(matches[0].closest('th[scope="row"]')).toBeTruthy()
+      expect(matches[0].closest('[data-preset-cell]')).toBeNull()
+    }
+
+    // Verify Merge Proximity Scale token interpolation specifically
+    expect(
+      screen.getByText('How aggressively bodies merge (0.25=conservative, 1=default, 3=aggressive).'),
+    ).toBeTruthy()
+
+    // Desktop inputs reference their row header hint via aria-describedby
+    const kFactorInput = screen.getByLabelText('Moderate k Factor')
+    expect(kFactorInput.getAttribute('aria-describedby')).toContain('preset-hint-kFactor')
+    expect(container.querySelector('[data-preset-cell="moderate.kFactor"] [id$="-hint"]')).toBeNull()
+  })
+
+  it('disables Save Presets and shows total validation error count when any tier has invalid values', async () => {
+    const putPayloads = []
+    mockApi(
+      ['GET /api/presets/aggressiveness', 'PUT /api/presets/aggressiveness'],
+      async (url, options = {}) => {
+        if (options.method === 'PUT') {
+          putPayloads.push(JSON.parse(options.body))
+          return jsonReply({ presets: FULL_PRESETS })
+        }
+        return jsonReply({ presets: FULL_PRESETS })
+      },
+    )
+
+    const { container } = render(
+      <BrowserRouter>
+        <AggressivenessPresets funds={SAMPLE_FUNDS} fundsLoaded={true} />
+      </BrowserRouter>,
+    )
+
+    const moderateK = await screen.findByLabelText('Moderate k Factor')
+
+    // Invalid value: kFactor has exclusiveMin: true at 0
+    fireEvent.change(moderateK, { target: { value: '0' } })
+
+    const saveBar = within(container.querySelector('[data-settings-save-bar]'))
+    const saveButton = saveBar.getByRole('button', { name: 'Save Presets' })
+    expect(saveButton.disabled).toBe(true)
+    expect(saveBar.getByText('Fix 1 validation error to save')).toBeTruthy()
+
+    // Adding a second invalid cell across another tier increments the total count
+    fireEvent.change(screen.getByLabelText('Aggressive Caution Scale'), { target: { value: '15' } })
+    expect(saveBar.getByText('Fix 2 validation errors to save')).toBeTruthy()
+    expect(saveButton.disabled).toBe(true)
+
+    fireEvent.click(saveButton)
+    expect(putPayloads).toHaveLength(0)
+
+    // Fixing both invalid cells to valid modified values re-enables Save Presets
+    fireEvent.change(moderateK, { target: { value: '0.7' } })
+    expect(saveBar.getByText('Fix 1 validation error to save')).toBeTruthy()
+    expect(saveButton.disabled).toBe(true)
+
+    fireEvent.change(screen.getByLabelText('Aggressive Caution Scale'), { target: { value: '0.75' } })
+    expect(saveBar.queryByText(/Fix .* validation error/)).toBeNull()
+    expect(saveButton.disabled).toBe(false)
+  })
+
+  it('renders mobile hints under inputs, preserves error count badges on inactive tabs, and re-enables Save after fix or reset', async () => {
+    useNarrowViewport()
+    mockApi(['GET /api/presets/aggressiveness'], async () => jsonReply({ presets: FULL_PRESETS }))
+
+    const { container } = render(
+      <BrowserRouter>
+        <AggressivenessPresets funds={SAMPLE_FUNDS} fundsLoaded={true} />
+      </BrowserRouter>,
+    )
+
+    await screen.findByRole('tablist', { name: 'Aggressiveness tiers' })
+
+    // All 10 formatted hints render beneath mobile inputs
+    for (const field of PRESET_FIELDS) {
+      const expectedHint = formatRegimeFieldHint(field)
+      const cell = container.querySelector(`[data-preset-cell="conservative.${field.key}"]`)
+      expect(within(cell).getByText(expectedHint)).toBeTruthy()
+    }
+
+    // Enter invalid kFactor (0) on Conservative, plus valid edit on Moderate
+    fireEvent.change(screen.getByLabelText('k Factor'), { target: { value: '0' } })
+
+    const saveBar = within(container.querySelector('[data-settings-save-bar]'))
+    expect(saveBar.getByRole('button', { name: 'Save Presets' }).disabled).toBe(true)
+    expect(saveBar.getByText('Fix 1 validation error to save')).toBeTruthy()
+
+    // Switch away to Moderate — Conservative tab keeps its red error count badge (ahead of Unsaved)
+    fireEvent.click(screen.getByRole('tab', { name: 'Moderate' }))
+    const conservativeTab = screen.getByRole('tab', { name: /Conservative/ })
+    const errorBadge = within(conservativeTab).getByLabelText('1 validation error')
+    expect(errorBadge.textContent).toBe('1')
+    expect(errorBadge.className).toContain('bg-red-900/60')
+    expect(within(conservativeTab).queryByText('Unsaved')).toBeNull()
+
+    // Save Presets remains disabled even though the active Moderate tab has no errors
+    expect(saveBar.getByRole('button', { name: 'Save Presets' }).disabled).toBe(true)
+    expect(saveBar.getByText('Fix 1 validation error to save')).toBeTruthy()
+
+    // Make a valid edit on Moderate (gets amber Unsaved badge while Conservative stays red)
+    fireEvent.change(screen.getByLabelText('Entry Offset (bps)'), { target: { value: '15' } })
+    expect(screen.getByRole('tab', { name: /^Moderate\s*Unsaved$/ })).toBeTruthy()
+    expect(saveBar.getByRole('button', { name: 'Save Presets' }).disabled).toBe(true)
+
+    // Switch back to Conservative and reset the invalid tier — error badge clears and Save Presets re-enables for Moderate's dirty edit
+    fireEvent.click(conservativeTab)
+    fireEvent.click(screen.getByRole('button', { name: 'Reset Conservative tier' }))
+
+    const clearedTab = screen.getByRole('tab', { name: 'Conservative' })
+    expect(within(clearedTab).queryByLabelText(/validation error/)).toBeNull()
+    expect(saveBar.queryByText(/Fix .* validation error/)).toBeNull()
+    expect(saveBar.getByRole('button', { name: 'Save Presets' }).disabled).toBe(false)
+  })
+})
+
+describe('validatePresetMatrix and formatRegimeFieldHint', () => {
+  it('validates all tiers and all 10 PRESET_FIELDS cleanly', () => {
+    const clean = validatePresetMatrix(FULL_PRESETS, PRESET_FIELDS, ['conservative', 'moderate', 'aggressive', 'maximum'])
+    expect(clean.hasErrors).toBe(false)
+    expect(clean.totalErrors).toBe(0)
+    expect(clean.errorCountByTier).toEqual({ conservative: 0, moderate: 0, aggressive: 0, maximum: 0 })
+
+    const broken = {
+      ...FULL_PRESETS,
+      conservative: { ...FULL_PRESETS.conservative, kFactor: 0, minIntervalMs: 500 },
+      maximum: { ...FULL_PRESETS.maximum, mergeProximityScale: 5 },
+    }
+    const result = validatePresetMatrix(broken, PRESET_FIELDS, ['conservative', 'moderate', 'aggressive', 'maximum'])
+    expect(result.hasErrors).toBe(true)
+    expect(result.totalErrors).toBe(3)
+    expect(result.errorCountByTier).toEqual({ conservative: 2, moderate: 0, aggressive: 0, maximum: 1 })
+    expect(result.errorsByTier.conservative.kFactor).toContain('greater than 0')
+    expect(result.errorsByTier.conservative.minIntervalMs).toContain('1 s')
+    expect(result.errorsByTier.maximum.mergeProximityScale).toContain('0.25')
+  })
+
+  it('handles null or missing drafts and partial tier snapshots safely', () => {
+    const result = validatePresetMatrix(null, PRESET_FIELDS, ['conservative', 'moderate'])
+    expect(result).toEqual({
+      errorsByTier: { conservative: {}, moderate: {} },
+      errorCountByTier: { conservative: 0, moderate: 0 },
+      totalErrors: 0,
+      hasErrors: false,
+    })
+
+    const partial = validatePresetMatrix(
+      { conservative: { kFactor: 0.8 }, moderate: { kFactor: 0 } },
+      PRESET_FIELDS,
+      ['conservative', 'moderate'],
+    )
+    expect(partial.hasErrors).toBe(true)
+    expect(partial.totalErrors).toBe(1)
+    expect(partial.errorCountByTier).toEqual({ conservative: 0, moderate: 1 })
+    expect(partial.errorsByTier.moderate.kFactor).toContain('greater than 0')
   })
 })
