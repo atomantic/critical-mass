@@ -190,4 +190,51 @@ describe('EntryStatusCard', () => {
     expect(screen.getByText('Accumulation')).toBeTruthy()
     expect(screen.queryByText(/Macro ACC/)).toBeNull()
   })
+
+  it('renders actionable gate blocks and reached daily buy caps as deep links when fund route context is provided', () => {
+    const { rerender } = render(
+      <EntryStatusCard
+        exchange="coinbase"
+        pair="BTC-USDC"
+        healthMode="ACTIVE"
+        regimeMode="HARVEST"
+        entryBlock="macro pause"
+        quoteCurrency="USDC"
+        dailyBuy={{ heldUsdc: 5000, limitUsdc: 5000, reached: true }}
+      />,
+    )
+    const gateLink = screen.getByRole('link', { name: /Buys blocked: macro pause — Open Automation settings/ })
+    expect(gateLink.getAttribute('href')).toBe('/coinbase/BTC-USDC/config?tab=automation')
+    const dailyLink = screen.getByRole('link', { name: /Bought in 24h, unsold: \$5,000 of \$5,000 — Open Risk & Safety settings/ })
+    expect(dailyLink.getAttribute('href')).toBe('/coinbase/BTC-USDC/config?tab=risk')
+    // Regime row remains a static span
+    expect(screen.getByText('Allowed').tagName).toBe('SPAN')
+
+    rerender(
+      <EntryStatusCard
+        exchange="coinbase"
+        pair="BTC-USDC"
+        healthMode="ACTIVE"
+        regimeMode="HARVEST"
+        entryBlock="unresolved order placement"
+        quoteCurrency="USDC"
+        dailyBuy={{ heldUsdc: 1000, limitUsdc: 5000, reached: false }}
+      />,
+    )
+    const txLink = screen.getByRole('link', { name: /Buys blocked: unresolved order placement — Open Transactions/ })
+    expect(txLink.getAttribute('href')).toBe('/coinbase/BTC-USDC/transactions')
+    expect(screen.getByText('Bought in 24h, unsold: $1,000 of $5,000').tagName).toBe('SPAN')
+
+    rerender(
+      <EntryStatusCard
+        exchange="coinbase"
+        pair="BTC-USDC"
+        healthMode="ACTIVE"
+        regimeMode="HARVEST"
+        entryBlock={null}
+      />,
+    )
+    expect(screen.queryByRole('link')).toBeNull()
+    expect(screen.getByText('Ready').tagName).toBe('SPAN')
+  })
 })

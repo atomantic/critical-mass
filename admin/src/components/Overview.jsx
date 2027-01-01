@@ -33,6 +33,7 @@ import { EXCHANGE_ICONS, EXCHANGE_COLORS, formatExchangeName } from './exchangeS
 import { REGIME_COLORS, HEALTH_COLORS } from './regime/regimeStyles'
 import { apyLabel, pnlColorClass, signedPrefix } from '../utils/pnlFormat.mjs'
 import { deriveEntryBlock } from '../utils/deriveEntryBlock.mjs'
+import { resolveRemediationTarget } from '../utils/resolveRemediationTarget.mjs'
 import { START_LABELS } from '../utils/startState.mjs'
 import { formatOperatorErrorText } from '../utils/formatOperatorError.mjs'
 import {
@@ -1341,17 +1342,30 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
                       <ExternalLink className="w-3.5 h-3.5 text-gray-400 shrink-0" />
                     </Link>
                   </div>
-                  {card.statusUnavailable ? (
-                    <StatusBadge
-                      tone={card.startup ? getEngineStatusBadge(card).tone : 'warning'}
-                      appearance="soft"
-                      size="pill"
-                      className="whitespace-nowrap shrink-0"
-                      role="status"
-                    >
-                      {card.startup ? START_LABELS[card.startup.state] : 'Status unavailable'}
-                    </StatusBadge>
-                  ) : (
+                  {card.statusUnavailable ? (() => {
+                    const unavailableLabel = card.startup ? START_LABELS[card.startup.state] : 'Status unavailable'
+                    const unavailableTarget = resolveRemediationTarget({
+                      kind: 'unavailable',
+                      startup: card.startup,
+                      exchange: card.exchange,
+                      pair: card.pair,
+                      label: unavailableLabel,
+                    })
+                    return (
+                      <StatusBadge
+                        tone={card.startup ? getEngineStatusBadge(card).tone : 'warning'}
+                        appearance="soft"
+                        size="pill"
+                        className="whitespace-nowrap shrink-0"
+                        to={unavailableTarget?.to}
+                        title={unavailableTarget?.hint}
+                        aria-label={unavailableTarget?.ariaLabel}
+                        role={unavailableTarget ? undefined : 'status'}
+                      >
+                        {unavailableLabel}
+                      </StatusBadge>
+                    )
+                  })() : (
                     <LoadingState as="span" message="Loading status…" className="text-xs shrink-0" />
                   )}
                 </div>
@@ -1584,6 +1598,28 @@ const FundCard = memo(function FundCard({
   const healthTone = HEALTH_BADGE_TONES[card.healthMode] || 'muted'
   const regimeLabel = regimeColor.label || card.regimeMode
   const regimeTone = REGIME_BADGE_TONES[card.regimeMode] || 'muted'
+  const healthTarget = resolveRemediationTarget({
+    kind: 'health',
+    healthMode: card.healthMode,
+    exchange: card.exchange,
+    pair: card.pair,
+    label: healthLabel,
+  })
+  const entryBlockTarget = card.entryBlock
+    ? resolveRemediationTarget({
+        kind: 'entryBlock',
+        entryBlock: card.entryBlock,
+        exchange: card.exchange,
+        pair: card.pair,
+      })
+    : null
+  const ledgerGapTarget = card.hasLedgerGap
+    ? resolveRemediationTarget({
+        kind: 'ledgerGap',
+        exchange: card.exchange,
+        pair: card.pair,
+      })
+    : null
   const { formatMoney, formatPrice, quoteLabel } = quoteFormatters(card.quoteCurrency)
   // Price ticks brighten bodies near their take-profit without re-rendering the scene.
   const celestialPrice = useLivePrice(card.lastPrice)
@@ -1647,7 +1683,13 @@ const FundCard = memo(function FundCard({
 
       {/* Status pills */}
       <div className="flex flex-wrap items-center gap-2 mb-3">
-        <StatusBadge tone={healthTone} appearance="soft">
+        <StatusBadge
+          tone={healthTone}
+          appearance="soft"
+          to={healthTarget?.to}
+          title={healthTarget?.hint}
+          aria-label={healthTarget?.ariaLabel}
+        >
           {healthLabel}
         </StatusBadge>
         {card.regimeMode && (
@@ -1656,12 +1698,24 @@ const FundCard = memo(function FundCard({
           </StatusBadge>
         )}
         {card.entryBlock && (
-          <StatusBadge tone="warning" appearance="soft">
+          <StatusBadge
+            tone="warning"
+            appearance="soft"
+            to={entryBlockTarget?.to}
+            title={entryBlockTarget?.hint}
+            aria-label={entryBlockTarget?.ariaLabel}
+          >
             Buys blocked: {card.entryBlock}
           </StatusBadge>
         )}
         {card.hasLedgerGap && (
-          <StatusBadge tone="warning" appearance="soft">
+          <StatusBadge
+            tone="warning"
+            appearance="soft"
+            to={ledgerGapTarget?.to}
+            title={ledgerGapTarget?.hint}
+            aria-label={ledgerGapTarget?.ariaLabel}
+          >
             Ledger gap
           </StatusBadge>
         )}

@@ -21,6 +21,8 @@ export default function useFundLedgerHealth({
   positionCoverage,
   fillDrift,
   fetchRegimeStatus,
+  autoOpenReconcile = false,
+  onAutoOpenReconcileConsumed,
 }) {
   const fundKey = exchange && pair ? `${exchange}::${pair}` : null
   // The engine is ready to serve status and accept reconciliation actions.
@@ -65,6 +67,12 @@ export default function useFundLedgerHealth({
     }
     setOpenFundKey(prev => (prev !== null && prev !== fundKey ? null : prev))
   }, [enabled, fundKey])
+
+  useEffect(() => {
+    if (!autoOpenReconcile || !engineReady || !fundKey) return
+    setOpenFundKey(fundKey)
+    onAutoOpenReconcileConsumed?.()
+  }, [autoOpenReconcile, engineReady, fundKey, onAutoOpenReconcileConsumed])
 
   const reconcileOpen = Boolean(enabled && fundKey && openFundKey === fundKey)
   const engineUnavailable = Boolean(enabled && fundKey && !engineReady)
