@@ -514,3 +514,84 @@ describe('Bulk stop per-target failure messages and card reloads', () => {
     await waitFor(() => expect(btcReloadDelta()).toBeGreaterThan(0))
   })
 })
+
+describe('bulk Stop for funds with a pending automatic start (#3735)', () => {
+  const stopped = startup => ({ ...makeStatus({ isRunning: false, healthMode: 'STOPPED' }), ...(startup ? { startup } : {}) })
+  const fleet = [MIXED_FLEET[0], MIXED_FLEET[1], MIXED_FLEET[2]]
+
+  function setup() {
+    const rt = fakeRealtime({ shared: true, startConnected: true })
+    const statusMap = {
+      'BTC-USDC': stopped({ state: 'retrying', error: 'fetch failed', nextRetryAt: 1 }),
+      'ETH-USDC': stopped({ state: 'blocked', error: 'API keys not configured', nextRetryAt: null }),
+      'SOL-USDC': stopped(),
+    }
+    const bulkRequests = []
+    mockApi([
+      ...Object.keys(statusMap).map(pair => `GET /api/coinbase/regime/status?pair=${pair}`),
+      'POST /api/regime/bulk',
+    ], async (url, options) => {
+      if (options?.method !== 'POST') return Response.json({ status: statusMap[new URL(url, 'http://localhost').searchParams.get('pair')] })
+      const body = JSON.parse(options.body)
+      bulkRequests.push(body)
+      for (const t of body.targets) statusMap[t.pair] = stopped()
+      return Response.json({
+        success: true, action: body.action,
+        results: body.targets.map(t => ({ ...t, success: true })),
+        summary: { total: body.targets.length, succeeded: body.targets.length, failed: 0 },
+      })
+    })
+    const push = (pair, status) => act(() => { rt.emit('regime:status', { exchange: 'coinbase', pair, status }) })
+    return { bulkRequests, statusMap, push }
+  }
+
+  const selectAll = async () => {
+    await screen.findByText('Start failed, retrying')
+    await screen.findByText('Start blocked')
+    for (const pair of ['BTC-USDC', 'ETH-USDC', 'SOL-USDC']) fireEvent.click(screen.getByLabelText(`Select Coinbase ${pair}`))
+    return screen.getByRole('region', { name: 'Bulk fund actions' })
+  }
+
+  it('offers Stop on the card and in the bulk bar, and keeps Start available', async () => {
+    const { bulkRequests } = setup()
+    render(<OverviewHost initial={fleet} />)
+    const bulkBar = await selectAll()
+    expect(screen.getAllByRole('button', { name: 'Stop', exact: true })).toHaveLength(2)
+    expect(within(bulkBar).getByRole('button', { name: 'Start (3)' })).toBeTruthy()
+
+    fireEvent.click(within(bulkBar).getByRole('button', { name: 'Stop (2)' }))
+    const dialog = screen.getByRole('dialog')
+    expect(within(dialog).getByText('Start failed, retrying')).toBeTruthy()
+    expect(within(dialog).getByText('Start blocked')).toBeTruthy()
+    expect(within(dialog).getByText(/Coinbase \/ SOL-USDC \(already stopped\)/)).toBeTruthy()
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Stop 2 funds' }))
+    expect(bulkRequests[0].targets.map(t => t.pair)).toEqual(['BTC-USDC', 'ETH-USDC'])
+    await waitFor(() => expect(screen.queryByText('Start blocked')).toBeNull())
+    expect(screen.queryByText('Start failed, retrying')).toBeNull()
+  })
+
+  it('accepts a fund that changes state while the dialog is open', async () => {
+    const { bulkRequests, push } = setup()
+    render(<OverviewHost initial={fleet} />)
+    const bulkBar = await selectAll()
+    fireEvent.click(within(bulkBar).getByRole('button', { name: 'Stop (2)' }))
+
+    push('BTC-USDC', stopped({ state: 'blocked', error: 'refused', nextRetryAt: null }))
+    push('ETH-USDC', makeStatus({ isRunning: true }))
+    const dialog = screen.getByRole('dialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Stop 2 funds' }))
+    expect(bulkRequests[0].targets.map(t => t.pair)).toEqual(['BTC-USDC', 'ETH-USDC'])
+  })
+
+  it('drops a fund whose pending start was cancelled while the dialog is open', async () => {
+    const { bulkRequests, push } = setup()
+    render(<OverviewHost initial={fleet} />)
+    const bulkBar = await selectAll()
+    fireEvent.click(within(bulkBar).getByRole('button', { name: 'Stop (2)' }))
+
+    push('BTC-USDC', stopped({ state: 'stopped', error: null, nextRetryAt: null }))
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Stop 1 fund' }))
+    expect(bulkRequests[0].targets.map(t => t.pair)).toEqual(['ETH-USDC'])
+  })
+})

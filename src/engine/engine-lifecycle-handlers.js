@@ -20,6 +20,7 @@
 
 const { IPC_CHANNELS } = require('../ipc/ipc-protocol');
 const configUtils = require('../config/config-utils');
+const { tradeEvents } = require('../trade-events');
 const dryRunState = require('./dry-run-state');
 const { createFundStartSupervisor, isTransientStartError } = require('./fund-start-supervisor');
 const {
@@ -55,6 +56,8 @@ const {
  * @property {() => ReturnType<typeof import('./engine-maintenance').refuseDuringMaintenance>} [isPaused] - Retry maintenance gate
  * @property {typeof setTimeout} [setTimer] - Injectable retry timer
  * @property {typeof clearTimeout} [clearTimer] - Injectable retry cancellation
+ * @property {(exchange: string, message: string, data: {action: string, pair: string}) => void} [alert] - Operator alert for a fund that does not start (defaults to an `error` trade event)
+ * @property {(exchange: string, pair: string) => void} [onStartStateChange] - A fund's start state changed, so its stopped status should be pushed
  */
 
 /**
@@ -278,6 +281,8 @@ const registerEngineLifecycleHandlers = (registry, deps) => {
     isPaused: deps.isPaused,
     beforeStop: deps.beforeStop, beforeCancelAll: deps.beforeCancelAll,
     setTimer: deps.setTimer, clearTimer: deps.clearTimer,
+    alert: deps.alert ?? ((exchange, message, data) => tradeEvents.error(exchange, message, data)),
+    onStateChange: deps.onStartStateChange,
   });
   const { startFund, autoResumeFund, resumeAfterBackup } = supervisor;
   registry.onRequest(IPC_CHANNELS.REGIME_START, startFund);

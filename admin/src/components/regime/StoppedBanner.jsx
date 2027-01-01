@@ -2,6 +2,15 @@ import RetryBanner from '../ui/RetryBanner'
 import StatusAlert from '../ui/StatusAlert'
 import { memo } from 'react'
 import { STATUS_SILENCE_MESSAGE } from '../../hooks/useFundStatus'
+import { formatDateTime } from '../../utils/format.mjs'
+import { formatOperatorErrorText } from '../../utils/formatOperatorError.mjs'
+import { START_LABELS } from '../../utils/startState.mjs'
+
+const START_STYLES = {
+  starting: { tone: 'info', box: 'bg-blue-900/30 border-blue-700/50', text: 'text-blue-300' },
+  retrying: { tone: 'warning', box: 'bg-amber-900/30 border-amber-700/50', text: 'text-amber-300' },
+  blocked: { tone: 'error', box: 'bg-red-900/30 border-red-700/50', text: 'text-red-300' },
+}
 
 function StoppedBanner({
   status,
@@ -11,6 +20,7 @@ function StoppedBanner({
   marketStale = status?.market?.stale,
   hasPriceOrPosition = Boolean(status?.market?.lastPrice > 0 || status?.position?.totalAsset > 0),
   unreachable,
+  startup = null,
   showStopped = false,
   onRetry,
 }) {
@@ -33,6 +43,23 @@ function StoppedBanner({
         retryLabel="Retry status"
         size="xs"
       />
+    )
+  }
+  // Shown without a price or position: the operator must see a fund that did not start.
+  if (startup) {
+    const style = START_STYLES[startup.state]
+    return (
+      <StatusAlert
+        tone={style.tone}
+        role="status"
+        className={`${style.box} px-4 py-2`}
+      >
+        <span className={`${style.text} font-medium text-sm`}>
+          {START_LABELS[startup.state]}
+          {startup.nextRetryAt ? ` at ${formatDateTime(startup.nextRetryAt, 'timeInput')}` : ''}
+        </span>
+        {startup.error && <span className="text-gray-300 text-xs ml-2">{formatOperatorErrorText(startup.error)}</span>}
+      </StatusAlert>
     )
   }
   if (!showStopped || !hasStatus || isRunning || !hasPriceOrPosition) return null

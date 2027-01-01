@@ -13,6 +13,8 @@ import { HEALTH_COLORS, REGIME_COLORS } from './regime/regimeStyles'
 import { quoteFormatters } from '../utils/format.mjs'
 import { pnlColorClass } from '../utils/pnlFormat.mjs'
 import { isFundSelectable } from '../utils/fleetBulk.mjs'
+import { START_LABELS } from '../utils/startState.mjs'
+import { formatOperatorErrorText } from '../utils/formatOperatorError.mjs'
 
 const COLUMNS = [
   { id: 'pair', label: 'Fund', align: 'left' },
@@ -69,6 +71,7 @@ const FleetComparisonRow = memo(function FleetComparisonRow({
           isDryRun: card.isDryRun,
           lifecycle: card.lifecycle,
           engineDown: card.engineDown,
+          startup: card.startup,
         },
         { closedFirst: true, closedTone: 'muted', stoppedLabel: 'Stopped' },
       )
@@ -121,15 +124,20 @@ const FleetComparisonRow = memo(function FleetComparisonRow({
       {/* Health & Regime */}
       <td className="py-3 px-2.5">
         {card.statusUnavailable ? (
-          <StatusBadge
-            tone="warning"
-            appearance="soft"
-            size="pill"
-            className="whitespace-nowrap"
-            role="status"
-          >
-            Status unavailable
-          </StatusBadge>
+          <>
+            <StatusBadge
+              tone={card.startup ? getEngineStatusBadge(card).tone : 'warning'}
+              appearance="soft"
+              size="pill"
+              className="whitespace-nowrap"
+              role="status"
+            >
+              {card.startup ? START_LABELS[card.startup.state] : 'Status unavailable'}
+            </StatusBadge>
+            {card.startup?.error && (
+              <p className="mt-1 text-xs text-gray-400">{formatOperatorErrorText(card.startup.error, { exchange: card.exchange })}</p>
+            )}
+          </>
         ) : card.statusPending ? (
           <LoadingState as="span" message="Loading status…" className="text-xs whitespace-nowrap" />
         ) : (
@@ -250,6 +258,7 @@ const FleetComparisonRow = memo(function FleetComparisonRow({
             isRunning={card.isRunning}
             lifecycle={card.lifecycle}
             engineDown={card.engineDown}
+            startup={card.startup}
             statusPending={card.statusPending}
             statusUnavailable={card.statusUnavailable}
             pendingAction={pendingAction}

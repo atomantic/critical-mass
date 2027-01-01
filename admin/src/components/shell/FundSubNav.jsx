@@ -7,7 +7,7 @@ import ServiceStatusBar from '../ui/ServiceStatusBar'
 
 // The controller's action fence already drops a second Start or Stop sent
 // before the first response, so the buttons need no guard of their own.
-function RegimeControls({ regimeRunning, regimeDryRun, regimeLifecycle, wsConnected, fundActions }) {
+function RegimeControls({ regimeRunning, regimeDryRun, regimeLifecycle, regimeStartState, wsConnected, fundActions }) {
   const { pendingAction, start, stop, requestClose, reopen, reactivate, requestRemove, requestReset } = fundActions
   const starting = pendingAction === 'start'
   const serviceBusy = starting || pendingAction === 'stop'
@@ -96,11 +96,24 @@ function RegimeControls({ regimeRunning, regimeDryRun, regimeLifecycle, wsConnec
                 size="responsive"
                 className="font-medium"
                 onClick={start}
-                loading={serviceBusy}
+                loading={regimeStartState ? starting : serviceBusy}
+                disabled={Boolean(regimeStartState) && pendingAction === 'stop'}
                 title={regimeLifecycle === 'draining' ? 'Start the engine. The fund keeps draining until you reactivate it.' : undefined}
               >
                 Start
               </Button>
+              {regimeStartState && (
+                <Button
+                  variant="destructive"
+                  size="responsive"
+                  className="font-medium"
+                  onClick={stop}
+                  loading={pendingAction === 'stop'}
+                  title="Cancel the automatic start of this fund"
+                >
+                  Stop
+                </Button>
+              )}
             </>
           )}
           {regimeLifecycle === 'closed' && (
@@ -126,7 +139,7 @@ function RegimeControls({ regimeRunning, regimeDryRun, regimeLifecycle, wsConnec
 export default function FundSubNav({
   tabs, buildPath, isActiveTab, fundsUnavailable, exchangesError, retryExchanges,
   currentExchange, currentPair, exchanges, onExchangeChange, onAddFund,
-  regimeRunning, regimeDryRun, regimeLifecycle, wsConnected, fundActions,
+  regimeRunning, regimeDryRun, regimeLifecycle, regimeStartState, wsConnected, fundActions,
   showReconcile = false, reconcileAttentionCount = 0, manualTradesNeedAttention = false, onOpenReconcile,
 }) {
   const tabStripRef = useRef(null)
@@ -227,6 +240,7 @@ export default function FundSubNav({
                 regimeRunning={regimeRunning}
                 regimeDryRun={regimeDryRun}
                 regimeLifecycle={regimeLifecycle}
+                regimeStartState={regimeStartState}
                 wsConnected={wsConnected}
                 fundActions={fundActions}
               />

@@ -56,6 +56,7 @@ const { drainPendingWrites } = require('../storage/pending-writes');
 const { createEngineStopAllHandler } = require('./engine-stop-all');
 const { getEngineMaintenance, setEngineRestoreQuiescing } = require('./engine-maintenance');
 const { registerEngineLifecycleHandlers } = require('./engine-lifecycle-handlers');
+const { withStartState } = require('./fund-start-supervisor');
 const { registerEngineRecalculateHandler } = require('./engine-recalculate-handler');
 const { createStoppedFundWriteFence } = require('./stopped-fund-write-fence');
 const { guardCurrentLayout } = require('../config/layout-preflight');
@@ -230,8 +231,34 @@ const runEngine = ({ proc = process } = {}) => {
     if (!service) return;
     service.setOnStatusUpdate((status) => {
       getChartDataBuffer(exchange, resolvedPair).processStatus(status);
-      ioProxy.emit('regime:status', { exchange, pair: resolvedPair, status });
+      ioProxy.emit('regime:status', { exchange, pair: resolvedPair, status: withStartState(status, getStartStatus(exchange, resolvedPair)) });
     });
+  };
+
+  /**
+   * Push a fund's stopped status when its start state changes: a fund that is
+   * retrying or blocked may have no market data service to report it. A block
+   * happens once, so it is held for a gateway that has not connected yet.
+   */
+  const publishStartState = (exchange, pair) => {
+    if (regimeEngines.has(fundKey(exchange, pair))) return;
+    const startup = getStartStatus(exchange, pair);
+    try {
+      const { buildStoppedRegimeStatus } = require('../regime/regime-status');
+      const service = getMarketDataService(exchange, pair);
+      const live = service?.getStatus();
+      const status = buildStoppedRegimeStatus(exchange, pair, {
+        market: live?.market ?? null,
+        regime: live?.regime ?? null,
+        getOrderStatus: service?.getOrderStatus,
+        mode: 'STOPPED',
+        dryRun: isDryRunFund(exchange, pair),
+      });
+      ipcServer.broadcast('regime:status', { exchange, pair, status: withStartState(status, startup) }, { hold: startup?.state === 'blocked' });
+    } catch (err) {
+      // Unreadable saved state: regime:status reports the reason when the dashboard reads it.
+      engineLogger(exchange, pair).warn(`⚠️ [${fundLabel(exchange, pair)}] Start state not published: ${err.message}`, { error: err.message });
+    }
   };
 
   const startMarketDataServiceWithCallbacks = async (exchange, pair) => {
@@ -274,7 +301,7 @@ const runEngine = ({ proc = process } = {}) => {
       ioProxy.emit('regime:health', { exchange, pair, mode, reason, denialScope, message: reason || `Health: ${mode}` }),
     onStatusUpdate: (status) => {
       getChartDataBuffer(exchange, pair).processStatus(status);
-      ioProxy.emit('regime:status', { exchange, pair, status });
+      ioProxy.emit('regime:status', { exchange, pair, status: withStartState(status, getStartStatus(exchange, pair)) });
     },
     // Fired by the regime engine when a draining fund's TP fills and lifecycle
     // transitions to closed. We stop the engine here (rather than from inside
@@ -327,6 +354,7 @@ const runEngine = ({ proc = process } = {}) => {
     cleanupClosedFund,
     invalidateStandaloneLedger,
     saveRegimeRunningFlag,
+    onStartStateChange: publishStartState,
     recoverPendingImport: recoverDcaImport,
     isFundWriting: (exchange, pair) => stoppedFundWrites.isWriting(fundKey(exchange, pair)),
     drainFundWrites: (exchange, pair) => drainPendingWrites(30_000,

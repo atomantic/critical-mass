@@ -124,6 +124,7 @@ const readCachedCandles = (candleCache, exchange, productId, granularity, limitP
 };
 
 const EXCHANGES_READ_CONCURRENCY = 6;
+const START_STATE_TIMEOUT_MS = 2_000;
 
 /**
  * @param {import('./route-utils').RouteRegistrar} app
@@ -135,6 +136,14 @@ module.exports = (app, deps) => {
   const getEngineDown = (exchange) => {
     const ipc = exchangeIPCMap?.[exchange];
     return typeof ipc?.isConnected === 'function' ? !ipc.isConnected() : false;
+  };
+
+  // Best effort: a busy or older engine leaves the fund listed without it.
+  const readStartState = async (exchange, pair) => {
+    const ipc = exchangeIPCMap?.[exchange];
+    if (getEngineDown(exchange) || typeof ipc?.request !== 'function') return null;
+    const reply = await ipc.request(IPC_CHANNELS.REGIME_START_STATUS, {}, exchange, pair, START_STATE_TIMEOUT_MS).catch(() => null);
+    return reply?.startup ?? null;
   };
 
   // Get list of all exchanges (with each fund flattened into the array).
@@ -166,9 +175,10 @@ module.exports = (app, deps) => {
           return { state: null, error: err.message };
         }
       };
-      const [{ state: regimeState, error: stateError }, autoResume] = await Promise.all([
+      const [{ state: regimeState, error: stateError }, autoResume, startup] = await Promise.all([
         readFundState(),
         engineDown ? false : shouldAutoResumeRegimeAsync(exchange, pair),
+        readStartState(exchange, pair),
       ]);
       const lifecycle = stateError ? 'unknown' : (regimeState?.position?.lifecycle || 'active');
       return {
@@ -179,6 +189,7 @@ module.exports = (app, deps) => {
         productId: config.productId,
         regimeRunning: !engineDown && autoResume,
         engineDown,
+        ...(startup ? { startup } : {}),
         hasRegimeConfig,
         aggressivenessLevel,
         aggressivenessAutoFollow,

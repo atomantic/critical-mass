@@ -380,6 +380,7 @@ describe('regime engine survives persistence failures', () => {
 
     assert.equal(result.success, false, 'never boot on top of a zeroed position (issue #108)');
     assert.equal(result.needsOperator, true);
+    assert.equal(result.alerted, true, 'the start supervisor must not send a second alert (#3735)');
     assert.match(result.error, /is corrupted or unreadable/);
     assert.match(result.error, /Repair or move the file aside/);
     assert.equal(engine._test.getFlags().isRunning, false);

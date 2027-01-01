@@ -24,7 +24,7 @@ function advancePriceTrack(tracked, fundKey, validLastPrice) {
 }
 
 export default function useRegimeDashboardData(exchange, pair, pairQuery) {
-  const { status, loading: statusLoading, error: statusError, stale: statusStale, unreachable, reload } = useFundStatus(exchange, pair)
+  const { status, loading: statusLoading, error: statusError, stale: statusStale, unreachable, startup, reload } = useFundStatus(exchange, pair)
   const fetchStatus = useCallback(() => reload({ replace: true }), [reload])
   const [config, setConfig] = useState(null)
   // Latches true once status and config have each settled, so a later refetch
@@ -238,5 +238,5 @@ export default function useRegimeDashboardData(exchange, pair, pairQuery) {
     fetchFills()
   }, [exchange, fetchConfig, fetchFills])
 
-  return { status, config, loading, fillsLoading, chartLoading, chartError, candleError, retryChart, retryCandles: reloadCandles, error, stale, retry, fillsUnavailable: Boolean(reads.fills.error), liveFills, fillAggregates, presets, presetsError, retryPresets, isRunning, prevPrice, priceHistory, atrHistory, regimeHistory, unreachable, fetchStatus, fetchConfig, fetchFills }
+  return { status, config, loading, fillsLoading, chartLoading, chartError, candleError, retryChart, retryCandles: reloadCandles, error, stale, retry, fillsUnavailable: Boolean(reads.fills.error), liveFills, fillAggregates, presets, presetsError, retryPresets, isRunning, prevPrice, priceHistory, atrHistory, regimeHistory, unreachable, startup, fetchStatus, fetchConfig, fetchFills }
 }

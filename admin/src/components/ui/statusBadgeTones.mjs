@@ -1,3 +1,5 @@
+import { START_LABELS, pendingStart } from '../../utils/startState.mjs'
+
 // Contrast-verified (>= 4.5:1 WCAG 2.2 SC 1.4.3 / G18) semantic status badge
 // palettes. Every tone explicitly pairs background, foreground, border (for
 // Windows Forced Colors and SC 1.4.11), and optional decorative dot colors.
@@ -127,15 +129,24 @@ export const AGGRESSIVENESS_BADGE_TONES = {
   maximum: 'trend',
 }
 
+const START_BADGES = {
+  starting: { tone: 'info', pulse: true },
+  retrying: { tone: 'warning', pulse: true },
+  blocked: { tone: 'closed' },
+}
+
 /**
  * Resolve an engine/fund status descriptor into a semantic StatusBadge spec.
  *
- * @param {{ isRunning?: boolean, isDryRun?: boolean, lifecycle?: string, engineDown?: boolean }} state
+ * A pending start outranks draining (a blocked fund must not look healthy) and
+ * `isRunning`, which the fund list reports from the saved resume intent.
+ *
+ * @param {{ isRunning?: boolean, isDryRun?: boolean, lifecycle?: string, engineDown?: boolean, startup?: { state?: string } | null }} state
  * @param {{ closedFirst?: boolean, closedTone?: 'closed' | 'muted', stoppedLabel?: string }} [options]
  * @returns {{ label: string, tone: keyof typeof STATUS_BADGE_TONES, pulse?: boolean }}
  */
 export function getEngineStatusBadge(
-  { isRunning, isDryRun, lifecycle, engineDown } = {},
+  { isRunning, isDryRun, lifecycle, engineDown, startup } = {},
   { closedFirst = false, closedTone = 'closed', stoppedLabel = 'Stopped' } = {},
 ) {
   if (closedFirst && lifecycle === 'closed') {
@@ -143,6 +154,9 @@ export function getEngineStatusBadge(
   }
   if (engineDown) {
     return { label: 'Unreachable', tone: 'unreachable' }
+  }
+  if (pendingStart(startup) && lifecycle !== 'closed') {
+    return { label: START_LABELS[startup.state], ...START_BADGES[startup.state] }
   }
   if (lifecycle === 'draining') {
     return { label: 'Draining', tone: 'draining', pulse: true }

@@ -58,6 +58,7 @@ import { useRegisterFillsRefresh } from './shell/FundLedgerHealthContext'
 import { formatOperatorErrorText, isTransportError } from '../utils/formatOperatorError.mjs'
 import { countLegacyDcaRecords, hasLegacyDcaRecords } from '../../../shared/legacy-dca.mjs'
 import { BANNER_PRIORITY } from '../utils/bannerPriority.mjs'
+import { START_LABELS } from '../utils/startState.mjs'
 import BannerStack from './ui/BannerStack'
 import { useRegisterBanners, useReportActiveLegacyDcaFund } from './ui/bannerStackStore'
 
@@ -78,7 +79,7 @@ function RegimeDashboard({ exchange = 'coinbase', pair, onStart, starting = fals
   const [activeTab, setActiveTab] = useQueryTab(DASHBOARD_TAB_IDS, 'overview')
   const {
     status, config, loading, fillsLoading, chartLoading, chartError, candleError, retryChart, retryCandles, error, stale, retry, fillsUnavailable, liveFills, fillAggregates, presets, presetsError, retryPresets, isRunning, prevPrice,
-    priceHistory, atrHistory, regimeHistory, unreachable, fetchStatus, fetchConfig, fetchFills,
+    priceHistory, atrHistory, regimeHistory, unreachable, startup, fetchStatus, fetchConfig, fetchFills,
   } = useRegimeDashboardData(exchange, pair, pairQuery)
   const formattedChartError = chartError ? formatOperatorErrorText(chartError, { exchange }) : null
   const formattedCandleError = candleError ? formatOperatorErrorText(candleError, { exchange }) : null
@@ -247,6 +248,13 @@ function RegimeDashboard({ exchange = 'coinbase', pair, onStart, starting = fals
           />
         ),
       })
+    } else if (startup && !unreachable) {
+      banners.push({
+        id: 'engine-start',
+        priority: BANNER_PRIORITY.ENGINE_STOPPED,
+        label: START_LABELS[startup.state],
+        element: <StoppedBanner startup={startup} unreachable={false} />,
+      })
     } else if (hasStatus && !isRunning && hasPriceOrPosition) {
       banners.push({
         id: 'engine-stopped',
@@ -353,6 +361,7 @@ function RegimeDashboard({ exchange = 'coinbase', pair, onStart, starting = fals
     exchange,
     stale,
     retry,
+    startup,
     isRunning,
     hasPriceOrPosition,
     health,

@@ -46,6 +46,8 @@ export function getDefaultSortDir(sortField) {
 function isDegradedCard(card) {
   if (!card || card.statusPending) return false
   if (card.statusUnavailable || card.stale || card.probeFailed || card.engineDown) return true
+  // 'starting' is a normal step; a failed or refused start is not.
+  if (card.startup && card.startup.state !== 'starting') return true
   return Boolean(card.hasSnapshot && DEGRADED_HEALTH_MODES.has(card.healthMode))
 }
 
@@ -131,10 +133,11 @@ function getAttentionPriority(card) {
     card.statusUnavailable ||
     card.probeFailed ||
     card.engineDown ||
+    card.startup?.state === 'blocked' ||
     (card.hasSnapshot && (card.healthMode === 'ENGINE_DOWN' || card.healthMode === 'AUTH_DENIED'))
   ) {
     score += 8
-  } else if (card.stale || (card.hasSnapshot && card.healthMode === 'SAFE')) {
+  } else if (card.stale || card.startup?.state === 'retrying' || (card.hasSnapshot && card.healthMode === 'SAFE')) {
     score += 4
   }
   if (card.entryBlock) score += 2

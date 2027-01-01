@@ -33,6 +33,8 @@ import { EXCHANGE_ICONS, EXCHANGE_COLORS, formatExchangeName } from './exchangeS
 import { REGIME_COLORS, HEALTH_COLORS } from './regime/regimeStyles'
 import { apyLabel, pnlColorClass, signedPrefix } from '../utils/pnlFormat.mjs'
 import { deriveEntryBlock } from '../utils/deriveEntryBlock.mjs'
+import { START_LABELS } from '../utils/startState.mjs'
+import { formatOperatorErrorText } from '../utils/formatOperatorError.mjs'
 import {
   BULK_ACTIONS,
   countEligibleBulkActions,
@@ -145,14 +147,14 @@ const CelestialVisualization = lazy(() => import('./celestial/CelestialVisualiza
 // and closed/active grouping from the current list of funds.
 const ObserveFundStatus = memo(function ObserveFundStatus({ fund, report, forget }) {
   const key = fundKey(fund)
-  const { status, loading, error, stale, priceStale, reload, socketStatus } = useFundStatus(fund.name, fund.pair || fund.productId)
+  const { status, loading, error, stale, priceStale, startup, reload, socketStatus } = useFundStatus(fund.name, fund.pair || fund.productId)
   const lastSocketStatus = useRef(null)
   useLayoutEffect(() => () => forget(key), [forget, key])
   useLayoutEffect(() => {
     const fromSocket = socketStatus !== lastSocketStatus.current
     lastSocketStatus.current = socketStatus
-    report(key, { status, loading, error, stale, priceStale, reload }, fromSocket)
-  }, [report, key, status, loading, error, stale, priceStale, reload, socketStatus])
+    report(key, { status, loading, error, stale, priceStale, startup, reload }, fromSocket)
+  }, [report, key, status, loading, error, stale, priceStale, startup, reload, socketStatus])
   return null
 })
 
@@ -234,6 +236,7 @@ function buildFundCard(ex, snapshot, key) {
     stale: isStale,
     priceStale,
     probeFailed,
+    startup: snapshot?.startup ?? null,
     baseCurrency,
     quoteCurrency,
     isRunning,
@@ -404,6 +407,7 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
     // Health, lifecycle and probe changes should be visible immediately.
     const tickOnly = fromSocket && previous?.status && !previous.loading && !snapshot.loading &&
       previous.error === snapshot.error && previous.stale === snapshot.stale &&
+      previous.startup?.state === snapshot.startup?.state &&
       previous.status.isRunning === snapshot.status.isRunning &&
       previous.status.isDryRun === snapshot.status.isDryRun &&
       previous.status.engineDown === snapshot.status.engineDown &&
@@ -493,7 +497,7 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
           snapshotMapRef.current[key]?.reload()
         }
       } else if (action === 'stop') {
-        updateFundStatus(exchange, pair, { regimeRunning: false })
+        updateFundStatus(exchange, pair, { regimeRunning: false, startup: null })
         snapshotMapRef.current[key]?.reload()
       } else if (action === 'reactivate') {
         const wasRunning = snapshotMapRef.current[key]?.status?.isRunning === true
@@ -946,7 +950,7 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
             snapshotMapRef.current[key]?.reload()
           }
         } else if (spec.id === 'stop') {
-          updateFundStatus(outcome.exchange, outcome.pair, { regimeRunning: false })
+          updateFundStatus(outcome.exchange, outcome.pair, { regimeRunning: false, startup: null })
           snapshotMapRef.current[key]?.reload()
         } else if (spec.id === 'reactivate') {
           needsFleetRefresh = true
@@ -1336,13 +1340,13 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
                   </div>
                   {card.statusUnavailable ? (
                     <StatusBadge
-                      tone="warning"
+                      tone={card.startup ? getEngineStatusBadge(card).tone : 'warning'}
                       appearance="soft"
                       size="pill"
                       className="whitespace-nowrap shrink-0"
                       role="status"
                     >
-                      Status unavailable
+                      {card.startup ? START_LABELS[card.startup.state] : 'Status unavailable'}
                     </StatusBadge>
                   ) : (
                     <LoadingState as="span" message="Loading status…" className="text-xs shrink-0" />
@@ -1350,7 +1354,9 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
                 </div>
                 {card.statusUnavailable && (
                   <p className="text-xs text-gray-400 mt-3 mb-4 leading-relaxed">
-                    Engine offline. Check configuration or logs, then retry.
+                    {card.startup
+                      ? formatOperatorErrorText(card.startup.error, { exchange: card.exchange })
+                      : 'Engine offline. Check configuration or logs, then retry.'}
                   </p>
                 )}
                 {card.statusPending && !card.statusUnavailable && (
@@ -1470,7 +1476,7 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
                           {target.isDryRun ? 'Dry-Run' : 'Live'}
                         </StatusBadge>
                         <span className="text-gray-400">
-                          {target.lifecycle === 'draining' ? 'Draining' : target.isRunning ? 'Running' : 'Stopped'}
+                          {START_LABELS[target.startState] ?? (target.lifecycle === 'draining' ? 'Draining' : target.isRunning ? 'Running' : 'Stopped')}
                         </span>
                       </span>
                     </li>
@@ -1566,7 +1572,7 @@ const FundCard = memo(function FundCard({
   ...card
 }) {
   const engineStatus = getEngineStatusBadge(
-    { isRunning: card.isRunning, isDryRun: card.isDryRun, lifecycle: card.lifecycle, engineDown: card.engineDown },
+    { isRunning: card.isRunning, isDryRun: card.isDryRun, lifecycle: card.lifecycle, engineDown: card.engineDown, startup: card.startup },
     { closedFirst: true, closedTone: 'muted', stoppedLabel: 'Stopped' },
   )
   const regimeColor = REGIME_COLORS[card.regimeMode] || {}
@@ -1791,6 +1797,7 @@ const FundCard = memo(function FundCard({
             isRunning={card.isRunning}
             lifecycle={card.lifecycle}
             engineDown={card.engineDown}
+            startup={card.startup}
             statusPending={card.statusPending}
             statusUnavailable={card.statusUnavailable}
             pendingAction={pendingAction}

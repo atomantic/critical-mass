@@ -20,6 +20,7 @@ const assert = require('node:assert/strict');
 const { registerEngineLifecycleHandlers } = require('../src/engine/engine-lifecycle-handlers');
 const { interpretFundReply } = require('../src/gateway/runtime-health');
 const { createEngineShutdown } = require('../src/engine/engine-shutdown');
+const { ENGINE_DOWN_GRACE_MS } = require('../src/gateway/engine-down-alert');
 const { fundKey, fundLabel } = require('../src/shared-utils');
 const { LIFECYCLE } = require('../src/regime/regime-state-store');
 
@@ -708,18 +709,37 @@ describe('engine-lifecycle-handlers', () => {
 
 const settle = () => new Promise(resolve => setImmediate(resolve));
 const retryHarness = (overrides = {}) => {
+  // Retry timers and the one outage-alert timer are told apart by their delay
+  // (no backoff step equals the alert grace period).
   const timers = new Map();
+  const alertTimers = new Map();
+  const alerts = [];
   let timerId = 0;
-  const h = createHarness({ setTimer: (run, delay) => { const id = ++timerId; timers.set(id, { run, delay }); return id; }, clearTimer: id => timers.delete(id), isPaused: () => false, ...overrides });
+  const h = createHarness({
+    setTimer: (run, delay) => {
+      const id = ++timerId;
+      (delay === ENGINE_DOWN_GRACE_MS ? alertTimers : timers).set(id, { run, delay });
+      return id;
+    },
+    clearTimer: id => { timers.delete(id); alertTimers.delete(id); },
+    isPaused: () => false,
+    alert: (exchange, message, data) => alerts.push({ exchange, message, data }),
+    ...overrides,
+  });
+  const runNext = async (map) => {
+    const [id, timer] = map.entries().next().value;
+    map.delete(id);
+    timer.run();
+    await settle();
+  };
   return {
     ...h,
     timers,
-    async fire() {
-      const [id, timer] = timers.entries().next().value;
-      timers.delete(id);
-      timer.run();
-      await settle();
-    },
+    alertTimers,
+    alerts,
+    fire: () => runNext(timers),
+    /** The two-minute grace period ran out. */
+    expireGrace: () => runNext(alertTimers),
   };
 };
 
@@ -792,8 +812,11 @@ describe('automatic fund startup supervision', () => {
     assert.equal(h.runningFlags.get(fundKey(EXCHANGE, PAIR_A)), false);
     await h.autoResumeFund(EXCHANGE, PAIR_A);
     await h.start({}, EXCHANGE, PAIR_A);
-    assert.equal(h.timers.size, 0);
     assert.equal(attempts, 3);
+    // The replaced timer is gone; the failed manual Start keeps retrying (#3735).
+    assert.equal(h.timers.size, 1);
+    assert.equal(h.getStartStatus(EXCHANGE, PAIR_A).state, 'retrying');
+    await h.cancelStarts({ shutdown: true });
   });
 
   it('caps exponential retry delays and keeps one timer', async () => {
@@ -1039,5 +1062,218 @@ describe('expectedDryRun admission guard', () => {
     assert.equal(h.timers.size, 0);
     assert.equal(h.runningFlags.get(key), false);
     assert.equal(h.getStartStatus(EXCHANGE, PAIR_A)?.state, 'stopped');
+  });
+});
+
+describe('alerts for an automatically started fund that does not start (#3735)', () => {
+  const KEY = fundKey(EXCHANGE, PAIR_A);
+  const SECRET_PATH = '/Users/someone/data/coinbase/BTC-USD/regime-state.json';
+
+  /** A fund whose engine start fails with `h.failure` until it is set to null. */
+  const outage = (failure, overrides = {}) => {
+    const h = retryHarness(overrides);
+    const box = { failure, attempts: 0 };
+    h.engineFactories.set(KEY, () => ({
+      start: async () => {
+        box.attempts++;
+        if (box.failure) throw box.failure;
+        return { success: true };
+      },
+      stop: async () => {},
+      getStatus: () => ({ isRunning: !box.failure }),
+    }));
+    return Object.assign(h, { box });
+  };
+  const network = () => new Error(`fetch failed reading ${SECRET_PATH}`);
+  const refused = () => Object.assign(new Error(`API 401 at ${SECRET_PATH}`), { status: 401 });
+  const actions = h => h.alerts.map(a => a.data.action);
+
+  const assertFixedText = (h) => {
+    for (const alert of h.alerts) {
+      assert.equal(alert.exchange, EXCHANGE);
+      assert.ok(alert.message.includes(PAIR_A), alert.message);
+      assert.deepEqual(Object.keys(alert.data).sort(), ['action', 'pair']);
+      assert.doesNotMatch(JSON.stringify(alert), /Users|regime-state|fetch failed|401/);
+    }
+  };
+
+  it('sends one alert when a start is blocked, and leaves no timer', async () => {
+    const h = outage(refused());
+    await h.autoResumeFund(EXCHANGE, PAIR_A);
+    assert.equal(h.getStartStatus(EXCHANGE, PAIR_A).state, 'blocked');
+    assert.deepEqual(actions(h), ['fund-start-blocked']);
+    assertFixedText(h);
+    assert.equal(h.timers.size, 0);
+    assert.equal(h.alertTimers.size, 0);
+  });
+
+  it('sends nothing when a retry succeeds inside the grace period', async () => {
+    const h = outage(network());
+    await h.autoResumeFund(EXCHANGE, PAIR_A);
+    assert.equal(h.alertTimers.size, 1);
+    h.box.failure = null;
+    await h.fire();
+    assert.equal(h.getStartStatus(EXCHANGE, PAIR_A).state, 'running');
+    assert.deepEqual(h.alerts, []);
+    assert.equal(h.timers.size, 0);
+    assert.equal(h.alertTimers.size, 0);
+  });
+
+  it('sends one alert and one follow-up for a longer outage', async () => {
+    const h = outage(network());
+    await h.autoResumeFund(EXCHANGE, PAIR_A);
+    await h.fire();
+    assert.equal(h.alertTimers.size, 1, 'the grace period runs from the first attempt, not from each retry');
+    await h.expireGrace();
+    assert.deepEqual(actions(h), ['fund-start-stalled']);
+    await h.fire();
+    assert.deepEqual(actions(h), ['fund-start-stalled']);
+    assert.equal(h.alertTimers.size, 0);
+    h.box.failure = null;
+    await h.fire();
+    assert.deepEqual(actions(h), ['fund-start-stalled', 'fund-start-recovered']);
+    assertFixedText(h);
+    assert.equal(h.timers.size, 0);
+    assert.equal(h.alertTimers.size, 0);
+  });
+
+  it('does not alert again when an alerted outage then blocks', async () => {
+    const h = outage(network());
+    await h.autoResumeFund(EXCHANGE, PAIR_A);
+    await h.expireGrace();
+    h.box.failure = refused();
+    await h.fire();
+    assert.equal(h.getStartStatus(EXCHANGE, PAIR_A).state, 'blocked');
+    assert.deepEqual(actions(h), ['fund-start-stalled']);
+    assert.equal(h.timers.size, 0);
+    assert.equal(h.alertTimers.size, 0);
+  });
+
+  it('alerts when the first attempt is still running after the grace period', async () => {
+    const h = retryHarness();
+    const ready = Promise.withResolvers();
+    h.engineFactories.set(KEY, () => ({ start: () => ready.promise, stop: async () => {}, getStatus: () => ({}) }));
+    const started = h.autoResumeFund(EXCHANGE, PAIR_A);
+    await settle();
+    await h.expireGrace();
+    assert.deepEqual(actions(h), ['fund-start-stalled']);
+    ready.resolve({ success: true });
+    await started;
+    assert.deepEqual(actions(h), ['fund-start-stalled', 'fund-start-recovered']);
+  });
+
+  for (const [name, cancel] of /** @type {Array<[string, (h: any) => Promise<any>]>} */ ([
+    ['Stop', h => h.stop({}, EXCHANGE, PAIR_A)],
+    ['cancelAll', h => h.cancelStarts({ clearDesired: true })],
+    ['shutdown', h => h.cancelStarts({ shutdown: true })],
+  ])) {
+    for (const alerted of [false, true]) {
+      it(`${name} sends nothing and leaves no timer (alert already sent: ${alerted})`, async () => {
+        const h = outage(network());
+        await h.autoResumeFund(EXCHANGE, PAIR_A);
+        if (alerted) await h.expireGrace();
+        const sent = h.alerts.length;
+        await cancel(h);
+        assert.equal(h.alerts.length, sent);
+        assert.equal(h.timers.size, 0);
+        assert.equal(h.alertTimers.size, 0);
+      });
+    }
+  }
+
+  for (const alerted of [false, true]) {
+    it(`a manual Start that fails on the network keeps retrying the same outage (alert already sent: ${alerted})`, async () => {
+      const h = outage(network());
+      await h.autoResumeFund(EXCHANGE, PAIR_A);
+      if (alerted) await h.expireGrace();
+      assert.equal((await h.start({}, EXCHANGE, PAIR_A)).success, false);
+      assert.equal(h.getStartStatus(EXCHANGE, PAIR_A).state, 'retrying');
+      assert.equal(h.timers.size, 1);
+      assert.equal(h.alertTimers.size, alerted ? 0 : 1, 'the first attempt time is carried over, not restarted');
+      if (!alerted) await h.expireGrace();
+      assert.deepEqual(actions(h), ['fund-start-stalled']);
+      h.box.failure = null;
+      await h.fire();
+      assert.deepEqual(actions(h), ['fund-start-stalled', 'fund-start-recovered']);
+    });
+  }
+
+  it('a manual Start from blocked is a plain manual start: no retry and no alert', async () => {
+    const h = outage(refused());
+    await h.autoResumeFund(EXCHANGE, PAIR_A);
+    h.box.failure = network();
+    await h.start({}, EXCHANGE, PAIR_A);
+    assert.equal(h.getStartStatus(EXCHANGE, PAIR_A).state, 'blocked');
+    assert.equal(h.timers.size, 0);
+    assert.equal(h.alertTimers.size, 0);
+    h.box.failure = null;
+    await h.start({}, EXCHANGE, PAIR_A);
+    assert.deepEqual(actions(h), ['fund-start-blocked']);
+  });
+
+  it('a manual Start that is refused keeps the retry it replaced', async () => {
+    const h = retryHarness();
+    let result = { success: false, error: 'fetch failed' };
+    h.engineFactories.set(KEY, () => ({ start: async () => result, stop: async () => {}, getStatus: () => ({}) }));
+    await h.autoResumeFund(EXCHANGE, PAIR_A);
+    result = /** @type {any} */ ({ success: false, statusCode: 409, error: 'Refused' });
+    assert.equal((await h.start({}, EXCHANGE, PAIR_A)).statusCode, 409);
+    assert.equal(h.getStartStatus(EXCHANGE, PAIR_A).state, 'retrying');
+    assert.equal(h.getStartStatus(EXCHANGE, PAIR_A).error, 'fetch failed');
+    assert.equal(h.timers.size, 1);
+    assert.equal(h.alertTimers.size, 1);
+  });
+
+  it('treats a refused automatic retry as before, even after a manual Start joined the outage', async () => {
+    const h = retryHarness();
+    let result = /** @type {any} */ ({ success: false, error: 'fetch failed' });
+    h.engineFactories.set(KEY, () => ({ start: async () => result, stop: async () => {}, getStatus: () => ({}) }));
+    await h.autoResumeFund(EXCHANGE, PAIR_A);
+    await h.start({}, EXCHANGE, PAIR_A);
+    result = { success: false, statusCode: 409, error: 'Refused' };
+    await h.fire();
+    assert.equal(h.getStartStatus(EXCHANGE, PAIR_A).state, 'stopped');
+    assert.equal(h.timers.size, 0);
+    assert.equal(h.alertTimers.size, 0);
+  });
+
+  it('does not repeat an alert the start attempt already sent (unreadable saved state)', async () => {
+    const h = retryHarness();
+    h.engineFactories.set(KEY, () => ({
+      start: async () => ({ success: false, error: `unreadable ${SECRET_PATH}`, needsOperator: true, alerted: true }),
+      stop: async () => {},
+      getStatus: () => ({}),
+    }));
+    await h.autoResumeFund(EXCHANGE, PAIR_A);
+    assert.equal(h.getStartStatus(EXCHANGE, PAIR_A).state, 'blocked');
+    assert.deepEqual(h.alerts, []);
+    assert.equal(h.alertTimers.size, 0);
+  });
+
+  it('alerts once when the saved state throws before the engine is built', async () => {
+    const h = retryHarness({ loadFundRegimeState: () => { throw new Error(`corrupted ${SECRET_PATH}`); } });
+    await h.autoResumeFund(EXCHANGE, PAIR_A);
+    assert.deepEqual(actions(h), ['fund-start-blocked']);
+    assertFixedText(h);
+  });
+
+  it('reports each change of the start state so a stopped status can be pushed', async () => {
+    let paused = false;
+    const seen = [];
+    let read = /** @type {(exchange: string, pair: string) => any} */ (() => null);
+    const h = outage(network(), {
+      isPaused: () => paused,
+      onStartStateChange: (exchange, pair) => seen.push(read(exchange, pair)?.state),
+    });
+    read = h.getStartStatus;
+    await h.autoResumeFund(EXCHANGE, PAIR_A);
+    assert.deepEqual(seen, ['starting', 'retrying']);
+    seen.length = 0;
+    paused = true;
+    await h.fire();
+    assert.deepEqual(seen, ['retrying'], 'a deferred retry has a new time');
+    seen.length = 0;
+    await h.stop({}, EXCHANGE, PAIR_A);
+    assert.deepEqual(seen, ['stopped']);
   });
 });

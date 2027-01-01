@@ -187,4 +187,19 @@ describe('regime:status runtime behavior', () => {
       });
     }
   });
+
+  it('puts the start state inside the status of a fund with no running engine (#3735)', async () => {
+    const startup = { state: 'retrying', error: 'fetch failed', nextRetryAt: 123 };
+    const state = { position: { lifecycle: LIFECYCLE.ACTIVE, totalAsset: 0, celestialBodies: [] } };
+    const stopped = await makeStatusHandler({ state, startup }).read();
+    assert.deepEqual(stopped.status.startup, startup);
+    assert.deepEqual(stopped.startup, startup, 'runtime health reads the top-level field');
+
+    const starting = { state: 'starting', error: null, nextRetryAt: null };
+    const building = await makeStatusHandler({ startup: starting, engine: { getStatus: () => ({ isRunning: false }) } }).read();
+    assert.deepEqual(building.status.startup, starting);
+
+    const running = await makeStatusHandler({ startup: { state: 'running' }, engine: { getStatus: () => ({ isRunning: true }) } }).read();
+    assert.equal(Object.hasOwn(running.status, 'startup'), false);
+  });
 });
