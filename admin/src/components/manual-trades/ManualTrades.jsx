@@ -44,6 +44,9 @@ function ManualTrades({
   const [typedDate, setTypedDate] = useState(null)
   const [showDismissed, setShowDismissed] = useState(false)
   const [restoring, setRestoring] = useState(null)
+  // The Restore the operator used, set when its restore succeeds; cleared once
+  // the re-read settles, whether or not the order left the list.
+  const pendingRestoreRef = useRef(null)
   const [unaccountedOrders, setUnaccountedOrders] = useState([])
   const [lastScan, setLastScan] = useState(null)
   const [loading, setLoading] = useState(false)
@@ -299,6 +302,12 @@ function ManualTrades({
     }
   }
 
+  // Fetch when it can take focus, else the heading.
+  const focusFetchOrHeading = () => {
+    const fetchButton = fetchButtonRef.current
+    ;(fetchButton && !fetchButton.disabled ? fetchButton : unaccountedHeadingRef.current)?.focus()
+  }
+
   const handleRestore = async (orderId) => {
     if (disabled) return
     const release = acquireManualLock()
@@ -309,6 +318,9 @@ function ManualTrades({
     try {
       const result = await apiPost(`/api/${exchange}/regime/undismiss-fills${pairQuery}`, { orderIds: [orderId] })
       if (result.ok) {
+        // The row leaves the list only when the re-read commits, so the focus
+        // move waits for it (see the effect below).
+        pendingRestoreRef.current = { orderId, index: dismissedOrderIds.indexOf(orderId), fund: tradesUrl }
         // Zero means a tracked trade owns the order now; the re-read drops it.
         if (result.data.restored === 0) {
           reportFeedback('warning', `Order ${truncId(orderId)} belongs to a tracked trade and was not restored.`)
@@ -332,10 +344,27 @@ function ManualTrades({
     if (shouldRefetch) void fetchUnaccounted()
   }
 
+  useEffect(() => {
+    const pending = pendingRestoreRef.current
+    if (!pending || restoring !== null || tracked.loading) return
+    pendingRestoreRef.current = null
+    const stillListed = (tracked.data?.dismissedOrderIds ?? []).includes(pending.orderId)
+    if (pending.fund !== tradesUrl || stillListed || !focusIsWithin()) return
+    const buttons = [...(contentRef.current?.querySelectorAll('button[data-restore-order]') ?? [])]
+    if (buttons.length) buttons[Math.min(pending.index, buttons.length - 1)].focus()
+    else focusFetchOrHeading()
+  }, [tracked.data, restoring, tracked.loading, tradesUrl])
+
   // The error banner holding Retry goes away as the scan starts, so focus Fetch.
   const handleRetryFetch = () => {
     fetchButtonRef.current?.focus()
     void fetchUnaccounted()
+  }
+
+  // The banner's Dismiss button goes with the banner, so move focus first.
+  const handleDismissError = () => {
+    focusFetchOrHeading()
+    setError(null)
   }
 
   const handleOpenImport = (order) => {
@@ -394,7 +423,7 @@ function ManualTrades({
                 >
                   Retry
                 </Button>
-                <IconButton label="Dismiss error" onClick={() => setError(null)} variant="quiet-danger" size="icon">&times;</IconButton>
+                <IconButton label="Dismiss error" onClick={handleDismissError} variant="quiet-danger" size="icon">&times;</IconButton>
               </div>
             }
           >
@@ -420,6 +449,7 @@ function ManualTrades({
                     <span className="font-mono text-gray-400" title={orderId}>{truncId(orderId)}</span>
                     <Button
                       onClick={() => handleRestore(orderId)}
+                      data-restore-order={orderId}
                       loading={restoring === orderId}
                       loadingLabel="..."
                       disabled={disabled || (restoring !== null && restoring !== orderId)}
