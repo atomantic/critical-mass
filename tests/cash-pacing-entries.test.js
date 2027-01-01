@@ -555,6 +555,23 @@ describe('a paced ladder fund near the end of its cash', () => {
     assert.equal(up.state.reads, 0);
   });
 
+  it('reports insufficient funds while it waits for the next reading, without reading the wallet', async () => {
+    const fund = await ladderOf({ pacing: true, wallet: 20 });
+    await ticks(fund);
+    const gate = () => fund.eng.getStatus().entryGate;
+    assert.deepEqual([gate().insufficientFunds, gate().capitalCapReached, fund.state.reads], [true, false, 0]);
+    // Rungs already resting can still buy.
+    fund.pos.pendingLadderOrders = [{ orderId: 'rung-1' }];
+    assert.equal(gate().insufficientFunds, false);
+    fund.pos.pendingLadderOrders = [];
+    fund.state.wallet = 100_000;
+    await fund.eng._test.refreshAggressiveness(true);
+    assert.equal(gate().insufficientFunds, false);
+    // Pacing off waits on the insufficient-funds cooldown instead.
+    const off = await ladderOf({ wallet: 20 });
+    assert.equal(off.eng.getStatus().entryGate.insufficientFunds, false);
+  });
+
   it('with pacing off, pauses after one wallet read on an underfunded wallet', async () => {
     const fund = await ladderOf({ wallet: 20 });
     await ticks(fund);
