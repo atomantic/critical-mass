@@ -8,6 +8,7 @@ import StatusBadge from '../ui/StatusBadge'
 import ToggleSwitch from '../ui/ToggleSwitch'
 import { DARK_SURFACE_TOKENS } from '../ui/contrastTokens.mjs'
 import StatusAlert from '../ui/StatusAlert'
+import { TOUCH_TARGET_RESET } from '../ui/touchTarget'
 import PageHeader from '../ui/PageHeader'
 import Card from '../ui/Card'
 import PanelErrorBoundary from '../ui/PanelErrorBoundary'
@@ -1370,7 +1371,7 @@ export const SentinelAlertCard = memo(function SentinelAlertCard({
                       <Link
                         key={getFundKey(fund)}
                         to={fundDashboardPath(fund)}
-                        className="inline-flex items-center px-2.5 py-1 rounded-sm bg-blue-950/60 hover:bg-blue-900/70 text-blue-200 border border-blue-700/60 font-medium transition-colors"
+                        className={`min-h-11 ${TOUCH_TARGET_RESET} inline-flex items-center px-2.5 py-1 rounded-sm bg-blue-950/60 hover:bg-blue-900/70 text-blue-200 border border-blue-700/60 font-medium transition-colors`}
                       >
                         {`${exchange} / ${pair} · ${running ? 'Running' : 'Stopped'}`}
                       </Link>
@@ -1379,7 +1380,7 @@ export const SentinelAlertCard = memo(function SentinelAlertCard({
                   {overflowFundCount > 0 && (
                     <Link
                       to={fundMatch.overviewPath}
-                      className="inline-flex items-center px-2.5 py-1 rounded-sm bg-gray-800/80 hover:bg-gray-700 text-gray-200 border border-gray-600/70 font-medium transition-colors"
+                      className={`min-h-11 ${TOUCH_TARGET_RESET} inline-flex items-center px-2.5 py-1 rounded-sm bg-gray-800/80 hover:bg-gray-700 text-gray-200 border border-gray-600/70 font-medium transition-colors`}
                     >
                       {`+${overflowFundCount} more`}
                     </Link>
@@ -1392,7 +1393,7 @@ export const SentinelAlertCard = memo(function SentinelAlertCard({
               )}
               <Link
                 to={fundMatch.overviewPath}
-                className="text-gray-300 hover:text-white underline-offset-2 hover:underline ml-1 transition-colors"
+                className={`min-h-11 ${TOUCH_TARGET_RESET} inline-flex items-center text-gray-300 hover:text-white underline-offset-2 hover:underline ml-1 transition-colors`}
               >
                 View in Overview →
               </Link>

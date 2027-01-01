@@ -1,9 +1,13 @@
 import React from 'react'
-import { beforeEach, expect, it } from 'vitest'
+import { beforeEach, expect, it, vi } from 'vitest'
 import { fireEvent, screen, waitFor } from '@testing-library/react'
 import { renderWithToasts as render } from './renderWithToasts'
-import SentinelDashboard from '../src/components/sentinel/Dashboard.jsx'
+import SentinelDashboard, { SentinelAlertCard } from '../src/components/sentinel/Dashboard.jsx'
 import { mockApi } from './fixtures/vitestApi'
+
+vi.mock('../src/lib/router', () => ({
+  Link: ({ to, children, ...props }) => <a href={to} {...props}>{children}</a>,
+}))
 
 const status = {
   running: true,
@@ -62,4 +66,33 @@ it('submits a new feed on Enter', async () => {
   fireEvent.change(screen.getByLabelText('RSS feed URL'), { target: { value: 'https://other.example/rss' } })
   fireEvent.submit(screen.getByLabelText('Feed name').closest('form'))
   await waitFor(() => expect(fetch.mock.calls.some(([url, o]) => url === '/api/sentinel/config' && o?.method === 'PUT')).toBe(true))
+})
+
+it('gives Affected funds links 44px targets with compact fine-pointer desktop sizing', () => {
+  const coinbaseFunds = [
+    { name: 'coinbase', pair: 'BTC-USDC', regimeRunning: true, lifecycle: 'active' },
+    { name: 'coinbase', pair: 'ETH-USDC', regimeRunning: true, lifecycle: 'active' },
+    { name: 'coinbase', pair: 'SOL-USDC', regimeRunning: true, lifecycle: 'active' },
+    { name: 'coinbase', pair: 'LINK-USDC', regimeRunning: false, lifecycle: 'active' },
+    { name: 'coinbase', pair: 'AVAX-USDC', regimeRunning: false, lifecycle: 'active' },
+    { name: 'coinbase', pair: 'DOGE-USDC', regimeRunning: false, lifecycle: 'active' },
+  ]
+  const coinbaseAlert = {
+    id: 'a-touch', severity: 'critical', category: 'market_event', source: 'CoinDesk',
+    title: 'Coinbase API degraded', publishedAt: Date.now(),
+  }
+  render(<SentinelAlertCard alert={coinbaseAlert} funds={coinbaseFunds} onDismiss={() => {}} />)
+
+  const fundLinks = [
+    screen.getByRole('link', { name: 'coinbase / BTC-USDC · Running' }),
+    screen.getByRole('link', { name: 'coinbase / ETH-USDC · Running' }),
+    screen.getByRole('link', { name: 'coinbase / SOL-USDC · Running' }),
+    screen.getByRole('link', { name: 'coinbase / AVAX-USDC · Stopped' }),
+  ]
+  const moreLink = screen.getByRole('link', { name: '+2 more' })
+  const overviewLink = screen.getByRole('link', { name: 'View in Overview →' })
+  for (const link of [...fundLinks, moreLink, overviewLink]) {
+    expect(link.className, link.textContent).toContain('min-h-11')
+    expect(link.className, link.textContent).toContain('md:pointer-fine:min-h-6')
+  }
 })
