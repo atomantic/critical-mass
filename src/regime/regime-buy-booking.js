@@ -9,7 +9,7 @@ const { markReshaped } = require('./recovery-targets');
 const { recordFilledBuy } = require('./minimum-buy-rules');
 const {
   boundRecoveredBuyRows, collectBuyBookingBatch, endOneOffLadderIfDone, isBuyAlreadyCommitted,
-  isUnsettledBuyRow, makeFillDedupKey, shouldSkipOwnedBuyRecommit, snapshotBody,
+  hasPendingTpExecution, isUnsettledBuyRow, makeFillDedupKey, shouldSkipOwnedBuyRecommit, snapshotBody,
 } = require('./regime-pure-helpers');
 
 /**
@@ -514,8 +514,7 @@ const createBuyBooking = ({
     const allBodies = positionState.celestialBodies || [];
     // An execution awaiting reconciliation still owns its body, even when
     // the exchange reports the cancelled TP without a filled size.
-    const bodies = allBodies.filter(b => !orphanGate.blocks(b.id)
-      && !(b.tpOrderId && b.pendingTpCancelExecution?.orderId === b.tpOrderId));
+    const bodies = allBodies.filter(b => !orphanGate.blocks(b.id) && !hasPendingTpExecution(b));
     const mergeTarget = celestialHierarchy.findMergeTarget(
       bodies, newBuy, {
         maxUsdcDeployed: config.maxUsdcDeployed,
@@ -578,6 +577,9 @@ const createBuyBooking = ({
         logger.warn(`⚠️ [${exchange}] Merge target ${mergeTarget.id.slice(-8)} TP partially filled (${targetTpStatus.filledSize} ${baseCurrency}) — routing buy to its own body (issue #201)`);
         mergeTarget = null;
       }
+      // Reconcile does not wait on fills: it may have recorded a sale of this
+      // TP during the lookup.
+      if (hasPendingTpExecution(mergeTarget)) mergeTarget = null;
     }
 
     if (mergeTarget) {

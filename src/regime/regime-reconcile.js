@@ -33,7 +33,7 @@
 
 const celestialHierarchy = require('./celestial-hierarchy');
 const { isOpenStatus, isFilledStatus, isCancelledStatus, isTerminalStatus, isOrderNotFoundError, isOrderConfirmedAbsent, isOrderStillOpen } = require('../shared-utils');
-const { normalizeOrderStatusToFillData, isFullTpExecution } = require('./regime-pure-helpers');
+const { normalizeOrderStatusToFillData, isFullTpExecution, hasKnownTpFilled, hasPendingTpExecution } = require('./regime-pure-helpers');
 const { isIncomplete, buildFill, fetchOrdersByIds } = require('../adapters/base-adapter');
 // Shared with placement resolution: the time a new order gets to reach the
 // exchange's history (here, history that lags a fresh fill), and the margin for
@@ -897,10 +897,10 @@ const createReconcileLoop = ({
               );
               getOrderExecutor().markSettled(body.tpOrderId);
               await handleOrderFill(normalizeOrderStatusToFillData(body.tpOrderId, 'sell', bodyStatus));
-            } else if (body.knownTpFilled?.orderId === orderId && Number(body.knownTpFilled.filledSize) > 0) {
+            } else if (hasKnownTpFilled(body)) {
               logger.warn(
-                `⚠️ [${exchange}] Reconcile: body ${body.id.slice(-8)} TP ${orderId.slice(0, 8)} reported ${bodyStatus.status} with 0 filled, but ${body.knownTpFilled.filledSize} was previously observed — retaining tracking`,
-                { bodyId: body.id, orderId, status: bodyStatus.status, knownTpFilledSize: body.knownTpFilled.filledSize }
+                `⚠️ [${exchange}] Reconcile: body ${body.id.slice(-8)} TP ${orderId.slice(0, 8)} reported ${bodyStatus.status} with 0 filled, but ${body.knownTpFilled?.filledSize} was previously observed — retaining tracking`,
+                { bodyId: body.id, orderId, status: bodyStatus.status, knownTpFilledSize: body.knownTpFilled?.filledSize }
               );
             } else if (await confirmTpAbsent(orderId, bodyStatus.status, 'TP', passCache, { freshForNegative: true }) && body.tpOrderId === orderId) {
               logger.warn(
@@ -936,6 +936,9 @@ const createReconcileLoop = ({
               getOrderExecutor().markSettled(body.tpOrderId);
               await handleOrderFill(normalizeOrderStatusToFillData(body.tpOrderId, 'sell', bodyStatus));
             } else {
+              // A sale of this TP still waits to be booked: re-placing for
+              // the un-reduced body would list it again.
+              if (hasPendingTpExecution(body)) return;
               // Keep the working TP if the body is now too small to place a replacement.
               const sized = sizeBodyTpAt(body, body.tpPrice);
               if ('dust' in sized || !(sized.sellQty > 0)) return;
@@ -969,7 +972,7 @@ const createReconcileLoop = ({
           if (await routeAbsentTpFills(body, orderId, passCache) !== 'none' || body.tpOrderId !== orderId) return;
           if (!await confirmTpAbsent(orderId, 'not found', 'TP', passCache, { freshForNegative: true })
             || body.tpOrderId !== orderId || !(positionState.celestialBodies || []).includes(body)) return;
-          if (body.knownTpFilled?.orderId === orderId && Number(body.knownTpFilled.filledSize) > 0) return;
+          if (hasKnownTpFilled(body)) return;
           logger.warn(
             `⚠️ [${exchange}] Body ${body.id.slice(-8)} TP ${orderId.slice(0, 8)} not found on exchange — clearing for re-placement`,
             { bodyId: body.id, orderId, orderType: 'body_tp', error: err.message }
