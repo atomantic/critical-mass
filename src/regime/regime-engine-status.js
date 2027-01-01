@@ -11,6 +11,7 @@ const { DEFAULT_FEE_RATE_PER_SIDE } = require('../../shared/fee-defaults.mjs');
 const { TIER_HOLDBACK_SCALE } = require('../../shared/celestial-tiers.mjs');
 const { getLadderAutoSwitch, resolveEffectiveEntryMode } = require('./regime-pure-helpers');
 const { classifyTpFill } = require('./regime-sell-booking');
+const { fundDataSignature } = require('../ipc/status-demand');
 
 /**
  * Build the dashboard pendingOrders payload: enrich the executor's tracked
@@ -135,6 +136,19 @@ const buildPendingOrderFinancials = (orders, position, config) => {
 };
 
 /**
+ * Signature of what `regime:state` and `regime:changed` report about a running
+ * fund, read without building its status. It changes when that status would.
+ * @param {{orderExecutor: any, positionState: any}} dependencies
+ * @returns {string}
+ */
+const runningFundSignature = ({ orderExecutor, positionState }) => {
+  const pendingOrders = orderExecutor.capabilities?.liveReconciliation
+    ? [...orderExecutor.getPendingOrdersList(), ...(positionState.celestialBodies || []).map(body => ({ orderId: body.tpOrderId }))]
+    : [];
+  return `${positionState.lifecycle}|${fundDataSignature({ orders: orderExecutor.getPendingCounts(), pendingOrders, position: positionState })}`;
+};
+
+/**
  * Assemble the existing engine status payload without capturing runtime state.
  * @param {Object} dependencies - Current engine services, state and flags.
  * @returns {Object}
@@ -235,4 +249,4 @@ const buildRegimeEngineStatus = ({
   };
 };
 
-module.exports = { buildRegimeEngineStatus, buildPendingOrderFinancials };
+module.exports = { buildRegimeEngineStatus, runningFundSignature, buildPendingOrderFinancials };

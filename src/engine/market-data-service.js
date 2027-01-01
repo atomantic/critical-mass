@@ -1,4 +1,5 @@
 // @ts-check
+const path = require('path');
 const { trackPendingWrite } = require('../storage/pending-writes');
 /**
  * Market Data Service
@@ -28,6 +29,8 @@ const { getAdapter, isSupported } = require('../adapters');
 const { createHealthMonitor, instrumentAdapterForHealth } = require('./health-monitor');
 const { getRegimeConfig, getFundConfig, getDefaultPair, isDryRunFund } = require('../config/config-utils');
 const { loadFundRegimeStateReadOnly, evictFundRegimeStateReadOnly } = require('../regime/regime-state-store');
+const { statSignature } = require('../storage/fund-state-storage');
+const { resolveFundDataDir } = require('../config/fund-paths');
 const { isFilledStatus, isTerminalStatus } = require('./order-status');
 const { fundKey } = require('../shared-utils');
 const { buildStoppedRegimeStatus } = require('../regime/regime-status');
@@ -38,6 +41,12 @@ const { createMarketDataRegistry } = require('./market-data-registry');
 const METRICS_INTERVAL_MS = 60000;
 
 const serviceKey = (exchange, pair) => fundKey(exchange, pair || getDefaultPair(exchange) || 'default');
+
+/**
+ * @typedef {Object} StatusUpdateOptions
+ * @property {(sample: {market: Object, regime: Object}) => void} [onSample] - Receives the market once a second, status or not
+ * @property {() => import('../ipc/status-demand').StatusDemandLevel} [getStatusDemand] - Whether a tick builds a status; every tick when omitted
+ */
 
 /**
  * Create a market data service for a fund (exchange + pair).
@@ -64,6 +73,10 @@ const createMarketDataService = (exchange, pair) => {
   let metricsInFlight = null;
   let productId = null;
   let onStatusUpdateCallback = null;
+  /** @type {StatusUpdateOptions} */
+  let statusOptions = {};
+  /** @type {string | null} Signature of the last status pushed while nobody streamed this fund. */
+  let pushedSignature = null;
   let lastStatusEmit = 0;
   const STATUS_EMIT_INTERVAL = 1000; // Throttle to ~1/sec to match chart buffer rate
 
@@ -217,13 +230,27 @@ const createMarketDataService = (exchange, pair) => {
   };
 
   /**
-   * Emit a throttled status update to the callback (for the realtime bus + chart buffer)
+   * Changes when this stopped fund's status would, apart from the market: an
+   * operator write to its files, or an order the feed reported closed.
+   */
+  const fundSignature = (dryRun) => [
+    ...(dryRun ? ['dry-run-state.json'] : ['regime-state.json', 'fill-ledger.json'])
+      .map((file) => `${file}:${statSignature(path.join(resolveFundDataDir(exchange, resolvedPair), file))}`),
+    ...[...trackedOrders].filter(([, { status }]) => status !== 'open').map(([orderId]) => orderId),
+  ].join('|');
+
+  /**
+   * One throttled tick: sample the market for the chart buffer, then push the
+   * status to the realtime bus if the gateway needs it.
    */
   const emitStatus = () => {
     if (!onStatusUpdateCallback) return;
     const now = Date.now();
     if (now - lastStatusEmit < STATUS_EMIT_INTERVAL) return;
     lastStatusEmit = now;
+    statusOptions.onSample?.({ market: marketState, regime: regimeState });
+    const demand = statusOptions.getStatusDemand?.() ?? 'stream';
+    if (demand === 'none') return;
 
     // Use cached regime state to avoid disk reads every second — only for
     // re-seeding trackPersistedOrders (orders saved since startup, e.g. by a
@@ -247,6 +274,7 @@ const createMarketDataService = (exchange, pair) => {
     // it, not just this stopped one. A corrupt regime-state.json (it throws by
     // design, issue #108) must only pause this fund's stopped-status stream.
     let status;
+    let signature = null;
     try {
       // Evaluated once per tick and passed on, so the fund config is not
       // read again inside buildStoppedRegimeStatus. A dry-run fund reads
@@ -254,12 +282,17 @@ const createMarketDataService = (exchange, pair) => {
       // pause its stream, and its orders are dropped so a later switch back
       // to live re-seeds them (issue #3631).
       const dryRun = isDryRunFund(exchange, resolvedPair);
+      if (demand === 'changes') {
+        // Taken before the files are read: a write in between is pushed next tick.
+        signature = fundSignature(dryRun);
+        if (signature === pushedSignature) return;
+      }
       let loadedState;
       if (dryRun) {
         forgetPersistedOrders();
       } else {
         loadedState = loadFundRegimeStateReadOnly(exchange, resolvedPair);
-        if (!hasTrackedPersistedOrders || now - trackedPersistedOrdersTime > REGIME_STATE_CACHE_MS) {
+        if (demand === 'changes' || !hasTrackedPersistedOrders || now - trackedPersistedOrdersTime > REGIME_STATE_CACHE_MS) {
           hasTrackedPersistedOrders = true;
           trackedPersistedOrdersTime = now;
           trackPersistedOrders(loadedState?.position);
@@ -284,6 +317,7 @@ const createMarketDataService = (exchange, pair) => {
       return;
     }
     statusEmitError = null;
+    pushedSignature = signature;
     if (status) onStatusUpdateCallback(status);
   };
 
@@ -520,10 +554,13 @@ const createMarketDataService = (exchange, pair) => {
   });
 
   /**
-   * Set callback for status updates (used by the realtime bus + chart buffer)
+   * Set callback for status updates (used by the realtime bus)
+   * @param {((status: Object) => void) | null} callback
+   * @param {StatusUpdateOptions} [options]
    */
-  const setOnStatusUpdate = (callback) => {
+  const setOnStatusUpdate = (callback, options = {}) => {
     onStatusUpdateCallback = callback;
+    statusOptions = options;
   };
 
   return {

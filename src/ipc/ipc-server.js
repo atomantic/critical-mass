@@ -89,6 +89,16 @@ const createIPCServer = (port, name, options = {}) => {
     return ack;
   });
 
+  // What the gateway needs of the 1 Hz status, and the connection that said so.
+  // null until one does, and again once it is gone: an engine then streams
+  // everything, as it does for a gateway that sends no demand.
+  /** @type {import('./status-demand').StatusDemand | null} */
+  let statusDemand = null;
+  /** @type {object | null} */
+  let statusDemandFrom = null;
+  /** @type {((previous: import('./status-demand').StatusDemand | null) => void) | null} */
+  let statusDemandListener = null;
+
   const start = () => {
     if (startPromise) return startPromise;
     let server;
@@ -160,6 +170,7 @@ const createIPCServer = (port, name, options = {}) => {
 
       ws.on('close', () => {
         clients.delete(ws);
+        if (statusDemandFrom === ws) statusDemand = statusDemandFrom = null;
         logger.info(`ℹ️ 🔗 [${name}] IPC client disconnected (${clients.size} remaining)`, {
           event: 'close',
           clients: clients.size,
@@ -213,6 +224,14 @@ const createIPCServer = (port, name, options = {}) => {
     // Admitted while initializing: startup alerts are what the hold is for.
     if (msg.type === MSG_TYPE.SUBSCRIBE) {
       replayHeldFrames(ws);
+      return;
+    }
+
+    if (msg.type === MSG_TYPE.STATUS_DEMAND) {
+      const previous = statusDemandFrom === ws ? statusDemand : null;
+      statusDemand = msg.payload;
+      statusDemandFrom = ws;
+      statusDemandListener?.(previous);
       return;
     }
 
@@ -494,6 +513,13 @@ const createIPCServer = (port, name, options = {}) => {
     flush,
     onRequest,
     onClientDisconnect,
+    getStatusDemand: () => statusDemand,
+    /**
+     * Observe demand messages. `previous` is what the same connection sent
+     * before, or null for its first one: it has been told nothing yet.
+     * @param {(previous: import('./status-demand').StatusDemand | null) => void} listener
+     */
+    onStatusDemand: (listener) => { statusDemandListener = listener; },
     setInitializing: (value) => { initializing = Boolean(value); },
     setShuttingDown: (value) => { shuttingDown = Boolean(value); },
     isShuttingDown: () => shuttingDown,
