@@ -377,7 +377,7 @@ const HOLDS = {
   'a regime that takes no entries': { hold: 'blocked', options: { deps: { regimeDetector: { allowsEntries: () => false, getMode: () => 'HARVEST' } } } },
   'a drawdown pause': { hold: 'blocked', arrange: ({ riskManager }) => riskManager.restoreState({ isDrawdownPaused: true, drawdownPausedAt: Date.now(), maxDrawdownSeen: 30, peakEquity: 100, capitalBase: 100 }) },
   'the capital cap': { hold: 'blocked', arrange: ({ positionState }) => { positionState.totalCostBasis = 10_000; } },
-  'the asset cap': { hold: 'blocked', options: { config: { maxAssetExposure: 0.5 } } },
+  'the asset cap': { hold: 'blocked', options: { config: { maxAssetExposure: 0.005 } } },
   'the cycle-buy limit': { hold: 'blocked', options: { config: { maxCycleBuys: 3, cycleResetHours: 0 } }, arrange: ({ positionState }) => { positionState.cycleBuys = 3; } },
   'the daily limit': { hold: 'blocked', options: { config: { dailyBuyLimitUsdc: 100 } }, arrange: ({ positionState }) => { positionState.celestialBodies = [heldBody(100, Date.now())]; } },
   'a macro size of 0': { hold: 'blocked', arrange: ({ live }) => { live.macroRegime = /** @type {any} */ ({ getMultipliers: () => ({ sizeMult: 0, tpMult: 1, offsetMult: 1 }), getMode: () => 'MARKDOWN' }); } },
@@ -499,7 +499,7 @@ describe('a due minimum buy that is held places nothing and keeps the resting bi
   });
 
   it('is logged again when the next interval is held too', async (t) => {
-    const { tick, positionState, logs, clock, minimumBuy } = startFund(t, { config: { maxAssetExposure: 0.5 } });
+    const { tick, positionState, logs, clock, minimumBuy } = startFund(t, { config: { maxAssetExposure: 0.005 } });
     const holdLines = () => logs.filter(([, line]) => line.includes('Minimum buy')).length;
     await tick();
     recordFilledBuy(positionState, { usdc: 100, at: Date.now() });
@@ -530,17 +530,12 @@ describe('a due minimum buy that is held places nothing and keeps the resting bi
     assert.deepEqual(orderCalls(), ['placeEntryBid']);
   });
 
-  it('raises no cap alert while the smaller normal bid still fits under the cap', async (t) => {
+  it('is trimmed to the room left under the asset cap and raises no cap alert', async (t) => {
     const caps = collectEvents(t, 'cap_reached');
-    const { tick, normalBids, takerBuys, unrest } = startFund(t, { bids: true, config: { maxAssetExposure: 0.5 } });
-    for (let i = 0; i < 10; i++) {
-      await tick();
-      unrest();
-      await new Promise((resolve) => setImmediate(resolve));
-      t.mock.timers.tick(10);
-    }
-    assert.equal(normalBids.length, 10);
-    assert.deepEqual(takerBuys, []);
+    const { tick, takerBuys } = startFund(t, { config: { maxAssetExposure: 0.5 } });
+    await tick();
+    // The limit is 10 bps above the ask of 100.05, on the tick.
+    assert.deepEqual(takerBuys, [50.07]);
     assert.deepEqual(caps, []);
   });
 });
@@ -853,7 +848,7 @@ describe('the rest of the entry path', () => {
     const cases = [
       ['off', { config: { minBuyEnabled: false } }],
       ['not due', { minutesIn: 10 }],
-      ['held', { config: { maxAssetExposure: 0.5 } }],
+      ['held', {}, async ({ live }) => { live.orderExecutor.getLowestBodyTpPrice = () => ASK; }],
       ['in its retry pause', {}, async ({ tick, exchange }) => {
         exchange.onTakerBuy = async () => ({ success: false, notAdmitted: true });
         await tick();

@@ -1,16 +1,25 @@
 import { formatDuration, formatPrice } from './format.mjs'
 import { HEALTH_COLORS, REGIME_COLORS } from '../components/regime/regimeStyles.js'
 
+// A refused ladder plan's reason (src/regime/ladder-admission.js) on the page.
+const LADDER_HOLD_LABELS = {
+  asset_cap: 'asset cap',
+  open_orders_limit: 'open order limit',
+  cycle_buys_limit: 'cycle buy limit',
+  macro_paused: 'macro pause',
+  empty_ladder: 'no ladder rungs above the floor',
+}
+
 /**
  * Why the engine is not buying right now, from a regime status payload.
- * Mirrors the gates in src/regime/regime-entry.js and returns the first that
+ * Reads the answers of src/regime/regime-entry.js and returns the first that
  * applies as a short phrase, or null when nothing blocks.
  *
  * A stopped or unreachable engine is not buying whatever its gates say, and the
  * engine badge already says so: only a stuck placement is still reported.
  *
  * @param {object|null|undefined} status
- * @param {{maxCycleBuys?: number, trendScale?: number|string}} [config] - defaults to the status's own config
+ * @param {{maxCycleBuys?: number}} [config] - defaults to the status's own config
  * @param {number} [now]
  * @returns {string|null}
  */
@@ -39,8 +48,7 @@ export function deriveEntryBlock(status, config = status?.config, now = Date.now
   if (stuckPlacement) return stuckPlacement
   const mode = health?.mode
   if (mode && mode !== 'ACTIVE') return HEALTH_COLORS[mode]?.label || mode
-  const trendScale = config?.trendScale ?? status.config?.trendScale
-  if (regime?.mode === 'TREND' && trendScale != null && !(Number(trendScale) > 0)) return `${REGIME_COLORS.TREND.label} regime`
+  if (entryGate?.sizeIsZero && regime?.mode) return `${REGIME_COLORS[regime.mode]?.label || regime.mode} regime`
   if (entryGate?.insufficientFundsUntil > now) {
     return `insufficient funds (${Math.ceil((entryGate.insufficientFundsUntil - now) / 1000)}s)`
   }
@@ -55,5 +63,7 @@ export function deriveEntryBlock(status, config = status?.config, now = Date.now
     return `last buy not sold (${formatDuration(hold.until - now, 'roundedMinutes')})`
   }
   if (!reactive && entryGate?.ladderHistoryPending) return 'waiting for price history'
+  const ladderHold = reactive ? null : entryGate?.ladderHold
+  if (ladderHold?.until > now) return LADDER_HOLD_LABELS[ladderHold.reason] ?? ladderHold.reason
   return null
 }
