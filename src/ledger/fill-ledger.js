@@ -471,11 +471,12 @@ const createFillLedger = (exchange, productId, pair, opts = {}) => {
     // reconciliation, then reloaded" — those removals must take effect).
     resetCaches();
     let negativeHoldbackRepairCount = 0;
-    for (const fill of data) {
+    // The stamp is a persistence concern: persist() re-adds it, so in-memory
+    // rows keep the exact shape they had before versioning. Build each row
+    // without the stamp rather than `delete`ing it: `delete` puts the row in
+    // V8 dictionary mode for the life of the process.
+    for (const { formatVersion: _stamp, ...fill } of data) {
       if (repairLegacyFill(fill)) negativeHoldbackRepairCount++;
-      // The stamp is a persistence concern: persist() re-adds it, so in-memory
-      // rows keep the exact shape they had before versioning.
-      delete fill.formatVersion;
       fills.set(fill.tradeId, fill);
       for (const allocation of fill.syntheticCoverage?.reconciledTrades || []) {
         reconciledTradeIds.add(allocation.tradeId);
