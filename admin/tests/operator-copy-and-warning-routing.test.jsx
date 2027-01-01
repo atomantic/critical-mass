@@ -16,6 +16,8 @@ import {
   isTransportError,
   scrubOperatorErrorText,
 } from '../src/utils/formatOperatorError.mjs'
+import { formatDroppedFieldLabel, formatLayoutConflictSummary } from '../src/utils/backupCompatibilityFormat.mjs'
+import { describeMutationFailure } from '../src/utils/apiClient'
 import { isBackgroundSystemWarning, tradeEventToToast } from '../src/utils/tradeEventToToast.mjs'
 import { fakeRealtime } from './fixtures/fakeRealtime'
 import { jsonReply, mockApi } from './fixtures/vitestApi'
@@ -311,6 +313,63 @@ describe('formatOperatorError, formatOperatorReason, and formatOperatorAction', 
       title: 'Exchange refusing new orders — trading paused',
     })
     expect(formatRegimeHealthToast('UNKNOWN')).toBeNull()
+  })
+
+  it('translates raw exchange API HTTP errors into plain-language guidance', () => {
+    expect(formatOperatorErrorText('Coinbase API 401: Unauthorized', { exchange: 'coinbase' })).toBe(
+      'Coinbase could not verify these credentials. Check that the ECDSA private key matches your API key name and has account read permissions.',
+    )
+    expect(formatOperatorErrorText('Gemini API 400: Bad Request (InvalidSignature)', { exchange: 'gemini' })).toBe(
+      'Gemini could not verify these credentials. Check your API key, secret, and account permissions.',
+    )
+    expect(formatOperatorErrorText('Crypto.com API 429: Too Many Requests', { exchange: 'cryptocom' })).toBe(
+      'Crypto.com rate-limited the request. Wait a moment and try again.',
+    )
+    expect(formatOperatorErrorText('Coinbase API 503: Service Unavailable', { exchange: 'coinbase' })).toBe(
+      'Coinbase is temporarily unavailable.',
+    )
+    expect(formatOperatorErrorText('Coinbase API 503: Service Unavailable', { exchange: 'coinbase', allowRetry: true })).toBe(
+      'Coinbase is temporarily unavailable. Wait a moment and try again.',
+    )
+  })
+
+  it('preserves refresh-before-retry guidance without contradictory retry advice when describeMutationFailure formats exchange 5xx errors', () => {
+    const message = describeMutationFailure(
+      { status: 503, error: 'Gemini API 503: Service Unavailable' },
+      'Failed',
+      { exchange: 'gemini' },
+    )
+    expect(message).toBe(
+      'Gemini is temporarily unavailable. The request may have been applied; refresh status before retrying.',
+    )
+    expect(message).not.toMatch(/wait a moment and try again/i)
+    expect(message).not.toContain('Gemini API 503')
+
+    // Even if a caller passes allowRetry: true, mutation failures never emit blind retry advice
+    const guarded = describeMutationFailure(
+      { status: 502, error: 'Coinbase API 502: Bad Gateway' },
+      'Failed',
+      { exchange: 'coinbase', allowRetry: true },
+    )
+    expect(guarded).toBe(
+      'Coinbase is temporarily unavailable. The request may have been applied; refresh status before retrying.',
+    )
+    expect(guarded).not.toMatch(/wait a moment and try again/i)
+  })
+
+  it('humanizes known and unknown backup droppedFields and layoutConflicts safely', () => {
+    expect(formatDroppedFieldLabel('global.aggressivenessPresets')).toBe('Global aggressiveness presets')
+    expect(formatDroppedFieldLabel('global.smartRouter')).toBe('Global smart router')
+    expect(formatDroppedFieldLabel('coinbase/BTC-USDC.regime.maxCycleBuys')).toBe('Coinbase BTC-USDC strategy: max cycle buys')
+    expect(formatDroppedFieldLabel('cryptocom/ETH-USD.new_feature_flag')).toBe('Crypto.com ETH-USD: new feature flag')
+    expect(formatDroppedFieldLabel('futureSection.nestedKey')).toBe('Future section: nested key')
+
+    expect(formatLayoutConflictSummary({ artifact: 'fill-ledger.json', existing: 'coinbase/BTC-USDC/fill-ledger.json' })).toBe(
+      'conflicting fill ledger for Coinbase BTC-USDC',
+    )
+    expect(formatLayoutConflictSummary({ artifact: 'custom_cache.json', existing: 'gemini/custom_cache.json' })).toBe(
+      'conflicting custom cache for Gemini',
+    )
   })
 })
 
