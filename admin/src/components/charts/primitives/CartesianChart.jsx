@@ -24,6 +24,7 @@ const FONT_SIZE = 12
 
 const finite = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null)
 const seriesColor = (s) => s.stroke ?? s.fill ?? DEFAULT_COLOR
+const hasVisibleStroke = (s) => s.stroke !== 'transparent' && s.stroke !== 'none' && s.strokeWidth !== 0
 
 // Indices of ticks whose labels (extent `sizes[i]` along the axis) do not collide.
 // preserveEnd keeps the last tick and walks back; preserveStartEnd keeps both ends.
@@ -488,6 +489,11 @@ function Plot({
 
     const layers = resolved.map((s) => {
       const scale = y(s.yAxisId)
+      const isArea = s.type === 'area'
+      const drawLine = hasVisibleStroke(s)
+      if (!drawLine && !isArea) {
+        return { ...s, scale, line: null, area: null }
+      }
       const [d0, d1] = scale.domain()
       // Unstacked areas fill down to zero, or to the nearest domain edge when zero is off-axis.
       const base = scale(Math.max(Math.min(d0, d1), Math.min(0, Math.max(d0, d1))))
@@ -501,8 +507,8 @@ function Plot({
       return {
         ...s,
         scale,
-        line: linePath(shown, { ...shape, y: (p) => p.y1 }),
-        area: s.type === 'area' ? areaPath(shown, { ...shape, y0: (p) => p.y0, y1: (p) => p.y1 }) : null,
+        line: drawLine ? linePath(shown, { ...shape, y: (p) => p.y1 }) : null,
+        area: isArea ? areaPath(shown, { ...shape, y0: (p) => p.y0, y1: (p) => p.y1 }) : null,
       }
     })
     return { axes, plot, x, y, clips, yTicks, layers, xLabel, xTicks, xLabelDx, xFontSize, categoryOf }
@@ -570,10 +576,10 @@ function Plot({
         tooltip={tooltip} geometry={geometry} sampleCount={data.length} data={data} axesLayer={axesLayer}>
         <ClipRect id={clipId} x={plot.x} y={plot.y} width={plot.width} height={plot.height} />
         <g clipPath={clips() ? plotClip : undefined}>{underlay}</g>
-        {layers.map((s) => (
+        {layers.map((s) => (s.area || s.line) && (
           <g key={s.dataKey} className={`series series-${s.type ?? 'line'}`} clipPath={clips(s.yAxisId) ? plotClip : undefined}>
             {s.area && <path d={s.area} fill={s.fill ?? DEFAULT_COLOR} fillOpacity={s.fillOpacity ?? 0.6} stroke="none" />}
-            <path d={s.line} fill="none" stroke={s.stroke ?? DEFAULT_COLOR} strokeWidth={s.strokeWidth ?? 1} strokeDasharray={s.strokeDasharray} />
+            {s.line && <path d={s.line} fill="none" stroke={s.stroke ?? DEFAULT_COLOR} strokeWidth={s.strokeWidth ?? 1} strokeDasharray={s.strokeDasharray} />}
           </g>
         ))}
         {referenceLines.map((line, i) => <ReferenceLine key={i} {...line} />)}
