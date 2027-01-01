@@ -1640,6 +1640,27 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
     positionState.maxDrawdownSeen = snapshot.maxDrawdownSeen;
   };
 
+  /** Tell the operator that drawdown stopped new buys, or no longer does. */
+  const announceDrawdownTransition = (result) => {
+    const limitPercent = config.maxDrawdownPercent;
+    if (result.isPaused) {
+      tradeEvents.drawdownPause(exchange, {
+        drawdownPercent: result.drawdownPercent,
+        limitPercent,
+        // A depleted pause has no start time, so the timed reset never ends it.
+        resetHours: result.drawdownPausedAt ? config.drawdownResetHours : 0,
+        equityDepleted: riskManager.getState().equityDepleted,
+      }, fundEventData);
+    } else if (result.pauseEndedBy) {
+      tradeEvents.drawdownResumed(exchange, {
+        reason: result.pauseEndedBy,
+        drawdownPercent: result.drawdownPercent,
+        limitPercent,
+        resetHours: config.drawdownResetHours,
+      }, fundEventData);
+    }
+  };
+
   /**
    * Evaluate the maxDrawdownPercent guard (issue #693). Runs once per metrics
    * tick, independent of candle fetches (it needs only the live mark price).
@@ -1663,9 +1684,13 @@ const createRegimeEngine = (exchange, pair, exchangeConfig, callbacks = {}) => {
     const wasPaused = riskManager.getState().isDrawdownPaused;
     const result = riskManager.updateDrawdown(equity, capitalBase);
     persistDrawdownState();
-    // Flush a pause-state transition to disk now, so a crash before the
-    // 5-minute save timer cannot restart the engine without the pause.
-    if (result.isPaused !== wasPaused && !isDryRun) saveLiveStateGuarded('drawdown-guard');
+    if (result.isPaused !== wasPaused) {
+      // Flush a pause-state transition to disk now, so a crash before the
+      // 5-minute save timer cannot restart the engine without the pause.
+      // Saved before the alert, so a restart does not repeat it.
+      if (!isDryRun) saveLiveStateGuarded('drawdown-guard');
+      announceDrawdownTransition(result);
+    }
     return result;
   };
 
