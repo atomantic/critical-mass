@@ -87,6 +87,12 @@ describe('EntryStatusCard', () => {
     expect(container.querySelector('.bg-yellow-400')).toBeNull()
   })
 
+  it('renders Reduced for a ladder fund while Cash Pacing buys single orders in TREND', () => {
+    render(<EntryStatusCard healthMode="ACTIVE" regimeMode="TREND" entryMode="ladder" singleOrders trendScale={0.25} />)
+    expect(screen.getByText('Reduced (0.25×)')).toBeTruthy()
+    expect(screen.queryByText('Allowed')).toBeNull()
+  })
+
   it('renders Blocked for a ladder in TREND with trendScale 0', () => {
     render(<EntryStatusCard healthMode="ACTIVE" regimeMode="TREND" entryMode="ladder" trendScale={0} />)
     expect(screen.getByText('Blocked')).toBeTruthy()

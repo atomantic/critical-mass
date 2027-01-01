@@ -18,12 +18,13 @@ function MinimumBuyLine({ minimumBuy, entryBlock, quoteCurrency }) {
   )
 }
 
-export default function EntryStatusCard({ healthMode, regimeMode, entryMode, celestial, macroEnabled, maxCelestialBodies, macro, trendScale, entryBlock, minimumBuy, dailyBuy, quoteCurrency }) {
+export default function EntryStatusCard({ healthMode, regimeMode, entryMode, singleOrders, celestial, macroEnabled, maxCelestialBodies, macro, trendScale, entryBlock, minimumBuy, dailyBuy, quoteCurrency }) {
   const isTrend = regimeMode === 'TREND'
   const scaleNum = Number(trendScale)
   const trendBuys = isTrend && !Number.isNaN(scaleNum) && scaleNum > 0
   // A ladder is not resized by Trend Scale. Only a scale of 0 stops it.
-  const isLadder = entryMode === 'ladder'
+  // The single orders Cash Pacing places for a ladder fund are resized.
+  const isLadder = entryMode === 'ladder' && !singleOrders
 
   const regimeDotClass = isTrend
     ? (trendBuys ? (isLadder ? 'bg-green-400' : 'bg-yellow-400') : 'bg-red-400')
