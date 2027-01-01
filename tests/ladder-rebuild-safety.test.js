@@ -361,7 +361,7 @@ describe('rebuildLadderLocked — risk-cap enforcement parity with evaluateLadde
         },
       },
     });
-    return { ...ctx, placed, getCancelCalls: () => cancelCalls };
+    return { ...ctx, placed, getCancelCalls: () => cancelCalls, setPendingTotal: (total) => { pendingTotal = total; } };
   };
 
   it('preflights order slots for the one-off target instead of the ATH ladder', async () => {
@@ -459,6 +459,18 @@ describe('rebuildLadderLocked — risk-cap enforcement parity with evaluateLadde
     assert.equal(preSlotRes.success, false);
     assert.match(preSlotRes.message, /Insufficient order slots/);
     assert.equal(preCancelSlotCtx.getCancelCalls(), 0, 'does not cancel resting ladder when previewed replacement exceeds maxOpenOrders');
+  });
+
+  it('a rebuild ignores the pause that follows a refused automatic ladder', async () => {
+    const { eng, placed, setPendingTotal } = makeCapEngine({ configPatch: { maxOpenOrders: 20 }, pendingTotal: 19 });
+    await eng._test.evaluateLadderEntry();
+    setPendingTotal(0);
+    await eng._test.evaluateLadderEntry();
+    assert.equal(placed.length, 0, 'the automatic ladder waits, although there is room again');
+
+    const res = await eng.rebuildLadder();
+    assert.equal(res.success, true, res.message);
+    assert.equal(placed.length, 1);
   });
 
   it('enforces allowsMacroEntries(): refuses before cancel when sizeMult=0 and halts if macro flips to 0 mid-rebuild', async () => {

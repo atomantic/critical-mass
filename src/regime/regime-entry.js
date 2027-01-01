@@ -29,10 +29,10 @@
  * caches, locks, and live runtime views (`ctx.marketState`, `ctx.macroRegime`,
  * `ctx.cycleResetGeneration`, `ctx.flashCancelSweep`). The entry log / alert
  * latches (`loggedEntryBlockKinds`, `budgetExhaustedWarningLogged`,
- * `announcedCaps`, `lowBalancePauseLogged`) and the insufficient-funds and
- * rejection cooldowns live here in their owning module; the engine resets the
- * latches on cycle turnover and reads/restores `announcedCaps` with persisted
- * episode state.
+ * `announcedCaps`, `lowBalancePauseLogged`) and the insufficient-funds,
+ * rejection and refused-ladder (`ladderHold`) pauses live here in their owning
+ * module; the engine resets the latches on cycle turnover and reads/restores
+ * `announcedCaps` with persisted episode state.
  */
 
 const { getQuoteCurrency } = require('../config/config-utils');
@@ -63,8 +63,8 @@ const DAILY_LIMIT_ALERT_GAP_MS = 24 * 60 * 60 * 1000;
 /** Pause after the exchange cleanly rejects an entry, so the next ticker does not send it again. */
 const ENTRY_REJECTION_COOLDOWN_MS = 30 * 1000;
 
-/** Pause after a ladder build produces 0 levels, so repeated tickers do not re-read the wallet. */
-const EMPTY_LADDER_COOLDOWN_MS = 30 * 1000;
+/** Pause after a ladder plan is refused, so repeated tickers do not re-read the wallet. */
+const LADDER_PLAN_COOLDOWN_MS = 30 * 1000;
 
 const NEUTRAL_MACRO = Object.freeze({ sizeMult: 1.0, tpMult: 1.0, offsetMult: 1.0 });
 
@@ -148,9 +148,12 @@ const createEntryEvaluator = ({
   let lowBalancePauseLogged = false;
   let insufficientFundsCooldownUntil = 0; // Cooldown after InsufficientFunds to prevent rapid retry spam
   let rejectionCooldownUntil = 0; // Cooldown after any other clean rejection
-  let emptyLadderCooldownUntil = 0; // Internal backoff after planAdmittedLadder returns empty_ladder
-  /** @type {{reason: string, until: number}|null} */
-  let ladderHold = null; // The last ladder plan's refusal, for the dashboard
+  /**
+   * The last ladder plan's refusal: no new plan before `until`. Kept after that
+   * until a ladder rests, so the same refusal is logged once.
+   * @type {{reason: string, until: number}|null}
+   */
+  let ladderHold = null;
   let autoSwitchLogged = false; // One 'Auto-switch' line per switch; cleared when the trigger goes false
   let autoLadderCalmSince = 0; // When the trigger last went false over an unfilled auto-switched ladder
 
@@ -365,12 +368,11 @@ const createEntryEvaluator = ({
 
     // Skip if in insufficient funds or rejection cooldown
     if (areEntriesPaused()) return;
-    // Skip during internal backoff after a ladder build produced 0 levels
-    if (Date.now() < emptyLadderCooldownUntil) return;
 
     // Skip if any ladder orders are still pending (live rungs or unbooked
     // cancel-time fills awaiting polling).
     if (/** @type {any[]} */ (positionState.pendingLadderOrders).length > 0) {
+      ladderHold = null; // A ladder rests, so the last refusal is over (the operator may have rebuilt it)
       return;
     }
 
@@ -414,6 +416,10 @@ const createEntryEvaluator = ({
     // waits for the next reading (the macro refresh, every few minutes)
     // instead of reading the wallet on every ticker.
     if (cashPacing.isPacing() && knownBudget < minOrderSize()) return;
+
+    // The last plan was refused: wait before reading the wallet for another one.
+    // Checked here so it never holds the Cash Pacing single orders above.
+    if (ladderHold && Date.now() < ladderHold.until) return;
 
     let takeReactivePath = false;
     // A rebuild/cancel/cycle-reset sweep in flight owns the ladder (#766): it
@@ -497,15 +503,11 @@ const createEntryEvaluator = ({
           preCheckedCycle: true,
         });
         if (!plan.admitted) {
-          ladderHold = { reason: String(plan.reason), until: Date.now() + EMPTY_LADDER_COOLDOWN_MS };
+          const reason = String(plan.reason);
+          // The risk report logs and alerts a cap once; any other refusal is logged when it starts.
           if (plan.riskCheck) reportEntryRiskCheck(plan.riskCheck);
-          else if (plan.reason === 'empty_ladder') {
-            emptyLadderCooldownUntil = Date.now() + EMPTY_LADDER_COOLDOWN_MS;
-            if (!budgetExhaustedWarningLogged) {
-              logger.info(`ℹ️ [${exchange}] Ladder build produced 0 levels for budget $${remainingBudget.toFixed(2)}`);
-              budgetExhaustedWarningLogged = true;
-            }
-          }
+          else if (ladderHold?.reason !== reason) logger.warn(`⚠️ [${exchange}] ${plan.message}`);
+          ladderHold = { reason, until: Date.now() + LADDER_PLAN_COOLDOWN_MS };
           return;
         }
         const ladder = /** @type {import('./ladder-calculator').LadderResult} */ (plan.ladder);
@@ -1052,7 +1054,6 @@ const createEntryEvaluator = ({
     // balance preflight, so without this a recovered-then-redrained wallet could
     // suppress the next distinct low-balance episode's log (#187 review).
     lowBalancePauseLogged = false;
-    emptyLadderCooldownUntil = 0;
     ladderHold = null;
     autoSwitchLogged = false;
     autoLadderCalmSince = 0;
@@ -1088,4 +1089,4 @@ const createEntryEvaluator = ({
   };
 };
 
-module.exports = { createEntryEvaluator, CAP_ALERT_LABELS, AUTO_LADDER_CALM_MS, ENTRY_REJECTION_COOLDOWN_MS, EMPTY_LADDER_COOLDOWN_MS };
+module.exports = { createEntryEvaluator, CAP_ALERT_LABELS, AUTO_LADDER_CALM_MS, ENTRY_REJECTION_COOLDOWN_MS, LADDER_PLAN_COOLDOWN_MS };
