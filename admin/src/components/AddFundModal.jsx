@@ -12,7 +12,7 @@ import { formatOperatorErrorText } from '../utils/formatOperatorError.mjs'
 import { parseStrictNumber, validateFields } from '../utils/formValidation.mjs'
 import { formatExchangeName } from './exchangeStyles'
 import { AGGRESSIVENESS_LEVEL_META, computeAggressivenessParams } from './regime/aggressiveness'
-import { clearAddFundDraft, loadAddFundDraft, saveAddFundDraft } from '../utils/addFundDraft.mjs'
+import { clearAddFundDraft, saveAddFundDraft } from '../utils/addFundDraft.mjs'
 import { buildExchangeKeysPath, RESUME_ADD_FUND } from '../utils/setupReturn.mjs'
 
 const INITIAL_CAPITAL_RULE = { type: 'number', min: 0, exclusiveMin: true }
@@ -90,7 +90,7 @@ const formatPairForExchange = (input, exchange) => {
 
 // Mounted only while open (ModalDialog's mount-once contract), so every open
 // starts from fresh initial state — no reset-on-open effect needed.
-function AddFundDialog({ onClose, onCreated, exchanges = [], restoreDraft = false, initialDraft = null }) {
+function AddFundDialog({ onClose, onCreated, exchanges = [], initialDraft = null }) {
   // List exchanges that already have funds first, then include every supported exchange.
   const exchangeNames = Array.from(new Set([
     ...(exchanges || []).map(fund => fund.name),
@@ -107,13 +107,7 @@ function AddFundDialog({ onClose, onCreated, exchanges = [], restoreDraft = fals
     preset: DEFAULT_PRESET,
   }))
   const [restoredValues] = useState(() => {
-    const draft = initialDraft || (restoreDraft
-      ? loadAddFundDraft({
-          expectedReturnTo: originPath || undefined,
-          validExchanges: exchangeNames,
-          validPresets: Object.keys(AGGRESSIVENESS_LEVEL_META),
-        })
-      : null)
+    const draft = initialDraft
     if (!draft) return initialValues
     const nextExchange = exchangeNames.includes(draft.exchange) ? draft.exchange : initialValues.exchange
     const nextPair = typeof draft.pair === 'string'
