@@ -232,6 +232,101 @@ describe('restore worker-thread offload', () => {
     assert.equal(fs.existsSync(journalPath), false);
   });
 
+  /** Seed one live file and one staged replacement, then assert a worker failure left the live file alone. */
+  const seedOneFile = () => {
+    writeFile(path.join(dataDir, 'alpha.json'), '{"gen":"current-alpha"}');
+    writeFile(path.join(stageDir, 'alpha.json'), '{"gen":"archive-alpha"}');
+  };
+
+  /** Write a worker script that does nothing but `body`, and return its path. */
+  const writeWorkerScript = (name, body) => {
+    const script = path.join(root, name);
+    writeFile(script, body);
+    return script;
+  };
+
+  it('fails closed when the worker throws an uncaught error before writing anything', async () => {
+    seedOneFile();
+    const throwingWorker = writeWorkerScript('throwing-worker.js', `throw new Error('worker exploded before any write');`);
+
+    const result = await applyStagedFilesAsync({ dataDir, stageDir, filename: 'backup-throw.zip', workerScript: throwingWorker });
+
+    assert.equal(result.success, false);
+    assert.equal(result.code, 'restore-worker-failed');
+    assert.equal(result.rolledBack, false);
+    assert.match(result.error, /worker exploded before any write/);
+    assert.equal(result.recovery, undefined, 'no journal was written, so there is nothing to report');
+    assert.equal(fs.readFileSync(path.join(dataDir, 'alpha.json'), 'utf8'), '{"gen":"current-alpha"}');
+    assert.equal(fs.existsSync(path.join(dataDir, JOURNAL_FILENAME)), false);
+    assert.equal(fs.existsSync(path.join(dataDir, OWNER_DIR)), false, 'restore ownership must be released after worker exit');
+    assert.equal(hasActiveRestores(), false);
+  });
+
+  it('fails closed when the worker exits cleanly without posting a result', async () => {
+    seedOneFile();
+    const silentWorker = writeWorkerScript('silent-worker.js', '// exits 0 without posting a result');
+
+    const result = await applyStagedFilesAsync({ dataDir, stageDir, filename: 'backup-silent.zip', workerScript: silentWorker });
+
+    assert.equal(result.success, false);
+    assert.equal(result.code, 'restore-worker-failed');
+    assert.equal(result.rolledBack, false);
+    assert.match(result.error, /exit code 0/);
+    assert.equal(result.recovery, undefined, 'no journal was written, so there is nothing to report');
+    assert.equal(fs.readFileSync(path.join(dataDir, 'alpha.json'), 'utf8'), '{"gen":"current-alpha"}');
+    assert.equal(fs.existsSync(path.join(dataDir, JOURNAL_FILENAME)), false);
+    assert.equal(fs.existsSync(path.join(dataDir, OWNER_DIR)), false, 'restore ownership must be released after worker exit');
+    assert.equal(hasActiveRestores(), false);
+  });
+
+  it('fails closed when the worker cannot be constructed at all', async () => {
+    seedOneFile();
+    // A relative path that does not start with ./ or ../ makes `new Worker` throw synchronously.
+    const result = await applyStagedFilesAsync({
+      dataDir, stageDir, filename: 'backup-unconstructible.zip', workerScript: 'restore-worker-missing.js',
+    });
+
+    assert.equal(result.success, false);
+    assert.equal(result.code, 'restore-worker-failed');
+    assert.equal(result.rolledBack, false);
+    assert.equal(result.recovery, undefined, 'no journal was written, so there is nothing to report');
+    assert.equal(fs.readFileSync(path.join(dataDir, 'alpha.json'), 'utf8'), '{"gen":"current-alpha"}');
+    assert.equal(fs.existsSync(path.join(dataDir, JOURNAL_FILENAME)), false);
+    assert.equal(fs.existsSync(path.join(dataDir, OWNER_DIR)), false, 'restore ownership must be released');
+    assert.equal(hasActiveRestores(), false);
+  });
+
+  it('refuses before any write when the staged set is unreadable during a worker restore with a skip rule', async () => {
+    seedOneFile();
+    const realReaddir = fs.promises.readdir;
+    try {
+      mock.method(fs.promises, 'readdir', (target, ...rest) => {
+        if (String(target) === stageDir) return Promise.reject(new Error('EIO: injected staged-set read failure'));
+        return realReaddir(target, ...rest);
+      });
+
+      const result = await applyStagedFilesAsync({
+        dataDir,
+        stageDir,
+        filename: 'backup-unreadable.zip',
+        useWorker: true,
+        skip: (name) => name.endsWith('-keys.json'),
+      });
+
+      assert.equal(result.success, false);
+      assert.equal(result.code, 'staged-set-unreadable');
+      assert.equal(result.rolledBack, true);
+      assert.match(result.error, /No files were changed/);
+    } finally {
+      mock.restoreAll();
+    }
+    assert.equal(fs.readFileSync(path.join(dataDir, 'alpha.json'), 'utf8'), '{"gen":"current-alpha"}');
+    assert.equal(fs.existsSync(path.join(dataDir, JOURNAL_FILENAME)), false);
+    assert.equal(fs.readdirSync(dataDir).some((name) => name.startsWith('.restore-originals-')), false);
+    assert.equal(fs.existsSync(path.join(dataDir, OWNER_DIR)), false);
+    assert.equal(hasActiveRestores(), false);
+  });
+
   it('waits for an active restore worker to settle during gateway shutdown', async () => {
     writeFile(path.join(dataDir, 'alpha.json'), '{"gen":"old"}');
     writeFile(path.join(stageDir, 'alpha.json'), '{"gen":"new"}');
