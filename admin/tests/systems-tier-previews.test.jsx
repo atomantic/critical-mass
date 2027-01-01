@@ -61,7 +61,7 @@ beforeEach(() => {
 })
 afterEach(() => cleanup())
 
-it('animates each body type in its own card once seen, at low power', () => {
+it('animates each body type in its own card once seen, at low power without bloom', () => {
   render(<Systems />)
   const previews = tierPreviews()
   expect(previews).toHaveLength(TIER_ORDER.length)
@@ -70,22 +70,28 @@ it('animates each body type in its own card once seen, at low power', () => {
     expect(canvas.dataset.frameloop).toBe('always')
     expect(canvas.dataset.dpr).toBe('[1,1]')
     expect(canvas.dataset.power).toBe('low-power')
-    expect(within(preview).getByTestId('bloom-effect').dataset.samples).toBe('0')
+    expect(within(preview).queryByTestId('bloom-effect')).toBeNull()
   }
 })
 
-it('keeps full DPR and 4x MSAA bloom on the Systems showcase while TierPreview cards use 0 samples', () => {
+it('keeps full DPR and 4x MSAA bloom on the Systems showcase while TierPreview cards skip BloomEffect', () => {
   render(<Systems />)
   const showcaseRegion = screen.getByRole('region', { name: 'Celestial system preview' })
   const showcaseCanvas = within(showcaseRegion).getByTestId('canvas-host')
   expect(showcaseCanvas.dataset.dpr).toBe('[1,1.5]')
   expect(showcaseCanvas.dataset.power).toBe('')
   expect(within(showcaseRegion).getByTestId('celestial-scene').dataset.compact).toBe('false')
+  for (const preview of tierPreviews()) {
+    expect(within(preview).queryByTestId('bloom-effect')).toBeNull()
+  }
 
   fireEvent.click(screen.getByRole('button', { name: 'Preview sun' }))
   const sunShowcaseRegion = screen.getByRole('region', { name: 'sun preview' })
   expect(within(sunShowcaseRegion).getByTestId('canvas-host').dataset.dpr).toBe('[1,1.5]')
   expect(within(sunShowcaseRegion).getByTestId('bloom-effect').dataset.samples).toBe('4')
+  for (const preview of tierPreviews()) {
+    expect(within(preview).queryByTestId('bloom-effect')).toBeNull()
+  }
 })
 
 it('mounts no card canvas while the card is far from the viewport', () => {
