@@ -285,7 +285,7 @@ describe('Sentinel filter resets keep keyboard focus (#3728)', () => {
   beforeEach(() => {
     // The only info alert is dismissed, so the Info severity leaves no active alerts.
     const alerts = makeAlerts()
-    mockApi(['GET /api/sentinel/status', 'GET /api/sentinel/alerts?limit=50'], async url => (
+    mockApi(['GET /api/sentinel/status', 'GET /api/sentinel/alerts?limit=50', 'GET /api/sentinel/alerts?limit=50&severity=info'], async url => (
       url === '/api/sentinel/status'
         ? Response.json(makeStatus())
         : Response.json(filterAlertsLikeServer(alerts, url))
@@ -310,6 +310,31 @@ describe('Sentinel filter resets keep keyboard focus (#3728)', () => {
     expect(document.activeElement).toBe(search())
     await screen.findByText('SEC delays ETF decision')
   })
+})
+
+it('re-reads a severity-filtered list on a live alert and keeps pages added with Load more (#3757)', async () => {
+  const socket = fakeRealtime({ shared: true, startConnected: true })
+  let alerts = Array.from({ length: 60 }, (_, i) => ({ id: `c${i}`, severity: 'critical', title: `Critical ${i}`, dismissed: false }))
+  mockApi([
+    'GET /api/sentinel/status', 'GET /api/sentinel/alerts?limit=50',
+    'GET /api/sentinel/alerts?limit=50&severity=critical',
+    'GET /api/sentinel/alerts?limit=50&offset=50&severity=critical',
+  ], async url => (
+    url === '/api/sentinel/status'
+      ? Response.json(makeStatus())
+      : Response.json(filterAlertsLikeServer(alerts, url))
+  ))
+  render(<SentinelDashboard />)
+  await screen.findByText('Critical 0')
+  fireEvent.change(screen.getByLabelText('Alert filter'), { target: { value: 'critical' } })
+  await screen.findByText('Showing 50 of 60 alerts')
+  fireEvent.click(screen.getByRole('button', { name: 'Load more' }))
+  await screen.findByRole('button', { name: 'Dismiss matching (60)' })
+
+  alerts = [{ id: 'new', severity: 'critical', title: 'Fresh critical', dismissed: false }, ...alerts]
+  socket.emit('sentinel:alert', alerts[0])
+  await screen.findByRole('button', { name: 'Dismiss matching (61)' }, { timeout: 4000 })
+  expect(screen.getByText('Fresh critical')).toBeTruthy()
 })
 
 describe('Sentinel Feed settings shortcut focuses its feed once (#3756)', () => {

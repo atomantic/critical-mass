@@ -332,6 +332,33 @@ it('does not dismiss stale history results while new status query is pending', a
   await waitFor(() => expect(submissions).toEqual([{ ids: ['opp-open-1'] }]))
 })
 
+it('re-reads a filtered History list when an open alert changes (#3757)', async () => {
+  const socket = fakeRealtime({ shared: true, startConnected: true })
+  let polls = 27
+  let revision = 1
+  mockApi([
+    'GET /api/arbitrage/status', 'GET /api/arbitrage/snapshot', 'GET /api/arbitrage/alerts?limit=500',
+    'GET /api/arbitrage/alerts?limit=500&status=open',
+  ], async url => {
+    if (url === '/api/arbitrage/status') return Response.json(baseStatus)
+    if (url === '/api/arbitrage/snapshot') return Response.json(baseSnapshot)
+    const alerts = makeAlerts().map(a => ({ ...a, polls }))
+    return Response.json({ ...filterAlertsLikeServer(alerts, url), alertRevision: revision })
+  })
+  render(<ArbitrageDashboard funds={[]} />)
+  await screen.findByText('Open opportunities')
+  fireEvent.change(screen.getByLabelText('History status filter'), { target: { value: 'open' } })
+  await screen.findByRole('button', { name: 'Dismiss filtered (3)' })
+  expect(screen.queryByText(/29 polls/)).toBeNull()
+
+  polls = 29
+  revision = 2
+  socket.emit('arbitrage:status', { alertRevision: revision })
+  // The open card and the filtered History entry for the same alert both move.
+  await waitFor(() => expect(screen.queryByText(/27 polls/)).toBeNull(), { timeout: 4000 })
+  expect(screen.getAllByText(/29 polls/).length).toBeGreaterThan(3)
+})
+
 describe('Arbitrage Venue settings shortcut focuses its venue once (#3756)', () => {
   let statusReads
   let heldStatus

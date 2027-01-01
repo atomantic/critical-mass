@@ -23,11 +23,13 @@ import { useDraftConfig } from '../../hooks/useDraftConfig'
 import { useMutationLocks } from '../../hooks/useMutationLocks'
 import DestructiveConfirmation from '../ui/DestructiveConfirmation'
 import { useRealtimeConnection } from '../../hooks/useRealtimeConnection'
+import { useOwnedResource } from '../../hooks/useOwnedResource'
 import { apiGet, apiPost, apiPut, apiDelete, describeMutationFailure } from '../../utils/apiClient'
 import { formatOperatorErrorText } from '../../utils/formatOperatorError.mjs'
 import { useNotify } from '../useToast'
 import { Link } from '../../lib/router'
-import { alertPageUrl, useSentinelContext } from './SentinelContext'
+import { SENTINEL_EVENTS, alertPageUrl, useSentinelContext } from './SentinelContext'
+import { fetchAlertPages } from './fetchAlertPages'
 import SentinelProvider from './SentinelProvider'
 import {
   sentinel as sentinelSection,
@@ -227,18 +229,12 @@ function SentinelDashboardContent() {
   const [searchQuery, setSearchQuery] = useState('')
   const [sourceFilter, setSourceFilter] = useState('')
   const [categoryFilter, setCategoryFilter] = useState('')
-  const [serverAlerts, setServerAlerts] = useState(null)
-  const [serverSnapshot, setServerSnapshot] = useState(null)
-  const [serverTotal, setServerTotal] = useState(0)
-  const [serverTotalKnown, setServerTotalKnown] = useState(false)
-  const [serverLoading, setServerLoading] = useState(false)
   const [serverLoadingMore, setServerLoadingMore] = useState(false)
-  const [serverError, setServerError] = useState(null)
   const [focusedFeedName, setFocusedFeedName] = useState(null)
   const feedRowRefs = useRef(new Map())
+  const serverPagesRef = useRef({ key: '', pages: 1 })
   // Set by the Feed settings shortcut until its row has been focused.
   const pendingFeedFocusRef = useRef(false)
-  const serverFetchControllerRef = useRef(null)
   const serverLoadMoreControllerRef = useRef(null)
   const [polling, setPolling] = useState(false)
   const [pollIntervalError, setPollIntervalError] = useState('')
@@ -283,8 +279,7 @@ function SentinelDashboardContent() {
     return () => clearTimeout(timer)
   }, [searchInput, searchQuery])
 
-  const hasServerFilter = Boolean(searchQuery || sourceFilter || categoryFilter)
-  const hasAnyFilter = hasServerFilter || filter !== 'all'
+  const hasServerFilter = Boolean(searchQuery || sourceFilter || categoryFilter || filter !== 'all')
 
   const buildFilteredAlertsUrl = useCallback((offset = 0) => {
     const [path, query] = alertPageUrl(offset).split('?')
@@ -297,67 +292,56 @@ function SentinelDashboardContent() {
   }, [filter, searchQuery, sourceFilter, categoryFilter])
 
   const serverFilterKey = hasServerFilter ? buildFilteredAlertsUrl(0) : ''
-  const currentServerFilterRef = useRef(serverFilterKey)
-  useLayoutEffect(() => { currentServerFilterRef.current = serverFilterKey }, [serverFilterKey])
-  const fetchFilteredAlerts = useCallback(async () => {
-    if (!hasServerFilter || currentServerFilterRef.current !== serverFilterKey) return null
-    serverFetchControllerRef.current?.abort()
+
+  const cancelServerLoadMore = useCallback(() => {
     serverLoadMoreControllerRef.current?.abort()
     serverLoadMoreControllerRef.current = null
     setServerLoadingMore(false)
-    const controller = new AbortController()
-    serverFetchControllerRef.current = controller
-    setServerLoading(true)
-    setServerError(null)
-    try {
-      const result = await apiGet(buildFilteredAlertsUrl(0), { signal: controller.signal })
-      if (controller.signal.aborted || serverFetchControllerRef.current !== controller) return null
-      if (!result.ok || !Array.isArray(result.data?.items)) {
-        setServerError(result.error || 'Could not load alerts.')
-        return null
-      }
-      const items = result.data.items
-      const totalKnown = Number.isSafeInteger(result.data.total) && result.data.total >= items.length
-      setServerAlerts(items)
-      setServerSnapshot({ key: serverFilterKey, revision: result.data.alertRevision, epoch: result.data.alertEpoch })
-      setServerTotal(totalKnown ? result.data.total : items.length)
-      setServerTotalKnown(totalKnown)
-      setServerError(null)
-      return result.data
-    } catch (error) {
-      if (error?.name !== 'AbortError' && !controller.signal.aborted && serverFetchControllerRef.current === controller) {
-        setServerError(error?.message || 'Could not load alerts.')
-      }
-      return null
-    } finally {
-      if (serverFetchControllerRef.current === controller) {
-        serverFetchControllerRef.current = null
-        setServerLoading(false)
-      }
-    }
-  }, [hasServerFilter, buildFilteredAlertsUrl, serverFilterKey])
+  }, [])
+  useEffect(() => cancelServerLoadMore, [serverFilterKey, cancelServerLoadMore])
 
-  useEffect(() => {
-    if (!hasServerFilter) {
-      serverFetchControllerRef.current?.abort()
-      serverFetchControllerRef.current = null
-      serverLoadMoreControllerRef.current?.abort()
-      serverLoadMoreControllerRef.current = null
-      setServerAlerts(null)
-      setServerSnapshot(null)
-      setServerTotal(0)
-      setServerTotalKnown(false)
-      setServerError(null)
-      setServerLoading(false)
-      setServerLoadingMore(false)
-      return undefined
+  const {
+    data: serverData,
+    error: serverError,
+    loading: serverLoading,
+    reload: reloadFilteredAlerts,
+    setData: setServerData,
+  } = useOwnedResource(
+    options => {
+      cancelServerLoadMore()
+      if (serverPagesRef.current.key !== serverFilterKey) serverPagesRef.current = { key: serverFilterKey, pages: 1 }
+      // A live re-read covers every page already added with Load more.
+      return fetchAlertPages(options, serverPagesRef.current.pages, buildFilteredAlertsUrl)
+    },
+    {
+      key: serverFilterKey,
+      enabled: hasServerFilter,
+      // A dismiss or clear elsewhere reports only `sentinel:status`, so follow
+      // it too when it names a revision this list has not read.
+      events: SENTINEL_EVENTS,
+      rooms: ['sentinel'],
+      filter: payload => !Number.isInteger(payload?.alertRevision)
+        || payload.alertRevision !== serverData?.snapshotRevision
+        || payload.alertEpoch !== serverData?.snapshotEpoch,
+      minIntervalMs: 2000,
+      refreshOnFocus: false,
+      errorMessage: 'Could not load alerts.',
+      onData: result => { serverPagesRef.current.pages = result.loadedPages },
+    },
+  )
+  const serverAlerts = serverData?.items ?? null
+  const serverTotal = serverData?.total ?? 0
+  const serverTotalKnown = serverData?.totalKnown === true
+
+  // A finished mutation updates the filtered list that is now on screen. With
+  // nothing loaded yet, read again so the pending read is not left unfinished.
+  const updateServerAlertsRef = useRef(null)
+  useLayoutEffect(() => {
+    updateServerAlertsRef.current = update => {
+      if (serverData) setServerData(prev => prev && update(prev))
+      else reloadFilteredAlerts()
     }
-    fetchFilteredAlerts()
-    return () => {
-      serverFetchControllerRef.current?.abort()
-      serverLoadMoreControllerRef.current?.abort()
-    }
-  }, [hasServerFilter, fetchFilteredAlerts])
+  })
 
   useEffect(() => {
     if (activeTab !== 'settings' || !focusedFeedName || !pendingFeedFocusRef.current) return
@@ -387,10 +371,9 @@ function SentinelDashboardContent() {
     && status.alertEpoch !== alertSnapshotEpoch
   const unknownAlertTotal = !alertTotalKnown || totalMismatch || revisionMismatch || epochMismatch
   const searchPending = searchInput.trim() !== searchQuery
-  const serverFilterCurrent = serverSnapshot?.key === serverFilterKey
-  const filterPending = searchPending || (hasServerFilter && !serverFilterCurrent)
+  const filterPending = searchPending || (hasServerFilter && !serverData)
   const effectiveAlerts = filterPending ? null : (hasServerFilter ? serverAlerts : allAlerts)
-  const filterMutationBlocked = filterPending || (hasServerFilter && (serverLoading || serverLoadingMore || Boolean(serverError)))
+  const filterMutationBlocked = filterPending || (hasServerFilter && (serverLoadingMore || Boolean(serverError)))
   const effectiveTotal = hasServerFilter ? serverTotal : alertTotal
   const effectiveUnknownTotal = hasServerFilter ? !serverTotalKnown : unknownAlertTotal
   const effectiveError = hasServerFilter ? serverError : alertsError
@@ -398,26 +381,18 @@ function SentinelDashboardContent() {
   const effectiveLoadingMore = hasServerFilter ? serverLoadingMore : loadingMore
   const partialAlerts = effectiveAlerts !== null && (effectiveUnknownTotal || effectiveTotal > effectiveAlerts.length)
   // Dismissed alerts drop out of the primary feed; one collapsed toggle brings them back.
-  const { filteredAlerts, activeAlerts, dismissedAlerts } = useMemo(() => {
+  const { activeAlerts, dismissedAlerts } = useMemo(() => {
     if (!effectiveAlerts) {
-      return { filteredAlerts: null, activeAlerts: null, dismissedAlerts: null }
+      return { activeAlerts: null, dismissedAlerts: null }
     }
     const nextActive = []
     const nextDismissed = []
-    const nextFiltered = filter === 'all' ? effectiveAlerts : []
-    for (let i = 0; i < effectiveAlerts.length; i += 1) {
-      const alert = effectiveAlerts[i]
-      if (filter !== 'all' && alert.severity !== filter) continue
-      if (filter !== 'all') nextFiltered.push(alert)
+    for (const alert of effectiveAlerts) {
       if (alert.dismissed) nextDismissed.push(alert)
       else nextActive.push(alert)
     }
-    return {
-      filteredAlerts: nextFiltered,
-      activeAlerts: nextActive,
-      dismissedAlerts: nextDismissed,
-    }
-  }, [effectiveAlerts, filter])
+    return { activeAlerts: nextActive, dismissedAlerts: nextDismissed }
+  }, [effectiveAlerts])
 
   // `throwOnError` lets a confirmation dialog own the failure message instead of a toast.
   const request = useCallback(async (label, send, { throwOnError = false } = {}) => {
@@ -429,8 +404,8 @@ function SentinelDashboardContent() {
     return false
   }, [notify])
 
-  const refreshFilteredRef = useRef(fetchFilteredAlerts)
-  useLayoutEffect(() => { refreshFilteredRef.current = fetchFilteredAlerts }, [fetchFilteredAlerts])
+  const refreshFilteredRef = useRef(reloadFilteredAlerts)
+  useLayoutEffect(() => { refreshFilteredRef.current = reloadFilteredAlerts }, [reloadFilteredAlerts])
 
   const handleForcePoll = async () => {
     setPolling(true)
@@ -458,7 +433,7 @@ function SentinelDashboardContent() {
     return runLocked(`dismiss:${alertId}`, async () => {
     if (await request('Could not dismiss alert', () => apiPost(`/api/sentinel/dismiss/${alertId}`))) {
       setAlerts(prev => prev?.map(a => a.id === alertId ? { ...a, dismissed: true } : a))
-      setServerAlerts(prev => prev?.map(a => a.id === alertId ? { ...a, dismissed: true } : a))
+      updateServerAlertsRef.current(prev => ({ ...prev, items: prev.items.map(a => a.id === alertId ? { ...a, dismissed: true } : a) }))
       fetchStatus()
     }
   })
@@ -474,7 +449,7 @@ function SentinelDashboardContent() {
       if (await request('Could not dismiss alerts', () => apiPost('/api/sentinel/dismiss-all', { ids }))) {
         const dismissedSet = new Set(ids)
         setAlerts(prev => prev?.map(a => (dismissedSet.has(a.id) ? { ...a, dismissed: true } : a)))
-        setServerAlerts(prev => prev?.map(a => (dismissedSet.has(a.id) ? { ...a, dismissed: true } : a)))
+        updateServerAlertsRef.current(prev => ({ ...prev, items: prev.items.map(a => (dismissedSet.has(a.id) ? { ...a, dismissed: true } : a)) }))
         fetchStatus()
       }
     } finally {
@@ -490,11 +465,10 @@ function SentinelDashboardContent() {
       ...(revision !== null && epoch && { expectedRevision: revision, expectedEpoch: epoch }),
       ...(ids && { expectedIds: ids }),
     } }), { throwOnError: true })
-    serverFetchControllerRef.current?.abort()
-    serverLoadMoreControllerRef.current?.abort()
+    cancelServerLoadMore()
+    serverPagesRef.current.pages = 1
     setAlerts([])
-    setServerAlerts(prev => (prev ? [] : prev))
-    setServerTotal(0)
+    updateServerAlertsRef.current(prev => ({ ...prev, items: [], total: 0 }))
     fetchStatus()
   }
 
@@ -666,10 +640,10 @@ function SentinelDashboardContent() {
   const handleLoadMore = async () => {
     if (hasServerFilter) {
       if (serverError) {
-        await fetchFilteredAlerts()
+        await reloadFilteredAlerts()
         return
       }
-      if (filterMutationBlocked || serverLoadMoreControllerRef.current || !serverAlerts) return
+      if (filterMutationBlocked || serverLoading || serverLoadMoreControllerRef.current || !serverAlerts) return
       const controller = new AbortController()
       serverLoadMoreControllerRef.current = controller
       setServerLoadingMore(true)
@@ -680,23 +654,27 @@ function SentinelDashboardContent() {
           notify('error', `Could not load more alerts: ${result.error || 'Request failed'}`)
           return
         }
-        if ((Number.isInteger(serverSnapshot?.revision) || Number.isInteger(result.data.alertRevision))
-          && serverSnapshot?.revision !== result.data.alertRevision
-          || (typeof serverSnapshot?.epoch === 'string' || typeof result.data.alertEpoch === 'string')
-          && serverSnapshot?.epoch !== result.data.alertEpoch) {
-          await fetchFilteredAlerts()
+        if ((Number.isInteger(serverData.snapshotRevision) || Number.isInteger(result.data.alertRevision))
+          && serverData.snapshotRevision !== result.data.alertRevision
+          || (typeof serverData.snapshotEpoch === 'string' || typeof result.data.alertEpoch === 'string')
+          && serverData.snapshotEpoch !== result.data.alertEpoch) {
+          await reloadFilteredAlerts()
           return
         }
         const items = result.data.items
-        setServerAlerts(prev => {
+        if (items.length > 0) serverPagesRef.current.pages += 1
+        setServerData(prev => {
           const merged = new Map()
-          for (const alert of (prev || [])) merged.set(alert.id, alert)
+          for (const alert of (prev?.items || [])) merged.set(alert.id, alert)
           for (const alert of items) merged.set(alert.id, alert)
           const next = [...merged.values()]
           const validTotal = Number.isSafeInteger(result.data.total) && result.data.total >= next.length
-          setServerTotal(validTotal ? result.data.total : Math.max(serverTotal, next.length))
-          setServerTotalKnown(validTotal)
-          return next
+          return {
+            ...prev,
+            items: next,
+            total: validTotal ? result.data.total : Math.max(prev?.total ?? 0, next.length),
+            totalKnown: validTotal,
+          }
         })
       } catch (error) {
         if (error?.name !== 'AbortError' && !controller.signal.aborted && serverLoadMoreControllerRef.current === controller) {
@@ -722,7 +700,7 @@ function SentinelDashboardContent() {
 
   const handleReloadCoverage = async () => {
     if (hasServerFilter) {
-      await fetchFilteredAlerts()
+      await reloadFilteredAlerts()
       return
     }
     await fetchStatus()
@@ -1043,7 +1021,7 @@ function SentinelDashboardContent() {
                   onChange={setCategoryFilter}
                   options={categoryOptions}
                 />
-                {hasAnyFilter && (
+                {hasServerFilter && (
                   <Button
                     onClick={handleResetFilters}
                     variant="quiet"
@@ -1064,7 +1042,7 @@ function SentinelDashboardContent() {
                     touchTarget="always"
                     className="shrink-0"
                   >
-                    {hasAnyFilter
+                    {hasServerFilter
                       ? `Dismiss matching (${activeAlerts.length})`
                       : partialAlerts
                         ? `Dismiss loaded (${activeAlerts.length})`
@@ -1083,22 +1061,20 @@ function SentinelDashboardContent() {
               <RetryBanner
                 variant="inline"
                 className="justify-between mb-3"
-                message={filteredAlerts ? `${effectiveError} Showing the last loaded alerts.` : effectiveError}
-                onRetry={hasServerFilter ? fetchFilteredAlerts : fetchAlerts}
+                message={activeAlerts ? `${effectiveError} Showing the last loaded alerts.` : effectiveError}
+                onRetry={hasServerFilter ? reloadFilteredAlerts : fetchAlerts}
                 touchTarget="always"
                 size="compact"
               />
             )}
-            {!filteredAlerts ? (
+            {!activeAlerts ? (
               !effectiveError && <LoadingState className="text-center py-8" />
             ) : activeAlerts.length === 0 ? (
               partialAlerts ? (
                 <EmptyState
                   title={hasServerFilter
                     ? 'No undismissed matching alerts in loaded results'
-                    : filter === 'all'
-                      ? 'No undismissed alerts in loaded results'
-                      : `No undismissed ${filter} alerts in loaded results`}
+                    : 'No undismissed alerts in loaded results'}
                   description={effectiveUnknownTotal
                     ? 'The total is unavailable or changed. Reload alerts to check remaining results.'
                     : 'More alerts are available. Load more to check the remaining results.'}
@@ -1111,18 +1087,10 @@ function SentinelDashboardContent() {
                   onAction={handleResetFilters}
                 />
               ) : allAlerts.length > 0 ? (
-                filter === 'all' ? (
-                  <EmptyState
-                    title="No undismissed alerts"
-                    description="All alerts have been dismissed."
-                  />
-                ) : (
-                  <EmptyState
-                    title={dismissedAlerts.length > 0 ? `No undismissed ${filter} alerts.` : `No ${filter} alerts.`}
-                    actionLabel="Show all alerts"
-                    onAction={handleResetFilters}
-                  />
-                )
+                <EmptyState
+                  title="No undismissed alerts"
+                  description="All alerts have been dismissed."
+                />
               ) : feeds.length === 0 ? (
                 <EmptyState
                   title="No alerts yet"
@@ -1147,7 +1115,7 @@ function SentinelDashboardContent() {
                 />
               )
             ) : (
-              <PanelErrorBoundary title="Undismissed alerts" resetKeys={[filter, searchQuery, sourceFilter, categoryFilter, activeTab]} onRetry={hasServerFilter ? fetchFilteredAlerts : fetchAlerts}>
+              <PanelErrorBoundary title="Undismissed alerts" resetKeys={[filter, searchQuery, sourceFilter, categoryFilter, activeTab]} onRetry={hasServerFilter ? reloadFilteredAlerts : fetchAlerts}>
                 <VirtualizedList items={activeAlerts} renderItem={renderAlertCard} ariaLabel="Undismissed alerts" />
               </PanelErrorBoundary>
             )}
@@ -1164,7 +1132,7 @@ function SentinelDashboardContent() {
                   {showDismissed ? 'Hide' : 'Show'} {plural(dismissedAlerts.length, partialAlerts ? 'loaded dismissed alert' : 'dismissed alert')}
                 </Button>
                 {showDismissed && (
-                  <PanelErrorBoundary title="Dismissed alerts" compact resetKeys={[filter, searchQuery, sourceFilter, categoryFilter, activeTab, showDismissed]} onRetry={hasServerFilter ? fetchFilteredAlerts : fetchAlerts}>
+                  <PanelErrorBoundary title="Dismissed alerts" compact resetKeys={[filter, searchQuery, sourceFilter, categoryFilter, activeTab, showDismissed]} onRetry={hasServerFilter ? reloadFilteredAlerts : fetchAlerts}>
                     <VirtualizedList items={dismissedAlerts} renderItem={renderAlertCard} ariaLabel="Dismissed alerts" />
                   </PanelErrorBoundary>
                 )}

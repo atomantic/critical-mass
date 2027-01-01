@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { fireEvent, screen } from '@testing-library/react'
+import { fireEvent, screen, waitFor } from '@testing-library/react'
 import { renderWithToasts as render } from './renderWithToasts'
 import SentinelDashboard from '../src/components/sentinel/Dashboard.jsx'
 import { jsonReply, mockApi } from './fixtures/vitestApi'
@@ -107,7 +107,7 @@ describe('Sentinel dashboard Force Poll', () => {
     expect(statusCallsAfter).toBe(statusCallsBefore)
   })
 
-  it('opens Clear all confirmation using loaded allAlerts without extra /api/sentinel/alerts requests', async () => {
+  it('opens Clear all confirmation using loaded allAlerts without extra unfiltered alert requests', async () => {
     const seededAlerts = [
       { id: 'c1', severity: 'critical', title: 'Critical 1', dismissed: false },
       { id: 'w1', severity: 'warning', title: 'Warning 1', dismissed: false },
@@ -115,12 +115,15 @@ describe('Sentinel dashboard Force Poll', () => {
     ]
     const api = mockApi([
       'GET /api/sentinel/alerts?limit=50',
+      'GET /api/sentinel/alerts?limit=50&severity=critical',
       'GET /api/sentinel/status',
     ], async (url) => {
       if (url === '/api/sentinel/status') {
         return jsonReply({ running: true, config: { ...baseConfig, enabled: true } })
       }
-      return jsonReply({ items: seededAlerts, total: seededAlerts.length })
+      const severity = new URL(url, 'http://localhost').searchParams.get('severity')
+      const items = severity ? seededAlerts.filter(a => a.severity === severity) : seededAlerts
+      return jsonReply({ items, total: items.length })
     })
 
     render(<SentinelDashboard />)
@@ -128,14 +131,17 @@ describe('Sentinel dashboard Force Poll', () => {
 
     // Filter down to critical only; Clear all must still count all 3 alerts and 2 undismissed.
     fireEvent.change(screen.getByRole('combobox', { name: 'Alert filter' }), { target: { value: 'critical' } })
-    const alertCallsBefore = api.calls.filter(c => new URL(c.url).pathname === '/api/sentinel/alerts').length
+    await waitFor(() => expect(screen.queryByText('Warning 1')).toBeNull())
+    await screen.findByText('Critical 1')
+    const unfilteredCalls = () => api.calls.filter(c => new URL(c.url).search === '?limit=50').length
+    const alertCallsBefore = unfilteredCalls()
     expect(alertCallsBefore).toBe(1)
 
     fireEvent.click(screen.getByRole('button', { name: 'Clear all alerts' }))
 
     expect(await screen.findByRole('heading', { name: 'Clear all 3 alerts?' })).toBeTruthy()
     expect(screen.getByText(/including 2 undismissed/)).toBeTruthy()
-    const alertCallsAfter = api.calls.filter(c => new URL(c.url).pathname === '/api/sentinel/alerts').length
+    const alertCallsAfter = unfilteredCalls()
     expect(alertCallsAfter).toBe(alertCallsBefore)
   })
 

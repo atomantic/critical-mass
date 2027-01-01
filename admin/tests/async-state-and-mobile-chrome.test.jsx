@@ -272,6 +272,7 @@ describe('SentinelDashboard skeletons, filter reset, and wrap-safe metrics', () 
     mockApi([
       'GET /api/sentinel/status',
       'GET /api/sentinel/alerts?limit=50',
+      'GET /api/sentinel/alerts?limit=50&severity=critical',
     ], async (url) => {
       if (url === '/api/sentinel/status') {
         return jsonReply({
@@ -289,6 +290,7 @@ describe('SentinelDashboard skeletons, filter reset, and wrap-safe metrics', () 
           },
         })
       }
+      if (url.includes('severity=critical')) return jsonReply({ items: [], total: 0 })
       return jsonReply({
         items: [{ id: 'a1', severity: 'info', title: 'Market update', source: 'CoinDesk', dismissed: false }],
         total: 1,
@@ -302,7 +304,7 @@ describe('SentinelDashboard skeletons, filter reset, and wrap-safe metrics', () 
     expect(pollsMetric.parentElement.className).not.toContain('space-x-4')
 
     fireEvent.change(screen.getByLabelText('Alert filter'), { target: { value: 'critical' } })
-    expect(screen.getByText('No critical alerts.')).toBeTruthy()
+    expect(await screen.findByText('No matching alerts.')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Show all alerts' }))
     expect(await screen.findByText('Market update')).toBeTruthy()
   })

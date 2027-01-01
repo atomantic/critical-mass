@@ -58,28 +58,31 @@ describe('Sentinel dashboard failed reads', () => {
     expect(screen.queryByText(/No alerts yet/)).toBeNull()
   })
 
-  it('filters alerts client-side without any network request', async () => {
+  it('reads a severity filter from the server and reports an empty answer as no matching alerts', async () => {
+    const items = [
+      { id: 'a', severity: 'info', title: 'Info alert' },
+      { id: 'c', severity: 'critical', title: 'Critical alert' },
+    ]
     mockApi([
       'GET /api/sentinel/alerts?limit=50',
+      'GET /api/sentinel/alerts?limit=50&severity=critical',
+      'GET /api/sentinel/alerts?limit=50&severity=warning',
       'GET /api/sentinel/status',
     ], (url) => {
       if (url === '/api/sentinel/status') return Promise.resolve(ok(sentinelStatus))
-      return Promise.resolve(ok({ items: [
-        { id: 'a', severity: 'info', title: 'Info alert' },
-        { id: 'c', severity: 'critical', title: 'Critical alert' },
-      ], total: 2 }))
+      const severity = new URL(url, 'http://localhost').searchParams.get('severity')
+      const matching = severity ? items.filter(item => item.severity === severity) : items
+      return Promise.resolve(ok({ items: matching, total: matching.length }))
     })
     render(<SentinelDashboard />)
     await screen.findByText('Critical alert')
-    const calls = fetch.mock.calls.length
 
     fireEvent.change(screen.getByRole('combobox', { name: 'Alert filter' }), { target: { value: 'critical' } })
+    await screen.findByRole('button', { name: 'Dismiss matching (1)' })
     expect(screen.queryByText('Info alert')).toBeNull()
-    expect(screen.getByText('Critical alert')).toBeTruthy()
-    expect(fetch.mock.calls.length).toBe(calls)
 
     fireEvent.change(screen.getByRole('combobox', { name: 'Alert filter' }), { target: { value: 'warning' } })
-    expect(screen.getByText('No warning alerts.')).toBeTruthy()
+    expect(await screen.findByText('No matching alerts.')).toBeTruthy()
     expect(screen.queryByText(/No alerts yet/)).toBeNull()
   })
 })

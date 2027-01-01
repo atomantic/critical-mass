@@ -585,6 +585,7 @@ describe('Sentinel partial snapshots and active-window changes', () => {
       'GET /api/sentinel/status',
       'GET /api/sentinel/alerts?limit=50',
       'GET /api/sentinel/alerts?limit=50&offset=50',
+      'GET /api/sentinel/alerts?limit=50&severity=critical',
       'POST /api/sentinel/dismiss-all',
     ], async (url, options) => {
       if (url === '/api/sentinel/status') return jsonReply({
@@ -598,6 +599,7 @@ describe('Sentinel partial snapshots and active-window changes', () => {
         dismissed = true
         return jsonReply({ success: true, dismissed: 50 })
       }
+      if (url.includes('severity=critical')) return jsonReply({ items: [critical], total: 1, limit: 50, offset: 0 })
       return jsonReply({
         items: url.includes('offset=50') ? [critical]
           : Array.from({ length: 50 }, (_, i) => ({
@@ -616,8 +618,9 @@ describe('Sentinel partial snapshots and active-window changes', () => {
     expect(screen.getByText('Showing 50 of 51 alerts')).toBeTruthy()
     expect(within(screen.getByTestId('alert-banner-slot')).getByRole('alert').textContent).toContain('1 critical alert')
     fireEvent.change(screen.getByLabelText('Alert filter'), { target: { value: 'critical' } })
-    expect(screen.getByText('No undismissed critical alerts in loaded results')).toBeTruthy()
-    expect(screen.queryByText('No critical alerts.')).toBeNull()
+    // The severity filter is read from the server, so it finds the older alert.
+    await screen.findByRole('heading', { name: 'Older critical' })
+    expect(screen.queryByRole('heading', { name: 'Warning 0' })).toBeNull()
 
     fireEvent.change(screen.getByLabelText('Alert filter'), { target: { value: 'all' } })
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss loaded (50)' }))
@@ -717,8 +720,10 @@ describe('Sentinel partial snapshots and active-window changes', () => {
     const api = mockApi([
       'GET /api/sentinel/status',
       'GET /api/sentinel/alerts?limit=50',
+      'GET /api/sentinel/alerts?limit=50&severity=critical',
     ], async url => {
       if (url === '/api/sentinel/status') return jsonReply({ running: true, config: baseConfig })
+      if (url.includes('severity=critical')) return jsonReply({ items: [], total: 0, limit: 50, offset: 0 })
       return jsonReply({
         items: [{ id: 'w1', severity: 'warning', title: 'Loaded warning', detectedAt: now, dismissed: false }],
         total, limit: 50, offset: 0,
@@ -728,11 +733,8 @@ describe('Sentinel partial snapshots and active-window changes', () => {
     await screen.findByRole('heading', { name: 'Loaded warning' })
     expect(screen.getByRole('button', { name: 'Dismiss loaded (1)' })).toBeTruthy()
     fireEvent.change(screen.getByLabelText('Alert filter'), { target: { value: 'critical' } })
-    expect(screen.getByText('No undismissed critical alerts in loaded results')).toBeTruthy()
-    if (total === undefined) {
-      expect(screen.getByRole('button', { name: 'Reload alerts' })).toBeTruthy()
-      expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull()
-    }
+    // The filtered view is complete and empty; it still says nothing about the other severities.
+    await screen.findByText('No matching alerts.')
     fireEvent.click(screen.getByRole('button', { name: 'Clear all alerts' }))
     await screen.findByText('Unable to load alerts. Please try again before clearing them.')
     expect(screen.queryByRole('dialog')).toBeNull()

@@ -3,7 +3,7 @@ import { isActiveSentinelAlert, SENTINEL_ACTIVE_WINDOW_MS } from '../../../../sh
 import { useOwnedResource } from '../../hooks/useOwnedResource'
 import { getRealtimeClient } from '../../lib/realtime'
 import { apiGet } from '../../utils/apiClient'
-import { loadAlertPages } from '../../utils/pagedAlerts'
+import { fetchAlertPages } from './fetchAlertPages'
 import {
   ACTIVE_BANNER_ALERTS_URL,
   ACTIVE_CRITICAL_BANNER_ALERTS_URL,
@@ -69,59 +69,6 @@ const computeDerivedBannerCounts = (derived, statusData) => {
     totalCount: Math.max(statusCritical + statusWarning, criticalCount + warningCount, derived.length),
     criticalCount,
     warningCount,
-  }
-}
-
-async function fetchAlertPages(options, pageCount) {
-  let totalKnown = false
-  let total = 0
-  let firstRevision = null
-  let firstEpoch = null
-  let snapshotRevision = null
-  let snapshotEpoch = null
-
-  const loaded = await loadAlertPages({
-    pageUrl: alertPageUrl,
-    pageCount,
-    requestOptions: options,
-    validatePage: (result) => (
-      result.ok && Array.isArray(result.data?.items)
-        ? result
-        : { ...result, ok: false }
-    ),
-    getTotal: (data, items) => {
-      totalKnown = Number.isSafeInteger(data.total) && data.total >= items.length
-      total = totalKnown ? data.total : items.length
-      return total
-    },
-    onFirstPage: (data) => {
-      firstRevision = Number.isSafeInteger(data.alertRevision) ? data.alertRevision : null
-      firstEpoch = typeof data.alertEpoch === 'string' ? data.alertEpoch : null
-      snapshotRevision = firstRevision
-      snapshotEpoch = firstEpoch
-    },
-    onPage: (data) => {
-      if (data.total !== total) totalKnown = false
-      const revision = Number.isSafeInteger(data.alertRevision) ? data.alertRevision : null
-      const epoch = typeof data.alertEpoch === 'string' ? data.alertEpoch : null
-      if (revision !== firstRevision || epoch !== firstEpoch) {
-        totalKnown = false
-        snapshotRevision = null
-        snapshotEpoch = null
-      }
-    },
-  })
-  if (!loaded.ok) return loaded
-  return {
-    ok: true,
-    data: {
-      items: loaded.data.items,
-      total: loaded.data.total,
-      totalKnown,
-      snapshotRevision,
-      snapshotEpoch,
-      loadedPages: loaded.data.loadedPages,
-    },
   }
 }
 
