@@ -12,7 +12,7 @@ import SegmentedControl from './ui/SegmentedControl'
 import { useTablePagination, TablePaginationNav } from './ui/TablePagination'
 import { FormCheckbox, FormInput, FormSelect } from './ui/FormControls'
 import { useDraftConfig } from '../hooks/useDraftConfig'
-import { useContext, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { RouterContext } from '../lib/routerContext'
 import { Link } from '../lib/router'
 import { formatBytes, formatDateTime } from '../utils/format.mjs'
@@ -618,7 +618,7 @@ function BackupRestore() {
     setSelectedFund(prev => (prev === next.fund ? prev : next.fund))
   }, [router, router?.location.search])
 
-  const syncSearchParams = (nextTab, nextFund) => {
+  const syncSearchParams = useCallback((nextTab, nextFund) => {
     if (!router) return
     const params = new URLSearchParams(router.location.search)
     if (nextTab && nextTab !== 'snapshots') params.set('tab', nextTab)
@@ -631,12 +631,12 @@ function BackupRestore() {
     if (nextUrl !== currentUrl) {
       router.navigate(nextUrl, { replace: true, skipBlocker: true })
     }
-  }
+  }, [router])
 
-  const handleTabChange = (nextTab) => {
+  const handleTabChange = useCallback((nextTab) => {
     setActiveTab(nextTab)
     syncSearchParams(nextTab, selectedFund)
-  }
+  }, [selectedFund, syncSearchParams])
 
   const handleFundChange = (nextFund) => {
     setSelectedFund(nextFund)
@@ -1093,27 +1093,7 @@ function BackupRestore() {
     || fundStatePreview.restorable === false
     || Boolean(fundStatePreview.blocked)
 
-  // The full-page screens are only for a page with no data yet, so a reload
-  // never unmounts the page in the middle of an action.
-  if (!config && error) {
-    return (
-      <SettingsPageLayout title="Backups">
-        <RetryBanner variant="page" className="h-32" message={error} onRetry={reload} retrying={loading} size="md" />
-      </SettingsPageLayout>
-    )
-  }
-
-  if (!config) {
-    return (
-      <SettingsPageLayout title="Backups">
-        <div className="flex items-center justify-center h-32">
-          <LoadingState />
-        </div>
-      </SettingsPageLayout>
-    )
-  }
-
-  const workspaceTabs = [
+  const workspaceTabs = useMemo(() => [
     {
       id: 'snapshots',
       label: 'Fund-State Snapshots',
@@ -1141,7 +1121,27 @@ function BackupRestore() {
         ? { label: 'Unsaved', tone: 'warning', ariaLabel: 'Unsaved settings changes' }
         : undefined,
     },
-  ]
+  ], [fundStateBackups.length, backups.length, dirty])
+
+  // The full-page screens are only for a page with no data yet, so a reload
+  // never unmounts the page in the middle of an action.
+  if (!config && error) {
+    return (
+      <SettingsPageLayout title="Backups">
+        <RetryBanner variant="page" className="h-32" message={error} onRetry={reload} retrying={loading} size="md" />
+      </SettingsPageLayout>
+    )
+  }
+
+  if (!config) {
+    return (
+      <SettingsPageLayout title="Backups">
+        <div className="flex items-center justify-center h-32">
+          <LoadingState />
+        </div>
+      </SettingsPageLayout>
+    )
+  }
 
   const renderLockNotice = () => lockNotice && (
     <StatusBadge

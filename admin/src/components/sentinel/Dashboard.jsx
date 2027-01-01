@@ -837,7 +837,8 @@ function SentinelDashboardContent({ funds = EMPTY_FUNDS }) {
   const failedFeeds = new Map((status?.failedFeedDetails || []).map(f => [f.feed, f.category]))
   const activeAlertCount = status?.activeAlerts || 0
   const failedFeedCount = status?.failedFeeds || 0
-  const sentinelTabs = [
+  const feedsUnavailable = status?.feedState === 'unavailable'
+  const sentinelTabs = useMemo(() => [
     {
       id: 'alerts',
       label: 'Alerts',
@@ -853,12 +854,12 @@ function SentinelDashboardContent({ funds = EMPTY_FUNDS }) {
         : failedFeedCount > 0
           ? {
             count: failedFeedCount,
-            tone: status?.feedState === 'unavailable' ? 'error' : 'warning',
+            tone: feedsUnavailable ? 'error' : 'warning',
             ariaLabel: plural(failedFeedCount, 'failed feed'),
           }
           : null,
     },
-  ]
+  ], [activeAlertCount, settingsDirty, failedFeedCount, feedsUnavailable])
 
   const renderAlertCard = (alert) => {
     const feedEntry = alert.source ? feedsByName.get(String(alert.source).trim().toLowerCase()) : null
