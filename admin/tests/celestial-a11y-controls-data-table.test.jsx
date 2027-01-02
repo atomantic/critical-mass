@@ -404,12 +404,19 @@ describe('CelestialVisualization and Systems integration', () => {
     expect(sceneCalls.at(-1).activeBodyId).toBe('body-sun')
   })
 
-  it('pauses showcase and all TierPreview canvases on /systems via shared MotionPauseButton and exposes data table', () => {
+  it('pauses showcase and engaged TierPreview canvases on /systems via shared MotionPauseButton and exposes data table', () => {
     const { container } = render(<Systems />)
 
     const frameloops = () => screen.getAllByTestId('canvas-host').map(host => host.dataset.frameloop)
     expect(frameloops().length).toBeGreaterThanOrEqual(10)
-    expect(new Set(frameloops())).toEqual(new Set(['always']))
+    // Top showcase animates while idle Body Types cards stay demand-rendered.
+    expect(frameloops()[0]).toBe('always')
+    expect(new Set(frameloops().slice(1))).toEqual(new Set(['demand']))
+
+    // Hovering a TierPreview card promotes only that card to always.
+    const sunPreview = screen.getByRole('img', { name: 'sun body preview' })
+    fireEvent.pointerEnter(sunPreview.closest('.bg-gray-800'))
+    expect(within(sunPreview).getByTestId('canvas-host').dataset.frameloop).toBe('always')
 
     const pauseBtn = screen.getByRole('button', { name: 'Pause motion' })
     expect(pauseBtn.getAttribute('aria-pressed')).toBe('false')

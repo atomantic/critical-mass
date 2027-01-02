@@ -21,6 +21,7 @@ import { RouterContext } from '../lib/routerContext'
 import { getRealtimeClient, subscribeToReconnect } from '../lib/realtime'
 import { ExternalLink } from './icons'
 import { updateFundStatus, useFundStatus } from '../hooks/useFundStatus'
+import usePreviewEngagement from '../hooks/usePreviewEngagement'
 import { fieldValue } from '../utils/regimeFieldValue.mjs'
 import { getBaseCurrency, getQuoteCurrency } from '../utils/productId.mjs'
 import ClosedFundCard from './ClosedFundCard'
@@ -1702,11 +1703,14 @@ const FundCard = memo(function FundCard({
   const selectionDisabledReason = !selectable
     ? getFundSelectionDisabledReason(card, { pendingAction, selectionDisabled })
     : undefined
+  const hasCelestial = Boolean(card.celestial?.bodies?.length)
+  const { engaged: cardEngaged, engagementProps: cardEngagementProps, reset: resetCardEngagement } = usePreviewEngagement(hasCelestial)
 
   return (
     <Card
       border={selected ? 'border-blue-500/80' : (card.stale ? 'border-amber-700/80' : 'border-gray-700')}
       className="transition-colors block"
+      {...cardEngagementProps}
     >
       {/* Header: checkbox + icon + name + pair + badges */}
       <div className="flex items-center gap-2 mb-3">
@@ -1765,7 +1769,7 @@ const FundCard = memo(function FundCard({
         <FleetTriageBadges card={card} />
       </div>
 
-      {card.celestial?.bodies?.length > 0 && (
+      {hasCelestial && (
         <div className="mb-3">
           <PanelErrorBoundary title="Celestial visualization">
             <Suspense fallback={<CelestialLoadingShell compact />}>
@@ -1777,6 +1781,8 @@ const FundCard = memo(function FundCard({
                 quoteCurrency={card.quoteCurrency}
                 livePrice={celestialPrice}
                 compact
+                engaged={cardEngaged}
+                onInactive={resetCardEngagement}
               />
             </Suspense>
           </PanelErrorBoundary>

@@ -9,11 +9,11 @@ const COMPACT_DPR = [1, 1]
 const DEFAULT_GL = { antialias: false, alpha: false }
 const COMPACT_GL = { antialias: false, alpha: false, powerPreference: 'low-power' }
 
-export default function CelestialCanvas({ label, describedBy, frameloop, canvasActive, bodies, buyOrders, maxUsdcDeployed, baseCurrency, quoteCurrency, motionPaused, compact = false, livePrice, onBodySelect, controlsRef, activeBodyId, onActiveBodyChange }) {
+export default function CelestialCanvas({ label, describedBy, frameloop = 'always', canvasActive, bodies, buyOrders, maxUsdcDeployed, baseCurrency, quoteCurrency, motionPaused, compact = false, livePrice, onBodySelect, controlsRef, activeBodyId, onActiveBodyChange }) {
   // R3F forwards unknown props to its wrapper div. Name the actual canvas.
   const canvasRef = useRef(null)
   const { contextLost, canvasKey, attachCanvas, reloadCanvas } = useWebGLContextRecovery()
-  const paused = motionPaused || !canvasActive
+  const paused = motionPaused || !canvasActive || frameloop !== 'always'
 
   useEffect(() => {
     canvasRef.current?.setAttribute('aria-label', label)

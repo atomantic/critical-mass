@@ -6,6 +6,7 @@ import { Suspense, useCallback, useEffect, useId, useRef, useState } from 'react
 import { Canvas, useThree } from '@react-three/fiber'
 import useCanvasActive from '../hooks/useCanvasActive'
 import useMotionPaused from '../hooks/useMotionPaused'
+import usePreviewEngagement from '../hooks/usePreviewEngagement'
 import useWebGLContextRecovery from '../hooks/useWebGLContextRecovery'
 import BloomEffect from './celestial/BloomEffect'
 import OrbitControlsLite from './celestial/OrbitControlsLite'
@@ -162,15 +163,15 @@ const TIER_CARD_DPR = [1, 1]
 /**
  * A Body Types card's own rotating body. The canvas is mounted only while the
  * card is near the viewport (so the page never holds more WebGL contexts than
- * the browser allows), renders frames only while it is on screen in a visible
- * tab, and stays still while motion is paused (the shared Pause motion choice,
- * or the OS reduced-motion setting until one is made).
+ * the browser allows), stays demand-rendered while idle, and animates only
+ * while the card is hovered or focused on screen in a visible tab and motion is
+ * not paused (the shared Pause motion choice, or the OS reduced-motion setting
+ * until one is made).
  */
-const TierPreview = ({ tier, body }) => {
-  const boxRef = useRef(null)
-  const { active, nearView } = useCanvasActive(boxRef)
+const TierPreview = ({ tier, body, boxRef, active, nearView, engaged }) => {
   const [motionPaused] = useMotionPaused()
-  const paused = motionPaused || !active
+  const animating = active && !motionPaused && engaged
+  const paused = !animating
   const { contextLost, canvasKey, attachCanvas, reloadCanvas } = useWebGLContextRecovery(nearView)
   const loadState = useSceneLoadState({
     mounted: nearView,
@@ -194,7 +195,7 @@ const TierPreview = ({ tier, body }) => {
               key={canvasKey}
               dpr={TIER_CARD_DPR}
               camera={TIER_CARD_CAMERA}
-              frameloop={paused ? 'demand' : 'always'}
+              frameloop={animating ? 'always' : 'demand'}
               gl={TIER_CARD_GL}
               onCreated={({ gl, invalidate }) => {
                 gl.setClearColor(CANVAS_BG)
@@ -226,6 +227,42 @@ const TierPreview = ({ tier, body }) => {
         />
       )}
       {contextLost && <WebGLContextFallback compact onReload={reloadCanvas} />}
+    </div>
+  )
+}
+
+const TierCard = ({ tier, body, selected, onPreview }) => {
+  const boxRef = useRef(null)
+  const { active, nearView } = useCanvasActive(boxRef)
+  const { engaged, engagementProps } = usePreviewEngagement(active)
+
+  return (
+    <div
+      className="bg-gray-800 rounded-lg border border-gray-700 overflow-hidden"
+      style={{ borderTop: `2px solid ${TIER_COLORS[tier]}` }}
+      {...engagementProps}
+    >
+      <TierPreview tier={tier} body={body} boxRef={boxRef} active={active} nearView={nearView} engaged={engaged} />
+      <div className="p-3 space-y-1">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <span className="w-3 h-3 rounded-full" style={{ backgroundColor: TIER_COLORS[tier] }} />
+            <span className="text-white font-medium capitalize">
+              {TIER_EMOJIS[tier]} {tier.replace('_', ' ')}
+            </span>
+          </div>
+          <span
+            className="text-xs font-mono font-medium px-1.5 py-0.5 rounded-sm"
+            style={{ backgroundColor: `${TIER_COLORS[tier]}22`, color: TIER_TEXT_COLORS[tier], border: `1px solid ${TIER_COLORS[tier]}55` }}
+          >{TIER_RANGES[tier]}</span>
+        </div>
+        <p className="text-gray-400 text-xs leading-relaxed">
+          {TIER_DESCRIPTIONS[tier]}
+        </p>
+        <Button type="button" onClick={() => onPreview(tier)} aria-pressed={selected} variant="secondary" size="compact" touchTarget="always">
+          Preview {tier.replace('_', ' ')}
+        </Button>
+      </div>
     </div>
   )
 }
@@ -394,29 +431,13 @@ const Systems = () => {
             if (!body) return null
 
             return (
-              <div key={tier} className="bg-gray-800 rounded-lg border border-gray-700 overflow-hidden" style={{ borderTop: `2px solid ${TIER_COLORS[tier]}` }}>
-                <TierPreview tier={tier} body={body} />
-                <div className="p-3 space-y-1">
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                      <span className="w-3 h-3 rounded-full" style={{ backgroundColor: TIER_COLORS[tier] }} />
-                      <span className="text-white font-medium capitalize">
-                        {TIER_EMOJIS[tier]} {tier.replace('_', ' ')}
-                      </span>
-                    </div>
-                    <span
-                      className="text-xs font-mono font-medium px-1.5 py-0.5 rounded-sm"
-                      style={{ backgroundColor: `${TIER_COLORS[tier]}22`, color: TIER_TEXT_COLORS[tier], border: `1px solid ${TIER_COLORS[tier]}55` }}
-                    >{TIER_RANGES[tier]}</span>
-                  </div>
-                  <p className="text-gray-400 text-xs leading-relaxed">
-                    {TIER_DESCRIPTIONS[tier]}
-                  </p>
-                  <Button type="button" onClick={() => previewTier(tier)} aria-pressed={view === tier} variant="secondary" size="compact" touchTarget="always">
-                    Preview {tier.replace('_', ' ')}
-                  </Button>
-                </div>
-              </div>
+              <TierCard
+                key={tier}
+                tier={tier}
+                body={body}
+                selected={view === tier}
+                onPreview={previewTier}
+              />
             )
           })}
         </div>

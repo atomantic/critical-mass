@@ -44,7 +44,9 @@ vi.mock('../src/components/celestial/NebulaBody', empty)
 vi.mock('../src/components/celestial/BloomEffect', () => ({
   default: ({ samples = 4 }) => <div data-testid="bloom-effect" data-samples={String(samples)} />,
 }))
-vi.mock('../src/components/celestial/OrbitControlsLite', empty)
+vi.mock('../src/components/celestial/OrbitControlsLite', () => ({
+  default: ({ autoRotate }) => <div data-testid="orbit-controls" data-auto-rotate={String(Boolean(autoRotate))} />,
+}))
 
 import Systems from '../src/components/Systems'
 import CelestialCanvas from '../src/components/celestial/CelestialCanvas'
@@ -61,17 +63,111 @@ beforeEach(() => {
 })
 afterEach(() => cleanup())
 
-it('animates each body type in its own card once seen, at low power without bloom', () => {
+it('renders each body type on demand while idle, at low power without bloom, and animates only the hovered or focused card', () => {
   render(<Systems />)
   const previews = tierPreviews()
   expect(previews).toHaveLength(TIER_ORDER.length)
   for (const preview of previews) {
     const canvas = within(preview).getByTestId('canvas-host')
-    expect(canvas.dataset.frameloop).toBe('always')
+    expect(canvas.dataset.frameloop).toBe('demand')
     expect(canvas.dataset.dpr).toBe('[1,1]')
     expect(canvas.dataset.power).toBe('low-power')
+    expect(within(preview).getByTestId('orbit-controls').dataset.autoRotate).toBe('false')
     expect(within(preview).queryByTestId('bloom-effect')).toBeNull()
   }
+
+  // Hovering one card promotes only that card to 60 FPS auto-rotation.
+  const sunPreview = screen.getByRole('img', { name: 'sun body preview' })
+  const sunCard = sunPreview.closest('.bg-gray-800')
+  fireEvent.pointerEnter(sunCard)
+  expect(within(sunPreview).getByTestId('canvas-host').dataset.frameloop).toBe('always')
+  expect(within(sunPreview).getByTestId('orbit-controls').dataset.autoRotate).toBe('true')
+  for (const preview of previews.filter(p => p !== sunPreview)) {
+    expect(within(preview).getByTestId('canvas-host').dataset.frameloop).toBe('demand')
+    expect(within(preview).getByTestId('orbit-controls').dataset.autoRotate).toBe('false')
+  }
+
+  fireEvent.pointerLeave(sunCard)
+  expect(within(sunPreview).getByTestId('canvas-host').dataset.frameloop).toBe('demand')
+  expect(within(sunPreview).getByTestId('orbit-controls').dataset.autoRotate).toBe('false')
+
+  // Focusing the card's Preview button promotes only that card; blurring outside returns to demand.
+  const sunButton = screen.getByRole('button', { name: 'Preview sun' })
+  fireEvent.focus(sunButton)
+  expect(within(sunPreview).getByTestId('canvas-host').dataset.frameloop).toBe('always')
+  expect(within(sunPreview).getByTestId('orbit-controls').dataset.autoRotate).toBe('true')
+
+  // Internal focus movement inside the same card keeps it engaged.
+  fireEvent.blur(sunButton, { relatedTarget: sunPreview })
+  expect(within(sunPreview).getByTestId('canvas-host').dataset.frameloop).toBe('always')
+
+  fireEvent.blur(sunButton, { relatedTarget: document.body })
+  expect(within(sunPreview).getByTestId('canvas-host').dataset.frameloop).toBe('demand')
+  expect(within(sunPreview).getByTestId('orbit-controls').dataset.autoRotate).toBe('false')
+})
+
+it('returns TierPreview cards to demand after pointer click or touch tap on Preview button, while preserving Tab engagement', () => {
+  render(<Systems />)
+  const sunPreview = screen.getByRole('img', { name: 'sun body preview' })
+  const sunCard = sunPreview.closest('.bg-gray-800')
+  const sunButton = screen.getByRole('button', { name: 'Preview sun' })
+
+  // Mouse hover -> pointerDown + focus on Preview button -> pointer leaves while button retains DOM focus.
+  fireEvent.pointerEnter(sunCard, { pointerType: 'mouse' })
+  expect(within(sunPreview).getByTestId('canvas-host').dataset.frameloop).toBe('always')
+
+  fireEvent.pointerDown(sunButton, { pointerType: 'mouse' })
+  fireEvent.mouseDown(sunButton)
+  sunButton.focus()
+  fireEvent.focus(sunButton)
+  expect(document.activeElement).toBe(sunButton)
+  expect(within(sunPreview).getByTestId('canvas-host').dataset.frameloop).toBe('always')
+
+  fireEvent.pointerLeave(sunCard, { pointerType: 'mouse' })
+  expect(document.activeElement).toBe(sunButton)
+  expect(within(sunPreview).getByTestId('canvas-host').dataset.frameloop).toBe('demand')
+  expect(within(sunPreview).getByTestId('orbit-controls').dataset.autoRotate).toBe('false')
+
+  // Full pointer click on Preview button followed by pointerLeave also returns to demand.
+  fireEvent.pointerEnter(sunCard, { pointerType: 'mouse' })
+  fireEvent.pointerDown(sunButton, { pointerType: 'mouse' })
+  fireEvent.focus(sunButton)
+  fireEvent.click(sunButton)
+  fireEvent.pointerLeave(sunCard, { pointerType: 'mouse' })
+  expect(within(sunPreview).getByTestId('canvas-host').dataset.frameloop).toBe('demand')
+  expect(within(sunPreview).getByTestId('orbit-controls').dataset.autoRotate).toBe('false')
+
+  // Touch tap on Preview button does not stick in hover or focus engagement (even if focus stays on button).
+  const planetPreview = screen.getByRole('img', { name: 'planet body preview' })
+  const planetCard = planetPreview.closest('.bg-gray-800')
+  const planetButton = screen.getByRole('button', { name: 'Preview planet' })
+  fireEvent.pointerEnter(planetCard, { pointerType: 'touch' })
+  fireEvent.pointerDown(planetButton, { pointerType: 'touch' })
+  planetButton.focus()
+  fireEvent.focus(planetButton)
+  fireEvent.pointerUp(planetButton, { pointerType: 'touch' })
+  fireEvent.pointerLeave(planetCard, { pointerType: 'touch' })
+  expect(document.activeElement).toBe(planetButton)
+  expect(within(planetPreview).getByTestId('canvas-host').dataset.frameloop).toBe('demand')
+  expect(within(planetPreview).getByTestId('orbit-controls').dataset.autoRotate).toBe('false')
+
+  // Subsequent keyboard Tab navigation engages the focused card and keeps internal transitions engaged.
+  fireEvent.keyDown(document, { key: 'Tab' })
+  sunButton.focus()
+  fireEvent.focus(sunButton)
+  expect(within(sunPreview).getByTestId('canvas-host').dataset.frameloop).toBe('always')
+  expect(within(sunPreview).getByTestId('orbit-controls').dataset.autoRotate).toBe('true')
+
+  fireEvent.blur(sunButton, { relatedTarget: sunPreview })
+  expect(within(sunPreview).getByTestId('canvas-host').dataset.frameloop).toBe('always')
+
+  // Clicking an already keyboard-focused button transitions back to pointer modality so leave returns to demand.
+  fireEvent.pointerEnter(sunCard, { pointerType: 'mouse' })
+  fireEvent.pointerDown(sunButton, { pointerType: 'mouse' })
+  fireEvent.click(sunButton)
+  fireEvent.pointerLeave(sunCard, { pointerType: 'mouse' })
+  expect(within(sunPreview).getByTestId('canvas-host').dataset.frameloop).toBe('demand')
+  expect(within(sunPreview).getByTestId('orbit-controls').dataset.autoRotate).toBe('false')
 })
 
 it('keeps full DPR and 4x MSAA bloom on the Systems showcase while TierPreview cards skip BloomEffect', () => {
@@ -106,23 +202,61 @@ it('renders cards on demand only while off-screen or in a hidden tab', () => {
   for (const preview of tierPreviews()) expect(within(preview).getByTestId('canvas-host').dataset.frameloop).toBe('demand')
 })
 
-it('keeps cards still when the OS asks for reduced motion', () => {
+it('keeps cards still when the OS asks for reduced motion, even on hover or focus', () => {
   state.reducedMotion = true
   render(<Systems />)
-  for (const preview of tierPreviews()) expect(within(preview).getByTestId('canvas-host').dataset.frameloop).toBe('demand')
+  const sunPreview = screen.getByRole('img', { name: 'sun body preview' })
+  const sunCard = sunPreview.closest('.bg-gray-800')
+  fireEvent.pointerEnter(sunCard)
+  fireEvent.focus(screen.getByRole('button', { name: 'Preview sun' }))
+  for (const preview of tierPreviews()) {
+    expect(within(preview).getByTestId('canvas-host').dataset.frameloop).toBe('demand')
+    expect(within(preview).getByTestId('orbit-controls').dataset.autoRotate).toBe('false')
+  }
 })
 
 it('follows the shared Pause motion choice, which wins over the OS setting', () => {
   window.localStorage.setItem('celestial-motion-paused', 'true')
   const { unmount } = render(<Systems />)
-  const frameloops = () => screen.getAllByTestId('canvas-host').map(host => host.dataset.frameloop)
-  expect(new Set(frameloops())).toEqual(new Set(['demand']))
+  const showcaseRegion = screen.getByRole('region', { name: 'Celestial system preview' })
+  const sunPreview = screen.getByRole('img', { name: 'sun body preview' })
+  fireEvent.pointerEnter(sunPreview.closest('.bg-gray-800'))
+  expect(within(showcaseRegion).getByTestId('canvas-host').dataset.frameloop).toBe('demand')
+  expect(within(sunPreview).getByTestId('canvas-host').dataset.frameloop).toBe('demand')
+  expect(within(sunPreview).getByTestId('orbit-controls').dataset.autoRotate).toBe('false')
   unmount()
+
   window.localStorage.setItem('celestial-motion-paused', 'false')
   state.reducedMotion = true
   render(<Systems />)
-  expect(new Set(frameloops())).toEqual(new Set(['always']))
+  const resumedShowcase = screen.getByRole('region', { name: 'Celestial system preview' })
+  const resumedSun = screen.getByRole('img', { name: 'sun body preview' })
+  expect(within(resumedShowcase).getByTestId('canvas-host').dataset.frameloop).toBe('always')
+  expect(within(resumedSun).getByTestId('canvas-host').dataset.frameloop).toBe('demand')
+  fireEvent.pointerEnter(resumedSun.closest('.bg-gray-800'))
+  expect(within(resumedSun).getByTestId('canvas-host').dataset.frameloop).toBe('always')
+  expect(within(resumedSun).getByTestId('orbit-controls').dataset.autoRotate).toBe('true')
   window.localStorage.clear()
+})
+
+it('resets hover and focus engagement when a TierPreview card becomes inactive', () => {
+  const { rerender } = render(<Systems />)
+  const sunPreview = screen.getByRole('img', { name: 'sun body preview' })
+  const sunCard = sunPreview.closest('.bg-gray-800')
+
+  fireEvent.pointerEnter(sunCard)
+  fireEvent.focus(screen.getByRole('button', { name: 'Preview sun' }))
+  expect(within(sunPreview).getByTestId('canvas-host').dataset.frameloop).toBe('always')
+
+  state.canvas = { active: false, nearView: true }
+  rerender(<Systems />)
+  expect(within(sunPreview).getByTestId('canvas-host').dataset.frameloop).toBe('demand')
+
+  // Returning to active must stay demand-rendered rather than stuck in always.
+  state.canvas = { active: true, nearView: true }
+  rerender(<Systems />)
+  expect(within(sunPreview).getByTestId('canvas-host').dataset.frameloop).toBe('demand')
+  expect(within(sunPreview).getByTestId('orbit-controls').dataset.autoRotate).toBe('false')
 })
 
 it('keeps the Preview button that shows the body in the showcase', () => {
