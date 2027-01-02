@@ -19,6 +19,7 @@ const FleetTriageToolbar = memo(function FleetTriageToolbar({
   triageCounts,
   searchQuery = '',
   searchInputRef,
+  filtersToggleRef,
   onSearchQueryChange,
   exchangeFilter,
   onExchangeFilterChange,
@@ -156,8 +157,8 @@ const FleetTriageToolbar = memo(function FleetTriageToolbar({
         aria-label="Fleet triage controls"
         className="bg-gray-800 border border-gray-700 rounded-lg px-2.5 py-2 mb-4"
       >
-        <div className="flex items-center justify-between gap-1.5 min-w-0">
-          <div className="flex items-center gap-1.5 min-w-0">
+        <div className="flex flex-wrap items-center justify-between gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
             {showAttentionChip && (
               <Button
                 type="button"
@@ -178,6 +179,7 @@ const FleetTriageToolbar = memo(function FleetTriageToolbar({
               </Button>
             )}
             <Button
+              ref={filtersToggleRef}
               type="button"
               variant={mobileFiltersOpen ? 'soft-primary' : 'secondary'}
               size="xs"

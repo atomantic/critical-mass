@@ -360,6 +360,7 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
   }, [routerSearch])
   const [searchQuery, setSearchQuery] = useState('')
   const searchInputRef = useRef(null)
+  const filtersToggleRef = useRef(null)
   const [pendingActions, setPendingActions] = useState({})
   const pendingActionsRef = useRef(new Set())
   const [selectedKeys, setSelectedKeys] = useState(() => new Set())
@@ -413,7 +414,11 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
       viewMode: prev.viewMode,
     }))
     // The empty state holding the button goes away, so move focus to a field that stays.
-    searchInputRef.current?.focus()
+    if (searchInputRef.current) {
+      searchInputRef.current.focus()
+    } else {
+      filtersToggleRef.current?.focus()
+    }
   }, [updateFleetPrefs])
   const lastStatusRefresh = useRef(-Infinity)
   const pending = useRef({})
@@ -1284,6 +1289,7 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
           triageCounts={triageCounts}
           searchQuery={searchQuery}
           searchInputRef={searchInputRef}
+          filtersToggleRef={filtersToggleRef}
           onSearchQueryChange={handleSearchQueryChange}
           exchangeFilter={exchangeFilter}
           onExchangeFilterChange={handleExchangeFilterChange}
