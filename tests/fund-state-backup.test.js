@@ -1837,6 +1837,29 @@ describe('lightweight manifest-driven backup listing', () => {
     fs.writeFileSync(manifestPath, originalManifest);
     assert.equal((await listFundStateBackupsAsync({ paths: fixturePaths, cached: true, lightweight: true })).length, 1);
 
+    // Replacing an intermediate pair directory with a symlink is rejected without following it.
+    const pairDir = path.join(snapDir, 'coinbase', 'BTC-USDC');
+    const externalPairDir = path.join(path.dirname(snapshotsDir), 'external-pair-dir');
+    fs.cpSync(pairDir, externalPairDir, { recursive: true });
+    fs.rmSync(pairDir, { recursive: true, force: true });
+    fs.symlinkSync(externalPairDir, pairDir);
+    assert.deepEqual(await listFundStateBackupsAsync({ paths: fixturePaths, cached: false, lightweight: true }), []);
+
+    // Replacing the exchange directory with a symlink is also rejected.
+    fs.unlinkSync(pairDir);
+    fs.cpSync(externalPairDir, pairDir, { recursive: true });
+    const exchangeDir = path.join(snapDir, 'coinbase');
+    const externalExchangeDir = path.join(path.dirname(snapshotsDir), 'external-exchange-dir');
+    fs.cpSync(exchangeDir, externalExchangeDir, { recursive: true });
+    fs.rmSync(exchangeDir, { recursive: true, force: true });
+    fs.symlinkSync(externalExchangeDir, exchangeDir);
+    assert.deepEqual(await listFundStateBackupsAsync({ paths: fixturePaths, cached: false, lightweight: true }), []);
+
+    // Restoring regular directories makes it visible again, then removing the directory evicts it.
+    fs.unlinkSync(exchangeDir);
+    fs.cpSync(externalExchangeDir, exchangeDir, { recursive: true });
+    assert.equal((await listFundStateBackupsAsync({ paths: fixturePaths, cached: false, lightweight: true })).length, 1);
+
     fs.rmSync(snapDir, { recursive: true, force: true });
     assert.deepEqual(await listFundStateBackupsAsync({ paths: fixturePaths, cached: true, lightweight: true }), []);
   });
@@ -1929,5 +1952,23 @@ describe('lightweight manifest-driven backup listing', () => {
     const afterPruneNewer = afterPruneCorrupt.find((e) => e.snapshotId === newer.snapshotId);
     assert.equal(afterPruneNewer?.verificationStatus, 'invalid');
     assert.match(afterPruneNewer?.verificationError || '', /fill-ledger\.json/i);
+
+    // If rm fails mid-prune after damaging a snapshot, revalidation records invalid evidence.
+    fs.writeFileSync(newerLedger, originalLedger);
+    const olderDir = path.join(snapshotsDir, older.snapshotId);
+    const olderLedger = path.join(olderDir, 'coinbase', 'BTC-USDC', 'fill-ledger.json');
+    const origRm = fs.promises.rm;
+    t.mock.method(fs.promises, 'rm', async (target, ...args) => {
+      if (String(target) === olderDir) {
+        fs.writeFileSync(olderLedger, '{damaged by failed rm');
+        throw Object.assign(new Error('EPERM: operation not permitted'), { code: 'EPERM' });
+      }
+      return origRm.call(fs.promises, target, ...args);
+    });
+    assert.deepEqual(await pruneFundStateBackupsAsync(1, { paths: fixturePaths }), { pruned: 0, remaining: 1 });
+    const afterFailedRm = await listFundStateBackupsAsync({ paths: fixturePaths, cached: true, lightweight: true });
+    const afterFailedRmOlder = afterFailedRm.find((e) => e.snapshotId === older.snapshotId);
+    assert.equal(afterFailedRmOlder?.verificationStatus, 'invalid');
+    assert.match(afterFailedRmOlder?.verificationError || '', /fill-ledger\.json/i);
   });
 });

@@ -401,21 +401,47 @@ const directorySizeBytesAsync = async (root) => {
 /**
  * Calculate a snapshot's size from its manifest and manifest-declared fund
  * files using bounded-concurrency `lstat` calls instead of sequential recursive
- * directory walks.
+ * directory walks. Verifies intermediate `exchange` and `exchange/pair`
+ * directories with `lstat` first so symlinks are never followed.
  * @param {string} snapshotDir
  * @param {Array<{exchange: string, pair: string, files: string[]}>} funds
  * @returns {Promise<number>}
  */
 const snapshotManifestSizeBytesAsync = async (snapshotDir, funds) => {
-  const relPaths = [FUND_STATE_MANIFEST_FILENAME];
+  const exchangeDirs = new Set();
+  /** @type {Array<[string, string]>} */
+  const pairDirs = [];
+  const seenPairs = new Set();
+  /** @type {Array<string[]>} */
+  const fileSegments = [[FUND_STATE_MANIFEST_FILENAME]];
   for (const { exchange, pair, files } of funds) {
+    exchangeDirs.add(exchange);
+    const pairKey = `${exchange}/${pair}`;
+    if (!seenPairs.has(pairKey)) {
+      seenPairs.add(pairKey);
+      pairDirs.push([exchange, pair]);
+    }
     for (const name of files) {
-      relPaths.push(path.join(exchange, pair, name));
+      fileSegments.push([exchange, pair, name]);
     }
   }
-  const sizes = await mapWithConcurrency(relPaths, SNAPSHOT_FSYNC_CONCURRENCY, async (rel) => {
-    const stat = await fs.promises.lstat(path.join(snapshotDir, rel));
-    if (!stat.isFile()) throw new Error(`Snapshot file ${rel} is not a regular file`);
+  await mapWithConcurrency([...exchangeDirs], SNAPSHOT_FSYNC_CONCURRENCY, async (exchange) => {
+    const stat = await fs.promises.lstat(path.join(snapshotDir, exchange));
+    if (!stat.isDirectory()) {
+      throw new Error(`${exchange} must be a regular directory (symlinks are not supported)`);
+    }
+  });
+  await mapWithConcurrency(pairDirs, SNAPSHOT_FSYNC_CONCURRENCY, async ([exchange, pair]) => {
+    const stat = await fs.promises.lstat(path.join(snapshotDir, exchange, pair));
+    if (!stat.isDirectory()) {
+      throw new Error(`${exchange}/${pair} must be a regular directory (symlinks are not supported)`);
+    }
+  });
+  const sizes = await mapWithConcurrency(fileSegments, SNAPSHOT_FSYNC_CONCURRENCY, async (segments) => {
+    const stat = await fs.promises.lstat(path.join(snapshotDir, ...segments));
+    if (!stat.isFile()) {
+      throw new Error(`${segments.join('/')} must be a regular file (symlinks are not supported)`);
+    }
     return stat.size;
   });
   return sizes.reduce((sum, size) => sum + size, 0);
@@ -938,7 +964,11 @@ const pruneFundStateBackupsAsync = async (maxBackups, { paths: pathOverrides, sc
       manifestSnapshotListingCache.delete(targetDir);
       invalidSnapshotEvidence.delete(targetDir);
       pruneLogger.error(`🗑️ Could not prune fund-state snapshot ${targetDir}: ${err.message}`, { snapshotId: backup.snapshotId });
-      if (!(await validateFundStateSnapshotAsync(targetDir, backup.snapshotId)).ok) validCount--;
+      const revalidated = await validateFundStateSnapshotAsync(targetDir, backup.snapshotId);
+      if (!revalidated.ok) {
+        await recordInvalidSnapshotEvidenceAsync(targetDir, revalidated.error);
+        validCount--;
+      }
       continue;
     }
     snapshotListingCache.delete(targetDir);
