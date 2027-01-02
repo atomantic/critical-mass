@@ -35,9 +35,10 @@ const originalCreateWebSocketFeed = websocketFeedModule.createWebSocketFeed;
 websocketFeedModule.createWebSocketFeed = () => ({ connect: () => {}, disconnect: () => {} });
 
 const { createRegimeEngine } = require('../src/regime/regime-engine');
+const { createEntryTrancheRecovery } = require('../src/regime/regime-entry-tranche-recovery');
 const { measureUnbookedOrderQty } = require('../src/regime/regime-pure-helpers');
 const { createFillLedger } = require('../src/ledger/fill-ledger');
-const { saveFundRegimeState, loadRegimeState } = require('../src/regime/regime-state-store');
+const { saveFundRegimeState, loadRegimeState, createInitialRegimePositionState } = require('../src/regime/regime-state-store');
 const { tradeEvents } = require('../src/trade-events');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -839,4 +840,225 @@ describe('an unowned entry whose every row a closed body stamped (issue #772)', 
       assert.ok(near(entryOf(pos).assetQty, 0.016), 'the entry is untouched');
     });
   }
+});
+
+describe('recoverUnbookedOwnedEntryTranches batching and sell-scan caching', () => {
+  const buildUnitHarness = ({ candidates, extraFills = [], openOrders = [], adapterOverrides = {} }) => {
+    const positionState = createInitialRegimePositionState();
+    const fillsByOrder = new Map();
+    const allFills = [...extraFills];
+    for (const c of candidates) {
+      positionState.celestialBodies.push({
+        id: c.bodyId,
+        tier: 'satellite',
+        assetQty: 0.004,
+        costBasis: 200,
+        avgPrice: PRICE,
+        tpOrderId: c.tpOrderId,
+        tpPrice: 51000,
+        assetOnOrder: 0.004,
+        createdAt: c.baseTs,
+        lastMergedAt: c.baseTs,
+        sourceOrderIds: [c.orderId],
+        buyOrders: [{ orderId: c.orderId, price: PRICE, assetQty: 0.004, sizeUsdc: 200, filledAt: c.baseTs }],
+        mergeCount: 0,
+      });
+      positionState.pendingEntryOrders.push({
+        orderId: c.orderId,
+        price: PRICE,
+        assetQty: 0.016,
+        sizeUsdc: 800,
+        placedAt: c.baseTs,
+      });
+      fillsByOrder.set(c.orderId, c.fills);
+      allFills.push(...c.fills);
+    }
+
+    let getAllFillsCalls = 0;
+    /** @type {Map<string, number>} */
+    const getFillsForOrderCalls = new Map();
+    const fillLedger = {
+      getBuyOrderConsumption: (orderId) => (fillsByOrder.has(orderId) ? { size: 0.01, cost: 500, consumedQty: 0, consumedBy: null } : null),
+      getFillsForOrder: (orderId) => {
+        getFillsForOrderCalls.set(orderId, (getFillsForOrderCalls.get(orderId) || 0) + 1);
+        return fillsByOrder.get(orderId) || [];
+      },
+      getAllFills: () => {
+        getAllFillsCalls++;
+        return allFills;
+      },
+    };
+
+    /** @type {Array<{label: string, subject: string, rejected: boolean, reason?: string}>} */
+    const lookupCalls = [];
+    /** @type {string[]} */
+    const warnMessages = [];
+    const adapter = {
+      getOpenOrders: async () => openOrders,
+      getOrder: async (id) => ({ orderId: id, status: 'FILLED', filledSize: 0.02, filledValue: 1000, averageFilledPrice: PRICE }),
+      ...adapterOverrides,
+    };
+
+    const recovery = createEntryTrancheRecovery({
+      ctx: /** @type {any} */ ({
+        exchange: EXCHANGE,
+        productId: 'BTC-USDC',
+        baseCurrency: 'BTC',
+        config: { maxUsdcDeployed: 100000 },
+        logger: {
+          info() {},
+          debug() {},
+          error() {},
+          warn(msg) { warnMessages.push(msg); },
+        },
+        positionState,
+        fillLedger,
+        getAdapter: () => adapter,
+        lookupOrNull: async (label, subject, lookup) => {
+          try {
+            const val = await lookup;
+            lookupCalls.push({ label, subject, rejected: false });
+            return val;
+          } catch (err) {
+            lookupCalls.push({ label, subject, rejected: true, reason: err?.message });
+            return null;
+          }
+        },
+        saveLiveState: () => {},
+      }),
+    });
+
+    return {
+      recovery,
+      positionState,
+      lookupCalls,
+      warnMessages,
+      getAllFillsCalls: () => getAllFillsCalls,
+      getFillsForOrderCalls,
+    };
+  };
+
+  it('routes per-order rejections through lookupOrNull while recovering sibling candidates', async () => {
+    const baseTs = Date.now() - 100_000;
+    const h = buildUnitHarness({
+      candidates: [
+        {
+          orderId: 'ord-ok-1',
+          bodyId: 'body-ok-1',
+          tpOrderId: 'tp-ok-1',
+          baseTs,
+          fills: [
+            { tradeId: 'ok1-1', orderId: 'ord-ok-1', side: 'buy', size: 0.004, price: PRICE, quoteAmount: 200, fee: 0, timestamp: baseTs + 1000 },
+            { tradeId: 'ok1-2', orderId: 'ord-ok-1', side: 'buy', size: 0.006, price: PRICE, quoteAmount: 300, fee: 0, timestamp: baseTs + 2000 },
+          ],
+        },
+        {
+          orderId: 'ord-fail-2',
+          bodyId: 'body-fail-2',
+          tpOrderId: 'tp-fail-2',
+          baseTs,
+          fills: [
+            { tradeId: 'f2-1', orderId: 'ord-fail-2', side: 'buy', size: 0.004, price: PRICE, quoteAmount: 200, fee: 0, timestamp: baseTs + 1000 },
+            { tradeId: 'f2-2', orderId: 'ord-fail-2', side: 'buy', size: 0.006, price: PRICE, quoteAmount: 300, fee: 0, timestamp: baseTs + 2000 },
+          ],
+        },
+      ],
+      adapterOverrides: {
+        getOrders: async () => [{ orderId: 'ord-ok-1', status: 'FILLED', filledSize: 0.02, filledValue: 1000, averageFilledPrice: PRICE }],
+        getOrder: async (id) => {
+          if (id === 'ord-fail-2') throw new Error('exchange timeout');
+          return { orderId: id, status: 'FILLED', filledSize: 0.02, filledValue: 1000, averageFilledPrice: PRICE };
+        },
+      },
+    });
+
+    const recovered = await h.recovery.recoverUnbookedOwnedEntryTranches();
+    assert.equal(recovered, 1, 'sibling candidate still recovers');
+    const failedLookup = h.lookupCalls.find((c) => c.subject === 'ord-fail-2');
+    assert.deepEqual(failedLookup, { label: 'getOrder', subject: 'ord-fail-2', rejected: true, reason: 'exchange timeout' });
+    assert.ok(h.warnMessages.some((m) => m.includes('ord-fail') && m.includes('placed size is unknown')));
+  });
+
+  it('evaluates goneBodySaleMayHold blocking and non-blocking timestamps including zero-size buy rows', async () => {
+    const t0 = 1_700_000_000_000;
+    const h = buildUnitHarness({
+      candidates: [
+        // firstFillAt = t0 + 5000 > non-live sell at t0 + 4000 -> NOT blocked
+        {
+          orderId: 'ord-after-sell',
+          bodyId: 'body-after',
+          tpOrderId: 'tp-after',
+          baseTs: t0,
+          fills: [
+            { tradeId: 'a1', orderId: 'ord-after-sell', side: 'buy', size: 0.004, price: PRICE, quoteAmount: 200, fee: 0, timestamp: t0 + 5000 },
+            { tradeId: 'a2', orderId: 'ord-after-sell', side: 'buy', size: 0.006, price: PRICE, quoteAmount: 300, fee: 0, timestamp: t0 + 6000 },
+          ],
+        },
+        // firstFillAt = t0 + 4000 === non-live sell at t0 + 4000 -> BLOCKED
+        {
+          orderId: 'ord-equal-sell',
+          bodyId: 'body-equal',
+          tpOrderId: 'tp-equal',
+          baseTs: t0,
+          fills: [
+            { tradeId: 'e1', orderId: 'ord-equal-sell', side: 'buy', size: 0.004, price: PRICE, quoteAmount: 200, fee: 0, timestamp: t0 + 4000 },
+            { tradeId: 'e2', orderId: 'ord-equal-sell', side: 'buy', size: 0.006, price: PRICE, quoteAmount: 300, fee: 0, timestamp: t0 + 6000 },
+          ],
+        },
+        // Positive buy fills start at t0 + 5000, but a zero-size buy row at t0 + 3000 makes firstFillAt = t0 + 3000 <= t0 + 4000 -> BLOCKED
+        {
+          orderId: 'ord-zero-size-early',
+          bodyId: 'body-zero',
+          tpOrderId: 'tp-zero',
+          baseTs: t0,
+          fills: [
+            { tradeId: 'z0', orderId: 'ord-zero-size-early', side: 'buy', size: 0, price: PRICE, quoteAmount: 0, fee: 0, timestamp: t0 + 3000 },
+            { tradeId: 'z1', orderId: 'ord-zero-size-early', side: 'buy', size: 0.004, price: PRICE, quoteAmount: 200, fee: 0, timestamp: t0 + 5000 },
+            { tradeId: 'z2', orderId: 'ord-zero-size-early', side: 'buy', size: 0.006, price: PRICE, quoteAmount: 300, fee: 0, timestamp: t0 + 6000 },
+          ],
+        },
+      ],
+      extraFills: [
+        // Gone body sale at t0 + 4000
+        { tradeId: 'gone-sell', orderId: 'tp-gone', side: 'sell', size: 0.004, price: 51000, quoteAmount: 204, fee: 0, timestamp: t0 + 4000, bodyId: 'body-gone' },
+        // Later untrackedSell and live-body sell should be ignored
+        { tradeId: 'manual-sell', orderId: 'manual-1', side: 'sell', size: 0.004, price: 51000, quoteAmount: 204, fee: 0, timestamp: t0 + 9000, untrackedSell: true },
+        { tradeId: 'live-sell', orderId: 'tp-after', side: 'sell', size: 0.001, price: 51000, quoteAmount: 51, fee: 0, timestamp: t0 + 9500 },
+      ],
+    });
+
+    const recovered = await h.recovery.recoverUnbookedOwnedEntryTranches();
+    assert.equal(recovered, 1, 'only the candidate whose fills started after the non-live sell is recovered');
+    const recoveredOrderIds = h.positionState.celestialBodies
+      .filter((b) => !['body-after', 'body-equal', 'body-zero'].includes(b.id))
+      .flatMap((b) => (b.buyOrders || []).map((bo) => bo.orderId));
+    assert.deepEqual(recoveredOrderIds, ['ord-after-sell']);
+  });
+
+  it('scans fillLedger.getAllFills once across multiple candidates and reads getFillsForOrder once per candidate', async () => {
+    const t0 = 1_700_000_000_000;
+    const candidates = Array.from({ length: 5 }, (_, i) => ({
+      orderId: `ord-scan-${i}`,
+      bodyId: `body-scan-${i}`,
+      tpOrderId: `tp-scan-${i}`,
+      baseTs: t0,
+      fills: [
+        { tradeId: `s${i}-1`, orderId: `ord-scan-${i}`, side: 'buy', size: 0.004, price: PRICE, quoteAmount: 200, fee: 0, timestamp: t0 + 5000 + i * 100 },
+        { tradeId: `s${i}-2`, orderId: `ord-scan-${i}`, side: 'buy', size: 0.006, price: PRICE, quoteAmount: 300, fee: 0, timestamp: t0 + 6000 + i * 100 },
+      ],
+    }));
+    const h = buildUnitHarness({
+      candidates,
+      extraFills: [
+        { tradeId: 'old-sell', orderId: 'tp-old-gone', side: 'sell', size: 0.002, price: 51000, quoteAmount: 102, fee: 0, timestamp: t0 + 1000, bodyId: 'body-old-gone' },
+      ],
+    });
+
+    const recovered = await h.recovery.recoverUnbookedOwnedEntryTranches();
+    assert.equal(recovered, 5);
+    assert.equal(h.getAllFillsCalls(), 1, 'fillLedger.getAllFills must be scanned once across all candidates');
+    for (const c of candidates) {
+      assert.equal(h.getFillsForOrderCalls.get(c.orderId), 1, `getFillsForOrder called once for ${c.orderId}`);
+    }
+  });
 });
