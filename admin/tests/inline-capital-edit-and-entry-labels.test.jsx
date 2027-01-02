@@ -1,6 +1,6 @@
 import React from 'react'
-import { fireEvent, render, screen, within } from '@testing-library/react'
-import { describe, expect, it, vi } from 'vitest'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import CapitalAdjust from '../src/components/regime/CapitalAdjust'
 import PositionCard from '../src/components/regime/PositionCard'
 import EntryModeCard from '../src/components/regime/EntryModeCard'
@@ -8,6 +8,15 @@ import EntryModeSwitch from '../src/components/regime/EntryModeSwitch'
 import { REGIME_TOOLTIPS } from '../src/components/regime/regimeTooltips'
 import { EntryModeLadderCard, VolatilityClockCard } from '../src/components/config/RegimeConfigCards'
 import { ENTRY_MODE_LABELS, entryModeLabel, ladderSizeModeLabel } from '../../shared/regime-fields.mjs'
+import { saveFundConfig } from '../src/utils/fundConfigSave.mjs'
+
+vi.mock('../src/utils/fundConfigSave.mjs', () => ({
+  saveFundConfig: vi.fn(),
+}))
+
+afterEach(() => {
+  vi.clearAllMocks()
+})
 
 describe('Inline capital edit affordance and live preview', () => {
   const baseApy = {
@@ -115,6 +124,118 @@ describe('Inline capital edit affordance and live preview', () => {
     expect(screen.getByText('$1,000.00 → $1,200.00')).toBeTruthy()
     expect(screen.getByText('$1,000.00 → $1,200.00 (+$200.00)')).toBeTruthy()
     expect(screen.getByText(/Includes \$200\.00 over-max deficit recovery/)).toBeTruthy()
+  })
+
+  it('reseeds an untouched draft on status refresh and blocks Apply and Enter from mutating config', () => {
+    const { rerender } = render(
+      <CapitalAdjust
+        apy={baseApy}
+        exchange="coinbase"
+        pairQuery="?pair=BTC-USDC"
+      />,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: /Available: \$3,250\.00/ }))
+    const input = screen.getByLabelText('Available ($)')
+    const apply = screen.getByRole('button', { name: 'Apply capital adjustment' })
+    expect(input.value).toBe('3250')
+    expect(apply.disabled).toBe(true)
+
+    // Ordinary status refresh lowers headroom from 3250 to 3000 while max & deposited stay 10000.
+    rerender(
+      <CapitalAdjust
+        apy={{ ...baseApy, availableCapital: 3000, deployedInPosition: 7000 }}
+        exchange="coinbase"
+        pairQuery="?pair=BTC-USDC"
+      />,
+    )
+
+    expect(input.value).toBe('3000')
+    expect(apply.disabled).toBe(true)
+    fireEvent.click(apply)
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(saveFundConfig).not.toHaveBeenCalled()
+  })
+
+  it('keeps an intentionally edited target and updates its preview accurately across status refreshes', async () => {
+    saveFundConfig.mockResolvedValue({
+      kind: 'applied',
+      config: { regime: { depositedCapital: 11000, maxUsdcDeployed: 11000 } },
+    })
+    const { rerender } = render(
+      <CapitalAdjust
+        apy={baseApy}
+        exchange="coinbase"
+        pairQuery="?pair=BTC-USDC"
+      />,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: /Available: \$3,250\.00/ }))
+    const input = screen.getByLabelText('Available ($)')
+    const apply = screen.getByRole('button', { name: 'Apply capital adjustment' })
+
+    fireEvent.change(input, { target: { value: '4000' } })
+    expect(apply.disabled).toBe(false)
+    expect(screen.getByText('$10,000.00 → $10,750.00 (+$750.00)')).toBeTruthy()
+
+    // Status refreshes while the operator has an edited target of 4000.
+    rerender(
+      <CapitalAdjust
+        apy={{ ...baseApy, availableCapital: 3000, deployedInPosition: 7000 }}
+        exchange="coinbase"
+        pairQuery="?pair=BTC-USDC"
+      />,
+    )
+
+    expect(input.value).toBe('4000')
+    expect(apply.disabled).toBe(false)
+    expect(screen.getByText('$10,000.00 → $11,000.00')).toBeTruthy()
+    expect(screen.getByText('$10,000.00 → $11,000.00 (+$1,000.00)')).toBeTruthy()
+
+    fireEvent.keyDown(input, { key: 'Enter' })
+    await waitFor(() => {
+      expect(saveFundConfig).toHaveBeenCalledWith('coinbase', '?pair=BTC-USDC', {
+        regime: { depositedCapital: 11000, maxUsdcDeployed: 11000 },
+      })
+    })
+  })
+
+  it('fails closed when baseline maxUsdcDeployed is missing and formats inline bound errors with quoteCurrency', () => {
+    const { rerender } = render(
+      <CapitalAdjust
+        apy={{ availableCapital: 20, capitalBasis: 100 }}
+        exchange="coinbase"
+        pairQuery="?pair=BTC-USDC"
+      />,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: /Available: \$20\.00/ }))
+    const input = screen.getByLabelText('Available ($)')
+    const apply = screen.getByRole('button', { name: 'Apply capital adjustment' })
+
+    fireEvent.change(input, { target: { value: '30' } })
+    expect(apply.disabled).toBe(true)
+    expect(screen.getByRole('alert').textContent).toContain('Max deployed capital is unavailable')
+    expect(screen.queryByText(/→/)).toBeNull()
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(saveFundConfig).not.toHaveBeenCalled()
+
+    // Non-USD quote currency uses that quote currency in inline validation errors rather than $.
+    rerender(
+      <CapitalAdjust
+        apy={{ availableCapital: 1000, capitalBasis: 500, maxUsdcDeployed: 2000 }}
+        exchange="kraken"
+        pairQuery="?pair=BTC-EUR"
+        quoteCurrency="EUR"
+      />,
+    )
+    const eurInput = screen.getByLabelText('Available (EUR)')
+    fireEvent.change(eurInput, { target: { value: '0' } })
+    const alert = screen.getByRole('alert')
+    expect(alert.textContent).toContain('-500.00 EUR')
+    expect(alert.textContent).toContain('0 EUR')
+    expect(alert.textContent).not.toContain('$')
+    expect(screen.getByRole('button', { name: 'Apply capital adjustment' }).disabled).toBe(true)
   })
 })
 

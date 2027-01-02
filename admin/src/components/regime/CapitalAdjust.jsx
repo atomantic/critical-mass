@@ -19,7 +19,7 @@ function CapitalAdjust({ apy, exchange, pairQuery, fetchConfig, fetchStatus, add
   const trayId = useId()
   const errorId = useId()
   const [capitalAdjustMode, setCapitalAdjustMode] = useState(false)
-  const [capitalAdjustValue, setCapitalAdjustValue] = useState('')
+  const [capitalAdjustDraft, setCapitalAdjustDraft] = useState(null)
   const [capitalAdjusting, setCapitalAdjusting] = useState(false)
   const triggerRef = useRef(null)
   const restoreTriggerFocus = useRef(false)
@@ -35,22 +35,27 @@ function CapitalAdjust({ apy, exchange, pairQuery, fetchConfig, fetchStatus, add
   const closeEditor = () => {
     if (adjustingRef.current) return
     restoreTriggerFocus.current = true
+    setCapitalAdjustDraft(null)
     setCapitalAdjustMode(false)
   }
 
   const openEditor = () => {
-    setCapitalAdjustValue(String(Math.round(capitalHeadroom(apy) * 100) / 100))
+    setCapitalAdjustDraft(null)
     setCapitalAdjustMode(true)
   }
 
   const overMax = overMaxAmount(apy)
+  const seededValue = String(Math.round(capitalHeadroom(apy) * 100) / 100)
+  const hasEditedDraft = capitalAdjustDraft !== null
+  const capitalAdjustValue = hasEditedDraft ? capitalAdjustDraft : seededValue
   const trimmedValue = capitalAdjustValue.trim()
   const parsedAvailable = trimmedValue === '' ? NaN : Number(trimmedValue)
-  const adjustment = computeCapitalAdjustment(apy, parsedAvailable)
+  const adjustment = computeCapitalAdjustment(apy, parsedAvailable, { quoteCurrency })
   const inlineError = capitalAdjustMode && !adjustment.ok ? adjustment.error : null
-  const canApply = adjustment.ok && !adjustment.noop
-  const currentDeposited = Number.isFinite(apy?.capitalBasis) ? apy.capitalBasis : null
-  const currentMax = Number.isFinite(apy?.maxUsdcDeployed) ? apy.maxUsdcDeployed : null
+  const currentDeposited = typeof apy?.capitalBasis === 'number' && Number.isFinite(apy.capitalBasis) ? apy.capitalBasis : null
+  const currentMax = typeof apy?.maxUsdcDeployed === 'number' && Number.isFinite(apy.maxUsdcDeployed) ? apy.maxUsdcDeployed : null
+  const hasBaselineTotals = currentDeposited !== null && currentMax !== null
+  const canApply = hasEditedDraft && hasBaselineTotals && adjustment.ok && !adjustment.noop
   const unitLabel = isUsdQuote(quoteCurrency) ? '$' : quoteCurrency
 
   const handleCapitalAdjust = async () => {
@@ -136,7 +141,7 @@ function CapitalAdjust({ apy, exchange, pairQuery, fetchConfig, fetchStatus, add
                 value={capitalAdjustValue}
                 aria-invalid={inlineError ? true : undefined}
                 aria-describedby={inlineError ? errorId : undefined}
-                onChange={(e) => setCapitalAdjustValue(e.target.value)}
+                onChange={(e) => setCapitalAdjustDraft(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') handleCapitalAdjust()
                   if (e.key === 'Escape' && !capitalAdjusting && !adjustingRef.current) closeEditor()
