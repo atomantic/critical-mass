@@ -3,7 +3,7 @@
  * API Keys Management Routes
  */
 
-const fs = require('fs');
+const fs = require('node:fs');
 const { getExchangeKeysPath } = require('../config/fund-paths');
 const { createContextLogger } = require('../logger');
 const { getQuoteCurrency, getFundConfig, getFundsForExchange } = require('../config/config-utils');

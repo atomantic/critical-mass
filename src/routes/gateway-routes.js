@@ -3,8 +3,8 @@
  * Gateway process control routes.
  */
 
-const { execFile } = require('child_process');
-const { promisify } = require('util');
+const { execFile } = require('node:child_process');
+const { promisify } = require('node:util');
 const { createContextLogger } = require('../logger');
 
 // Promisified child_process.execFile (argument array, no shell) for use in async routes

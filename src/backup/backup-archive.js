@@ -11,9 +11,9 @@
  * inside the owner-only backups directory; there is no upload path.
  */
 
-const fs = require('fs');
-const os = require('os');
-const path = require('path');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 const { jsonReadError } = require('../storage/json-diagnostics');
 const { validatePersistedPayload, classifyPayloadPath } = require('../storage/persisted-payload-validation');
 const { isPlainObject } = require('../value-guards');

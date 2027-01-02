@@ -1,4 +1,4 @@
-import { Suspense, lazy, useContext, useEffect, useState } from 'react'
+import { lazy, Suspense, useContext, useEffect, useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen, waitFor, cleanup as unmountRendered } from '@testing-library/react'
 import { BrowserRouter, Link, NavLink, Navigate, Route, Routes } from '../src/lib/router'

@@ -1,9 +1,9 @@
 // @ts-check
 // Real snapshot/archive IO and cold readers, entirely in a disposable install.
 const assert = require('node:assert/strict');
-const fs = require('fs');
-const os = require('os');
-const path = require('path');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 const backup = require('../../src/backup/backup-service');
 const { createFundStateBackupAsync } = require('./fund-state-backup');
 const { restoreBackup } = require('./restore-backup');

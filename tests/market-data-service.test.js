@@ -346,9 +346,9 @@ describe('handleTicker carries volume24h into marketState (issue #202)', () => {
 });
 
 describe('stopped-fund status stream with an unreadable regime-state.json', () => {
-  const fs = require('fs');
-  const os = require('os');
-  const path = require('path');
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
   const fundPaths = require('../src/config/fund-paths');
   const regimeStateStore = require('../src/regime/regime-state-store');
   const originalGetExchangeDataDir = fundPaths.getExchangeDataDir;
@@ -508,9 +508,9 @@ describe('stopped-fund status stream with an unreadable regime-state.json', () =
 // the 1 Hz status tick must not open the live regime-state.json. A corrupt live
 // file must not pause a dry-run status stream.
 describe('stopped dry-run fund status ignores the live regime-state.json (issue #3631)', () => {
-  const fs = require('fs');
-  const os = require('os');
-  const path = require('path');
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
   const fundPaths = require('../src/config/fund-paths');
   const configUtils = require('../src/config/config-utils');
   const dryRunState = require('../src/engine/dry-run-state');
@@ -1130,9 +1130,9 @@ describe('startMarketDataService rejected start (issue #3612)', () => {
 // storage. A take-profit the feed reports filled leaves the ledger untouched
 // and the exchange unasked: the engine books it on its next start.
 describe('started service leaves the fill ledger alone (issue #3060)', () => {
-  const fs = require('fs');
-  const os = require('os');
-  const path = require('path');
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
   const fundPaths = require('../src/config/fund-paths');
   const MDS_PATH = require.resolve('../src/engine/market-data-service');
   const STUBBED = {

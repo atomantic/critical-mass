@@ -1,9 +1,9 @@
 const { describe, it, afterEach } = require('node:test');
 const { gatewayFeatures } = require('./helpers/gateway-features');
 const assert = require('node:assert/strict');
-const fs = require('fs');
-const path = require('path');
-const os = require('os');
+const fs = require('node:fs');
+const path = require('node:path');
+const os = require('node:os');
 const { performBackup, createGatewayBackupRunner } = require('../src/backup/backup-coordinator');
 const { registerEngineBackupHandlers, MAX_CONCURRENT_MARKET_RESTARTS, RECOVERY_RETRY_MS } = require('../src/engine/engine-backup-window');
 const { loadWithFakes } = require('./helpers/module-fakes');

@@ -9,7 +9,7 @@
  * destination's credentials.
  */
 
-const { isDeepStrictEqual } = require('util');
+const { isDeepStrictEqual } = require('node:util');
 const {
   DEFAULTS,
   GLOBAL_DEFAULTS,

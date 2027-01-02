@@ -1,9 +1,9 @@
 // @ts-check
 const { describe, it, afterEach, mock } = require('node:test');
 const assert = require('node:assert/strict');
-const { EventEmitter } = require('events');
-const fs = require('fs');
-const path = require('path');
+const { EventEmitter } = require('node:events');
+const fs = require('node:fs');
+const path = require('node:path');
 
 const configUtils = require('../src/config/config-utils');
 const { IPC_CHANNELS } = require('../src/ipc/ipc-protocol');

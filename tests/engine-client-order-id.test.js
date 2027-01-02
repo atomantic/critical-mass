@@ -4,7 +4,7 @@
 // order on the account (another fund, DCA, manual trades, the user).
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const crypto = require('crypto');
+const crypto = require('node:crypto');
 
 const {
   createEngineClientOrderId,

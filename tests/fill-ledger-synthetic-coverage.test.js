@@ -18,10 +18,10 @@
 // reload between executions, and a failed publication rolling memory back.
 const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert/strict');
-const crypto = require('crypto');
-const fs = require('fs');
-const os = require('os');
-const path = require('path');
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 
 const fundPaths = require('../src/config/fund-paths');
 const coverage = require('../src/ledger/fill-ledger-synthetic-coverage');

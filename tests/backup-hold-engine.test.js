@@ -18,9 +18,9 @@
 // Disk safety: every fund file lives under a disposable temp root.
 const { describe, it, after, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
-const crypto = require('crypto');
-const fs = require('fs');
-const path = require('path');
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const path = require('node:path');
 
 const { createIsolatedDataDir } = require('./test-data-dir');
 const isolatedData = createIsolatedDataDir('cm-backup-hold-engine');

@@ -5,7 +5,7 @@ const express = require('express')
 const { createSecurityHeadersMiddleware } = require('../../../src/gateway/gateway-listen')
 
 describe('gateway security headers', () => {
-  /** @type {import('http').Server} */
+  /** @type {import('node:http').Server} */
   let server
   let base = ''
 
@@ -19,7 +19,7 @@ describe('gateway security headers', () => {
     await new Promise((resolve) => {
       server = app.listen(0, '127.0.0.1', resolve)
     })
-    const { port } = /** @type {import('net').AddressInfo} */ (server.address())
+    const { port } = /** @type {import('node:net').AddressInfo} */ (server.address())
     base = `http://127.0.0.1:${port}`
   })
 

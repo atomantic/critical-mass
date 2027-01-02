@@ -16,9 +16,9 @@
  * @typedef {import('../types').Candle} Candle
  */
 
-const fs = require('fs');
+const fs = require('node:fs');
 const { createAsyncJsonWriter } = require('./async-json-writer');
-const path = require('path');
+const path = require('node:path');
 const { DATA_DIR } = require('../config/paths');
 const { createContextLogger } = require('../logger');
 const { upsertCandles } = require('./candle-aggregator');

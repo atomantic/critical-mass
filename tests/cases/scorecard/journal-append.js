@@ -1,8 +1,8 @@
 // @ts-check
 const { it } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('fs');
-const path = require('path');
+const fs = require('node:fs');
+const path = require('node:path');
 const { tempDir, stopOnExit } = require('./temp-dir');
 const { appendScorecardRecord } = require('../../../src/updown/scorecard-maintenance');
 

@@ -3,7 +3,7 @@
  * Base adapter interface definition
  * All exchange adapters must implement these methods
  */
-const { AsyncLocalStorage } = require('async_hooks');
+const { AsyncLocalStorage } = require('node:async_hooks');
 const timersPromises = require('node:timers/promises');
 const { mapWithConcurrencySettled } = require('../concurrency');
 const { ORDER_STATUS, normalizeOrderStatus, hasOrderExecution } = require('../engine/order-status');
@@ -24,7 +24,7 @@ const { ORDER_STATUS, normalizeOrderStatus, hasOrderExecution } = require('../en
  * `restQueueTiming.getStore()?.queuedMs` when a store is present (it is a
  * no-op — and therefore harmless — for adapters/call paths that never run
  * inside that store, e.g. outside instrumentation or during tests).
- * @type {import('async_hooks').AsyncLocalStorage<{queuedMs: number}>}
+ * @type {import('node:async_hooks').AsyncLocalStorage<{queuedMs: number}>}
  */
 const restQueueTiming = new AsyncLocalStorage();
 

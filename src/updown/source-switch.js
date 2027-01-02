@@ -9,9 +9,9 @@
  * same filesystem), and a failed move or write moves them back before it throws,
  * so the scorecard directory is either fully archived or as it was.
  */
-const fs = require('fs')
-const path = require('path')
-const readline = require('readline')
+const fs = require('node:fs')
+const path = require('node:path')
+const readline = require('node:readline')
 const { atomicWriteSync } = require('../storage/durable-write')
 const { recordSource } = require('./scorecard')
 const { isBaselineOutcome } = require('./scorecard-analytics')

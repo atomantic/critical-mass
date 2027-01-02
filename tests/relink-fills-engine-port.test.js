@@ -49,7 +49,7 @@ let original;
 const freePort = async () => {
   const probe = net.createServer();
   await new Promise((resolve) => probe.listen(0, '127.0.0.1', () => resolve(undefined)));
-  const { port } = /** @type {import('net').AddressInfo} */ (probe.address());
+  const { port } = /** @type {import('node:net').AddressInfo} */ (probe.address());
   await new Promise((resolve) => probe.close(resolve));
   return port;
 };

@@ -39,8 +39,8 @@ const { measureUnbookedOrderQty } = require('../src/regime/regime-pure-helpers')
 const { createFillLedger } = require('../src/ledger/fill-ledger');
 const { saveFundRegimeState, loadRegimeState } = require('../src/regime/regime-state-store');
 const { tradeEvents } = require('../src/trade-events');
-const fs = require('fs');
-const path = require('path');
+const fs = require('node:fs');
+const path = require('node:path');
 
 const engines = [];
 after(async () => {

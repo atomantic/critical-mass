@@ -1,8 +1,8 @@
 // @ts-check
 const { describe, it } = require('node:test')
 const assert = require('node:assert/strict')
-const os = require('os')
-const path = require('path')
+const os = require('node:os')
+const path = require('node:path')
 const { createScorecard, pendingContractEntry } = require('../../../src/updown/scorecard')
 const { INDICATORS } = require('../../../shared/indicator-config.mjs')
 

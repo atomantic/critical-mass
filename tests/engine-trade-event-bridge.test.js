@@ -1,8 +1,8 @@
 const { it } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('fs');
-const net = require('net');
-const path = require('path');
+const fs = require('node:fs');
+const net = require('node:net');
+const path = require('node:path');
 const configUtils = require('../src/config/config-utils');
 const { TradeEventEmitter, tradeEvents } = require('../src/trade-events');
 const { createFaultReporter } = require('../src/engine/process-guard');

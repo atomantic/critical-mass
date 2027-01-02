@@ -9,8 +9,8 @@
  * so backup restores and external edits take effect without reload hooks.
  */
 
-const fs = require('fs');
-const path = require('path');
+const fs = require('node:fs');
+const path = require('node:path');
 const { quarantineIfUnreadable } = require('../storage/state-file-quarantine');
 
 /** @param {fs.BigIntStats} stat */

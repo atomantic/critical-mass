@@ -18,9 +18,9 @@
  */
 const { describe, it, afterEach, after, mock } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('fs');
-const os = require('os');
-const path = require('path');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 
 const { performRestore, classifyStopAck } = require('../src/backup/restore-coordinator');
 const { stopAllRegimeEngines } = require('../src/engine/engine-stop-all');
@@ -1226,7 +1226,7 @@ describe('engine-side maintenance window', () => {
 });
 
 describe('engine IPC server enforces the maintenance window', () => {
-  const net = require('net');
+  const net = require('node:net');
   const { createIPCServer } = require('../src/ipc/ipc-server');
   const { createIPCClient } = require('../src/ipc/ipc-client');
   const engineMaintenance = require('../src/engine/engine-maintenance');

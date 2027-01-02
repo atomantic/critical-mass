@@ -160,9 +160,9 @@ describe('buildOutcomeRecord backfill parity', () => {
 // directory. One left behind is inert: startup hydrates at once, without waiting
 // on it or warning about it, and the next cold start sweeps it.
 describe('leftover maintenance lock from an older build', () => {
-  const fs = require('fs');
-  const os = require('os');
-  const path = require('path');
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
   const { createScorecard } = require('../../../src/updown/scorecard');
   const { sweepLocksAtColdStart } = require('../../../src/storage/file-lock');
 
@@ -172,7 +172,7 @@ describe('leftover maintenance lock from an older build', () => {
     const lock = path.join(directory, '.maintenance-lock');
     fs.mkdirSync(lock, { recursive: true });
     // Owned by this (live) process, so the old protocol would have waited on it.
-    fs.writeFileSync(path.join(lock, `${process.pid}-${require('crypto').randomUUID()}`), JSON.stringify({ startedAt: '2026-01-01T00:00:00.000Z' }));
+    fs.writeFileSync(path.join(lock, `${process.pid}-${require('node:crypto').randomUUID()}`), JSON.stringify({ startedAt: '2026-01-01T00:00:00.000Z' }));
     const ts = new Date().toISOString();
     fs.writeFileSync(path.join(directory, `${ts.slice(0, 10)}.jsonl`), JSON.stringify({ type: 'prediction', id: 'kept', ts, price: 100, compositeDirection: 'up' }) + '\n');
     const warnings = [];
@@ -204,9 +204,9 @@ describe('leftover maintenance lock from an older build', () => {
 // after it yet, is still inside the lag allowance at boot: recovery must hand
 // it to live evaluation rather than leave it counted with no outcome.
 describe('restart recovery of a window due during the downtime', () => {
-  const fs = require('fs');
-  const os = require('os');
-  const path = require('path');
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
   const { createScorecard } = require('../../../src/updown/scorecard');
 
   it('settles it against a fresh live price once the evaluation retry fires', async (t) => {
@@ -242,9 +242,9 @@ describe('restart recovery of a window due during the downtime', () => {
 // default writer accepts the whole batch, so this path needs exactly one append
 // regardless of record count.
 describe('batched restart recovery writes', () => {
-  const fs = require('fs');
-  const os = require('os');
-  const path = require('path');
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
   const { createScorecard } = require('../../../src/updown/scorecard');
 
   it('appends multiple backfilled and expired windows in one real writer cycle', async (t) => {
@@ -293,8 +293,8 @@ describe('batched restart recovery writes', () => {
 });
 
 describe('restart on the expiry day of a 7-day contract (#3176)', () => {
-  const fs = require('fs');
-  const path = require('path');
+  const fs = require('node:fs');
+  const path = require('node:path');
   const { createScorecard } = require('../../../src/updown/scorecard');
 
   it('settles the first day, the eighth journal back, without adding it to the 7-day totals', async (t) => {

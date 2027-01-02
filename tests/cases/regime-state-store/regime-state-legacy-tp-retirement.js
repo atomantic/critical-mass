@@ -1,9 +1,9 @@
 // @ts-check
 const { describe, it, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('fs');
-const path = require('path');
-const os = require('os');
+const fs = require('node:fs');
+const path = require('node:path');
+const os = require('node:os');
 
 // issue #2576 — the legacy single take-profit is retired. Every load path drops
 // activeTpOrderId/lastTpPrice; a saved core position becomes a body that keeps

@@ -9,9 +9,9 @@ const isolatedData = createIsolatedDataDir('cm-race-conditions-test');
 after(() => isolatedData.cleanup());
 const assert = require('node:assert/strict');
 const { useVirtualClock } = require('./virtual-clock');
-const fs = require('fs');
-const path = require('path');
-const os = require('os');
+const fs = require('node:fs');
+const path = require('node:path');
+const os = require('node:os');
 
 // ============================================================================
 // Mutex Utility Tests

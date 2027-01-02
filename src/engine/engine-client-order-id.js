@@ -18,7 +18,7 @@
  * recovery) can ever match.
  */
 
-const crypto = require('crypto');
+const crypto = require('node:crypto');
 
 const PREFIX = 'cm';
 const CODE_LENGTH = 6;

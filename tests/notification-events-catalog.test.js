@@ -11,8 +11,8 @@
  */
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('fs');
-const path = require('path');
+const fs = require('node:fs');
+const path = require('node:path');
 
 const catalog = require('../shared/notification-events.mjs');
 const { NOTIFICATION_DEFAULTS, NOTIFICATION_CONFIG_SCHEMA } = require('../src/config/settings/notification');

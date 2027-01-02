@@ -7,9 +7,9 @@
  */
 const { describe, it, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('fs');
-const path = require('path');
-const os = require('os');
+const fs = require('node:fs');
+const path = require('node:path');
+const os = require('node:os');
 
 const fundPaths = require('../src/config/fund-paths');
 const regimeStateStore = require('../src/regime/regime-state-store');

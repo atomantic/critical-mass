@@ -3,8 +3,8 @@
 // extracted sub-modules can capture it once.
 const { describe, it, after } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('fs');
-const path = require('path');
+const fs = require('node:fs');
+const path = require('node:path');
 
 const { createRegimeEngine } = require('../../../src/regime/regime-engine');
 

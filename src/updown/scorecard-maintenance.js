@@ -1,5 +1,5 @@
 // @ts-check
-const fs = require('fs')
+const fs = require('node:fs')
 
 /**
  * Only the gateway writes the scorecard directory, so appends are ordered in

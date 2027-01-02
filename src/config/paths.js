@@ -4,7 +4,7 @@
  * Single source of truth — import from here instead of re-declaring DATA_DIR.
  */
 
-const path = require('path');
+const path = require('node:path');
 
 const APP_ROOT = path.join(__dirname, '..', '..');
 

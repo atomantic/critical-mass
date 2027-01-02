@@ -2,11 +2,11 @@
 /** import-updown-app-history --apply refuses while the gateway listens, whatever its PM2 name. */
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('fs');
-const net = require('net');
-const os = require('os');
-const path = require('path');
-const { spawn } = require('child_process');
+const fs = require('node:fs');
+const net = require('node:net');
+const os = require('node:os');
+const path = require('node:path');
+const { spawn } = require('node:child_process');
 const { isPortListening } = require('../src/engine/engine-liveness');
 const { PORTS } = require('../ecosystem.config.cjs');
 const { main } = require('../scripts/import-updown-app-history');

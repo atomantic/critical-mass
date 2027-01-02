@@ -1,5 +1,5 @@
 // @ts-check
-const fs = require('fs');
+const fs = require('node:fs');
 
 /**
  * Flush directory metadata after creating or renaming entries. Some platforms

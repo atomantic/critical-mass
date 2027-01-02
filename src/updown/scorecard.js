@@ -8,9 +8,9 @@ const { trackPendingWrite } = require('../storage/pending-writes');
  * accuracy metrics for real-time monitoring.
  */
 
-const { readFile, readdir, unlink } = require('fs/promises')
-const { existsSync } = require('fs')
-const path = require('path')
+const { readFile, readdir, unlink } = require('node:fs/promises')
+const { existsSync } = require('node:fs')
+const path = require('node:path')
 const { createContextLogger } = require('../logger')
 const { DATA_DIR } = require('../config/paths')
 const { appendScorecardRecord, appendsSettled, parseJsonlRecords } = require('./scorecard-maintenance')

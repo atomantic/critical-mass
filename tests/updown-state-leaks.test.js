@@ -2,9 +2,9 @@
 /** Operator reset and backup restore must not leave UpDown signal state behind (#2998). */
 const { describe, it } = require('node:test')
 const assert = require('node:assert/strict')
-const fs = require('fs')
-const os = require('os')
-const path = require('path')
+const fs = require('node:fs')
+const os = require('node:os')
+const path = require('node:path')
 const { createUpDownService } = require('../src/updown/updown-service')
 const { createPriceSources } = require('../src/updown/price-source')
 const { writeJSON, readJSON } = require('../src/shared-utils')
