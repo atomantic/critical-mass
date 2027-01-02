@@ -1096,5 +1096,3 @@ it('shows manifest-only status, marks a snapshot invalid after rejected preview,
   expect(within(refreshedSnap1).getByText('Manifest only')).toBeTruthy()
   expect(screen.getByRole('button', { name: ROW_FUND_RESTORE })).toBeTruthy()
 })
-
-

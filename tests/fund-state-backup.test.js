@@ -1884,4 +1884,50 @@ describe('lightweight manifest-driven backup listing', () => {
     const restored = await restoreFundStateBackupAsync(newer.snapshotId, 'coinbase', 'BTC-USDC', { paths: fixturePaths });
     assert.equal(restored.success, false);
   });
+
+  it('records invalid evidence from scheduler and prune deep validation and clears it once repaired', async (t) => {
+    const { fixturePaths, snapshotsDir } = makeLightweightFixture(t, { pairs: ['BTC-USDC'] });
+    const older = await createFundStateBackupAsync({
+      paths: fixturePaths,
+      now: new Date('2026-10-01T00:00:00.000Z'),
+      maxBackups: 10,
+    });
+    const newer = await createFundStateBackupAsync({
+      paths: fixturePaths,
+      now: new Date('2026-10-02T00:00:00.000Z'),
+      maxBackups: 10,
+    });
+    assert.equal(older.success, true, older.error);
+    assert.equal(newer.success, true, newer.error);
+
+    // Warm lightweight listing starts manifest-only.
+    const initial = await listFundStateBackupsAsync({ paths: fixturePaths, cached: true, lightweight: true });
+    assert.equal(initial.find((e) => e.snapshotId === newer.snapshotId)?.verificationStatus, 'manifest-only');
+
+    // Corrupt newer snapshot's fill-ledger.json in place without changing manifest metadata.
+    const newerLedger = path.join(snapshotsDir, newer.snapshotId, 'coinbase', 'BTC-USDC', 'fill-ledger.json');
+    const originalLedger = fs.readFileSync(newerLedger, 'utf8');
+    fs.writeFileSync(newerLedger, '{corrupt ledger');
+
+    // Scheduler newest-backup lookup rejects newer and records invalid evidence.
+    assert.equal(await getNewestFundStateBackupTimeAsync({ paths: fixturePaths }), Date.parse(older.createdAt));
+    const afterScheduler = await listFundStateBackupsAsync({ paths: fixturePaths, cached: true, lightweight: true });
+    const afterSchedulerNewer = afterScheduler.find((e) => e.snapshotId === newer.snapshotId);
+    assert.equal(afterSchedulerNewer?.verificationStatus, 'invalid');
+    assert.match(afterSchedulerNewer?.verificationError || '', /fill-ledger\.json/i);
+
+    // Repairing the snapshot and running prune/deep validation clears the invalid evidence.
+    fs.writeFileSync(newerLedger, originalLedger);
+    assert.deepEqual(await pruneFundStateBackupsAsync(10, { paths: fixturePaths }), { pruned: 0, remaining: 2 });
+    const afterRepairPrune = await listFundStateBackupsAsync({ paths: fixturePaths, cached: true, lightweight: true });
+    assert.equal(afterRepairPrune.find((e) => e.snapshotId === newer.snapshotId)?.verificationStatus, 'manifest-only');
+
+    // Corrupting again and running prune deep listing also records invalid evidence.
+    fs.writeFileSync(newerLedger, '{corrupt ledger');
+    assert.deepEqual(await pruneFundStateBackupsAsync(1, { paths: fixturePaths }), { pruned: 0, remaining: 1 });
+    const afterPruneCorrupt = await listFundStateBackupsAsync({ paths: fixturePaths, cached: true, lightweight: true });
+    const afterPruneNewer = afterPruneCorrupt.find((e) => e.snapshotId === newer.snapshotId);
+    assert.equal(afterPruneNewer?.verificationStatus, 'invalid');
+    assert.match(afterPruneNewer?.verificationError || '', /fill-ledger\.json/i);
+  });
 });

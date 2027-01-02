@@ -659,7 +659,11 @@ const getCachedManifestSnapshotListingAsync = async (snapshotDir, name) => {
 
 const buildSnapshotListingAsync = async (snapshotDir, name) => {
   const parsed = await validateFundStateSnapshotAsync(snapshotDir, name);
-  if (!parsed.ok) return null;
+  if (!parsed.ok) {
+    await recordInvalidSnapshotEvidenceAsync(snapshotDir, parsed.error);
+    return null;
+  }
+  clearInvalidSnapshotEvidence(snapshotDir);
   const { manifest } = parsed;
   try {
     return {
@@ -849,7 +853,12 @@ const getNewestFundStateBackupTimeAsync = async ({ paths: pathOverrides } = {}) 
       snapshotListingCache.delete(snapshotDir);
     }
     const parsed = await validateFundStateSnapshotAsync(snapshotDir, name);
-    if (parsed.ok && snapshotScopeOf(parsed.manifest) === 'fleet') return time;
+    if (!parsed.ok) {
+      await recordInvalidSnapshotEvidenceAsync(snapshotDir, parsed.error);
+      continue;
+    }
+    clearInvalidSnapshotEvidence(snapshotDir);
+    if (snapshotScopeOf(parsed.manifest) === 'fleet') return time;
   }
   return null;
 };
