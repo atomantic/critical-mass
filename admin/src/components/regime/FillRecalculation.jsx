@@ -9,7 +9,8 @@ import { apiPost, describeMutationFailure } from '../../utils/apiClient'
 import { formatOperatorErrorText } from '../../utils/formatOperatorError.mjs'
 import { useOperationLock } from '../../hooks/useOperationLock'
 import { focusIsWithin } from '../../utils/focus.mjs'
-import { useToast } from '../useToast'
+import { formatFundLabel } from '../exchangeStyles'
+import { useScopedToast } from '../useToast'
 
 function FillRecalculation({
   asset,
@@ -24,8 +25,10 @@ function FillRecalculation({
   invalidationKey = 0,
   operationLock,
 }) {
-  const { addToast: contextAddToast } = useToast()
-  const emitToast = addToast ?? contextAddToast
+  const recalcToast = useScopedToast(addToast)
+  const fundKey = `${exchange}:${pairQuery}`
+  const recalcScope = `recalculate:${fundKey}`
+  const fundLabel = formatFundLabel(exchange, pairQuery)
   const { formatMoney } = quoteFormatters(quoteCurrency)
   const [recalculating, setRecalculating] = useState(false)
   const [recalcPreview, setRecalcPreview] = useState(null)
@@ -118,6 +121,7 @@ function FillRecalculation({
     if (!release) return
     const generation = getPreviewGeneration()
     recalculatingRef.current = true
+    recalcToast.clear(recalcScope)
     if (!apply) {
       previewInFlightRef.current = true
       previewInFlightGenerationRef.current = generation
@@ -138,18 +142,18 @@ function FillRecalculation({
         }
       } else {
         const message = describeMutationFailure(result, describeActionFailure(result.status, data), { exchange })
-        emitToast?.({
+        recalcToast.emit(recalcScope, {
           type: 'error',
-          title: 'Recalculate failed',
+          title: fundLabel ? `Recalculate failed — ${fundLabel}` : 'Recalculate failed',
           message,
         })
       }
     } catch (err) {
       if (!apply && generation !== getPreviewGeneration()) return
       const message = formatOperatorErrorText(err?.message || 'Network error', { exchange })
-      emitToast?.({
+      recalcToast.emit(recalcScope, {
         type: 'error',
-        title: 'Recalculate failed',
+        title: fundLabel ? `Recalculate failed — ${fundLabel}` : 'Recalculate failed',
         message,
       })
     } finally {
@@ -177,8 +181,9 @@ function FillRecalculation({
     setRecalcPreview(null)
     // Apply re-tags fill cycleIds, which the fill-marker refresh does not see.
     await Promise.all([fetchStatus?.(), fetchFills?.()])
-    emitToast?.({
+    recalcToast.emit(recalcScope, {
       type: 'success',
+      ...(fundLabel ? { title: fundLabel } : {}),
       message: 'Ledger updated from recalculated fills.',
     })
   })

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { apiPost, describeMutationFailure as mutationError } from '../../utils/apiClient'
-import { useNotify } from '../useToast'
+import { formatFundLabel } from '../exchangeStyles'
+import { useScopedToast } from '../useToast'
 import { useOperationLock } from '../../hooks/useOperationLock'
 import { computeMatchSuggestions, pairRemainder } from './tradeRules'
 
@@ -34,7 +35,9 @@ const newImportDraft = (order) => ({
  * operator opens another order.
  */
 export function useImportPanel({ exchange, pairQuery, unaccountedOrders, onImported, onImportFailed, disabled = false, operationLock }) {
-  const notify = useNotify()
+  const importToast = useScopedToast()
+  const fundKey = `${exchange}:${pairQuery}`
+  const fundLabel = formatFundLabel(exchange, pairQuery)
   const [importDraft, setImportDraft] = useState(null) // the order being imported and its fields, or null
   const [importing, setImporting] = useState(false)
   const importingRef = useRef(false)
@@ -80,6 +83,8 @@ export function useImportPanel({ exchange, pairQuery, unaccountedOrders, onImpor
     if (disabled || importingRef.current) return
     const release = acquireManualLock()
     if (!release) return
+    const scopes = importedIds.map(id => `import:${fundKey}:${id}`)
+    importToast.clear(...scopes)
     importingRef.current = true
     setImporting(true)
     try {
@@ -96,7 +101,11 @@ export function useImportPanel({ exchange, pairQuery, unaccountedOrders, onImpor
         onImported(importedIds)
       } else {
         const message = mutationError(result, 'Import failed', { exchange })
-        notify('error', message)
+        importToast.emit(scopes, {
+          type: 'error',
+          ...(fundLabel ? { title: fundLabel } : {}),
+          message,
+        })
         // The server may have saved a tracked trade before failing.
         onImportFailed()
       }

@@ -40,3 +40,53 @@ export function useNotify() {
     message ? addToast({ type, title, message, sticky }) : null
   ), [addToast])
 }
+
+// Per-ToastProvider map of active action-scoped toast IDs so retrying or
+// completing an operation supersedes only that operation's previous toast
+// (including across drawer close/reopen) without clearing unrelated failures.
+const scopedToastIdsByRemover = new WeakMap()
+
+function getScopedToastMap(removeToast) {
+  let map = scopedToastIdsByRemover.get(removeToast)
+  if (!map) {
+    map = new Map()
+    scopedToastIdsByRemover.set(removeToast, map)
+  }
+  return map
+}
+
+export function useScopedToast(overrideAddToast) {
+  const { addToast: contextAddToast, removeToast } = useToast()
+  const addToast = overrideAddToast ?? contextAddToast
+
+  const clear = useCallback((...scopes) => {
+    const map = getScopedToastMap(removeToast)
+    const ids = new Set()
+    for (const scope of scopes) {
+      if (!scope) continue
+      const id = map.get(scope)
+      if (id != null) {
+        ids.add(id)
+        map.delete(scope)
+      }
+    }
+    for (const id of ids) {
+      removeToast(id)
+    }
+  }, [removeToast])
+
+  const emit = useCallback((scopes, payload) => {
+    const scopeList = Array.isArray(scopes) ? scopes : [scopes]
+    clear(...scopeList)
+    const id = payload?.message ? addToast?.(payload) : null
+    if (id != null) {
+      const map = getScopedToastMap(removeToast)
+      for (const scope of scopeList) {
+        if (scope) map.set(scope, id)
+      }
+    }
+    return id ?? null
+  }, [addToast, clear, removeToast])
+
+  return { clear, emit }
+}

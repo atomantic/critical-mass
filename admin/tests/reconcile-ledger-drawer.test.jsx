@@ -1002,10 +1002,10 @@ describe('ReconcileLedgerDrawer inline feedback banner', () => {
     expect(dialog.className).toContain('h-dvh')
     const toastStack = within(dialog).getByTestId('toast-stack')
 
-    // 1. Preview error appears in the portaled toast stack inside the drawer, with no pinned banner
+    // 1. Preview error appears in the portaled toast stack inside the drawer with fund attribution, and no pinned banner
     fireEvent.click(within(dialog).getByRole('button', { name: 'Recalculate from Fills' }))
     const previewAlert = await within(toastStack).findByRole('alert')
-    expect(previewAlert.textContent).toContain('Recalculate failed')
+    expect(previewAlert.textContent).toContain('Recalculate failed — Coinbase / BTC-USDC')
     expect(previewAlert.textContent).toContain('Exchange API rate limit exceeded')
     expect(within(dialog).queryByTestId('reconcile-drawer-feedback')).toBeNull()
 
@@ -1015,23 +1015,27 @@ describe('ReconcileLedgerDrawer inline feedback banner', () => {
     expect(onClose).not.toHaveBeenCalled()
     expect(screen.getByRole('dialog', { name: 'Reconcile Ledger' })).toBe(dialog)
 
-    // 2. Preview succeeds, then Apply fails -> portaled error toast, no pinned banner
+    // 2. Preview succeeds, then Apply fails -> portaled error toast with fund attribution, no pinned banner
     fireEvent.click(within(dialog).getByRole('button', { name: 'Recalculate from Fills' }))
     const applyBtn = await within(dialog).findByRole('button', { name: 'Apply Changes' })
     fireEvent.click(applyBtn)
     const applyAlert = await within(toastStack).findByRole('alert')
-    expect(applyAlert.textContent).toContain('Recalculate failed')
+    expect(applyAlert.textContent).toContain('Recalculate failed — Coinbase / BTC-USDC')
     expect(applyAlert.textContent).toContain('Ledger write conflict')
     expect(within(dialog).queryByTestId('reconcile-drawer-feedback')).toBeNull()
-    fireEvent.click(within(applyAlert).getByRole('button', { name: 'Dismiss notification' }))
 
-    // 3. Re-trying Apply closes preview and emits a portaled success toast
+    // 3. Re-trying Apply directly without manually dismissing the previous error supersedes
+    // the sticky failure toast, closes preview, and emits only the portaled success toast
     fireEvent.click(within(dialog).getByRole('button', { name: 'Apply Changes' }))
     await waitFor(() => {
       expect(within(dialog).queryByRole('button', { name: 'Apply Changes' })).toBeNull()
     })
-    const successToast = await within(toastStack).findByRole('alert')
+    const remainingAlerts = await within(toastStack).findAllByRole('alert')
+    expect(remainingAlerts).toHaveLength(1)
+    const successToast = remainingAlerts[0]
+    expect(successToast.textContent).toContain('Coinbase / BTC-USDC')
     expect(successToast.textContent).toContain('Ledger updated from recalculated fills.')
+    expect(successToast.textContent).not.toContain('Ledger write conflict')
     expect(within(dialog).queryByTestId('reconcile-drawer-feedback')).toBeNull()
 
     // Dismissing via keyboard-focused button removes the toast without closing the drawer
@@ -1122,12 +1126,146 @@ describe('ReconcileLedgerDrawer inline feedback banner', () => {
     })
     expect(within(dialog).queryByTestId('reconcile-drawer-feedback')).toBeNull()
 
-    // 4. Restore confirmation (restored === 1) -> portaled toast, no pinned drawer banner
+    // 4. Restore confirmation (restored === 1) -> supersedes prior restore warning for that order
     fireEvent.click(within(dialog).getByRole('button', { name: 'Restore order order-dismissed-1111' }))
     await waitFor(() => {
+      expect(toastStack.textContent).toContain('Coinbase / BTC-USDC')
       expect(toastStack.textContent).toContain('Restored order order-di...')
+      expect(toastStack.textContent).not.toContain('belongs to a tracked trade and was not restored')
     })
+    // Unrelated unresolved failures from dismiss and import remain in the toast stack
+    expect(toastStack.textContent).toContain('Dismiss rejected by engine')
+    expect(toastStack.textContent).toContain('Order already accounted for')
     expect(within(dialog).queryByTestId('reconcile-drawer-feedback')).toBeNull()
+  })
+
+  it('supersedes only the retried operation toast without clearing unrelated failures and keeps fund context across drawers', async () => {
+    vi.useFakeTimers()
+    try {
+      let coinbaseRecalcCall = 0
+      mockApi([
+        'GET /api/coinbase/regime/manual-trades?pair=BTC-USDC',
+        'POST /api/coinbase/regime/unaccounted-fills?pair=BTC-USDC',
+        'POST /api/coinbase/regime/dismiss-fills?pair=BTC-USDC',
+        'POST /api/coinbase/regime/recalculate?pair=BTC-USDC',
+        'GET /api/kraken/regime/manual-trades?pair=ETH-USD',
+        'POST /api/kraken/regime/recalculate?pair=ETH-USD',
+      ], async (url, init) => {
+        if (url.includes('/manual-trades')) {
+          return { success: true, trades: [], scanStartDate: '2026-12-01T00:00:00Z' }
+        }
+        if (url.includes('/unaccounted-fills')) {
+          return { success: true, pending: false, unaccountedOrders: [sampleOrder] }
+        }
+        if (url.includes('/dismiss-fills')) {
+          return Response.json({ success: false, error: 'Dismiss rejected by engine' }, { status: 500 })
+        }
+        if (url.includes('/api/coinbase/regime/recalculate')) {
+          coinbaseRecalcCall += 1
+          const body = JSON.parse(init.body)
+          if (!body.apply) return previewResponse
+          if (coinbaseRecalcCall === 2) {
+            return Response.json({ success: false, error: 'Ledger write conflict' }, { status: 409 })
+          }
+          return { ...previewResponse, applied: true }
+        }
+        if (url.includes('/api/kraken/regime/recalculate')) {
+          return previewResponse
+        }
+        return { success: true }
+      })
+
+      const { rerender } = renderWithToasts(
+        <ReconcileLedgerDrawer
+          open
+          onClose={() => {}}
+          exchange="coinbase"
+          pair="BTC-USDC"
+          asset="BTC"
+          quoteCurrency="USDC"
+        />,
+      )
+
+      const flushMicrotasks = async () => {
+        for (let i = 0; i < 6; i += 1) {
+          await Promise.resolve()
+        }
+      }
+
+      await act(flushMicrotasks)
+      const dialog = screen.getByRole('dialog', { name: 'Reconcile Ledger' })
+      const toastStack = within(dialog).getByTestId('toast-stack')
+
+      // Trigger an unrelated manual-trades dismiss error (sticky, attributed to Coinbase / BTC-USDC)
+      await act(async () => {
+        fireEvent.click(within(dialog).getByRole('button', { name: 'Fetch' }))
+        await flushMicrotasks()
+      })
+      await act(async () => {
+        fireEvent.click(within(dialog).getByRole('button', { name: /^Dismiss(ing)? (SELL|BUY) order / }))
+        await flushMicrotasks()
+      })
+      expect(toastStack.textContent).toContain('Coinbase / BTC-USDC')
+      expect(toastStack.textContent).toContain('Dismiss rejected by engine')
+
+      // Preview succeeds, then first Apply fails with 'Ledger write conflict'
+      await act(async () => {
+        fireEvent.click(within(dialog).getByRole('button', { name: 'Recalculate from Fills' }))
+        await flushMicrotasks()
+      })
+      await act(async () => {
+        fireEvent.click(within(dialog).getByRole('button', { name: 'Apply Changes' }))
+        await flushMicrotasks()
+      })
+      expect(toastStack.textContent).toContain('Recalculate failed — Coinbase / BTC-USDC')
+      expect(toastStack.textContent).toContain('Ledger write conflict')
+      expect(within(toastStack).getAllByRole('alert')).toHaveLength(2)
+
+      // Retry Apply directly without manually dismissing the Apply error -> succeeds, closes preview,
+      // supersedes only the Apply error, and keeps the unrelated Dismiss error intact.
+      await act(async () => {
+        fireEvent.click(within(dialog).getByRole('button', { name: 'Apply Changes' }))
+        await flushMicrotasks()
+      })
+      expect(within(dialog).queryByRole('button', { name: 'Apply Changes' })).toBeNull()
+      expect(toastStack.textContent).toContain('Ledger updated from recalculated fills.')
+      expect(toastStack.textContent).not.toContain('Ledger write conflict')
+      expect(toastStack.textContent).toContain('Dismiss rejected by engine')
+
+      // After 5s, the success toast auto-dismisses; no stale Apply error remains, while the
+      // unresolved Dismiss error stays with its Coinbase / BTC-USDC fund attribution.
+      act(() => {
+        vi.advanceTimersByTime(5000)
+      })
+      expect(toastStack.textContent).not.toContain('Ledger updated from recalculated fills.')
+      expect(toastStack.textContent).not.toContain('Ledger write conflict')
+      expect(toastStack.textContent).toContain('Coinbase / BTC-USDC')
+      expect(toastStack.textContent).toContain('Dismiss rejected by engine')
+
+      // Opening another fund's drawer retains the unresolved Coinbase / BTC-USDC failure with
+      // clear fund attribution, and running Recalculate on Kraken / ETH-USD does not clear it.
+      rerender(
+        <ReconcileLedgerDrawer
+          open
+          onClose={() => {}}
+          exchange="kraken"
+          pair="ETH-USD"
+          asset="ETH"
+          quoteCurrency="USD"
+        />,
+      )
+      await act(flushMicrotasks)
+      const krakenDialog = screen.getByRole('dialog', { name: 'Reconcile Ledger' })
+      const krakenToastStack = within(krakenDialog).getByTestId('toast-stack')
+      await act(async () => {
+        fireEvent.click(within(krakenDialog).getByRole('button', { name: 'Recalculate from Fills' }))
+        await flushMicrotasks()
+      })
+      expect(krakenToastStack.textContent).toContain('Coinbase / BTC-USDC')
+      expect(krakenToastStack.textContent).toContain('Dismiss rejected by engine')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('preserves global useNotify() toasts when ManualTrades renders standalone outside the drawer', async () => {

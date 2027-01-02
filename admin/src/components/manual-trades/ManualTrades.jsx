@@ -14,7 +14,8 @@ import { apiGet, apiPost, describeMutationFailure as mutationError } from '../..
 import { getBaseCurrency, getQuoteCurrency } from '../../utils/productId.mjs'
 import { runUnaccountedFillsScan, describeScanProgress } from '../../utils/unaccountedFillsScan.mjs'
 import { focusIsWithin } from '../../utils/focus.mjs'
-import { useNotify } from '../useToast'
+import { formatFundLabel } from '../exchangeStyles'
+import { useScopedToast } from '../useToast'
 import { useOwnedResource } from '../../hooks/useOwnedResource'
 import { useOperationLock } from '../../hooks/useOperationLock'
 import ImportPanel from './ImportPanel'
@@ -52,7 +53,7 @@ function ManualTrades({
   const [scanProgress, setScanProgress] = useState(null)
   // Scan failures stay inline in the panel; import/dismiss results are toasts.
   const [error, setError] = useState(null)
-  const notify = useNotify()
+  const actionToast = useScopedToast()
   const { shellBannerActive } = useFundConnectivity()
 
   // Keyboard focus after the operator's own action: to the import form, to one
@@ -96,6 +97,9 @@ function ManualTrades({
   const resumeImportRef = useRef(null)
 
   const pairQuery = buildPairQuery(pair)
+  const fundKey = `${exchange}:${pairQuery}`
+  const fundLabel = formatFundLabel(exchange, pair)
+  const toastTitle = fundLabel ? { title: fundLabel } : {}
   // Orders are labelled with this fund's own asset and quote currency, not a fixed BTC/USD.
   const baseCurrency = getBaseCurrency(pair)
   const quoteCurrency = getQuoteCurrency(pair)
@@ -266,6 +270,8 @@ function ManualTrades({
     if (disabled || dismissingRef.current.has(orderId)) return
     const release = acquireManualLock()
     if (!release) return
+    const scope = `dismiss:${fundKey}:${orderId}`
+    actionToast.clear(scope)
     dismissingRef.current.add(orderId)
     setDismissing(current => ({ ...current, [orderId]: true }))
     try {
@@ -275,7 +281,11 @@ function ManualTrades({
         setUnaccountedOrders(prev => prev.filter(o => o.orderId !== orderId))
         fetchManualTrades()
       } else {
-        notify('error', `Could not dismiss order ${truncId(orderId)}: ${mutationError(result, 'request failed', { exchange })}`)
+        actionToast.emit(scope, {
+          type: 'error',
+          ...toastTitle,
+          message: `Could not dismiss order ${truncId(orderId)}: ${mutationError(result, 'request failed', { exchange })}`,
+        })
       }
     } finally {
       dismissingRef.current.delete(orderId)
@@ -297,6 +307,8 @@ function ManualTrades({
     if (disabled) return
     const release = acquireManualLock()
     if (!release) return
+    const scope = `restore:${fundKey}:${orderId}`
+    actionToast.clear(scope)
     setRestoring(orderId)
     let shouldRefetch = false
     try {
@@ -307,19 +319,35 @@ function ManualTrades({
         pendingRestoreRef.current = { orderId, index: dismissedOrderIds.indexOf(orderId), fund: tradesUrl }
         // Zero means a tracked trade owns the order now; the re-read drops it.
         if (result.data.restored === 0) {
-          notify('warning', `Order ${truncId(orderId)} belongs to a tracked trade and was not restored.`)
+          actionToast.emit(scope, {
+            type: 'warning',
+            ...toastTitle,
+            message: `Order ${truncId(orderId)} belongs to a tracked trade and was not restored.`,
+          })
           fetchManualTrades()
         } else {
           fetchManualTrades()
           if (startDate) {
-            notify('success', `Restored order ${truncId(orderId)}.`)
+            actionToast.emit(scope, {
+              type: 'success',
+              ...toastTitle,
+              message: `Restored order ${truncId(orderId)}.`,
+            })
             shouldRefetch = true
           } else {
-            notify('success', `Restored order ${truncId(orderId)}. Set a Start Date and fetch to list it.`)
+            actionToast.emit(scope, {
+              type: 'success',
+              ...toastTitle,
+              message: `Restored order ${truncId(orderId)}. Set a Start Date and fetch to list it.`,
+            })
           }
         }
       } else {
-        notify('error', `Could not restore order ${truncId(orderId)}: ${mutationError(result, 'request failed', { exchange })}`)
+        actionToast.emit(scope, {
+          type: 'error',
+          ...toastTitle,
+          message: `Could not restore order ${truncId(orderId)}: ${mutationError(result, 'request failed', { exchange })}`,
+        })
       }
     } finally {
       setRestoring(null)
