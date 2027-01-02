@@ -340,7 +340,7 @@ describe('FillRecalculation mid-flight guards', () => {
     await waitFor(() => expect(addToast).toHaveBeenCalledTimes(1))
     expect(addToast).toHaveBeenLastCalledWith({
       type: 'error',
-      title: 'Recalculate failed',
+      title: 'Recalculate failed — Coinbase / BTC-USD',
       message: 'Engine busy. The request may have been applied; refresh status before retrying.',
     })
     expect(calcBtn.getAttribute('aria-busy')).not.toBe('true')
@@ -349,7 +349,7 @@ describe('FillRecalculation mid-flight guards', () => {
     await waitFor(() => expect(addToast).toHaveBeenCalledTimes(2))
     expect(addToast).toHaveBeenLastCalledWith({
       type: 'error',
-      title: 'Recalculate failed',
+      title: 'Recalculate failed — Coinbase / BTC-USD',
       message: 'Offline. The request may have reached the server; refresh status before retrying.',
     })
     expect(calcBtn.getAttribute('aria-busy')).not.toBe('true')

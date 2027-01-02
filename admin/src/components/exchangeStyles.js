@@ -23,3 +23,13 @@ export function formatExchangeName(exchange) {
   if (EXCHANGE_DISPLAY_NAMES[key]) return EXCHANGE_DISPLAY_NAMES[key]
   return `${exchange[0].toUpperCase()}${exchange.slice(1)}`
 }
+
+export function formatFundLabel(exchange, pairOrQuery) {
+  const exchangeLabel = formatExchangeName(typeof exchange === 'string' ? exchange.trim() : '')
+  const raw = typeof pairOrQuery === 'string' ? pairOrQuery.trim() : ''
+  const pair = raw.startsWith('?')
+    ? (new URLSearchParams(raw).get('pair') || '').trim()
+    : raw
+  if (exchangeLabel && pair) return `${exchangeLabel} / ${pair}`
+  return exchangeLabel || pair
+}

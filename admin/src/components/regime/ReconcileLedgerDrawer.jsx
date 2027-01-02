@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useId, useState } from 'react'
+import { memo, useId, useState } from 'react'
 import Button from '../ui/Button'
 import IconButton from '../ui/IconButton'
 import ModalDialog from '../ui/ModalDialog'
@@ -7,35 +7,6 @@ import ManualTrades from '../manual-trades/ManualTrades'
 import FillRecalculation from './FillRecalculation'
 import { pairQuery as buildPairQuery } from '../../utils/api'
 import { formatExchangeName } from '../exchangeStyles'
-
-function FeedbackIcon({ tone }) {
-  if (tone === 'success') {
-    return (
-      <svg aria-hidden="true" className="w-4 h-4 text-green-400 shrink-0" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
-        <path d="M5 13l4 4L19 7" strokeLinecap="round" strokeLinejoin="round" />
-      </svg>
-    )
-  }
-  if (tone === 'warning') {
-    return (
-      <svg aria-hidden="true" className="w-4 h-4 text-yellow-400 shrink-0" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
-        <path d="M12 9v4m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" strokeLinecap="round" strokeLinejoin="round" />
-      </svg>
-    )
-  }
-  if (tone === 'error') {
-    return (
-      <svg aria-hidden="true" className="w-4 h-4 text-red-400 shrink-0" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
-        <path d="M12 9v4m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" strokeLinecap="round" strokeLinejoin="round" />
-      </svg>
-    )
-  }
-  return (
-    <svg aria-hidden="true" className="w-4 h-4 text-blue-400 shrink-0" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
-      <path d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  )
-}
 
 function createReconcileOperationLock(onInvalidatePreview) {
   let activeOwner = null
@@ -90,33 +61,10 @@ function ReconcileLedgerDrawerBody({
   const [manualBusy, setManualBusy] = useState(false)
   const [recalcBusy, setRecalcBusy] = useState(false)
   const [previewInvalidationKey, setPreviewInvalidationKey] = useState(0)
-  // Inline feedback banner shown inside ModalDialog because global ToastProvider
-  // renders behind the native <dialog> top-layer backdrop.
-  const [feedback, setFeedback] = useState(null)
   const [operationLock] = useState(() => createReconcileOperationLock(() => {
     setPreviewInvalidationKey(v => v + 1)
   }))
   const busy = manualBusy || recalcBusy
-
-  useEffect(() => {
-    setFeedback(null)
-  }, [exchange, pair])
-
-  const handleManualFeedback = useCallback((next) => {
-    if (!next) {
-      setFeedback(prev => (prev?.section === 'manual' ? null : prev))
-      return
-    }
-    setFeedback({ ...next, section: 'manual' })
-  }, [])
-
-  const handleRecalcFeedback = useCallback((next) => {
-    if (!next) {
-      setFeedback(prev => (prev?.section === 'recalc' ? null : prev))
-      return
-    }
-    setFeedback({ ...next, section: 'recalc' })
-  }, [])
 
   const requestClose = () => {
     if (busy || operationLock.isLocked()) return
@@ -125,11 +73,6 @@ function ReconcileLedgerDrawerBody({
 
   const pairQuery = buildPairQuery(pair)
   const exchangeLabel = formatExchangeName(typeof exchange === 'string' ? exchange.trim() : '') || 'Exchange'
-  const dismissLabel = feedback?.tone === 'error'
-    ? 'Dismiss error'
-    : feedback?.tone === 'warning'
-      ? 'Dismiss warning'
-      : 'Dismiss notification'
 
   return (
     <ModalDialog
@@ -173,35 +116,6 @@ function ReconcileLedgerDrawerBody({
         </StatusAlert>
       )}
 
-      {/* Pinned Inline Feedback Banner */}
-      {feedback && (
-        <StatusAlert
-          tone={feedback.tone}
-          size="compact"
-          data-testid="reconcile-drawer-feedback"
-          className="rounded-none border-x-0 border-t-0 px-5 py-2.5 text-xs shrink-0"
-          action={(
-            <IconButton
-              label={dismissLabel}
-              onClick={() => setFeedback(null)}
-              variant={feedback.tone === 'error' ? 'quiet-danger' : 'quiet'}
-              size="icon"
-              className="shrink-0"
-            >
-              &times;
-            </IconButton>
-          )}
-        >
-          <span className="flex items-center gap-2 min-w-0">
-            <FeedbackIcon tone={feedback.tone} />
-            <span className="wrap-break-word">
-              {feedback.title ? <strong className="font-semibold">{feedback.title}: </strong> : null}
-              {feedback.message}
-            </span>
-          </span>
-        </StatusAlert>
-      )}
-
       {/* Drawer Scrollable Body */}
       <div className="flex-1 overflow-y-auto px-5 py-5 space-y-6">
         <section className="space-y-3" aria-label="Step 1: Manual Trades and Unaccounted Exchange Fills">
@@ -216,7 +130,6 @@ function ReconcileLedgerDrawerBody({
             onBusyChange={setManualBusy}
             onDataChange={onManualTradesChange}
             onReconciled={onManualTradeComplete}
-            onFeedback={handleManualFeedback}
           />
         </section>
 
@@ -235,7 +148,6 @@ function ReconcileLedgerDrawerBody({
               invalidationKey={previewInvalidationKey}
               operationLock={operationLock}
               onBusyChange={setRecalcBusy}
-              onFeedback={handleRecalcFeedback}
             />
           </section>
         )}

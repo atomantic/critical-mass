@@ -479,12 +479,11 @@ describe('Unified mutation and stream error formatting', () => {
     const dialog = screen.getByRole('dialog')
     fireEvent.click(within(dialog).getByRole('button', { name: /clear unresolved order/i }))
     await vi.waitFor(() => {
-      expect(addToastIntent).toHaveBeenCalledWith(expect.objectContaining({
-        type: 'error',
-        message: expect.stringContaining('engine is offline'),
-      }))
+      const alert = within(dialog).getByRole('alert')
+      expect(alert.textContent).toContain('engine is offline')
+      expect(alert.textContent).not.toContain('IPC')
     })
-    expect(addToastIntent.mock.calls[0][0].message).not.toContain('IPC')
+    expect(addToastIntent).not.toHaveBeenCalled()
   })
 
   it('formats raw IPC stream errors in LogViewer status banner', () => {

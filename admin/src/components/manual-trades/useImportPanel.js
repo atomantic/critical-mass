@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { apiPost, describeMutationFailure as mutationError } from '../../utils/apiClient'
-import { useNotify } from '../useToast'
+import { formatFundLabel } from '../exchangeStyles'
+import { useScopedToast } from '../useToast'
 import { useOperationLock } from '../../hooks/useOperationLock'
 import { computeMatchSuggestions, pairRemainder } from './tradeRules'
 
@@ -33,19 +34,16 @@ const newImportDraft = (order) => ({
  * an import still in flight keeps the submit button disabled when the
  * operator opens another order.
  */
-export function useImportPanel({ exchange, pairQuery, unaccountedOrders, onImported, onImportFailed, disabled = false, operationLock, onFeedback }) {
-  const notify = useNotify()
+export function useImportPanel({ exchange, pairQuery, unaccountedOrders, onImported, onImportFailed, disabled = false, operationLock }) {
+  const importToast = useScopedToast()
+  const fundKey = `${exchange}:${pairQuery}`
+  const fundLabel = formatFundLabel(exchange, pairQuery)
   const [importDraft, setImportDraft] = useState(null) // the order being imported and its fields, or null
   const [importing, setImporting] = useState(false)
   const importingRef = useRef(false)
   const { acquire: acquireManualLock } = useOperationLock(operationLock, 'manual')
-  const onFeedbackRef = useRef(onFeedback)
   // Form validation stays inline in the panel; import results are toasts.
   const [importError, setImportError] = useState(null)
-
-  useEffect(() => {
-    onFeedbackRef.current = onFeedback
-  }, [onFeedback])
 
   const order = importDraft?.order ?? null
   const updateDraft = (changes) => setImportDraft(draft => ({ ...draft, ...changes }))
@@ -85,8 +83,9 @@ export function useImportPanel({ exchange, pairQuery, unaccountedOrders, onImpor
     if (disabled || importingRef.current) return
     const release = acquireManualLock()
     if (!release) return
+    const scopes = importedIds.map(id => `import:${fundKey}:${id}`)
+    importToast.clear(...scopes)
     importingRef.current = true
-    onFeedbackRef.current?.(null)
     setImporting(true)
     try {
       const result = await apiPost(`/api/${exchange}/regime/${path}${pairQuery}`, body)
@@ -102,11 +101,11 @@ export function useImportPanel({ exchange, pairQuery, unaccountedOrders, onImpor
         onImported(importedIds)
       } else {
         const message = mutationError(result, 'Import failed', { exchange })
-        if (onFeedbackRef.current) {
-          onFeedbackRef.current({ tone: 'error', message })
-        } else {
-          notify('error', message)
-        }
+        importToast.emit(scopes, {
+          type: 'error',
+          ...(fundLabel ? { title: fundLabel } : {}),
+          message,
+        })
         // The server may have saved a tracked trade before failing.
         onImportFailed()
       }

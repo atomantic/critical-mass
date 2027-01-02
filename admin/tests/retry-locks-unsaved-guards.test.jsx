@@ -137,7 +137,7 @@ describe('PlacementIntentsPanel lock and error-preserving dialog', () => {
     expect(screen.getByRole('dialog', { name: 'Clear unresolved order' })).toBeTruthy()
     expect(within(dialog).getByRole('alert').textContent).toContain('Exchange lookup unavailable')
     expect(within(dialog).getByRole('button', { name: 'Clear unresolved order' }).disabled).toBe(false)
-    expect(addToast).toHaveBeenCalledWith(expect.objectContaining({ type: 'error', title: 'Reconcile failed' }))
+    expect(addToast).not.toHaveBeenCalled()
   })
 })
 
