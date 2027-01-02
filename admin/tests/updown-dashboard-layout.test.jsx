@@ -1,8 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor, within, cleanup as unmountRendered } from '@testing-library/react'
-import { BrowserRouter, Route, Routes } from '../src/lib/router'
+import { BrowserRouter } from '../src/lib/router'
 import UpDownDashboard from '../src/components/updown/Dashboard.jsx'
-import ScorecardAnalysis from '../src/components/updown/ScorecardAnalysis.jsx'
 import { mockApi, scorecardRoute } from './fixtures/vitestApi'
 import { fakeRealtime } from './fixtures/fakeRealtime'
 
@@ -59,18 +58,28 @@ afterEach(() => {
   socket.indicatorListeners.clear()
 })
 
-it('defaults to Manual Trading tab without experimental controls in the top bar, scopes them to Experimental Signals, and syncs ?tab=signals', async () => {
+it('defaults to Manual Trading tab without experimental controls in the top bar, scopes them to Experimental Signals, and syncs ?tab=analysis and ?tab=signals', async () => {
   mockApi([
     'GET /api/updown/config',
     'GET /api/updown/status',
     'GET /api/updown/up-dip',
-  ], async () => Response.json({ running: false, priceSource: 'coinbase' }))
+    scorecardRoute(7),
+  ], async url => {
+    if (url.startsWith('/api/updown/scorecard-analysis')) {
+      return Response.json({ summary: null })
+    }
+    return Response.json({ running: false, priceSource: 'coinbase' })
+  })
   render(<BrowserRouter><UpDownDashboard /></BrowserRouter>)
   const manualTab = await screen.findByRole('tab', { name: 'Manual Trading' })
   expect(screen.getAllByRole('heading', { level: 1 }).map(el => el.textContent)).toEqual(['UpDown BTC Perp Longs'])
 
+  const allTabs = screen.getAllByRole('tab')
+  expect(allTabs.map(tab => tab.textContent)).toEqual(['Manual Trading', 'Analysis', 'Experimental SignalsUnproven'])
+  const analysisTab = screen.getByRole('tab', { name: 'Analysis' })
   const signalsTab = screen.getByRole('tab', { name: /Experimental Signals/ })
   expect(manualTab.getAttribute('aria-selected')).toBe('true')
+  expect(analysisTab.getAttribute('aria-selected')).toBe('false')
   expect(signalsTab.getAttribute('aria-selected')).toBe('false')
   expect(window.location.search).toBe('')
   expect(screen.getByRole('tabpanel').getAttribute('aria-labelledby')).toBe('updown-tab-manual')
@@ -85,8 +94,8 @@ it('defaults to Manual Trading tab without experimental controls in the top bar,
   const manualOrder = within(screen.getByRole('tabpanel')).getAllByTestId('panel').map(el => el.textContent)
   expect(manualOrder).toEqual(['TradeHistory', 'SecondChart', 'PriceChart', 'ContractSetup', 'PositionTracker'])
 
-  // Switching to Experimental Signals syncs ?tab=signals, shows the scoped action row, unproven note,
-  // SignalBanner, and experimental panels, while keeping the manual panel mounted (hidden + inert) and unmounting heavy charts.
+  // Switching to Experimental Signals syncs ?tab=signals, shows the scoped action row (without duplicate Analysis link),
+  // unproven note, SignalBanner, and experimental panels, while keeping the manual panel mounted (hidden + inert) and unmounting heavy charts.
   fireEvent.click(signalsTab)
   expect(window.location.search).toBe('?tab=signals')
   expect(manualTab.getAttribute('aria-selected')).toBe('false')
@@ -105,9 +114,8 @@ it('defaults to Manual Trading tab without experimental controls in the top bar,
   fireEvent.click(audioToggle)
   expect(audioToggle.getAttribute('aria-pressed')).toBe('true')
 
-  const analysisLink = within(signalsPanel).getByRole('link', { name: 'Analysis' })
-  expect(analysisLink.getAttribute('href')).toBe('/updown/analysis')
-  expect(within(signalsPanel).getByText('Analysis').className).not.toContain('sr-only')
+  // Duplicate Analysis link is removed from Experimental Signals now that Analysis is a peer tab.
+  expect(within(signalsPanel).queryByRole('link', { name: /Analysis/ })).toBeNull()
 
   const signalsOrder = within(signalsPanel).getAllByTestId('panel').map(el => el.textContent)
   expect(signalsOrder).toEqual(['SignalBanner', 'TimeframeGrid', 'SignalPanel', 'UpDipPanel'])
@@ -119,59 +127,85 @@ it('defaults to Manual Trading tab without experimental controls in the top bar,
   expect(scorecardToggle.getAttribute('aria-expanded')).toBe('true')
   await screen.findByText('ScorecardPanel')
 
-  // Keyboard navigation switches back to Manual Trading without leaking tick/indicator listeners.
+  // Keyboard navigation cycles Manual Trading <-> Analysis <-> Experimental Signals without leaking tick/indicator listeners.
   const tickCountOnSignals = socket.tickListeners.size
   fireEvent.keyDown(signalsTab, { key: 'ArrowLeft' })
+  expect(analysisTab.getAttribute('aria-selected')).toBe('true')
+  expect(window.location.search).toBe('?tab=analysis')
+  fireEvent.keyDown(analysisTab, { key: 'ArrowLeft' })
   expect(manualTab.getAttribute('aria-selected')).toBe('true')
   expect(window.location.search).toBe('')
   const tickCountOnManual = socket.tickListeners.size
   fireEvent.keyDown(manualTab, { key: 'ArrowRight' })
+  expect(analysisTab.getAttribute('aria-selected')).toBe('true')
+  expect(window.location.search).toBe('?tab=analysis')
+  fireEvent.keyDown(analysisTab, { key: 'ArrowRight' })
   expect(signalsTab.getAttribute('aria-selected')).toBe('true')
   expect(window.location.search).toBe('?tab=signals')
   expect(socket.tickListeners.size).toBe(tickCountOnSignals - 1) // ScorecardPanel starts collapsed on remount
-  fireEvent.keyDown(signalsTab, { key: 'ArrowLeft' })
+  fireEvent.keyDown(signalsTab, { key: 'ArrowRight' })
+  expect(manualTab.getAttribute('aria-selected')).toBe('true')
   expect(socket.tickListeners.size).toBe(tickCountOnManual)
   expect(screen.queryByRole('link', { name: /Analysis/ })).toBeNull()
   expect(screen.queryByRole('button', { name: /audio/i })).toBeNull()
 })
 
-it('initializes on Experimental Signals when loaded at /updown?tab=signals and returns there from ScorecardAnalysis', async () => {
-  window.history.replaceState(null, '', '/updown?tab=signals')
+it('opens ScorecardAnalysis inside the Analysis tab without a back link, keeps live header mounted, and syncs ?range across tab switches', async () => {
   mockApi([
     'GET /api/updown/config',
     'GET /api/updown/status',
     'GET /api/updown/up-dip',
     scorecardRoute(7),
+    scorecardRoute(30),
   ], async url => {
     if (url.startsWith('/api/updown/scorecard-analysis')) {
       return Response.json({ summary: null })
     }
-    return Response.json({ running: false, priceSource: 'coinbase' })
+    return Response.json({ running: true, priceSource: 'coinbase', lastPrice: 92000, lastTickAt: Date.now(), priceFresh: true })
   })
-  render(
-    <BrowserRouter>
-      <Routes>
-        <Route path="/updown" element={<UpDownDashboard />} />
-        <Route path="/updown/analysis" element={<ScorecardAnalysis />} />
-      </Routes>
-    </BrowserRouter>,
-  )
+  render(<BrowserRouter><UpDownDashboard /></BrowserRouter>)
 
-  const signalsTab = await screen.findByRole('tab', { name: /Experimental Signals/ })
-  expect(signalsTab.getAttribute('aria-selected')).toBe('true')
-  const signalsPanel = screen.getByRole('tabpanel')
-  expect(signalsPanel.getAttribute('aria-labelledby')).toBe('updown-tab-signals')
+  const manualTab = await screen.findByRole('tab', { name: 'Manual Trading' })
+  const analysisTab = screen.getByRole('tab', { name: 'Analysis' })
 
-  fireEvent.click(within(signalsPanel).getByRole('link', { name: 'Analysis' }))
-  const backLink = await screen.findByRole('link', { name: 'Back to Experimental Signals' })
-  expect(window.location.pathname).toBe('/updown/analysis')
-  expect(backLink.getAttribute('href')).toBe('/updown?tab=signals')
+  fireEvent.click(analysisTab)
+  expect(window.location.search).toBe('?tab=analysis')
+  expect(analysisTab.getAttribute('aria-selected')).toBe('true')
 
-  fireEvent.click(backLink)
-  const restoredSignalsTab = await screen.findByRole('tab', { name: /Experimental Signals/ })
-  expect(window.location.pathname).toBe('/updown')
-  expect(window.location.search).toBe('?tab=signals')
-  expect(restoredSignalsTab.getAttribute('aria-selected')).toBe('true')
+  const analysisPanel = screen.getByRole('tabpanel')
+  expect(analysisPanel.getAttribute('aria-labelledby')).toBe('updown-tab-analysis')
+  expect(await within(analysisPanel).findByText('No scorecard data found for this date range.')).toBeTruthy()
+
+  // Live BTC header and price source controls stay mounted, with a single page h1 and no back link.
+  expect(screen.getAllByRole('heading', { level: 1 }).map(el => el.textContent)).toEqual(['UpDown BTC Perp Longs'])
+  expect(screen.getByText('BTC $92,000.00 · Coinbase')).toBeTruthy()
+  expect(screen.getByText('Price source:')).toBeTruthy()
+  expect(screen.queryByRole('link', { name: /Back to/ })).toBeNull()
+
+  // Manual Trading stays mounted (hidden + inert) when Analysis is active.
+  const manualPanel = document.getElementById('updown-tab-panel-manual')
+  expect(manualPanel.hidden).toBe(true)
+  expect(manualPanel.hasAttribute('inert')).toBe(true)
+
+  // Selecting 30d syncs ?tab=analysis&range=30d and persists across switching to Manual Trading and back.
+  const btn30d = within(analysisPanel).getByRole('button', { name: '30d' })
+  fireEvent.click(btn30d)
+  expect(window.location.search).toBe('?tab=analysis&range=30d')
+  expect(btn30d.getAttribute('aria-pressed')).toBe('true')
+
+  fireEvent.click(manualTab)
+  expect(manualTab.getAttribute('aria-selected')).toBe('true')
+
+  fireEvent.click(analysisTab)
+  const reopenedPanel = screen.getByRole('tabpanel')
+  expect(reopenedPanel.getAttribute('aria-labelledby')).toBe('updown-tab-analysis')
+  expect(await within(reopenedPanel).findByRole('button', { name: '30d', pressed: true })).toBeTruthy()
+  expect(new URLSearchParams(window.location.search).get('range')).toBe('30d')
+
+  // Selecting default 7d removes range from the query string.
+  fireEvent.click(within(reopenedPanel).getByRole('button', { name: '7d' }))
+  expect(new URLSearchParams(window.location.search).get('range')).toBeNull()
+  expect(window.location.search).toBe('?tab=analysis')
 })
 
 it('announces only new fills, including successive same-action fills, with audio disabled', async () => {
@@ -382,4 +416,128 @@ it('preserves Start and Stop labels with aria-busy while service actions are pen
 
   pendingStart.resolve(Response.json({ running: true }))
   await waitFor(() => expect(startButton.getAttribute('aria-disabled')).toBeNull())
+})
+
+it('keeps historical Analysis and tab navigation usable during a live status 503 outage without mounting manual controls', async () => {
+  window.history.replaceState(null, '', '/updown?tab=analysis')
+  let statusAvailable = false
+  mockApi([
+    'GET /api/updown/config',
+    'GET /api/updown/status',
+    'GET /api/updown/up-dip',
+    scorecardRoute(7),
+  ], async url => {
+    if (url === '/api/updown/status') {
+      if (!statusAvailable) {
+        return Response.json({ error: 'UpDown engine offline' }, { status: 503 })
+      }
+      return Response.json({ running: false, priceSource: 'coinbase', stateSource: 'coinbase' })
+    }
+    if (url.startsWith('/api/updown/scorecard-analysis')) {
+      return Response.json({
+        priceSource: 'coinbase',
+        summary: { perpRealizedPnl: 184, perpRounds: 18, perpWinRate: 61, perpDirectionalAccuracy: 58, perpDirectionalOutcomes: 142, predictions: 142 },
+        perpAnalysis: { wins: 11, losses: 7, bySource: {} },
+      })
+    }
+    return Response.json({})
+  })
+
+  render(<BrowserRouter><UpDownDashboard /></BrowserRouter>)
+
+  const analysisTab = await screen.findByRole('tab', { name: 'Analysis' })
+  expect(analysisTab.getAttribute('aria-selected')).toBe('true')
+  const analysisPanel = screen.getByRole('tabpanel')
+  expect(analysisPanel.getAttribute('aria-labelledby')).toBe('updown-tab-analysis')
+
+  // Historical scorecard loads independently even while live status returns 503.
+  expect(await within(analysisPanel).findByText('$184')).toBeTruthy()
+  expect(within(analysisPanel).getByText('Perp-long paper book + directional accuracy · Price source: Coinbase')).toBeTruthy()
+  expect(await screen.findByText(/Live controls are unavailable, but historical scorecard analysis remains available below\./)).toBeTruthy()
+
+  // Live and manual controls must not mount while status is missing.
+  expect(screen.queryByRole('button', { name: 'Start' })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull()
+  expect(screen.queryByText('ContractSetup')).toBeNull()
+  expect(screen.queryByText('PositionTracker')).toBeNull()
+  expect(screen.queryByText('TradeHistory')).toBeNull()
+  expect(screen.queryByText('PriceChart')).toBeNull()
+  expect(screen.queryByText('SecondChart')).toBeNull()
+
+  // Tab navigation stays usable during the outage, and Manual Trading / Signals show retry cards without mounting controls.
+  fireEvent.click(screen.getByRole('tab', { name: 'Manual Trading' }))
+  expect(screen.getByRole('tab', { name: 'Manual Trading' }).getAttribute('aria-selected')).toBe('true')
+  expect(screen.getByRole('tabpanel').getAttribute('aria-labelledby')).toBe('updown-tab-manual')
+  expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy()
+  expect(screen.queryByText('ContractSetup')).toBeNull()
+  expect(screen.queryByText('PositionTracker')).toBeNull()
+
+  fireEvent.click(screen.getByRole('tab', { name: /Experimental Signals/ }))
+  expect(screen.getByRole('tabpanel').getAttribute('aria-labelledby')).toBe('updown-tab-signals')
+  expect(screen.queryByText('SignalBanner')).toBeNull()
+
+  // Returning to Analysis keeps historical analysis usable, and retrying recovers live controls.
+  fireEvent.click(screen.getByRole('tab', { name: 'Analysis' }))
+  expect(await within(screen.getByRole('tabpanel')).findByText('$184')).toBeTruthy()
+
+  statusAvailable = true
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+  expect(await screen.findByRole('button', { name: 'Start' })).toBeTruthy()
+  expect(document.getElementById('updown-tab-panel-manual')).toBeTruthy()
+})
+
+it('shows explicit paper-book context and the scorecard response venue in embedded Analysis across mismatched live status, refetch, and stale error states', async () => {
+  window.history.replaceState(null, '', '/updown?tab=analysis')
+  let scorecardCalls = 0
+  let pendingRefetch = null
+  mockApi([
+    'GET /api/updown/config',
+    'GET /api/updown/status',
+    'GET /api/updown/up-dip',
+    scorecardRoute(7),
+  ], async url => {
+    if (url === '/api/updown/status') {
+      return Response.json({
+        running: true,
+        priceSource: 'cryptocom',
+        stateSource: 'cryptocom',
+        lastPrice: 92000,
+        lastTickAt: Date.now(),
+        priceFresh: true,
+      })
+    }
+    if (url.startsWith('/api/updown/scorecard-analysis')) {
+      scorecardCalls++
+      if (scorecardCalls === 1) {
+        return Response.json({
+          priceSource: 'coinbase',
+          summary: { perpRealizedPnl: 184, perpRounds: 18, perpWinRate: 61, perpDirectionalAccuracy: 58, perpDirectionalOutcomes: 142, predictions: 142 },
+          perpAnalysis: { wins: 11, losses: 7, bySource: {} },
+        })
+      }
+      pendingRefetch = Promise.withResolvers()
+      return pendingRefetch.promise
+    }
+    return Response.json({})
+  })
+
+  render(<BrowserRouter><UpDownDashboard /></BrowserRouter>)
+
+  // Live header shows Crypto.com index, while embedded scorecard explicitly names paper book + its own Coinbase source.
+  expect(await screen.findByText('BTC $92,000.00 · Crypto.com index')).toBeTruthy()
+  const analysisPanel = screen.getByRole('tabpanel')
+  expect(await within(analysisPanel).findByText('$184')).toBeTruthy()
+  expect(within(analysisPanel).getByText('Perp-long paper book + directional accuracy · Price source: Coinbase')).toBeTruthy()
+
+  // During an in-flight refetch, retained historical P&L still displays explicit paper context and its Coinbase source.
+  fireEvent.click(within(analysisPanel).getByRole('button', { name: 'Refresh scorecard analysis' }))
+  await waitFor(() => expect(pendingRefetch).not.toBeNull())
+  expect(within(analysisPanel).getByText('$184')).toBeTruthy()
+  expect(within(analysisPanel).getByText('Perp-long paper book + directional accuracy · Price source: Coinbase')).toBeTruthy()
+
+  // After refetch fails with 503, retained stale data keeps both the caption and the response venue in the stale banner.
+  pendingRefetch.resolve(Response.json({ error: 'Scorecard store busy' }, { status: 503 }))
+  expect(await within(analysisPanel).findByText(/Showing the last loaded analysis \(Coinbase\)\./)).toBeTruthy()
+  expect(within(analysisPanel).getByText('Perp-long paper book + directional accuracy · Price source: Coinbase')).toBeTruthy()
+  expect(within(analysisPanel).getByText('$184')).toBeTruthy()
 })

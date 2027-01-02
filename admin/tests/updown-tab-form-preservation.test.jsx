@@ -3,7 +3,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { BrowserRouter } from '../src/lib/router'
 import { ToastProvider } from '../src/components/ui/Toast'
 import UpDownDashboard from '../src/components/updown/Dashboard.jsx'
-import { mockApi } from './fixtures/vitestApi'
+import { mockApi, scorecardRoute } from './fixtures/vitestApi'
 import { fakeRealtime } from './fixtures/fakeRealtime'
 
 const socket = vi.hoisted(() => ({
@@ -123,6 +123,55 @@ it('preserves unsaved ContractSetup and PositionTracker drafts across tab switch
   expect(screen.getByLabelText('Contracts (0.01 BTC each)').value).toBe('2')
   expect(within(screen.getByLabelText('Target Price ($)').closest('.bg-gray-800')).getByRole('button', { name: 'Discard' })).toBeTruthy()
   expect(within(screen.getByLabelText('Entry Price ($)').closest('.bg-gray-800')).getByRole('button', { name: 'Discard' })).toBeTruthy()
+})
+
+it('preserves unsaved Manual Trading drafts when switching to Analysis and changing range without triggering unsaved-changes blockers', async () => {
+  mockApi([
+    'GET /api/updown/config',
+    'GET /api/updown/status',
+    'GET /api/updown/up-dip',
+    'GET /api/updown/providers',
+    scorecardRoute(7),
+    scorecardRoute(30),
+  ], async url => {
+    if (url === '/api/updown/status') {
+      return Response.json({
+        running: false,
+        priceSource: 'coinbase',
+        contract: { target: 95000, stop: 94500, range: 500, direction: 'up' },
+        position: null,
+      })
+    }
+    if (url === '/api/updown/providers') return Response.json({ providers: [] })
+    if (url.startsWith('/api/updown/scorecard-analysis')) return Response.json({ summary: null })
+    return Response.json({})
+  })
+
+  const { container } = renderDashboard()
+  const targetInput = await screen.findByLabelText('Target Price ($)')
+  fireEvent.change(targetInput, { target: { value: '125000' } })
+  expect(targetInput.value).toBe('125000')
+
+  // Switch to Analysis tab: no unsaved-changes dialog appears and manual panel stays mounted (hidden + inert).
+  fireEvent.click(screen.getByRole('tab', { name: 'Analysis' }))
+  expect(window.location.search).toBe('?tab=analysis')
+  expect(screen.queryByRole('dialog')).toBeNull()
+  const manualPanel = container.querySelector('#updown-tab-panel-manual')
+  expect(manualPanel.hidden).toBe(true)
+  expect(manualPanel.hasAttribute('inert')).toBe(true)
+
+  // Change lookback range to 30d: still no unsaved-changes dialog.
+  const btn30d = await screen.findByRole('button', { name: '30d' })
+  fireEvent.click(btn30d)
+  expect(window.location.search).toBe('?tab=analysis&range=30d')
+  expect(screen.queryByRole('dialog')).toBeNull()
+
+  // Return to Manual Trading: unsaved form field is intact.
+  fireEvent.click(screen.getByRole('tab', { name: 'Manual Trading' }))
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(manualPanel.hidden).toBe(false)
+  expect(manualPanel.hasAttribute('inert')).toBe(false)
+  expect(screen.getByLabelText('Target Price ($)').value).toBe('125000')
 })
 
 it('preserves ContractSetup in-flight save guard and confirmed revision state across tab switches', async () => {

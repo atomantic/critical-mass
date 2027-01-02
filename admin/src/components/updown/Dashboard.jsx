@@ -10,9 +10,9 @@ import ServiceStatusBar from '../ui/ServiceStatusBar'
 import WorkspaceTabs from '../ui/WorkspaceTabs'
 import useServiceAction from '../../hooks/useServiceAction'
 import { useQueryTab } from '../../hooks/useQueryTab'
-import { memo, useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback, useSyncExternalStore } from 'react'
-import { Link } from '../../lib/router'
-import { Play, Square, Volume2, VolumeX, BarChart3 } from '../icons'
+import { memo, Suspense, useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback, useSyncExternalStore } from 'react'
+import { Play, Square, Volume2, VolumeX } from '../icons'
+import { lazyRetry } from '../../lib/lazyRetry'
 import { useUpDownSocket } from '../../hooks/useUpDownSocket'
 import { useIndicatorSelector } from '../../hooks/useIndicatorSelector'
 import { shareStructure } from '../../utils/structuralShare.mjs'
@@ -136,7 +136,8 @@ const MarketStatus = memo(function MarketStatus({ connected, status, subscribe, 
   )
 })
 
-const UPDOWN_TAB_IDS = ['manual', 'signals']
+const UPDOWN_TAB_IDS = ['manual', 'analysis', 'signals']
+const ScorecardAnalysis = lazyRetry(() => import('./ScorecardAnalysis'))
 
 export default function UpDownDashboard() {
   const { connected, subscribeTicks, subscribeIndicators, getIndicators, signal, clearLive } = useUpDownSocket()
@@ -292,6 +293,7 @@ export default function UpDownDashboard() {
   const chartSource = Object.hasOwn(PRICE_SOURCE_LABELS, status?.priceSource ?? '') ? status.priceSource : null
   const updownTabs = useMemo(() => [
     { id: 'manual', label: 'Manual Trading' },
+    { id: 'analysis', label: 'Analysis' },
     {
       id: 'signals',
       label: 'Experimental Signals',
@@ -307,7 +309,7 @@ export default function UpDownDashboard() {
     </div>
   )
 
-  if (loading && !status && !statusError) {
+  if (loading && !status && !statusError && activeTab !== 'analysis') {
     return (
       <div className="space-y-4">
         {fillLiveRegion}
@@ -319,30 +321,30 @@ export default function UpDownDashboard() {
 
   // Without a status snapshot the engine state, contract and position are
   // unknown: never render them as a stopped engine with empty forms.
-  if (!status) {
-    return (
-      <Card padding="p-8" className="text-center space-y-3">
-        {fillLiveRegion}
-        <PageHeader title="UpDown BTC Perp Longs" className="justify-center" />
-        <RetryBanner
-          variant="page"
-          message={statusError || 'Could not load UpDown status.'}
-          onRetry={fetchStatus}
-          touchTarget="always"
-          size="md"
-        />
-      </Card>
-    )
-  }
+  const statusUnavailableCard = loading && !statusError ? (
+    <LoadingState message="Loading UpDown dashboard..." className="flex items-center justify-center h-64" />
+  ) : (
+    <Card padding="p-8" className="text-center space-y-3">
+      <RetryBanner
+        variant="page"
+        message={statusError || 'Could not load UpDown status.'}
+        onRetry={fetchStatus}
+        touchTarget="always"
+        size="md"
+      />
+    </Card>
+  )
 
   return (
     <div className="space-y-4">
       {fillLiveRegion}
-      {statusError && (
+      {statusError && (status || activeTab === 'analysis') && (
         <RetryBanner
           variant="inline"
           className="justify-between"
-          message={<>{statusError} Showing the last loaded status.</>}
+          message={status
+            ? <>{statusError} Showing the last loaded status.</>
+            : <>{/[.!?]$/.test(statusError.trim()) ? statusError : `${statusError}.`} Live controls are unavailable, but historical scorecard analysis remains available below.</>}
           onRetry={fetchStatus}
           touchTarget="always"
           size="md"
@@ -357,20 +359,26 @@ export default function UpDownDashboard() {
             description="Open / Hold / Close — single-lot 0.01 BTC perpetual contract"
           />
 
-          <MarketStatus
-            connected={connected}
-            status={status}
-            subscribe={subscribeTicks}
-            actions={marketActions}
-          />
+          {status && (
+            <MarketStatus
+              connected={connected}
+              status={status}
+              subscribe={subscribeTicks}
+              actions={marketActions}
+            />
+          )}
         </div>
       </Card>
 
-      <PriceSourceControl status={status} onSwitched={fetchStatus} />
+      {status && (
+        <>
+          <PriceSourceControl status={status} onSwitched={fetchStatus} />
 
-      <LiveTick subscribe={subscribeTicks} running={clockRunning}>
-        {tick => <TimeWarningBanner timeRemaining={liveMarket(tick, status).timeRemaining} expiry={status.contract?.expiry} />}
-      </LiveTick>
+          <LiveTick subscribe={subscribeTicks} running={clockRunning}>
+            {tick => <TimeWarningBanner timeRemaining={liveMarket(tick, status).timeRemaining} expiry={status.contract?.expiry} />}
+          </LiveTick>
+        </>
+      )}
 
       <WorkspaceTabs
         label="UpDown sections"
@@ -380,62 +388,86 @@ export default function UpDownDashboard() {
         onChange={setActiveTab}
       />
 
-      {/* Keep Manual Trading mounted (hidden + inert when inactive) so stateful
-          forms preserve unsaved drafts, pending save/clear guards, and confirmed
-          revision state across tab switches. Heavy charts stay conditionally mounted. */}
-      <div
-        id="updown-tab-panel-manual"
-        role="tabpanel"
-        aria-labelledby="updown-tab-manual"
-        hidden={!isManualTab}
-        inert={!isManualTab}
-      >
-        {/* 3-column manual trading layout: TradeHistory + Price Charts + ContractSetup/PositionTracker */}
-        <div className="grid grid-cols-1 lg:grid-cols-4 gap-4">
-          <div className="flex flex-col gap-4">
-            <PanelErrorBoundary title="Trade history" resetKeys={[chartSource]}>
-              <TradeHistory />
-            </PanelErrorBoundary>
-          </div>
-          <div className="lg:col-span-2 flex flex-col gap-4">
-            {isManualTab && (
-              <>
-                <PanelErrorBoundary title="BTC 1s chart" resetKeys={[chartSource, status?.contract?.expiry]} onRetry={reloadContractData}>
-                  <SecondChart contract={status?.contract} held={upDip.data ? upDip.data.held ?? null : undefined} />
-                </PanelErrorBoundary>
-                {chartSource ? (
-                  <PanelErrorBoundary title="Price chart" resetKeys={[chartSource]}>
-                    <PriceChart
-                      key={chartSource}
-                      priceSource={chartSource}
-                      subscribeTicks={subscribeTicks}
-                      subscribeIndicators={subscribeIndicators}
-                      getIndicators={getIndicators}
-                      contract={status?.contract}
-                      signalAnnotations={signalAnnotations}
-                    />
+      {/* Keep Manual Trading mounted (hidden + inert when inactive) once status is
+          loaded so stateful forms preserve unsaved drafts, pending save/clear guards,
+          and confirmed revision state across tab switches. Heavy charts stay conditionally mounted. */}
+      {status ? (
+        <div
+          id="updown-tab-panel-manual"
+          role="tabpanel"
+          aria-labelledby="updown-tab-manual"
+          hidden={!isManualTab}
+          inert={!isManualTab}
+        >
+          {/* 3-column manual trading layout: TradeHistory + Price Charts + ContractSetup/PositionTracker */}
+          <div className="grid grid-cols-1 lg:grid-cols-4 gap-4">
+            <div className="flex flex-col gap-4">
+              <PanelErrorBoundary title="Trade history" resetKeys={[chartSource]}>
+                <TradeHistory />
+              </PanelErrorBoundary>
+            </div>
+            <div className="lg:col-span-2 flex flex-col gap-4">
+              {isManualTab && (
+                <>
+                  <PanelErrorBoundary title="BTC 1s chart" resetKeys={[chartSource, status?.contract?.expiry]} onRetry={reloadContractData}>
+                    <SecondChart contract={status?.contract} held={upDip.data ? upDip.data.held ?? null : undefined} />
                   </PanelErrorBoundary>
-                ) : (
-                  <Card padding="p-8" className="text-center text-sm text-gray-400">Charts load once the price source setting can be read.</Card>
-                )}
-              </>
-            )}
-          </div>
-          <div className="flex flex-col gap-4">
-            <PanelErrorBoundary title="Contract setup" resetKeys={[status?.contract?.expiry]} onRetry={reloadContractData}>
-              <ContractSetup initialContract={status?.contract} held={upDip.data?.held} reloadHeld={upDip.load} />
-            </PanelErrorBoundary>
-            <PanelErrorBoundary title="Position tracker" resetKeys={[chartSource]} onRetry={fetchStatus}>
-              <LiveTick subscribe={isManualTab ? subscribeTicks : undefined} running={isManualTab && isRunning}>
-                {tick => {
-                  const { currentPrice, priceFresh } = liveMarket(tick, status)
-                  return <PositionTracker initialPosition={status.position} currentPrice={currentPrice} priceFresh={priceFresh} onPositionChange={fetchStatus} />
-                }}
-              </LiveTick>
-            </PanelErrorBoundary>
+                  {chartSource ? (
+                    <PanelErrorBoundary title="Price chart" resetKeys={[chartSource]}>
+                      <PriceChart
+                        key={chartSource}
+                        priceSource={chartSource}
+                        subscribeTicks={subscribeTicks}
+                        subscribeIndicators={subscribeIndicators}
+                        getIndicators={getIndicators}
+                        contract={status?.contract}
+                        signalAnnotations={signalAnnotations}
+                      />
+                    </PanelErrorBoundary>
+                  ) : (
+                    <Card padding="p-8" className="text-center text-sm text-gray-400">Charts load once the price source setting can be read.</Card>
+                  )}
+                </>
+              )}
+            </div>
+            <div className="flex flex-col gap-4">
+              <PanelErrorBoundary title="Contract setup" resetKeys={[status?.contract?.expiry]} onRetry={reloadContractData}>
+                <ContractSetup initialContract={status?.contract} held={upDip.data?.held} reloadHeld={upDip.load} />
+              </PanelErrorBoundary>
+              <PanelErrorBoundary title="Position tracker" resetKeys={[chartSource]} onRetry={fetchStatus}>
+                <LiveTick subscribe={isManualTab ? subscribeTicks : undefined} running={isManualTab && isRunning}>
+                  {tick => {
+                    const { currentPrice, priceFresh } = liveMarket(tick, status)
+                    return <PositionTracker initialPosition={status.position} currentPrice={currentPrice} priceFresh={priceFresh} onPositionChange={fetchStatus} />
+                  }}
+                </LiveTick>
+              </PanelErrorBoundary>
+            </div>
           </div>
         </div>
-      </div>
+      ) : isManualTab && (
+        <div
+          id="updown-tab-panel-manual"
+          role="tabpanel"
+          aria-labelledby="updown-tab-manual"
+        >
+          {statusUnavailableCard}
+        </div>
+      )}
+
+      {activeTab === 'analysis' && (
+        <div
+          id="updown-tab-panel-analysis"
+          role="tabpanel"
+          aria-labelledby="updown-tab-analysis"
+        >
+          <PanelErrorBoundary title="Scorecard analysis" resetKeys={[status?.stateSource]} onRetry={fetchStatus}>
+            <Suspense fallback={<LoadingState message="Loading analysis..." className="flex items-center justify-center h-48" />}>
+              <ScorecardAnalysis embedded />
+            </Suspense>
+          </PanelErrorBoundary>
+        </div>
+      )}
 
       {activeTab === 'signals' && (
         <div
@@ -444,94 +476,90 @@ export default function UpDownDashboard() {
           aria-labelledby="updown-tab-signals"
           className="space-y-4"
         >
-          <div className="flex flex-wrap items-center justify-end gap-2">
-            <Button
-              onClick={() => setAudioEnabled(prev => !prev)}
-              aria-pressed={audioEnabled}
-              variant={audioEnabled ? 'primary' : 'secondary'}
-              size="compact-xs"
-              touchTarget="always"
-              className="shrink-0 gap-1.5 font-medium"
-              title={audioEnabled ? 'Disable paper-fill audio alerts' : 'Enable paper-fill audio alerts'}
-            >
-              {audioEnabled ? <Volume2 size={14} aria-hidden="true" /> : <VolumeX size={14} aria-hidden="true" />}
-              <span>Paper-fill audio</span>
-            </Button>
-            <Link
-              to="/updown/analysis"
-              className="flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-1.5 px-3 py-1.5 bg-gray-700 hover:bg-gray-600 rounded-sm text-xs font-medium text-gray-200 hover:text-white transition-colors"
-              title="Scorecard Analysis"
-            >
-              <BarChart3 size={14} aria-hidden="true" />
-              <span>Analysis</span>
-            </Link>
-          </div>
+          {status ? (
+            <>
+              <div className="flex flex-wrap items-center justify-end gap-2">
+                <Button
+                  onClick={() => setAudioEnabled(prev => !prev)}
+                  aria-pressed={audioEnabled}
+                  variant={audioEnabled ? 'primary' : 'secondary'}
+                  size="compact-xs"
+                  touchTarget="always"
+                  className="shrink-0 gap-1.5 font-medium"
+                  title={audioEnabled ? 'Disable paper-fill audio alerts' : 'Enable paper-fill audio alerts'}
+                >
+                  {audioEnabled ? <Volume2 size={14} aria-hidden="true" /> : <VolumeX size={14} aria-hidden="true" />}
+                  <span>Paper-fill audio</span>
+                </Button>
+              </div>
 
-          <p role="note" className="rounded-lg border border-amber-600/40 bg-amber-900/20 p-3 text-sm text-amber-200">
-            <span className="font-semibold">Unproven signal.</span> This automated Open / Hold / Close signal has not yet proven as good as human intuition. In replays of past prices it lost money after costs, while the manual trades in Trade History were profitable. Treat it as context, not as a trade call.
-          </p>
+              <p role="note" className="rounded-lg border border-amber-600/40 bg-amber-900/20 p-3 text-sm text-amber-200">
+                <span className="font-semibold">Unproven signal.</span> This automated Open / Hold / Close signal has not yet proven as good as human intuition. In replays of past prices it lost money after costs, while the manual trades in Trade History were profitable. Treat it as context, not as a trade call.
+              </p>
 
-          {/* Full-width live signal strip */}
-          <PanelErrorBoundary title="Live signal" resetKeys={[chartSource, status?.stateSource]} onRetry={fetchStatus}>
-            <LiveTick subscribe={subscribeTicks} running={clockRunning}>
-              {tick => {
-                const { priceFresh, timeRemaining } = liveMarket(tick, status)
-                const expiryMs = parseExpiry(status.contract?.expiry)
-                const live = isRunning && priceFresh
-                return (
-                  <LiveIndicators subscribe={subscribeIndicators} getSnapshot={getIndicators} selector={live ? raw => (raw === staleIndicators ? null : raw) : nullSelector}>
-                    {liveIndicators => <SignalBanner
-                      signal={signal || status.latestSignal}
-                      indicators={liveIndicators}
-                      timeRemaining={timeRemaining ?? (expiryMs - Date.now())}
-                      position={status.position}
-                    />}
-                  </LiveIndicators>
-                )
-              }}
-            </LiveTick>
-          </PanelErrorBoundary>
-
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            <div className="flex flex-col gap-4">
-              <PanelErrorBoundary title="Timeframe signals" resetKeys={[chartSource, status?.stateSource]}>
-                <LiveTick subscribe={subscribeTicks} running={isRunning}>
-                  {tick => (
-                    <LiveIndicators subscribe={subscribeIndicators} getSnapshot={getIndicators} selector={selectTimeframes} isEqual={structuralEqual}>
-                      {tfIndicators => <TimeframeGrid indicators={tfIndicators} tickMomentum={tick?.tickMomentum} />}
-                    </LiveIndicators>
-                  )}
+              {/* Full-width live signal strip */}
+              <PanelErrorBoundary title="Live signal" resetKeys={[chartSource, status?.stateSource]} onRetry={fetchStatus}>
+                <LiveTick subscribe={subscribeTicks} running={clockRunning}>
+                  {tick => {
+                    const { priceFresh, timeRemaining } = liveMarket(tick, status)
+                    const expiryMs = parseExpiry(status.contract?.expiry)
+                    const live = isRunning && priceFresh
+                    return (
+                      <LiveIndicators subscribe={subscribeIndicators} getSnapshot={getIndicators} selector={live ? raw => (raw === staleIndicators ? null : raw) : nullSelector}>
+                        {liveIndicators => <SignalBanner
+                          signal={signal || status.latestSignal}
+                          indicators={liveIndicators}
+                          timeRemaining={timeRemaining ?? (expiryMs - Date.now())}
+                          position={status.position}
+                        />}
+                      </LiveIndicators>
+                    )
+                  }}
                 </LiveTick>
               </PanelErrorBoundary>
-              <PanelErrorBoundary title="Signal history" resetKeys={[status?.stateSource]} onRetry={fetchStatus}>
-                <SignalPanel key={status.stateSource} signal={signal || status.latestSignal} signalHistory={status.signalHistory} />
-              </PanelErrorBoundary>
-            </div>
-            <div className="flex flex-col gap-4">
-              <PanelErrorBoundary title="Up-dip setup" resetKeys={[chartSource]} onRetry={upDip.load}>
-                <UpDipPanel data={upDip.data} error={upDip.error} load={upDip.load} />
-              </PanelErrorBoundary>
-              <PanelErrorBoundary title="Scorecard & perp paper book" resetKeys={[status?.stateSource]} onRetry={fetchStatus}>
-                <CollapsibleSection as="button" title="Scorecard & perp paper book">
-                  <LiveTick subscribe={subscribeTicks}>
-                    {tick => (
-                      <LiveIndicators
-                        subscribe={subscribeIndicators}
-                        getSnapshot={getIndicators}
-                        selector={raw => (raw && raw === staleIndicators ? null : raw?.perp ?? null)}
-                        isEqual={structuralEqual}
-                      >
-                        {indicatorPerp => {
-                          const livePerp = indicatorPerp || (tick && tick === staleTick ? null : tick?.perp)
-                          return <ScorecardPanel scorecard={status.scorecard} perp={livePerp || status.perp} onPerpReset={handlePerpReset} />
-                        }}
-                      </LiveIndicators>
-                    )}
-                  </LiveTick>
-                </CollapsibleSection>
-              </PanelErrorBoundary>
-            </div>
-          </div>
+
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                <div className="flex flex-col gap-4">
+                  <PanelErrorBoundary title="Timeframe signals" resetKeys={[chartSource, status?.stateSource]}>
+                    <LiveTick subscribe={subscribeTicks} running={isRunning}>
+                      {tick => (
+                        <LiveIndicators subscribe={subscribeIndicators} getSnapshot={getIndicators} selector={selectTimeframes} isEqual={structuralEqual}>
+                          {tfIndicators => <TimeframeGrid indicators={tfIndicators} tickMomentum={tick?.tickMomentum} />}
+                        </LiveIndicators>
+                      )}
+                    </LiveTick>
+                  </PanelErrorBoundary>
+                  <PanelErrorBoundary title="Signal history" resetKeys={[status?.stateSource]} onRetry={fetchStatus}>
+                    <SignalPanel key={status.stateSource} signal={signal || status.latestSignal} signalHistory={status.signalHistory} />
+                  </PanelErrorBoundary>
+                </div>
+                <div className="flex flex-col gap-4">
+                  <PanelErrorBoundary title="Up-dip setup" resetKeys={[chartSource]} onRetry={upDip.load}>
+                    <UpDipPanel data={upDip.data} error={upDip.error} load={upDip.load} />
+                  </PanelErrorBoundary>
+                  <PanelErrorBoundary title="Scorecard & perp paper book" resetKeys={[status?.stateSource]} onRetry={fetchStatus}>
+                    <CollapsibleSection as="button" title="Scorecard & perp paper book">
+                      <LiveTick subscribe={subscribeTicks}>
+                        {tick => (
+                          <LiveIndicators
+                            subscribe={subscribeIndicators}
+                            getSnapshot={getIndicators}
+                            selector={raw => (raw && raw === staleIndicators ? null : raw?.perp ?? null)}
+                            isEqual={structuralEqual}
+                          >
+                            {indicatorPerp => {
+                              const livePerp = indicatorPerp || (tick && tick === staleTick ? null : tick?.perp)
+                              return <ScorecardPanel scorecard={status.scorecard} perp={livePerp || status.perp} onPerpReset={handlePerpReset} />
+                            }}
+                          </LiveIndicators>
+                        )}
+                      </LiveTick>
+                    </CollapsibleSection>
+                  </PanelErrorBoundary>
+                </div>
+              </div>
+            </>
+          ) : statusUnavailableCard}
         </div>
       )}
 

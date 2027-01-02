@@ -61,6 +61,7 @@ beforeEach(() => {
     'GET /api/sentinel/alerts?limit=50',
     'GET /api/sentinel/status',
     scorecardRoute(7),
+    scorecardRoute(30),
     'GET /api/updown/status',
     'GET /api/updown/config',
     'GET /api/updown/trades?order=desc&limit=50&offset=0',
@@ -119,7 +120,7 @@ it.each([
   ['/backups', 'Backups'],
   ['/systems', 'Celestial Body Showcase'],
   ['/ai', 'AI Providers'],
-  ['/updown/analysis', 'Scorecard Analysis'],
+  ['/updown/analysis', 'UpDown BTC Perp Longs'],
   ['/updown', 'UpDown BTC Perp Longs'],
   ['/sentinel', 'News Sentinel'],
   ['/arbitrage', 'Arbitrage Monitor'],
@@ -139,6 +140,15 @@ it('links the Systems showcase from the top navigation', async () => {
   const links = await screen.findAllByRole('link', { name: 'Systems' })
   expect(links.length).toBeGreaterThan(0)
   for (const link of links) expect(link.getAttribute('href')).toBe('/systems')
+})
+
+it('redirects /updown/analysis to /updown?tab=analysis and forwards any range query parameter', async () => {
+  await mount('/updown/analysis?range=30d')
+  const analysisTab = await screen.findByRole('tab', { name: 'Analysis' })
+  expect(window.location.pathname).toBe('/updown')
+  expect(window.location.search).toBe('?tab=analysis&range=30d')
+  expect(analysisTab.getAttribute('aria-selected')).toBe('true')
+  expect(await screen.findByRole('button', { name: '30d', pressed: true })).toBeTruthy()
 })
 
 it('requires a nonempty pair when building a fund query', () => {
