@@ -167,6 +167,82 @@ describe('StatusAlert primitive', () => {
     expect(alert.className).toContain('sm:flex-row')
     expect(alert.querySelector('div.min-w-0')).toBeTruthy()
   })
+
+  it('toggles technicalDetails with aria-expanded and aria-controls and omits the toggle when falsy', () => {
+    const { rerender } = render(
+      <StatusAlert tone="error" technicalDetails="Coinbase API 401: Unauthorized">
+        <p>Connection failed</p>
+      </StatusAlert>,
+    )
+    const alert = screen.getByRole('alert')
+    const toggle = within(alert).getByRole('button', { name: 'Technical details' })
+    const controlsId = toggle.getAttribute('aria-controls')
+    expect(controlsId).toBeTruthy()
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    expect(document.getElementById(controlsId)).toBeNull()
+
+    fireEvent.click(toggle)
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    expect(toggle.textContent).toBe('Hide technical details')
+    const panel = document.getElementById(controlsId)
+    expect(panel).toBeTruthy()
+    expect(panel?.textContent).toBe('Coinbase API 401: Unauthorized')
+
+    fireEvent.click(toggle)
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    expect(toggle.textContent).toBe('Technical details')
+    expect(document.getElementById(controlsId)).toBeNull()
+
+    rerender(
+      <StatusAlert tone="error" technicalDetails={null}>
+        <p>Connection failed</p>
+      </StatusAlert>,
+    )
+    expect(within(alert).queryByRole('button', { name: /technical details/i })).toBeNull()
+  })
+
+  it('auto-collapses technicalDetails when technicalDetailsResetKey changes and composes cleanly with action', () => {
+    const onRetry = vi.fn()
+    const firstResult = { id: 1, error: 'IPC request timeout' }
+    const secondResult = { id: 2, error: 'Coinbase API 503: Unavailable' }
+
+    const { rerender } = render(
+      <StatusAlert
+        tone="error"
+        action={<button type="button" onClick={onRetry}>Retry</button>}
+        technicalDetails={firstResult.error}
+        technicalDetailsResetKey={firstResult}
+      >
+        <p>Request failed</p>
+      </StatusAlert>,
+    )
+
+    const alert = screen.getByRole('alert')
+    const retryButton = within(alert).getByRole('button', { name: 'Retry' })
+    const toggle = within(alert).getByRole('button', { name: 'Technical details' })
+
+    fireEvent.click(retryButton)
+    expect(onRetry).toHaveBeenCalledTimes(1)
+
+    fireEvent.click(toggle)
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    expect(alert.textContent).toContain('IPC request timeout')
+
+    rerender(
+      <StatusAlert
+        tone="error"
+        action={<button type="button" onClick={onRetry}>Retry</button>}
+        technicalDetails={secondResult.error}
+        technicalDetailsResetKey={secondResult}
+      >
+        <p>Request failed</p>
+      </StatusAlert>,
+    )
+
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    expect(toggle.textContent).toBe('Technical details')
+    expect(alert.textContent).not.toContain('Coinbase API 503: Unavailable')
+  })
 })
 
 describe('ConfigEditor error mapping and MacroRegimeCard fieldsets', () => {
