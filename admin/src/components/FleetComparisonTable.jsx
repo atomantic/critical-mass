@@ -1,21 +1,19 @@
 import { memo } from 'react'
 import { Link } from '../lib/router'
 import FleetEngineActions from './FleetEngineActions'
+import { FleetTriageBadges, FleetUnavailableBadge } from './FleetTriageBadges'
 import Button from './ui/Button'
 import { FormCheckbox } from './ui/FormControls'
 import LoadingState from './ui/LoadingState'
 import ScrollableTableRegion from './ui/ScrollableTableRegion'
 import StatusBadge from './ui/StatusBadge'
-import { getEngineStatusBadge, HEALTH_BADGE_TONES, REGIME_BADGE_TONES } from './ui/statusBadgeTones.mjs'
+import { getEngineStatusBadge } from './ui/statusBadgeTones.mjs'
 import { TOUCH_TARGET_RESET } from './ui/touchTarget'
 import { EXCHANGE_COLORS, EXCHANGE_ICONS, formatExchangeName } from './exchangeStyles'
-import { HEALTH_COLORS, REGIME_COLORS } from './regime/regimeStyles'
 import { quoteFormatters } from '../utils/format.mjs'
 import { pnlColorClass } from '../utils/pnlFormat.mjs'
 import { isFundSelectable } from '../utils/fleetBulk.mjs'
-import { START_LABELS } from '../utils/startState.mjs'
 import { formatOperatorErrorText } from '../utils/formatOperatorError.mjs'
-import { resolveRemediationTarget } from '../utils/resolveRemediationTarget.mjs'
 
 const COLUMNS = [
   { id: 'pair', label: 'Fund', align: 'left' },
@@ -77,44 +75,6 @@ const FleetComparisonRow = memo(function FleetComparisonRow({
         { closedFirst: true, closedTone: 'muted', stoppedLabel: 'Stopped' },
       )
     : null
-  const healthStyle = HEALTH_COLORS[card.healthMode] || {}
-  const healthLabel = healthStyle.label || card.healthMode
-  const healthTone = HEALTH_BADGE_TONES[card.healthMode] || 'muted'
-  const regimeStyle = REGIME_COLORS[card.regimeMode] || {}
-  const regimeLabel = regimeStyle.label || card.regimeMode
-  const regimeTone = REGIME_BADGE_TONES[card.regimeMode] || 'muted'
-  const unavailableLabel = card.startup ? START_LABELS[card.startup.state] : 'Status unavailable'
-  const unavailableTarget = card.statusUnavailable
-    ? resolveRemediationTarget({
-        kind: 'unavailable',
-        startup: card.startup,
-        exchange: card.exchange,
-        pair: card.pair,
-        label: unavailableLabel,
-      })
-    : null
-  const healthTarget = resolveRemediationTarget({
-    kind: 'health',
-    healthMode: card.healthMode,
-    exchange: card.exchange,
-    pair: card.pair,
-    label: healthLabel,
-  })
-  const entryBlockTarget = card.entryBlock
-    ? resolveRemediationTarget({
-        kind: 'entryBlock',
-        entryBlock: card.entryBlock,
-        exchange: card.exchange,
-        pair: card.pair,
-      })
-    : null
-  const ledgerGapTarget = card.hasLedgerGap
-    ? resolveRemediationTarget({
-        kind: 'ledgerGap',
-        exchange: card.exchange,
-        pair: card.pair,
-      })
-    : null
 
   return (
     <tr
@@ -158,18 +118,7 @@ const FleetComparisonRow = memo(function FleetComparisonRow({
       <td className="py-3 px-2.5">
         {card.statusUnavailable ? (
           <>
-            <StatusBadge
-              tone={card.startup ? getEngineStatusBadge(card).tone : 'warning'}
-              appearance="soft"
-              size="pill"
-              className="whitespace-nowrap"
-              to={unavailableTarget?.to}
-              title={unavailableTarget?.hint}
-              aria-label={unavailableTarget?.ariaLabel}
-              role={unavailableTarget ? undefined : 'status'}
-            >
-              {unavailableLabel}
-            </StatusBadge>
+            <FleetUnavailableBadge card={card} className="whitespace-nowrap" />
             {card.startup?.error && (
               <p className="mt-1 text-xs text-gray-400">{formatOperatorErrorText(card.startup.error, { exchange: card.exchange })}</p>
             )}
@@ -183,50 +132,7 @@ const FleetComparisonRow = memo(function FleetComparisonRow({
                 {engineStatus.label}
               </StatusBadge>
             )}
-            <StatusBadge
-              tone={healthTone}
-              appearance="soft"
-              size="compact"
-              to={healthTarget?.to}
-              title={healthTarget?.hint}
-              aria-label={healthTarget?.ariaLabel}
-            >
-              {healthLabel}
-            </StatusBadge>
-            {card.regimeMode && (
-              <StatusBadge tone={regimeTone} appearance="soft" size="compact">
-                {regimeLabel}
-              </StatusBadge>
-            )}
-            {card.stale && (
-              <StatusBadge tone="stale" appearance="soft" size="compact">
-                Status stale
-              </StatusBadge>
-            )}
-            {card.entryBlock && (
-              <StatusBadge
-                tone="warning"
-                appearance="soft"
-                size="compact"
-                to={entryBlockTarget?.to}
-                title={entryBlockTarget?.hint}
-                aria-label={entryBlockTarget?.ariaLabel}
-              >
-                Buys blocked: {card.entryBlock}
-              </StatusBadge>
-            )}
-            {card.hasLedgerGap && (
-              <StatusBadge
-                tone="warning"
-                appearance="soft"
-                size="compact"
-                to={ledgerGapTarget?.to}
-                title={ledgerGapTarget?.hint}
-                aria-label={ledgerGapTarget?.ariaLabel}
-              >
-                Ledger gap
-              </StatusBadge>
-            )}
+            <FleetTriageBadges card={card} size="compact" includeStale />
           </div>
         )}
       </td>
