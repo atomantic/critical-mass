@@ -218,6 +218,31 @@ it('demand-renders compact CelestialVisualization while idle, promotes on hover 
   expect(host.dataset.frameloop).toBe('demand')
   expect(fiber.controlProps.at(-1).autoRotate).toBe(false)
 
+  // Pointer click + leave does not leave the compact card stuck animating via pointer-induced focus.
+  fireEvent.pointerEnter(card, { pointerType: 'mouse' })
+  fireEvent.pointerDown(card, { pointerType: 'mouse' })
+  fireEvent.focus(card)
+  fireEvent.click(card)
+  fireEvent.pointerLeave(card, { pointerType: 'mouse' })
+  expect(host.dataset.frameloop).toBe('demand')
+  expect(fiber.controlProps.at(-1).autoRotate).toBe(false)
+
+  // Touch tap does not trigger sticky hover or focus engagement.
+  fireEvent.pointerEnter(card, { pointerType: 'touch' })
+  fireEvent.pointerDown(card, { pointerType: 'touch' })
+  fireEvent.focus(card)
+  fireEvent.pointerLeave(card, { pointerType: 'touch' })
+  expect(host.dataset.frameloop).toBe('demand')
+  expect(fiber.controlProps.at(-1).autoRotate).toBe(false)
+
+  // Keyboard Tab after a pointer click re-engages the card.
+  fireEvent.keyDown(document, { key: 'Tab' })
+  fireEvent.focus(card)
+  expect(host.dataset.frameloop).toBe('always')
+  expect(fiber.controlProps.at(-1).autoRotate).toBe(true)
+  fireEvent.blur(card, { relatedTarget: document.body })
+  expect(host.dataset.frameloop).toBe('demand')
+
   // motionPaused overrides hover and focus promotion.
   fiber.reducedMotion = true
   rerender(<CelestialVisualization celestial={{ ...SAMPLE_CELESTIAL }} maxUsdcDeployed={10000} livePrice={live} compact />)

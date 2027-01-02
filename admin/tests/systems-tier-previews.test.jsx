@@ -106,6 +106,70 @@ it('renders each body type on demand while idle, at low power without bloom, and
   expect(within(sunPreview).getByTestId('orbit-controls').dataset.autoRotate).toBe('false')
 })
 
+it('returns TierPreview cards to demand after pointer click or touch tap on Preview button, while preserving Tab engagement', () => {
+  render(<Systems />)
+  const sunPreview = screen.getByRole('img', { name: 'sun body preview' })
+  const sunCard = sunPreview.closest('.bg-gray-800')
+  const sunButton = screen.getByRole('button', { name: 'Preview sun' })
+
+  // Mouse hover -> pointerDown + focus on Preview button -> pointer leaves while button retains DOM focus.
+  fireEvent.pointerEnter(sunCard, { pointerType: 'mouse' })
+  expect(within(sunPreview).getByTestId('canvas-host').dataset.frameloop).toBe('always')
+
+  fireEvent.pointerDown(sunButton, { pointerType: 'mouse' })
+  fireEvent.mouseDown(sunButton)
+  sunButton.focus()
+  fireEvent.focus(sunButton)
+  expect(document.activeElement).toBe(sunButton)
+  expect(within(sunPreview).getByTestId('canvas-host').dataset.frameloop).toBe('always')
+
+  fireEvent.pointerLeave(sunCard, { pointerType: 'mouse' })
+  expect(document.activeElement).toBe(sunButton)
+  expect(within(sunPreview).getByTestId('canvas-host').dataset.frameloop).toBe('demand')
+  expect(within(sunPreview).getByTestId('orbit-controls').dataset.autoRotate).toBe('false')
+
+  // Full pointer click on Preview button followed by pointerLeave also returns to demand.
+  fireEvent.pointerEnter(sunCard, { pointerType: 'mouse' })
+  fireEvent.pointerDown(sunButton, { pointerType: 'mouse' })
+  fireEvent.focus(sunButton)
+  fireEvent.click(sunButton)
+  fireEvent.pointerLeave(sunCard, { pointerType: 'mouse' })
+  expect(within(sunPreview).getByTestId('canvas-host').dataset.frameloop).toBe('demand')
+  expect(within(sunPreview).getByTestId('orbit-controls').dataset.autoRotate).toBe('false')
+
+  // Touch tap on Preview button does not stick in hover or focus engagement (even if focus stays on button).
+  const planetPreview = screen.getByRole('img', { name: 'planet body preview' })
+  const planetCard = planetPreview.closest('.bg-gray-800')
+  const planetButton = screen.getByRole('button', { name: 'Preview planet' })
+  fireEvent.pointerEnter(planetCard, { pointerType: 'touch' })
+  fireEvent.pointerDown(planetButton, { pointerType: 'touch' })
+  planetButton.focus()
+  fireEvent.focus(planetButton)
+  fireEvent.pointerUp(planetButton, { pointerType: 'touch' })
+  fireEvent.pointerLeave(planetCard, { pointerType: 'touch' })
+  expect(document.activeElement).toBe(planetButton)
+  expect(within(planetPreview).getByTestId('canvas-host').dataset.frameloop).toBe('demand')
+  expect(within(planetPreview).getByTestId('orbit-controls').dataset.autoRotate).toBe('false')
+
+  // Subsequent keyboard Tab navigation engages the focused card and keeps internal transitions engaged.
+  fireEvent.keyDown(document, { key: 'Tab' })
+  sunButton.focus()
+  fireEvent.focus(sunButton)
+  expect(within(sunPreview).getByTestId('canvas-host').dataset.frameloop).toBe('always')
+  expect(within(sunPreview).getByTestId('orbit-controls').dataset.autoRotate).toBe('true')
+
+  fireEvent.blur(sunButton, { relatedTarget: sunPreview })
+  expect(within(sunPreview).getByTestId('canvas-host').dataset.frameloop).toBe('always')
+
+  // Clicking an already keyboard-focused button transitions back to pointer modality so leave returns to demand.
+  fireEvent.pointerEnter(sunCard, { pointerType: 'mouse' })
+  fireEvent.pointerDown(sunButton, { pointerType: 'mouse' })
+  fireEvent.click(sunButton)
+  fireEvent.pointerLeave(sunCard, { pointerType: 'mouse' })
+  expect(within(sunPreview).getByTestId('canvas-host').dataset.frameloop).toBe('demand')
+  expect(within(sunPreview).getByTestId('orbit-controls').dataset.autoRotate).toBe('false')
+})
+
 it('keeps full DPR and 4x MSAA bloom on the Systems showcase while TierPreview cards skip BloomEffect', () => {
   render(<Systems />)
   const showcaseRegion = screen.getByRole('region', { name: 'Celestial system preview' })

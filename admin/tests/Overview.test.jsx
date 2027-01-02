@@ -1457,3 +1457,61 @@ it('engages only the hovered or keyboard-focused FundCard compact celestial prev
   fireEvent.blur(firstLink, { relatedTarget: document.body })
   expect(previews.map(p => p.dataset.engaged)).toEqual(['false', 'false'])
 })
+
+it('returns FundCard preview to idle after clicking or touch-tapping its checkbox and leaving, while preserving Tab focus transitions', async () => {
+  const withBody = {
+    ...status(1000, 50),
+    celestial: { enabled: true, bodies: [{ id: 'b-sun', tier: 'sun', costBasis: 1000 }] },
+  }
+  replyToApi.mockImplementation(async () => Response.json({ status: withBody }))
+
+  renderOverview([
+    { name: 'coinbase', pair: 'BTC-USDC' },
+    { name: 'gemini', pair: 'ETH-USDC' },
+  ])
+
+  const previews = await screen.findAllByTestId('celestial-visualization')
+  expect(previews.map(p => p.dataset.engaged)).toEqual(['false', 'false'])
+
+  const firstLink = screen.getByRole('link', { name: /Coinbase.*BTC-USDC/ })
+  const firstCard = firstLink.closest('.bg-gray-800')
+  const firstCheckbox = within(firstCard).getByRole('checkbox')
+
+  // Mouse hover -> click checkbox -> pointer leaves while checkbox stays focused.
+  fireEvent.pointerEnter(firstCard, { pointerType: 'mouse' })
+  expect(previews.map(p => p.dataset.engaged)).toEqual(['true', 'false'])
+
+  fireEvent.pointerDown(firstCheckbox, { pointerType: 'mouse' })
+  fireEvent.mouseDown(firstCheckbox)
+  firstCheckbox.focus()
+  fireEvent.focus(firstCheckbox)
+  fireEvent.click(firstCheckbox)
+  expect(firstCheckbox.checked).toBe(true)
+  expect(document.activeElement).toBe(firstCheckbox)
+
+  fireEvent.pointerLeave(firstCard, { pointerType: 'mouse' })
+  expect(document.activeElement).toBe(firstCheckbox)
+  expect(previews.map(p => p.dataset.engaged)).toEqual(['false', 'false'])
+
+  // Touch tap on checkbox leaves the card idle without sticky hover or focus.
+  fireEvent.pointerEnter(firstCard, { pointerType: 'touch' })
+  fireEvent.pointerDown(firstCheckbox, { pointerType: 'touch' })
+  firstCheckbox.focus()
+  fireEvent.focus(firstCheckbox)
+  fireEvent.pointerUp(firstCheckbox, { pointerType: 'touch' })
+  fireEvent.click(firstCheckbox)
+  fireEvent.pointerLeave(firstCard, { pointerType: 'touch' })
+  expect(firstCheckbox.checked).toBe(false)
+  expect(previews.map(p => p.dataset.engaged)).toEqual(['false', 'false'])
+
+  // Pressing Tab from the pointer-focused checkbox to another control in the same card engages it.
+  fireEvent.keyDown(firstCheckbox, { key: 'Tab' })
+  fireEvent.blur(firstCheckbox, { relatedTarget: firstLink })
+  firstLink.focus()
+  fireEvent.focus(firstLink)
+  expect(previews.map(p => p.dataset.engaged)).toEqual(['true', 'false'])
+
+  // Tabbing out of the card returns it to idle.
+  fireEvent.blur(firstLink, { relatedTarget: document.body })
+  expect(previews.map(p => p.dataset.engaged)).toEqual(['false', 'false'])
+})
