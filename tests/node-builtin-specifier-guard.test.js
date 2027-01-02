@@ -20,11 +20,30 @@ const BARE_BUILTINS = new Set(
 
 const REGEX_PREV_KEYWORDS = new Set([
   'return', 'throw', 'case', 'in', 'instanceof', 'typeof', 'void',
-  'delete', 'new', 'do', 'else', 'yield', 'await', 'of',
+  'delete', 'new', 'do', 'else', 'yield', 'await', 'of', 'default',
 ]);
 const REGEX_PREV_PUNCTS = new Set([
-  '(', '[', '{', ',', ';', ':', '=', '!', '?', '&', '|', '^', '~', '+', '-', '*', '%', '<', '>', '=>',
+  '(', '[', '{', ',', ';', ':', '=', '!', '?', '&', '|', '^', '~', '+', '-', '*', '/', '%', '<', '>', '=>', '...',
 ]);
+const CONTROL_HEADER_KEYWORDS = new Set(['if', 'while', 'for', 'with']);
+const EXPR_BRACE_PREV_KEYWORDS = new Set([
+  'return', 'throw', 'case', 'in', 'instanceof', 'typeof', 'void',
+  'delete', 'new', 'yield', 'await', 'of', 'default',
+]);
+const EXPR_BRACE_PREV_PUNCTS = new Set([
+  '(', '[', ',', '=', '!', '?', '&', '|', '^', '~', '+', '-', '*', '/', '%', '<', '>', '...',
+]);
+
+/**
+ * @typedef {{
+ *   type: 'ident' | 'string' | 'static-template' | 'template' | 'regex' | 'number' | 'punct',
+ *   value: string,
+ *   line: number,
+ *   isProperty?: boolean,
+ *   closesControlHeader?: boolean,
+ *   closesBlock?: boolean,
+ * }} Token
+ */
 
 /** @param {string} ch */
 const isIdentStart = (ch) =>
@@ -33,32 +52,82 @@ const isIdentStart = (ch) =>
 /** @param {string} ch */
 const isIdentPart = (ch) => isIdentStart(ch) || (ch >= '0' && ch <= '9');
 
-/** @param {{ type: string, value: string } | undefined} prevToken */
+/** @param {Token | undefined} prevToken */
 const canStartRegex = (prevToken) => {
   if (!prevToken) return true;
-  if (prevToken.type === 'ident') return REGEX_PREV_KEYWORDS.has(prevToken.value);
-  if (prevToken.type === 'punct') return REGEX_PREV_PUNCTS.has(prevToken.value);
+  if (prevToken.type === 'ident') {
+    return !prevToken.isProperty && REGEX_PREV_KEYWORDS.has(prevToken.value);
+  }
+  if (prevToken.type === 'punct') {
+    if (prevToken.value === ')') return Boolean(prevToken.closesControlHeader);
+    if (prevToken.value === '}') return Boolean(prevToken.closesBlock);
+    return REGEX_PREV_PUNCTS.has(prevToken.value);
+  }
+  return false;
+};
+
+/** @param {Token[]} tokens */
+const opensControlHeader = (tokens) => {
+  const prev = tokens[tokens.length - 1];
+  if (!prev || prev.type !== 'ident' || prev.isProperty) return false;
+  if (CONTROL_HEADER_KEYWORDS.has(prev.value)) return true;
+  if (prev.value === 'await') {
+    const prev2 = tokens[tokens.length - 2];
+    return Boolean(prev2 && prev2.type === 'ident' && !prev2.isProperty && prev2.value === 'for');
+  }
   return false;
 };
 
 /**
- * Scan JS source code for bare Node.js built-in specifiers in `require(...)`,
- * dynamic `import(...)`, static `import`/`export ... from`, and side-effect `import`.
- * Comments and non-specifier string/template contents are ignored, while `${...}`
- * expressions inside template literals are still scanned.
+ * @param {Token | undefined} prevToken
+ * @param {('expr' | 'block' | 'template')[]} braceStack
+ */
+const opensExprBrace = (prevToken, braceStack) => {
+  if (!prevToken) return false;
+  if (prevToken.type === 'ident') {
+    return !prevToken.isProperty && EXPR_BRACE_PREV_KEYWORDS.has(prevToken.value);
+  }
+  if (prevToken.type === 'punct') {
+    if (prevToken.value === ':') {
+      return braceStack[braceStack.length - 1] === 'expr';
+    }
+    return EXPR_BRACE_PREV_PUNCTS.has(prevToken.value);
+  }
+  return false;
+};
+
+/**
+ * Lightweight, zero-dependency static guard that scans JS source code for bare
+ * Node.js built-in module specifiers in literal import/require forms:
+ * - `require('fs')`, `require('fs',)`, `require(\`fs\`)`
+ * - dynamic `import('fs')`, `import('fs', options)`, `import(\`fs\`)`
+ * - static `import ... from 'fs'`, `export ... from 'fs'`, and side-effect `import 'fs'`
+ *
+ * Guard contract:
+ * - The root backend workspace intentionally has no JS AST parser dependency
+ *   (`backend-tests` runs `npm ci` without `admin/`), so this scanner uses a
+ *   context-aware tokenizer rather than a full ECMAScript parser.
+ * - It skips comments, string/template text, and regex literals (including
+ *   regex statements following control-flow headers like `if (ok) /.../` and
+ *   statement blocks), while still scanning `${...}` template expressions.
+ * - Computed/dynamic specifiers (e.g. `require('f' + 's')`), aliased `require`
+ *   bindings, and exotic ASI/grammar edge cases are intentionally out of scope.
  *
  * @param {string} source
  * @returns {{ specifier: string, line: number }[]}
  */
 function findBareBuiltinSpecifiers(source) {
-  /** @type {{ type: string, value: string, line: number }[]} */
+  /** @type {Token[]} */
   const tokens = [];
   const len = source.length;
   let i = 0;
   let line = 1;
-  /** @type {number[]} */
-  const templateBraceDepths = [];
+  /** @type {('control' | 'expr')[]} */
+  const parenStack = [];
+  /** @type {('expr' | 'block' | 'template')[]} */
+  const braceStack = [];
 
+  /** @returns {boolean} true if the chunk ended at `${`, false if it ended at closing backtick or EOF */
   const scanTemplateChunk = () => {
     while (i < len) {
       const ch = source[i];
@@ -69,16 +138,17 @@ function findBareBuiltinSpecifiers(source) {
       }
       if (ch === '`') {
         i += 1;
-        return;
+        return false;
       }
       if (ch === '$' && source[i + 1] === '{') {
         i += 2;
-        templateBraceDepths.push(0);
-        return;
+        braceStack.push('template');
+        return true;
       }
       if (ch === '\n') line += 1;
       i += 1;
     }
+    return false;
   };
 
   while (i < len) {
@@ -162,28 +232,55 @@ function findBareBuiltinSpecifiers(source) {
 
     // Template literal
     if (ch === '`') {
-      tokens.push({ type: 'template', value: '', line });
+      const startLine = line;
+      const contentStart = i + 1;
       i += 1;
-      scanTemplateChunk();
+      const endedWithInterpolation = scanTemplateChunk();
+      if (endedWithInterpolation) {
+        tokens.push({ type: 'template', value: '', line: startLine });
+      } else {
+        const contentEnd = source[i - 1] === '`' ? i - 1 : i;
+        tokens.push({
+          type: 'static-template',
+          value: source.slice(contentStart, contentEnd),
+          line: startLine,
+        });
+      }
       continue;
     }
 
-    // Brace tracking inside template literal expressions
-    if (ch === '{' && templateBraceDepths.length > 0) {
-      templateBraceDepths[templateBraceDepths.length - 1] += 1;
+    // Parenthesis tracking for control-flow headers (if/while/for/for await/with)
+    if (ch === '(') {
+      parenStack.push(opensControlHeader(tokens) ? 'control' : 'expr');
+      tokens.push({ type: 'punct', value: '(', line });
+      i += 1;
+      continue;
+    }
+    if (ch === ')') {
+      const kind = parenStack.pop();
+      tokens.push({ type: 'punct', value: ')', line, closesControlHeader: kind === 'control' });
+      i += 1;
+      continue;
+    }
+
+    // Brace tracking for blocks, object literals, and template `${...}` interpolations
+    if (ch === '{') {
+      braceStack.push(opensExprBrace(tokens[tokens.length - 1], braceStack) ? 'expr' : 'block');
       tokens.push({ type: 'punct', value: '{', line });
       i += 1;
       continue;
     }
-    if (ch === '}' && templateBraceDepths.length > 0) {
-      if (templateBraceDepths[templateBraceDepths.length - 1] === 0) {
-        templateBraceDepths.pop();
+    if (ch === '}') {
+      const kind = braceStack.pop();
+      if (kind === 'template') {
         i += 1;
-        scanTemplateChunk();
+        const endedWithInterpolation = scanTemplateChunk();
+        if (!endedWithInterpolation) {
+          tokens.push({ type: 'template', value: '', line });
+        }
         continue;
       }
-      templateBraceDepths[templateBraceDepths.length - 1] -= 1;
-      tokens.push({ type: 'punct', value: '}', line });
+      tokens.push({ type: 'punct', value: '}', line, closesBlock: kind === 'block' });
       i += 1;
       continue;
     }
@@ -191,9 +288,11 @@ function findBareBuiltinSpecifiers(source) {
     // Identifier
     if (isIdentStart(ch)) {
       const start = i;
+      const prev = tokens[tokens.length - 1];
+      const isProperty = Boolean(prev && prev.type === 'punct' && (prev.value === '.' || prev.value === '?.'));
       i += 1;
       while (i < len && isIdentPart(source[i])) i += 1;
-      tokens.push({ type: 'ident', value: source.slice(start, i), line });
+      tokens.push({ type: 'ident', value: source.slice(start, i), line, isProperty });
       continue;
     }
 
@@ -205,6 +304,12 @@ function findBareBuiltinSpecifiers(source) {
       continue;
     }
 
+    // Multi-character punctuation relevant to regex/property disambiguation
+    if (ch === '.' && next === '.' && source[i + 2] === '.') {
+      tokens.push({ type: 'punct', value: '...', line });
+      i += 3;
+      continue;
+    }
     if (ch === '?' && next === '.') {
       tokens.push({ type: 'punct', value: '?.', line });
       i += 2;
@@ -212,6 +317,11 @@ function findBareBuiltinSpecifiers(source) {
     }
     if (ch === '=' && next === '>') {
       tokens.push({ type: 'punct', value: '=>', line });
+      i += 2;
+      continue;
+    }
+    if ((ch === '+' && next === '+') || (ch === '-' && next === '-')) {
+      tokens.push({ type: 'punct', value: ch + next, line });
       i += 2;
       continue;
     }
@@ -229,14 +339,14 @@ function findBareBuiltinSpecifiers(source) {
     const t2 = tokens[t + 2];
     const t3 = tokens[t + 3];
 
-    // require('builtin') or dynamic import('builtin')
+    // require('builtin'[, ...]) or dynamic import('builtin'[, ...])
     if (
       tok.type === 'ident' &&
       (tok.value === 'require' || tok.value === 'import') &&
-      !(prev && prev.type === 'punct' && (prev.value === '.' || prev.value === '?.')) &&
+      !tok.isProperty &&
       t1 && t1.type === 'punct' && t1.value === '(' &&
-      t2 && t2.type === 'string' &&
-      t3 && t3.type === 'punct' && t3.value === ')'
+      t2 && (t2.type === 'string' || t2.type === 'static-template') &&
+      t3 && t3.type === 'punct' && (t3.value === ')' || t3.value === ',')
     ) {
       if (BARE_BUILTINS.has(t2.value)) {
         violations.push({ specifier: t2.value, line: t2.line });
@@ -248,7 +358,7 @@ function findBareBuiltinSpecifiers(source) {
     if (
       tok.type === 'ident' &&
       tok.value === 'import' &&
-      !(prev && prev.type === 'punct' && (prev.value === '.' || prev.value === '?.')) &&
+      !tok.isProperty &&
       t1 && t1.type === 'string'
     ) {
       if (BARE_BUILTINS.has(t1.value)) {
@@ -261,6 +371,7 @@ function findBareBuiltinSpecifiers(source) {
     if (
       tok.type === 'ident' &&
       tok.value === 'from' &&
+      !tok.isProperty &&
       prev && ((prev.type === 'punct' && (prev.value === '}' || prev.value === '*')) || prev.type === 'ident') &&
       t1 && t1.type === 'string'
     ) {
@@ -379,5 +490,64 @@ describe('node: built-in specifier guard', () => {
     ].join('\n');
 
     assert.deepEqual(findBareBuiltinSpecifiers(clean), []);
+  });
+
+  it('handles regex literals after control-flow headers and blocks without false positives or missed imports', () => {
+    const cleanRegexAfterControl = [
+      "if (ok) /require('fs')/.test(text);",
+      "if ((a && b)) /require('path')/.test(text);",
+      "while (ok) /require('os')/.test(text);",
+      "for (let i = 0; i < 1; i++) /require('crypto')/.test(text);",
+      "for await (const item of items) /require('events')/.test(text);",
+      "if (ok) { doWork(); } /require('fs')/.test(text);",
+      "function check() { return true; } /require('path')/.test(text);",
+      "export default /require('os')/;",
+    ].join('\n');
+
+    assert.deepEqual(findBareBuiltinSpecifiers(cleanRegexAfterControl), []);
+
+    const missedImportAfterControlRegex = [
+      "if (ok) /[']}]/.test(text);",
+      "const fs = require('fs');",
+    ].join('\n');
+
+    assert.deepEqual(findBareBuiltinSpecifiers(missedImportAfterControlRegex), [
+      { specifier: 'fs', line: 2 },
+    ]);
+
+    const missedImportAfterBlockRegex = [
+      "if (ok) { work(); } /[']}]/.test(text);",
+      "const path = require('path');",
+    ].join('\n');
+
+    assert.deepEqual(findBareBuiltinSpecifiers(missedImportAfterBlockRegex), [
+      { specifier: 'path', line: 2 },
+    ]);
+  });
+
+  it('detects trailing-comma calls, dynamic import options, static template specifiers, spread calls, and division contexts', () => {
+    const sample = [
+      "const fs = require('fs',);",
+      "async function load() { return await import('fs', {}); }",
+      "async function loadWith() { return await import('path', { with: { type: 'json' } }); }",
+      "const spread = { ...require('os') };",
+      "const tpl = require(`crypto`);",
+      "const dynTpl = async () => import(`events`, {});",
+      "const ratio = i++ / 2; const url = require('url');",
+      "const propDiv = obj.in / 2; const net = require('net');",
+      "const methodDiv = obj.if(ok) / 2; const dns = require('dns');",
+    ].join('\n');
+
+    assert.deepEqual(findBareBuiltinSpecifiers(sample), [
+      { specifier: 'fs', line: 1 },
+      { specifier: 'fs', line: 2 },
+      { specifier: 'path', line: 3 },
+      { specifier: 'os', line: 4 },
+      { specifier: 'crypto', line: 5 },
+      { specifier: 'events', line: 6 },
+      { specifier: 'url', line: 7 },
+      { specifier: 'net', line: 8 },
+      { specifier: 'dns', line: 9 },
+    ]);
   });
 });
