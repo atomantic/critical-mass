@@ -933,3 +933,23 @@ it('formats compatibility error, exchange names, droppedFields, and layoutConfli
   expect(dialog.textContent).toContain('regime-state.json (vs coinbase/BTC-USDC/regime-state.json)')
   expect(dialog.textContent).toContain('state.json (vs cryptocom/state.json)')
 })
+
+it('wraps FundStateDiffPreview table in a horizontally scrollable region inside its bordered container', async () => {
+  render(<BackupRestore />)
+  await expandSnapshot()
+  fireEvent.click(await screen.findByRole('button', { name: ROW_FUND_RESTORE }))
+  const dialog = await screen.findByRole('dialog')
+  await within(dialog).findByText('3 recent fills would be rolled back')
+
+  const scrollRegion = within(dialog).getByRole('region', { name: 'Pre-restore state comparison' })
+  expect(scrollRegion.className).toContain('overflow-x-auto')
+  expect(scrollRegion.parentElement.className).toContain('border')
+  expect(scrollRegion.parentElement.className).toContain('rounded-md')
+  const table = scrollRegion.querySelector('table')
+  expect(table).toBeTruthy()
+  expect(within(table).getByText('Field')).toBeTruthy()
+  expect(within(table).getByText('Observed Live')).toBeTruthy()
+  expect(within(table).getByText('Snapshot')).toBeTruthy()
+  expect(within(table).getByText('3 recent fills would be rolled back')).toBeTruthy()
+})
+

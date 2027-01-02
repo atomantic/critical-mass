@@ -24,6 +24,7 @@ import { formatHttpStatusError, formatOperatorErrorText, formatOperatorReason, s
 import { formatDroppedFieldLabel, formatLayoutConflictSummary } from '../utils/backupCompatibilityFormat.mjs'
 import ConfirmDialog from './ui/ConfirmDialog'
 import DestructiveConfirmation from './ui/DestructiveConfirmation'
+import ScrollableTableRegion from './ui/ScrollableTableRegion'
 import Button from './ui/Button'
 import ToggleSwitch from './ui/ToggleSwitch'
 import { useNotify, useToast } from './useToast'
@@ -297,7 +298,8 @@ function FundStateDiffPreview({ preview, onRefresh, refreshing = false, disabled
             : 'Advisory preview. Live state can change before engines stop for restore.'}
         </p>
         <div className="border border-gray-700/80 rounded-md overflow-hidden bg-gray-900/70">
-          <table className="w-full text-left border-collapse text-xs">
+          <ScrollableTableRegion aria-label="Pre-restore state comparison">
+            <table className="w-full min-w-[28rem] text-left border-collapse text-xs">
             <thead>
               <tr className="border-b border-gray-700/80 bg-gray-800/70 text-gray-400">
                 <th className="py-2 px-3 font-medium">Field</th>
@@ -390,6 +392,7 @@ function FundStateDiffPreview({ preview, onRefresh, refreshing = false, disabled
               </tr>
             </tbody>
           </table>
+          </ScrollableTableRegion>
         </div>
       </div>
 

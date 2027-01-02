@@ -191,8 +191,8 @@ function ModalDialog({ onClose, ariaLabel, labelledBy, describedBy, dismissible 
     : drawer
       ? `m-0 ml-auto h-dvh w-full sm:w-[540px] lg:w-[640px] max-w-none max-h-none border-0 sm:border-l sm:border-gray-700 rounded-none bg-gray-900 text-gray-100 overflow-hidden backdrop:bg-black/60 p-0 ${className}`
       : useSlots
-        ? `bg-gray-800 border border-gray-600 rounded-lg ${maxWidthClassName} w-[calc(100%-2rem)] max-h-[calc(100dvh-2rem)] open:flex open:flex-col overflow-hidden p-0 backdrop:bg-black/60 ${className}`
-        : `bg-gray-800 border border-gray-600 rounded-lg ${maxWidthClassName} w-[calc(100%-2rem)] max-h-[calc(100dvh-2rem)] overflow-y-auto backdrop:bg-black/60 ${className}`
+        ? `m-auto bg-gray-800 border border-gray-600 rounded-lg ${maxWidthClassName} w-[calc(100%-2rem)] max-h-[calc(100dvh-2rem)] open:flex open:flex-col overflow-hidden p-0 backdrop:bg-black/60 ${className}`
+        : `m-auto bg-gray-800 border border-gray-600 rounded-lg ${maxWidthClassName} w-[calc(100%-2rem)] max-h-[calc(100dvh-2rem)] overflow-y-auto backdrop:bg-black/60 ${className}`
 
   const bodyClassName = fullscreen || drawer
     ? 'h-full flex flex-col'
