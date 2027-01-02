@@ -79,7 +79,7 @@ function RegimeDashboard({ exchange = 'coinbase', pair, onStart, starting = fals
   const { addToast } = useToast()
   const [activeTab, setActiveTab] = useQueryTab(DASHBOARD_TAB_IDS, 'overview')
   const {
-    status, config, loading, fillsLoading, chartLoading, chartError, candleError, retryChart, retryCandles, error, stale, retry, fillsUnavailable, liveFills, fillAggregates, presets, presetsError, retryPresets, isRunning, prevPrice,
+    status, config, loading, fillsLoading, chartLoading, chartError, candleError, retryChart, retryCandles, error, statusError: dashboardStatusError, stale, retry, fillsUnavailable, liveFills, fillAggregates, presets, presetsError, retryPresets, isRunning, prevPrice,
     priceHistory, atrHistory, regimeHistory, unreachable, startup, fetchStatus, fetchConfig, fetchFills,
   } = useRegimeDashboardData(exchange, pair, pairQuery)
   const formattedChartError = chartError ? formatOperatorErrorText(chartError, { exchange }) : null
@@ -192,6 +192,16 @@ function RegimeDashboard({ exchange = 'coinbase', pair, onStart, starting = fals
   const equityDepleted = Boolean(risk?.equityDepleted)
   const drawdownResetHours = risk?.drawdownResetHours
   const drawdownPair = pair || config?.productId
+  const fundLifecycle = status?.lifecycle?.lifecycle
+  const canInlineStart = Boolean(onStart)
+    && hasStatus
+    && isRunning === false
+    && !unreachable
+    && !status?.engineDown
+    && !statusSilent
+    && !statusError
+    && !dashboardStatusError
+    && fundLifecycle !== 'closed'
 
   const dashboardBanners = useMemo(() => {
     const banners = []
@@ -207,6 +217,8 @@ function RegimeDashboard({ exchange = 'coinbase', pair, onStart, starting = fals
               statusSilent={statusSilent}
               marketStale={marketStale}
               unreachable={unreachable}
+              exchange={exchange}
+              pair={drawdownPair}
             />
           ),
         })
@@ -246,6 +258,8 @@ function RegimeDashboard({ exchange = 'coinbase', pair, onStart, starting = fals
             hasPriceOrPosition={hasPriceOrPosition}
             unreachable
             showStopped
+            exchange={exchange}
+            pair={drawdownPair}
           />
         ),
       })
@@ -254,9 +268,9 @@ function RegimeDashboard({ exchange = 'coinbase', pair, onStart, starting = fals
         id: 'engine-start',
         priority: BANNER_PRIORITY.ENGINE_STOPPED,
         label: START_LABELS[startup.state],
-        element: <StoppedBanner startup={startup} unreachable={false} />,
+        element: <StoppedBanner startup={startup} unreachable={false} exchange={exchange} pair={drawdownPair} />,
       })
-    } else if (hasStatus && !isRunning && hasPriceOrPosition) {
+    } else if (hasStatus && isRunning === false && hasPriceOrPosition) {
       banners.push({
         id: 'engine-stopped',
         priority: BANNER_PRIORITY.ENGINE_STOPPED,
@@ -268,8 +282,13 @@ function RegimeDashboard({ exchange = 'coinbase', pair, onStart, starting = fals
             statusSilent={statusSilent}
             marketStale={marketStale}
             hasPriceOrPosition={hasPriceOrPosition}
+            lifecycle={fundLifecycle}
             unreachable={false}
             showStopped
+            exchange={exchange}
+            pair={drawdownPair}
+            onStart={canInlineStart ? onStart : undefined}
+            starting={starting}
           />
         ),
       })
@@ -283,6 +302,8 @@ function RegimeDashboard({ exchange = 'coinbase', pair, onStart, starting = fals
         element: (
           <AuthDeniedBanner
             health={health}
+            exchange={exchange}
+            pair={drawdownPair}
             handleResumeFromAuthDenied={handleResumeFromAuthDenied}
             resumingAuth={resumingAuth}
           />
@@ -305,6 +326,8 @@ function RegimeDashboard({ exchange = 'coinbase', pair, onStart, starting = fals
             onResetCycle={handleResetCycle}
             resettingCycle={resettingCycle}
             cycleResetHours={cycleResetHours}
+            exchange={exchange}
+            pair={drawdownPair}
           />
         ),
       })
@@ -365,6 +388,10 @@ function RegimeDashboard({ exchange = 'coinbase', pair, onStart, starting = fals
     startup,
     isRunning,
     hasPriceOrPosition,
+    fundLifecycle,
+    canInlineStart,
+    onStart,
+    starting,
     health,
     handleResumeFromAuthDenied,
     resumingAuth,
@@ -503,6 +530,8 @@ function RegimeDashboard({ exchange = 'coinbase', pair, onStart, starting = fals
         />
       )}
       <OpenOrdersTable
+        exchange={exchange}
+        pair={pair || config?.productId}
         bodyBuys={bodyBuysRead.data?.bodyBuys}
         quoteCurrency={quoteCurrency}
         fillsLoading={fillsLoading}
@@ -530,6 +559,8 @@ function RegimeDashboard({ exchange = 'coinbase', pair, onStart, starting = fals
   const filledOrdersPanel = (
     <PanelErrorBoundary title="Filled orders">
       <FilledOrdersSection
+        exchange={exchange}
+        pair={pair || config?.productId}
         quoteCurrency={quoteCurrency}
         fillsLoading={fillsLoading}
         fillsUnavailable={fillsUnavailable}
@@ -712,7 +743,7 @@ function RegimeDashboard({ exchange = 'coinbase', pair, onStart, starting = fals
               {openOrdersCard}
 
               <PanelErrorBoundary title="Placement intents">
-                <PlacementIntentsPanel quoteCurrency={quoteCurrency} placementIntents={placementIntents} asset={asset} exchange={exchange} pairQuery={pairQuery} addToast={addToast} fetchStatus={fetchStatus} fetchFills={fetchFills} />
+                <PlacementIntentsPanel quoteCurrency={quoteCurrency} placementIntents={placementIntents} asset={asset} exchange={exchange} pair={pair || config?.productId} pairQuery={pairQuery} addToast={addToast} fetchStatus={fetchStatus} fetchFills={fetchFills} />
               </PanelErrorBoundary>
 
               {filledOrdersPanel}

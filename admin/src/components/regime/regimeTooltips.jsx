@@ -1,3 +1,5 @@
+import { ENTRY_MODE_LABELS } from '../../../../shared/regime-fields.mjs'
+
 export const CONFIG_TOOLTIPS = {
   baseSize: 'Base quote-currency amount per single buy order (in a ladder it sets how many rungs the budget is split into). In Auto mode, base size adjusts using completed cycles and fund equity. Live trading only, and only while no other fund on this exchange uses the same quote currency.',
   kFactor: 'ATR multiplier controlling trigger sensitivity. Lower = more frequent trades on smaller moves. Higher = fewer trades, only on larger price swings',
@@ -47,8 +49,8 @@ export const REGIME_TOOLTIPS = {
   entryMode: (
     <>
       <div className="font-semibold text-gray-200 mb-1">Entry Mode</div>
-      <div><span className="text-gray-300">REACTIVE</span>: single buy order placed when the ATR trigger fires. Best for low-volatility / mean-reverting conditions.</div>
-      <div className="mt-1"><span className="text-indigo-400">LADDER</span>: multiple pre-positioned buy orders descending from current price. Reactive mode can switch to Ladder only when Auto-Switch on Vol is enabled (off by default) and realized volatility reaches the configured multiple of its baseline (default 2.0x).</div>
+      <div><span className="text-gray-300">{ENTRY_MODE_LABELS.reactive}</span>: single buy order placed when the ATR trigger fires. Best for low-volatility / mean-reverting conditions.</div>
+      <div className="mt-1"><span className="text-indigo-400">{ENTRY_MODE_LABELS.ladder}</span>: multiple pre-positioned buy orders descending from current price. {ENTRY_MODE_LABELS.reactive} mode can switch to {ENTRY_MODE_LABELS.ladder} only when Auto-Switch on Vol is enabled (off by default) and realized volatility reaches the configured multiple of its baseline (default 2.0x).</div>
     </>
   ),
 }

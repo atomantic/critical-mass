@@ -5,7 +5,7 @@ import DisclosureCard from '../ui/DisclosureCard'
 import { fieldValue } from '../../utils/regimeFieldValue.mjs'
 import { minimumBuyCostNote } from '../../utils/minimumBuyCopy.mjs'
 import RegimeField from './RegimeField'
-import { REGIME_FIELDS } from '../../../../shared/regime-fields.mjs'
+import { REGIME_FIELDS, ladderSizeModeLabel } from '../../../../shared/regime-fields.mjs'
 import { TIERS as CELESTIAL_TIERS, formatTierCapitalRange } from '../../../../shared/celestial-tiers.mjs'
 
 // Each card places its groups alongside its own conditions and explanatory copy.
@@ -40,11 +40,6 @@ export function VolatilityClockCard(props) {
             </StatusBadge>
           )}
         </div>
-        {isLadderMode && (
-          <div className="mt-2 rounded-sm border border-amber-700/50 bg-amber-950/40 px-3 py-2 text-xs text-amber-200">
-            Minimum Buy is paused while Entry Mode is set to Ladder.
-          </div>
-        )}
         {minBuyEnabled && (
           <>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-3">
@@ -106,8 +101,8 @@ export function EntryModeLadderCard(props) {
             {fields('ladder')}
           </div>
           <div className="mt-2 text-xs text-gray-400">
-            Dynamic order count. Floor at {fv('ladderMaxAthDropPct')}% below ATH. {fv('ladderSizeMode')} sizing across the ladder.
-            {regimeConfig.ladderAutoSwitch && ` Auto-switches to ladder when vol expands ${fv('ladderAutoSwitchVolMult')}x.`}
+            Dynamic order count. Floor at {fv('ladderMaxAthDropPct')}% below ATH. {ladderSizeModeLabel(fv('ladderSizeMode'))} sizing across the ladder.
+            {regimeConfig.ladderAutoSwitch && ` Auto-switches to Ladder when vol expands ${fv('ladderAutoSwitchVolMult')}x.`}
           </div>
         </>
       )}

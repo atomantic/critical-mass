@@ -308,10 +308,10 @@ it('separates Daily Buy Limit into Risk Caps, hides disabled Minimum Buy fields,
   expect(volatilityCard.getByLabelText('Minimum Buy Amount (USD)')).toBeTruthy()
   expect(volatilityCard.getByLabelText('Minimum Buy Interval')).toBeTruthy()
 
-  // Switching to Ladder mode shows the inline pause notice and pill in VolatilityClockCard.
+  // Switching to Ladder mode shows only one concise pause notice beside Minimum Buy.
   fireEvent.change(screen.getByLabelText('Entry Mode'), { target: { value: 'ladder' } })
   expect(volatilityCard.getByText('Paused in Ladder mode')).toBeTruthy()
-  expect(volatilityCard.getByText('Minimum Buy is paused while Entry Mode is set to Ladder.')).toBeTruthy()
+  expect(volatilityCard.queryByText('Minimum Buy is paused while Entry Mode is set to Ladder.')).toBeNull()
 
   // Daily Buy Limit lives inside RiskCapsCard on the Risk & Safety tab.
   openTab('Risk & Safety')

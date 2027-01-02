@@ -238,5 +238,5 @@ export default function useRegimeDashboardData(exchange, pair, pairQuery) {
     fetchFills()
   }, [exchange, fetchConfig, fetchFills])
 
-  return { status, config, loading, fillsLoading, chartLoading, chartError, candleError, retryChart, retryCandles: reloadCandles, error, stale, retry, fillsUnavailable: Boolean(reads.fills.error), liveFills, fillAggregates, presets, presetsError, retryPresets, isRunning, prevPrice, priceHistory, atrHistory, regimeHistory, unreachable, startup, fetchStatus, fetchConfig, fetchFills }
+  return { status, config, loading, fillsLoading, chartLoading, chartError, candleError, retryChart, retryCandles: reloadCandles, error, statusError, stale, retry, fillsUnavailable: Boolean(reads.fills.error), liveFills, fillAggregates, presets, presetsError, retryPresets, isRunning, prevPrice, priceHistory, atrHistory, regimeHistory, unreachable, startup, fetchStatus, fetchConfig, fetchFills }
 }
