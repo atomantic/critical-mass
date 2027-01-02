@@ -260,7 +260,7 @@ describe('GET /api/backups async fund-state listing', () => {
     configUtils._resetConfigCacheForTests();
   });
 
-  it('awaits listFundStateBackupsAsync({ cached: true }) for GET /api/backups', async () => {
+  it('awaits listFundStateBackupsAsync({ cached: true, lightweight: true }) for GET /api/backups', async () => {
     const { loadWithFakes } = require('./helpers/module-fakes');
     const calls = [];
     const expected = [{ snapshotId: 'fund-state-1', createdAt: '2026-10-01T00:00:00.000Z', funds: [], placementIntentsCaptured: true, sizeBytes: 42 }];
@@ -287,11 +287,11 @@ describe('GET /api/backups async fund-state listing', () => {
     });
     const res = await invoke(app, 'GET /api/backups');
     assert.equal(res.statusCode, 200);
-    assert.deepEqual(calls, [{ cached: true }]);
+    assert.deepEqual(calls, [{ cached: true, lightweight: true }]);
     assert.deepEqual(res.body.fundStateBackups, expected);
   });
 
-  it('runs listBackups() and listFundStateBackupsAsync({ cached: true }) concurrently for GET /api/backups', async () => {
+  it('runs listBackups() and listFundStateBackupsAsync({ cached: true, lightweight: true }) concurrently for GET /api/backups', async () => {
     const { loadWithFakes } = require('./helpers/module-fakes');
     /** @type {PromiseWithResolvers<void>} */
     const fundStateStarted = Promise.withResolvers();
@@ -309,7 +309,7 @@ describe('GET /api/backups async fund-state listing', () => {
           return expectedBackups;
         },
         listFundStateBackupsAsync: async (options) => {
-          assert.deepEqual(options, { cached: true });
+          assert.deepEqual(options, { cached: true, lightweight: true });
           events.push('listFundStateBackupsAsync:start');
           fundStateStarted.resolve();
           return expectedFundState;

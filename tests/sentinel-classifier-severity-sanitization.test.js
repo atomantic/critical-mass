@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const { loadClassifier } = require('./helpers/sentinel-classifier-fixture');
 
 const {
+  compileKeywordMatchers,
   classifyByKeywords,
   resolveSeverity,
   sanitizeForTelegram,
@@ -161,6 +162,72 @@ describe('Sentinel keyword matching uses whole terms', () => {
     assert.equal(classify('second-quarter report', 'sec'), null);
     assert.deepEqual(classify('SEC filing', 'sec'), { severity: 'critical', matchedKeywords: ['sec'] });
     assert.deepEqual(classify('C++ rises', 'C++'), { severity: 'critical', matchedKeywords: ['C++'] });
+  });
+
+  it('produces identical results for precompiled matchers and raw keyword objects', () => {
+    const rawKeywords = {
+      critical: ['war', 'C++', 'SEC', '', '   ', null, 42, 'S&P 500'],
+      warning: ['CPI', 'rate hike', 'Iran', '[breaking]'],
+      info: ['ETF', 'earnings'],
+      unknown: ['ignored', 'war'],
+    };
+    const compiled = compileKeywordMatchers(rawKeywords);
+    assert.equal(compileKeywordMatchers(compiled), compiled, 'compiling an already-compiled table is idempotent');
+
+    const cases = [
+      { title: 'War declared after SEC filing', description: 'C++ systems affected' },
+      { title: 'recipient feedback award second aspirant', description: 'second-quarter report' },
+      { title: 'S&P 500 drops on [BREAKING] CPI news', description: 'Rate Hike fears grow' },
+      { title: 'Headline on cpi and iran', description: 'Discussing rate hike odds' },
+      { title: 'New etf launch', description: 'Quarterly earnings preview' },
+      { title: 'CRITICAL + warning + info together', description: 'War and CPI and ETF' },
+      { title: 'Unrelated news item', description: 'Nothing matches here' },
+    ];
+
+    // Run twice to ensure compiled RegExp instances remain stateless across repeated calls.
+    for (let pass = 0; pass < 2; pass++) {
+      for (const item of cases) {
+        const expected = classifyByKeywords(item, rawKeywords);
+        const actual = classifyByKeywords(item, compiled);
+        assert.deepEqual(actual, expected);
+      }
+    }
+
+    // Verify exact precedence and preserved pattern casing/order.
+    assert.deepEqual(
+      classifyByKeywords({ title: 'War and C++ and CPI and ETF', description: '' }, compiled),
+      { severity: 'critical', matchedKeywords: ['war', 'C++'] },
+    );
+    assert.deepEqual(
+      classifyByKeywords({ title: 'CPI surprise and ETF inflows', description: '' }, compiled),
+      { severity: 'warning', matchedKeywords: ['CPI'] },
+    );
+    assert.deepEqual(
+      classifyByKeywords({ title: 'Spot ETF earnings', description: '' }, compiled),
+      { severity: 'info', matchedKeywords: ['ETF', 'earnings'] },
+    );
+
+    // Verify compiled expressions only use the stateless 'i' flag.
+    for (const bucket of [compiled.critical, compiled.warning, compiled.info]) {
+      for (const { expression } of bucket) {
+        assert.equal(expression.flags, 'i');
+      }
+    }
+  });
+
+  it('handles null, undefined, missing severity arrays, and default keywords safely', () => {
+    const item = { title: 'FOMC statement released', description: '' };
+    assert.deepEqual(
+      classifyByKeywords(item),
+      classifyByKeywords(item, compileKeywordMatchers()),
+    );
+    assert.equal(classifyByKeywords(item, null), null);
+    assert.equal(classifyByKeywords(item, compileKeywordMatchers(null)), null);
+    assert.equal(classifyByKeywords(item, compileKeywordMatchers({})), null);
+    assert.equal(
+      classifyByKeywords(item, compileKeywordMatchers(/** @type {any} */ ({ critical: 'not-an-array', warning: null }))),
+      null,
+    );
   });
 });
 

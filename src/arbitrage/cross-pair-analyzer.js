@@ -159,6 +159,46 @@ const buildAlertSizes = (sizeGridUsd, minAlertNotionalUsd) => (
     : sizeGridUsd
 );
 
+const isNonDecreasing = (sizes) => {
+  for (let i = 1; i < sizes.length; i += 1) {
+    if (!(sizes[i] >= sizes[i - 1])) return false;
+  }
+  return true;
+};
+
+/**
+ * True when every non-synthetic leg's walked book side is ordered best-first
+ * (descending bids for base→quote, ascending asks for quote→base) with positive
+ * finite prices and non-negative finite sizes. Under that ordering, each leg's
+ * average execution rate is non-increasing in input size, so the composed route
+ * preserves `out / size` (and rounded `netBps`) monotonicity across sizes.
+ * @param {Leg[]} legs
+ * @param {Record<string, Book>} books
+ * @returns {boolean}
+ */
+const areLegBooksMonotonic = (legs, books) => {
+  for (let i = 0; i < legs.length; i += 1) {
+    const leg = legs[i];
+    if (leg.market.synthetic) continue;
+    const book = books[leg.market.symbol];
+    if (!book) return false;
+    const isBid = leg.from === leg.market.base;
+    const levels = isBid ? book.bids : leg.from === leg.market.quote ? book.asks : null;
+    if (!Array.isArray(levels) || levels.length === 0) return false;
+    let prevPrice = isBid ? Infinity : 0;
+    for (let j = 0; j < levels.length; j += 1) {
+      const level = levels[j];
+      if (!Array.isArray(level)) return false;
+      const price = level[0];
+      const size = level[1];
+      if (!Number.isFinite(price) || !(price > 0) || !Number.isFinite(size) || !(size >= 0)) return false;
+      if (isBid ? price > prevPrice : price < prevPrice) return false;
+      prevPrice = price;
+    }
+  }
+  return true;
+};
+
 /**
  * Evaluate one buy-via-A / sell-via-B loop on a venue.
  *
@@ -202,28 +242,43 @@ const evaluateRoute = ({
     { market: sellMarket, from: asset, to: sellMarket.quote },
     ...reversePath(sellPath),
   ];
+  const formatQuote = (size, result) => ({
+    notionalUsd: size,
+    netBps: result.exhausted ? null : round(((result.out - size) / size) * 10_000, 1),
+    profitUsd: result.exhausted ? null : round(result.out - size),
+    exhausted: result.exhausted,
+  });
   const quote = (size, fee) => {
     const result = simulateLegs(size, legs, books, fee);
     if (!result || !(result.out > 0)) return null;
-    return {
-      notionalUsd: size,
-      netBps: result.exhausted ? null : round(((result.out - size) / size) * 10_000, 1),
-      profitUsd: result.exhausted ? null : round(result.out - size),
-      exhausted: result.exhausted,
-    };
+    return formatQuote(size, result);
   };
   const atNotional = quote(notionalUsd, feeBps);
   const gross = quote(notionalUsd, 0);
   if (!atNotional || !gross) return null;
 
   const alertSizes = buildAlertSizes(sizeGridUsd, minAlertNotionalUsd);
+  const isAscendingGrid = isNonDecreasing(alertSizes);
+  /** @type {boolean | null} */
+  let booksMonotonic = null;
   let best = null;
   let alertBest = null;
   let largestProfitableUsd = null;
   for (const size of alertSizes) {
-    const q = quote(size, feeBps);
-    if (!q || q.exhausted) break;
-    if (q.netBps < minEdgeBps || q.profitUsd <= 0) continue;
+    const result = simulateLegs(size, legs, books, feeBps);
+    if (!result || !(result.out > 0) || result.exhausted) break;
+    const q = formatQuote(size, result);
+    if (q.netBps < minEdgeBps || result.out <= size) {
+      // Best-first books with flat proportional fees make result.out / size
+      // non-increasing in size, so on a non-decreasing grid no larger tier can recover.
+      // Verify leg book ordering lazily so un-normalized callers fall back to continue.
+      if (isAscendingGrid) {
+        if (booksMonotonic === null) booksMonotonic = areLegBooksMonotonic(legs, books);
+        if (booksMonotonic) break;
+      }
+      continue;
+    }
+    if (q.profitUsd <= 0) continue;
     largestProfitableUsd = size;
     if (!best || q.profitUsd > best.profitUsd) best = q;
     if (size >= minAlertNotionalUsd && (!alertBest || q.profitUsd > alertBest.profitUsd)) alertBest = q;

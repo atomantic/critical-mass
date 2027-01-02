@@ -1171,10 +1171,11 @@ const createFillLedger = (exchange, productId, pair, opts = {}) => {
    * Annotate a fill with additional metadata (e.g. celestial body TP data)
    * @param {Iterable<string>} orderIds - Order IDs to annotate fills for
    * @param {Object} metadata - Key-value pairs to merge into the fill (bodyId, bodyTier, isBodyOwned, etc.)
-   * @param {{include?: (fill: Fill) => boolean}} [options] - `include` limits
-   *   the annotation to the rows it accepts (default: every row of the orders)
+   * @param {{include?: (fill: Fill) => boolean, skipPersist?: boolean}} [options] - `include` limits
+   *   the annotation to the rows it accepts (default: every row of the orders);
+   *   `skipPersist` defers the synchronous persist on `metadata.sellOrderId` for batched callers
    */
-  const annotateFillsByOrderIds = (orderIds, metadata, { include } = {}) => {
+  const annotateFillsByOrderIds = (orderIds, metadata, { include, skipPersist = false } = {}) => {
     let matched = false;
     for (const orderId of new Set(orderIds)) {
       for (const tradeId of orderIdIndex.get(orderId) || []) {
@@ -1188,13 +1189,18 @@ const createFillLedger = (exchange, productId, pair, opts = {}) => {
     }
     if (matched) bumpLedgerVersion();
     // Persist when sellOrderId is set to ensure it survives restarts
-    if (matched && metadata.sellOrderId) {
+    if (matched && metadata.sellOrderId && !skipPersist) {
       persist();
     }
   };
 
-  // Keep single-order callers on the same persistence contract.
-  const annotateFillsByOrderId = (orderId, metadata) => annotateFillsByOrderIds([orderId], metadata);
+  /**
+   * Keep single-order callers on the same persistence contract.
+   * @param {string} orderId - Order ID to annotate fills for
+   * @param {Object} metadata - Key-value pairs to merge into the fill
+   * @param {{include?: (fill: Fill) => boolean, skipPersist?: boolean}} [options]
+   */
+  const annotateFillsByOrderId = (orderId, metadata, options) => annotateFillsByOrderIds([orderId], metadata, options);
 
   const {
     getSellBooking,

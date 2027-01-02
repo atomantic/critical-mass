@@ -986,3 +986,113 @@ it('wraps FundStateDiffPreview table in a horizontally scrollable region inside 
   expect(within(table).getByText('3 recent fills would be rolled back')).toBeTruthy()
 })
 
+it('shows manifest-only status, marks a snapshot invalid after rejected preview, persists across refresh, and clears after repair', async () => {
+  let serverSnapshots = [
+    {
+      snapshotId: 'snap-1',
+      sizeBytes: 512,
+      createdAt: '2026-10-20T00:00:00Z',
+      verificationStatus: 'manifest-only',
+      funds: [{ exchange: 'coinbase', pair: 'ETH-USDC', files: ['fill-ledger.json'] }],
+    },
+    {
+      snapshotId: 'snap-2',
+      sizeBytes: 512,
+      createdAt: '2026-10-19T00:00:00Z',
+      verificationStatus: 'manifest-only',
+      funds: [{ exchange: 'coinbase', pair: 'ETH-USDC', files: ['fill-ledger.json'] }],
+    },
+  ]
+  let previewInvalid = true
+
+  mockApi([
+    'GET /api/backups',
+    `GET ${FUND_PREVIEW_PATH}`,
+  ], async (url) => {
+    if (String(url).endsWith('/preview')) {
+      if (previewInvalid) {
+        serverSnapshots = serverSnapshots.map(s => (
+          s.snapshotId === 'snap-1'
+            ? {
+              ...s,
+              verificationStatus: 'invalid',
+              verificationError: 'Fund-state snapshot is incomplete or invalid: corrupt fill-ledger.json',
+              verifiedAt: '2027-01-01T01:55:00.000Z',
+            }
+            : s
+        ))
+        return json(200, {
+          ...DEFAULT_FUND_PREVIEW,
+          restorable: false,
+          blocked: {
+            code: 'snapshot-invalid',
+            error: 'Fund-state snapshot is incomplete or invalid: corrupt fill-ledger.json',
+          },
+          live: null,
+          snapshot: null,
+          diff: null,
+          files: [],
+        })
+      }
+      serverSnapshots = serverSnapshots.map(s => {
+        if (s.snapshotId !== 'snap-1') return s
+        const { verificationError: _err, verifiedAt: _at, ...rest } = s
+        return { ...rest, verificationStatus: 'manifest-only' }
+      })
+      return json(200, DEFAULT_FUND_PREVIEW)
+    }
+    return json(200, { ...listing, fundStateBackups: serverSnapshots })
+  })
+
+  const firstRender = render(<BackupRestore />)
+
+  // Manifest-only notice and badges are shown before any preview runs.
+  expect(await screen.findByText(/Listed from snapshot manifests\. Accounting payloads are verified when you open Restore\./)).toBeTruthy()
+  const snapshotsTab = screen.getByRole('tab', { name: /Fund-State Snapshots/ })
+  expect(within(snapshotsTab).getByText('2')).toBeTruthy()
+  const snap1Toggle = screen.getByRole('button', { name: /snap-1/ })
+  expect(within(snap1Toggle).getByText('Manifest only')).toBeTruthy()
+
+  // Expand snap-1 and trigger strict preview, which rejects it as snapshot-invalid.
+  fireEvent.click(snap1Toggle)
+  fireEvent.click(screen.getByRole('button', { name: ROW_FUND_RESTORE }))
+  const dialog = await screen.findByRole('dialog')
+  expect(await within(dialog).findByText(/corrupt fill-ledger\.json/)).toBeTruthy()
+  expect(within(dialog).getByRole('button', { name: 'Restore Fund State' }).disabled).toBe(true)
+
+  // Closing the dialog reveals the row immediately marked Invalid and tab count decremented to 1.
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+  expect(within(snapshotsTab).getByText('1')).toBeTruthy()
+  expect(within(snap1Toggle).getByText('Invalid')).toBeTruthy()
+  expect(screen.getByText(/Snapshot failed payload verification and cannot be restored\./)).toBeTruthy()
+  expect(screen.queryByRole('button', { name: ROW_FUND_RESTORE })).toBeNull()
+  expect(screen.getByRole('button', { name: 'Inspect invalid snapshot snap-1 for coinbase/ETH-USDC' })).toBeTruthy()
+
+  // By fund view also reflects the invalid status on the group header and entry row.
+  fireEvent.click(screen.getByRole('button', { name: 'By fund' }))
+  const fundGroupToggle = screen.getByRole('button', { name: /coinbase · ETH-USDC/ })
+  expect(within(fundGroupToggle).getByText('1 invalid')).toBeTruthy()
+  fireEvent.click(fundGroupToggle)
+  expect(screen.getByRole('button', { name: 'Inspect invalid snapshot snap-1 for coinbase/ETH-USDC' })).toBeTruthy()
+  expect(screen.getByRole('button', { name: 'Restore fund state for coinbase/ETH-USDC from snap-2' })).toBeTruthy()
+
+  // Simulate a page refresh: server returns the recorded invalid evidence, so snap-1 stays Invalid.
+  firstRender.unmount()
+  render(<BackupRestore />)
+  const refreshedTab = await screen.findByRole('tab', { name: /Fund-State Snapshots/ })
+  expect(within(refreshedTab).getByText('1')).toBeTruthy()
+  const refreshedSnap1 = screen.getByRole('button', { name: /snap-1/ })
+  expect(within(refreshedSnap1).getByText('Invalid')).toBeTruthy()
+  fireEvent.click(refreshedSnap1)
+
+  // After repairing the snapshot on disk, inspecting it again clears the Invalid status.
+  previewInvalid = false
+  fireEvent.click(screen.getByRole('button', { name: 'Inspect invalid snapshot snap-1 for coinbase/ETH-USDC' }))
+  const repairedDialog = await screen.findByRole('dialog')
+  await waitFor(() => expect(within(repairedDialog).getByRole('button', { name: 'Restore Fund State' }).disabled).toBe(false))
+  fireEvent.click(within(repairedDialog).getByRole('button', { name: 'Cancel' }))
+
+  expect(within(refreshedTab).getByText('2')).toBeTruthy()
+  expect(within(refreshedSnap1).getByText('Manifest only')).toBeTruthy()
+  expect(screen.getByRole('button', { name: ROW_FUND_RESTORE })).toBeTruthy()
+})

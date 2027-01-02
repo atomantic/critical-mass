@@ -78,7 +78,7 @@ describe('repairHistoricalFillAnnotations', () => {
       assert.equal(f.sellOrderId, 'tp-1', id);
     }
     assert.ok(!byTrade(ledger, 'a-mig').bodyId, 'core-migration buyOrders entry is skipped');
-    assert.equal(persistCount(), 2);
+    assert.equal(persistCount(), 1);
   });
 
   it('pairs an unannotated body sell with the size-matching earlier buy', () => {
@@ -544,5 +544,152 @@ describe('repairHistoricalFillAnnotations', () => {
     const before = ledger._test.getWriteCount();
     run(ledger, { celestialBodies: [], activeTpOrderId: null });
     assert.equal(ledger._test.getWriteCount() - before, 0);
+  });
+
+  it('defaults annotateFillsByOrderId(s) to immediate persist on sellOrderId and defers only with skipPersist', () => {
+    const { ledger, reloadLedger, persistCount } = makeLedger();
+    ledger.ingestFill({ tradeId: 'sp-1', orderId: 'sp-o1', side: 'buy', price: '50000', size: '0.01', tradeTime: at(1) }, null, { skipPersist: true });
+    ledger.ingestFill({ tradeId: 'sp-2', orderId: 'sp-o2', side: 'buy', price: '50000', size: '0.01', tradeTime: at(2) }, null, { skipPersist: true });
+    ledger.persist();
+    const afterBaseline = persistCount();
+
+    // Deferred with skipPersist: no disk write yet, but in-memory row is updated and dirty.
+    ledger.annotateFillsByOrderId('sp-o1', { isBodyOwned: true, sellOrderId: 'tp-deferred' }, { skipPersist: true });
+    assert.equal(persistCount(), afterBaseline, 'skipPersist defers synchronous persist on sellOrderId');
+    assert.equal(byTrade(ledger, 'sp-1').sellOrderId, 'tp-deferred');
+    assert.equal(byTrade(reloadLedger(), 'sp-1').sellOrderId, undefined, 'deferred annotation not yet on disk');
+
+    // Manual persist flushes the dirty state.
+    ledger.persist();
+    assert.equal(persistCount(), afterBaseline + 1);
+    assert.equal(byTrade(reloadLedger(), 'sp-1').sellOrderId, 'tp-deferred');
+
+    // Default (no skipPersist) persists immediately when sellOrderId is set.
+    ledger.annotateFillsByOrderIds(['sp-o2'], { isBodyOwned: true, sellOrderId: 'tp-immediate' });
+    assert.equal(persistCount(), afterBaseline + 2, 'default annotateFillsByOrderIds persists immediately on sellOrderId');
+    assert.equal(byTrade(reloadLedger(), 'sp-2').sellOrderId, 'tp-immediate');
+  });
+
+  it('performs one synchronous persist for a large multi-order repair pass and zero on steady-state restart', () => {
+    const { ledger, reloadLedger, persistCount } = makeLedger();
+    const bodyOrderIds = [];
+    for (let i = 0; i < 20; i++) {
+      const oid = `batch-body-buy-${i}`;
+      bodyOrderIds.push(oid);
+      ledger.ingestFill({ tradeId: `bb-${i}`, orderId: oid, side: 'buy', price: '50000', size: '0.01', tradeTime: at(1 + i * 0.01) }, null, { skipPersist: true });
+    }
+    for (let i = 0; i < 15; i++) {
+      ledger.ingestFill({ tradeId: `pb-${i}`, orderId: `pair-buy-${i}`, side: 'buy', price: '50000', size: '0.02', tradeTime: at(2 + i * 0.1) }, null, { skipPersist: true });
+      ledger.ingestFill({ tradeId: `ps-${i}`, orderId: `pair-sell-${i}`, side: 'sell', price: '55000', size: '0.02', tradeTime: at(2.05 + i * 0.1) }, null, { skipPersist: true });
+    }
+    // Include a rejected losing sell that stays unannotated on steady-state restarts.
+    ledger.ingestFill({ tradeId: 'rej-b', orderId: 'rej-b-o', side: 'buy', price: '60000', size: '0.03', tradeTime: at(5) }, null, { skipPersist: true });
+    ledger.ingestFill({ tradeId: 'rej-s', orderId: 'rej-s-o', side: 'sell', price: '45000', size: '0.03', tradeTime: at(6) }, null, { skipPersist: true });
+    ledger.persist();
+    const beforeRepair = persistCount();
+
+    const positionState = {
+      activeTpOrderId: null,
+      celestialBodies: [{
+        id: 'body-batch', tier: 'moon', tpOrderId: 'tp-batch',
+        sourceOrderIds: bodyOrderIds,
+        buyOrders: bodyOrderIds.map(orderId => ({ orderId })),
+      }],
+    };
+    run(ledger, positionState);
+
+    assert.equal(persistCount() - beforeRepair, 1, 'all 35+ annotated orders flush in one persist');
+    const reloaded = reloadLedger();
+    assert.equal(byTrade(reloaded, 'bb-19').sellOrderId, 'tp-batch');
+    assert.equal(byTrade(reloaded, 'pb-14').sellOrderId, 'pair-sell-14');
+    assert.equal(byTrade(reloaded, 'ps-14').bodyPnl, 100);
+    assert.equal(byTrade(reloaded, 'rej-s').isBodyOwned, undefined);
+
+    // Steady-state restart: zero disk writes.
+    const beforeSteady = persistCount();
+    run(ledger, positionState);
+    assert.equal(persistCount() - beforeSteady, 0, 'steady-state restart performs zero persists');
+  });
+
+  it('flushes mutated annotations in finally if an unexpected error occurs mid-repair', () => {
+    const { ledger, reloadLedger, persistCount } = makeLedger();
+    ledger.ingestFill({ tradeId: 'err-orphan', orderId: 'err-orphan-o', side: 'buy', price: '50000', size: '0.01', tradeTime: at(1) }, null, { skipPersist: true });
+    const body = celestialHierarchy.createNewBody({ assetQty: 0.01, costBasis: 500, avgPrice: 50000 }, 'body-buy');
+    Object.assign(body, { createdAt: T0, tpPrice: 50500, tpOrderId: 'body-tp' });
+    ledger.persist();
+    const beforeRepair = persistCount();
+
+    const throwingHierarchy = {
+      ...celestialHierarchy,
+      checkPromotions: () => { throw new Error('boom after mutation'); },
+    };
+    assert.throws(
+      () => run(ledger, { celestialBodies: [body], activeTpOrderId: null }, [], { celestialHierarchy: throwingHierarchy }),
+      /boom after mutation/,
+    );
+    assert.equal(persistCount() - beforeRepair, 1, 'finally block persists mutations made before error');
+    assert.equal(byTrade(reloadLedger(), 'err-orphan').sellOrderId, 'body-tp');
+  });
+
+  it('preserves first-encountered tie-breaking when candidate buys share the same timestamp', () => {
+    const { ledger } = makeLedger();
+    // Two candidate buys at identical timestamp t=1, with distinct prices so we
+    // can prove which one was paired from both sellOrderId and bodyPnl.
+    ledger.ingestFill({ tradeId: 'tie-buy-1', orderId: 'tie-buy-1-o', side: 'buy', price: '50000', size: '0.01', tradeTime: at(1) }, null, { skipPersist: true });
+    ledger.ingestFill({ tradeId: 'tie-buy-2', orderId: 'tie-buy-2-o', side: 'buy', price: '51000', size: '0.01', tradeTime: at(1) }, null, { skipPersist: true });
+    // First sell claims the first-encountered buy; second sell claims the second.
+    ledger.ingestFill({ tradeId: 'tie-sell-1', orderId: 'tie-sell-1-o', side: 'sell', price: '60000', size: '0.01', tradeTime: at(2) }, null, { skipPersist: true });
+    ledger.ingestFill({ tradeId: 'tie-sell-2', orderId: 'tie-sell-2-o', side: 'sell', price: '60000', size: '0.01', tradeTime: at(3) }, null, { skipPersist: true });
+
+    run(ledger, { celestialBodies: [], activeTpOrderId: null });
+
+    assert.equal(byTrade(ledger, 'tie-buy-1').sellOrderId, 'tie-sell-1-o', 'first-encountered buy wins equal-timestamp tie');
+    assert.equal(byTrade(ledger, 'tie-sell-1').bodyCostBasis, 500);
+    assert.equal(byTrade(ledger, 'tie-sell-1').bodyPnl, 100);
+    assert.equal(byTrade(ledger, 'tie-buy-2').sellOrderId, 'tie-sell-2-o');
+    assert.equal(byTrade(ledger, 'tie-sell-2').bodyCostBasis, 510);
+    assert.equal(byTrade(ledger, 'tie-sell-2').bodyPnl, 90);
+  });
+
+  it('skips smaller out-of-band buys while still matching an earlier modeled-holdback buy with exact P&L', () => {
+    const { ledger } = makeLedger();
+    // Earlier 1 BTC buy @ 80 models a 0.9 BTC TP sell @ 100 (holdback = 0.1 BTC).
+    ledger.ingestFill({ tradeId: 'hb-buy-match', orderId: 'hb-buy-match-o', side: 'buy', price: '80', size: '1', tradeTime: at(1) }, null, { skipPersist: true });
+    // Closer smaller buy (0.5 BTC < 0.9 BTC, outside 1% band) must be skipped.
+    ledger.ingestFill({ tradeId: 'hb-buy-small', orderId: 'hb-buy-small-o', side: 'buy', price: '80', size: '0.5', tradeTime: at(1.5) }, null, { skipPersist: true });
+    ledger.ingestFill({ tradeId: 'hb-sell', orderId: 'hb-sell-o', side: 'sell', price: '100', size: '0.9', tradeTime: at(2) }, null, { skipPersist: true });
+
+    run(ledger, { celestialBodies: [], activeTpOrderId: null });
+
+    assert.equal(byTrade(ledger, 'hb-buy-match').sellOrderId, 'hb-sell-o');
+    assert.equal(byTrade(ledger, 'hb-buy-small').sellOrderId, undefined);
+    const sell = byTrade(ledger, 'hb-sell');
+    assert.equal(sell.bodyCostBasis, 80);
+    assert.equal(sell.bodyHoldbackAsset, 0.1);
+    assert.equal(sell.bodyPnl, 10);
+    assert.equal(sell.holdbackCostCharged, true);
+  });
+
+  it('preserves 1e-8 tolerance matching for small fractional fills under zero holdback', () => {
+    const { ledger } = makeLedger();
+    // Older exact-size buy at a different price.
+    ledger.ingestFill({ tradeId: 'frac-buy-old', orderId: 'frac-buy-old-o', side: 'buy', price: '40000', size: '0.000000104', tradeTime: at(1) }, null, { skipPersist: true });
+    // Newer fractional buy slightly smaller than the sell: ratio ~0.9615 is outside
+    // (0.99, 1.01), but under holdbackRatio=0 calculateTakeProfitSize yields 1e-7,
+    // which is within the 1e-8 tolerance of 1.04e-7 (and roundAsset(-4e-9) === 0).
+    ledger.ingestFill({ tradeId: 'frac-buy-new', orderId: 'frac-buy-new-o', side: 'buy', price: '50000', size: '0.0000001', tradeTime: at(1.5) }, null, { skipPersist: true });
+    ledger.ingestFill({ tradeId: 'frac-sell', orderId: 'frac-sell-o', side: 'sell', price: '60000', size: '0.000000104', tradeTime: at(2) }, null, { skipPersist: true });
+
+    run(ledger, { celestialBodies: [], activeTpOrderId: null }, [], {
+      config: { ...REGIME_DEFAULTS, holdbackRatio: 0 },
+    });
+
+    assert.equal(byTrade(ledger, 'frac-buy-new').sellOrderId, 'frac-sell-o', 'newer fractional buy within 1e-8 tolerance must win over older buy');
+    assert.equal(byTrade(ledger, 'frac-buy-old').sellOrderId, undefined);
+    const sell = byTrade(ledger, 'frac-sell');
+    assert.equal(sell.isBodyOwned, true);
+    assert.ok(Math.abs(sell.bodyCostBasis - 0.005) < 1e-12);
+    assert.ok(Math.abs(sell.bodyPnl - 0.00124) < 1e-12);
+    assert.ok(sell.bodyHoldbackAsset === 0);
   });
 });
