@@ -248,6 +248,77 @@ it('opens Export dropdown and downloads filtered CSV and JSON exports', async ()
   expect(revokeObjectURL).toBeDefined()
 })
 
+it('keeps Export trigger arrows and clicks inert while an export request is pending', async () => {
+  const baseQuery = 'pair=BTC-USDC&paged=true&page=0&pageSize=100&side=all&cycle=all&sortField=timestamp&sortDir=desc&cycleOptionsPaged=true&cycleSearch=&cycleLimit=100'
+  let finishExport
+  const exportUrls = []
+  mockApi([
+    `GET /api/coinbase/regime/fills?${baseQuery}`,
+    'GET /api/coinbase/regime/fills/export?pair=BTC-USDC&format=csv&side=all&cycle=all&sortField=timestamp&sortDir=desc',
+    'GET /api/coinbase/regime/status?pair=BTC-USDC',
+  ], async url => {
+    url = String(url)
+    if (url.includes('/regime/fills/export?')) {
+      exportUrls.push(url)
+      const { promise, resolve } = Promise.withResolvers()
+      finishExport = () => resolve(new Response('timestamp,orderId\r\n', {
+        status: 200,
+        headers: {
+          'Content-Type': 'text/csv',
+          'Content-Disposition': 'attachment; filename="transactions-coinbase-BTC-USDC.csv"',
+        },
+      }))
+      return promise
+    }
+    if (url.includes('/regime/fills?')) {
+      const q = Object.fromEntries(new URL(url, 'http://localhost').searchParams)
+      return jsonReply(querySampleFills(q))
+    }
+    if (url.includes('/regime/status')) return jsonReply({ status: { isDryRun: false } })
+  })
+
+  vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:mock-export')
+  vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+
+  await act(async () => {
+    render(<TransactionsRegime exchange="coinbase" pair="BTC-USDC" />)
+  })
+
+  const exportBtn = screen.getByRole('button', { name: /Export/ })
+  await act(async () => { fireEvent.click(exportBtn) })
+  await act(async () => {
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Export CSV (3 rows)' }))
+  })
+
+  expect(finishExport).toBeTypeOf('function')
+  expect(exportUrls).toHaveLength(1)
+  expect(exportBtn.getAttribute('aria-disabled')).toBe('true')
+  expect(exportBtn.getAttribute('aria-busy')).toBe('true')
+  expect(document.activeElement).toBe(exportBtn)
+  expect(screen.queryByRole('menu', { name: 'Export transactions' })).toBeNull()
+
+  fireEvent.click(exportBtn)
+  expect(screen.queryByRole('menu', { name: 'Export transactions' })).toBeNull()
+  expect(document.activeElement).toBe(exportBtn)
+
+  fireEvent.keyDown(exportBtn, { key: 'ArrowDown' })
+  expect(screen.queryByRole('menu', { name: 'Export transactions' })).toBeNull()
+  expect(document.activeElement).toBe(exportBtn)
+
+  fireEvent.keyDown(exportBtn, { key: 'ArrowUp' })
+  expect(screen.queryByRole('menu', { name: 'Export transactions' })).toBeNull()
+  expect(document.activeElement).toBe(exportBtn)
+
+  await act(async () => { finishExport() })
+  expect(exportBtn.getAttribute('aria-disabled')).not.toBe('true')
+  expect(exportBtn.getAttribute('aria-busy')).toBeNull()
+
+  fireEvent.keyDown(exportBtn, { key: 'ArrowDown' })
+  expect(screen.getByRole('menu', { name: 'Export transactions' })).toBeTruthy()
+  expect(document.activeElement).toBe(screen.getByRole('menuitem', { name: 'Export CSV (3 rows)' }))
+})
+
 it('disables Export while ID search debounce is pending so displayed count and exported query never diverge', async () => {
   vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
   const baseQuery = 'pair=BTC-USDC&paged=true&page=0&pageSize=100&side=all&cycle=all&sortField=timestamp&sortDir=desc&cycleOptionsPaged=true&cycleSearch=&cycleLimit=100'
