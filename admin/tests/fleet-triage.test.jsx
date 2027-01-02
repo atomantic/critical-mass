@@ -632,6 +632,130 @@ describe('Fleet triage toolbar and card/table view switcher', () => {
     expect(screen.getByRole('button', { name: /Attention/ }).getAttribute('aria-pressed')).toBe('true')
     expect(screen.queryAllByTestId('celestial-visualization')).toHaveLength(0)
   })
+
+  it('collapses secondary filters into a compact mobile bar below 768px and tracks active filter count', async () => {
+    const originalInnerWidth = window.innerWidth
+    Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 390 })
+    try {
+      setupFleetApi()
+      render(<OverviewHost />)
+
+      await screen.findByText('Status unavailable')
+      await screen.findByText('Buys blocked: capital cap')
+
+      const toolbar = screen.getByRole('region', { name: 'Fleet triage controls' })
+      // Compact mobile bar shows Attention chip, Filters toggle, and Cards|Table switcher
+      const attentionButton = within(toolbar).getByRole('button', { name: /Attention\s*\(3\)/ })
+      const filtersToggle = within(toolbar).getByRole('button', { name: /Filters/ })
+      expect(filtersToggle.getAttribute('aria-expanded')).toBe('false')
+      const panelId = filtersToggle.getAttribute('aria-controls')
+      expect(panelId).toBeTruthy()
+      const panel = document.getElementById(panelId)
+      expect(panel?.hidden).toBe(true)
+
+      // Secondary filter controls are hidden until Filters is expanded
+      expect(within(toolbar).queryByRole('group', { name: 'Fund status filters' })).toBeNull()
+      expect(within(toolbar).queryByLabelText('Search funds by pair or asset')).toBeNull()
+      expect(within(toolbar).queryByLabelText('Filter by exchange')).toBeNull()
+      expect(within(toolbar).queryByLabelText('Sort funds')).toBeNull()
+      expect(within(toolbar).queryByTestId('fleet-filters-badge')).toBeNull()
+
+      // Cards | Table switcher remains directly accessible in the compact row
+      expect(within(toolbar).getByRole('button', { name: 'Cards' })).toBeTruthy()
+      expect(within(toolbar).getByRole('button', { name: 'Table' })).toBeTruthy()
+
+      // Tapping Attention chip filters directly from the compact row and updates active count badge
+      fireEvent.click(attentionButton)
+      expect(attentionButton.getAttribute('aria-pressed')).toBe('true')
+      expect(within(toolbar).getByTestId('fleet-filters-badge').textContent).toBe('1')
+      expect(screen.queryByRole('link', { name: /Coinbase.*BTC-USDC/i })).toBeNull()
+
+      // Tapping Filters expands all five filter control groups inline
+      fireEvent.click(filtersToggle)
+      expect(filtersToggle.getAttribute('aria-expanded')).toBe('true')
+      expect(panel?.hidden).toBe(false)
+      expect(within(toolbar).getByRole('group', { name: 'Fund status filters' })).toBeTruthy()
+      expect(within(toolbar).getByLabelText('Search funds by pair or asset')).toBeTruthy()
+      expect(within(toolbar).getByLabelText('Filter by exchange')).toBeTruthy()
+      expect(within(toolbar).getByLabelText('Sort funds')).toBeTruthy()
+      expect(within(toolbar).getByRole('button', { name: /Sort ascending/ })).toBeTruthy()
+
+      // Applying exchange filter increments the badge count and persists after collapsing
+      fireEvent.change(within(toolbar).getByLabelText('Filter by exchange'), { target: { value: 'gemini' } })
+      expect(within(toolbar).getByTestId('fleet-filters-badge').textContent).toBe('2')
+
+      fireEvent.click(filtersToggle)
+      expect(filtersToggle.getAttribute('aria-expanded')).toBe('false')
+      expect(within(toolbar).getByTestId('fleet-filters-badge').textContent).toBe('2')
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: originalInnerWidth })
+      act(() => { window.dispatchEvent(new Event('resize')) })
+    }
+  })
+
+  it('restores focus to the persistent Filters toggle when Reset filters runs with mobile Filters collapsed, while preserving search focus when expanded or on desktop', async () => {
+    const originalInnerWidth = window.innerWidth
+    Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 390 })
+    try {
+      setupFleetApi()
+      const { unmount } = render(<OverviewHost />)
+
+      await screen.findByText('Status unavailable')
+      await screen.findByText('Buys blocked: capital cap')
+
+      const toolbar = screen.getByRole('region', { name: 'Fleet triage controls' })
+      const filtersToggle = within(toolbar).getByRole('button', { name: /Filters/ })
+
+      // 1) Mobile collapsed: expand Filters, make zero matches, collapse Filters, focus & activate Reset filters
+      fireEvent.click(filtersToggle)
+      const searchInput = within(toolbar).getByLabelText('Search funds by pair or asset')
+      fireEvent.change(searchInput, { target: { value: 'DOGE' } })
+      fireEvent.click(within(toolbar).getByRole('button', { name: 'Clear search' }))
+      fireEvent.click(within(toolbar).getByRole('button', { name: /Ledger gaps/ }))
+      fireEvent.change(within(toolbar).getByLabelText('Filter by exchange'), { target: { value: 'coinbase' } })
+      expect(screen.getByText('No funds match the active filters')).toBeTruthy()
+
+      fireEvent.click(filtersToggle)
+      expect(filtersToggle.getAttribute('aria-expanded')).toBe('false')
+      expect(within(toolbar).queryByLabelText('Search funds by pair or asset')).toBeNull()
+
+      const resetButton = screen.getByRole('button', { name: 'Reset filters' })
+      resetButton.focus()
+      expect(document.activeElement).toBe(resetButton)
+      fireEvent.click(resetButton)
+
+      expect(screen.queryByText('No funds match the active filters')).toBeNull()
+      expect(document.activeElement).toBe(filtersToggle)
+
+      // 2) Mobile expanded: search input is mounted, so Reset filters restores focus to search input
+      fireEvent.click(filtersToggle)
+      const expandedSearch = within(toolbar).getByLabelText('Search funds by pair or asset')
+      fireEvent.change(expandedSearch, { target: { value: 'NOPE' } })
+      expect(screen.getByText('No funds match the active filters')).toBeTruthy()
+      const expandedReset = screen.getByRole('button', { name: 'Reset filters' })
+      expandedReset.focus()
+      fireEvent.click(expandedReset)
+      expect(document.activeElement).toBe(expandedSearch)
+
+      unmount()
+
+      // 3) Desktop: Reset filters restores focus to inline search input
+      Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 1280 })
+      render(<OverviewHost />)
+      await screen.findByText('Status unavailable')
+      const desktopToolbar = screen.getByRole('region', { name: 'Fleet triage controls' })
+      const desktopSearch = within(desktopToolbar).getByLabelText('Search funds by pair or asset')
+      fireEvent.change(desktopSearch, { target: { value: 'NOPE' } })
+      expect(screen.getByText('No funds match the active filters')).toBeTruthy()
+      const desktopReset = screen.getByRole('button', { name: 'Reset filters' })
+      desktopReset.focus()
+      fireEvent.click(desktopReset)
+      expect(document.activeElement).toBe(desktopSearch)
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: originalInnerWidth })
+      act(() => { window.dispatchEvent(new Event('resize')) })
+    }
+  })
 })
 
 describe('funds whose automatic start failed (#3735)', () => {

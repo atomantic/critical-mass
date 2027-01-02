@@ -157,9 +157,13 @@ describe('Fleet bulk selection, action bar, confirmation dialog, and filtered cl
     // Bulk bar is hidden when nothing is selected
     expect(screen.queryByRole('region', { name: 'Bulk fund actions' })).toBeNull()
 
-    // Unavailable fund checkbox is disabled in Cards view
+    // Unavailable fund checkbox is disabled in Cards view with plain-language reason
     const croCheckbox = screen.getByLabelText('Select Crypto.com CRO_USD')
     expect(croCheckbox.disabled).toBe(true)
+    expect(croCheckbox.getAttribute('title')).toBe('Selection unavailable while engine is offline')
+    const croReasonId = croCheckbox.getAttribute('aria-describedby')
+    expect(croReasonId).toBeTruthy()
+    expect(document.getElementById(croReasonId)?.textContent).toBe('Selection unavailable while engine is offline')
 
     // Select BTC-USDC (running) and SOL-USDC (stopped) in Cards view
     fireEvent.click(screen.getByLabelText('Select Coinbase BTC-USDC'))
@@ -179,7 +183,12 @@ describe('Fleet bulk selection, action bar, confirmation dialog, and filtered cl
     const selectAllHeader = screen.getByLabelText('Select all visible funds')
     expect(selectAllHeader.checked).toBe(false)
     expect(selectAllHeader.indeterminate).toBe(true)
-    expect(screen.getByLabelText('Select Crypto.com CRO_USD').disabled).toBe(true)
+    const tableCroCheckbox = screen.getByLabelText('Select Crypto.com CRO_USD')
+    expect(tableCroCheckbox.disabled).toBe(true)
+    expect(tableCroCheckbox.getAttribute('title')).toBe('Selection unavailable while engine is offline')
+    const tableCroReasonId = tableCroCheckbox.getAttribute('aria-describedby')
+    expect(tableCroReasonId).toBeTruthy()
+    expect(document.getElementById(tableCroReasonId)?.textContent).toBe('Selection unavailable while engine is offline')
 
     // Clicking Select all visible selects all 4 selectable funds
     fireEvent.click(within(bulkBar).getByRole('button', { name: 'Select all visible (4)' }))

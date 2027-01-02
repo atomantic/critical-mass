@@ -41,6 +41,7 @@ import {
   BULK_ACTIONS,
   countEligibleBulkActions,
   freezeBulkTarget,
+  getFundSelectionDisabledReason,
   isFundSelectable,
   partitionBulkTargets,
   revalidateBulkTargets,
@@ -358,6 +359,7 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
   }, [routerSearch])
   const [searchQuery, setSearchQuery] = useState('')
   const searchInputRef = useRef(null)
+  const filtersToggleRef = useRef(null)
   const [pendingActions, setPendingActions] = useState({})
   const pendingActionsRef = useRef(new Set())
   const [selectedKeys, setSelectedKeys] = useState(() => new Set())
@@ -411,7 +413,11 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
       viewMode: prev.viewMode,
     }))
     // The empty state holding the button goes away, so move focus to a field that stays.
-    searchInputRef.current?.focus()
+    if (searchInputRef.current) {
+      searchInputRef.current.focus()
+    } else {
+      filtersToggleRef.current?.focus()
+    }
   }, [updateFleetPrefs])
   const lastStatusRefresh = useRef(-Infinity)
   const pending = useRef({})
@@ -1282,6 +1288,7 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
           triageCounts={triageCounts}
           searchQuery={searchQuery}
           searchInputRef={searchInputRef}
+          filtersToggleRef={filtersToggleRef}
           onSearchQueryChange={handleSearchQueryChange}
           exchangeFilter={exchangeFilter}
           onExchangeFilterChange={handleExchangeFilterChange}
@@ -1376,7 +1383,10 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
         </PanelErrorBoundary>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-          {visibleActiveCards.map((card) => card.statusPending || card.statusUnavailable ? (
+          {visibleActiveCards.map((card) => {
+            if (card.statusPending || card.statusUnavailable) {
+              const disabledReason = getFundSelectionDisabledReason(card, { selectionDisabled: bulkPending })
+              return (
             <Card
               key={card.key}
               border={card.statusUnavailable ? 'border-amber-700' : 'border-gray-700'}
@@ -1389,6 +1399,7 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
                     labelClassName="sr-only"
                     checked={false}
                     disabled
+                    disabledReason={disabledReason}
                     onChange={() => {}}
                   />
                   <span
@@ -1408,6 +1419,11 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
                     <ExternalLink className="w-3.5 h-3.5 text-gray-400 shrink-0" />
                   </Link>
                 </div>
+                {card.statusUnavailable && disabledReason && (
+                  <p aria-hidden="true" className="text-2xs text-gray-400 mt-1">
+                    {disabledReason}
+                  </p>
+                )}
                 <div className="flex flex-wrap items-center gap-2 mt-2">
                   {card.statusUnavailable ? (
                     <FleetUnavailableBadge card={card} className="whitespace-nowrap shrink-0" />
@@ -1448,19 +1464,22 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
                 </div>
               )}
             </Card>
-          ) : (
-            <ActiveFundCardPanel
-              key={card.key}
-              fundKey={card.key}
-              card={card}
-              retryFund={retryFund}
-              pendingAction={pendingActions[card.key] || null}
-              onEngineAction={handleEngineAction}
-              selected={selectedKeys.has(card.key)}
-              selectionDisabled={bulkPending}
-              onToggleSelect={handleToggleSelect}
-            />
-          ))}
+              )
+            }
+            return (
+              <ActiveFundCardPanel
+                key={card.key}
+                fundKey={card.key}
+                card={card}
+                retryFund={retryFund}
+                pendingAction={pendingActions[card.key] || null}
+                onEngineAction={handleEngineAction}
+                selected={selectedKeys.has(card.key)}
+                selectionDisabled={bulkPending}
+                onToggleSelect={handleToggleSelect}
+              />
+            )
+          })}
         </div>
       )}
 
@@ -1680,6 +1699,9 @@ const FundCard = memo(function FundCard({
   // Price ticks brighten bodies near their take-profit without re-rendering the scene.
   const celestialPrice = useLivePrice(card.lastPrice)
   const selectable = isFundSelectable(card) && !pendingAction && !selectionDisabled
+  const selectionDisabledReason = !selectable
+    ? getFundSelectionDisabledReason(card, { pendingAction, selectionDisabled })
+    : undefined
 
   return (
     <Card
@@ -1693,6 +1715,7 @@ const FundCard = memo(function FundCard({
           labelClassName="sr-only"
           checked={selected}
           disabled={!selectable || !onToggleSelect}
+          disabledReason={selectionDisabledReason}
           onChange={(checked) => onToggleSelect?.(card.fundKey, checked)}
         />
         <Link to={`/${card.exchange}/${card.pair}`} className="flex-1 min-w-0 flex items-center justify-between gap-2 hover:opacity-80 transition-opacity">
