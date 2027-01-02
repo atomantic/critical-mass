@@ -269,6 +269,7 @@ it('supports optional header and footer slots with overflow-hidden flex-column l
     </ModalDialog>,
   )
   const plainDialog = screen.getByRole('dialog', { name: 'Plain Dialog' })
+  expect(plainDialog.className).toContain('m-auto')
   expect(plainDialog.className).toContain('overflow-y-auto')
   expect(plainDialog.firstElementChild.className).toBe('p-6')
   unmount()
@@ -284,6 +285,7 @@ it('supports optional header and footer slots with overflow-hidden flex-column l
     </ModalDialog>,
   )
   const dialog = screen.getByRole('dialog', { name: 'Slotted Dialog' })
+  expect(dialog.className).toContain('m-auto')
   expect(dialog.className).toContain('overflow-hidden')
   expect(dialog.className).toContain('open:flex-col')
   const wrapper = dialog.firstElementChild

@@ -773,6 +773,7 @@ function ProviderForm({ provider, onClose, onBeforeSave, onSave }) {
     formData.enabled !== initialEnabled
   )
 
+  const formId = useId()
   const nameInputId = useId()
   const headingId = useId()
   const endpointInputId = useId()
@@ -781,23 +782,43 @@ function ProviderForm({ provider, onClose, onBeforeSave, onSave }) {
   const defaultModelId = useId()
 
   return (
-    <ModalDialog onClose={onClose} dismissible={!pending} dirty={isDirty} labelledBy={headingId} maxWidthClassName="max-w-lg">
-      <div>
-        <h2 id={headingId} className="text-xl font-bold text-white mb-4">
-          {provider ? 'Edit Provider' : 'Add Provider'}
-        </h2>
-        {provider?.type === 'cli' && (
-          <p role="status" className="mb-4 text-sm text-yellow-300">
-            This legacy CLI provider is unavailable. Enter an API endpoint and save to convert it, or cancel and delete it.
-          </p>
-        )}
-        <form onSubmit={handleSubmit} className="space-y-4">
+    <ModalDialog
+      onClose={onClose}
+      dismissible={!pending}
+      dirty={isDirty}
+      labelledBy={headingId}
+      maxWidthClassName="max-w-lg"
+      header={(
+        <>
+          <h2 id={headingId} className="text-lg font-bold text-white">
+            {provider ? 'Edit Provider' : 'Add Provider'}
+          </h2>
+          {provider?.type === 'cli' && (
+            <p role="status" className="mt-2 text-sm text-yellow-300">
+              This legacy CLI provider is unavailable. Enter an API endpoint and save to convert it, or cancel and delete it.
+            </p>
+          )}
+        </>
+      )}
+      footer={(
+        <div className="flex justify-end gap-3">
+          <Button variant="quiet" onClick={onClose} disabled={pending}>
+            Cancel
+          </Button>
+          <Button type="submit" form={formId} loading={pending}>
+            {provider ? 'Save' : 'Create'}
+          </Button>
+        </div>
+      )}
+    >
+      <form id={formId} onSubmit={handleSubmit} className="space-y-4">
           {error && <StatusAlert tone="error" variant="inline" className="text-sm">{error}</StatusAlert>}
           <FormInput
             id={nameInputId}
             density="standard"
             label="Name *"
             autoFocus
+            data-dialog-initial-focus
             type="text"
             value={formData.name}
             onChange={(name) => setFormData(prev => ({ ...prev, name }))}
@@ -919,17 +940,7 @@ function ProviderForm({ provider, onClose, onBeforeSave, onSave }) {
             checked={formData.enabled}
             onChange={(enabled) => setFormData(prev => ({ ...prev, enabled }))}
           />
-
-          <div className="flex justify-end gap-3 pt-4">
-            <Button variant="quiet" onClick={onClose} disabled={pending}>
-              Cancel
-            </Button>
-            <Button type="submit" loading={pending}>
-              {provider ? 'Save' : 'Create'}
-            </Button>
-          </div>
         </form>
-      </div>
     </ModalDialog>
   )
 }
