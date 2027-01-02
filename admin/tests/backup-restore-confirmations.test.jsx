@@ -551,6 +551,17 @@ it('scrubs secrets and stack traces in SchedulerFailuresAlert and collapses Tech
   expect(alert.textContent).not.toContain('Engine coinbase is disconnected · attempt 3')
 })
 
+it('omits Technical details toggle in SchedulerFailuresAlert when formatted summary matches scrubbed diagnostic', async () => {
+  schedulerStatus = {
+    fundState: failing('Upload failed with Authorization: Bearer backup-secret-99', 2),
+  }
+  render(<BackupRestore />)
+  const alert = await screen.findByRole('alert')
+  expect(alert.textContent).toContain('Upload failed with Authorization: Bearer [REDACTED]')
+  expect(alert.textContent).not.toContain('backup-secret-99')
+  expect(within(alert).queryByRole('button', { name: /technical details/i })).toBeNull()
+})
+
 it.each([
   ['absent', undefined],
   ['null', null],

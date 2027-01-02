@@ -39,14 +39,21 @@ export default function TechnicalDetails({
   ]
   const safeLines = rawEntries.map(scrubOperatorErrorText).filter(Boolean)
   const safeCaption = caption ? scrubOperatorErrorText(caption) : ''
-  const contentKey = `${safeCaption}\0${safeLines.join('\0')}`
+  const contentKey = `${safeLines.length}\0${safeCaption}\0${safeLines.join('\0')}`
   const [openState, setOpenState] = useState(null)
+
+  const isMatchingOpen = openState !== null
+    && safeLines.length > 0
+    && Object.is(openState.resetKey, resetKey)
+    && openState.contentKey === contentKey
+
+  if (openState !== null && !isMatchingOpen) {
+    setOpenState(null)
+  }
 
   if (safeLines.length === 0) return null
 
-  const open = openState !== null
-    && Object.is(openState.resetKey, resetKey)
-    && openState.contentKey === contentKey
+  const open = isMatchingOpen
   const styles = TONE_STYLES[tone] ?? TONE_STYLES.error
   const padding = compact ? 'px-3 py-1.5' : 'px-3.5 py-2'
 

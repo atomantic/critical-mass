@@ -91,4 +91,68 @@ describe('TechnicalDetails', () => {
     expect(toggle.getAttribute('aria-expanded')).toBe('false')
     expect(screen.queryByText('line-c')).toBeNull()
   })
+
+  it('does not reopen automatically after A -> B -> A transitions for detail, resetKey, or items', () => {
+    const { rerender } = render(<TechnicalDetails detail="Diagnostic A" resetKey="a" />)
+
+    const toggle = screen.getByRole('button', { name: 'Technical details' })
+    fireEvent.click(toggle)
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    expect(screen.getByText('Diagnostic A')).toBeTruthy()
+
+    rerender(<TechnicalDetails detail="Diagnostic B" resetKey="b" />)
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    expect(screen.queryByText('Diagnostic B')).toBeNull()
+
+    // Returning to A/a must stay collapsed until clicked again
+    rerender(<TechnicalDetails detail="Diagnostic A" resetKey="a" />)
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    expect(screen.queryByText('Diagnostic A')).toBeNull()
+    expect(document.getElementById(toggle.getAttribute('aria-controls'))).toBeNull()
+
+    // Clicking again still works after the reset
+    fireEvent.click(toggle)
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    expect(screen.getByText('Diagnostic A')).toBeTruthy()
+
+    // Same detail with resetKey A -> B -> A stays collapsed
+    rerender(<TechnicalDetails detail="Diagnostic A" resetKey="b" />)
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    rerender(<TechnicalDetails detail="Diagnostic A" resetKey="a" />)
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+
+    // Multi-line items A -> B -> A stays collapsed
+    rerender(<TechnicalDetails items={['item-1', 'item-2']} />)
+    fireEvent.click(toggle)
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    rerender(<TechnicalDetails items={['item-1', 'item-3']} />)
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    rerender(<TechnicalDetails items={['item-1', 'item-2']} />)
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    expect(screen.queryByText('item-1')).toBeNull()
+  })
+
+  it('does not reopen automatically after transitioning through empty/blank diagnostics and returning', () => {
+    const { rerender } = render(<TechnicalDetails detail="Diagnostic A" resetKey="a" />)
+
+    const toggle = screen.getByRole('button', { name: 'Technical details' })
+    fireEvent.click(toggle)
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    expect(screen.getByText('Diagnostic A')).toBeTruthy()
+
+    // Blank/empty diagnostic hides the disclosure and clears open state
+    rerender(<TechnicalDetails detail="   " resetKey="a" />)
+    expect(screen.queryByRole('button', { name: 'Technical details' })).toBeNull()
+
+    // Returning to the same diagnostic must stay collapsed
+    rerender(<TechnicalDetails detail="Diagnostic A" resetKey="a" />)
+    const returnedToggle = screen.getByRole('button', { name: 'Technical details' })
+    expect(returnedToggle.getAttribute('aria-expanded')).toBe('false')
+    expect(screen.queryByText('Diagnostic A')).toBeNull()
+
+    // And works again on explicit user click
+    fireEvent.click(returnedToggle)
+    expect(returnedToggle.getAttribute('aria-expanded')).toBe('true')
+    expect(screen.getByText('Diagnostic A')).toBeTruthy()
+  })
 })
