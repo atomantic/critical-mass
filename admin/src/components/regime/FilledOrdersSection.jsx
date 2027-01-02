@@ -8,8 +8,8 @@ import { DARK_TEXT_TOKENS } from '../ui/contrastTokens.mjs'
 import ScrollableTableRegion from '../ui/ScrollableTableRegion'
 import { Chevron } from '../ui/CollapsibleSection'
 import { quoteFormatters, formatDateTime, formatAsset, formatDuration } from '../../utils/format.mjs'
-import { Link } from '../../lib/router'
-import { RouterContext } from '../../lib/routerContext'
+import { buildFundLogsHref, buildFundTransactionsHref, resolveFundFromPath } from '../../utils/fundLinks.mjs'
+import SafeLink from '../ui/SafeLink'
 import Button from '../ui/Button'
 import { Fragment, memo, useContext, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { plural } from '../../utils/plural.mjs'
@@ -148,10 +148,37 @@ function FillsTableHeader({ asset }) {
  * shared/cycle-pairing.mjs via deriveRegimeFillGroups; dry-run:
  * deriveDryRunFillGroups). Parent passes only fetched data.
  */
-function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, engineOffline = false, retry, liveFills, fillAggregates, isDryRun, dryRunFilled: dryRunFilledProp, pendingOrdersList, asset, quoteCurrency = 'USD', transactionsPath }) {
+function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, engineOffline = false, retry, liveFills, fillAggregates, isDryRun, dryRunFilled: dryRunFilledProp, pendingOrdersList, asset, quoteCurrency = 'USD', transactionsPath, exchange, pair }) {
   const { formatMoney, formatPrice } = quoteFormatters(quoteCurrency)
-  const hasRouter = Boolean(useContext(RouterContext))
+  const parsedFund = resolveFundFromPath(transactionsPath)
+  const resolvedExchange = exchange || parsedFund.exchange
+  const resolvedPair = pair || parsedFund.pair
   const disclosureId = useId()
+  const renderOrderIdLinks = (orderId, linkClassName = 'text-blue-400 hover:text-blue-300 hover:underline') => {
+    if (!orderId) return null
+    const txHref = buildFundTransactionsHref(resolvedExchange, resolvedPair, { search: orderId })
+    const logsHref = buildFundLogsHref(resolvedExchange, resolvedPair, { q: orderId })
+    if (!txHref || !logsHref) return orderId
+    return (
+      <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+        <SafeLink
+          to={txHref}
+          title={`View transactions for ${orderId}`}
+          className={linkClassName}
+        >
+          {orderId}
+        </SafeLink>
+        <SafeLink
+          to={logsHref}
+          aria-label={`View engine logs for ${orderId}`}
+          title={`View engine logs for ${orderId}`}
+          className="inline-flex items-center px-1 py-0.5 rounded-sm text-2xs font-sans font-medium text-blue-400 hover:text-blue-300 hover:bg-blue-500/15 hover:underline whitespace-nowrap transition-colors"
+        >
+          Logs
+        </SafeLink>
+      </span>
+    )
+  }
   const dryRunFilled = dryRunFilledProp || EMPTY
   const [showAllCycles, setShowAllCycles] = useState(true)
   const [expandedFills, setExpandedFills] = useState(new Set())
@@ -279,25 +306,20 @@ function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, e
             />
           )}
           <span role="status" className="sr-only">{fillFilterStatus}</span>
-          {hasTruncation && transactionsPath && (() => {
+          {hasTruncation && (transactionsPath || (resolvedExchange && resolvedPair)) && (() => {
             const trimmedSearch = fillSearchId.trim()
-            const transactionsHref = trimmedSearch
-              ? `${transactionsPath}${transactionsPath.includes('?') ? '&' : '?'}search=${encodeURIComponent(trimmedSearch)}`
-              : transactionsPath
-            return hasRouter ? (
-              <Link
+            const transactionsHref = (exchange && pair)
+              ? buildFundTransactionsHref(exchange, pair, { search: trimmedSearch })
+              : (trimmedSearch
+                ? `${transactionsPath}${transactionsPath.includes('?') ? '&' : '?'}search=${encodeURIComponent(trimmedSearch)}`
+                : transactionsPath)
+            return (
+              <SafeLink
                 to={transactionsHref}
                 className="text-xs font-medium text-blue-400 hover:text-blue-300 hover:underline whitespace-nowrap"
               >
                 View all in Transactions
-              </Link>
-            ) : (
-              <a
-                href={transactionsHref}
-                className="text-xs font-medium text-blue-400 hover:text-blue-300 hover:underline whitespace-nowrap"
-              >
-                View all in Transactions
-              </a>
+              </SafeLink>
             )
           })()}
         </div>
@@ -390,8 +412,8 @@ function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, e
                         </button>
                       )}
                     </td>
-                    <td className="py-1.5 pr-2 font-mono text-xs text-gray-400">
-                      {sell.orderId}
+                    <td className="py-1.5 pr-2 font-mono text-xs text-gray-400 whitespace-nowrap">
+                      {renderOrderIdLinks(sell.orderId)}
                       {buys.length > 0 && <span className="text-gray-400 ml-1">({plural(buys.length, 'buy')})</span>}
                       {buys.length === 0 && sell.duplicateTpNote && (
                         <span className="inline-flex items-center gap-0.5 ml-1">
@@ -478,9 +500,9 @@ function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, e
                         className="border-b border-gray-700/30 bg-gray-700/20"
                       >
                         <td className="py-1 pr-1"></td>
-                        <td className="py-1 pr-2 font-mono text-xs text-gray-400 pl-5">
+                        <td className="py-1 pr-2 font-mono text-xs text-gray-400 pl-5 whitespace-nowrap">
                           <span className={`${DARK_TEXT_TOKENS.greenAccent} mr-1`}>BUY</span>
-                          {buy.orderId}
+                          {renderOrderIdLinks(buy.orderId)}
                         </td>
                         <td className="text-right py-1 pr-2 font-mono text-xs text-gray-300">
                           {formatAsset(buy.size)}
@@ -608,8 +630,8 @@ function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, e
                               return (
                                 <tr key={`orphan-${buy.orderId}-${idx}`} className="border-b border-gray-700/30">
                                   <td className="py-1 pr-1"></td>
-                                  <td className={`py-1 pr-2 font-mono text-xs ${DARK_TEXT_TOKENS.yellowNote}`}>
-                                    {buy.orderId}
+                                  <td className={`py-1 pr-2 font-mono text-xs whitespace-nowrap ${DARK_TEXT_TOKENS.yellowNote}`}>
+                                    {renderOrderIdLinks(buy.orderId, `${DARK_TEXT_TOKENS.yellowNote} hover:underline`)}
                                   </td>
                                   <td className="text-right py-1 pr-2 font-mono text-xs text-gray-300">
                                     {formatAsset(buy.size)}
@@ -640,50 +662,65 @@ function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, e
                   const isCurrentCycle = cycle.cycleId === mostRecentCycleId
                   const isCycleExpanded = expandedCycles.has(cycle.cycleId)
                   const cycleLabel = cycle.cycleId === 'unknown' ? 'Unassigned' : cycle.cycleId.replace('cycle-', '#')
+                  const cycleTxHref = cycle.cycleId && cycle.cycleId !== 'unknown'
+                    ? buildFundTransactionsHref(resolvedExchange, resolvedPair, { cycle: cycle.cycleId })
+                    : null
 
                   return (
                     <div key={cycle.cycleId} className="border border-gray-700 rounded-lg">
-                      {/* eslint-disable-next-line no-restricted-syntax -- disclosure toggle */}
-                      <button type="button"
-                        aria-expanded={isCycleExpanded} aria-controls={`${disclosureId}-cycle-${encodeURIComponent(cycle.cycleId)}`}
-                        className="w-full min-h-11 flex items-center justify-between text-left px-3 py-2 hover:bg-gray-700/40 transition-colors focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-cyan-400"
-                        onClick={() => {
-                          setExpandedCycles(prev => {
-                            const next = new Set(prev)
-                            if (next.has(cycle.cycleId)) next.delete(cycle.cycleId)
-                            else next.add(cycle.cycleId)
-                            return next
-                          })
-                        }}
-                      >
-                        <span className="flex items-center gap-2">
-                          <Chevron open={isCycleExpanded} />
-                          <span className="sr-only">Cycle </span>{' '}
-                          <StatusBadge
-                            tone={cycle.cycleId === 'unknown' ? 'muted' : isCurrentCycle ? 'info' : 'running'}
-                            appearance="soft"
-                          >
-                            {cycleLabel}
-                          </StatusBadge>
-                          {' '}
-                          <span className="text-xs text-gray-400">
-                            {plural(fillSearchId ? cycle.sells.length : cycle.sellCount ?? cycle.sells.length, 'sell')}, {plural(cycle.buyCount, 'buy')}
+                      <div className="flex items-center justify-between gap-2 hover:bg-gray-700/40 transition-colors">
+                        {/* eslint-disable-next-line no-restricted-syntax -- disclosure toggle */}
+                        <button type="button"
+                          aria-expanded={isCycleExpanded} aria-controls={`${disclosureId}-cycle-${encodeURIComponent(cycle.cycleId)}`}
+                          className="flex-1 min-w-0 min-h-11 flex items-center justify-between text-left px-3 py-2 focus-visible:outline-solid focus-visible:outline-2 focus-visible:outline-cyan-400"
+                          onClick={() => {
+                            setExpandedCycles(prev => {
+                              const next = new Set(prev)
+                              if (next.has(cycle.cycleId)) next.delete(cycle.cycleId)
+                              else next.add(cycle.cycleId)
+                              return next
+                            })
+                          }}
+                        >
+                          <span className="flex items-center gap-2">
+                            <Chevron open={isCycleExpanded} />
+                            <span className="sr-only">Cycle </span>{' '}
+                            <StatusBadge
+                              tone={cycle.cycleId === 'unknown' ? 'muted' : isCurrentCycle ? 'info' : 'running'}
+                              appearance="soft"
+                            >
+                              {cycleLabel}
+                            </StatusBadge>
+                            {' '}
+                            <span className="text-xs text-gray-400">
+                              {plural(fillSearchId ? cycle.sells.length : cycle.sellCount ?? cycle.sells.length, 'sell')}, {plural(cycle.buyCount, 'buy')}
+                            </span>
+                            {' '}
+                            {cycle.minTs < Infinity && (
+                              <span className="text-2xs text-gray-400 font-mono">
+                                {formatDateTime(cycle.minTs, 'shortDate')}
+                                {cycle.maxTs > cycle.minTs && ` – ${formatDateTime(cycle.maxTs, 'shortDate')}`}
+                              </span>
+                            )}
                           </span>
                           {' '}
-                          {cycle.minTs < Infinity && (
-                            <span className="text-2xs text-gray-400 font-mono">
-                              {formatDateTime(cycle.minTs, 'shortDate')}
-                              {cycle.maxTs > cycle.minTs && ` – ${formatDateTime(cycle.maxTs, 'shortDate')}`}
-                            </span>
-                          )}
-                        </span>
-                        {' '}
-                        <span className={`font-mono text-xs ${pnlColorClass(cycle.totalPnl)}`}>
-                          {cycle.totalPnl !== 0 ? formatMoney(cycle.totalPnl, { signed: true }) : '—'}
-                          {' '}
-                          {cycle.totalHoldback !== 0 && <span className={cycle.totalHoldback < 0 ? 'text-amber-400' : 'text-cyan-400'}>{cycle.totalHoldback < 0 ? '−' : '+'}{formatAsset(Math.abs(cycle.totalHoldback))}</span>}
-                        </span>
-                      </button>
+                          <span className={`font-mono text-xs ${pnlColorClass(cycle.totalPnl)}`}>
+                            {cycle.totalPnl !== 0 ? formatMoney(cycle.totalPnl, { signed: true }) : '—'}
+                            {' '}
+                            {cycle.totalHoldback !== 0 && <span className={cycle.totalHoldback < 0 ? 'text-amber-400' : 'text-cyan-400'}>{cycle.totalHoldback < 0 ? '−' : '+'}{formatAsset(Math.abs(cycle.totalHoldback))}</span>}
+                          </span>
+                        </button>
+                        {cycleTxHref && (
+                          <SafeLink
+                            to={cycleTxHref}
+                            aria-label={`View cycle ${cycleLabel} in Transactions`}
+                            title={`View cycle ${cycle.cycleId} in Transactions`}
+                            className="shrink-0 mr-3 px-1.5 py-0.5 rounded-sm text-xs font-medium text-blue-400 hover:text-blue-300 hover:bg-blue-500/15 hover:underline whitespace-nowrap transition-colors"
+                          >
+                            Transactions
+                          </SafeLink>
+                        )}
+                      </div>
                       <CycleCostLine cost={cycleCosts.get(cycle.cycleId)} quoteCurrency={quoteCurrency} />
                       <ScrollableTableRegion id={`${disclosureId}-cycle-${encodeURIComponent(cycle.cycleId)}`} hidden={!isCycleExpanded} aria-label={`Cycle ${cycle.cycleId.replace('cycle-', '#')} scrollable table`}>
                       {isCycleExpanded && (
