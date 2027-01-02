@@ -25,6 +25,7 @@ const VARIANTS = {
   'soft-success': 'bg-green-500/20 hover:bg-green-500/30 text-green-400 disabled:opacity-50',
   'soft-danger': 'bg-red-500/20 hover:bg-red-500/30 text-red-300 disabled:opacity-50',
   'soft-primary': 'bg-blue-600/30 hover:bg-blue-600/50 text-blue-300 border border-blue-500/30 disabled:opacity-50',
+  'soft-cyan': 'bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-300 border border-cyan-500/60 disabled:opacity-50',
   'soft-purple': 'bg-purple-600/30 hover:bg-purple-600/50 text-purple-300 border border-purple-500/30 disabled:opacity-50',
   'soft-secondary': 'bg-gray-600/30 hover:bg-gray-600/50 text-gray-400 border border-gray-500/30 disabled:opacity-50',
   'soft-info': 'bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-300 disabled:opacity-50',

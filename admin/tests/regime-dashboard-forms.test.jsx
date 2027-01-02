@@ -81,10 +81,10 @@ async function mount({ apy = {}, Component, entryMode = 'ladder', statusPatch = 
 
 async function adjustCapital(value) {
   fireEvent.click(screen.getByRole('button', { name: /^Available:/ }))
-  const input = screen.getByLabelText('Available: $')
+  const input = screen.getByLabelText('Available ($)')
   expect(input.id).toBeTruthy()
-  change('Available: $', value)
-  expect(screen.getByLabelText('Available: $')).toBe(input)
+  change('Available ($)', value)
+  expect(screen.getByLabelText('Available ($)')).toBe(input)
   await act(async () => { click('Apply capital adjustment') })
 }
 
@@ -152,8 +152,8 @@ describe('Keyboard focus while a request runs (#3727)', () => {
     const save = Promise.withResolvers()
     routes[putConfig] = () => save.promise
     click(/^Available:/)
-    const input = screen.getByLabelText('Available: $')
-    change('Available: $', '750')
+    const input = screen.getByLabelText('Available ($)')
+    change('Available ($)', '750')
     input.focus()
     fireEvent.keyDown(input, { key: 'Enter' })
     fireEvent.keyDown(input, { key: 'Enter' })
