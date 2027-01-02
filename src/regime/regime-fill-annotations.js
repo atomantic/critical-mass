@@ -278,9 +278,6 @@ const matchBuyForSell = (sellFill, candidateBuys, unavailable, sizer) => {
     if (unavailable.has(buy.orderId)) continue;
     const sizeRatio = buy.size / sellFill.size;
     if (!(sizeRatio > 0.99 && sizeRatio < 1.01)) {
-      // calculateTakeProfitSize always yields sellQty <= totalAsset, so a
-      // buy smaller than the sell outside the 1% band can never match.
-      if (buy.size < sellFill.size) continue;
       // For a larger designed holdback, require the engine's actual TP sizing
       // rule to reproduce the execution. A merely larger buy is insufficient.
       const tier = buy.bodyTier || sellFill.bodyTier;

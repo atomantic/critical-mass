@@ -669,4 +669,27 @@ describe('repairHistoricalFillAnnotations', () => {
     assert.equal(sell.bodyPnl, 10);
     assert.equal(sell.holdbackCostCharged, true);
   });
+
+  it('preserves 1e-8 tolerance matching for small fractional fills under zero holdback', () => {
+    const { ledger } = makeLedger();
+    // Older exact-size buy at a different price.
+    ledger.ingestFill({ tradeId: 'frac-buy-old', orderId: 'frac-buy-old-o', side: 'buy', price: '40000', size: '0.000000104', tradeTime: at(1) }, null, { skipPersist: true });
+    // Newer fractional buy slightly smaller than the sell: ratio ~0.9615 is outside
+    // (0.99, 1.01), but under holdbackRatio=0 calculateTakeProfitSize yields 1e-7,
+    // which is within the 1e-8 tolerance of 1.04e-7 (and roundAsset(-4e-9) === 0).
+    ledger.ingestFill({ tradeId: 'frac-buy-new', orderId: 'frac-buy-new-o', side: 'buy', price: '50000', size: '0.0000001', tradeTime: at(1.5) }, null, { skipPersist: true });
+    ledger.ingestFill({ tradeId: 'frac-sell', orderId: 'frac-sell-o', side: 'sell', price: '60000', size: '0.000000104', tradeTime: at(2) }, null, { skipPersist: true });
+
+    run(ledger, { celestialBodies: [], activeTpOrderId: null }, [], {
+      config: { ...REGIME_DEFAULTS, holdbackRatio: 0 },
+    });
+
+    assert.equal(byTrade(ledger, 'frac-buy-new').sellOrderId, 'frac-sell-o', 'newer fractional buy within 1e-8 tolerance must win over older buy');
+    assert.equal(byTrade(ledger, 'frac-buy-old').sellOrderId, undefined);
+    const sell = byTrade(ledger, 'frac-sell');
+    assert.equal(sell.isBodyOwned, true);
+    assert.ok(Math.abs(sell.bodyCostBasis - 0.005) < 1e-12);
+    assert.ok(Math.abs(sell.bodyPnl - 0.00124) < 1e-12);
+    assert.ok(sell.bodyHoldbackAsset === 0);
+  });
 });
