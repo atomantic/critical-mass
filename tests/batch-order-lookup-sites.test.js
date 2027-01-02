@@ -13,6 +13,7 @@
  * 10. regime-operator-actions.js: batchRollupBodies Phase 1
  * 11. regime-recovery-pass.js: collapseOneGroup
  * 12. fill-drift-classifier.js + regime-drift-monitor.js: classify with optional getOrders
+ * 13. regime-entry-tranche-recovery.js: recoverUnbookedOwnedEntryTranches
  */
 const { describe, it, after } = require('node:test');
 const assert = require('node:assert/strict');
@@ -21,6 +22,7 @@ const path = require('node:path');
 
 const { createOrderExecutor } = require('../src/engine/order-executor');
 const { createStartupRecovery } = require('../src/regime/regime-startup-recovery');
+const { createEntryTrancheRecovery } = require('../src/regime/regime-entry-tranche-recovery');
 const { createReconcileLoop } = require('../src/regime/regime-reconcile');
 const { createOperatorActions } = require('../src/regime/regime-operator-actions');
 const { createRecoveryPass } = require('../src/regime/regime-recovery-pass');
@@ -897,5 +899,91 @@ describe('shared batch order lookup across all twelve sites', () => {
       global.fetch = originalFetch;
       if (fs.existsSync(keysPath)) fs.unlinkSync(keysPath);
     }
+  });
+
+  it('Site 13 (regime-entry-tranche-recovery.recoverUnbookedOwnedEntryTranches): uses getOrders when available and caps concurrency <= 8 when absent', async () => {
+    const buildRecovery = (adapter, count) => {
+      const positionState = createInitialRegimePositionState();
+      const baseTs = Date.now() - 120_000;
+      const fillsByOrder = new Map();
+      const allFills = [];
+      for (let i = 0; i < count; i++) {
+        const orderId = `tranche-ent-${i}`;
+        positionState.celestialBodies.push({
+          id: `tranche-body-${i}`,
+          tier: 'satellite',
+          assetQty: 0.004,
+          costBasis: 200,
+          avgPrice: 50000,
+          tpOrderId: `tranche-tp-${i}`,
+          tpPrice: 51000,
+          assetOnOrder: 0.004,
+          createdAt: baseTs,
+          lastMergedAt: baseTs,
+          sourceOrderIds: [orderId],
+          buyOrders: [{ orderId, price: 50000, assetQty: 0.004, sizeUsdc: 200, filledAt: baseTs }],
+          mergeCount: 0,
+        });
+        positionState.pendingEntryOrders.push({
+          orderId,
+          price: 50000,
+          assetQty: 0.016,
+          sizeUsdc: 800,
+          placedAt: baseTs,
+        });
+        const f1 = { tradeId: `${orderId}-1`, orderId, side: 'buy', size: 0.004, price: 50000, quoteAmount: 200, fee: 0, timestamp: baseTs + 1000 };
+        const f2 = { tradeId: `${orderId}-2`, orderId, side: 'buy', size: 0.006, price: 50000, quoteAmount: 300, fee: 0, timestamp: baseTs + 2000 };
+        fillsByOrder.set(orderId, [f1, f2]);
+        allFills.push(f1, f2);
+      }
+      const fillLedger = {
+        getBuyOrderConsumption: (orderId) => (fillsByOrder.has(orderId) ? { size: 0.01, cost: 500, consumedQty: 0, consumedBy: null } : null),
+        getFillsForOrder: (orderId) => fillsByOrder.get(orderId) || [],
+        getAllFills: () => allFills,
+      };
+      return createEntryTrancheRecovery({
+        ctx: /** @type {any} */ ({
+          exchange: 'coinbase',
+          productId: TEST_PAIR,
+          baseCurrency: 'BTC',
+          config: { maxUsdcDeployed: 100000 },
+          logger: noopLogger,
+          positionState,
+          fillLedger,
+          getAdapter: () => adapter,
+          lookupOrNull: (_label, _subject, lookup) => lookup.catch(() => null),
+          saveLiveState: () => {},
+        }),
+      });
+    };
+
+    const batchCalls = [];
+    const pointCalls = [];
+    const recBatch = buildRecovery({
+      getOpenOrders: async () => [],
+      getOrders: async (ids) => {
+        batchCalls.push([...ids]);
+        return ids.map((id) => makeOrder(id, { status: 'FILLED', filledSize: 0.02, filledValue: 1000, averageFilledPrice: 50000 }));
+      },
+      getOrder: async (id) => {
+        pointCalls.push(id);
+        return makeOrder(id, { status: 'FILLED', filledSize: 0.02, filledValue: 1000, averageFilledPrice: 50000 });
+      },
+    }, 12);
+    const recoveredBatch = await recBatch.recoverUnbookedOwnedEntryTranches();
+    assert.equal(recoveredBatch, 12);
+    assert.equal(batchCalls.length, 1);
+    assert.equal(batchCalls[0].length, 12);
+    assert.equal(pointCalls.length, 0);
+
+    const tracker = makeConcurrencyTracker();
+    const recPoint = buildRecovery({
+      getOpenOrders: async () => [],
+      getOrder: async (id) => tracker.run(() => makeOrder(id, { status: 'FILLED', filledSize: 0.02, filledValue: 1000, averageFilledPrice: 50000 })),
+    }, 16);
+    const recoveredPoint = await recPoint.recoverUnbookedOwnedEntryTranches();
+    assert.equal(recoveredPoint, 16);
+    assert.equal(tracker.calls, 16);
+    assert.ok(tracker.peak <= 8, `expected peak <= 8 without getOrders, got ${tracker.peak}`);
   });
 });

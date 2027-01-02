@@ -2,6 +2,7 @@
 
 const { roundAsset, roundUSDC } = require('./volatility-utils');
 const { fmtCurrency: fmtPrice, isFilledStatus } = require('../shared-utils');
+const { fetchOrdersByIds, DEFAULT_BATCH_ORDER_LOOKUP_CONCURRENCY } = require('../adapters/base-adapter');
 const { isBuyAlreadyCommitted, isUnsettledBuyRow, measureUnbookedOrderQty } = require('./regime-pure-helpers');
 const { recordFilledBuy } = require('./minimum-buy-rules');
 const celestialHierarchy = require('./celestial-hierarchy');
@@ -173,12 +174,30 @@ const createEntryTrancheRecovery = ({
     const liveBodies = positionState.celestialBodies || [];
     const liveBodyIds = new Set(liveBodies.map(b => b.id));
     const liveTpOrderIds = new Set(liveBodies.map(b => b.tpOrderId).filter(Boolean));
-    const goneBodySaleMayHold = (orderId, ledger) => {
+    /** @type {number | null} */
+    let latestNonLiveSellTs = null;
+    const getLatestNonLiveSellTs = () => {
+      if (latestNonLiveSellTs !== null) return latestNonLiveSellTs;
+      let latest = -Infinity;
+      for (const f of fillLedger.getAllFills()) {
+        if (f.side === 'sell' && f.orderId
+          && f.untrackedSell !== true
+          && !(f.bodyId ? liveBodyIds.has(f.bodyId) : liveTpOrderIds.has(f.orderId))) {
+          const ts = f.timestamp || 0;
+          if (ts > latest) latest = ts;
+        }
+      }
+      latestNonLiveSellTs = latest;
+      return latestNonLiveSellTs;
+    };
+    const goneBodySaleMayHold = (buyFills, ledger) => {
       if (ledger.consumedBy) return false;
-      const firstFillAt = Math.min(...fillLedger.getFillsForOrder(orderId).filter(f => f.side === 'buy').map(f => f.timestamp || 0));
-      return fillLedger.getAllFills().some(f => f.side === 'sell' && f.orderId
-        && (f.timestamp || 0) >= firstFillAt && f.untrackedSell !== true
-        && !(f.bodyId ? liveBodyIds.has(f.bodyId) : liveTpOrderIds.has(f.orderId)));
+      let firstFillAt = Infinity;
+      for (const f of buyFills) {
+        const ts = f.timestamp || 0;
+        if (ts < firstFillAt) firstFillAt = ts;
+      }
+      return getLatestNonLiveSellTs() >= firstFillAt;
     };
 
     /**
@@ -203,15 +222,47 @@ const createEntryTrancheRecovery = ({
       return body;
     };
 
+    /** @type {Map<string, import('../types').OpenOrder>} */
+    const openOrdersById = new Map();
+    for (const order of (openOrders || [])) {
+      if (order?.orderId && !openOrdersById.has(order.orderId)) {
+        openOrdersById.set(order.orderId, order);
+      }
+    }
+    const missingOrderIds = candidates
+      .map(c => c.orderId)
+      .filter(id => !openOrdersById.has(id));
+    /** @type {Map<string, import('../types').OrderDetails|null>} */
+    const fetchedOrdersById = new Map();
+    if (missingOrderIds.length > 0) {
+      const outcomes = await fetchOrdersByIds(getAdapter(), missingOrderIds, {
+        concurrency: DEFAULT_BATCH_ORDER_LOOKUP_CONCURRENCY,
+        context: 'startup entry tranche recovery',
+        onWarn: (msg, meta) => logger.warn(`⚠️ [${exchange}] ${msg}`, meta),
+      });
+      for (const [orderId, outcome] of outcomes) {
+        fetchedOrdersById.set(
+          orderId,
+          await lookupOrNull(
+            'getOrder',
+            orderId,
+            outcome.status === 'rejected'
+              ? Promise.reject(outcome.reason)
+              : Promise.resolve(outcome.value ?? null),
+          ),
+        );
+      }
+    }
+
     let recovered = 0;
     for (const { entry, list, orderId, ledger, measure, reportOnly } of candidates) {
       let placedQty = 0;
-      const open = (openOrders || []).find(o => o.orderId === orderId);
+      const open = openOrdersById.get(orderId);
       if (open) {
         placedQty = Number(open.originalSize) || ((Number(open.filledSize) || 0) + (Number(open.size) || 0));
       } else {
         // A terminal order reports no placed size; a full fill's filled size is it.
-        const status = await lookupOrNull('getOrder', orderId, getAdapter().getOrder(orderId));
+        const status = fetchedOrdersById.get(orderId) ?? null;
         if (status && isFilledStatus(status)) placedQty = Number(status.filledSize) || 0;
       }
       if (!(placedQty > 0)) {
@@ -221,7 +272,8 @@ const createEntryTrancheRecovery = ({
         continue;
       }
       const everBooked = placedQty - (Number(entry.assetQty) || 0);
-      const buyRows = fillLedger.getFillsForOrder(orderId).filter(f => f.side === 'buy' && f.size > 0);
+      const orderBuyFills = fillLedger.getFillsForOrder(orderId).filter(f => f.side === 'buy');
+      const buyRows = orderBuyFills.filter(f => f.size > 0);
       if (reportOnly) {
         // No live body owns the order and gone bodies stamped every row of it
         // (issue #772). Nothing proves how much those bodies held, so the gap
@@ -242,7 +294,7 @@ const createEntryTrancheRecovery = ({
         logger.info(`ℹ️ [${exchange}] Entry ${orderId.slice(0, 8)}: bodies hold ${roundAsset(measure.shortfall)} ${baseCurrency} less than its ledger, but its tracked remainder shows nothing unbooked — nothing booked (review manually if it persists)`, { orderId, placedQty, entryQty: entry.assetQty, ledgerQty: ledger.size });
         continue;
       }
-      if (goneBodySaleMayHold(orderId, ledger)) {
+      if (goneBodySaleMayHold(orderBuyFills, ledger)) {
         logger.warn(`⚠️ [${exchange}] Entry ${orderId.slice(0, 8)}: bodies hold ${roundAsset(measure.shortfall)} ${baseCurrency} less than its ledger, but a closed body may have sold part of it before consumption records existed — cannot prove the gap unbooked, manual review required`, { orderId, placedQty, entryQty: entry.assetQty, ledgerQty: ledger.size });
         continue;
       }
