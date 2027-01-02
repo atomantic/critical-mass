@@ -1746,4 +1746,34 @@ describe('single-pass scoped snapshot validation and payload reuse', () => {
     assert.match(unlinkedResult.error, /staging failed.*incomplete/i);
     assert.equal(fs.readFileSync(liveLedger, 'utf8'), liveBefore, 'live ledger untouched on staged file unlink');
   });
+
+  it('re-verifies parent directories via lstat on every file check so a mid-validation parent symlink swap is rejected', async (t) => {
+    const { dir, fixtureDataDir, fixturePaths } = makeMultiFundFixture(t);
+    const created = await createFundStateBackupAsync({ paths: fixturePaths, now: new Date('2026-10-21T03:00:00Z') });
+    assert.equal(created.success, true, created.error);
+
+    const snapshotDir = path.join(fixtureDataDir, 'backups', 'fund-state', created.snapshotId);
+    const pairDir = path.join(snapshotDir, 'coinbase', 'BTC-USDC');
+    const relocatedPairDir = path.join(dir, 'relocated-pair');
+
+    let swapped = false;
+    const origOpen = fs.promises.open;
+    const openMock = t.mock.method(fs.promises, 'open', async (file, ...args) => {
+      const handle = await origOpen.call(fs.promises, file, ...args);
+      if (!swapped && String(file).startsWith(pairDir + path.sep)) {
+        swapped = true;
+        fs.renameSync(pairDir, relocatedPairDir);
+        fs.symlinkSync(relocatedPairDir, pairDir);
+      }
+      return handle;
+    });
+
+    const preview = await inspectFundStateSnapshotDiffAsync(created.snapshotId, 'coinbase', 'BTC-USDC', { paths: fixturePaths });
+    openMock.mock.restore();
+    assert.equal(swapped, true);
+    assert.equal(preview.success, true);
+    assert.equal(preview.restorable, false);
+    assert.equal(preview.blocked?.code, 'snapshot-invalid');
+    assert.match(preview.blocked?.error || '', /symlinks are not supported/i);
+  });
 });
