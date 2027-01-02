@@ -5,6 +5,7 @@ const HA_FIELDS = { open: 'haOpen', high: 'haHigh', low: 'haLow', close: 'haClos
 const OVERLAP_EPS = 1e-6
 const BULLISH_BODY_STROKE = 1.5
 const BEARISH_BODY_STROKE = 1
+const WICK_STROKE = 1
 
 /**
  * Custom SVG candlesticks positioned by the chart's coordinate scales. Heikin Ashi by
@@ -22,8 +23,10 @@ const HeikinAshiRenderer = ({ data, fields = HA_FIELDS }) => {
   const bullishBodyWidth = xGap > 0 ? Math.max(0, Math.min(bodyWidth, xGap - bullishStroke)) : 0
   const bearishStroke = xGap > 0 ? Math.min(BEARISH_BODY_STROKE, xGap * 0.5) : 0
   const bearishBodyWidth = xGap > 0 ? Math.max(0, Math.min(bodyWidth, xGap - bearishStroke)) : 0
+  const wickStroke = xGap > 0 ? Math.min(WICK_STROKE, xGap) : 0
   const bullishHalfStroke = bullishStroke / 2
   const bearishHalfStroke = bearishStroke / 2
+  const wickHalfStroke = wickStroke / 2
 
   const paths = []
   let runIndex = 0
@@ -45,7 +48,7 @@ const HeikinAshiRenderer = ({ data, fields = HA_FIELDS }) => {
           d={bullishWicks.join(' ')}
           fill="none"
           stroke="#10b981"
-          strokeWidth={1}
+          strokeWidth={wickStroke}
         />,
       )
       bullishWicks = []
@@ -59,7 +62,7 @@ const HeikinAshiRenderer = ({ data, fields = HA_FIELDS }) => {
           d={bearishWicks.join(' ')}
           fill="none"
           stroke="#ef4444"
-          strokeWidth={1}
+          strokeWidth={wickStroke}
         />,
       )
       bearishWicks = []
@@ -123,10 +126,10 @@ const HeikinAshiRenderer = ({ data, fields = HA_FIELDS }) => {
     const candleWidth = bullish ? bullishBodyWidth : bearishBodyWidth
     const halfCandle = candleWidth / 2
     const left = x - halfCandle
-    const right = x + halfCandle
     const halfStroke = bullish ? bullishHalfStroke : bearishHalfStroke
-    const paintedLeft = left - halfStroke
-    const paintedRight = right + halfStroke
+    const paintedHalfWidth = Math.max(halfCandle + halfStroke, wickHalfStroke)
+    const paintedLeft = x - paintedHalfWidth
+    const paintedRight = x + paintedHalfWidth
 
     // Preserve chronological painter order whenever candles overlap opposite-direction
     // marks horizontally, including per-direction half stroke extents.

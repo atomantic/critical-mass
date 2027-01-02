@@ -306,6 +306,33 @@ describe('chart', () => {
         expect(allCandleBoxes[i].paintedLeft).toBeGreaterThanOrEqual(allCandleBoxes[i - 1].paintedRight - 1e-6)
       }
 
+      // Wick strokes are clamped to xGap and adjacent painted wick extents never overlap
+      const bullishWicks = container.querySelector('path.candle-wicks[data-direction="bullish"]')
+      const bearishWicks = container.querySelector('path.candle-wicks[data-direction="bearish"]')
+      const bullishWickStroke = Number(bullishWicks.getAttribute('stroke-width'))
+      const bearishWickStroke = Number(bearishWicks.getAttribute('stroke-width'))
+      expect(bullishWickStroke).toBeGreaterThan(0)
+      expect(bullishWickStroke).toBe(bearishWickStroke)
+      if (width === 320) {
+        expect(bullishWickStroke).toBeLessThan(1)
+      } else {
+        expect(bullishWickStroke).toBe(1)
+      }
+      const parseWicks = (el, strokeWidth) =>
+        [...el.getAttribute('d').matchAll(/M([^ ]+) [^ ]+V[^ ]+M[^ ]+ [^ ]+V[^ ]+/g)].map(m => ({
+          x: Number(m[1]),
+          paintedLeft: Number(m[1]) - strokeWidth / 2,
+          paintedRight: Number(m[1]) + strokeWidth / 2,
+        }))
+      const allWicks = [
+        ...parseWicks(bullishWicks, bullishWickStroke),
+        ...parseWicks(bearishWicks, bearishWickStroke),
+      ].sort((a, b) => a.x - b.x)
+      expect(allWicks).toHaveLength(300)
+      for (let i = 1; i < allWicks.length; i++) {
+        expect(allWicks[i].paintedLeft).toBeGreaterThanOrEqual(allWicks[i - 1].paintedRight - 1e-6)
+      }
+
       const buyBoxes = [...container.querySelector('path.volume-buy').getAttribute('d').matchAll(/M([^ ]+) [^ ]+h([^ ]+)v[^ ]+h[^ ]+Z/g)].map(m => ({
         left: Number(m[1]),
         right: Number(m[1]) + Number(m[2]),
@@ -358,6 +385,35 @@ describe('chart', () => {
       expect(latestBullish.direction).toBe('bullish')
       expect(latestBullish.paintedLeft).toBeGreaterThanOrEqual(prevBearish.paintedRight - 1e-6)
       expect(latestBullish.bodyWidth).toBeGreaterThan(latestBullish.strokeWidth)
+
+      const wickPaths = candlePaths.filter(el => el.classList.contains('candle-wicks'))
+      expect(wickPaths).toHaveLength(2)
+      const wicks = wickPaths.flatMap((el) => {
+        const direction = el.getAttribute('data-direction')
+        const strokeWidth = Number(el.getAttribute('stroke-width'))
+        const halfStroke = strokeWidth / 2
+        return [...el.getAttribute('d').matchAll(/M([^ ]+) [^ ]+V[^ ]+M[^ ]+ [^ ]+V[^ ]+/g)].map(m => ({
+          direction,
+          strokeWidth,
+          x: Number(m[1]),
+          paintedLeft: Number(m[1]) - halfStroke,
+          paintedRight: Number(m[1]) + halfStroke,
+        }))
+      })
+      expect(wicks).toHaveLength(4)
+      const sortedWicks = [...wicks].sort((a, b) => a.x - b.x)
+      const prevBearishWick = sortedWicks[2]
+      const latestBullishWick = sortedWicks[3]
+      expect(prevBearishWick.direction).toBe('bearish')
+      expect(latestBullishWick.direction).toBe('bullish')
+      expect(latestBullishWick.paintedLeft).toBeGreaterThanOrEqual(prevBearishWick.paintedRight - 1e-6)
+      if (width === 320) {
+        expect(latestBullishWick.strokeWidth).toBeLessThan(1)
+        expect(prevBearishWick.strokeWidth).toBeLessThan(1)
+      } else {
+        expect(latestBullishWick.strokeWidth).toBe(1)
+        expect(prevBearishWick.strokeWidth).toBe(1)
+      }
       unmount()
     }
   })
