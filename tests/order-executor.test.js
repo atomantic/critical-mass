@@ -3329,10 +3329,10 @@ describe('checkPendingOrderFills open-orders snapshot-first', () => {
   });
 
   it('falls back to getOrder when adapter open-orders responses omit, corrupt, or contradict filled amounts even before a watermark', async () => {
-    const fs = require('fs');
-    const os = require('os');
-    const path = require('path');
-    const crypto = require('crypto');
+    const fs = require('node:fs');
+    const os = require('node:os');
+    const path = require('node:path');
+    const crypto = require('node:crypto');
     const { fetchFixture } = require('./helpers/fetch-fixture');
     const { createCoinbaseAdapter } = require('../src/adapters/coinbase/api');
     const { createGeminiAdapter } = require('../src/adapters/gemini/api');

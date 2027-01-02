@@ -8,9 +8,9 @@
  * archives.
  */
 
-const fs = require('fs');
+const fs = require('node:fs');
 const { isDeepStrictEqual } = require('node:util');
-const path = require('path');
+const path = require('node:path');
 const { applyStagedFilesAsync, STAGE_PREFIX, JOURNAL_FILENAME } = require('./restore-apply');
 const { LEGACY_EXCHANGE } = require('../config/legacy-namespace-migration');
 const {

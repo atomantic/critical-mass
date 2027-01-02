@@ -7,10 +7,10 @@
  * Maintains fill history and rebuilds position state from fills.
  */
 
-const fs = require('fs');
-const { randomUUID } = require('crypto');
+const fs = require('node:fs');
+const { randomUUID } = require('node:crypto');
 const { createTransactionsReadView } = require('./transactions-regime-query');
-const path = require('path');
+const path = require('node:path');
 const { resolveFundDataDir } = require('../config/fund-paths');
 const { roundAsset, roundUSDC } = require('../regime/volatility-utils');
 const { atomicWriteSync } = require('../storage/durable-write');

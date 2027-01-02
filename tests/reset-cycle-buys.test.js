@@ -12,8 +12,8 @@ const { REGIME_DEFAULTS } = require('../shared/regime-fields.mjs');
 // data/coinbase/__test232__/, which the suite deletes in after().
 const { describe, it, after } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('fs');
-const path = require('path');
+const fs = require('node:fs');
+const path = require('node:path');
 
 const { createRegimeEngine } = require('../src/regime/regime-engine');
 const { restorePersistedCycleId } = require('../src/regime/regime-fill-annotations');

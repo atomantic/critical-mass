@@ -1,9 +1,9 @@
 // @ts-check
 const { describe, it, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('fs');
-const path = require('path');
-const os = require('os');
+const fs = require('node:fs');
+const path = require('node:path');
+const os = require('node:os');
 
 // issue #1232 — characterization of loadRegimeState's legacy BTC-named field renames.
 // Old key names are built by concatenation so refactoring scripts do not rename them.

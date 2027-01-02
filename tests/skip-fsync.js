@@ -14,8 +14,8 @@
  * preload does not affect. Processes a test spawns without these preloads keep
  * real fsync.
  */
-const fs = require('fs');
-const util = require('util');
+const fs = require('node:fs');
+const util = require('node:util');
 
 const { fstatSync, fstat } = fs;
 fs.fsyncSync = (fd) => {

@@ -28,8 +28,8 @@
  * Verdict: "consistent with <source>" only with ≥20 second-level matches for every source and a
  * residual MAD at least 20% below the next source's; otherwise "not enough evidence (n=<k>)".
  */
-const fs = require('fs')
-const path = require('path')
+const fs = require('node:fs')
+const path = require('node:path')
 const { setTimeout: pause } = require('node:timers/promises')
 if (require.main === module) require('../src/runtime-env').loadRuntimeEnv()
 const { APP_SOURCE } = require('../src/updown/app-order-history')

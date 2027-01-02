@@ -21,10 +21,10 @@
  *
  * SIGKILL of the runner itself (or power loss) is outside orderly teardown.
  */
-const { spawn } = require('child_process');
-const fs = require('fs');
-const os = require('os');
-const path = require('path');
+const { spawn } = require('node:child_process');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 const { signalProcessGroup, stopProcessGroup } = require('./lib/process-group');
 
 const REPO_ROOT = path.join(__dirname, '..');

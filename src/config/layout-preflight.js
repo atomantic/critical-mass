@@ -1,7 +1,7 @@
 // @ts-check
 /** Refuse pre-v3.1.0 live layouts without migrating or touching their files. */
-const fs = require('fs');
-const path = require('path');
+const fs = require('node:fs');
+const path = require('node:path');
 const { APP_ROOT, DATA_DIR } = require('./paths');
 const { isLegacyRootArtifact, lstatOrNull } = require('./legacy-namespace-migration');
 const { PER_FUND_FILES } = require('./fund-paths');

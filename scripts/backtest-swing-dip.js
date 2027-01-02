@@ -25,9 +25,9 @@
  *     --orders data/updown/import/order-history.jsonl [--split 2026-09-01] [--to 2026-11-16]
  *     [--spread 35] [--out FILE]
  */
-const fs = require('fs')
-const os = require('os')
-const path = require('path')
+const fs = require('node:fs')
+const os = require('node:os')
+const path = require('node:path')
 const { createCandleAggregator } = require('../src/storage/candle-aggregator')
 const { createUpDipPaper } = require('../src/updown/up-dip-paper')
 const { SWING_DIP_PARAMS, SWING_BACKTEST_METHOD, createSwingDipRule } = require('../src/updown/swing-dip-setup')

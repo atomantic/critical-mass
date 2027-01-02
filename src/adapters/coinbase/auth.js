@@ -1,4 +1,4 @@
-const crypto = require('crypto');
+const crypto = require('node:crypto');
 // Called through the module object so tests can stub signing failures.
 const jwt = require('../../jwt');
 
@@ -38,15 +38,15 @@ const preparePrivateKey = (rawKey) => {
 /**
  * Single-slot cache for the parsed P-256 KeyObject of the active Coinbase
  * private key. Refreshes automatically when `apiSecret` changes (key rotation).
- * @type {{ rawSecret: string | null, keyObject: import('crypto').KeyObject | null }}
+ * @type {{ rawSecret: string | null, keyObject: import('node:crypto').KeyObject | null }}
  */
 let cachedEs256Key = { rawSecret: null, keyObject: null };
 
 /**
  * Resolve a Coinbase ES256 signing key into a validated `KeyObject`, reusing
  * the parsed key when `apiSecret` is unchanged.
- * @param {string | import('crypto').KeyObject} apiSecret
- * @returns {import('crypto').KeyObject}
+ * @param {string | import('node:crypto').KeyObject} apiSecret
+ * @returns {import('node:crypto').KeyObject}
  */
 const resolveSigningKey = (apiSecret) => {
   if (apiSecret instanceof crypto.KeyObject) return apiSecret;
@@ -65,7 +65,7 @@ const resolveSigningKey = (apiSecret) => {
  * Parse a PEM private key into a `KeyObject` without touching the single-slot
  * cache. Used for keys that are not saved yet (connection tests on a draft).
  * @param {string} rawSecret - PEM private key
- * @returns {import('crypto').KeyObject}
+ * @returns {import('node:crypto').KeyObject}
  */
 const parseSigningKey = (rawSecret) => jwt.toEs256Key(preparePrivateKey(rawSecret));
 
@@ -81,7 +81,7 @@ const clearSigningKeyCache = () => {
  * REST requests pass a method and path, which add the `uri` claim; the
  * WebSocket user channel omits both and gets a token without `uri`.
  * @param {string} apiKey - Coinbase API key
- * @param {string | import('crypto').KeyObject} apiSecret - Coinbase API secret (PEM, base64, or parsed KeyObject)
+ * @param {string | import('node:crypto').KeyObject} apiSecret - Coinbase API secret (PEM, base64, or parsed KeyObject)
  * @param {string} [requestMethod] - HTTP method (GET, POST, etc.)
  * @param {string} [requestPath] - API endpoint path
  * @returns {string} JWT token

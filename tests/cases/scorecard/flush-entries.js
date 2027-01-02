@@ -1,8 +1,8 @@
 // @ts-check
 const { describe, it } = require('node:test')
 const assert = require('node:assert/strict')
-const fs = require('fs/promises')
-const path = require('path')
+const fs = require('node:fs/promises')
+const path = require('node:path')
 const { createScorecard, buildOutcomeRecord } = require('../../../src/updown/scorecard')
 const { tempDir, stopOnExit } = require('./temp-dir')
 

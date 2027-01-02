@@ -9,8 +9,8 @@
 const { fetchFixture, parseFixtureJson } = require('./helpers/fetch-fixture');
 const { describe, it, afterEach, mock } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('fs');
-const path = require('path');
+const fs = require('node:fs');
+const path = require('node:path');
 
 const configUtils = require('../src/config/config-utils');
 const dryRunState = require('../src/engine/dry-run-state');

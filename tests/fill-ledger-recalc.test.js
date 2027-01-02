@@ -9,9 +9,9 @@
 // exact same output: result, stamped fills, live cycle and next cycle number.
 const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('fs');
-const os = require('os');
-const path = require('path');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 
 const fundPaths = require('../src/config/fund-paths');
 const { planCycleRecalculation } = require('../src/ledger/fill-ledger-recalc');

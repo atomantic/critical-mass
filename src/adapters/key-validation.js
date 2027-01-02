@@ -4,7 +4,7 @@
  * These checks only establish plausible shape; they never contact an exchange.
  */
 
-const fs = require('fs');
+const fs = require('node:fs');
 
 const validateCoinbaseKeys = (keys) => {
   const apiKey = keys?.name || keys?.apiKey;

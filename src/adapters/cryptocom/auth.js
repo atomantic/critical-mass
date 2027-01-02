@@ -1,4 +1,4 @@
-const crypto = require('crypto');
+const crypto = require('node:crypto');
 
 /**
  * Sort object keys alphabetically (recursive up to 3 levels)

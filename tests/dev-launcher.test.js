@@ -191,8 +191,8 @@ for (const mode of [0, 7, 'signal']) {
     if (mode === 'signal') assert.doesNotMatch(io.errors(), /shutdown grace period/);
     const child = JSON.parse(fs.readFileSync(witness, 'utf8'));
     assert.equal(isProcessRunning(child.pid), false);
-    const socket = require('net').connect(child.port, '127.0.0.1');
-    await assert.rejects(require('events').once(socket, 'connect'), { code: 'ECONNREFUSED' });
+    const socket = require('node:net').connect(child.port, '127.0.0.1');
+    await assert.rejects(require('node:events').once(socket, 'connect'), { code: 'ECONNREFUSED' });
     assert.deepEqual(io.signals.eventNames(), []);
     if (mode === 0) {
       assert.equal(signalDuringClose, true);

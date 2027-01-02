@@ -12,7 +12,7 @@
  * (ipc-protocol.js) so the gateway and engine sides cannot drift.
  */
 
-const fs = require('fs');
+const fs = require('node:fs');
 const configUtils = require('../config/config-utils');
 const dryRunState = require('../engine/dry-run-state');
 const { withStartState } = require('../engine/fund-start-supervisor');

@@ -22,7 +22,7 @@ const { MAX_RESPONSE_BYTES, REDACTED } = require('../src/gateway/ai-security');
 const listen = async (handler) => {
   const server = http.createServer(handler);
   await new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(undefined)));
-  const address = /** @type {import('net').AddressInfo} */ (server.address());
+  const address = /** @type {import('node:net').AddressInfo} */ (server.address());
   return {
     origin: `http://127.0.0.1:${address.port}`,
     close: () => new Promise((resolve) => { server.closeAllConnections(); server.close(() => resolve(undefined)); }),

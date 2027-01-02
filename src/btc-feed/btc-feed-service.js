@@ -7,7 +7,7 @@
  * subscribeTrades.
  */
 
-const path = require('path');
+const path = require('node:path');
 const { createWebSocketFeed } = require('../websocket-feed');
 const { createContextLogger } = require('../logger');
 const { createSecondBars } = require('./second-bars');

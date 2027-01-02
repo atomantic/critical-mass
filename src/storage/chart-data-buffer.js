@@ -5,8 +5,8 @@
  * Server-side buffer for chart data that persists across page reloads
  * and server restarts. Saves to disk periodically and loads on startup.
  */
-const fs = require('fs');
-const path = require('path');
+const fs = require('node:fs');
+const path = require('node:path');
 const { resolveFundDataDir } = require('../config/fund-paths');
 const { createContextLogger } = require('../logger');
 const { fundKey } = require('../shared-utils');

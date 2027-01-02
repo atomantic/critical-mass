@@ -8,8 +8,8 @@
  * src/config/paths.js resolves DATA_DIR, so files cannot see or delete each other's
  * fixtures. Subprocesses a test spawns inherit the narrowed root.
  */
-const fs = require('fs');
-const path = require('path');
+const fs = require('node:fs');
+const path = require('node:path');
 
 const runnerDataRoot = process.env.CRITICAL_MASS_DATA_DIR;
 // Only test-file processes: the orchestrating parent has no NODE_TEST_CONTEXT.

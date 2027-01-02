@@ -19,10 +19,10 @@
  */
 const { describe, it, beforeEach, afterEach, after, mock } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('fs');
+const fs = require('node:fs');
 const { supportConfigDescriptors } = require('./helpers/config-fs-descriptors');
-const os = require('os');
-const path = require('path');
+const os = require('node:os');
+const path = require('node:path');
 
 // Keep config-utils' user override seam outside the checkout too. Per-fund
 // state is redirected to tempRoot below; this root covers the mocked

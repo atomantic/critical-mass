@@ -7,8 +7,8 @@
  */
 
 const { isIncomplete, defaultSleep: sleep } = require('./adapters/base-adapter');
-const fs = require('fs');
-const path = require('path');
+const fs = require('node:fs');
+const path = require('node:path');
 const { atomicWriteSync, atomicWrite } = require('./storage/durable-write');
 const { createAsyncJsonWriter } = require('./storage/async-json-writer');
 const { fsyncDir } = require('./storage/fsync-dir');
@@ -377,7 +377,7 @@ const safeJsonParse = (data) => {
 };
 
 /** @param {string|Buffer} bytes */
-const sha256Hex = (bytes) => require('crypto').createHash('sha256').update(bytes).digest('hex');
+const sha256Hex = (bytes) => require('node:crypto').createHash('sha256').update(bytes).digest('hex');
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 

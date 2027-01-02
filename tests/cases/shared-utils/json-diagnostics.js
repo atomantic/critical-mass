@@ -1,7 +1,7 @@
 // @ts-check
 const { describe, it, afterEach, mock } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('fs');
+const fs = require('node:fs');
 const { readJSON } = require('../../../src/shared-utils');
 
 describe('readJSON credential diagnostics', () => {

@@ -4,7 +4,7 @@
  * Centralizes event emission so UI can receive live trade updates
  */
 
-const EventEmitter = require('events');
+const EventEmitter = require('node:events');
 
 /**
  * @typedef {Object} TradeEvent

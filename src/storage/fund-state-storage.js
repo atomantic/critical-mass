@@ -1,8 +1,8 @@
 // @ts-check
 // Filesystem persistence only. Domain defaults/migrations are supplied by
 // regime-state-store and dca-state; this module never requires either (including during startup).
-const fs = require('fs');
-const path = require('path');
+const fs = require('node:fs');
+const path = require('node:path');
 const { resolveFundDataDir } = require('../config/fund-paths');
 const { createContextLogger } = require('../logger');
 const { atomicWriteSync } = require('./durable-write');

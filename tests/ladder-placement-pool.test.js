@@ -3,7 +3,7 @@
 
 const { describe, it, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('fs');
+const fs = require('node:fs');
 const { createOrderExecutor } = require('../src/engine/order-executor');
 const { placeAndCommitLadder } = require('../src/regime/ladder-admission');
 const placementIntents = require('../src/storage/placement-intent-storage');

@@ -4,7 +4,7 @@
 // by startup-orphan-orders.test.js; this pins the matching rules.
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const crypto = require('crypto');
+const crypto = require('node:crypto');
 
 const { planUntrackedSellRectification } = require('../src/storage/orphan-sell-rectifier');
 const { createEngineClientOrderId } = require('../src/engine/engine-client-order-id');

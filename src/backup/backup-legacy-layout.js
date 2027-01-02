@@ -1,7 +1,7 @@
 // @ts-check
 /** Layout translation for historical archives, never run as a live migration. */
-const fs = require('fs');
-const path = require('path');
+const fs = require('node:fs');
+const path = require('node:path');
 const { resolveFundPath, PER_FUND_FILES } = require('../config/fund-paths');
 const { discoverLegacyArtifacts, filesIdentical, lstatOrNull, LEGACY_EXCHANGE } = require('../config/legacy-namespace-migration');
 

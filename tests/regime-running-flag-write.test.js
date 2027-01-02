@@ -1,7 +1,7 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('fs');
-const path = require('path');
+const fs = require('node:fs');
+const path = require('node:path');
 const { saveRegimeRunningFlag, getRegimeRunningFlagPath, shouldAutoResumeRegime } = require('../src/shared-utils');
 
 describe('saveRegimeRunningFlag', () => {

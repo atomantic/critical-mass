@@ -7,10 +7,10 @@
  * configuration readers. This module depends only on lower-level primitives.
  */
 
-const fs = require('fs');
-const path = require('path');
+const fs = require('node:fs');
+const path = require('node:path');
 const { jsonReadError } = require('../storage/json-diagnostics');
-const { spawn } = require('child_process');
+const { spawn } = require('node:child_process');
 const { DATA_DIR, BACKUP_DIR } = require('../config/paths');
 const {
   isRestoreBookkeeping, JOURNAL_FILENAME, RESTORE_BOOKKEEPING_PREFIXES, RESTORE_TMP_SUFFIX,

@@ -14,7 +14,7 @@
 // Disk safety: sentinel pair '__testliveness__' per tests/no-live-fund-in-tests.
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const net = require('net');
+const net = require('node:net');
 
 const { checkGatewayStopped, claimGatewayListeners, checkExchangeEngineStopped, claimExchangeEnginePort, isPortListening } = require('../src/engine/engine-liveness');
 
@@ -22,7 +22,7 @@ describe('isPortListening', () => {
   it('detects a listening socket and reports a closed port as free', async () => {
     const server = net.createServer();
     await new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(undefined)));
-    const port = /** @type {import('net').AddressInfo} */ (server.address()).port;
+    const port = /** @type {import('node:net').AddressInfo} */ (server.address()).port;
 
     assert.equal(await isPortListening(port), true, 'an open port is detected');
 
@@ -36,7 +36,7 @@ describe('checkGatewayStopped', () => {
     const saved = { PORT: process.env.PORT, HOST: process.env.HOST };
     const server = net.createServer();
     await new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(undefined)));
-    const port = /** @type {import('net').AddressInfo} */ (server.address()).port;
+    const port = /** @type {import('node:net').AddressInfo} */ (server.address()).port;
     try {
       process.env.PORT = String(port);
       for (const host of [undefined, '0.0.0.0', '127.0.0.1']) {
@@ -65,7 +65,7 @@ describe('claimGatewayListeners', () => {
     const saved = process.env.PORT;
     const probe = net.createServer();
     await new Promise((resolve) => probe.listen(0, '127.0.0.1', () => resolve(undefined)));
-    const port = /** @type {import('net').AddressInfo} */ (probe.address()).port;
+    const port = /** @type {import('node:net').AddressInfo} */ (probe.address()).port;
     await new Promise((resolve) => probe.close(resolve));
     try {
       process.env.PORT = String(port);
@@ -97,7 +97,7 @@ describe('checkExchangeEngineStopped', () => {
   const listenOn = async () => {
     const server = net.createServer();
     await new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(undefined)));
-    return { server, port: /** @type {import('net').AddressInfo} */ (server.address()).port };
+    return { server, port: /** @type {import('node:net').AddressInfo} */ (server.address()).port };
   };
   it('refuses while the env-configured or the registered IPC port accepts connections, and is safe when both are free', async () => {
     const saved = process.env.GEMINI_IPC_PORT;
@@ -133,7 +133,7 @@ describe('claimExchangeEnginePort', () => {
     const saved = process.env.CRYPTOCOM_IPC_PORT;
     const probe = net.createServer();
     await new Promise((resolve) => probe.listen(0, '127.0.0.1', () => resolve(undefined)));
-    const port = /** @type {import('net').AddressInfo} */ (probe.address()).port;
+    const port = /** @type {import('node:net').AddressInfo} */ (probe.address()).port;
     await new Promise((resolve) => probe.close(resolve));
     try {
       process.env.CRYPTOCOM_IPC_PORT = String(port);
