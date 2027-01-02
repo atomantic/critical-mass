@@ -12,8 +12,8 @@
  * paths and never places, cancels or sizes an order.
  */
 
-const path = require('path');
-const crypto = require('crypto');
+const path = require('node:path');
+const crypto = require('node:crypto');
 const timersPromises = require('node:timers/promises');
 const { planVenue, analyzeVenue, evaluateRoute, MAX_BOOK_SKEW_MS, MAX_ROUTE_SKEW_MS } = require('./cross-pair-analyzer');
 const { createVenueSources, fetchReferenceFx: defaultFetchReferenceFx, VENUE_IDS } = require('./venue-sources');

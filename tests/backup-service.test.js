@@ -7,10 +7,10 @@
 // reject path traversal and symlink attacks; pruneBackups must enforce retention.
 const { describe, it, before, beforeEach, afterEach, after } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('fs');
-const path = require('path');
-const os = require('os');
-const { spawnSync } = require('child_process');
+const fs = require('node:fs');
+const path = require('node:path');
+const os = require('node:os');
+const { spawnSync } = require('node:child_process');
 
 // The service's list/prune entry points use module-level paths. Bind this
 // isolated test process to a temporary data root before loading the service;

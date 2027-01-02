@@ -19,10 +19,10 @@
  * (issue #430).
  */
 
-const fs = require('fs');
-const os = require('os');
-const path = require('path');
-const crypto = require('crypto');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const crypto = require('node:crypto');
 const { fsyncDirAsync } = require('../storage/fsync-dir');
 const { fsyncFileAsync } = require('../storage/durable-write');
 const { buildConfigSnapshot } = require('../config/config-snapshot');
@@ -159,7 +159,7 @@ const pendingArchiveValidity = new Map();
  * every retained archive is cold, and testing them synchronously would stall the
  * gateway for seconds per archive (IPC requests time out meanwhile).
  * @param {string} filePath
- * @param {import('fs').Stats} stats
+ * @param {import('node:fs').Stats} stats
  * @param {{deep?: boolean}} [options] `deep: false` (the GET listing) skips reading every
  *   accounting payload out of the archive; a deep verdict also satisfies a shallow one.
  *   Retention and the schedule anchor stay deep so an unrestorable archive can never
@@ -328,7 +328,7 @@ const createBackup = async ({ includePriceCache = false, includeTelemetry = fals
  * Legacy or hand-named archives retain their filesystem time fallback, rounded
  * to whole ms so the listing and the schedule anchor report the same time.
  * @param {string} filename
- * @param {import('fs').Stats} stats
+ * @param {import('node:fs').Stats} stats
  * @returns {number}
  */
 const archiveCreatedAtMs = (filename, stats) => {

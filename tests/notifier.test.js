@@ -11,9 +11,9 @@
 const { fetchFixture, parseFixtureJson } = require('./helpers/fetch-fixture');
 const { describe, it, before, after, afterEach, mock } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('fs');
-const os = require('os');
-const path = require('path');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 
 const configUtils = require('../src/config/config-utils');
 const { APP_ROOT, DATA_DIR } = require('../src/config/paths');

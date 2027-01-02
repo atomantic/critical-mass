@@ -22,8 +22,8 @@
  */
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('fs');
-const path = require('path');
+const fs = require('node:fs');
+const path = require('node:path');
 
 const { registerEngineRecalculateHandler } = require('../src/engine/engine-recalculate-handler');
 const { fundKey, readBooleanFlag } = require('../src/shared-utils');

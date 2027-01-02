@@ -293,10 +293,10 @@ describe('createFillDriftClassifier', () => {
   });
 
   it('falls back to point getOrder when Coinbase batch getOrders omits client_order_id while keeping definitive foreign batch hits', async () => {
-    const fs = require('fs');
-    const os = require('os');
-    const path = require('path');
-    const crypto = require('crypto');
+    const fs = require('node:fs');
+    const os = require('node:os');
+    const path = require('node:path');
+    const crypto = require('node:crypto');
     const { fetchFixture } = require('./helpers/fetch-fixture');
     const { createCoinbaseAdapter } = require('../src/adapters/coinbase/api');
 

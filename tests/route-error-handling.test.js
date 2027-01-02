@@ -7,12 +7,12 @@
  */
 const { describe, it, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
-const crypto = require('crypto');
+const crypto = require('node:crypto');
 const express = require('express');
-const http = require('http');
-const os = require('os');
-const path = require('path');
-const fs = require('fs');
+const http = require('node:http');
+const os = require('node:os');
+const path = require('node:path');
+const fs = require('node:fs');
 
 const { errorMiddleware } = require('../src/gateway/error-middleware');
 const { stripStackFrames } = require('../src/gateway/ai-security');

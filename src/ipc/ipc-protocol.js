@@ -6,7 +6,7 @@
  * between the gateway and engine processes via WebSocket.
  */
 
-const crypto = require('crypto');
+const crypto = require('node:crypto');
 
 const MSG_TYPE = {
   EVENT: 'event',                 // One-way: engine -> gateway (forwarded to the realtime bus)

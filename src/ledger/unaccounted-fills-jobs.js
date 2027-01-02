@@ -20,7 +20,7 @@
  * traversal is never exposed as a result.
  */
 
-const crypto = require('crypto');
+const crypto = require('node:crypto');
 
 const DEFAULT_MAX_ACTIVE = 2;
 const DEFAULT_MAX_RETAINED = 8;

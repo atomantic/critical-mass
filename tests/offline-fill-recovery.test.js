@@ -24,8 +24,8 @@
 // deleted in after().
 const { describe, it, after } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('fs');
-const path = require('path');
+const fs = require('node:fs');
+const path = require('node:path');
 
 // The size optimizer persists per-pair into the SHARED data/config.json;
 // neutralize the write before regime-engine is required (it destructures

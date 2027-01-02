@@ -3,8 +3,8 @@
  * Issue #2517 — one depositedCapital precedence for APY and drawdown, kept
  * current by deposits, withdrawals and DCA conversions.
  */
-const fs = require('fs');
-const path = require('path');
+const fs = require('node:fs');
+const path = require('node:path');
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 

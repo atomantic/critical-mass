@@ -20,9 +20,9 @@
  * --listing legacy rounds floors to $100; grid uses the $400 grid of the weeks in --orders
  * and takes no entries in any other week.
  */
-const fs = require('fs')
-const os = require('os')
-const path = require('path')
+const fs = require('node:fs')
+const os = require('node:os')
+const path = require('node:path')
 const { createCandleAggregator } = require('../src/storage/candle-aggregator')
 const { createUpDipPaper } = require('../src/updown/up-dip-paper')
 const { UP_DIP_PARAMS, computeUpDipFeatures, decideUpDip, markPosition, nextExpiryMs, pickContract } = require('../src/updown/up-dip-setup')

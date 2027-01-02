@@ -1,7 +1,7 @@
 // @ts-check
-const path = require('path');
+const path = require('node:path');
 const { ORDER_STATUS } = require('../../engine/order-status');
-const crypto = require('crypto');
+const crypto = require('node:crypto');
 const { getRestAuthHeaders } = require('./auth');
 const { toGeminiSymbol, splitGeminiSymbol } = require('./symbol');
 const {

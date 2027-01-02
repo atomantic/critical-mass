@@ -6,7 +6,7 @@
  * Follows the createUpDownService factory pattern.
  */
 
-const path = require('path');
+const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { fetchAllFeeds, sanitizeLink, MAX_TITLE_LENGTH } = require('./feed-poller');
 const { classifyByKeywords, classifyByAI, resolveSeverity, sanitizeForTelegram } = require('./classifier');

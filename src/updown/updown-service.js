@@ -7,8 +7,8 @@
  * Candle aggregation is delegated to the shared candle-cache.
  */
 
-const fs = require('fs');
-const path = require('path');
+const fs = require('node:fs');
+const path = require('node:path');
 const { atomicWriteSync } = require('../storage/durable-write');
 const { createSignalEngine, scoreToSignalDynamic, resolveNoTradeZoneType, applyUpOnlyGate } = require('./signal-engine');
 const { clampScoreToExistingType, preventTickCreatedSignal } = require('./signal-stability');

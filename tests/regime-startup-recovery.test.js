@@ -8,10 +8,10 @@
 // deleted in after().
 const { describe, it, after } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('fs');
-const path = require('path');
+const fs = require('node:fs');
+const path = require('node:path');
 
-const os = require('os');
+const os = require('node:os');
 const { restoreFundStateBackupAsync } = require('../src/backup/backup-service');
 const { createFundStateBackupAsync } = require('./helpers/fund-state-backup');
 const { createStartupRecovery } = require('../src/regime/regime-startup-recovery');

@@ -16,8 +16,8 @@
  */
 const { describe, it, after } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('fs');
-const path = require('path');
+const fs = require('node:fs');
+const path = require('node:path');
 
 const { createOrderExecutor } = require('../src/engine/order-executor');
 const { createStartupRecovery } = require('../src/regime/regime-startup-recovery');
@@ -711,8 +711,8 @@ describe('shared batch order lookup across all twelve sites', () => {
   });
 
   it('Real Coinbase adapter + startup terminal catch-up: falls back to point getOrder on lagged zero-size FILLED/CANCELLED batch rows while preserving clean zero-size cancellations', async () => {
-    const os = require('os');
-    const crypto = require('crypto');
+    const os = require('node:os');
+    const crypto = require('node:crypto');
     const { fetchFixture } = require('./helpers/fetch-fixture');
     const { createCoinbaseAdapter } = require('../src/adapters/coinbase/api');
 

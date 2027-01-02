@@ -3,7 +3,7 @@
  * Exchange Management & Per-Exchange API Routes
  */
 
-const fs = require('fs');
+const fs = require('node:fs');
 const dcaLegacyState = require('../dca-legacy/dca-legacy-state');
 const dryRunState = require('../engine/dry-run-state');
 const regimeStateStore = require('../regime/regime-state-store');

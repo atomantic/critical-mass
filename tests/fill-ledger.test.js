@@ -1,10 +1,10 @@
 // @ts-check
 const { describe, it, beforeEach, afterEach, before, after } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('fs');
-const path = require('path');
-const os = require('os');
-const crypto = require('crypto');
+const fs = require('node:fs');
+const path = require('node:path');
+const os = require('node:os');
+const crypto = require('node:crypto');
 
 // ---------------------------------------------------------------------------
 // Module-level setup: patch getExchangeDataDir so fill-ledger writes to tmpdir

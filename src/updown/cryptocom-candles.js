@@ -41,7 +41,7 @@
  * that already stepped past the filled minutes ignores them.
  */
 
-const path = require('path');
+const path = require('node:path');
 const { CANDLE_FETCH_TIMEOUT_MS } = require('../timing-constants');
 const { createCandleAggregator, floorTimestamp, TIMEFRAMES, TIMEFRAME_KEYS } = require('../storage/candle-aggregator');
 const { seedDerivedTimeframes, aggregateCandles } = require('../storage/candle-cache');

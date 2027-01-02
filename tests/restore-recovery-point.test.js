@@ -7,9 +7,9 @@
  */
 const { describe, it, after } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('fs');
-const os = require('os');
-const path = require('path');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 
 const { performRestore } = require('../src/backup/restore-coordinator');
 const { createBackup, stageRestore, applyStagedAsync } = require('../src/backup/backup-service');

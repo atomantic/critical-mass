@@ -1,7 +1,7 @@
 // @ts-check
-const path = require('path');
+const path = require('node:path');
 const { ORDER_STATUS, normalizeOrderStatus } = require('../../engine/order-status');
-const crypto = require('crypto');
+const crypto = require('node:crypto');
 const { createAuthenticatedRequest } = require('./auth');
 const { toCryptocomSymbol } = require('./symbol');
 const {

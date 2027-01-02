@@ -6,8 +6,8 @@
  */
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('fs');
-const path = require('path');
+const fs = require('node:fs');
+const path = require('node:path');
 const { createManualTradeStore, STATUS } = require('../src/ledger/manual-trade-store');
 const { resolveFundDataDir } = require('../src/config/fund-paths');
 

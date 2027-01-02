@@ -16,7 +16,7 @@
 // temp root, removed in after().
 const { describe, it, after } = require('node:test');
 const assert = require('node:assert/strict');
-const crypto = require('crypto');
+const crypto = require('node:crypto');
 
 const { createIsolatedDataDir } = require('./test-data-dir');
 const isolatedData = createIsolatedDataDir('cm-startup-orphan-orders-test');

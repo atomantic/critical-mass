@@ -8,8 +8,8 @@
  * Usage: node scripts/fetch-updown-candles.js [--from 2026-01-15] [--to now] [--out FILE]
  * Default cache: data/updown/backtest/btc-usd-1m.json (array of {timestamp,open,high,low,close,volume}).
  */
-const fs = require('fs')
-const path = require('path')
+const fs = require('node:fs')
+const path = require('node:path')
 const { setTimeout: delay } = require('node:timers/promises')
 if (require.main === module) require('../src/runtime-env').loadRuntimeEnv()
 const { DATA_DIR } = require('../src/config/paths')

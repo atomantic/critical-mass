@@ -1,7 +1,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('fs');
-const path = require('path');
+const fs = require('node:fs');
+const path = require('node:path');
 
 // Discover write-then-publish publishers: a sync or async write (or descriptor
 // open for write/append) to the same name that is then renamed or hard-linked
@@ -61,7 +61,7 @@ test('durable publication has one owner: storage/durable-write.js', () => {
   walk(root);
   assert.deepEqual(offenders, [], 'Move new file publishers into durable-write.js');
   const owner = fs.readFileSync(path.join(root, 'storage/durable-write.js'), 'utf8');
-  assert.deepEqual([...owner.matchAll(/require\(['"]([^'"]+)['"]\)/g)].map((match) => match[1]).sort(), ['crypto', 'fs', 'path', './fsync-dir'].sort());
+  assert.deepEqual([...owner.matchAll(/require\(['"]([^'"]+)['"]\)/g)].map((match) => match[1]).sort(), ['node:crypto', 'node:fs', 'node:path', './fsync-dir'].sort());
   for (const name of ['backup/backup-legacy-layout.js', 'logger.js']) {
     assert.doesNotMatch(fs.readFileSync(path.join(root, name), 'utf8'), /require\(['"][^'"]*(?:dca-legacy-state|regime-state-store)['"]\)/);
   }

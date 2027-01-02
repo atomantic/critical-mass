@@ -10,8 +10,8 @@
  *   { "activeProvider": "<id>" | null, "providers": { "<id>": Provider } }
  */
 
-const fs = require('fs');
-const path = require('path');
+const fs = require('node:fs');
+const path = require('node:path');
 const { atomicWriteSync } = require('../storage/durable-write');
 const { jsonReadError } = require('../storage/json-diagnostics');
 const { httpError } = require('../routes/route-utils');

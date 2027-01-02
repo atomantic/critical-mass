@@ -21,9 +21,9 @@
  * (the client keeps reconnecting with backoff).
  */
 
-const crypto = require('crypto');
-const fs = require('fs');
-const path = require('path');
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const path = require('node:path');
 const { atomicWriteSync } = require('../storage/durable-write');
 
 const IPC_SECRET_HEADER = 'x-critical-mass-ipc-secret';

@@ -20,7 +20,7 @@
 // in after().
 const { describe, it, after } = require('node:test');
 const assert = require('node:assert/strict');
-const path = require('path');
+const path = require('node:path');
 
 const { createIsolatedDataDir } = require('./test-data-dir');
 const { installFallbackClock } = require('./helpers/fallback-clock');
@@ -788,7 +788,7 @@ describe('incompleteFills engine-level retry (issue #679 follow-up)', () => {
 });
 
 describe('advancing retry books earlier unsettled tranches (#1021)', () => {
-  const fs = require('fs');
+  const fs = require('node:fs');
   const near = (actual, expected, label) => assert.ok(Math.abs(actual - expected) < 1e-8,
     `${label}: expected ${expected}, got ${actual}`);
   const execution = (orderId, tradeId) => ({ tradeId, orderId, side: 'buy', size: 0.01,

@@ -7,7 +7,7 @@
  * stall, and one still open at shutdown are not. A failed append costs that minute only.
  */
 
-const path = require('path');
+const path = require('node:path');
 const { createLineAppender } = require('./append-line');
 
 const MINUTE_MS = 60_000;

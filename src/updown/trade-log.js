@@ -6,8 +6,8 @@
  * No Express dependency — routes validate input, call this, and shape responses.
  */
 
-const crypto = require('crypto');
-const fs = require('fs');
+const crypto = require('node:crypto');
+const fs = require('node:fs');
 const { findInvalidUpdownTradesReason } = require('../storage/persisted-payload-validation');
 const { APP_SOURCE } = require('./app-order-history');
 const { writeJSONAsync: defaultWriteJSONAsync } = require('../shared-utils');

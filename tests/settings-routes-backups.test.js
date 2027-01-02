@@ -12,9 +12,9 @@
  */
 const { describe, it, afterEach, mock } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('fs');
+const fs = require('node:fs');
 const { supportConfigDescriptors } = require('./helpers/config-fs-descriptors');
-const path = require('path');
+const path = require('node:path');
 
 const configUtils = require('../src/config/config-utils');
 const registerSettingsRoutes = require('../src/routes/settings-routes');

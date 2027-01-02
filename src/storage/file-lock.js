@@ -17,10 +17,10 @@
  * An empty lock directory is a retirement in progress (or a pre-v3 plain-mkdir
  * config lock). It is honored for EMPTY_LOCK_GRACE_MS, then replaced.
  */
-const fs = require('fs');
-const os = require('os');
-const path = require('path');
-const { randomUUID } = require('crypto');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { randomUUID } = require('node:crypto');
 const timersPromises = require('node:timers/promises');
 
 const sleeper = new Int32Array(new SharedArrayBuffer(4));

@@ -9,8 +9,8 @@
  * is not written; a failed append costs that batch only.
  */
 
-const fs = require('fs');
-const path = require('path');
+const fs = require('node:fs');
+const path = require('node:path');
 const { createLineAppender } = require('./append-line');
 
 const DAY_MS = 86_400_000;

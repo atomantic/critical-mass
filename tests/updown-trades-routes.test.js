@@ -7,7 +7,7 @@
  */
 const { describe, it, afterEach, mock } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('fs');
+const fs = require('node:fs');
 
 const { registerFeatureRoutes } = require('../src/updown');
 const registerUpdownRoutes = require('../src/routes/updown-routes');
@@ -344,8 +344,8 @@ describe('PUT /api/updown/position strictly validates numeric fields', () => {
 });
 
 describe('Atomic write safety (issue #417) — corrupt trades file is detected and errors loudly', () => {
-  const path = require('path');
-  const os = require('os');
+  const path = require('node:path');
+  const os = require('node:os');
   afterEach(() => mock.restoreAll());
 
   it('truncated trades file causes GET /api/updown/trades to forward the error to next()', async () => {
@@ -430,7 +430,7 @@ describe('Atomic write safety (issue #417) — corrupt trades file is detected a
     const tradesPath = path.join(tmpDir, 'test-trades.json');
 
     // Use the actual atomicWriteSync logic from shared-utils
-    const { randomUUID } = require('crypto');
+    const { randomUUID } = require('node:crypto');
     const atomicWriteSync = (filePath, data) => {
       const tmpPath = `${filePath}.${process.pid}.${randomUUID()}.tmp`;
       try {
@@ -462,7 +462,7 @@ describe('Atomic write safety (issue #417) — corrupt trades file is detected a
     const tradesPath = path.join(tmpDir, 'updown-trades.json');
 
     let writeJsonCalled = false;
-    const { randomUUID } = require('crypto');
+    const { randomUUID } = require('node:crypto');
 
     const app = createFakeApp();
     registerFeatureRoutes(app, {

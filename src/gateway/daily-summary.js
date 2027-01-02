@@ -10,7 +10,7 @@
  * per fund; the next one reports the difference.
  */
 
-const path = require('path');
+const path = require('node:path');
 const { getConfiguredFunds, getFundConfig, getBaseCurrency, getQuoteCurrency } = require('../config/config-utils');
 const { buildStoppedRegimeStatus } = require('../regime/regime-status');
 const dryRunState = require('../engine/dry-run-state');

@@ -15,10 +15,10 @@
  */
 const { describe, it, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('fs');
-const os = require('os');
-const path = require('path');
-const { spawnSync } = require('child_process');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { spawnSync } = require('node:child_process');
 
 const { restoreBackup } = require('./helpers/restore-backup');
 const { performRestore, MAX_CONCURRENT_FUND_RESTARTS } = require('../src/backup/restore-coordinator');

@@ -20,10 +20,10 @@
  */
 const { describe, it, beforeEach, afterEach, mock } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('fs');
-const os = require('os');
-const path = require('path');
-const { spawn } = require('child_process');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { spawn } = require('node:child_process');
 
 const {
   applyStagedFilesAsync,
@@ -1082,7 +1082,7 @@ describe('backup-service — restore failure leaves the install coherent (#431)'
   });
 
   it('does not put a fund running flag into a new archive (#2907)', async () => {
-    const { spawnSync } = require('child_process');
+    const { spawnSync } = require('node:child_process');
     write(path.join(install.dataDir, 'coinbase', 'BTC-USDC', 'regime-engine-running.json'), '{"running":true}');
     return createBackup({ paths: install }).then((created) => {
       assert.equal(created.success, true, created.error);
@@ -1094,7 +1094,7 @@ describe('backup-service — restore failure leaves the install coherent (#431)'
   });
 
   it('leaves a restored fund stopped when an older archive carries its running flag (#2907)', async () => {
-    const { spawnSync } = require('child_process');
+    const { spawnSync } = require('node:child_process');
     const flag = path.join(install.dataDir, 'coinbase', 'BTC-USDC', 'regime-engine-running.json');
     const archive = path.join(install.dataDir, 'backups', filename);
     const stage = fs.mkdtempSync(path.join(root, 'zip-'));
@@ -1163,7 +1163,7 @@ describe('backup-service — restore failure leaves the install coherent (#431)'
     const created = await createBackup({ paths: install });
     assert.equal(created.success, true, created.error);
 
-    const { spawnSync } = require('child_process');
+    const { spawnSync } = require('node:child_process');
     const entries = spawnSync('unzip', ['-Z1', path.join(install.dataDir, 'backups', created.filename)])
       .stdout.toString().split('\n').filter(Boolean);
 

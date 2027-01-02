@@ -16,8 +16,8 @@
 const { exchangeAdapterFixture } = require('./helpers/exchange-adapter-fixture');
 const { describe, it, after } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('fs');
-const path = require('path');
+const fs = require('node:fs');
+const path = require('node:path');
 
 const { useVirtualClock } = require('./virtual-clock');
 const { createIsolatedDataDir } = require('./test-data-dir');

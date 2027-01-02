@@ -13,9 +13,9 @@
  * State is persisted to data/<exchange>/<pair>/manual-trades.json.
  */
 
-const fs = require('fs');
-const path = require('path');
-const crypto = require('crypto');
+const fs = require('node:fs');
+const path = require('node:path');
+const crypto = require('node:crypto');
 const { SIZE_EPSILON } = require('../../shared/cycle-pairing.mjs');
 const { resolveFundDataDir } = require('../config/fund-paths');
 const { atomicWriteSync } = require('../storage/durable-write');

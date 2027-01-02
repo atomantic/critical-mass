@@ -151,8 +151,8 @@ const buildStoppedRegimeStatus = (exchange, pair, options = {}) => {
   // status) needs the existence check up front. Skipped when the caller
   // already supplies regimeState directly (tests, mainly).
   if (requireExistingState && !options.regimeState) {
-    const fs = require('fs');
-    const path = require('path');
+    const fs = require('node:fs');
+    const path = require('node:path');
     const stateFile = path.join(resolveFundDataDir(exchange, pair), 'regime-state.json');
     if (!fs.existsSync(stateFile)) return null;
   }
