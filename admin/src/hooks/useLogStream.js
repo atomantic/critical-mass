@@ -10,6 +10,12 @@ const MAX_LINES = 2000
 // render per tick instead of one per line.
 const FLUSH_INTERVAL_MS = 100
 const TIMESTAMP_CHARS = 12
+// Shared monotonic token counters surviving hook remounts on the singleton
+// realtime connection, so returning to the same process never reuses an
+// earlier subscriptionId or requestId that may still have delayed frames
+// in flight on the socket.
+let nextSubscriptionId = 0
+let nextFlushRequestId = 0
 
 export function useLogStream(processName, { lines = 500 } = {}) {
   const [logs, setLogs] = useState([])
@@ -37,11 +43,8 @@ export function useLogStream(processName, { lines = 500 } = {}) {
   const pendingRef = useRef([])
   const flushTimerRef = useRef(null)
   const nextIdRef = useRef(0)
-  // Monotonic client tokens correlate stream lifecycle events and flush
-  // completions with the exact generation that issued them.
-  const subscriptionSeqRef = useRef(0)
+  // Active subscription generation: { processName, subscriptionId }.
   const activeSubscriptionRef = useRef(null)
-  const flushSeqRef = useRef(0)
   // The in-flight flush request (if any): { processName, requestId }. Cleared the
   // instant it settles — success, failure, disconnect, or a process switch —
   // so a duplicate or stale 'logs:flushed' can never be double-applied or
@@ -103,8 +106,8 @@ export function useLogStream(processName, { lines = 500 } = {}) {
   }, [])
 
   const issueSubscribe = useCallback((socket, targetProcessName, targetLines) => {
-    subscriptionSeqRef.current += 1
-    const subscriptionId = subscriptionSeqRef.current
+    nextSubscriptionId += 1
+    const subscriptionId = nextSubscriptionId
     activeSubscriptionRef.current = { processName: targetProcessName, subscriptionId }
     resetLogs()
     socket.emit('logs:subscribe', { processName: targetProcessName, lines: targetLines, subscriptionId })
@@ -283,8 +286,8 @@ export function useLogStream(processName, { lines = 500 } = {}) {
     // Disconnected: no 'logs:flushed' reply can arrive, so don't start a flush
     // that would leave the button stuck on "Flushing...".
     if (!socket.connected) return
-    flushSeqRef.current += 1
-    const requestId = flushSeqRef.current
+    nextFlushRequestId += 1
+    const requestId = nextFlushRequestId
     pendingFlushRef.current = { processName, requestId }
     setFlushing(true)
     setFlushResult(null)

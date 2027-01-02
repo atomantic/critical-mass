@@ -670,4 +670,69 @@ describe('useLogStream subscription and flush token scoping', () => {
       consoleErrorSpy.mockRestore()
     }
   })
+
+  it('allocates fresh tokens across same-process remounts and ignores delayed events from the unmounted instance', () => {
+    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      // Mount #1 for gateway: subscribe + start flush
+      const first = renderHook(() => useLogStream('gateway', { lines: 500 }))
+      const sub1 = framesByEvent('logs:subscribe')[0].p.subscriptionId
+      act(() => fire('logs:subscribed', { processName: 'gateway', subscriptionId: sub1 }))
+      expect(first.result.current.subscribed).toBe(true)
+
+      act(() => first.result.current.flush())
+      const req1 = framesByEvent('logs:flush')[0].p.requestId
+      expect(first.result.current.flushing).toBe(true)
+
+      // Unmount #1 (e.g. route change or keyed remount on the same shared realtime socket)
+      first.unmount()
+      expect(framesByEvent('logs:unsubscribe')[0].p).toEqual({ processName: 'gateway', subscriptionId: sub1 })
+
+      // Remount #2 for the same process on the same shared socket
+      const second = renderHook(() => useLogStream('gateway', { lines: 500 }))
+      const sub2 = framesByEvent('logs:subscribe')[1].p.subscriptionId
+      expect(sub2).toBeGreaterThan(sub1)
+
+      act(() => fire('logs:subscribed', { processName: 'gateway', subscriptionId: sub2 }))
+      expect(second.result.current.subscribed).toBe(true)
+
+      act(() => second.result.current.flush())
+      const req2 = framesByEvent('logs:flush')[1].p.requestId
+      expect(req2).toBeGreaterThan(req1)
+      expect(second.result.current.flushing).toBe(true)
+
+      // Delayed batch, lifecycle, error, and flush replies from mount #1 must all be ignored.
+      act(() => {
+        fire('logs:batch', { processName: 'gateway', subscriptionId: sub1, type: 'stdout', timestamp: 1, lines: ['stale-mount-1'] })
+        fire('logs:line', { processName: 'gateway', subscriptionId: sub1, type: 'stdout', timestamp: 1, line: 'stale-line-1' })
+        fire('logs:unsubscribed', { processName: 'gateway', subscriptionId: sub1 })
+        fire('logs:terminal', { processName: 'gateway', subscriptionId: sub1, reason: 'error', message: 'stale terminal' })
+        fire('logs:error', { operation: 'subscribe', processName: 'gateway', subscriptionId: sub1, error: 'stale sub error' })
+        fire('logs:error', { operation: 'flush', processName: 'gateway', requestId: req1, error: 'stale flush error' })
+        fire('logs:flushed', { processName: 'gateway', requestId: req1, success: true })
+        vi.advanceTimersByTime(100)
+      })
+
+      expect(second.result.current.subscribed).toBe(true)
+      expect(second.result.current.error).toBeNull()
+      expect(second.result.current.terminal).toBeNull()
+      expect(second.result.current.logs).toEqual([])
+      expect(second.result.current.flushing).toBe(true)
+      expect(second.result.current.flushResult).toBeNull()
+
+      // Fresh batch and flush completion for mount #2 are applied normally.
+      act(() => {
+        fire('logs:batch', { processName: 'gateway', subscriptionId: sub2, type: 'stdout', timestamp: 2, lines: ['fresh-mount-2'] })
+        fire('logs:flushed', { processName: 'gateway', requestId: req2, success: true })
+        vi.advanceTimersByTime(100)
+      })
+
+      expect(second.result.current.subscribed).toBe(true)
+      expect(second.result.current.logs.map((entry) => entry.line)).toEqual(['fresh-mount-2'])
+      expect(second.result.current.flushing).toBe(false)
+      expect(second.result.current.flushResult).toEqual({ success: true, reason: undefined })
+    } finally {
+      consoleErrorSpy.mockRestore()
+    }
+  })
 })
