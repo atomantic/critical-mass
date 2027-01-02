@@ -11,8 +11,9 @@ const defaultFormatError = (err, { isException }) => (
 /**
  * Own paginated alert reads and abort-guarded Load more requests over
  * `useOwnedResource`. Tracks loaded page counts scoped to `key`, cancels
- * in-flight Load more requests on reload/key change/disable/unmount, discards
- * stale-epoch results, and deduplicates merged alerts by `alert.id`.
+ * in-flight Load more requests on reload/key change/disable/unmount, ignores
+ * direct Load more calls while disabled, discards stale-epoch results, and
+ * deduplicates merged alerts by `alert.id`.
  */
 export function usePagedAlerts({
   readPages,
@@ -92,6 +93,7 @@ export function usePagedAlerts({
   useLayoutEffect(() => {
     latestRef.current = {
       key,
+      enabled,
       pageUrl,
       getItems,
       getNextOffset,
@@ -128,7 +130,7 @@ export function usePagedAlerts({
   const loadMore = useCallback(async () => {
     if (controllerRef.current) return { ok: true }
     const opts = latestRef.current
-    if (!opts) return { ok: true }
+    if (!opts || !opts.enabled) return { ok: true }
     if (opts.canLoadMore && !opts.canLoadMore({
       data: opts.data,
       error: opts.error,
@@ -157,6 +159,7 @@ export function usePagedAlerts({
         controller.signal.aborted
         || controllerRef.current !== controller
         || reloadEpochRef.current !== epoch
+        || !latestRef.current?.enabled
       ) {
         return { ok: true }
       }
@@ -204,6 +207,7 @@ export function usePagedAlerts({
         || controller.signal.aborted
         || controllerRef.current !== controller
         || reloadEpochRef.current !== epoch
+        || !latestRef.current?.enabled
       ) {
         return { ok: true }
       }

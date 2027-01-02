@@ -136,6 +136,68 @@ describe('usePagedAlerts', () => {
     expect(latest.current.data.items).toEqual([{ id: 'a1' }, { id: 'a2' }])
   })
 
+  it('ignores direct loadMore calls while disabled without issuing requests', async () => {
+    const api = mockApi(['GET /api/alerts?limit=2&offset=1'], () => jsonReply({
+      items: [{ id: 'a2' }],
+      total: 3,
+    }))
+    const readPages = vi.fn(async () => ({
+      ok: true,
+      data: { items: [{ id: 'a1' }], total: 3, loadedPages: 1 },
+    }))
+    const canLoadMore = vi.fn(() => true)
+    const onLoadMoreError = vi.fn()
+
+    const baseProps = {
+      readPages,
+      pageUrl: defaultPageUrl,
+      key: 'alerts:disabled',
+      enabled: false,
+      canLoadMore,
+      onLoadMoreError,
+    }
+    const { latest, rerender } = createHarness(baseProps)
+
+    // Initially disabled: direct loadMore is a no-op.
+    let initialDisabledResult
+    await act(async () => {
+      initialDisabledResult = await latest.current.loadMore()
+    })
+    expect(initialDisabledResult).toEqual({ ok: true })
+    expect(api.calls).toHaveLength(0)
+    expect(canLoadMore).not.toHaveBeenCalled()
+    expect(onLoadMoreError).not.toHaveBeenCalled()
+    expect(latest.current.loadingMore).toBe(false)
+
+    // Enable, load initial page, then disable again while data is present.
+    rerender({ ...baseProps, enabled: true })
+    await waitFor(() => expect(latest.current.loading).toBe(false))
+    expect(latest.current.data.items).toEqual([{ id: 'a1' }])
+
+    rerender({ ...baseProps, enabled: false })
+    let afterDisableResult
+    await act(async () => {
+      afterDisableResult = await latest.current.loadMore()
+    })
+    expect(afterDisableResult).toEqual({ ok: true })
+    expect(api.calls).toHaveLength(0)
+    expect(canLoadMore).not.toHaveBeenCalled()
+    expect(onLoadMoreError).not.toHaveBeenCalled()
+    expect(latest.current.loadingMore).toBe(false)
+
+    // Re-enabling allows loadMore to proceed normally.
+    rerender({ ...baseProps, enabled: true })
+    await waitFor(() => expect(latest.current.loading).toBe(false))
+    let reenabledResult
+    await act(async () => {
+      reenabledResult = await latest.current.loadMore()
+    })
+    expect(reenabledResult).toEqual({ ok: true })
+    expect(api.calls).toHaveLength(1)
+    expect(canLoadMore).toHaveBeenCalledTimes(1)
+    expect(latest.current.data.items).toEqual([{ id: 'a1' }, { id: 'a2' }])
+  })
+
   it('aborts in-flight loadMore on cancelLoadMore, reload (with stale-epoch guard), key change, disable, and unmount', async () => {
     const signals = []
     const gates = []
