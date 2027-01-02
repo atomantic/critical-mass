@@ -1,5 +1,3 @@
-import { TechnicalDetailsPanel, TechnicalDetailsToggle, useTechnicalDetails } from './TechnicalDetailsDisclosure'
-
 const TONE_STYLES = {
   banner: {
     error: 'bg-red-900/50 border border-red-700 text-red-200',
@@ -25,44 +23,16 @@ export default function StatusAlert({
   variant = 'banner',
   size = 'standard',
   action,
-  technicalDetails,
-  technicalDetailsResetKey,
   className = '',
   children,
   ...props
 }) {
-  const { open, detailsId, toggle } = useTechnicalDetails(technicalDetailsResetKey)
-  const hasTechnicalDetails = Boolean(technicalDetails)
-  const detailsToggle = hasTechnicalDetails
-    ? <TechnicalDetailsToggle open={open} detailsId={detailsId} onToggle={toggle} />
-    : null
-  const combinedAction = action && detailsToggle
-    ? (
-      <div className="flex flex-wrap items-center gap-2 shrink-0">
-        {action}
-        {detailsToggle}
-      </div>
-    )
-    : (action || detailsToggle)
-  const hasAction = Boolean(combinedAction)
-
   const role = tone === 'error' || tone === 'warning' ? 'alert' : 'status'
   const variantTones = TONE_STYLES[variant] ?? TONE_STYLES.banner
   const toneClass = variantTones[tone] ?? variantTones.info
   const layoutClass = variant === 'banner'
-    ? [SIZE_STYLES[size] ?? SIZE_STYLES.standard, hasAction && 'flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 sm:gap-3'].filter(Boolean).join(' ')
-    : hasAction ? 'flex flex-wrap items-center justify-between gap-2' : ''
-
-  const detailsPanel = hasTechnicalDetails ? (
-    <TechnicalDetailsPanel
-      open={open}
-      detailsId={detailsId}
-      tone={tone === 'error' ? 'error' : 'neutral'}
-      className="mt-2"
-    >
-      {technicalDetails}
-    </TechnicalDetailsPanel>
-  ) : null
+    ? [SIZE_STYLES[size] ?? SIZE_STYLES.standard, action && 'flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 sm:gap-3'].filter(Boolean).join(' ')
+    : action ? 'flex flex-wrap items-center justify-between gap-2' : ''
 
   return (
     <div
@@ -70,17 +40,10 @@ export default function StatusAlert({
       className={[layoutClass, toneClass, className].filter(Boolean).join(' ')}
       {...props}
     >
-      {hasAction
-        ? (variant === 'banner' || hasTechnicalDetails
-          ? (
-            <div className="min-w-0 flex-1">
-              {children}
-              {detailsPanel}
-            </div>
-          )
-          : <span>{children}</span>)
+      {action
+        ? (variant === 'banner' ? <div className="min-w-0 flex-1">{children}</div> : <span>{children}</span>)
         : children}
-      {combinedAction}
+      {action}
     </div>
   )
 }
