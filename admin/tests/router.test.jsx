@@ -1,4 +1,4 @@
-import { useContext, useEffect } from 'react'
+import { Suspense, lazy, useContext, useEffect, useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen, waitFor, cleanup as unmountRendered } from '@testing-library/react'
 import { BrowserRouter, Link, NavLink, Navigate, Route, Routes } from '../src/lib/router'
@@ -466,20 +466,20 @@ describe('admin router', () => {
 
       try {
         const deferred = Promise.withResolvers()
-        const LazyDocs = React.lazy(() => deferred.promise.then(() => ({
+        const LazyDocs = lazy(() => deferred.promise.then(() => ({
           default: () => <section id="lazy-target">Lazy target content</section>,
         })))
 
         function LazyHashApp() {
-          const [tick, setTick] = React.useState(0)
+          const [tick, setTick] = useState(0)
           return (
             <>
-              <React.Suspense fallback={<div>Loading route...</div>}>
+              <Suspense fallback={<div>Loading route...</div>}>
                 <Routes>
                   <Route path="/" element={<div>home</div>} />
                   <Route path="/lazy" element={<LazyDocs />} />
                 </Routes>
-              </React.Suspense>
+              </Suspense>
               <Link to="/lazy#lazy-target">Go lazy hash</Link>
               <button type="button" onClick={() => setTick(t => t + 1)}>Rerender {tick}</button>
             </>
@@ -516,7 +516,7 @@ describe('admin router', () => {
       try {
         function DynamicTargetApp() {
           const navigate = useNavigate()
-          const [showTarget, setShowTarget] = React.useState(false)
+          const [showTarget, setShowTarget] = useState(false)
           return (
             <>
               <Routes>
