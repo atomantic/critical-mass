@@ -23,7 +23,7 @@ const REGEX_PREV_KEYWORDS = new Set([
   'delete', 'new', 'do', 'else', 'yield', 'await', 'of', 'default',
 ]);
 const REGEX_PREV_PUNCTS = new Set([
-  '(', '[', '{', ',', ';', ':', '=', '!', '?', '&', '|', '^', '~', '+', '-', '*', '/', '%', '<', '>', '=>', '...',
+  '(', '[', '{', '${', ',', ';', ':', '=', '!', '?', '&', '|', '^', '~', '+', '-', '*', '/', '%', '<', '>', '=>', '...',
 ]);
 const CONTROL_HEADER_KEYWORDS = new Set(['if', 'while', 'for', 'with']);
 const EXPR_BRACE_PREV_KEYWORDS = new Set([
@@ -31,7 +31,7 @@ const EXPR_BRACE_PREV_KEYWORDS = new Set([
   'delete', 'new', 'yield', 'await', 'of', 'default',
 ]);
 const EXPR_BRACE_PREV_PUNCTS = new Set([
-  '(', '[', ',', '=', '!', '?', '&', '|', '^', '~', '+', '-', '*', '/', '%', '<', '>', '...',
+  '(', '[', '${', ',', '=', '!', '?', '&', '|', '^', '~', '+', '-', '*', '/', '%', '<', '>', '...',
 ]);
 
 /**
@@ -97,6 +97,90 @@ const opensExprBrace = (prevToken, braceStack) => {
 };
 
 /**
+ * Decodes standard JavaScript string/template literal escape sequences so
+ * escaped built-in specifiers (e.g. `require('\x66s')`, `require('\u0066s')`,
+ * `require('\u{66}s')`, or line continuations) resolve to their runtime values.
+ * @param {string} raw
+ * @param {boolean} allowOctal
+ * @returns {string}
+ */
+function decodeStringEscapes(raw, allowOctal) {
+  if (!raw.includes('\\')) return raw;
+  let out = '';
+  for (let i = 0; i < raw.length; i += 1) {
+    const ch = raw[i];
+    if (ch !== '\\' || i + 1 >= raw.length) {
+      out += ch;
+      continue;
+    }
+    const next = raw[i + 1];
+    // Line continuations
+    if (next === '\r' && raw[i + 2] === '\n') {
+      i += 2;
+      continue;
+    }
+    if (next === '\n' || next === '\r' || next === '\u2028' || next === '\u2029') {
+      i += 1;
+      continue;
+    }
+    // Hex escape \xHH
+    if (next === 'x' && i + 3 < raw.length) {
+      const hex = raw.slice(i + 2, i + 4);
+      if (/^[0-9a-fA-F]{2}$/.test(hex)) {
+        out += String.fromCharCode(parseInt(hex, 16));
+        i += 3;
+        continue;
+      }
+    }
+    // Unicode escape \u{H...} or \uHHHH
+    if (next === 'u') {
+      if (raw[i + 2] === '{') {
+        const close = raw.indexOf('}', i + 3);
+        if (close !== -1) {
+          const hex = raw.slice(i + 3, close);
+          if (/^[0-9a-fA-F]+$/.test(hex)) {
+            const cp = parseInt(hex, 16);
+            if (cp <= 0x10ffff) {
+              out += String.fromCodePoint(cp);
+              i = close;
+              continue;
+            }
+          }
+        }
+      } else if (i + 5 < raw.length) {
+        const hex = raw.slice(i + 2, i + 6);
+        if (/^[0-9a-fA-F]{4}$/.test(hex)) {
+          out += String.fromCharCode(parseInt(hex, 16));
+          i += 5;
+          continue;
+        }
+      }
+    }
+    // Legacy octal escapes in string literals (\0..\377)
+    if (allowOctal && next >= '0' && next <= '7') {
+      let end = i + 2;
+      const maxEnd = next <= '3' ? Math.min(raw.length, i + 4) : Math.min(raw.length, i + 3);
+      while (end < maxEnd && raw[end] >= '0' && raw[end] <= '7') end += 1;
+      out += String.fromCharCode(parseInt(raw.slice(i + 1, end), 8));
+      i = end - 1;
+      continue;
+    }
+    switch (next) {
+      case 'n': out += '\n'; break;
+      case 'r': out += '\r'; break;
+      case 't': out += '\t'; break;
+      case 'b': out += '\b'; break;
+      case 'f': out += '\f'; break;
+      case 'v': out += '\v'; break;
+      case '0': out += '\0'; break;
+      default: out += next; break;
+    }
+    i += 1;
+  }
+  return out;
+}
+
+/**
  * Lightweight, zero-dependency static guard that scans JS source code for bare
  * Node.js built-in module specifiers in literal import/require forms:
  * - `require('fs')`, `require('fs',)`, `require(\`fs\`)`
@@ -108,8 +192,10 @@ const opensExprBrace = (prevToken, braceStack) => {
  *   (`backend-tests` runs `npm ci` without `admin/`), so this scanner uses a
  *   context-aware tokenizer rather than a full ECMAScript parser.
  * - It skips comments, string/template text, and regex literals (including
- *   regex statements following control-flow headers like `if (ok) /.../` and
- *   statement blocks), while still scanning `${...}` template expressions.
+ *   regex statements following control-flow headers like `if (ok) /.../`,
+ *   statement blocks, and `${...}` template interpolations), while still
+ *   scanning `${...}` template expressions and decoding standard JS escape
+ *   sequences in literal specifiers (e.g. `require('\x66s')`).
  * - Computed/dynamic specifiers (e.g. `require('f' + 's')`), aliased `require`
  *   bindings, and exotic ASI/grammar edge cases are intentionally out of scope.
  *
@@ -224,7 +310,7 @@ function findBareBuiltinSpecifiers(source) {
           i += 1;
         }
       }
-      const value = source.slice(contentStart, i);
+      const value = decodeStringEscapes(source.slice(contentStart, i), true);
       if (i < len) i += 1;
       tokens.push({ type: 'string', value, line: startLine });
       continue;
@@ -237,12 +323,12 @@ function findBareBuiltinSpecifiers(source) {
       i += 1;
       const endedWithInterpolation = scanTemplateChunk();
       if (endedWithInterpolation) {
-        tokens.push({ type: 'template', value: '', line: startLine });
+        tokens.push({ type: 'punct', value: '${', line });
       } else {
         const contentEnd = source[i - 1] === '`' ? i - 1 : i;
         tokens.push({
           type: 'static-template',
-          value: source.slice(contentStart, contentEnd),
+          value: decodeStringEscapes(source.slice(contentStart, contentEnd), false),
           line: startLine,
         });
       }
@@ -275,7 +361,9 @@ function findBareBuiltinSpecifiers(source) {
       if (kind === 'template') {
         i += 1;
         const endedWithInterpolation = scanTemplateChunk();
-        if (!endedWithInterpolation) {
+        if (endedWithInterpolation) {
+          tokens.push({ type: 'punct', value: '${', line });
+        } else {
           tokens.push({ type: 'template', value: '', line });
         }
         continue;
@@ -548,6 +636,58 @@ describe('node: built-in specifier guard', () => {
       { specifier: 'url', line: 7 },
       { specifier: 'net', line: 8 },
       { specifier: 'dns', line: 9 },
+    ]);
+  });
+
+  it('handles regex literals inside template interpolations without false positives or missed imports', () => {
+    const cleanTemplateRegexes = [
+      "const text = `${/require('fs')/.test(value)}`;",
+      "const second = `${a} ${/require('path')/.test(value)}`;",
+      "const nested = `${`inner ${/require('crypto')/.test(value)}`}`;",
+      "const obj = `${{ re: /require('events')/ }.re.test(value)}`;",
+    ].join('\n');
+
+    assert.deepEqual(findBareBuiltinSpecifiers(cleanTemplateRegexes), []);
+
+    const missedAfterTemplateRegex = [
+      "const text = `${/[']}]/.test(value)}`;",
+      "const fs=require('fs');",
+    ].join('\n');
+
+    assert.deepEqual(findBareBuiltinSpecifiers(missedAfterTemplateRegex), [
+      { specifier: 'fs', line: 2 },
+    ]);
+
+    const missedAfterSecondTemplateRegex = [
+      "const text = `${a} ${/[']}]/.test(value)}`;",
+      "const os = require('os');",
+    ].join('\n');
+
+    assert.deepEqual(findBareBuiltinSpecifiers(missedAfterSecondTemplateRegex), [
+      { specifier: 'os', line: 2 },
+    ]);
+  });
+
+  it('decodes escape sequences in string and static template literal specifiers', () => {
+    const sample = [
+      "const a = require('\\x66s');",
+      "const b = require('\\u0066s');",
+      "const c = require('\\u{66}s');",
+      "const d = require('\\146s');",
+      "const e = require('f\\\ns');",
+      "const f = require(`\\x66s`);",
+      "import path from '\\x70ath';",
+      "const ok = require('node:\\x66s');",
+    ].join('\n');
+
+    assert.deepEqual(findBareBuiltinSpecifiers(sample), [
+      { specifier: 'fs', line: 1 },
+      { specifier: 'fs', line: 2 },
+      { specifier: 'fs', line: 3 },
+      { specifier: 'fs', line: 4 },
+      { specifier: 'fs', line: 5 },
+      { specifier: 'fs', line: 7 },
+      { specifier: 'path', line: 8 },
     ]);
   });
 });
