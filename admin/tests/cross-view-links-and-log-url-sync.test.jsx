@@ -120,7 +120,37 @@ describe('LogViewer URL filter sync', () => {
     expect(searchInput.value).toHaveLength(200)
   })
 
-  it('updates URL with replace: true on filter edits and responds to browser back/forward', () => {
+  it('bounds typed and pasted search queries to 200 characters so active filtering matches URL ?q=', () => {
+    const prefix200 = 'x'.repeat(MAX_FILTER_QUERY_LENGTH)
+    stream.logs = [
+      { id: 1, timestamp: '2026-12-24T19:00:01.000Z', type: 'stdout', line: `[BTC-USDC] ${prefix200}A` },
+      { id: 2, timestamp: '2026-12-24T19:00:02.000Z', type: 'stdout', line: '[BTC-USDC] unrelated line' },
+    ]
+    render(
+      <ToastProvider>
+        <BrowserRouter>
+          <LogViewer processName="critical-mass-coinbase" exchange="coinbase" pair="BTC-USDC" />
+        </BrowserRouter>
+      </ToastProvider>,
+    )
+
+    const searchInput = screen.getByRole('textbox', { name: 'Search logs' })
+    expect(searchInput.getAttribute('maxlength')).toBe(String(MAX_FILTER_QUERY_LENGTH))
+
+    // Typing or pasting 201 chars (200 'x' + 'B') must clamp input, active filter, and URL equally
+    fireEvent.change(searchInput, { target: { value: `${prefix200}B` } })
+
+    const urlQ = new URLSearchParams(window.location.search).get('q')
+    expect(searchInput.value).toBe(prefix200)
+    expect(searchInput.value).toHaveLength(MAX_FILTER_QUERY_LENGTH)
+    expect(urlQ).toBe(prefix200)
+    expect(searchInput.value.trim()).toBe(urlQ)
+    // Line ending in 'A' matches because the 201st char ('B') was dropped from active state too
+    expect(screen.getByText(new RegExp(`${prefix200}A`))).toBeTruthy()
+    expect(screen.queryByText(/unrelated line/)).toBeNull()
+  })
+
+  it('updates URL with replace: true on filter edits and does not rewrite canonical popstate URLs', () => {
     const pushSpy = vi.spyOn(window.history, 'pushState')
     const replaceSpy = vi.spyOn(window.history, 'replaceState')
 
@@ -146,12 +176,16 @@ describe('LogViewer URL filter sync', () => {
     expect(pushSpy).not.toHaveBeenCalled()
     expect(replaceSpy).toHaveBeenCalled()
 
-    // Simulate browser back/forward popstate to a prior filter URL
+    // Simulate browser back/forward popstate to an already-canonical filter URL.
+    // Only the test's own replaceState call should occur — zero app rewrites.
+    replaceSpy.mockClear()
     act(() => {
       window.history.replaceState({}, '', '/coinbase/BTC-USDC/logs?q=ord-999&scope=all')
       window.dispatchEvent(new PopStateEvent('popstate'))
     })
 
+    expect(replaceSpy).toHaveBeenCalledTimes(1)
+    expect(window.location.search).toBe('?q=ord-999&scope=all')
     expect(searchInput.value).toBe('ord-999')
     expect(errorsBtn.getAttribute('aria-pressed')).toBe('false')
     expect(screen.getByText(/Order ord-999 failed/)).toBeTruthy()
@@ -391,10 +425,10 @@ describe('OpenOrdersTable, FilledOrdersSection, and PlacementIntentsPanel cross-
       .toBe('/coinbase/BTC-USDC/logs?q=buy-ord-1')
   })
 
-  it('renders Engine Logs and Transactions links beside clientOrderId in PlacementIntentsPanel', () => {
+  it('renders Engine Logs for clientOrderId and only offers Transactions when exchange orderId/tradeId exists', () => {
     const intents = [
       {
-        id: 'intent-1',
+        id: 'intent-client-only',
         status: 'unresolved',
         needsAttention: true,
         action: 'entry',
@@ -406,7 +440,20 @@ describe('OpenOrdersTable, FilledOrdersSection, and PlacementIntentsPanel cross-
         recoveryHint: 'Check the exchange before reconciling.',
       },
       {
-        id: 'intent-2',
+        id: 'intent-with-exchange-order',
+        status: 'unresolved',
+        needsAttention: true,
+        action: 'entry',
+        side: 'buy',
+        size: 0.01,
+        price: 94500,
+        clientOrderId: 'cm-client-def456',
+        orderId: 'exchange-123',
+        createdAt: Date.UTC(2026, 11, 29, 10, 2, 0),
+        recoveryHint: 'Mapped exchange order id exists.',
+      },
+      {
+        id: 'intent-no-ids',
         status: 'unresolved',
         needsAttention: true,
         action: 'entry',
@@ -435,14 +482,21 @@ describe('OpenOrdersTable, FilledOrdersSection, and PlacementIntentsPanel cross-
       </BrowserRouter>,
     )
 
+    // Client-only intent gets Engine Logs, but NOT a misleading Transactions link
     expect(screen.getByRole('link', { name: 'View engine logs for cm-client-abc123' }).getAttribute('href'))
       .toBe('/coinbase/BTC-USDC/logs?q=cm-client-abc123')
-    expect(screen.getByRole('link', { name: 'View transactions for cm-client-abc123' }).getAttribute('href'))
-      .toBe('/coinbase/BTC-USDC/transactions?search=cm-client-abc123')
-    // Only the intent with clientOrderId has deep links
-    expect(screen.getAllByRole('link')).toHaveLength(2)
+    expect(screen.queryByRole('link', { name: 'View transactions for cm-client-abc123' })).toBeNull()
+
+    // Intent with verified exchange orderId gets both Engine Logs (clientOrderId) and Transactions (orderId)
+    expect(screen.getByRole('link', { name: 'View engine logs for cm-client-def456' }).getAttribute('href'))
+      .toBe('/coinbase/BTC-USDC/logs?q=cm-client-def456')
+    expect(screen.getByRole('link', { name: 'View transactions for exchange-123' }).getAttribute('href'))
+      .toBe('/coinbase/BTC-USDC/transactions?search=exchange-123')
+
+    // 3 links total: 2 Engine Logs + 1 Transactions
+    expect(screen.getAllByRole('link')).toHaveLength(3)
     // Existing Adopt and Discard controls remain intact
-    expect(screen.getAllByRole('button', { name: 'Adopt' })).toHaveLength(2)
-    expect(screen.getAllByRole('button', { name: 'Discard' })).toHaveLength(2)
+    expect(screen.getAllByRole('button', { name: 'Adopt' })).toHaveLength(3)
+    expect(screen.getAllByRole('button', { name: 'Discard' })).toHaveLength(3)
   })
 })

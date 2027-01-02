@@ -1,6 +1,13 @@
 export const MAX_FILTER_QUERY_LENGTH = 200
 
-function normalizeQueryValue(value) {
+export function clampFilterQueryInput(value) {
+  if (typeof value !== 'string') return ''
+  return value.length <= MAX_FILTER_QUERY_LENGTH
+    ? value
+    : value.slice(0, MAX_FILTER_QUERY_LENGTH)
+}
+
+export function normalizeFilterQueryValue(value) {
   if (typeof value !== 'string') return ''
   const trimmed = value.trim()
   return trimmed.length <= MAX_FILTER_QUERY_LENGTH
@@ -25,9 +32,9 @@ export function buildFundTransactionsHref(exchange, pair, { search, cycle, side,
   const params = new URLSearchParams()
   const cleanSide = typeof side === 'string' ? side.trim() : ''
   if (cleanSide && cleanSide !== 'all') params.set('side', cleanSide)
-  const cleanCycle = normalizeQueryValue(cycle)
+  const cleanCycle = normalizeFilterQueryValue(cycle)
   if (cleanCycle && cleanCycle !== 'all') params.set('cycle', cleanCycle)
-  const cleanSearch = normalizeQueryValue(search)
+  const cleanSearch = normalizeFilterQueryValue(search)
   if (cleanSearch) params.set('search', cleanSearch)
   const cleanFrom = typeof from === 'string' ? from.trim() : ''
   if (cleanFrom) params.set('from', cleanFrom)
@@ -45,7 +52,7 @@ export function buildFundLogsHref(exchange, pair, { q, errors, scope } = {}) {
   const basePath = buildFundBasePath(exchange, pair, 'logs')
   if (!basePath) return null
   const params = new URLSearchParams()
-  const cleanQ = normalizeQueryValue(q)
+  const cleanQ = normalizeFilterQueryValue(q)
   if (cleanQ) params.set('q', cleanQ)
   if (errors) params.set('errors', '1')
   if (scope === 'all' || scope === 'pair') params.set('scope', scope)
