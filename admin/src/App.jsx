@@ -259,6 +259,7 @@ function EngineConnectivityRegistrar({
       <EngineConnectivityBanner
         key={`${exchange}:${pair}`}
         exchange={exchange}
+        pair={pair}
         error={error}
         statusSilent={statusSilent}
         hasStatus={hasStatus}
@@ -455,6 +456,7 @@ function AppContent() {
     }
   }, [fetchRegimeStatus])
 
+  const canStartFund = !fundsUnavailable && !unreachable && !statusError && regimeRunning === false && regimeLifecycle !== 'closed'
   const handleMobileSection = (to) => {
     mobileDestinationRef.current = to
     setMobileMenuOpen(false)
@@ -666,7 +668,7 @@ function AppContent() {
                         key={`${currentExchange}-${currentPair}`}
                         exchange={currentExchange}
                         pair={currentPair}
-                        onStart={fundActions.start}
+                        onStart={canStartFund ? fundActions.start : undefined}
                         starting={fundActions.pendingAction === 'start' || fundActions.pendingAction === 'stop'}
                       />
                     } />

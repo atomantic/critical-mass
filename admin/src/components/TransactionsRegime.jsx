@@ -372,7 +372,7 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
         id: 'engine-unreachable',
         priority: BANNER_PRIORITY.ENGINE_UNREACHABLE,
         label: 'Engine unreachable',
-        element: <StoppedBanner status={status} unreachable onRetry={reload} />,
+        element: <StoppedBanner status={status} unreachable onRetry={reload} exchange={exchange} pair={pair || productId} />,
       })
     }
     if (header.isDryRun) {
@@ -388,7 +388,7 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
       })
     }
     return banners
-  }, [shellHandlesOffline, unreachable, header.hasStatus, header.statusSilent, header.marketStale, header.isDryRun, reload])
+  }, [shellHandlesOffline, unreachable, header.hasStatus, header.statusSilent, header.marketStale, header.isDryRun, reload, exchange, pair, productId])
 
   const registeredInParentStack = useRegisterBanners('transactions-regime', pageBanners)
 
