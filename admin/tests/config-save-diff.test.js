@@ -79,8 +79,8 @@ describe('buildConfigSaveSummary', () => {
         id: 'regime.entryMode',
         group: 'Core Strategy',
         label: 'Entry Mode',
-        before: 'Reactive (single order)',
-        after: 'Ladder (pre-positioned)',
+        before: 'Single orders',
+        after: 'Ladder',
       },
     ])
   })

@@ -9,6 +9,10 @@ export const BASE_SIZE_USDC_BOUNDS = Object.freeze({ min: 0, max: Number.MAX_VAL
 export const MERGE_PROXIMITY_BOUNDS = { min: 0.25, max: 3, default: 1 };
 export const MAX_USDC_DEPLOYED_MIN = 0;
 export const AGGRESSIVENESS_LEVELS = /** @type {const} */ (['conservative', 'moderate', 'aggressive', 'maximum']);
+export const ENTRY_MODE_LABELS = Object.freeze(/** @type {const} */ ({
+  reactive: 'Single orders',
+  ladder: 'Ladder',
+}));
 
 /**
  * @typedef {{
@@ -136,17 +140,14 @@ export const REGIME_FIELDS = /** @type {const} */ ([
   {
     key: 'entryMode', default: 'reactive', type: 'string', enum: ['reactive', 'ladder'],
     card: 'entryModeLadder', input: 'select', editable: true, label: 'Entry Mode',
-    optionLabels: {
-      reactive: 'Reactive (single order)',
-      ladder: 'Ladder (pre-positioned)',
-    },
-    hint: 'Reactive: one order per trigger. Ladder: multiple orders spread across price levels',
+    optionLabels: ENTRY_MODE_LABELS,
+    hint: 'Single orders: one order per trigger. Ladder: multiple orders spread across price levels',
     optional: true,
   },
   {
     key: 'ladderAutoSwitch', default: false, type: 'boolean',
     card: 'entryModeLadder', group: 'autoSwitch', input: 'toggle', checkbox: true, editable: true, label: 'Auto-Switch on Vol',
-    hint: 'Switch from reactive to ladder when vol spikes',
+    hint: 'Switch from Single orders to Ladder when vol spikes',
     optional: true,
   },
   {
@@ -725,6 +726,34 @@ export function deriveRegimeSchema(fields) {
 const schema = deriveRegimeSchema(REGIME_FIELDS);
 export const REGIME_DEFAULTS = /** @type {RegimeDefaults} */ (schema.defaults);
 export const REGIME_FIELD_RULES = schema.rules;
+
+/**
+ * Canonical operator-facing label for an entry mode value.
+ * @param {string | null | undefined} mode
+ * @returns {string}
+ */
+export function entryModeLabel(mode) {
+  return mode === 'ladder' ? ENTRY_MODE_LABELS.ladder : ENTRY_MODE_LABELS.reactive;
+}
+
+const LADDER_SIZE_MODE_FIELD = REGIME_FIELDS.find(field => field.key === 'ladderSizeMode');
+/** @type {Record<string, string>} */
+const LADDER_SIZE_MODE_OPTION_LABELS = LADDER_SIZE_MODE_FIELD && 'optionLabels' in LADDER_SIZE_MODE_FIELD
+  ? LADDER_SIZE_MODE_FIELD.optionLabels
+  : {};
+
+/**
+ * Human-readable short label for a `ladderSizeMode` enum value, derived from
+ * the shared `optionLabels` map (e.g. `fibonacci` -> `Fibonacci`).
+ * @param {string | null | undefined} mode
+ * @returns {string}
+ */
+export function ladderSizeModeLabel(mode) {
+  if (typeof mode === 'string' && Object.hasOwn(LADDER_SIZE_MODE_OPTION_LABELS, mode)) {
+    return LADDER_SIZE_MODE_OPTION_LABELS[mode].replace(/\s*\([^)]*\)$/, '');
+  }
+  return String(mode ?? '');
+}
 
 export const PRESET_FIELDS = REGIME_FIELDS.filter(field => 'preset' in field)
   .sort((a, b) => a.preset.order - b.preset.order);

@@ -107,15 +107,15 @@ beforeEach(() => {
 })
 afterEach(() => { vi.useRealTimers() })
 
-// The Entry card's mode label (the help tooltip also mentions LADDER).
-const entryModeLabel = () => screen.getAllByText(/^(LADDER|REACTIVE)$/).find(el => el.className.includes('text-xl'))?.textContent
+// The Entry card's mode label (the help tooltip also mentions Ladder).
+const entryModeLabel = () => screen.getAllByText(/^(Ladder|Single orders)$/).find(el => el.className.includes('text-xl'))?.textContent
 
 const expectNoRunningPanels = () => {
   expect(screen.queryByRole('button', { name: 'Resume' })).toBeNull()
   expect(screen.queryByRole('heading', { name: 'TP Auto-Management' })).toBeNull()
   expect(screen.queryByRole('heading', { name: 'Size Auto-Management' })).toBeNull()
   expect(screen.queryByRole('heading', { name: 'Fill Time Stats (7d)' })).toBeNull()
-  expect(entryModeLabel()).toBe('REACTIVE')
+  expect(entryModeLabel()).toBe('Single orders')
   expect(screen.queryByText('1 order ($250.00)')).toBeNull()
 }
 
@@ -211,7 +211,7 @@ describe('RegimeDashboard status freshness', () => {
     emitStatus(runningStatus())
     expect(screen.getAllByRole('button', { name: 'Resume' }).length).toBeGreaterThan(0)
     expect(screen.getByRole('heading', { name: 'TP Auto-Management' })).toBeTruthy()
-    expect(entryModeLabel()).toBe('LADDER')
+    expect(entryModeLabel()).toBe('Ladder')
 
     emitStatus(stoppedStatus())
     expect(screen.getByText('Engine Stopped')).toBeTruthy()
