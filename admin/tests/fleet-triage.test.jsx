@@ -632,6 +632,66 @@ describe('Fleet triage toolbar and card/table view switcher', () => {
     expect(screen.getByRole('button', { name: /Attention/ }).getAttribute('aria-pressed')).toBe('true')
     expect(screen.queryAllByTestId('celestial-visualization')).toHaveLength(0)
   })
+
+  it('collapses secondary filters into a compact mobile bar below 768px and tracks active filter count', async () => {
+    const originalInnerWidth = window.innerWidth
+    Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 390 })
+    try {
+      setupFleetApi()
+      render(<OverviewHost />)
+
+      await screen.findByText('Status unavailable')
+      await screen.findByText('Buys blocked: capital cap')
+
+      const toolbar = screen.getByRole('region', { name: 'Fleet triage controls' })
+      // Compact mobile bar shows Attention chip, Filters toggle, and Cards|Table switcher
+      const attentionButton = within(toolbar).getByRole('button', { name: /Attention\s*\(3\)/ })
+      const filtersToggle = within(toolbar).getByRole('button', { name: /Filters/ })
+      expect(filtersToggle.getAttribute('aria-expanded')).toBe('false')
+      const panelId = filtersToggle.getAttribute('aria-controls')
+      expect(panelId).toBeTruthy()
+      const panel = document.getElementById(panelId)
+      expect(panel?.hidden).toBe(true)
+
+      // Secondary filter controls are hidden until Filters is expanded
+      expect(within(toolbar).queryByRole('group', { name: 'Fund status filters' })).toBeNull()
+      expect(within(toolbar).queryByLabelText('Search funds by pair or asset')).toBeNull()
+      expect(within(toolbar).queryByLabelText('Filter by exchange')).toBeNull()
+      expect(within(toolbar).queryByLabelText('Sort funds')).toBeNull()
+      expect(within(toolbar).queryByTestId('fleet-filters-badge')).toBeNull()
+
+      // Cards | Table switcher remains directly accessible in the compact row
+      expect(within(toolbar).getByRole('button', { name: 'Cards' })).toBeTruthy()
+      expect(within(toolbar).getByRole('button', { name: 'Table' })).toBeTruthy()
+
+      // Tapping Attention chip filters directly from the compact row and updates active count badge
+      fireEvent.click(attentionButton)
+      expect(attentionButton.getAttribute('aria-pressed')).toBe('true')
+      expect(within(toolbar).getByTestId('fleet-filters-badge').textContent).toBe('1')
+      expect(screen.queryByRole('link', { name: /Coinbase.*BTC-USDC/i })).toBeNull()
+
+      // Tapping Filters expands all five filter control groups inline
+      fireEvent.click(filtersToggle)
+      expect(filtersToggle.getAttribute('aria-expanded')).toBe('true')
+      expect(panel?.hidden).toBe(false)
+      expect(within(toolbar).getByRole('group', { name: 'Fund status filters' })).toBeTruthy()
+      expect(within(toolbar).getByLabelText('Search funds by pair or asset')).toBeTruthy()
+      expect(within(toolbar).getByLabelText('Filter by exchange')).toBeTruthy()
+      expect(within(toolbar).getByLabelText('Sort funds')).toBeTruthy()
+      expect(within(toolbar).getByRole('button', { name: /Sort ascending/ })).toBeTruthy()
+
+      // Applying exchange filter increments the badge count and persists after collapsing
+      fireEvent.change(within(toolbar).getByLabelText('Filter by exchange'), { target: { value: 'gemini' } })
+      expect(within(toolbar).getByTestId('fleet-filters-badge').textContent).toBe('2')
+
+      fireEvent.click(filtersToggle)
+      expect(filtersToggle.getAttribute('aria-expanded')).toBe('false')
+      expect(within(toolbar).getByTestId('fleet-filters-badge').textContent).toBe('2')
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: originalInnerWidth })
+      act(() => { window.dispatchEvent(new Event('resize')) })
+    }
+  })
 })
 
 describe('funds whose automatic start failed (#3735)', () => {

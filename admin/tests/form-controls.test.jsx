@@ -56,6 +56,45 @@ describe('checkboxClassName and FormCheckbox', () => {
     fireEvent.click(checkbox)
     expect(onChange).toHaveBeenCalledExactlyOnceWith(true)
   })
+
+  it('wires disabledReason to title, aria-describedby, and muted dashed styling even with sr-only labels', () => {
+    const { rerender } = render(
+      <FormCheckbox
+        label="Select Coinbase BTC-USDC"
+        labelClassName="sr-only"
+        checked={false}
+        disabled
+        disabledReason="Selection unavailable while engine is offline"
+        onChange={() => {}}
+      />,
+    )
+    const checkbox = screen.getByRole('checkbox', { name: 'Select Coinbase BTC-USDC' })
+    expect(checkbox.disabled).toBe(true)
+    expect(checkbox.getAttribute('title')).toBe('Selection unavailable while engine is offline')
+    expect(tokens(checkbox.className)).toContain('disabled:border-dashed')
+    expect(tokens(checkbox.className)).toContain('disabled:cursor-not-allowed')
+    expect(checkbox.parentElement?.className).toContain('cursor-not-allowed')
+    expect(checkbox.parentElement?.getAttribute('title')).toBe('Selection unavailable while engine is offline')
+
+    const describedById = checkbox.getAttribute('aria-describedby')
+    expect(describedById).toBeTruthy()
+    expect(document.getElementById(describedById)?.textContent).toBe('Selection unavailable while engine is offline')
+
+    // Re-enabling clears the disabledReason tooltip and description
+    rerender(
+      <FormCheckbox
+        label="Select Coinbase BTC-USDC"
+        labelClassName="sr-only"
+        checked={false}
+        disabled={false}
+        disabledReason="Selection unavailable while engine is offline"
+        onChange={() => {}}
+      />,
+    )
+    expect(checkbox.disabled).toBe(false)
+    expect(checkbox.getAttribute('title')).toBeNull()
+    expect(checkbox.getAttribute('aria-describedby')).toBeNull()
+  })
 })
 
 describe('ToggleSwitch', () => {

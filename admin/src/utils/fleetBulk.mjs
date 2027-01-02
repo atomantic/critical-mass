@@ -54,6 +54,18 @@ export function isFundSelectable(card) {
   )
 }
 
+export function getFundSelectionDisabledReason(card, { pendingAction = null, selectionDisabled = false } = {}) {
+  if (selectionDisabled) return 'Selection unavailable while a bulk action is in progress'
+  if (pendingAction) return 'Selection unavailable while an engine action is in progress'
+  if (!card) return 'Selection unavailable'
+  if (card.statusPending) return 'Selection unavailable while fund status is loading'
+  if (card.statusUnavailable || card.engineDown) return 'Selection unavailable while engine is offline'
+  if (card.probeFailed) return 'Selection unavailable while status probe is failing'
+  if (card.stale) return 'Selection unavailable while fund status is stale'
+  if (card.lifecycle === 'closed') return 'Selection unavailable for closed funds'
+  return null
+}
+
 function getFundUnselectableReason(card) {
   if (!card) return 'no longer in fleet'
   if (card.lifecycle === 'closed') return 'closed'

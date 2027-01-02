@@ -12,7 +12,7 @@ import { EXCHANGE_COLORS, EXCHANGE_ICONS, formatExchangeName } from './exchangeS
 import { HEALTH_COLORS, REGIME_COLORS } from './regime/regimeStyles'
 import { quoteFormatters } from '../utils/format.mjs'
 import { pnlColorClass } from '../utils/pnlFormat.mjs'
-import { isFundSelectable } from '../utils/fleetBulk.mjs'
+import { getFundSelectionDisabledReason, isFundSelectable } from '../utils/fleetBulk.mjs'
 import { START_LABELS } from '../utils/startState.mjs'
 import { formatOperatorErrorText } from '../utils/formatOperatorError.mjs'
 import { resolveRemediationTarget } from '../utils/resolveRemediationTarget.mjs'
@@ -65,6 +65,9 @@ const FleetComparisonRow = memo(function FleetComparisonRow({
   const exchangeName = formatExchangeName(card.exchange)
   const metricsUnavailable = card.statusPending || card.statusUnavailable
   const selectable = isFundSelectable(card) && !pendingAction && !selectionDisabled
+  const selectionDisabledReason = !selectable
+    ? getFundSelectionDisabledReason(card, { pendingAction, selectionDisabled })
+    : undefined
   const engineStatus = !metricsUnavailable
     ? getEngineStatusBadge(
         {
@@ -129,6 +132,7 @@ const FleetComparisonRow = memo(function FleetComparisonRow({
           labelClassName="sr-only"
           checked={selected}
           disabled={!selectable || !onToggleSelect}
+          disabledReason={selectionDisabledReason}
           onChange={(checked) => onToggleSelect?.(card.key, checked)}
         />
       </td>
@@ -394,6 +398,13 @@ const FleetComparisonTable = memo(function FleetComparisonTable({
                   checked={allVisibleSelected}
                   indeterminate={someVisibleSelected}
                   disabled={selectableKeys.length === 0 || selectionDisabled || !onToggleSelectAll}
+                  disabledReason={
+                    selectionDisabled
+                      ? 'Selection unavailable while a bulk action is in progress'
+                      : selectableKeys.length === 0
+                        ? 'No visible funds are currently selectable'
+                        : undefined
+                  }
                   onChange={(checked) => onToggleSelectAll?.(checked)}
                 />
               </th>

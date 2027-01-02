@@ -39,7 +39,7 @@ export function checkboxClassName() {
     'checked:bg-cyan-600 checked:border-cyan-600',
     'indeterminate:bg-cyan-600 indeterminate:border-cyan-600',
     'focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-400',
-    'disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer transition-colors',
+    'disabled:opacity-50 disabled:border-dashed disabled:border-gray-600 disabled:bg-gray-800/40 disabled:cursor-not-allowed cursor-pointer transition-colors',
   ].join(' ')
 }
 
@@ -75,21 +75,34 @@ export function FormFieldset({
 
 export function FormCheckbox({
   id, name, label, hint, error, checked, indeterminate = false, onChange, disabled = false,
-  className = '', controlClassName = '', labelClassName = '', density = 'compact', ...inputProps
+  disabledReason, className = '', controlClassName = '', labelClassName = '', density = 'compact',
+  'aria-describedby': ariaDescribedBy, title, ...inputProps
 }) {
   const generatedId = useId()
   const checkboxId = id ?? generatedId
   const hintId = `${checkboxId}-hint`
   const errorId = `${checkboxId}-error`
+  const disabledReasonId = `${checkboxId}-disabled-reason`
   const styles = fieldStyles[density]
   const inputRef = useRef(null)
   const isSrOnly = labelClassName.trim().split(/\s+/).includes('sr-only')
+  const activeDisabledReason = disabled && typeof disabledReason === 'string' && disabledReason.trim()
+    ? disabledReason.trim()
+    : null
+  const resolvedTitle = activeDisabledReason ?? title
+  const describedBy = joinIds(ariaDescribedBy, activeDisabledReason && disabledReasonId, hint && hintId, error && errorId)
   useEffect(() => {
     if (inputRef.current) inputRef.current.indeterminate = Boolean(indeterminate)
   }, [indeterminate])
   return (
     <div className={className}>
-      <div className={isSrOnly ? 'flex items-center' : 'flex items-center gap-2'}>
+      <div
+        title={activeDisabledReason ?? undefined}
+        className={joinClasses(
+          isSrOnly ? 'inline-flex items-center' : 'flex items-center gap-2',
+          disabled && 'cursor-not-allowed',
+        )}
+      >
         <input
           ref={inputRef}
           id={checkboxId}
@@ -97,7 +110,8 @@ export function FormCheckbox({
           type="checkbox"
           checked={Boolean(checked)}
           disabled={disabled}
-          aria-describedby={joinIds(hint && hintId, error && errorId)}
+          title={resolvedTitle}
+          aria-describedby={describedBy}
           aria-invalid={error ? true : undefined}
           onChange={event => onChange(event.target.checked)}
           className={joinClasses(checkboxClassName(), controlClassName)}
@@ -113,6 +127,11 @@ export function FormCheckbox({
         >
           <span>{label}</span>
         </label>
+        {activeDisabledReason && (
+          <span id={disabledReasonId} className="sr-only">
+            {activeDisabledReason}
+          </span>
+        )}
       </div>
       {error && <div id={errorId} className={styles.error}>{error}</div>}
       {hint && <div id={hintId} className={styles.hint}>{hint}</div>}
