@@ -57,7 +57,7 @@ const restorePersistedCycleId = (fillLedger, positionState, logger, exchange) =>
  * on the next tick and cancel-replace the TP at the new size.
  * @returns {number} orphan orders merged into a body
  */
-const recoverOrphanBuys = (deps, cycleFills) => {
+const recoverOrphanBuys = (deps, cycleFills, onMutate) => {
   const { fillLedger, positionState, config, logger, baseCurrency, priceIncrement, exchange,
     celestialHierarchy, calculateDynamicTpPercent, roundPrice, fmtPrice, orphanGate } = deps;
   const knownBuyOrderIds = new Set();
@@ -113,7 +113,8 @@ const recoverOrphanBuys = (deps, cycleFills) => {
 
     const annotation = { isBodyOwned: true, bodyId: merged.id, bodyTier: merged.tier };
     if (merged.tpOrderId) annotation.sellOrderId = merged.tpOrderId;
-    fillLedger.annotateFillsByOrderId(orderId, annotation);
+    fillLedger.annotateFillsByOrderId(orderId, annotation, { skipPersist: true });
+    onMutate?.();
 
     // A still-tracked entry (or ladder rung) shrinks by what was just booked
     // from it, as the live fill path does — its remainder is the evidence startup uses to
@@ -172,9 +173,23 @@ const pickOrphanMergeTarget = (eligibleBodies, newBuy, candidateTpPrice, { confi
  * (e.g. from the DCA merge converter).
  * @returns {number} buy fill rows annotated
  */
-const annotateBodyBuyFills = (positionState, fillLedger, cycleFills) => {
+const annotateBodyBuyFills = (positionState, fillLedger, cycleFills, onMutate) => {
+  const bodies = positionState.celestialBodies || [];
+  if (bodies.length === 0) return 0;
+
+  /** @type {Map<string, Object[]>} */
+  const unannotatedByOrderId = new Map();
+  for (const f of cycleFills) {
+    if (!f.isSatellite && (!f.isBodyOwned || !f.bodyId)) {
+      const list = unannotatedByOrderId.get(f.orderId);
+      if (list) list.push(f);
+      else unannotatedByOrderId.set(f.orderId, [f]);
+    }
+  }
+  if (unannotatedByOrderId.size === 0) return 0;
+
   let annotatedCount = 0;
-  for (const body of (positionState.celestialBodies || [])) {
+  for (const body of bodies) {
     const annotation = { isBodyOwned: true, bodyId: body.id, bodyTier: body.tier };
     if (body.tpOrderId) annotation.sellOrderId = body.tpOrderId;
     const orderIds = new Set([
@@ -182,10 +197,12 @@ const annotateBodyBuyFills = (positionState, fillLedger, cycleFills) => {
       ...(body.buyOrders || []).map(b => b.orderId).filter(oid => oid !== 'core-migration'),
     ]);
     for (const orderId of orderIds) {
-      const buyFills = cycleFills.filter(f => f.orderId === orderId && !(f.isSatellite) && (!f.isBodyOwned || !f.bodyId));
-      if (buyFills.length > 0) {
-        fillLedger.annotateFillsByOrderId(orderId, annotation);
+      const buyFills = unannotatedByOrderId.get(orderId);
+      if (buyFills && buyFills.length > 0) {
+        fillLedger.annotateFillsByOrderId(orderId, annotation, { skipPersist: true });
+        onMutate?.();
         annotatedCount += buyFills.length;
+        unannotatedByOrderId.delete(orderId);
       }
     }
   }
@@ -217,18 +234,53 @@ const groupFillsByOrder = (fills, baseCurrency) => {
 };
 
 /**
+ * Pre-filter and sort available unlinked buys by timestamp ascending.
+ * Ties on timestamp are ordered by descending original index so walking
+ * backward in matchBuyForSell visits the first-encountered buy first,
+ * preserving the exact tie-breaking of a forward linear scan.
+ */
+const buildCandidateBuys = (buyFills, unavailable) => {
+  /** @type {Array<{buy: typeof buyFills[number], index: number}>} */
+  const indexed = [];
+  for (let i = 0; i < buyFills.length; i++) {
+    const buy = buyFills[i];
+    if (!unavailable.has(buy.orderId) && !buy.sellOrderId && buy.size > 0 && Number.isFinite(buy.timestamp)) {
+      indexed.push({ buy, index: i });
+    }
+  }
+  indexed.sort((a, b) => (a.buy.timestamp - b.buy.timestamp) || (b.index - a.index));
+  return indexed.map(entry => entry.buy);
+};
+
+/**
  * Buy matching an unstamped sell: similar size or exact planned TP size, earlier than the sell, not
  * unavailable (already paired this pass, consumed, or owned by a live body),
  * and closest in time (a body TP is placed right after its buy).
+ * Expects `candidateBuys` pre-filtered and sorted by timestamp ascending
+ * (with equal-timestamp ties ordered by descending original index).
  */
-const matchBuyForSell = (sellFill, buyFills, unavailable, sizer) => {
-  /** @type {typeof buyFills[number]|null} */
-  let best = null;
-  for (const buy of buyFills) {
-    if (unavailable.has(buy.orderId) || buy.sellOrderId) continue;
-    if (!(buy.timestamp < sellFill.timestamp) || !(sellFill.size > 0 && buy.size > 0)) continue;
+const matchBuyForSell = (sellFill, candidateBuys, unavailable, sizer) => {
+  if (!(sellFill.size > 0) || candidateBuys.length === 0) return null;
+  let lo = 0;
+  let hi = candidateBuys.length - 1;
+  let start = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >>> 1;
+    if (candidateBuys[mid].timestamp < sellFill.timestamp) {
+      start = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  for (let i = start; i >= 0; i--) {
+    const buy = candidateBuys[i];
+    if (unavailable.has(buy.orderId)) continue;
     const sizeRatio = buy.size / sellFill.size;
     if (!(sizeRatio > 0.99 && sizeRatio < 1.01)) {
+      // calculateTakeProfitSize always yields sellQty <= totalAsset, so a
+      // buy smaller than the sell outside the 1% band can never match.
+      if (buy.size < sellFill.size) continue;
       // For a larger designed holdback, require the engine's actual TP sizing
       // rule to reproduce the execution. A merely larger buy is insufficient.
       const tier = buy.bodyTier || sellFill.bodyTier;
@@ -236,9 +288,9 @@ const matchBuyForSell = (sellFill, buyFills, unavailable, sizer) => {
       const { sellQty } = sizer.calculateTakeProfitSize(buy.size, buy.price, sellFill.price, scale);
       if (Math.abs(sellQty - sellFill.size) > 1e-8) continue;
     }
-    if (!best || (sellFill.timestamp - buy.timestamp) < (sellFill.timestamp - best.timestamp)) best = buy;
+    return buy;
   }
-  return best;
+  return null;
 };
 
 /**
@@ -246,9 +298,10 @@ const matchBuyForSell = (sellFill, buyFills, unavailable, sizer) => {
  * (sells missing isBodyOwned, or with negative PnL/holdback).
  * @param {Parameters<typeof repairHistoricalFillAnnotations>[0]} deps - Startup repair dependencies
  * @param {Object[]} cycleFills - Current-cycle ledger rows
+ * @param {() => void} [onMutate] - Callback invoked whenever the ledger is mutated
  * @returns {number} annotation operations applied
  */
-const annotateBodySells = ({ fillLedger, positionState, config, logger, baseCurrency, exchange, roundAsset, mergeSnapshotTpOrderIds }, cycleFills) => {
+const annotateBodySells = ({ fillLedger, positionState, config, logger, baseCurrency, exchange, roundAsset, mergeSnapshotTpOrderIds }, cycleFills, onMutate) => {
   const liveBodies = positionState.celestialBodies || [];
   // Ownership is decided per ORDER, not per row: annotateFillsByOrderId writes
   // every row of an order, but a row ingested after an annotation carries none
@@ -298,6 +351,7 @@ const annotateBodySells = ({ fillLedger, positionState, config, logger, baseCurr
     .filter(([orderId]) => !skippedOrderIds.has(orderId))
     .flatMap(([, rows]) => rows), baseCurrency)
     .sort((a, b) => a.timestamp - b.timestamp);
+  if (sellsToAnnotate.length === 0) return 0;
   const buyFills = groupFillsByOrder(cycleFills.filter(f => f.side === 'buy'), baseCurrency);
   const sizer = createPositionSizer(exchange, config);
   const buysBySellId = new Map();
@@ -306,6 +360,8 @@ const annotateBodySells = ({ fillLedger, positionState, config, logger, baseCurr
     if (!buysBySellId.has(buy.sellOrderId)) buysBySellId.set(buy.sellOrderId, []);
     buysBySellId.get(buy.sellOrderId).push(buy);
   }
+  /** @type {typeof buyFills|null} */
+  let candidateBuys = null;
   const rejectedSellOrderIds = [];
   let annotatedCount = 0;
 
@@ -317,7 +373,8 @@ const annotateBodySells = ({ fillLedger, positionState, config, logger, baseCurr
     if (matchingBuys) {
       if (matchingBuys.some(b => unavailableBuyOrderIds.has(b.orderId) || b.timestamp >= sellFill.timestamp)) continue;
     } else {
-      const buy = matchBuyForSell(sellFill, buyFills, unavailableBuyOrderIds, sizer);
+      if (!candidateBuys) candidateBuys = buildCandidateBuys(buyFills, unavailableBuyOrderIds);
+      const buy = matchBuyForSell(sellFill, candidateBuys, unavailableBuyOrderIds, sizer);
       if (!buy) continue;
       matchingBuys = [buy];
     }
@@ -344,10 +401,12 @@ const annotateBodySells = ({ fillLedger, positionState, config, logger, baseCurr
         bodyHoldbackAsset: holdbackAsset,
         bodyPnl: pnl,
         holdbackCostCharged: true,
-      });
+      }, { skipPersist: true });
+      onMutate?.();
       for (const buy of matchingBuys) {
         unavailableBuyOrderIds.add(buy.orderId);
-        fillLedger.annotateFillsByOrderId(buy.orderId, { isBodyOwned: true, sellOrderId: sellFill.orderId });
+        fillLedger.annotateFillsByOrderId(buy.orderId, { isBodyOwned: true, sellOrderId: sellFill.orderId }, { skipPersist: true });
+        onMutate?.();
       }
       annotatedCount += 1 + matchingBuys.length;
       logger.info(`🔧 [${exchange}] Annotated body sell: ${sellFill.orderId.slice(0, 8)} PnL=$${pnl.toFixed(4)}, holdback=${holdbackAsset.toFixed(8)} ${baseCurrency}`);
@@ -368,7 +427,7 @@ const annotateBodySells = ({ fillLedger, positionState, config, logger, baseCurr
  * current one). Only fills within the current cycle's timeframe move.
  * @returns {number} fills moved
  */
-const moveRecoveredCycleFills = ({ fillLedger, logger, exchange }, currentCycleId) => {
+const moveRecoveredCycleFills = ({ fillLedger, logger, exchange }, currentCycleId, onMutate) => {
   const currentCycleFills = fillLedger.getCurrentCycleFills();
   const cycleStartTs = currentCycleFills.length > 0
     ? Math.min(...currentCycleFills.map(f => f.timestamp))
@@ -379,6 +438,7 @@ const moveRecoveredCycleFills = ({ fillLedger, logger, exchange }, currentCycleI
       && fill.cycleId !== currentCycleId && fill.timestamp >= cycleStartTs) {
       const oldCycleId = fill.cycleId;
       fillLedger.updateFillCycleId(fill.tradeId, currentCycleId);
+      onMutate?.();
       movedCount++;
       logger.info(`🔧 [${exchange}] Moved fill ${fill.tradeId.slice(0, 8)} from ${oldCycleId} to ${currentCycleId}`);
     }
@@ -416,13 +476,19 @@ const repairHistoricalFillAnnotations = (deps) => {
   if (!currentCycleId) return;
   const cycleFills = fillLedger.getCurrentCycleFills();
 
-  // Orphan recovery is counted separately in its own log line, not in the annotated total.
-  const orphanRecovered = recoverOrphanBuys(deps, cycleFills);
-  const annotatedCount = annotateBodyBuyFills(positionState, fillLedger, cycleFills)
-    + annotateBodySells(deps, cycleFills)
-    + moveRecoveredCycleFills(deps, currentCycleId);
-
-  if (orphanRecovered > 0 || annotatedCount > 0) fillLedger.persist();
+  let orphanRecovered = 0;
+  let annotatedCount = 0;
+  let mutated = false;
+  const markMutated = () => { mutated = true; };
+  try {
+    // Orphan recovery is counted separately in its own log line, not in the annotated total.
+    orphanRecovered = recoverOrphanBuys(deps, cycleFills, markMutated);
+    annotatedCount = annotateBodyBuyFills(positionState, fillLedger, cycleFills, markMutated)
+      + annotateBodySells(deps, cycleFills, markMutated)
+      + moveRecoveredCycleFills(deps, currentCycleId, markMutated);
+  } finally {
+    if (mutated || orphanRecovered > 0 || annotatedCount > 0) fillLedger.persist();
+  }
   if (annotatedCount > 0) {
     logger.info(`🔧 [${exchange}] Annotated ${annotatedCount} satellite fills for correct tracking`);
   }
