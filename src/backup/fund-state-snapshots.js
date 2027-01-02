@@ -422,7 +422,8 @@ const snapshotManifestSizeBytesAsync = async (snapshotDir, funds) => {
 };
 
 /**
- * @typedef {{snapshotId: string, createdAt: string, scope: FundStateSnapshotScope, funds: Array<{exchange: string, pair: string, files: string[]}>, placementIntentsCaptured: boolean, sizeBytes: number}} SnapshotListingEntry
+ * @typedef {'verified' | 'manifest-only' | 'invalid'} SnapshotVerificationStatus
+ * @typedef {{snapshotId: string, createdAt: string, scope: FundStateSnapshotScope, funds: Array<{exchange: string, pair: string, files: string[]}>, placementIntentsCaptured: boolean, sizeBytes: number, verificationStatus: SnapshotVerificationStatus, verificationError?: string, verifiedAt?: string}} SnapshotListingEntry
  */
 
 /**
@@ -446,6 +447,17 @@ const snapshotListingCache = new Map();
  * @type {Map<string, {key: string, entry: SnapshotListingEntry}>}
  */
 const manifestSnapshotListingCache = new Map();
+
+/**
+ * Records snapshots that failed strict deep validation (e.g. during preview,
+ * restore preflight, restore, or pruning) keyed by `snapshotDir` and tied to
+ * the `baseKey` observed at failure time. Consulted by lightweight listings so
+ * subsequent refreshes reflect known invalid snapshots without adding per-fund
+ * I/O to `GET /api/backups`. Cleared when `baseKey` changes, when the snapshot
+ * disappears, or when a subsequent strict validation succeeds.
+ * @type {Map<string, {key: string, error: string, inspectedAt: string}>}
+ */
+const invalidSnapshotEvidence = new Map();
 
 /** In-flight async cold-cache deep validations keyed by `${snapshotDir}:${key}`. */
 const pendingSnapshotListing = new Map();
@@ -512,6 +524,55 @@ const snapshotContentsKeyAsync = async (snapshotDir, funds) => {
 };
 
 /**
+ * Record a strict deep-validation failure for `snapshotDir` and evict its
+ * cached listing entries so subsequent lightweight listings drop snapshots
+ * with missing files and mark in-place corrupted snapshots as `'invalid'`.
+ * @param {string} snapshotDir
+ * @param {string} error
+ * @param {string} [inspectedAt]
+ */
+const recordInvalidSnapshotEvidenceAsync = async (snapshotDir, error, inspectedAt = new Date().toISOString()) => {
+  snapshotListingCache.delete(snapshotDir);
+  manifestSnapshotListingCache.delete(snapshotDir);
+  try {
+    const key = await snapshotBaseKeyAsync(snapshotDir);
+    invalidSnapshotEvidence.set(snapshotDir, { key, error, inspectedAt });
+  } catch (_error) {
+    invalidSnapshotEvidence.delete(snapshotDir);
+  }
+};
+
+/**
+ * Clear any recorded invalid-validation evidence for `snapshotDir`.
+ * @param {string} snapshotDir
+ */
+const clearInvalidSnapshotEvidence = (snapshotDir) => {
+  invalidSnapshotEvidence.delete(snapshotDir);
+};
+
+/**
+ * Decorate a lightweight manifest listing entry with any recorded strict
+ * validation failure matching `baseKey`.
+ * @param {string} snapshotDir
+ * @param {string} baseKey
+ * @param {SnapshotListingEntry} entry
+ * @returns {SnapshotListingEntry}
+ */
+const withManifestVerificationStatus = (snapshotDir, baseKey, entry) => {
+  const evidence = invalidSnapshotEvidence.get(snapshotDir);
+  if (evidence && evidence.key === baseKey) {
+    return {
+      ...entry,
+      verificationStatus: 'invalid',
+      verificationError: evidence.error,
+      verifiedAt: evidence.inspectedAt,
+    };
+  }
+  if (evidence) invalidSnapshotEvidence.delete(snapshotDir);
+  return entry;
+};
+
+/**
  * Remove cache entries under `fundStateBackupsDir` that no longer exist on disk.
  * @param {string} fundStateBackupsDir
  * @param {string[]} names
@@ -519,7 +580,7 @@ const snapshotContentsKeyAsync = async (snapshotDir, funds) => {
 const evictStaleSnapshotCacheEntries = (fundStateBackupsDir, names) => {
   const live = new Set(names.map((name) => path.join(fundStateBackupsDir, name)));
   const prefix = fundStateBackupsDir + path.sep;
-  for (const cache of [snapshotListingCache, manifestSnapshotListingCache]) {
+  for (const cache of [snapshotListingCache, manifestSnapshotListingCache, invalidSnapshotEvidence]) {
     for (const dir of cache.keys()) {
       if (dir.startsWith(prefix) && !live.has(dir)) cache.delete(dir);
     }
@@ -539,6 +600,7 @@ const buildManifestSnapshotListingAsync = async (snapshotDir, name) => {
       // Snapshots from before intents were captured cannot recover them.
       placementIntentsCaptured: manifest.placementIntentsCaptured === true,
       sizeBytes: await snapshotManifestSizeBytesAsync(snapshotDir, manifest.funds),
+      verificationStatus: /** @type {const} */ ('manifest-only'),
     };
   } catch (_error) {
     return null; // A snapshot or declared file may disappear or be invalid while listed.
@@ -560,10 +622,11 @@ const getCachedManifestSnapshotListingAsync = async (snapshotDir, name) => {
     baseKey = await snapshotBaseKeyAsync(snapshotDir);
   } catch (_error) {
     manifestSnapshotListingCache.delete(snapshotDir);
+    invalidSnapshotEvidence.delete(snapshotDir);
     return null; // Missing/unreadable manifest: not a usable snapshot.
   }
   const hit = manifestSnapshotListingCache.get(snapshotDir);
-  if (hit?.key === baseKey) return hit.entry;
+  if (hit?.key === baseKey) return withManifestVerificationStatus(snapshotDir, baseKey, hit.entry);
 
   const pendingKey = `${snapshotDir}:${baseKey}`;
   if (!pendingManifestSnapshotListing.has(pendingKey)) {
@@ -571,17 +634,19 @@ const getCachedManifestSnapshotListingAsync = async (snapshotDir, name) => {
       .then(async (built) => {
         if (!built) {
           manifestSnapshotListingCache.delete(snapshotDir);
+          invalidSnapshotEvidence.delete(snapshotDir);
           return null;
         }
         try {
           const currentBaseKey = await snapshotBaseKeyAsync(snapshotDir);
           if (currentBaseKey === baseKey) {
             manifestSnapshotListingCache.set(snapshotDir, { key: baseKey, entry: built });
-          } else {
-            manifestSnapshotListingCache.delete(snapshotDir);
+            return withManifestVerificationStatus(snapshotDir, baseKey, built);
           }
+          manifestSnapshotListingCache.delete(snapshotDir);
         } catch (_error) {
           manifestSnapshotListingCache.delete(snapshotDir);
+          invalidSnapshotEvidence.delete(snapshotDir);
           return null;
         }
         return built;
@@ -605,6 +670,7 @@ const buildSnapshotListingAsync = async (snapshotDir, name) => {
       // Snapshots from before intents were captured cannot recover them.
       placementIntentsCaptured: manifest.placementIntentsCaptured === true,
       sizeBytes: await directorySizeBytesAsync(snapshotDir),
+      verificationStatus: /** @type {const} */ ('verified'),
     };
   } catch (_error) {
     return null; // A snapshot may disappear while it is being listed.
@@ -695,7 +761,7 @@ const newestSnapshotFirst = (a, b) => Date.parse(b.createdAt) - Date.parse(a.cre
  * and manifest-declared file sizes without reading per-fund accounting files,
  * and keys the cache on `snapshotBaseKeyAsync`.
  * @param {{paths?: {dataDir?: string, baseConfigFile?: string}, cached?: boolean, lightweight?: boolean}} [options]
- * @returns {Promise<Array<{snapshotId: string, createdAt: string, scope: FundStateSnapshotScope, funds: Array<Object>, placementIntentsCaptured: boolean, sizeBytes: number}>>}
+ * @returns {Promise<Array<SnapshotListingEntry>>}
  */
 const listFundStateBackupsAsync = async ({ paths: pathOverrides, cached = false, lightweight = false } = {}) => {
   const paths = resolvePaths(pathOverrides);
@@ -850,8 +916,7 @@ const pruneFundStateBackupsAsync = async (maxBackups, { paths: pathOverrides, sc
     const targetDir = path.join(paths.fundStateBackupsDir, backup.snapshotId);
     const verified = await validateFundStateSnapshotAsync(targetDir, backup.snapshotId);
     if (!verified.ok) {
-      snapshotListingCache.delete(targetDir);
-      manifestSnapshotListingCache.delete(targetDir);
+      await recordInvalidSnapshotEvidenceAsync(targetDir, verified.error);
       validCount--;
       continue;
     }
@@ -862,12 +927,14 @@ const pruneFundStateBackupsAsync = async (maxBackups, { paths: pathOverrides, sc
       // snapshot in `remaining` only if it still validates. Older snapshots behind it still get pruned.
       snapshotListingCache.delete(targetDir);
       manifestSnapshotListingCache.delete(targetDir);
+      invalidSnapshotEvidence.delete(targetDir);
       pruneLogger.error(`🗑️ Could not prune fund-state snapshot ${targetDir}: ${err.message}`, { snapshotId: backup.snapshotId });
       if (!(await validateFundStateSnapshotAsync(targetDir, backup.snapshotId)).ok) validCount--;
       continue;
     }
     snapshotListingCache.delete(targetDir);
     manifestSnapshotListingCache.delete(targetDir);
+    invalidSnapshotEvidence.delete(targetDir);
     pruned++;
   }
   return { pruned, remaining: validCount - pruned };
@@ -1045,7 +1112,7 @@ const finalizeFundStateBackupAsync = async (snapshot) => {
   }
 
   const sizeBytes = await directorySizeBytesAsync(publishedPath);
-  const entry = {
+  const baseEntry = {
     snapshotId,
     createdAt,
     scope,
@@ -1053,11 +1120,19 @@ const finalizeFundStateBackupAsync = async (snapshot) => {
     placementIntentsCaptured: true,
     sizeBytes,
   };
+  clearInvalidSnapshotEvidence(publishedPath);
   try {
     const key = await snapshotBaseKeyAsync(publishedPath);
     const contentsKey = await snapshotContentsKeyAsync(publishedPath, funds);
-    snapshotListingCache.set(publishedPath, { key, contentsKey, entry });
-    manifestSnapshotListingCache.set(publishedPath, { key, entry });
+    snapshotListingCache.set(publishedPath, {
+      key,
+      contentsKey,
+      entry: { ...baseEntry, verificationStatus: 'verified' },
+    });
+    manifestSnapshotListingCache.set(publishedPath, {
+      key,
+      entry: { ...baseEntry, verificationStatus: 'manifest-only' },
+    });
   } catch (_error) {
     // Best-effort cache seed; next listing will validate from disk.
   }
@@ -1091,18 +1166,35 @@ const resolveFundStateSnapshotAsync = async (snapshotId, exchange, pair, paths) 
   try {
     stat = await fs.promises.lstat(snapshotDir);
   } catch (error) {
-    return { ok: false, error: error?.code === 'ENOENT' ? 'Fund-state snapshot not found' : error.message };
+    if (error?.code === 'ENOENT') {
+      snapshotListingCache.delete(snapshotDir);
+      manifestSnapshotListingCache.delete(snapshotDir);
+      clearInvalidSnapshotEvidence(snapshotDir);
+      return { ok: false, error: 'Fund-state snapshot not found' };
+    }
+    return { ok: false, error: error.message };
   }
-  if (!stat.isDirectory()) return { ok: false, error: 'Fund-state snapshot is invalid' };
+  if (!stat.isDirectory()) {
+    await recordInvalidSnapshotEvidenceAsync(snapshotDir, 'Fund-state snapshot is invalid');
+    return { ok: false, error: 'Fund-state snapshot is invalid' };
+  }
 
   const parsed = await validateFundStateSnapshotAsync(snapshotDir, snapshotId);
-  if (!parsed.ok) return { ok: false, error: parsed.error };
+  if (!parsed.ok) {
+    await recordInvalidSnapshotEvidenceAsync(snapshotDir, parsed.error);
+    return { ok: false, error: parsed.error };
+  }
   const fund = parsed.manifest.funds.find((entry) => entry.exchange === exchange && entry.pair === pair);
   if (!fund) {
     return { ok: false, error: `Snapshot does not contain state for ${exchange}/${pair}` };
   }
   const compatible = await checkPersistedPayloadsAsync(snapshotDir, fund.files.map((name) => `${exchange}/${pair}/${name}`));
-  if (!compatible.ok) return { ok: false, error: `Fund-state snapshot is not restorable: ${compatible.error}. No files were changed.` };
+  if (!compatible.ok) {
+    const error = `Fund-state snapshot is not restorable: ${compatible.error}. No files were changed.`;
+    await recordInvalidSnapshotEvidenceAsync(snapshotDir, error);
+    return { ok: false, error };
+  }
+  clearInvalidSnapshotEvidence(snapshotDir);
   return { ok: true, snapshotDir, files: fund.files, manifest: parsed.manifest };
 };
 
@@ -1443,6 +1535,7 @@ const inspectFundStateSnapshotDiffAsync = async (snapshotId, exchange, pair, { p
   try {
     const stat = await fs.promises.lstat(snapshotDir);
     if (!stat.isDirectory()) {
+      await recordInvalidSnapshotEvidenceAsync(snapshotDir, 'Fund-state snapshot is invalid', inspectedAt);
       return {
         success: true,
         snapshotId,
@@ -1462,6 +1555,9 @@ const inspectFundStateSnapshotDiffAsync = async (snapshotId, exchange, pair, { p
     }
   } catch (error) {
     if (error?.code === 'ENOENT') {
+      snapshotListingCache.delete(snapshotDir);
+      manifestSnapshotListingCache.delete(snapshotDir);
+      clearInvalidSnapshotEvidence(snapshotDir);
       return { success: false, code: 'snapshot-not-found', error: 'Fund-state snapshot not found' };
     }
     return { success: false, code: 'snapshot-unreadable', error: error.message };

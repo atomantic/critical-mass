@@ -1640,10 +1640,110 @@ describe('lightweight manifest-driven backup listing', () => {
       'warm lightweight listing must not lstat per-fund accounting files',
     );
 
-    // Response shape, ordering, and sizeBytes must match deep listing for healthy snapshots.
+    // Response shape, ordering, and sizeBytes must match deep listing for healthy snapshots,
+    // differing only in verificationStatus ('manifest-only' vs 'verified').
     t.mock.restoreAll();
     const deepListed = await listFundStateBackupsAsync({ paths: fixturePaths });
-    assert.deepEqual(warmListed, deepListed);
+    assert.equal(warmListed.every((entry) => entry.verificationStatus === 'manifest-only'), true);
+    assert.equal(deepListed.every((entry) => entry.verificationStatus === 'verified'), true);
+    assert.deepEqual(
+      warmListed.map(({ verificationStatus: _v, ...rest }) => rest),
+      deepListed.map(({ verificationStatus: _v, ...rest }) => rest),
+    );
+  });
+
+  it('marks snapshots invalid in lightweight listings after a rejected preview, preserves 2-lstat warm caching, clears after repair, and drops missing-file snapshots', async (t) => {
+    const { fixturePaths, snapshotsDir } = makeLightweightFixture(t, { pairs: ['BTC-USDC'] });
+    const older = await createFundStateBackupAsync({
+      paths: fixturePaths,
+      now: new Date('2026-10-01T00:00:00.000Z'),
+      maxBackups: 10,
+    });
+    const newer = await createFundStateBackupAsync({
+      paths: fixturePaths,
+      now: new Date('2026-10-02T00:00:00.000Z'),
+      maxBackups: 10,
+    });
+    assert.equal(older.success, true, older.error);
+    assert.equal(newer.success, true, newer.error);
+
+    // Initial lightweight listing reports manifest-only status on both snapshots.
+    const initial = await listFundStateBackupsAsync({ paths: fixturePaths, cached: true, lightweight: true });
+    assert.deepEqual(
+      initial.map((e) => ({ id: e.snapshotId, status: e.verificationStatus })),
+      [
+        { id: newer.snapshotId, status: 'manifest-only' },
+        { id: older.snapshotId, status: 'manifest-only' },
+      ],
+    );
+
+    // Corrupt newer snapshot's fill-ledger.json in place without changing manifest/dir metadata.
+    const newerLedger = path.join(snapshotsDir, newer.snapshotId, 'coinbase', 'BTC-USDC', 'fill-ledger.json');
+    const originalLedger = fs.readFileSync(newerLedger, 'utf8');
+    fs.writeFileSync(newerLedger, '{corrupt ledger');
+
+    // Strict preview fails closed and records invalid evidence for newer.
+    const failedPreview = await inspectFundStateSnapshotDiffAsync(newer.snapshotId, 'coinbase', 'BTC-USDC', { paths: fixturePaths });
+    assert.equal(failedPreview.success, true);
+    assert.equal(failedPreview.restorable, false);
+    assert.equal(failedPreview.blocked?.code, 'snapshot-invalid');
+
+    // Refreshing lightweight listing reflects the known invalid preview on newer without affecting older.
+    const afterFailedPreview = await listFundStateBackupsAsync({ paths: fixturePaths, cached: true, lightweight: true });
+    const newerEntry = afterFailedPreview.find((e) => e.snapshotId === newer.snapshotId);
+    const olderEntry = afterFailedPreview.find((e) => e.snapshotId === older.snapshotId);
+    assert.equal(newerEntry?.verificationStatus, 'invalid');
+    assert.match(newerEntry?.verificationError || '', /incomplete or invalid|not restorable/i);
+    assert.equal(typeof newerEntry?.verifiedAt, 'string');
+    assert.equal(olderEntry?.verificationStatus, 'manifest-only');
+    assert.equal(olderEntry?.verificationError, undefined);
+
+    // Subsequent warm refresh stays cheap (2 lstat per snapshot, 0 opens/reads) and keeps invalid status.
+    const openedFiles = [];
+    const readFiles = [];
+    const lstatTargets = [];
+    const origOpen = fs.promises.open;
+    const origReadFile = fs.promises.readFile;
+    const origLstat = fs.promises.lstat;
+    t.mock.method(fs.promises, 'open', async (file, ...args) => {
+      openedFiles.push(String(file));
+      return origOpen.call(fs.promises, file, ...args);
+    });
+    t.mock.method(fs.promises, 'readFile', async (file, ...args) => {
+      readFiles.push(String(file));
+      return origReadFile.call(fs.promises, file, ...args);
+    });
+    t.mock.method(fs.promises, 'lstat', async (target, ...args) => {
+      lstatTargets.push(String(target));
+      return origLstat.call(fs.promises, target, ...args);
+    });
+    const warmAfterFailedPreview = await listFundStateBackupsAsync({ paths: fixturePaths, cached: true, lightweight: true });
+    assert.equal(warmAfterFailedPreview.find((e) => e.snapshotId === newer.snapshotId)?.verificationStatus, 'invalid');
+    assert.equal(openedFiles.length, 0);
+    assert.equal(readFiles.length, 0);
+    assert.equal(lstatTargets.length, 4);
+    t.mock.restoreAll();
+
+    // Repairing the file and re-running strict preview clears the invalid evidence.
+    fs.writeFileSync(newerLedger, originalLedger);
+    const repairedPreview = await inspectFundStateSnapshotDiffAsync(newer.snapshotId, 'coinbase', 'BTC-USDC', { paths: fixturePaths });
+    assert.equal(repairedPreview.success, true);
+    assert.equal(repairedPreview.restorable, true);
+    assert.equal(repairedPreview.blocked, null);
+
+    const afterRepair = await listFundStateBackupsAsync({ paths: fixturePaths, cached: true, lightweight: true });
+    assert.equal(afterRepair.find((e) => e.snapshotId === newer.snapshotId)?.verificationStatus, 'manifest-only');
+    assert.equal(afterRepair.find((e) => e.snapshotId === newer.snapshotId)?.verificationError, undefined);
+
+    // Deleting a nested accounting file while warm-cached, then rejecting via preview, drops it on refresh.
+    fs.unlinkSync(newerLedger);
+    const missingPreview = await inspectFundStateSnapshotDiffAsync(newer.snapshotId, 'coinbase', 'BTC-USDC', { paths: fixturePaths });
+    assert.equal(missingPreview.success, true);
+    assert.equal(missingPreview.restorable, false);
+    assert.equal(missingPreview.blocked?.code, 'snapshot-invalid');
+
+    const afterMissing = await listFundStateBackupsAsync({ paths: fixturePaths, cached: true, lightweight: true });
+    assert.deepEqual(afterMissing.map((e) => e.snapshotId), [older.snapshotId]);
   });
 
   it('deduplicates concurrent cold lightweight listing requests and bounds snapshot concurrency', async (t) => {

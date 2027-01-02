@@ -82,6 +82,28 @@ function fundRestoreLabel(exchange, pair, snapshotId) {
   return `Restore fund state for ${fundKeyOf(exchange, pair)} from ${snapshotId}`
 }
 
+function fundInspectInvalidLabel(exchange, pair, snapshotId) {
+  return `Inspect invalid snapshot ${snapshotId} for ${fundKeyOf(exchange, pair)}`
+}
+
+function SnapshotVerificationBadge({ status }) {
+  if (status === 'invalid') {
+    return (
+      <StatusBadge tone="closed" appearance="soft" size="compact">
+        Invalid
+      </StatusBadge>
+    )
+  }
+  if (status === 'manifest-only') {
+    return (
+      <StatusBadge tone="muted" appearance="soft" size="compact">
+        Manifest only
+      </StatusBadge>
+    )
+  }
+  return null
+}
+
 const LOCK_ICON = (
   <svg
     aria-hidden="true"
@@ -654,6 +676,9 @@ function BackupRestore() {
           createdAt: snapshot.createdAt,
           snapshotSizeBytes: snapshot.sizeBytes || 0,
           placementIntentsCaptured: snapshot.placementIntentsCaptured,
+          verificationStatus: snapshot.verificationStatus,
+          verificationError: snapshot.verificationError,
+          verifiedAt: snapshot.verifiedAt,
           fileCount,
         })
         group.totalFiles += fileCount
@@ -752,6 +777,40 @@ function BackupRestore() {
     const result = await apiGet(fundStatePreviewUrl, options)
     return { ...result, ok: result.ok && result.data?.success }
   }, { key: fundStatePreviewUrl, enabled: Boolean(fundStateRestoreConfirm), errorMessage: 'Request failed' })
+
+  // Reflect strict preview verification outcomes on the affected snapshot row
+  // immediately without waiting for a full listing reload.
+  useEffect(() => {
+    const targetSnapshotId = fundStateRestoreConfirm?.snapshotId
+    if (!targetSnapshotId || !fundStatePreview || fundStatePreview.snapshotId !== targetSnapshotId) return
+    const isInvalid = fundStatePreview.blocked?.code === 'snapshot-invalid'
+    const nextError = isInvalid ? (fundStatePreview.blocked?.error || 'Fund-state snapshot is invalid') : undefined
+    const nextVerifiedAt = isInvalid ? fundStatePreview.inspectedAt : undefined
+    setData(previous => {
+      if (!previous?.fundStateBackups) return previous
+      let changed = false
+      const nextBackups = previous.fundStateBackups.map(snapshot => {
+        if (snapshot.snapshotId !== targetSnapshotId) return snapshot
+        if (isInvalid) {
+          if (snapshot.verificationStatus === 'invalid' && snapshot.verificationError === nextError) return snapshot
+          changed = true
+          return {
+            ...snapshot,
+            verificationStatus: 'invalid',
+            verificationError: nextError,
+            verifiedAt: nextVerifiedAt,
+          }
+        }
+        if (snapshot.verificationStatus === 'invalid') {
+          changed = true
+          const { verificationError: _err, verifiedAt: _at, ...rest } = snapshot
+          return { ...rest, verificationStatus: 'manifest-only' }
+        }
+        return snapshot
+      })
+      return changed ? { ...previous, fundStateBackups: nextBackups } : previous
+    })
+  }, [fundStatePreview, fundStateRestoreConfirm?.snapshotId, setData])
 
   const saveConfig = async config => {
     const result = await apiPut('/api/backups/config', config)
@@ -1028,15 +1087,27 @@ function BackupRestore() {
     || fundStatePreview.restorable === false
     || Boolean(fundStatePreview.blocked)
 
+  const invalidSnapshotCount = useMemo(
+    () => fundStateBackups.filter(snapshot => snapshot.verificationStatus === 'invalid').length,
+    [fundStateBackups],
+  )
+  const availableSnapshotCount = fundStateBackups.length - invalidSnapshotCount
+  const hasManifestOnlySnapshots = useMemo(
+    () => fundStateBackups.some(snapshot => snapshot.verificationStatus === 'manifest-only'),
+    [fundStateBackups],
+  )
+
   const workspaceTabs = useMemo(() => [
     {
       id: 'snapshots',
       label: 'Fund-State Snapshots',
       badge: {
-        count: fundStateBackups.length,
-        label: String(fundStateBackups.length),
-        tone: 'info',
-        ariaLabel: plural(fundStateBackups.length, 'fund-state snapshot'),
+        count: availableSnapshotCount,
+        label: String(availableSnapshotCount),
+        tone: invalidSnapshotCount > 0 ? 'warning' : 'info',
+        ariaLabel: invalidSnapshotCount > 0
+          ? `${plural(availableSnapshotCount, 'available fund-state snapshot')}, ${plural(invalidSnapshotCount, 'invalid snapshot')}`
+          : plural(availableSnapshotCount, 'fund-state snapshot'),
       },
     },
     {
@@ -1056,7 +1127,7 @@ function BackupRestore() {
         ? { label: 'Unsaved', tone: 'warning', ariaLabel: 'Unsaved settings changes' }
         : undefined,
     },
-  ], [fundStateBackups.length, backups.length, dirty])
+  ], [availableSnapshotCount, invalidSnapshotCount, backups.length, dirty])
 
   // The full-page screens are only for a page with no data yet, so a reload
   // never unmounts the page in the middle of an action.
@@ -1404,6 +1475,12 @@ function BackupRestore() {
               </div>
             )}
 
+            {fundStateBackups.length > 0 && hasManifestOnlySnapshots && (
+              <div className="px-4 sm:px-6 py-2 text-xs text-gray-400 border-b border-gray-700/60 bg-gray-900/20">
+                Listed from snapshot manifests. Accounting payloads are verified when you open Restore.
+              </div>
+            )}
+
             {fundStateBackups.length === 0 ? (
               <div className="px-4 sm:px-6 py-6 flex flex-wrap items-center justify-between gap-3">
                 <p className="text-gray-400 text-sm">
@@ -1456,105 +1533,147 @@ function BackupRestore() {
               <>
                 <div className="divide-y divide-gray-700/80">
                   {groupBy === 'time'
-                    ? visibleSnapshotRows.map(snapshot => (
-                      <CollapsibleSection
-                        key={snapshot.snapshotId}
-                        as="button"
-                        defaultOpen={false}
-                        className=""
-                        summaryClassName="min-h-11 px-4 sm:px-6 py-3 text-sm hover:bg-gray-700/40"
-                        contentClassName="px-4 sm:px-6 pb-3.5 pt-2 bg-gray-900/40 border-t border-gray-700/50 space-y-2"
-                        title={(
-                          <span className="font-mono text-xs sm:text-sm text-gray-200 break-all">
-                            {snapshot.snapshotId}
-                            <span className="text-gray-400 font-normal">
-                              {' · '}{formatDateTime(snapshot.createdAt, 'local')}
-                              {' · '}{formatBytes(snapshot.sizeBytes)}{selectedFund ? ' (whole snapshot)' : ''}
-                              {' · '}{plural(snapshot.totalFiles, 'file')}
-                              {' · '}{selectedFund ? plural(snapshot.funds.length, 'matching fund') : plural(snapshot.funds.length, 'fund')}
-                            </span>
-                          </span>
-                        )}
-                      >
-                        {snapshot.funds.map(fund => (
-                          <div
-                            key={`${snapshot.snapshotId}:${fund.exchange}:${fund.pair}`}
-                            className="flex flex-wrap items-center justify-between gap-3 py-2 px-3 rounded-lg bg-gray-900/80 border border-gray-700/70 text-xs"
-                          >
-                            <div className="flex flex-wrap items-center gap-2 font-mono text-gray-300">
-                              <FundLink
-                                to={fundDashboardPath(fund.exchange, fund.pair)}
-                                className="text-blue-400 hover:text-blue-300 hover:underline"
-                              >
-                                {fundLabelOf(fund.exchange, fund.pair)}
-                              </FundLink>
-                              <span className="text-gray-400">{plural(fund.files.length, 'file')}</span>
-                            </div>
-                            <Button
-                              variant="warning"
-                              size="compact"
-                              className="font-medium"
-                              onClick={() => handleRestoreFundState(snapshot.snapshotId, fund.exchange, fund.pair, snapshot.placementIntentsCaptured)}
-                              disabled={backupActionBusy}
-                              aria-label={fundRestoreLabel(fund.exchange, fund.pair, snapshot.snapshotId)}
-                            >
-                              Restore Fund State
-                            </Button>
-                          </div>
-                        ))}
-                      </CollapsibleSection>
-                    ))
-                    : visibleSnapshotRows.map(group => (
-                      <CollapsibleSection
-                        key={`fund:${group.key}`}
-                        as="button"
-                        defaultOpen={false}
-                        className=""
-                        summaryClassName="min-h-11 px-4 sm:px-6 py-3 text-sm hover:bg-gray-700/40"
-                        contentClassName="px-4 sm:px-6 pb-3.5 pt-2 bg-gray-900/40 border-t border-gray-700/50 space-y-2"
-                        leading={(
-                          <FundLink
-                            to={fundDashboardPath(group.exchange, group.pair)}
-                            className="font-mono text-xs sm:text-sm text-blue-400 hover:text-blue-300 hover:underline"
-                          >
-                            {fundLabelOf(group.exchange, group.pair)}
-                          </FundLink>
-                        )}
-                        toggleLabel={`${fundLabelOf(group.exchange, group.pair)} · ${plural(group.entries.length, 'snapshot')} · ${plural(group.totalFiles, 'file')}`}
-                        title={(
-                          <span className="font-mono text-xs sm:text-sm text-gray-400 font-normal break-all">
-                            {'· '}{plural(group.entries.length, 'snapshot')}
-                            {' · '}{plural(group.totalFiles, 'file')}
-                          </span>
-                        )}
-                      >
-                        {group.entries.map(entry => (
-                          <div
-                            key={`${group.key}:${entry.snapshotId}`}
-                            className="flex flex-wrap items-center justify-between gap-3 py-2 px-3 rounded-lg bg-gray-900/80 border border-gray-700/70 text-xs"
-                          >
-                            <span className="font-mono text-gray-300">
-                              {entry.snapshotId}
-                              <span className="text-gray-400">
-                                {' · '}{formatDateTime(entry.createdAt, 'local')}
-                                {' · '}{plural(entry.fileCount, 'file')}
-                                {' · '}{formatBytes(entry.snapshotSizeBytes)} (whole snapshot)
+                    ? visibleSnapshotRows.map(snapshot => {
+                      const isInvalid = snapshot.verificationStatus === 'invalid'
+                      return (
+                        <CollapsibleSection
+                          key={snapshot.snapshotId}
+                          as="button"
+                          defaultOpen={false}
+                          className=""
+                          summaryClassName="min-h-11 px-4 sm:px-6 py-3 text-sm hover:bg-gray-700/40"
+                          contentClassName="px-4 sm:px-6 pb-3.5 pt-2 bg-gray-900/40 border-t border-gray-700/50 space-y-2"
+                          badge={<SnapshotVerificationBadge status={snapshot.verificationStatus} />}
+                          title={(
+                            <span className="font-mono text-xs sm:text-sm text-gray-200 break-all">
+                              {snapshot.snapshotId}
+                              <span className="text-gray-400 font-normal">
+                                {' · '}{formatDateTime(snapshot.createdAt, 'local')}
+                                {' · '}{formatBytes(snapshot.sizeBytes)}{selectedFund ? ' (whole snapshot)' : ''}
+                                {' · '}{plural(snapshot.totalFiles, 'file')}
+                                {' · '}{selectedFund ? plural(snapshot.funds.length, 'matching fund') : plural(snapshot.funds.length, 'fund')}
                               </span>
                             </span>
-                            <Button
-                              variant="warning"
-                              size="compact"
-                              className="font-medium"
-                              onClick={() => handleRestoreFundState(entry.snapshotId, group.exchange, group.pair, entry.placementIntentsCaptured)}
-                              disabled={backupActionBusy}
-                              aria-label={fundRestoreLabel(group.exchange, group.pair, entry.snapshotId)}
+                          )}
+                        >
+                          {isInvalid && (
+                            <StatusAlert tone="error" variant="inline" size="compact">
+                              Snapshot failed payload verification and cannot be restored.
+                              {snapshot.verificationError ? ` ${formatOperatorErrorText(snapshot.verificationError) || snapshot.verificationError}` : ''}
+                            </StatusAlert>
+                          )}
+                          {snapshot.funds.map(fund => (
+                            <div
+                              key={`${snapshot.snapshotId}:${fund.exchange}:${fund.pair}`}
+                              className={`flex flex-wrap items-center justify-between gap-3 py-2 px-3 rounded-lg border text-xs ${isInvalid ? 'bg-red-950/20 border-red-700/60' : 'bg-gray-900/80 border-gray-700/70'}`}
                             >
-                              Restore Fund State
-                            </Button>
-                          </div>
-                        ))}
-                      </CollapsibleSection>
-                    ))}
+                              <div className="flex flex-wrap items-center gap-2 font-mono text-gray-300">
+                                <FundLink
+                                  to={fundDashboardPath(fund.exchange, fund.pair)}
+                                  className="text-blue-400 hover:text-blue-300 hover:underline"
+                                >
+                                  {fundLabelOf(fund.exchange, fund.pair)}
+                                </FundLink>
+                                <span className="text-gray-400">{plural(fund.files.length, 'file')}</span>
+                              </div>
+                              <Button
+                                variant={isInvalid ? 'secondary' : 'warning'}
+                                size="compact"
+                                className="font-medium"
+                                onClick={() => handleRestoreFundState(snapshot.snapshotId, fund.exchange, fund.pair, snapshot.placementIntentsCaptured)}
+                                disabled={backupActionBusy}
+                                aria-label={isInvalid
+                                  ? fundInspectInvalidLabel(fund.exchange, fund.pair, snapshot.snapshotId)
+                                  : fundRestoreLabel(fund.exchange, fund.pair, snapshot.snapshotId)}
+                              >
+                                {isInvalid ? 'Inspect Snapshot' : 'Restore Fund State'}
+                              </Button>
+                            </div>
+                          ))}
+                        </CollapsibleSection>
+                      )
+                    })
+                    : visibleSnapshotRows.map(group => {
+                      const groupInvalidCount = group.entries.filter(entry => entry.verificationStatus === 'invalid').length
+                      const groupHasManifestOnly = group.entries.some(entry => entry.verificationStatus === 'manifest-only')
+                      const groupBadge = groupInvalidCount > 0
+                        ? (
+                          <StatusBadge tone="closed" appearance="soft" size="compact">
+                            {plural(groupInvalidCount, 'invalid')}
+                          </StatusBadge>
+                        )
+                        : groupHasManifestOnly
+                          ? <SnapshotVerificationBadge status="manifest-only" />
+                          : null
+                      return (
+                        <CollapsibleSection
+                          key={`fund:${group.key}`}
+                          as="button"
+                          defaultOpen={false}
+                          className=""
+                          summaryClassName="min-h-11 px-4 sm:px-6 py-3 text-sm hover:bg-gray-700/40"
+                          contentClassName="px-4 sm:px-6 pb-3.5 pt-2 bg-gray-900/40 border-t border-gray-700/50 space-y-2"
+                          leading={(
+                            <FundLink
+                              to={fundDashboardPath(group.exchange, group.pair)}
+                              className="font-mono text-xs sm:text-sm text-blue-400 hover:text-blue-300 hover:underline"
+                            >
+                              {fundLabelOf(group.exchange, group.pair)}
+                            </FundLink>
+                          )}
+                          toggleLabel={`${fundLabelOf(group.exchange, group.pair)} · ${plural(group.entries.length, 'snapshot')} · ${plural(group.totalFiles, 'file')}`}
+                          badge={groupBadge}
+                          title={(
+                            <span className="font-mono text-xs sm:text-sm text-gray-400 font-normal break-all">
+                              {'· '}{plural(group.entries.length, 'snapshot')}
+                              {' · '}{plural(group.totalFiles, 'file')}
+                            </span>
+                          )}
+                        >
+                          {group.entries.map(entry => {
+                            const isInvalid = entry.verificationStatus === 'invalid'
+                            return (
+                              <div
+                                key={`${group.key}:${entry.snapshotId}`}
+                                className={`flex flex-wrap items-center justify-between gap-3 py-2 px-3 rounded-lg border text-xs ${isInvalid ? 'bg-red-950/20 border-red-700/60' : 'bg-gray-900/80 border-gray-700/70'}`}
+                              >
+                                <div className="min-w-0 space-y-1">
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <span className="font-mono text-gray-300">
+                                      {entry.snapshotId}
+                                      <span className="text-gray-400">
+                                        {' · '}{formatDateTime(entry.createdAt, 'local')}
+                                        {' · '}{plural(entry.fileCount, 'file')}
+                                        {' · '}{formatBytes(entry.snapshotSizeBytes)} (whole snapshot)
+                                      </span>
+                                    </span>
+                                    <SnapshotVerificationBadge status={entry.verificationStatus} />
+                                  </div>
+                                  {isInvalid && (
+                                    <p className="text-red-300">
+                                      Snapshot failed payload verification and cannot be restored.
+                                      {entry.verificationError ? ` ${formatOperatorErrorText(entry.verificationError) || entry.verificationError}` : ''}
+                                    </p>
+                                  )}
+                                </div>
+                                <Button
+                                  variant={isInvalid ? 'secondary' : 'warning'}
+                                  size="compact"
+                                  className="font-medium"
+                                  onClick={() => handleRestoreFundState(entry.snapshotId, group.exchange, group.pair, entry.placementIntentsCaptured)}
+                                  disabled={backupActionBusy}
+                                  aria-label={isInvalid
+                                    ? fundInspectInvalidLabel(group.exchange, group.pair, entry.snapshotId)
+                                    : fundRestoreLabel(group.exchange, group.pair, entry.snapshotId)}
+                                >
+                                  {isInvalid ? 'Inspect Snapshot' : 'Restore Fund State'}
+                                </Button>
+                              </div>
+                            )
+                          })}
+                        </CollapsibleSection>
+                      )
+                    })}
                 </div>
                 <TablePaginationNav
                   caption="Fund-state snapshots"
