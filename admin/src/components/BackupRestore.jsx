@@ -3,6 +3,7 @@ import { useMutationLocks } from '../hooks/useMutationLocks'
 import RetryBanner from './ui/RetryBanner'
 import StatusAlert from './ui/StatusAlert'
 import StatusBadge from './ui/StatusBadge'
+import TechnicalDetails from './ui/TechnicalDetails'
 import LoadingState from './ui/LoadingState'
 import Card from './ui/Card'
 import SettingsPageLayout from './ui/SettingsPageLayout'
@@ -12,7 +13,7 @@ import SegmentedControl from './ui/SegmentedControl'
 import { useTablePagination, TablePaginationNav } from './ui/TablePagination'
 import { FormCheckbox, FormInput, FormSelect } from './ui/FormControls'
 import { useDraftConfig } from '../hooks/useDraftConfig'
-import { useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { RouterContext } from '../lib/routerContext'
 import { Link } from '../lib/router'
 import { formatBytes, formatDateTime } from '../utils/format.mjs'
@@ -173,33 +174,19 @@ function mergeStillStopped(previous = [], data) {
 }
 
 function SchedulerFailuresAlert({ failures }) {
-  const [showDetails, setShowDetails] = useState(false)
-  const detailsId = useId()
   const rows = failures.map(([kind, { lastFailure, consecutiveFailures }]) => {
     const rawError = lastFailure?.error || ''
-    const formattedError = formatOperatorErrorText(rawError) || rawError
-    const hasTechnicalDetail = Boolean(rawError && formattedError !== rawError)
-    return { kind, lastFailure, consecutiveFailures, rawError, formattedError, hasTechnicalDetail }
+    const scrubbedRaw = scrubOperatorErrorText(rawError)
+    const formattedError = formatOperatorErrorText(rawError) || scrubbedRaw
+    const hasTechnicalDetail = Boolean(scrubbedRaw && formattedError !== scrubbedRaw)
+    return { kind, lastFailure, consecutiveFailures, scrubbedRaw, formattedError, hasTechnicalDetail }
   })
-  const technicalRows = rows.filter(row => row.hasTechnicalDetail)
+  const technicalItems = rows
+    .filter(row => row.hasTechnicalDetail)
+    .map(({ scrubbedRaw, consecutiveFailures }) => `${scrubbedRaw} · attempt ${consecutiveFailures}`)
 
   return (
-    <StatusAlert
-      tone="error"
-      action={technicalRows.length > 0 && (
-        <Button
-          type="button"
-          variant="quiet-muted"
-          size="xs"
-          className="whitespace-nowrap shrink-0"
-          aria-expanded={showDetails}
-          aria-controls={detailsId}
-          onClick={() => setShowDetails(open => !open)}
-        >
-          {showDetails ? 'Hide technical details' : 'Technical details'}
-        </Button>
-      )}
-    >
+    <StatusAlert tone="error" className="overflow-hidden">
       <p className="font-medium">Scheduled backups are failing</p>
       <ul className="mt-2 list-disc pl-5 text-sm wrap-break-word">
         {rows.map(({ kind, lastFailure, consecutiveFailures, formattedError }) => (
@@ -209,17 +196,12 @@ function SchedulerFailuresAlert({ failures }) {
           </li>
         ))}
       </ul>
-      {technicalRows.length > 0 && showDetails && (
-        <div
-          id={detailsId}
-          className="mt-2 rounded-sm border border-red-800/60 bg-gray-950/60 px-3 py-2 font-mono text-xs text-red-200 space-y-1 wrap-break-word"
-        >
-          {technicalRows.map(({ kind, rawError, consecutiveFailures }) => (
-            <div key={kind}>
-              {rawError} · attempt {consecutiveFailures}
-            </div>
-          ))}
-        </div>
+      {technicalItems.length > 0 && (
+        <TechnicalDetails
+          items={technicalItems}
+          tone="error"
+          className="-mx-3 -mb-3 mt-3"
+        />
       )}
     </StatusAlert>
   )
@@ -423,43 +405,24 @@ function FundStateDiffPreview({ preview, onRefresh, refreshing = false, disabled
 }
 
 function DroppedFieldsNotice({ fields }) {
-  const [showDetails, setShowDetails] = useState(false)
-  const detailsId = useId()
   const labels = fields.map(formatDroppedFieldLabel)
 
   return (
     <div className="space-y-1.5">
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <p className="min-w-0 flex-1">
-          Settings from a newer build will be skipped: {labels.join(', ')}.
-        </p>
-        <Button
-          type="button"
-          variant="quiet-muted"
-          size="xs"
-          className="whitespace-nowrap shrink-0"
-          aria-expanded={showDetails}
-          aria-controls={detailsId}
-          onClick={() => setShowDetails(open => !open)}
-        >
-          {showDetails ? 'Hide technical details' : 'Technical details'}
-        </Button>
-      </div>
-      {showDetails && (
-        <div
-          id={detailsId}
-          className="rounded-sm border border-gray-700 bg-gray-950/60 px-3 py-2 font-mono text-xs text-gray-300 space-y-1 wrap-break-word"
-        >
-          {fields.map(field => <div key={field}>{field}</div>)}
-        </div>
-      )}
+      <p>
+        Settings from a newer build will be skipped: {labels.join(', ')}.
+      </p>
+      <TechnicalDetails
+        items={fields}
+        tone="neutral"
+        compact
+        className="rounded-sm border border-gray-700/80"
+      />
     </div>
   )
 }
 
 function CompatibilityErrorAlert({ error }) {
-  const [showDetails, setShowDetails] = useState(false)
-  const detailsId = useId()
   const rawError = typeof error === 'string' ? error.trim() : ''
   const scrubbedRaw = scrubOperatorErrorText(rawError)
   const formattedError = rawError ? formatOperatorErrorText(rawError) : ''
@@ -472,74 +435,43 @@ function CompatibilityErrorAlert({ error }) {
       tone="error"
       variant="banner"
       size="compact"
-      action={technicalDetail && (
-        <Button
-          type="button"
-          variant="quiet-muted"
-          size="xs"
-          className="whitespace-nowrap shrink-0"
-          aria-expanded={showDetails}
-          aria-controls={detailsId}
-          onClick={() => setShowDetails(open => !open)}
-        >
-          {showDetails ? 'Hide technical details' : 'Technical details'}
-        </Button>
-      )}
+      className="overflow-hidden"
     >
       <p>
         Archive configuration cannot be applied.{formattedError ? ` ${formattedError}` : ''}
       </p>
-      {technicalDetail && showDetails && (
-        <div
-          id={detailsId}
-          className="mt-2 rounded-sm border border-red-800/60 bg-gray-950/60 px-3 py-2 font-mono text-xs text-red-200 wrap-break-word"
-        >
-          {technicalDetail}
-        </div>
+      {technicalDetail && (
+        <TechnicalDetails
+          detail={technicalDetail}
+          tone="error"
+          compact
+          className="-mx-2 -mb-2 mt-2"
+        />
       )}
     </StatusAlert>
   )
 }
 
 function LayoutConflictsAlert({ conflicts }) {
-  const [showDetails, setShowDetails] = useState(false)
-  const detailsId = useId()
   const summaries = conflicts.map(formatLayoutConflictSummary)
+  const items = conflicts.map(conflict => `${conflict.artifact} (vs ${conflict.existing})`)
 
   return (
     <StatusAlert
       tone="error"
       variant="banner"
       size="compact"
-      action={(
-        <Button
-          type="button"
-          variant="quiet-muted"
-          size="xs"
-          className="whitespace-nowrap shrink-0"
-          aria-expanded={showDetails}
-          aria-controls={detailsId}
-          onClick={() => setShowDetails(open => !open)}
-        >
-          {showDetails ? 'Hide technical details' : 'Technical details'}
-        </Button>
-      )}
+      className="overflow-hidden"
     >
       <p>
         Resolve conflicting archive copies before restoring: {summaries.join(', ')}.
       </p>
-      {showDetails && (
-        <div
-          id={detailsId}
-          className="mt-2 rounded-sm border border-red-800/60 bg-gray-950/60 px-3 py-2 font-mono text-xs text-red-200 space-y-1 wrap-break-word"
-        >
-          {conflicts.map((conflict, index) => (
-            <div key={`${conflict.artifact}-${conflict.existing}-${index}`}>
-              {conflict.artifact} (vs {conflict.existing})
-            </div>
-          ))}
-        </div>
-      )}
+      <TechnicalDetails
+        items={items}
+        tone="error"
+        compact
+        className="-mx-2 -mb-2 mt-2"
+      />
     </StatusAlert>
   )
 }

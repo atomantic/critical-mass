@@ -1,12 +1,9 @@
 import Button from '../ui/Button'
 import StatusAlert from '../ui/StatusAlert'
-import { DARK_TEXT_TOKENS } from '../ui/contrastTokens.mjs'
-import { memo, useId, useState } from 'react'
+import TechnicalDetails from '../ui/TechnicalDetails'
+import { memo } from 'react'
 
 function AuthDeniedBanner({ health, handleResumeFromAuthDenied, resumingAuth }) {
-  const [showDetails, setShowDetails] = useState(false)
-  const detailsId = useId()
-
   if (health.mode !== 'AUTH_DENIED') return null
 
   const ordersRefused = health.denialScope === 'orders'
@@ -14,7 +11,7 @@ function AuthDeniedBanner({ health, handleResumeFromAuthDenied, resumingAuth }) 
   return (
     <StatusAlert
       tone="error"
-      className="bg-red-900/40 border-red-600/60 px-4 py-3"
+      className="bg-red-900/40 border-red-600/60 px-4 py-3 overflow-hidden"
     >
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="flex items-start sm:items-center gap-3 min-w-0">
@@ -25,23 +22,12 @@ function AuthDeniedBanner({ health, handleResumeFromAuthDenied, resumingAuth }) 
             </div>
             <div className="text-gray-300 text-xs mt-0.5 wrap-break-word">
               {ordersRefused
-                ? `The exchange is refusing new orders${health.reason ? `: ${health.reason}` : ''}. Existing orders are left untouched. The engine tries again every 10 minutes and resumes once an order is accepted.`
+                ? 'The exchange is refusing new orders. Existing orders are left untouched. The engine tries again every 10 minutes and resumes once an order is accepted.'
                 : 'The exchange rejected the API key (commonly the server IP is not on the key\'s allowlist). New orders are halted; existing orders are left untouched. Allowlist the IP, then resume — the engine also auto-resumes once an API call succeeds again.'}
             </div>
           </div>
         </div>
         <div className="flex items-center gap-3 shrink-0 self-start sm:self-center">
-          {health.reason && !ordersRefused && (
-            <Button
-              variant="quiet-muted"
-              size="sm"
-              aria-expanded={showDetails}
-              aria-controls={detailsId}
-              onClick={() => setShowDetails(open => !open)}
-            >
-              {showDetails ? 'Hide technical details' : 'Show technical details'}
-            </Button>
-          )}
           <Button
             onClick={handleResumeFromAuthDenied}
             loading={resumingAuth}
@@ -54,13 +40,13 @@ function AuthDeniedBanner({ health, handleResumeFromAuthDenied, resumingAuth }) 
           </Button>
         </div>
       </div>
-      {health.reason && showDetails && !ordersRefused && (
-        <div
-          id={detailsId}
-          className={`mt-3 rounded-sm border border-red-800/60 bg-gray-950/60 px-3 py-2 font-mono text-xs ${DARK_TEXT_TOKENS.redDetail} break-all`}
-        >
-          {health.reason}
-        </div>
+      {health.reason && (
+        <TechnicalDetails
+          detail={health.reason}
+          tone="error"
+          resetKey={`${ordersRefused ? 'orders' : 'auth'}\0${health.reason}`}
+          className="-mx-4 -mb-3 mt-3"
+        />
       )}
     </StatusAlert>
   )

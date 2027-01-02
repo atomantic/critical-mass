@@ -7,9 +7,9 @@ import { DARK_TEXT_TOKENS } from '../ui/contrastTokens.mjs'
 import CollapsibleSection from '../ui/CollapsibleSection'
 import ScrollableTableRegion from '../ui/ScrollableTableRegion'
 import { plural } from '../../utils/plural.mjs'
-import { memo, useId, useState } from 'react'
+import { memo } from 'react'
 import { TrendingUp } from '../icons'
-import Button from '../ui/Button'
+import TechnicalDetails from '../ui/TechnicalDetails'
 import AppQuoteForm from './AppQuoteForm'
 import ResetBookButton from './ResetBookButton'
 import { formatSpread, formatUsd, formatDateTime, formatDuration } from '../../utils/format.mjs'
@@ -103,32 +103,19 @@ const STALE_BACKTEST_REASON = {
 }
 
 function StaleBacktest({ command, reason }) {
-  const [showDetails, setShowDetails] = useState(false)
-  const detailsId = useId()
   return (
     <div data-testid="up-dip-backtest-stale" className="text-xs border-t border-gray-700 pt-1.5 text-amber-300 space-y-1.5">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <span>
-          {STALE_BACKTEST_REASON[reason] ?? STALE_BACKTEST_REASON.pricing} Regenerate the backtest report on the gateway host to display updated results.
-        </span>
-        <Button
-          type="button"
-          variant="quiet-muted"
-          size="xs"
-          aria-expanded={showDetails}
-          aria-controls={detailsId}
-          onClick={() => setShowDetails(open => !open)}
-          className="shrink-0"
-        >
-          {showDetails ? 'Hide technical details' : 'Technical details'}
-        </Button>
+      <div>
+        {STALE_BACKTEST_REASON[reason] ?? STALE_BACKTEST_REASON.pricing} Regenerate the backtest report on the gateway host to display updated results.
       </div>
-      {showDetails && (
-        <div id={detailsId} className="rounded-sm border border-amber-800/60 bg-gray-950/60 px-2.5 py-2 text-gray-300 space-y-1">
-          <div>Run from the app folder on the gateway machine:</div>
-          <code className="block font-mono wrap-anywhere text-amber-200">{command}</code>
-        </div>
-      )}
+      <TechnicalDetails
+        detail={command}
+        caption="Run from the app folder on the gateway machine:"
+        tone="warning"
+        compact
+        resetKey={`${reason ?? ''}\0${command ?? ''}`}
+        className="rounded-sm border border-amber-900/50"
+      />
     </div>
   )
 }

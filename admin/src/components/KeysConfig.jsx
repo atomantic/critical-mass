@@ -5,12 +5,13 @@ import Card from './ui/Card'
 import StickySaveBar from './ui/StickySaveBar'
 import StatusAlert from './ui/StatusAlert'
 import StatusBadge from './ui/StatusBadge'
+import TechnicalDetails from './ui/TechnicalDetails'
 import { formatDateTime } from '../utils/format.mjs'
 import Button from './ui/Button'
 import { TOUCH_TARGET_RESET } from './ui/touchTarget'
 import { FormInput } from './ui/FormControls'
 import RetryBanner from './ui/RetryBanner'
-import { useState, useEffect, useId, useMemo, useRef } from 'react'
+import { useState, useEffect, useMemo, useRef } from 'react'
 import DestructiveConfirmation from './ui/DestructiveConfirmation'
 import { plural } from '../utils/plural.mjs'
 import { apiGet, apiPost, apiPut, apiDelete, describeMutationFailure } from '../utils/apiClient'
@@ -104,8 +105,6 @@ function KeysConfig({ exchange, funds = [], onSave, onDelete, onStatusRefresh })
   const [showSecrets, setShowSecrets] = useState(false)
   const [testing, setTesting] = useState(false)
   const [testResult, setTestResult] = useState(null)
-  const [expandedTestResult, setExpandedTestResult] = useState(null)
-  const testDetailsId = useId()
   // Bumped whenever the keys under test change, so a test still in flight
   // cannot report on keys that are no longer the ones on screen or on disk.
   const [testRequest] = useState(createRequestOwner)
@@ -115,7 +114,6 @@ function KeysConfig({ exchange, funds = [], onSave, onDelete, onStatusRefresh })
 
   const exchangeName = formatExchangeName(exchange)
   const connectionResult = getConnectionResult(testResult, exchangeName, exchange)
-  const showTestDetails = expandedTestResult === testResult
   const config = EXCHANGE_FIELD_CONFIGS[exchange] || {
     title: `${exchangeName} API`,
     description: 'Configure your API credentials.',
@@ -569,20 +567,7 @@ function KeysConfig({ exchange, funds = [], onSave, onDelete, onStatusRefresh })
               variant="banner"
               role="group"
               aria-label="Connection test result"
-              className="mt-4"
-              action={connectionResult.technicalDetail && (
-                <Button
-                  type="button"
-                  variant="quiet-muted"
-                  size="xs"
-                  className="whitespace-nowrap shrink-0"
-                  aria-expanded={showTestDetails}
-                  aria-controls={testDetailsId}
-                  onClick={() => setExpandedTestResult(open => (open === testResult ? null : testResult))}
-                >
-                  {showTestDetails ? 'Hide technical details' : 'Technical details'}
-                </Button>
-              )}
+              className="mt-4 overflow-hidden"
             >
               <div className="text-sm leading-snug">
                 <span className="font-semibold text-red-100">{connectionResult.heading}</span>
@@ -590,13 +575,13 @@ function KeysConfig({ exchange, funds = [], onSave, onDelete, onStatusRefresh })
                   <span className="text-red-200 ml-1.5">{connectionResult.details}</span>
                 )}
               </div>
-              {connectionResult.technicalDetail && showTestDetails && (
-                <div
-                  id={testDetailsId}
-                  className="mt-2 rounded-sm border border-red-800/60 bg-gray-950/60 px-3 py-2 font-mono text-xs text-red-200 wrap-break-word"
-                >
-                  {connectionResult.technicalDetail}
-                </div>
+              {connectionResult.technicalDetail && (
+                <TechnicalDetails
+                  detail={connectionResult.technicalDetail}
+                  tone="error"
+                  resetKey={testResult}
+                  className="-mx-3 -mb-3 mt-3"
+                />
               )}
             </StatusAlert>
           )

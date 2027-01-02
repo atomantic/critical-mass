@@ -528,6 +528,29 @@ it('translates raw engine disconnect scheduler failures and tucks the raw string
   expect(alert.textContent).toContain('Engine coinbase is disconnected · attempt 2')
 })
 
+it('scrubs secrets and stack traces in SchedulerFailuresAlert and collapses Technical details when failures update', async () => {
+  schedulerStatus = {
+    archive: failing('Coinbase API 401: Unauthorized Authorization: Bearer backup-secret-42\n    at req (/app/src/backup.js:9:3)', 1),
+  }
+  render(<BackupRestore />)
+  const alert = await screen.findByRole('alert')
+  expect(alert.textContent).not.toContain('backup-secret-42')
+  expect(alert.textContent).not.toContain('backup.js:9:3')
+
+  const toggle = within(alert).getByRole('button', { name: 'Technical details' })
+  fireEvent.click(toggle)
+  expect(toggle.getAttribute('aria-expanded')).toBe('true')
+  expect(alert.textContent).toContain('Coinbase API 401: Unauthorized Authorization: Bearer [REDACTED] · attempt 1')
+  expect(alert.textContent).not.toContain('backup-secret-42')
+  expect(alert.textContent).not.toContain('backup.js:9:3')
+
+  schedulerStatus = { archive: failing('Engine coinbase is disconnected', 3) }
+  fireEvent.click(screen.getByRole('button', { name: 'Create Full Archive' }))
+  await waitFor(() => expect(alert.textContent).toContain('3 consecutive failures'))
+  expect(within(alert).getByRole('button', { name: 'Technical details' }).getAttribute('aria-expanded')).toBe('false')
+  expect(alert.textContent).not.toContain('Engine coinbase is disconnected · attempt 3')
+})
+
 it.each([
   ['absent', undefined],
   ['null', null],
