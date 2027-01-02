@@ -5,6 +5,7 @@ import Card from './ui/Card'
 import StickySaveBar from './ui/StickySaveBar'
 import StatusAlert from './ui/StatusAlert'
 import StatusBadge from './ui/StatusBadge'
+import TechnicalDetails from './ui/TechnicalDetails'
 import { formatDateTime } from '../utils/format.mjs'
 import Button from './ui/Button'
 import { TOUCH_TARGET_RESET } from './ui/touchTarget'
@@ -566,9 +567,7 @@ function KeysConfig({ exchange, funds = [], onSave, onDelete, onStatusRefresh })
               variant="banner"
               role="group"
               aria-label="Connection test result"
-              className="mt-4"
-              technicalDetails={connectionResult.technicalDetail}
-              technicalDetailsResetKey={testResult}
+              className="mt-4 overflow-hidden"
             >
               <div className="text-sm leading-snug">
                 <span className="font-semibold text-red-100">{connectionResult.heading}</span>
@@ -576,6 +575,14 @@ function KeysConfig({ exchange, funds = [], onSave, onDelete, onStatusRefresh })
                   <span className="text-red-200 ml-1.5">{connectionResult.details}</span>
                 )}
               </div>
+              {connectionResult.technicalDetail && (
+                <TechnicalDetails
+                  detail={connectionResult.technicalDetail}
+                  tone="error"
+                  resetKey={testResult}
+                  className="-mx-3 -mb-3 mt-3"
+                />
+              )}
             </StatusAlert>
           )
         )}

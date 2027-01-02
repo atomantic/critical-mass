@@ -2,8 +2,8 @@ import { useOwnedResource } from '../hooks/useOwnedResource'
 import { useMutationLocks } from '../hooks/useMutationLocks'
 import RetryBanner from './ui/RetryBanner'
 import StatusAlert from './ui/StatusAlert'
-import { TechnicalDetailsPanel, TechnicalDetailsToggle, useTechnicalDetails } from './ui/TechnicalDetailsDisclosure'
 import StatusBadge from './ui/StatusBadge'
+import TechnicalDetails from './ui/TechnicalDetails'
 import LoadingState from './ui/LoadingState'
 import Card from './ui/Card'
 import SettingsPageLayout from './ui/SettingsPageLayout'
@@ -182,17 +182,12 @@ function SchedulerFailuresAlert({ failures }) {
     const hasTechnicalDetail = Boolean(scrubbedRaw && formattedError !== scrubbedRaw)
     return { kind, lastFailure, consecutiveFailures, scrubbedRaw, formattedError, hasTechnicalDetail }
   })
-  const technicalRows = rows.filter(row => row.hasTechnicalDetail)
+  const technicalItems = rows
+    .filter(row => row.hasTechnicalDetail)
+    .map(({ scrubbedRaw, consecutiveFailures }) => `${scrubbedRaw} · attempt ${consecutiveFailures}`)
 
   return (
-    <StatusAlert
-      tone="error"
-      technicalDetails={technicalRows.length > 0 && technicalRows.map(({ kind, scrubbedRaw, consecutiveFailures }) => (
-        <div key={kind}>
-          {scrubbedRaw} · attempt {consecutiveFailures}
-        </div>
-      ))}
-    >
+    <StatusAlert tone="error" className="overflow-hidden">
       <p className="font-medium">Scheduled backups are failing</p>
       <ul className="mt-2 list-disc pl-5 text-sm wrap-break-word">
         {rows.map(({ kind, lastFailure, consecutiveFailures, formattedError }) => (
@@ -202,6 +197,13 @@ function SchedulerFailuresAlert({ failures }) {
           </li>
         ))}
       </ul>
+      {technicalItems.length > 0 && (
+        <TechnicalDetails
+          items={technicalItems}
+          tone="error"
+          className="-mx-3 -mb-3 mt-3"
+        />
+      )}
     </StatusAlert>
   )
 }
@@ -406,20 +408,19 @@ function FundStateDiffPreview({ preview, onRefresh, refreshing = false, disabled
 }
 
 function DroppedFieldsNotice({ fields }) {
-  const { open, detailsId, toggle } = useTechnicalDetails()
   const labels = fields.map(formatDroppedFieldLabel)
 
   return (
     <div className="space-y-1.5">
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <p className="min-w-0 flex-1">
-          Settings from a newer build will be skipped: {labels.join(', ')}.
-        </p>
-        <TechnicalDetailsToggle open={open} detailsId={detailsId} onToggle={toggle} />
-      </div>
-      <TechnicalDetailsPanel open={open} detailsId={detailsId} tone="neutral">
-        {fields.map(field => <div key={field}>{field}</div>)}
-      </TechnicalDetailsPanel>
+      <p>
+        Settings from a newer build will be skipped: {labels.join(', ')}.
+      </p>
+      <TechnicalDetails
+        items={fields}
+        tone="neutral"
+        compact
+        className="rounded-sm border border-gray-700/80"
+      />
     </div>
   )
 }
@@ -437,32 +438,43 @@ function CompatibilityErrorAlert({ error }) {
       tone="error"
       variant="banner"
       size="compact"
-      technicalDetails={technicalDetail}
+      className="overflow-hidden"
     >
       <p>
         Archive configuration cannot be applied.{formattedError ? ` ${formattedError}` : ''}
       </p>
+      {technicalDetail && (
+        <TechnicalDetails
+          detail={technicalDetail}
+          tone="error"
+          compact
+          className="-mx-2 -mb-2 mt-2"
+        />
+      )}
     </StatusAlert>
   )
 }
 
 function LayoutConflictsAlert({ conflicts }) {
   const summaries = conflicts.map(formatLayoutConflictSummary)
+  const items = conflicts.map(conflict => `${conflict.artifact} (vs ${conflict.existing})`)
 
   return (
     <StatusAlert
       tone="error"
       variant="banner"
       size="compact"
-      technicalDetails={conflicts.map((conflict, index) => (
-        <div key={`${conflict.artifact}-${conflict.existing}-${index}`}>
-          {conflict.artifact} (vs {conflict.existing})
-        </div>
-      ))}
+      className="overflow-hidden"
     >
       <p>
         Resolve conflicting archive copies before restoring: {summaries.join(', ')}.
       </p>
+      <TechnicalDetails
+        items={items}
+        tone="error"
+        compact
+        className="-mx-2 -mb-2 mt-2"
+      />
     </StatusAlert>
   )
 }

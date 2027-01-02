@@ -196,14 +196,52 @@ describe('shared banner priority stack and LegacyDca deduplication', () => {
 })
 
 describe('AuthDeniedBanner for refused orders', () => {
-  it('shows the exchange reason without the IP allowlist advice', () => {
+  it('routes the exchange reason through Technical details without inline interpolation or IP allowlist advice', () => {
     const reason = 'Coinbase API 403: Order entry is disabled (PERMISSION_DENIED)'
     render(<AuthDeniedBanner health={{ mode: 'AUTH_DENIED', denialScope: 'orders', reason }} handleResumeFromAuthDenied={vi.fn()} resumingAuth={false} />)
 
     const banner = screen.getByRole('alert')
     expect(banner.textContent).toContain('Exchange refusing new orders')
-    expect(banner.textContent).toContain(reason)
+    expect(banner.textContent).not.toContain(reason)
     expect(banner.textContent).not.toMatch(/allowlist|API key/i)
+
+    const toggle = within(banner).getByRole('button', { name: 'Technical details' })
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(toggle)
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    expect(banner.textContent).toContain(reason)
+  })
+
+  it('scrubs secrets and stack traces from health.reason and collapses when health.reason changes', () => {
+    const rawReason = 'Coinbase API 401: Authorization: Bearer secret-jwt-token\n    at sign (/app/src/adapters/coinbase/auth.js:18:5)'
+    const { rerender } = render(
+      <AuthDeniedBanner
+        health={{ mode: 'AUTH_DENIED', denialScope: 'orders', reason: rawReason }}
+        handleResumeFromAuthDenied={vi.fn()}
+        resumingAuth={false}
+      />,
+    )
+
+    const banner = screen.getByRole('alert')
+    expect(banner.textContent).not.toContain('secret-jwt-token')
+    expect(banner.textContent).not.toContain('auth.js:18:5')
+
+    const toggle = within(banner).getByRole('button', { name: 'Technical details' })
+    fireEvent.click(toggle)
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    expect(banner.textContent).toContain('Authorization: Bearer [REDACTED]')
+    expect(banner.textContent).not.toContain('secret-jwt-token')
+    expect(banner.textContent).not.toContain('auth.js:18:5')
+
+    rerender(
+      <AuthDeniedBanner
+        health={{ mode: 'AUTH_DENIED', denialScope: 'orders', reason: 'Coinbase API 403: Account restricted' }}
+        handleResumeFromAuthDenied={vi.fn()}
+        resumingAuth={false}
+      />,
+    )
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    expect(banner.textContent).not.toContain('Account restricted')
   })
 })
 
@@ -229,10 +267,14 @@ describe('regime banners use StatusAlert ARIA roles and progressive disclosure',
     expect(within(group).getAllByRole('status')).toHaveLength(1)
     expect(screen.queryByText('401 Unauthorized: IP 1.2.3.4 not allowlisted')).toBeNull()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Show technical details' }))
+    const toggle = screen.getByRole('button', { name: 'Technical details' })
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(toggle)
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
     expect(screen.getByText('401 Unauthorized: IP 1.2.3.4 not allowlisted')).toBeTruthy()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Hide technical details' }))
+    fireEvent.click(toggle)
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
     expect(screen.queryByText('401 Unauthorized: IP 1.2.3.4 not allowlisted')).toBeNull()
   })
 })

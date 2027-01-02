@@ -109,8 +109,44 @@ it('the unreadable badge shows plain-language copy by default and reveals raw se
   expect(toggle.getAttribute('aria-expanded')).toBe('true')
   expect(screen.getByText('Invalid global.updown.priceSource "kraken"; expected one of coinbase, cryptocom')).toBeTruthy()
 
-  fireEvent.click(screen.getByRole('button', { name: 'Hide technical details' }))
+  fireEvent.click(toggle)
+  expect(toggle.getAttribute('aria-expanded')).toBe('false')
   expect(screen.queryByText('Invalid global.updown.priceSource "kraken"; expected one of coinbase, cryptocom')).toBeNull()
+})
+
+it('scrubs secrets and stack traces from settingError and collapses Technical details when settingError changes', async () => {
+  stubApi()
+  const { rerender } = render(
+    <PriceSourceControl
+      status={{
+        ...coinbase,
+        priceSource: null,
+        pauseReason: 'setting-unreadable',
+        settingError: 'Invalid config Authorization: Bearer leaked-token-99\n    at readConfig (/app/src/config.js:12:4)',
+      }}
+    />,
+  )
+  expect(await screen.findByText("UpDown price source setting can't be read")).toBeTruthy()
+
+  const toggle = screen.getByRole('button', { name: 'Technical details' })
+  fireEvent.click(toggle)
+  expect(toggle.getAttribute('aria-expanded')).toBe('true')
+  expect(screen.getByText('Invalid config Authorization: Bearer [REDACTED]')).toBeTruthy()
+  expect(document.body.textContent).not.toContain('leaked-token-99')
+  expect(document.body.textContent).not.toContain('config.js:12:4')
+
+  rerender(
+    <PriceSourceControl
+      status={{
+        ...coinbase,
+        priceSource: null,
+        pauseReason: 'setting-unreadable',
+        settingError: 'Invalid global.updown.priceSource "binance"; expected one of coinbase, cryptocom',
+      }}
+    />,
+  )
+  expect(toggle.getAttribute('aria-expanded')).toBe('false')
+  expect(screen.queryByText(/binance/)).toBeNull()
 })
 
 it('switching back to the stamped source says nothing is archived', async () => {
