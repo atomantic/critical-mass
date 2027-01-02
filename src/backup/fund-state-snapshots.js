@@ -272,7 +272,6 @@ const validateFundStateSnapshotAsync = async (
   stagedManifest = null,
   { targetFund = null, collectPayloads = false } = {},
 ) => {
-  const verifiedDirs = new Set();
   let sizeBytes = 0;
   /** @type {Map<string, {raw: string, parsed?: any}> | null} */
   const targetPayloads = collectPayloads ? new Map() : null;
@@ -283,12 +282,10 @@ const validateFundStateSnapshotAsync = async (
     for (let i = -1; i < segments.length; i++) {
       if (i >= 0) current = path.join(current, segments[i]);
       const expectDirectory = i < segments.length - 1 || directory;
-      if (expectDirectory && verifiedDirs.has(current)) continue;
       const stat = await fs.promises.lstat(current);
       if (expectDirectory ? !stat.isDirectory() : !stat.isFile()) {
         throw new Error(`${segments.join('/') || 'snapshot directory'} must be a regular ${expectDirectory ? 'directory' : 'file'} (symlinks are not supported)`);
       }
-      if (expectDirectory) verifiedDirs.add(current);
       lastStat = stat;
     }
     return { path: current, stat: lastStat };
