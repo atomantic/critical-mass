@@ -1,5 +1,5 @@
 import React from 'react'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import Providers from '../src/components/ai/Providers'
 import { jsonReply, mockApi } from './fixtures/vitestApi'
@@ -199,5 +199,34 @@ describe('AI Providers focus', () => {
     expect(dialog.contains(focused())).toBe(true)
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
     expect(focused()).toBe(button('Delete First'))
+  })
+
+  it('focuses the Name input even when native showModal focuses the slotted scroll container', async () => {
+    const showModalSpy = vi.spyOn(HTMLDialogElement.prototype, 'showModal').mockImplementation(function () {
+      this.open = true
+      const scrollBody = this.querySelector('.overflow-y-auto')
+      if (scrollBody) {
+        scrollBody.tabIndex = -1
+        scrollBody.focus()
+      }
+    })
+    try {
+      await renderProviders({ providers: [one] })
+
+      await activate('Add Provider')
+      let dialog = screen.getByRole('dialog', { name: 'Add Provider' })
+      let nameInput = within(dialog).getByLabelText('Name *')
+      expect(nameInput.hasAttribute('data-dialog-initial-focus')).toBe(true)
+      expect(focused()).toBe(nameInput)
+      await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' })) })
+
+      await activate('Edit First')
+      dialog = screen.getByRole('dialog', { name: 'Edit Provider' })
+      nameInput = within(dialog).getByLabelText('Name *')
+      expect(nameInput.hasAttribute('data-dialog-initial-focus')).toBe(true)
+      expect(focused()).toBe(nameInput)
+    } finally {
+      showModalSpy.mockRestore()
+    }
   })
 })

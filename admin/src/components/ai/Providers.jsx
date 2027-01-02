@@ -818,6 +818,7 @@ function ProviderForm({ provider, onClose, onBeforeSave, onSave }) {
             density="standard"
             label="Name *"
             autoFocus
+            data-dialog-initial-focus
             type="text"
             value={formData.name}
             onChange={(name) => setFormData(prev => ({ ...prev, name }))}
