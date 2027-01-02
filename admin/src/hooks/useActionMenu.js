@@ -73,7 +73,15 @@ export function useActionMenu({ enabled = true } = {}) {
   }, [enabled])
 
   const handleTriggerKeyDown = useCallback((event) => {
-    if (!enabled) return
+    const trigger = event.currentTarget ?? triggerRef.current
+    if (
+      !enabled ||
+      trigger?.disabled ||
+      trigger?.getAttribute?.('aria-disabled') === 'true' ||
+      trigger?.getAttribute?.('aria-busy') === 'true'
+    ) {
+      return
+    }
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault()
       pendingFocusRef.current = event.key === 'ArrowUp' ? 'last' : 'first'

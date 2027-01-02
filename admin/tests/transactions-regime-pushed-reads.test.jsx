@@ -85,6 +85,47 @@ it('keeps the open Export menu and its focus through a live refresh', async () =
   expect(item.getAttribute('aria-disabled')).not.toBe('true')
 })
 
+it('keeps closed Export trigger arrows inert during a live refresh', async () => {
+  vi.useFakeTimers()
+  const fillsUrl = 'GET /api/coinbase/regime/fills?pair=BTC-USDC&paged=true&page=0&pageSize=100&side=all&cycle=all&sortField=timestamp&sortDir=desc&cycleOptionsPaged=true&cycleSearch=&cycleLimit=100'
+  const page = { fills: [], summary: {}, cycleIds: [], revision: 'r1', pageInfo: { page: 0, pageCount: 1, total: 3 } }
+  let finishRefresh
+  mockApi({
+    'GET /api/coinbase/regime/status?pair=BTC-USDC': { status: { isRunning: true } },
+    'GET /api/coinbase/regime/manual-trades?pair=BTC-USDC': { trades: [] },
+    [fillsUrl]: page,
+    [`${fillsUrl}&revision=r1`]: () => {
+      const { promise, resolve } = Promise.withResolvers()
+      finishRefresh = () => resolve(response(page))
+      return promise
+    },
+  })
+  await act(async () => { render(<TransactionsRegime exchange="coinbase" pair="BTC-USDC" />) })
+  const exportBtn = screen.getByRole('button', { name: /Export/ })
+  exportBtn.focus()
+
+  await act(async () => { socket.emit('regime:changed', { exchange: 'coinbase', pair: 'BTC-USDC' }) })
+  await act(() => vi.advanceTimersByTimeAsync(2000))
+  expect(finishRefresh).toBeTypeOf('function')
+  expect(exportBtn.getAttribute('aria-disabled')).toBe('true')
+  expect(document.activeElement).toBe(exportBtn)
+
+  fireEvent.keyDown(exportBtn, { key: 'ArrowDown' })
+  expect(screen.queryByRole('menu', { name: 'Export transactions' })).toBeNull()
+  expect(document.activeElement).toBe(exportBtn)
+
+  fireEvent.keyDown(exportBtn, { key: 'ArrowUp' })
+  expect(screen.queryByRole('menu', { name: 'Export transactions' })).toBeNull()
+  expect(document.activeElement).toBe(exportBtn)
+
+  await act(async () => { finishRefresh() })
+  expect(exportBtn.getAttribute('aria-disabled')).not.toBe('true')
+
+  fireEvent.keyDown(exportBtn, { key: 'ArrowDown' })
+  expect(screen.getByRole('menu', { name: 'Export transactions' })).toBeTruthy()
+  expect(document.activeElement).toBe(screen.getByRole('menuitem', { name: 'Export CSV (3 rows)' }))
+})
+
 it('reads only fills on page, sort, and filter and ignores pending orders on a status push', async () => {
   const base = '/api/coinbase/regime'
   const fillsUrl = ({ page = 0, side = 'all', sortDir = 'desc', revision = '' } = {}) =>

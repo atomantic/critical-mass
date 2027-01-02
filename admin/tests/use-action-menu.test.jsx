@@ -6,7 +6,14 @@ afterEach(() => {
   cleanup()
 })
 
-function MenuHarness({ items = ['First', 'Second', 'Third'], enabled = true, onSelect }) {
+function MenuHarness({
+  items = ['First', 'Second', 'Third'],
+  enabled = true,
+  triggerDisabled = false,
+  triggerAriaDisabled,
+  triggerAriaBusy,
+  onSelect,
+}) {
   const {
     isOpen,
     openMenu,
@@ -29,6 +36,9 @@ function MenuHarness({ items = ['First', 'Second', 'Third'], enabled = true, onS
         <button
           ref={triggerRef}
           type="button"
+          disabled={triggerDisabled}
+          aria-disabled={triggerAriaDisabled}
+          aria-busy={triggerAriaBusy}
           aria-haspopup="menu"
           aria-expanded={isOpen}
           onClick={toggle}
@@ -251,5 +261,36 @@ describe('useActionMenu', () => {
     fireEvent.click(closeAndFocus)
     expect(screen.queryByRole('menu')).toBeNull()
     expect(document.activeElement).toBe(trigger)
+  })
+
+  it('keeps trigger ArrowDown/ArrowUp inert when trigger is disabled, aria-disabled, or aria-busy without closing an open menu', () => {
+    const { rerender } = render(<MenuHarness triggerAriaDisabled="true" />)
+    const trigger = screen.getByRole('button', { name: 'Actions' })
+    trigger.focus()
+
+    fireEvent.keyDown(trigger, { key: 'ArrowDown' })
+    expect(screen.queryByRole('menu')).toBeNull()
+    expect(document.activeElement).toBe(trigger)
+
+    fireEvent.keyDown(trigger, { key: 'ArrowUp' })
+    expect(screen.queryByRole('menu')).toBeNull()
+    expect(document.activeElement).toBe(trigger)
+
+    rerender(<MenuHarness triggerAriaBusy="true" />)
+    fireEvent.keyDown(trigger, { key: 'ArrowDown' })
+    expect(screen.queryByRole('menu')).toBeNull()
+
+    rerender(<MenuHarness triggerDisabled={true} />)
+    fireEvent.keyDown(trigger, { key: 'ArrowUp' })
+    expect(screen.queryByRole('menu')).toBeNull()
+
+    // Enabling the trigger allows opening, and subsequently setting aria-disabled="true"
+    // while enabled remains true does not close the already-open menu.
+    rerender(<MenuHarness triggerAriaDisabled={false} />)
+    fireEvent.keyDown(trigger, { key: 'ArrowDown' })
+    expect(screen.getByRole('menu')).toBeTruthy()
+
+    rerender(<MenuHarness triggerAriaDisabled="true" />)
+    expect(screen.getByRole('menu')).toBeTruthy()
   })
 })
