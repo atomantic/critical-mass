@@ -252,6 +252,101 @@ const listStagedPayloadPathsAsync = async (root) => {
 };
 
 /**
+ * Verify that `snapshotDir` and every segment leading to the target are regular
+ * directories/files (no symlinks).
+ * @param {string} snapshotDir
+ * @param {string[]} segments
+ * @param {boolean} [directory=false]
+ * @returns {Promise<string>}
+ */
+const checkSnapshotPathAsync = async (snapshotDir, segments, directory = false) => {
+  let current = snapshotDir;
+  for (let i = -1; i < segments.length; i++) {
+    if (i >= 0) current = path.join(current, segments[i]);
+    const stat = await fs.promises.lstat(current);
+    const expectDirectory = i < segments.length - 1 || directory;
+    if (expectDirectory ? !stat.isDirectory() : !stat.isFile()) {
+      throw new Error(`${segments.join('/') || 'snapshot directory'} must be a regular ${expectDirectory ? 'directory' : 'file'} (symlinks are not supported)`);
+    }
+  }
+  return current;
+};
+
+/**
+ * Open a snapshot file with `O_NOFOLLOW | O_NONBLOCK` after per-component
+ * `lstat` verification, optionally reading its UTF-8 contents.
+ * @param {string} snapshotDir
+ * @param {string[]} segments
+ * @param {boolean} [readContents=false]
+ * @returns {Promise<string>}
+ */
+const openCheckedSnapshotFileAsync = async (snapshotDir, segments, readContents = false) => {
+  const current = await checkSnapshotPathAsync(snapshotDir, segments, false);
+  const handle = await fs.promises.open(current, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+  try {
+    if (!(await handle.stat()).isFile()) throw new Error(`${segments.join('/')} must be a regular file`);
+    if (readContents) return await handle.readFile({ encoding: 'utf8' });
+    const { bytesRead } = await handle.read(Buffer.alloc(1), 0, 1, 0);
+    if (bytesRead === 0) throw new Error(`${segments.join('/')} is empty`);
+    return '';
+  } finally {
+    await handle.close();
+  }
+};
+
+/**
+ * Validate required manifest metadata fields, fund identities, and declared
+ * state filenames without reading per-fund payloads.
+ * @param {any} manifest
+ * @param {string} snapshotId
+ */
+const assertValidFundStateManifest = (manifest, snapshotId) => {
+  if (!manifest || Array.isArray(manifest) || manifest.manifestVersion !== FUND_STATE_MANIFEST_VERSION
+    || !isSafeFundStateSegment(manifest.snapshotId) || manifest.snapshotId !== snapshotId
+    || typeof manifest.createdAt !== 'string' || !Number.isFinite(Date.parse(manifest.createdAt))
+    || (manifest.scope !== undefined && !FUND_STATE_SNAPSHOT_SCOPES.has(manifest.scope))
+    || !Array.isArray(manifest.funds) || manifest.funds.length === 0
+    || (manifest.scope === 'single-fund' && manifest.funds.length !== 1)
+    || (manifest.placementIntentsCaptured !== undefined && manifest.placementIntentsCaptured !== true)) {
+    throw new Error(`${FUND_STATE_MANIFEST_FILENAME} is malformed or unsupported (check identity, creation time and funds)`);
+  }
+  const identities = new Set();
+  for (const fund of manifest.funds) {
+    if (!fund || !isSafeFundStateSegment(fund.exchange) || !isSafeFundStateSegment(fund.pair)
+      || !Array.isArray(fund.files) || fund.files.length === 0) {
+      throw new Error('Snapshot contains a malformed fund identity or empty state file list');
+    }
+    const identity = `${fund.exchange}/${fund.pair}`;
+    if (identities.has(identity)) throw new Error(`Snapshot contains duplicate fund identity: ${identity}`);
+    identities.add(identity);
+    const filenames = new Set();
+    for (const name of fund.files) {
+      if (!(FUND_STATE_CAPTURED_FILENAMES.includes(name) || RETIRED_FUND_STATE_FILENAMES.includes(name)) || filenames.has(name)) {
+        throw new Error(`Snapshot contains an unsupported or duplicate state file for ${identity}`);
+      }
+      filenames.add(name);
+    }
+  }
+};
+
+/**
+ * Validate the snapshot directory, manifest file (`lstat` + `O_NOFOLLOW`), and
+ * all required manifest fields without reading or parsing per-fund payloads.
+ * @param {string} snapshotDir
+ * @param {string} snapshotId
+ * @returns {Promise<{ok: true, manifest: Object, error?: undefined} | {ok: false, manifest?: undefined, error: string}>}
+ */
+const validateFundStateManifestAsync = async (snapshotDir, snapshotId) => {
+  try {
+    const manifest = JSON.parse(await openCheckedSnapshotFileAsync(snapshotDir, [FUND_STATE_MANIFEST_FILENAME], true));
+    assertValidFundStateManifest(manifest, snapshotId);
+    return { ok: true, manifest };
+  } catch (error) {
+    return { ok: false, error: `Fund-state snapshot is incomplete or invalid: ${error.message}` };
+  }
+};
+
+/**
  * Validate a complete recovery point without mutating it. Restore stages use
  * the selected fund's manifest in memory so it is never applied as live state.
  * Preserves per-component lstat and O_NOFOLLOW/O_NONBLOCK file checks without
@@ -262,68 +357,23 @@ const listStagedPayloadPathsAsync = async (root) => {
  * @returns {Promise<{ok: true, manifest: Object, error?: undefined} | {ok: false, manifest?: undefined, error: string}>}
  */
 const validateFundStateSnapshotAsync = async (snapshotDir, snapshotId, stagedManifest) => {
-  const checkPath = async (segments, directory = false) => {
-    let current = snapshotDir;
-    for (let i = -1; i < segments.length; i++) {
-      if (i >= 0) current = path.join(current, segments[i]);
-      const stat = await fs.promises.lstat(current);
-      const expectDirectory = i < segments.length - 1 || directory;
-      if (expectDirectory ? !stat.isDirectory() : !stat.isFile()) {
-        throw new Error(`${segments.join('/') || 'snapshot directory'} must be a regular ${expectDirectory ? 'directory' : 'file'} (symlinks are not supported)`);
-      }
-    }
-    return current;
-  };
-  const openCheckedFile = async (segments, readContents = false) => {
-    const current = await checkPath(segments, false);
-    const handle = await fs.promises.open(current, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
-    try {
-      if (!(await handle.stat()).isFile()) throw new Error(`${segments.join('/')} must be a regular file`);
-      if (readContents) return await handle.readFile({ encoding: 'utf8' });
-      const { bytesRead } = await handle.read(Buffer.alloc(1), 0, 1, 0);
-      if (bytesRead === 0) throw new Error(`${segments.join('/')} is empty`);
-      return '';
-    } finally {
-      await handle.close();
-    }
-  };
   try {
-    await checkPath([], true);
+    await checkSnapshotPathAsync(snapshotDir, [], true);
     let manifest = stagedManifest;
     if (!manifest) {
-      manifest = JSON.parse(await openCheckedFile([FUND_STATE_MANIFEST_FILENAME], true));
+      manifest = JSON.parse(await openCheckedSnapshotFileAsync(snapshotDir, [FUND_STATE_MANIFEST_FILENAME], true));
     }
-    if (!manifest || Array.isArray(manifest) || manifest.manifestVersion !== FUND_STATE_MANIFEST_VERSION
-      || !isSafeFundStateSegment(manifest.snapshotId) || manifest.snapshotId !== snapshotId
-      || typeof manifest.createdAt !== 'string' || !Number.isFinite(Date.parse(manifest.createdAt))
-      || (manifest.scope !== undefined && !FUND_STATE_SNAPSHOT_SCOPES.has(manifest.scope))
-      || !Array.isArray(manifest.funds) || manifest.funds.length === 0
-      || (manifest.scope === 'single-fund' && manifest.funds.length !== 1)
-      || (manifest.placementIntentsCaptured !== undefined && manifest.placementIntentsCaptured !== true)) {
-      throw new Error(`${FUND_STATE_MANIFEST_FILENAME} is malformed or unsupported (check identity, creation time and funds)`);
-    }
-    const identities = new Set();
+    assertValidFundStateManifest(manifest, snapshotId);
     for (const fund of manifest.funds) {
-      if (!fund || !isSafeFundStateSegment(fund.exchange) || !isSafeFundStateSegment(fund.pair)
-        || !Array.isArray(fund.files) || fund.files.length === 0) {
-        throw new Error('Snapshot contains a malformed fund identity or empty state file list');
-      }
       const identity = `${fund.exchange}/${fund.pair}`;
-      if (identities.has(identity)) throw new Error(`Snapshot contains duplicate fund identity: ${identity}`);
-      identities.add(identity);
-      const filenames = new Set();
       for (const name of fund.files) {
-        if (!(FUND_STATE_CAPTURED_FILENAMES.includes(name) || RETIRED_FUND_STATE_FILENAMES.includes(name)) || filenames.has(name)) {
-          throw new Error(`Snapshot contains an unsupported or duplicate state file for ${identity}`);
-        }
-        filenames.add(name);
         const file = `${identity}/${name}`;
         const kind = classifyPayloadPath(file) ?? (name === PLACEMENT_INTENTS_FILENAME ? 'placement-intents' : null);
         if (kind) {
-          const checked = validatePersistedPayload(file, await openCheckedFile([fund.exchange, fund.pair, name], true), kind);
+          const checked = validatePersistedPayload(file, await openCheckedSnapshotFileAsync(snapshotDir, [fund.exchange, fund.pair, name], true), kind);
           if (!checked.ok) throw new Error(checked.error);
         } else {
-          await openCheckedFile([fund.exchange, fund.pair, name]);
+          await openCheckedSnapshotFileAsync(snapshotDir, [fund.exchange, fund.pair, name]);
         }
       }
     }
@@ -349,18 +399,97 @@ const directorySizeBytesAsync = async (root) => {
 };
 
 /**
- * Listing entries keyed by snapshot directory identity. Published snapshots are
- * immutable, so an unchanged directory (dev, ino, mode, mtime, ctime), manifest
- * (dev, ino, mode, size, mtime, ctime), per-fund subdirectories, and captured
- * state files keep their validated entry instead of re-reading every file on
- * each GET /api/backups, hourly prune, or newest-time lookup. Invalid snapshots
- * are never negatively cached so in-place repairs are observed immediately.
- * @type {Map<string, {key: string, contentsKey: string, entry: {snapshotId: string, createdAt: string, scope: FundStateSnapshotScope, funds: Array<{exchange: string, pair: string, files: string[]}>, placementIntentsCaptured: boolean, sizeBytes: number}}>}
+ * Calculate a snapshot's size from its manifest and manifest-declared fund
+ * files using bounded-concurrency `lstat` calls instead of sequential recursive
+ * directory walks. Verifies intermediate `exchange` and `exchange/pair`
+ * directories with `lstat` first so symlinks are never followed.
+ * @param {string} snapshotDir
+ * @param {Array<{exchange: string, pair: string, files: string[]}>} funds
+ * @returns {Promise<number>}
+ */
+const snapshotManifestSizeBytesAsync = async (snapshotDir, funds) => {
+  const exchangeDirs = new Set();
+  /** @type {Array<[string, string]>} */
+  const pairDirs = [];
+  const seenPairs = new Set();
+  /** @type {Array<string[]>} */
+  const fileSegments = [[FUND_STATE_MANIFEST_FILENAME]];
+  for (const { exchange, pair, files } of funds) {
+    exchangeDirs.add(exchange);
+    const pairKey = `${exchange}/${pair}`;
+    if (!seenPairs.has(pairKey)) {
+      seenPairs.add(pairKey);
+      pairDirs.push([exchange, pair]);
+    }
+    for (const name of files) {
+      fileSegments.push([exchange, pair, name]);
+    }
+  }
+  await mapWithConcurrency([...exchangeDirs], SNAPSHOT_FSYNC_CONCURRENCY, async (exchange) => {
+    const stat = await fs.promises.lstat(path.join(snapshotDir, exchange));
+    if (!stat.isDirectory()) {
+      throw new Error(`${exchange} must be a regular directory (symlinks are not supported)`);
+    }
+  });
+  await mapWithConcurrency(pairDirs, SNAPSHOT_FSYNC_CONCURRENCY, async ([exchange, pair]) => {
+    const stat = await fs.promises.lstat(path.join(snapshotDir, exchange, pair));
+    if (!stat.isDirectory()) {
+      throw new Error(`${exchange}/${pair} must be a regular directory (symlinks are not supported)`);
+    }
+  });
+  const sizes = await mapWithConcurrency(fileSegments, SNAPSHOT_FSYNC_CONCURRENCY, async (segments) => {
+    const stat = await fs.promises.lstat(path.join(snapshotDir, ...segments));
+    if (!stat.isFile()) {
+      throw new Error(`${segments.join('/')} must be a regular file (symlinks are not supported)`);
+    }
+    return stat.size;
+  });
+  return sizes.reduce((sum, size) => sum + size, 0);
+};
+
+/**
+ * @typedef {'verified' | 'manifest-only' | 'invalid'} SnapshotVerificationStatus
+ * @typedef {{snapshotId: string, createdAt: string, scope: FundStateSnapshotScope, funds: Array<{exchange: string, pair: string, files: string[]}>, placementIntentsCaptured: boolean, sizeBytes: number, verificationStatus: SnapshotVerificationStatus, verificationError?: string, verifiedAt?: string}} SnapshotListingEntry
+ */
+
+/**
+ * Deep-validated listing entries keyed by snapshot directory identity.
+ * Published snapshots are immutable, so an unchanged directory (dev, ino, mode,
+ * mtime, ctime), manifest (dev, ino, mode, size, mtime, ctime), per-fund
+ * subdirectories, and captured state files keep their validated entry instead
+ * of re-reading every file on each deep listing, hourly prune, or newest-time
+ * lookup. Invalid snapshots are never negatively cached so in-place repairs are
+ * observed immediately.
+ * @type {Map<string, {key: string, contentsKey: string, entry: SnapshotListingEntry}>}
  */
 const snapshotListingCache = new Map();
 
-/** In-flight async cold-cache validations keyed by `${snapshotDir}:${key}`. */
+/**
+ * Lightweight manifest-driven listing entries for `GET /api/backups`, keyed on
+ * `snapshotBaseKeyAsync` (directory + manifest `lstat` metadata only) so warm
+ * requests issue at most 2 `lstat` calls per snapshot and zero file opens.
+ * Kept separate from `snapshotListingCache` so pruning and newest-backup checks
+ * still require deep payload validation.
+ * @type {Map<string, {key: string, entry: SnapshotListingEntry}>}
+ */
+const manifestSnapshotListingCache = new Map();
+
+/**
+ * Records snapshots that failed strict deep validation (e.g. during preview,
+ * restore preflight, restore, or pruning) keyed by `snapshotDir` and tied to
+ * the `baseKey` observed at failure time. Consulted by lightweight listings so
+ * subsequent refreshes reflect known invalid snapshots without adding per-fund
+ * I/O to `GET /api/backups`. Cleared when `baseKey` changes, when the snapshot
+ * disappears, or when a subsequent strict validation succeeds.
+ * @type {Map<string, {key: string, error: string, inspectedAt: string}>}
+ */
+const invalidSnapshotEvidence = new Map();
+
+/** In-flight async cold-cache deep validations keyed by `${snapshotDir}:${key}`. */
 const pendingSnapshotListing = new Map();
+
+/** In-flight async cold-cache lightweight manifest listings keyed by `${snapshotDir}:${key}`. */
+const pendingManifestSnapshotListing = new Map();
 
 const snapshotBaseKeyAsync = async (snapshotDir) => {
   const [dir, manifest] = await Promise.all([
@@ -421,19 +550,71 @@ const snapshotContentsKeyAsync = async (snapshotDir, funds) => {
 };
 
 /**
+ * Record a strict deep-validation failure for `snapshotDir` and evict its
+ * cached listing entries so subsequent lightweight listings drop snapshots
+ * with missing files and mark in-place corrupted snapshots as `'invalid'`.
+ * @param {string} snapshotDir
+ * @param {string} error
+ * @param {string} [inspectedAt]
+ */
+const recordInvalidSnapshotEvidenceAsync = async (snapshotDir, error, inspectedAt = new Date().toISOString()) => {
+  snapshotListingCache.delete(snapshotDir);
+  manifestSnapshotListingCache.delete(snapshotDir);
+  try {
+    const key = await snapshotBaseKeyAsync(snapshotDir);
+    invalidSnapshotEvidence.set(snapshotDir, { key, error, inspectedAt });
+  } catch (_error) {
+    invalidSnapshotEvidence.delete(snapshotDir);
+  }
+};
+
+/**
+ * Clear any recorded invalid-validation evidence for `snapshotDir`.
+ * @param {string} snapshotDir
+ */
+const clearInvalidSnapshotEvidence = (snapshotDir) => {
+  invalidSnapshotEvidence.delete(snapshotDir);
+};
+
+/**
+ * Decorate a lightweight manifest listing entry with any recorded strict
+ * validation failure matching `baseKey`.
+ * @param {string} snapshotDir
+ * @param {string} baseKey
+ * @param {SnapshotListingEntry} entry
+ * @returns {SnapshotListingEntry}
+ */
+const withManifestVerificationStatus = (snapshotDir, baseKey, entry) => {
+  const evidence = invalidSnapshotEvidence.get(snapshotDir);
+  if (evidence && evidence.key === baseKey) {
+    return {
+      ...entry,
+      verificationStatus: 'invalid',
+      verificationError: evidence.error,
+      verifiedAt: evidence.inspectedAt,
+    };
+  }
+  if (evidence) invalidSnapshotEvidence.delete(snapshotDir);
+  return entry;
+};
+
+/**
  * Remove cache entries under `fundStateBackupsDir` that no longer exist on disk.
  * @param {string} fundStateBackupsDir
  * @param {string[]} names
  */
 const evictStaleSnapshotCacheEntries = (fundStateBackupsDir, names) => {
   const live = new Set(names.map((name) => path.join(fundStateBackupsDir, name)));
-  for (const dir of snapshotListingCache.keys()) {
-    if (dir.startsWith(fundStateBackupsDir + path.sep) && !live.has(dir)) snapshotListingCache.delete(dir);
+  const prefix = fundStateBackupsDir + path.sep;
+  for (const cache of [snapshotListingCache, manifestSnapshotListingCache, invalidSnapshotEvidence]) {
+    for (const dir of cache.keys()) {
+      if (dir.startsWith(prefix) && !live.has(dir)) cache.delete(dir);
+    }
   }
 };
 
-const buildSnapshotListingAsync = async (snapshotDir, name) => {
-  const parsed = await validateFundStateSnapshotAsync(snapshotDir, name);
+const buildManifestSnapshotListingAsync = async (snapshotDir, name) => {
+  const parsed = await validateFundStateManifestAsync(snapshotDir, name);
   if (!parsed.ok) return null;
   const { manifest } = parsed;
   try {
@@ -444,7 +625,82 @@ const buildSnapshotListingAsync = async (snapshotDir, name) => {
       funds: manifest.funds,
       // Snapshots from before intents were captured cannot recover them.
       placementIntentsCaptured: manifest.placementIntentsCaptured === true,
+      sizeBytes: await snapshotManifestSizeBytesAsync(snapshotDir, manifest.funds),
+      verificationStatus: /** @type {const} */ ('manifest-only'),
+    };
+  } catch (_error) {
+    return null; // A snapshot or declared file may disappear or be invalid while listed.
+  }
+};
+
+/**
+ * Resolve a snapshot's lightweight listing entry from
+ * `manifestSnapshotListingCache` when the top-level directory and manifest
+ * `lstat` tuple (`snapshotBaseKeyAsync`) is unchanged; otherwise deduplicate
+ * cold-cache manifest reads through `pendingManifestSnapshotListing`. Invalid
+ * or unreadable manifests are never negatively cached.
+ * @param {string} snapshotDir
+ * @param {string} name
+ */
+const getCachedManifestSnapshotListingAsync = async (snapshotDir, name) => {
+  let baseKey;
+  try {
+    baseKey = await snapshotBaseKeyAsync(snapshotDir);
+  } catch (_error) {
+    manifestSnapshotListingCache.delete(snapshotDir);
+    invalidSnapshotEvidence.delete(snapshotDir);
+    return null; // Missing/unreadable manifest: not a usable snapshot.
+  }
+  const hit = manifestSnapshotListingCache.get(snapshotDir);
+  if (hit?.key === baseKey) return withManifestVerificationStatus(snapshotDir, baseKey, hit.entry);
+
+  const pendingKey = `${snapshotDir}:${baseKey}`;
+  if (!pendingManifestSnapshotListing.has(pendingKey)) {
+    const pending = buildManifestSnapshotListingAsync(snapshotDir, name)
+      .then(async (built) => {
+        if (!built) {
+          manifestSnapshotListingCache.delete(snapshotDir);
+          invalidSnapshotEvidence.delete(snapshotDir);
+          return null;
+        }
+        try {
+          const currentBaseKey = await snapshotBaseKeyAsync(snapshotDir);
+          if (currentBaseKey === baseKey) {
+            manifestSnapshotListingCache.set(snapshotDir, { key: baseKey, entry: built });
+            return withManifestVerificationStatus(snapshotDir, baseKey, built);
+          }
+          manifestSnapshotListingCache.delete(snapshotDir);
+        } catch (_error) {
+          manifestSnapshotListingCache.delete(snapshotDir);
+          invalidSnapshotEvidence.delete(snapshotDir);
+          return null;
+        }
+        return built;
+      })
+      .finally(() => pendingManifestSnapshotListing.delete(pendingKey));
+    pendingManifestSnapshotListing.set(pendingKey, pending);
+  }
+  return pendingManifestSnapshotListing.get(pendingKey);
+};
+
+const buildSnapshotListingAsync = async (snapshotDir, name) => {
+  const parsed = await validateFundStateSnapshotAsync(snapshotDir, name);
+  if (!parsed.ok) {
+    await recordInvalidSnapshotEvidenceAsync(snapshotDir, parsed.error);
+    return null;
+  }
+  clearInvalidSnapshotEvidence(snapshotDir);
+  const { manifest } = parsed;
+  try {
+    return {
+      snapshotId: manifest.snapshotId,
+      createdAt: manifest.createdAt,
+      scope: snapshotScopeOf(manifest),
+      funds: manifest.funds,
+      // Snapshots from before intents were captured cannot recover them.
+      placementIntentsCaptured: manifest.placementIntentsCaptured === true,
       sizeBytes: await directorySizeBytesAsync(snapshotDir),
+      verificationStatus: /** @type {const} */ ('verified'),
     };
   } catch (_error) {
     return null; // A snapshot may disappear while it is being listed.
@@ -531,15 +787,23 @@ const newestSnapshotFirst = (a, b) => Date.parse(b.createdAt) - Date.parse(a.cre
  * List the hourly fund-state snapshots asynchronously, newest first.
  * Deduplicates concurrent cold-cache validations per snapshot key and bounds
  * snapshot directory validation concurrency to prevent unbounded I/O fan-out.
- * @param {{paths?: {dataDir?: string, baseConfigFile?: string}, cached?: boolean}} [options]
- * @returns {Promise<Array<{snapshotId: string, createdAt: string, scope: FundStateSnapshotScope, funds: Array<Object>, placementIntentsCaptured: boolean, sizeBytes: number}>>}
+ * When `lightweight` is true, validates only the snapshot directory, manifest,
+ * and manifest-declared file sizes without reading per-fund accounting files,
+ * and keys the cache on `snapshotBaseKeyAsync`.
+ * @param {{paths?: {dataDir?: string, baseConfigFile?: string}, cached?: boolean, lightweight?: boolean}} [options]
+ * @returns {Promise<Array<SnapshotListingEntry>>}
  */
-const listFundStateBackupsAsync = async ({ paths: pathOverrides, cached = false } = {}) => {
+const listFundStateBackupsAsync = async ({ paths: pathOverrides, cached = false, lightweight = false } = {}) => {
   const paths = resolvePaths(pathOverrides);
   const names = await listSnapshotNamesAsync(paths);
   if (cached) evictStaleSnapshotCacheEntries(paths.fundStateBackupsDir, names);
   const entries = await mapWithConcurrency(names, SNAPSHOT_VALIDATION_CONCURRENCY, (name) => {
     const snapshotDir = path.join(paths.fundStateBackupsDir, name);
+    if (lightweight) {
+      return cached
+        ? getCachedManifestSnapshotListingAsync(snapshotDir, name)
+        : buildManifestSnapshotListingAsync(snapshotDir, name);
+    }
     return cached
       ? getCachedSnapshotListingAsync(snapshotDir, name)
       : buildSnapshotListingAsync(snapshotDir, name);
@@ -615,7 +879,12 @@ const getNewestFundStateBackupTimeAsync = async ({ paths: pathOverrides } = {}) 
       snapshotListingCache.delete(snapshotDir);
     }
     const parsed = await validateFundStateSnapshotAsync(snapshotDir, name);
-    if (parsed.ok && snapshotScopeOf(parsed.manifest) === 'fleet') return time;
+    if (!parsed.ok) {
+      await recordInvalidSnapshotEvidenceAsync(snapshotDir, parsed.error);
+      continue;
+    }
+    clearInvalidSnapshotEvidence(snapshotDir);
+    if (snapshotScopeOf(parsed.manifest) === 'fleet') return time;
   }
   return null;
 };
@@ -682,7 +951,7 @@ const pruneFundStateBackupsAsync = async (maxBackups, { paths: pathOverrides, sc
     const targetDir = path.join(paths.fundStateBackupsDir, backup.snapshotId);
     const verified = await validateFundStateSnapshotAsync(targetDir, backup.snapshotId);
     if (!verified.ok) {
-      snapshotListingCache.delete(targetDir);
+      await recordInvalidSnapshotEvidenceAsync(targetDir, verified.error);
       validCount--;
       continue;
     }
@@ -692,11 +961,19 @@ const pruneFundStateBackupsAsync = async (maxBackups, { paths: pathOverrides, sc
       // rm may have removed files before failing: drop the cached listing and count the
       // snapshot in `remaining` only if it still validates. Older snapshots behind it still get pruned.
       snapshotListingCache.delete(targetDir);
+      manifestSnapshotListingCache.delete(targetDir);
+      invalidSnapshotEvidence.delete(targetDir);
       pruneLogger.error(`🗑️ Could not prune fund-state snapshot ${targetDir}: ${err.message}`, { snapshotId: backup.snapshotId });
-      if (!(await validateFundStateSnapshotAsync(targetDir, backup.snapshotId)).ok) validCount--;
+      const revalidated = await validateFundStateSnapshotAsync(targetDir, backup.snapshotId);
+      if (!revalidated.ok) {
+        await recordInvalidSnapshotEvidenceAsync(targetDir, revalidated.error);
+        validCount--;
+      }
       continue;
     }
     snapshotListingCache.delete(targetDir);
+    manifestSnapshotListingCache.delete(targetDir);
+    invalidSnapshotEvidence.delete(targetDir);
     pruned++;
   }
   return { pruned, remaining: validCount - pruned };
@@ -874,7 +1151,7 @@ const finalizeFundStateBackupAsync = async (snapshot) => {
   }
 
   const sizeBytes = await directorySizeBytesAsync(publishedPath);
-  const entry = {
+  const baseEntry = {
     snapshotId,
     createdAt,
     scope,
@@ -882,10 +1159,19 @@ const finalizeFundStateBackupAsync = async (snapshot) => {
     placementIntentsCaptured: true,
     sizeBytes,
   };
+  clearInvalidSnapshotEvidence(publishedPath);
   try {
     const key = await snapshotBaseKeyAsync(publishedPath);
     const contentsKey = await snapshotContentsKeyAsync(publishedPath, funds);
-    snapshotListingCache.set(publishedPath, { key, contentsKey, entry });
+    snapshotListingCache.set(publishedPath, {
+      key,
+      contentsKey,
+      entry: { ...baseEntry, verificationStatus: 'verified' },
+    });
+    manifestSnapshotListingCache.set(publishedPath, {
+      key,
+      entry: { ...baseEntry, verificationStatus: 'manifest-only' },
+    });
   } catch (_error) {
     // Best-effort cache seed; next listing will validate from disk.
   }
@@ -919,18 +1205,35 @@ const resolveFundStateSnapshotAsync = async (snapshotId, exchange, pair, paths) 
   try {
     stat = await fs.promises.lstat(snapshotDir);
   } catch (error) {
-    return { ok: false, error: error?.code === 'ENOENT' ? 'Fund-state snapshot not found' : error.message };
+    if (error?.code === 'ENOENT') {
+      snapshotListingCache.delete(snapshotDir);
+      manifestSnapshotListingCache.delete(snapshotDir);
+      clearInvalidSnapshotEvidence(snapshotDir);
+      return { ok: false, error: 'Fund-state snapshot not found' };
+    }
+    return { ok: false, error: error.message };
   }
-  if (!stat.isDirectory()) return { ok: false, error: 'Fund-state snapshot is invalid' };
+  if (!stat.isDirectory()) {
+    await recordInvalidSnapshotEvidenceAsync(snapshotDir, 'Fund-state snapshot is invalid');
+    return { ok: false, error: 'Fund-state snapshot is invalid' };
+  }
 
   const parsed = await validateFundStateSnapshotAsync(snapshotDir, snapshotId);
-  if (!parsed.ok) return { ok: false, error: parsed.error };
+  if (!parsed.ok) {
+    await recordInvalidSnapshotEvidenceAsync(snapshotDir, parsed.error);
+    return { ok: false, error: parsed.error };
+  }
   const fund = parsed.manifest.funds.find((entry) => entry.exchange === exchange && entry.pair === pair);
   if (!fund) {
     return { ok: false, error: `Snapshot does not contain state for ${exchange}/${pair}` };
   }
   const compatible = await checkPersistedPayloadsAsync(snapshotDir, fund.files.map((name) => `${exchange}/${pair}/${name}`));
-  if (!compatible.ok) return { ok: false, error: `Fund-state snapshot is not restorable: ${compatible.error}. No files were changed.` };
+  if (!compatible.ok) {
+    const error = `Fund-state snapshot is not restorable: ${compatible.error}. No files were changed.`;
+    await recordInvalidSnapshotEvidenceAsync(snapshotDir, error);
+    return { ok: false, error };
+  }
+  clearInvalidSnapshotEvidence(snapshotDir);
   return { ok: true, snapshotDir, files: fund.files, manifest: parsed.manifest };
 };
 
@@ -1271,6 +1574,7 @@ const inspectFundStateSnapshotDiffAsync = async (snapshotId, exchange, pair, { p
   try {
     const stat = await fs.promises.lstat(snapshotDir);
     if (!stat.isDirectory()) {
+      await recordInvalidSnapshotEvidenceAsync(snapshotDir, 'Fund-state snapshot is invalid', inspectedAt);
       return {
         success: true,
         snapshotId,
@@ -1290,6 +1594,9 @@ const inspectFundStateSnapshotDiffAsync = async (snapshotId, exchange, pair, { p
     }
   } catch (error) {
     if (error?.code === 'ENOENT') {
+      snapshotListingCache.delete(snapshotDir);
+      manifestSnapshotListingCache.delete(snapshotDir);
+      clearInvalidSnapshotEvidence(snapshotDir);
       return { success: false, code: 'snapshot-not-found', error: 'Fund-state snapshot not found' };
     }
     return { success: false, code: 'snapshot-unreadable', error: error.message };
