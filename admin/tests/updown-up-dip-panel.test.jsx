@@ -1,4 +1,3 @@
-import React from 'react'
 import { describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, within, cleanup as unmountRendered } from '@testing-library/react'
 import Panel from '../src/components/updown/UpDipPanel.jsx'

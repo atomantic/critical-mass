@@ -1,4 +1,3 @@
-import React from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import IconButton from '../src/components/ui/IconButton'

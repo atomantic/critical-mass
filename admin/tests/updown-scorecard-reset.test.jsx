@@ -1,4 +1,3 @@
-import React from 'react'
 import { expect, it, vi } from 'vitest'
 import { fireEvent, render, screen } from '@testing-library/react'
 import ScorecardPanel from '../src/components/updown/ScorecardPanel.jsx'

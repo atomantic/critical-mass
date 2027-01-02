@@ -1,4 +1,3 @@
-import React from 'react'
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen, waitFor, within, cleanup as unmountRendered } from '@testing-library/react'
 import App from '../src/App'

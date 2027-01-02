@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, it } from 'vitest'
 import assert from 'node:assert/strict'
-import React from 'react'
+import { Fragment, createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import InfoTooltip from '../src/components/ui/InfoTooltip.jsx'
 import EntryStatusCard from '../src/components/regime/EntryStatusCard.jsx'
@@ -11,7 +11,7 @@ const rect = (left, top, w = 12, h = 12) => ({ left, top, right: left + w, botto
 
 describe('InfoTooltip', () => {
   it('exposes the help as a stable accessible description while closed without mounting the visual popup', () => {
-    const html = renderToStaticMarkup(React.createElement(InfoTooltip, { tip: React.createElement('div', null, 'ATR help text'), label: 'About ATR' }))
+    const html = renderToStaticMarkup(createElement(InfoTooltip, { tip: createElement('div', null, 'ATR help text'), label: 'About ATR' }))
     const button = html.match(/<button[^>]*>/)?.[0]
     const description = html.match(/<span id="([^"]+-description)" class="sr-only" hidden="">([\s\S]*?)<\/span>/)
     assert.match(button, /aria-label="About ATR"/)
@@ -28,9 +28,9 @@ describe('InfoTooltip', () => {
   })
 
   it('uses unique description IDs for repeated tooltips', () => {
-    const html = renderToStaticMarkup(React.createElement(React.Fragment, null,
-      React.createElement(InfoTooltip, { tip: 'Configuration help', label: 'Configuration' }),
-      React.createElement(InfoTooltip, { tip: 'ATR help', label: 'About ATR' }),
+    const html = renderToStaticMarkup(createElement(Fragment, null,
+      createElement(InfoTooltip, { tip: 'Configuration help', label: 'Configuration' }),
+      createElement(InfoTooltip, { tip: 'ATR help', label: 'About ATR' }),
     ))
     const descriptionIds = [...html.matchAll(/id="([^"]+-description)"/g)].map(match => match[1])
     const buttons = [...html.matchAll(/<button[^>]*>/g)].map(match => match[0])
@@ -42,7 +42,7 @@ describe('InfoTooltip', () => {
   })
 
   it('explains that a zero macro size multiplier pauses automatic entries', () => {
-    const html = renderToStaticMarkup(React.createElement(EntryStatusCard, { healthMode: 'ACTIVE' }))
+    const html = renderToStaticMarkup(createElement(EntryStatusCard, { healthMode: 'ACTIVE' }))
     assert.match(html, /A size multiplier of 0 pauses new automatic entries/)
   })
 

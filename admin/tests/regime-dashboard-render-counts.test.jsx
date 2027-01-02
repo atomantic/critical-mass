@@ -1,4 +1,4 @@
-import React from 'react'
+import { memo } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import RegimeDashboard from '../src/components/RegimeDashboard'
@@ -30,7 +30,7 @@ const store = vi.hoisted(() => ({ status: null, socket: null }))
 function wrapMemoComponent(Real, key, { passthrough = false, onProps } = {}) {
   const Inner = Real.type ?? Real
   const Counted = (props) => { renders[key] += 1; onProps?.(props); return passthrough ? Inner(props) : null }
-  return Real.type ? React.memo(Counted, Real.compare) : Counted
+  return Real.type ? memo(Counted, Real.compare) : Counted
 }
 
 async function counted(path, key, options = {}) {

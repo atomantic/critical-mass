@@ -1,4 +1,3 @@
-import React from 'react'
 import { createRequire } from 'node:module'
 import { fireEvent, screen, within } from '@testing-library/react'
 import { expect, it, vi } from 'vitest'

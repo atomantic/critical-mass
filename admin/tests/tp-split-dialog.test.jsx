@@ -1,4 +1,3 @@
-import React from 'react'
 import { describe, expect, it, vi, beforeEach } from 'vitest'
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import { apiGet } from '../src/utils/apiClient'

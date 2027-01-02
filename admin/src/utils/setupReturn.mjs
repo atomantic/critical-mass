@@ -1,7 +1,7 @@
 const VALID_RETURN_PATH = /^\/([a-z0-9_-]+)\/([A-Za-z0-9_-]+)$/i
 const SAFE_INTERNAL_PATH = /^\/(?:[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*)?$/
 export const RESUME_ADD_FUND = 'add-fund'
-export const SETUP_RETURN_PARAM = 'setup'
+const SETUP_RETURN_PARAM = 'setup'
 const SETUP_RETURN_VALUE = '1'
 
 /**

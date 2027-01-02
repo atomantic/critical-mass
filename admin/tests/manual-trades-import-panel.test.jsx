@@ -1,4 +1,3 @@
-import React from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { act, fireEvent, screen, within } from '@testing-library/react'
 import ManualTrades from '../src/components/manual-trades/ManualTrades'

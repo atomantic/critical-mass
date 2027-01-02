@@ -1,4 +1,3 @@
-import React from 'react'
 import { expect, it, vi } from 'vitest'
 import { act, fireEvent, screen } from '@testing-library/react'
 import FillRecalculation from '../src/components/regime/FillRecalculation'

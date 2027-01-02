@@ -1,4 +1,4 @@
-import React from 'react'
+import { useEffect, useRef } from 'react'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
@@ -10,8 +10,8 @@ vi.mock('@react-three/fiber', () => ({
   useFrame: () => {},
   useThree: (selector) => selector({ camera: { position: { set() {} }, lookAt() {} }, invalidate() {} }),
   Canvas: ({ children, frameloop, dpr, gl, onCreated }) => {
-    const hostRef = React.useRef(null)
-    React.useEffect(() => {
+    const hostRef = useRef(null)
+    useEffect(() => {
       const domElement = document.createElement('canvas')
       hostRef.current?.appendChild(domElement)
       state.canvases.push(domElement)

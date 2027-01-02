@@ -1,4 +1,3 @@
-import React from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { act, render, screen } from '@testing-library/react'
 import { BrowserRouter } from '../src/lib/router'
