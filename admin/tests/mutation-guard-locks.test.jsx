@@ -1,4 +1,4 @@
-import React from 'react'
+import { useEffect } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import { renderWithToasts } from './renderWithToasts'
@@ -199,7 +199,7 @@ describe('TpEditDialog busy and repeated Enter guards', () => {
         fetchConfig: vi.fn(),
         fetchFills: vi.fn(),
       })
-      React.useEffect(() => {
+      useEffect(() => {
         actions.setTpEditModal({
           bodyId: 'b1',
           bodyLabel: '1',

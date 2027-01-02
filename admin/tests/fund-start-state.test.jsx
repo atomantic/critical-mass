@@ -1,6 +1,5 @@
 // A fund the engine should be running but has not started (#3735): the status
 // snapshot, badge, banner and fund page controls.
-import React from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import App from '../src/App'

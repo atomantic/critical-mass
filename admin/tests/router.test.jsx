@@ -1,4 +1,4 @@
-import React from 'react'
+import { useContext, useEffect } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen, waitFor, cleanup as unmountRendered } from '@testing-library/react'
 import { BrowserRouter, Link, NavLink, Navigate, Route, Routes } from '../src/lib/router'
@@ -250,8 +250,8 @@ describe('admin router', () => {
     function AnnouncingApp() {
       const navigate = useNavigate()
       const { pathname } = useLocation()
-      const announceRoute = React.useContext(RouterContext)?.announceRoute
-      React.useEffect(() => {
+      const announceRoute = useContext(RouterContext)?.announceRoute
+      useEffect(() => {
         if (pathname === '/loading-step') {
           announceRoute?.('Loading...')
           return
@@ -314,9 +314,9 @@ describe('admin router', () => {
     it('does not announce until a blocked unsaved-changes navigation is confirmed', async () => {
       function Guarded() {
         const { pathname } = useLocation()
-        const announceRoute = React.useContext(RouterContext)?.announceRoute
+        const announceRoute = useContext(RouterContext)?.announceRoute
         useUnsavedChanges(pathname === '/fund/config')
-        React.useEffect(() => {
+        useEffect(() => {
           announceRoute?.(pathname === '/fund/config' ? 'Configuration' : 'Gateway access')
         }, [announceRoute, pathname])
         return <Link to="/gateway">Leave</Link>

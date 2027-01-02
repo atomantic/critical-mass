@@ -1,4 +1,4 @@
-import React, { Profiler } from 'react'
+import { Profiler, memo } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { BrowserRouter } from '../src/lib/router'
@@ -239,7 +239,7 @@ describe('RealtimeOfflineBanner memoization and live button updates', () => {
   it('updates reconnect button state immediately while skipping redundant commits on parent re-renders', () => {
     let bannerStackCommits = 0
     const onBannerStackRender = () => { bannerStackCommits += 1 }
-    const MemoizedSlot = React.memo(function MemoizedSlot() {
+    const MemoizedSlot = memo(function MemoizedSlot() {
       return (
         <Profiler id="offline-banner-stack" onRender={onBannerStackRender}>
           <BannerStackSlot />

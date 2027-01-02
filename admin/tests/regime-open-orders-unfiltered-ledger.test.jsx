@@ -1,4 +1,3 @@
-import React from 'react'
 import { expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import RegimeDashboard from '../src/components/RegimeDashboard'

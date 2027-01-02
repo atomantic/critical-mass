@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import { useState } from 'react'
 import { beforeEach, expect, it } from 'vitest'
 import { fireEvent, render, screen } from '@testing-library/react'
 import TpEditDialog from '../src/components/regime/TpEditDialog'

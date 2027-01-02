@@ -1,4 +1,4 @@
-import React, { useRef } from 'react'
+import { useRef } from 'react'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { act, render } from '@testing-library/react'
 import useCanvasActive, { CANVAS_MOUNT_MARGIN } from '../src/hooks/useCanvasActive'

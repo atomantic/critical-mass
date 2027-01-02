@@ -1,4 +1,4 @@
-import React from 'react'
+import { useEffect, useRef } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 
@@ -22,8 +22,8 @@ vi.mock('@react-three/fiber', () => ({
     invalidate() {},
   }),
   Canvas: ({ children, onCreated, frameloop }) => {
-    const hostRef = React.useRef(null)
-    React.useEffect(() => {
+    const hostRef = useRef(null)
+    useEffect(() => {
       const gl = { setClearColor() {}, domElement: document.createElement('canvas') }
       hostRef.current?.appendChild(gl.domElement)
       onCreated?.({ gl, invalidate() {} })

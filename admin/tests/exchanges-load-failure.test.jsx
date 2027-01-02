@@ -1,4 +1,3 @@
-import React from 'react'
 import { beforeEach, expect, it as baseIt, vi } from 'vitest'
 const it = (name, fn) => baseIt(name, fn, 30000)
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'

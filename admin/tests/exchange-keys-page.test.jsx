@@ -1,4 +1,4 @@
-import React from 'react'
+import { StrictMode } from 'react'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, expect, it, vi } from 'vitest'
 import App from '../src/App'
@@ -386,11 +386,11 @@ it('cancels in-flight key status requests cleanly under StrictMode and unmount w
 
     window.history.replaceState({}, '', '/keys/coinbase')
     const { unmount } = renderWithToasts(
-      <React.StrictMode>
+      <StrictMode>
         <BrowserRouter>
           <ExchangeKeysPage funds={[]} />
         </BrowserRouter>
-      </React.StrictMode>,
+      </StrictMode>,
     )
 
     unmount()

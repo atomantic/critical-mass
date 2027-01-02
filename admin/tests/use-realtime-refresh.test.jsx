@@ -1,4 +1,3 @@
-import React from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { act, render } from '@testing-library/react'
 import useRealtimeRefresh from '../src/hooks/useRealtimeRefresh'

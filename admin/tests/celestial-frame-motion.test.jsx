@@ -1,4 +1,4 @@
-import React from 'react'
+import { Profiler } from 'react'
 import { fireEvent, render } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
@@ -113,9 +113,9 @@ const tpBody = { id: 'tp', tier: 'nebula', costBasis: 10, avgPrice: 100, tpPrice
 function mountGlowingBody(body, live) {
   let renders = 0
   const { container } = render(
-    <React.Profiler id="body" onRender={() => { renders += 1 }}>
+    <Profiler id="body" onRender={() => { renders += 1 }}>
       <CelestialBody body={body} onHover={() => {}} maxUsdcDeployed={100} livePrice={live} />
-    </React.Profiler>,
+    </Profiler>,
   )
   // jsdom elements stand in for the meshes the geometry's frame callbacks animate.
   container.querySelectorAll('mesh, group').forEach(el => { el.rotation = { x: 0, y: 0, z: 0 }; el.material = {} })

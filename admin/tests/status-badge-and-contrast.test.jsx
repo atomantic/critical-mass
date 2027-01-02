@@ -1,6 +1,5 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import React from 'react'
 import { afterEach, describe, expect, it } from 'vitest'
 import { cleanup, render, screen } from '@testing-library/react'
 import { ESLint } from 'eslint'

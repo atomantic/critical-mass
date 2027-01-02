@@ -1,4 +1,3 @@
-import React from 'react'
 import { expect, it } from 'vitest'
 import { act, fireEvent, screen } from '@testing-library/react'
 import { renderFundConfig } from './fixtures/renderFundConfig'
