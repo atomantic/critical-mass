@@ -786,6 +786,7 @@ function BackupRestore() {
     const isInvalid = fundStatePreview.blocked?.code === 'snapshot-invalid'
     const nextError = isInvalid ? (fundStatePreview.blocked?.error || 'Fund-state snapshot is invalid') : undefined
     const nextVerifiedAt = isInvalid ? fundStatePreview.inspectedAt : undefined
+    const serverSnapshotStatus = fundStatePreview.snapshotVerificationStatus
     setData(previous => {
       if (!previous?.fundStateBackups) return previous
       let changed = false
@@ -801,10 +802,13 @@ function BackupRestore() {
             verifiedAt: nextVerifiedAt,
           }
         }
-        if (snapshot.verificationStatus === 'invalid') {
+        const canClearInvalid = serverSnapshotStatus
+          ? serverSnapshotStatus !== 'invalid'
+          : (snapshot.funds?.length ?? 0) <= 1
+        if (snapshot.verificationStatus === 'invalid' && canClearInvalid) {
           changed = true
           const { verificationError: _err, verifiedAt: _at, ...rest } = snapshot
-          return { ...rest, verificationStatus: 'manifest-only' }
+          return { ...rest, verificationStatus: serverSnapshotStatus || 'manifest-only' }
         }
         return snapshot
       })

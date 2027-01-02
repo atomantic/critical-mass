@@ -1521,6 +1521,263 @@ describe('inspectFundStateSnapshotDiffAsync', () => {
   });
 });
 
+describe('single-pass scoped snapshot validation and payload reuse', () => {
+  const makeFill = (tradeId, timestamp) => ({
+    tradeId,
+    side: 'buy',
+    size: 0.01,
+    price: 50000,
+    quoteAmount: 500,
+    fee: 1,
+    netFee: 1,
+    timestamp,
+  });
+
+  const makeMultiFundFixture = (t) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cm-fund-state-single-pass-'));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const fixtureDataDir = path.join(dir, 'data');
+    const fixtureConfigFile = path.join(dir, 'config.json');
+    const pairs = ['BTC-USDC', 'ETH-USDC', 'SOL-USDC'];
+    writeJson(fixtureConfigFile, {
+      exchanges: {
+        coinbase: {
+          pairs: Object.fromEntries(pairs.map((pair) => [pair, { productId: pair, enabled: true }])),
+        },
+      },
+    });
+    for (const pair of pairs) {
+      const pairDir = path.join(fixtureDataDir, 'coinbase', pair);
+      writeJson(path.join(pairDir, 'fill-ledger.json'), [makeFill(`${pair}-tr-1`, 1700000001000)]);
+      writeJson(path.join(pairDir, 'regime-state.json'), { regime: { mode: 'HARVEST' }, pair });
+      writeJson(path.join(pairDir, 'manual-trades.json'), { trades: [{ id: `${pair}-mt-1`, status: 'buy_pending' }] });
+      writeJson(path.join(pairDir, 'placement-intents.json'), {
+        version: 1,
+        intents: [{ id: `${pair}-intent-1`, status: 'unresolved' }],
+      });
+    }
+    return {
+      dir,
+      fixtureDataDir,
+      fixturePaths: { dataDir: fixtureDataDir, baseConfigFile: fixtureConfigFile },
+      pairs,
+    };
+  };
+
+  it('inspectFundStateSnapshotDiffAsync parses each target snapshot file once and parses zero sibling fund files', async (t) => {
+    const { fixtureDataDir, fixturePaths } = makeMultiFundFixture(t);
+    const created = await createFundStateBackupAsync({ paths: fixturePaths, now: new Date('2026-10-21T00:00:00Z') });
+    assert.equal(created.success, true, created.error);
+    const snapshotDir = path.join(fixtureDataDir, 'backups', 'fund-state', created.snapshotId);
+
+    const openReadPaths = [];
+    const readFilePaths = [];
+    const parsedTexts = [];
+
+    const origOpen = fs.promises.open;
+    t.mock.method(fs.promises, 'open', async (file, ...args) => {
+      const handle = await origOpen.call(fs.promises, file, ...args);
+      const origHandleReadFile = handle.readFile;
+      handle.readFile = async (...readArgs) => {
+        openReadPaths.push(String(file));
+        return origHandleReadFile.apply(handle, readArgs);
+      };
+      return handle;
+    });
+
+    const origReadFile = fs.promises.readFile;
+    t.mock.method(fs.promises, 'readFile', async (file, ...args) => {
+      const result = await origReadFile.call(fs.promises, file, ...args);
+      readFilePaths.push(String(file));
+      return result;
+    });
+
+    const origParse = JSON.parse;
+    t.mock.method(JSON, 'parse', (text, ...args) => {
+      parsedTexts.push(String(text));
+      return origParse.call(JSON, text, ...args);
+    });
+
+    const preview = await inspectFundStateSnapshotDiffAsync(created.snapshotId, 'coinbase', 'BTC-USDC', { paths: fixturePaths });
+    assert.equal(preview.success, true);
+    assert.equal(preview.restorable, true);
+    assert.equal(preview.snapshot.fillCount, 1);
+    assert.equal(preview.snapshot.regimeMode, 'HARVEST');
+    assert.equal(preview.snapshot.placementIntentCount, 1);
+
+    const snapshotOpenReads = openReadPaths.filter((p) => p.startsWith(snapshotDir + path.sep));
+    const snapshotReadFiles = readFilePaths.filter((p) => p.startsWith(snapshotDir + path.sep));
+    assert.deepEqual(
+      snapshotOpenReads.map((p) => path.relative(snapshotDir, p)).sort(),
+      [
+        'coinbase/BTC-USDC/fill-ledger.json',
+        'coinbase/BTC-USDC/manual-trades.json',
+        'coinbase/BTC-USDC/placement-intents.json',
+        'coinbase/BTC-USDC/regime-state.json',
+        'fund-state-manifest.json',
+      ],
+      'manifest and each target snapshot file are read exactly once via openCheckedFile',
+    );
+    assert.equal(snapshotReadFiles.length, 0, 'snapshot files are never re-read via fs.promises.readFile');
+    assert.equal(
+      snapshotOpenReads.some((p) => p.includes('ETH-USDC') || p.includes('SOL-USDC')),
+      false,
+      'sibling fund files are never opened or read',
+    );
+    assert.equal(
+      parsedTexts.some((text) => text.includes('ETH-USDC-tr-1') || text.includes('SOL-USDC-tr-1')),
+      false,
+      'sibling fund payloads are never passed to JSON.parse',
+    );
+    // 1 manifest + 4 target snapshot files + 4 live target files = 9 JSON.parse calls total
+    assert.equal(parsedTexts.length, 9, 'each target snapshot file and live file is parsed exactly once');
+  });
+
+  it('finalizeFundStateBackupAsync reads each staged file once, skips directorySizeBytesAsync, and reports exact sizeBytes', async (t) => {
+    const { fixtureDataDir, fixturePaths } = makeMultiFundFixture(t);
+    const snapped = await snapshotFundStateBackupAsync({ paths: fixturePaths, now: new Date('2026-10-21T01:00:00Z') });
+    assert.equal(snapped.success, true, JSON.stringify(snapped));
+    assert.ok(snapped.snapshot);
+
+    const openReadPaths = [];
+    const readFilePaths = [];
+    const statPaths = [];
+
+    const origOpen = fs.promises.open;
+    t.mock.method(fs.promises, 'open', async (file, ...args) => {
+      const handle = await origOpen.call(fs.promises, file, ...args);
+      const origHandleReadFile = handle.readFile;
+      handle.readFile = async (...readArgs) => {
+        openReadPaths.push(String(file));
+        return origHandleReadFile.apply(handle, readArgs);
+      };
+      return handle;
+    });
+
+    const origReadFile = fs.promises.readFile;
+    t.mock.method(fs.promises, 'readFile', async (file, ...args) => {
+      readFilePaths.push(String(file));
+      return origReadFile.call(fs.promises, file, ...args);
+    });
+
+    const origStat = fs.promises.stat;
+    t.mock.method(fs.promises, 'stat', async (file, ...args) => {
+      statPaths.push(String(file));
+      return origStat.call(fs.promises, file, ...args);
+    });
+
+    const finalized = await finalizeFundStateBackupAsync(snapped.snapshot);
+    assert.equal(finalized.success, true, finalized.error);
+
+    // 3 funds * 4 files + 1 manifest = 13 files read once each
+    assert.equal(openReadPaths.length, 13, 'each staged file and manifest is read once during validation');
+    assert.equal(new Set(openReadPaths).size, 13, 'no staged file is read more than once');
+    assert.equal(readFilePaths.length, 0, 'checkPersistedPayloadsAsync does not re-read staged files');
+    assert.equal(statPaths.length, 0, 'directorySizeBytesAsync does not re-stat published files');
+
+    const publishedDir = path.join(fixtureDataDir, 'backups', 'fund-state', finalized.snapshotId);
+    const expectedFiles = [
+      path.join(publishedDir, 'fund-state-manifest.json'),
+      ...finalized.funds.flatMap(({ exchange, pair, files }) =>
+        files.map((name) => path.join(publishedDir, exchange, pair, name))),
+    ];
+    const expectedBytes = expectedFiles.reduce((sum, file) => sum + fs.statSync(file).size, 0);
+    assert.equal(finalized.sizeBytes, expectedBytes, 'sizeBytes equals exact sum of manifest and fund file bytes');
+  });
+
+  it('stageFundStateRestoreAsync validates each staged file once and rejects corrupted or unlinked files during staging', async (t) => {
+    const { fixtureDataDir, fixturePaths } = makeMultiFundFixture(t);
+    const created = await createFundStateBackupAsync({ paths: fixturePaths, now: new Date('2026-10-21T02:00:00Z') });
+    assert.equal(created.success, true, created.error);
+
+    // 1. Verify each staged file is validated once (no duplicate checkPersistedPayloadsAsync readFile)
+    const stagedOpenReads = [];
+    const stagedReadFiles = [];
+    const origOpen = fs.promises.open;
+    const openMock = t.mock.method(fs.promises, 'open', async (file, ...args) => {
+      const handle = await origOpen.call(fs.promises, file, ...args);
+      const origHandleReadFile = handle.readFile;
+      handle.readFile = async (...readArgs) => {
+        if (String(file).includes('.restore-')) stagedOpenReads.push(String(file));
+        return origHandleReadFile.apply(handle, readArgs);
+      };
+      return handle;
+    });
+    const origReadFile = fs.promises.readFile;
+    const readFileMock = t.mock.method(fs.promises, 'readFile', async (file, ...args) => {
+      if (String(file).includes('.restore-')) stagedReadFiles.push(String(file));
+      return origReadFile.call(fs.promises, file, ...args);
+    });
+
+    const restored = await restoreFundStateBackupAsync(created.snapshotId, 'coinbase', 'BTC-USDC', { paths: fixturePaths });
+    assert.equal(restored.success, true, JSON.stringify(restored));
+    assert.equal(stagedOpenReads.length, 4, 'each staged target file is opened and read once');
+    assert.equal(new Set(stagedOpenReads).size, 4, 'no staged target file is validated twice');
+    assert.equal(stagedReadFiles.length, 0, 'checkPersistedPayloadsAsync does not re-read staged files');
+    openMock.mock.restore();
+    readFileMock.mock.restore();
+
+    // 2. Verify a file corrupted during staging is still rejected before apply
+    const liveLedger = path.join(fixtureDataDir, 'coinbase', 'BTC-USDC', 'fill-ledger.json');
+    const liveBefore = fs.readFileSync(liveLedger, 'utf8');
+    const origCopy = fs.promises.copyFile;
+    const corruptCopyMock = t.mock.method(fs.promises, 'copyFile', async (source, target, ...args) => {
+      await origCopy.call(fs.promises, source, target, ...args);
+      if (path.basename(String(target)) === 'fill-ledger.json') {
+        await fs.promises.writeFile(target, '{corrupted during staging');
+      }
+    });
+    const corruptedResult = await restoreFundStateBackupAsync(created.snapshotId, 'coinbase', 'BTC-USDC', { paths: fixturePaths });
+    corruptCopyMock.mock.restore();
+    assert.equal(corruptedResult.success, false);
+    assert.match(corruptedResult.error, /staging failed.*corrupted or unreadable/i);
+    assert.equal(fs.readFileSync(liveLedger, 'utf8'), liveBefore, 'live ledger untouched on staging corruption');
+
+    // 3. Verify a file unlinked during staging is still rejected before apply
+    const unlinkCopyMock = t.mock.method(fs.promises, 'copyFile', async (source, target, ...args) => {
+      await origCopy.call(fs.promises, source, target, ...args);
+      if (path.basename(String(target)) === 'regime-state.json') {
+        await fs.promises.unlink(target);
+      }
+    });
+    const unlinkedResult = await restoreFundStateBackupAsync(created.snapshotId, 'coinbase', 'BTC-USDC', { paths: fixturePaths });
+    unlinkCopyMock.mock.restore();
+    assert.equal(unlinkedResult.success, false);
+    assert.match(unlinkedResult.error, /staging failed.*incomplete/i);
+    assert.equal(fs.readFileSync(liveLedger, 'utf8'), liveBefore, 'live ledger untouched on staged file unlink');
+  });
+
+  it('re-verifies parent directories via lstat on every file check so a mid-validation parent symlink swap is rejected', async (t) => {
+    const { dir, fixtureDataDir, fixturePaths } = makeMultiFundFixture(t);
+    const created = await createFundStateBackupAsync({ paths: fixturePaths, now: new Date('2026-10-21T03:00:00Z') });
+    assert.equal(created.success, true, created.error);
+
+    const snapshotDir = path.join(fixtureDataDir, 'backups', 'fund-state', created.snapshotId);
+    const pairDir = path.join(snapshotDir, 'coinbase', 'BTC-USDC');
+    const relocatedPairDir = path.join(dir, 'relocated-pair');
+
+    let swapped = false;
+    const origOpen = fs.promises.open;
+    const openMock = t.mock.method(fs.promises, 'open', async (file, ...args) => {
+      const handle = await origOpen.call(fs.promises, file, ...args);
+      if (!swapped && String(file).startsWith(pairDir + path.sep)) {
+        swapped = true;
+        fs.renameSync(pairDir, relocatedPairDir);
+        fs.symlinkSync(relocatedPairDir, pairDir);
+      }
+      return handle;
+    });
+
+    const preview = await inspectFundStateSnapshotDiffAsync(created.snapshotId, 'coinbase', 'BTC-USDC', { paths: fixturePaths });
+    openMock.mock.restore();
+    assert.equal(swapped, true);
+    assert.equal(preview.success, true);
+    assert.equal(preview.restorable, false);
+    assert.equal(preview.blocked?.code, 'snapshot-invalid');
+    assert.match(preview.blocked?.error || '', /symlinks are not supported/i);
+  });
+});
+
 describe('lightweight manifest-driven backup listing', () => {
   const ACCOUNTING_FILES = new Set([
     'fill-ledger.json',
@@ -1970,5 +2227,96 @@ describe('lightweight manifest-driven backup listing', () => {
     const afterFailedRmOlder = afterFailedRm.find((e) => e.snapshotId === older.snapshotId);
     assert.equal(afterFailedRmOlder?.verificationStatus, 'invalid');
     assert.match(afterFailedRmOlder?.verificationError || '', /fill-ledger\.json/i);
+  });
+
+  it('preserves snapshot-wide and sibling invalid evidence when previewing a healthy fund in a multi-fund snapshot while keeping scoped recovery available', async (t) => {
+    const { fixturePaths, snapshotsDir } = makeLightweightFixture(t, { pairs: ['BTC-USDC', 'ETH-USDC'] });
+    const older = await createFundStateBackupAsync({
+      paths: fixturePaths,
+      now: new Date('2026-10-01T00:00:00.000Z'),
+      maxBackups: 10,
+    });
+    const newer = await createFundStateBackupAsync({
+      paths: fixturePaths,
+      now: new Date('2026-10-02T00:00:00.000Z'),
+      maxBackups: 10,
+    });
+    assert.equal(older.success, true, older.error);
+    assert.equal(newer.success, true, newer.error);
+
+    // Corrupt sibling ETH-USDC in newer without touching BTC-USDC or manifest metadata.
+    const newerEthLedger = path.join(snapshotsDir, newer.snapshotId, 'coinbase', 'ETH-USDC', 'fill-ledger.json');
+    const originalEthLedger = fs.readFileSync(newerEthLedger, 'utf8');
+    fs.writeFileSync(newerEthLedger, '{corrupt sibling ledger');
+
+    // Scheduler rejects newer and records snapshot-wide invalid evidence.
+    assert.equal(await getNewestFundStateBackupTimeAsync({ paths: fixturePaths }), Date.parse(older.createdAt));
+    const afterScheduler = await listFundStateBackupsAsync({ paths: fixturePaths, cached: true, lightweight: true });
+    const afterSchedulerNewer = afterScheduler.find((e) => e.snapshotId === newer.snapshotId);
+    assert.equal(afterSchedulerNewer?.verificationStatus, 'invalid');
+    assert.match(afterSchedulerNewer?.verificationError || '', /ETH-USDC\/fill-ledger\.json/i);
+
+    // Previewing the healthy selected fund BTC-USDC succeeds (scoped recovery remains available)
+    // and reports snapshotVerificationStatus === 'invalid' without clearing snapshot-wide invalid evidence.
+    const healthyPreview = await inspectFundStateSnapshotDiffAsync(newer.snapshotId, 'coinbase', 'BTC-USDC', { paths: fixturePaths });
+    assert.equal(healthyPreview.success, true);
+    assert.equal(healthyPreview.restorable, true);
+    assert.equal(healthyPreview.blocked, null);
+    assert.equal(healthyPreview.snapshotVerificationStatus, 'invalid');
+
+    const healthyPreconditions = await checkFundStateRestorePreconditionsAsync(newer.snapshotId, 'coinbase', 'BTC-USDC', { paths: fixturePaths });
+    assert.equal(healthyPreconditions.ok, true);
+
+    const healthyRestore = await restoreFundStateBackupAsync(newer.snapshotId, 'coinbase', 'BTC-USDC', { paths: fixturePaths });
+    assert.equal(healthyRestore.success, true, healthyRestore.error);
+
+    const afterHealthyPreview = await listFundStateBackupsAsync({ paths: fixturePaths, cached: true, lightweight: true });
+    const afterHealthyNewer = afterHealthyPreview.find((e) => e.snapshotId === newer.snapshotId);
+    assert.equal(afterHealthyNewer?.verificationStatus, 'invalid');
+    assert.match(afterHealthyNewer?.verificationError || '', /ETH-USDC\/fill-ledger\.json/i);
+
+    // Previewing the malformed sibling ETH-USDC still fails closed.
+    const failedSiblingPreview = await inspectFundStateSnapshotDiffAsync(newer.snapshotId, 'coinbase', 'ETH-USDC', { paths: fixturePaths });
+    assert.equal(failedSiblingPreview.success, true);
+    assert.equal(failedSiblingPreview.restorable, false);
+    assert.equal(failedSiblingPreview.blocked?.code, 'snapshot-invalid');
+    assert.equal(failedSiblingPreview.snapshotVerificationStatus, 'invalid');
+
+    // Repairing ETH-USDC and running a single-fund preview does not clear scheduler's snapshot-wide
+    // invalid evidence until full-snapshot validation verifies the whole snapshot.
+    fs.writeFileSync(newerEthLedger, originalEthLedger);
+    const repairedEthPreview = await inspectFundStateSnapshotDiffAsync(newer.snapshotId, 'coinbase', 'ETH-USDC', { paths: fixturePaths });
+    assert.equal(repairedEthPreview.success, true);
+    assert.equal(repairedEthPreview.restorable, true);
+    assert.equal(repairedEthPreview.snapshotVerificationStatus, 'invalid');
+
+    const beforeFullVerify = await listFundStateBackupsAsync({ paths: fixturePaths, cached: true, lightweight: true });
+    assert.equal(beforeFullVerify.find((e) => e.snapshotId === newer.snapshotId)?.verificationStatus, 'invalid');
+
+    // Full-snapshot deep validation clears the snapshot-wide invalid evidence.
+    assert.deepEqual(await pruneFundStateBackupsAsync(10, { paths: fixturePaths }), { pruned: 0, remaining: 2 });
+    const afterFullVerify = await listFundStateBackupsAsync({ paths: fixturePaths, cached: true, lightweight: true });
+    assert.equal(afterFullVerify.find((e) => e.snapshotId === newer.snapshotId)?.verificationStatus, 'manifest-only');
+
+    // Fund-scoped failure path (without scheduler): corrupting ETH-USDC and failing its preview
+    // marks the snapshot invalid; previewing healthy BTC-USDC preserves that invalid evidence;
+    // repairing and re-previewing ETH-USDC clears it.
+    fs.writeFileSync(newerEthLedger, '{corrupt sibling ledger again');
+    const scopedFail = await inspectFundStateSnapshotDiffAsync(newer.snapshotId, 'coinbase', 'ETH-USDC', { paths: fixturePaths });
+    assert.equal(scopedFail.restorable, false);
+    assert.equal(scopedFail.blocked?.code, 'snapshot-invalid');
+
+    const scopedHealthy = await inspectFundStateSnapshotDiffAsync(newer.snapshotId, 'coinbase', 'BTC-USDC', { paths: fixturePaths });
+    assert.equal(scopedHealthy.restorable, true);
+    assert.equal(scopedHealthy.snapshotVerificationStatus, 'invalid');
+    const stillInvalid = await listFundStateBackupsAsync({ paths: fixturePaths, cached: true, lightweight: true });
+    assert.equal(stillInvalid.find((e) => e.snapshotId === newer.snapshotId)?.verificationStatus, 'invalid');
+
+    fs.writeFileSync(newerEthLedger, originalEthLedger);
+    const scopedRepaired = await inspectFundStateSnapshotDiffAsync(newer.snapshotId, 'coinbase', 'ETH-USDC', { paths: fixturePaths });
+    assert.equal(scopedRepaired.restorable, true);
+    assert.equal(scopedRepaired.snapshotVerificationStatus, 'manifest-only');
+    const clearedAfterSiblingRepair = await listFundStateBackupsAsync({ paths: fixturePaths, cached: true, lightweight: true });
+    assert.equal(clearedAfterSiblingRepair.find((e) => e.snapshotId === newer.snapshotId)?.verificationStatus, 'manifest-only');
   });
 });
