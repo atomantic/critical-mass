@@ -2228,4 +2228,95 @@ describe('lightweight manifest-driven backup listing', () => {
     assert.equal(afterFailedRmOlder?.verificationStatus, 'invalid');
     assert.match(afterFailedRmOlder?.verificationError || '', /fill-ledger\.json/i);
   });
+
+  it('preserves snapshot-wide and sibling invalid evidence when previewing a healthy fund in a multi-fund snapshot while keeping scoped recovery available', async (t) => {
+    const { fixturePaths, snapshotsDir } = makeLightweightFixture(t, { pairs: ['BTC-USDC', 'ETH-USDC'] });
+    const older = await createFundStateBackupAsync({
+      paths: fixturePaths,
+      now: new Date('2026-10-01T00:00:00.000Z'),
+      maxBackups: 10,
+    });
+    const newer = await createFundStateBackupAsync({
+      paths: fixturePaths,
+      now: new Date('2026-10-02T00:00:00.000Z'),
+      maxBackups: 10,
+    });
+    assert.equal(older.success, true, older.error);
+    assert.equal(newer.success, true, newer.error);
+
+    // Corrupt sibling ETH-USDC in newer without touching BTC-USDC or manifest metadata.
+    const newerEthLedger = path.join(snapshotsDir, newer.snapshotId, 'coinbase', 'ETH-USDC', 'fill-ledger.json');
+    const originalEthLedger = fs.readFileSync(newerEthLedger, 'utf8');
+    fs.writeFileSync(newerEthLedger, '{corrupt sibling ledger');
+
+    // Scheduler rejects newer and records snapshot-wide invalid evidence.
+    assert.equal(await getNewestFundStateBackupTimeAsync({ paths: fixturePaths }), Date.parse(older.createdAt));
+    const afterScheduler = await listFundStateBackupsAsync({ paths: fixturePaths, cached: true, lightweight: true });
+    const afterSchedulerNewer = afterScheduler.find((e) => e.snapshotId === newer.snapshotId);
+    assert.equal(afterSchedulerNewer?.verificationStatus, 'invalid');
+    assert.match(afterSchedulerNewer?.verificationError || '', /ETH-USDC\/fill-ledger\.json/i);
+
+    // Previewing the healthy selected fund BTC-USDC succeeds (scoped recovery remains available)
+    // and reports snapshotVerificationStatus === 'invalid' without clearing snapshot-wide invalid evidence.
+    const healthyPreview = await inspectFundStateSnapshotDiffAsync(newer.snapshotId, 'coinbase', 'BTC-USDC', { paths: fixturePaths });
+    assert.equal(healthyPreview.success, true);
+    assert.equal(healthyPreview.restorable, true);
+    assert.equal(healthyPreview.blocked, null);
+    assert.equal(healthyPreview.snapshotVerificationStatus, 'invalid');
+
+    const healthyPreconditions = await checkFundStateRestorePreconditionsAsync(newer.snapshotId, 'coinbase', 'BTC-USDC', { paths: fixturePaths });
+    assert.equal(healthyPreconditions.ok, true);
+
+    const healthyRestore = await restoreFundStateBackupAsync(newer.snapshotId, 'coinbase', 'BTC-USDC', { paths: fixturePaths });
+    assert.equal(healthyRestore.success, true, healthyRestore.error);
+
+    const afterHealthyPreview = await listFundStateBackupsAsync({ paths: fixturePaths, cached: true, lightweight: true });
+    const afterHealthyNewer = afterHealthyPreview.find((e) => e.snapshotId === newer.snapshotId);
+    assert.equal(afterHealthyNewer?.verificationStatus, 'invalid');
+    assert.match(afterHealthyNewer?.verificationError || '', /ETH-USDC\/fill-ledger\.json/i);
+
+    // Previewing the malformed sibling ETH-USDC still fails closed.
+    const failedSiblingPreview = await inspectFundStateSnapshotDiffAsync(newer.snapshotId, 'coinbase', 'ETH-USDC', { paths: fixturePaths });
+    assert.equal(failedSiblingPreview.success, true);
+    assert.equal(failedSiblingPreview.restorable, false);
+    assert.equal(failedSiblingPreview.blocked?.code, 'snapshot-invalid');
+    assert.equal(failedSiblingPreview.snapshotVerificationStatus, 'invalid');
+
+    // Repairing ETH-USDC and running a single-fund preview does not clear scheduler's snapshot-wide
+    // invalid evidence until full-snapshot validation verifies the whole snapshot.
+    fs.writeFileSync(newerEthLedger, originalEthLedger);
+    const repairedEthPreview = await inspectFundStateSnapshotDiffAsync(newer.snapshotId, 'coinbase', 'ETH-USDC', { paths: fixturePaths });
+    assert.equal(repairedEthPreview.success, true);
+    assert.equal(repairedEthPreview.restorable, true);
+    assert.equal(repairedEthPreview.snapshotVerificationStatus, 'invalid');
+
+    const beforeFullVerify = await listFundStateBackupsAsync({ paths: fixturePaths, cached: true, lightweight: true });
+    assert.equal(beforeFullVerify.find((e) => e.snapshotId === newer.snapshotId)?.verificationStatus, 'invalid');
+
+    // Full-snapshot deep validation clears the snapshot-wide invalid evidence.
+    assert.deepEqual(await pruneFundStateBackupsAsync(10, { paths: fixturePaths }), { pruned: 0, remaining: 2 });
+    const afterFullVerify = await listFundStateBackupsAsync({ paths: fixturePaths, cached: true, lightweight: true });
+    assert.equal(afterFullVerify.find((e) => e.snapshotId === newer.snapshotId)?.verificationStatus, 'manifest-only');
+
+    // Fund-scoped failure path (without scheduler): corrupting ETH-USDC and failing its preview
+    // marks the snapshot invalid; previewing healthy BTC-USDC preserves that invalid evidence;
+    // repairing and re-previewing ETH-USDC clears it.
+    fs.writeFileSync(newerEthLedger, '{corrupt sibling ledger again');
+    const scopedFail = await inspectFundStateSnapshotDiffAsync(newer.snapshotId, 'coinbase', 'ETH-USDC', { paths: fixturePaths });
+    assert.equal(scopedFail.restorable, false);
+    assert.equal(scopedFail.blocked?.code, 'snapshot-invalid');
+
+    const scopedHealthy = await inspectFundStateSnapshotDiffAsync(newer.snapshotId, 'coinbase', 'BTC-USDC', { paths: fixturePaths });
+    assert.equal(scopedHealthy.restorable, true);
+    assert.equal(scopedHealthy.snapshotVerificationStatus, 'invalid');
+    const stillInvalid = await listFundStateBackupsAsync({ paths: fixturePaths, cached: true, lightweight: true });
+    assert.equal(stillInvalid.find((e) => e.snapshotId === newer.snapshotId)?.verificationStatus, 'invalid');
+
+    fs.writeFileSync(newerEthLedger, originalEthLedger);
+    const scopedRepaired = await inspectFundStateSnapshotDiffAsync(newer.snapshotId, 'coinbase', 'ETH-USDC', { paths: fixturePaths });
+    assert.equal(scopedRepaired.restorable, true);
+    assert.equal(scopedRepaired.snapshotVerificationStatus, 'manifest-only');
+    const clearedAfterSiblingRepair = await listFundStateBackupsAsync({ paths: fixturePaths, cached: true, lightweight: true });
+    assert.equal(clearedAfterSiblingRepair.find((e) => e.snapshotId === newer.snapshotId)?.verificationStatus, 'manifest-only');
+  });
 });

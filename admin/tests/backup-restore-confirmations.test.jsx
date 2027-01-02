@@ -1096,3 +1096,94 @@ it('shows manifest-only status, marks a snapshot invalid after rejected preview,
   expect(within(refreshedSnap1).getByText('Manifest only')).toBeTruthy()
   expect(screen.getByRole('button', { name: ROW_FUND_RESTORE })).toBeTruthy()
 })
+
+it('preserves the Invalid badge on a multi-fund snapshot when previewing a healthy fund while keeping scoped restore available', async () => {
+  const btcPreviewPath = '/api/backups/fund-state/snap-multi/coinbase/BTC-USDC/preview'
+  const ethPreviewPath = '/api/backups/fund-state/snap-multi/coinbase/ETH-USDC/preview'
+  const multiSnapshots = [
+    {
+      snapshotId: 'snap-multi',
+      sizeBytes: 1024,
+      createdAt: '2026-10-20T00:00:00Z',
+      verificationStatus: 'invalid',
+      verificationError: 'Fund-state snapshot is incomplete or invalid: coinbase/ETH-USDC/fill-ledger.json is corrupt',
+      verifiedAt: '2027-01-01T02:00:00.000Z',
+      funds: [
+        { exchange: 'coinbase', pair: 'BTC-USDC', files: ['fill-ledger.json'] },
+        { exchange: 'coinbase', pair: 'ETH-USDC', files: ['fill-ledger.json'] },
+      ],
+    },
+    {
+      snapshotId: 'snap-healthy',
+      sizeBytes: 512,
+      createdAt: '2026-10-19T00:00:00Z',
+      verificationStatus: 'manifest-only',
+      funds: [
+        { exchange: 'coinbase', pair: 'BTC-USDC', files: ['fill-ledger.json'] },
+      ],
+    },
+  ]
+
+  mockApi([
+    'GET /api/backups',
+    `GET ${btcPreviewPath}`,
+    `GET ${ethPreviewPath}`,
+  ], async (url) => {
+    const href = String(url)
+    if (href.endsWith(btcPreviewPath)) {
+      return json(200, {
+        ...DEFAULT_FUND_PREVIEW,
+        snapshotId: 'snap-multi',
+        exchange: 'coinbase',
+        pair: 'BTC-USDC',
+        restorable: true,
+        blocked: null,
+        snapshotVerificationStatus: 'invalid',
+      })
+    }
+    if (href.endsWith(ethPreviewPath)) {
+      return json(200, {
+        ...DEFAULT_FUND_PREVIEW,
+        snapshotId: 'snap-multi',
+        exchange: 'coinbase',
+        pair: 'ETH-USDC',
+        restorable: false,
+        blocked: {
+          code: 'snapshot-invalid',
+          error: 'Fund-state snapshot is incomplete or invalid: coinbase/ETH-USDC/fill-ledger.json is corrupt',
+        },
+        snapshotVerificationStatus: 'invalid',
+        live: null,
+        snapshot: null,
+        diff: null,
+        files: [],
+      })
+    }
+    return json(200, { ...listing, fundStateBackups: multiSnapshots })
+  })
+
+  render(<BackupRestore />)
+
+  const snapshotsTab = await screen.findByRole('tab', { name: /Fund-State Snapshots/ })
+  expect(within(snapshotsTab).getByText('1')).toBeTruthy()
+  const multiToggle = screen.getByRole('button', { name: /snap-multi/ })
+  expect(within(multiToggle).getByText('Invalid')).toBeTruthy()
+
+  // Expand snap-multi and inspect the healthy fund coinbase/BTC-USDC: scoped restore is enabled.
+  fireEvent.click(multiToggle)
+  fireEvent.click(screen.getByRole('button', { name: 'Inspect invalid snapshot snap-multi for coinbase/BTC-USDC' }))
+  const btcDialog = await screen.findByRole('dialog')
+  await waitFor(() => expect(within(btcDialog).getByRole('button', { name: 'Restore Fund State' }).disabled).toBe(false))
+  fireEvent.click(within(btcDialog).getByRole('button', { name: 'Cancel' }))
+
+  // Closing the healthy sibling preview must NOT clear the snapshot-wide Invalid badge or increment available count.
+  expect(within(snapshotsTab).getByText('1')).toBeTruthy()
+  expect(within(multiToggle).getByText('Invalid')).toBeTruthy()
+  expect(screen.getByText(/coinbase\/ETH-USDC\/fill-ledger\.json is corrupt/)).toBeTruthy()
+
+  // Inspecting the malformed sibling coinbase/ETH-USDC still blocks restore.
+  fireEvent.click(screen.getByRole('button', { name: 'Inspect invalid snapshot snap-multi for coinbase/ETH-USDC' }))
+  const ethDialog = await screen.findByRole('dialog')
+  expect(await within(ethDialog).findByText(/coinbase\/ETH-USDC\/fill-ledger\.json is corrupt/)).toBeTruthy()
+  expect(within(ethDialog).getByRole('button', { name: 'Restore Fund State' }).disabled).toBe(true)
+})

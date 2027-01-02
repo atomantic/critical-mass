@@ -365,7 +365,7 @@ const validateFundStateManifestAsync = async (snapshotDir, snapshotId) => {
  * @param {string} snapshotId
  * @param {Object | null} [stagedManifest]
  * @param {{targetFund?: {exchange: string, pair: string} | null, collectPayloads?: boolean}} [options]
- * @returns {Promise<{ok: true, manifest: Object, sizeBytes: number, targetPayloads?: Map<string, {raw: string, parsed?: any}>, error?: undefined} | {ok: false, manifest?: undefined, error: string}>}
+ * @returns {Promise<{ok: true, manifest: Object, sizeBytes: number, targetPayloads?: Map<string, {raw: string, parsed?: any}>, error?: undefined, failedFund?: undefined} | {ok: false, manifest?: undefined, error: string, failedFund: string | null}>}
  */
 const validateFundStateSnapshotAsync = async (
   snapshotDir,
@@ -374,6 +374,8 @@ const validateFundStateSnapshotAsync = async (
   { targetFund = null, collectPayloads = false } = {},
 ) => {
   let sizeBytes = 0;
+  /** @type {string | null} */
+  let currentFund = null;
   /** @type {Map<string, {raw: string, parsed?: any}> | null} */
   const targetPayloads = collectPayloads ? new Map() : null;
   try {
@@ -387,6 +389,7 @@ const validateFundStateSnapshotAsync = async (
     assertValidFundStateManifest(manifest, snapshotId);
     for (const fund of manifest.funds) {
       const identity = `${fund.exchange}/${fund.pair}`;
+      currentFund = identity;
       const isTargetFund = !targetFund || (fund.exchange === targetFund.exchange && fund.pair === targetFund.pair);
       for (const name of fund.files) {
         const file = `${identity}/${name}`;
@@ -414,11 +417,16 @@ const validateFundStateSnapshotAsync = async (
         }
       }
     }
+    currentFund = null;
     return targetPayloads
       ? { ok: true, manifest, sizeBytes, targetPayloads }
       : { ok: true, manifest, sizeBytes };
   } catch (error) {
-    return { ok: false, error: `Fund-state snapshot is incomplete or invalid: ${error.message}` };
+    return {
+      ok: false,
+      error: `Fund-state snapshot is incomplete or invalid: ${error.message}`,
+      failedFund: currentFund,
+    };
   }
 };
 
@@ -516,11 +524,12 @@ const manifestSnapshotListingCache = new Map();
 /**
  * Records snapshots that failed strict deep validation (e.g. during preview,
  * restore preflight, restore, or pruning) keyed by `snapshotDir` and tied to
- * the `baseKey` observed at failure time. Consulted by lightweight listings so
- * subsequent refreshes reflect known invalid snapshots without adding per-fund
- * I/O to `GET /api/backups`. Cleared when `baseKey` changes, when the snapshot
- * disappears, or when a subsequent strict validation succeeds.
- * @type {Map<string, {key: string, error: string, inspectedAt: string}>}
+ * the `baseKey` observed at failure time. Distinguishes snapshot-wide failures
+ * (`snapshotError`, from full-snapshot checks or structural/sibling errors)
+ * from per-fund payload failures (`failedFunds`, from scoped single-fund
+ * checks) so previewing a healthy sibling fund never clears known-invalid
+ * evidence for an unverified or failed sibling.
+ * @type {Map<string, {key: string, snapshotError: {error: string, inspectedAt: string} | null, failedFunds: Map<string, {error: string, inspectedAt: string}>}>}
  */
 const invalidSnapshotEvidence = new Map();
 
@@ -592,27 +601,83 @@ const snapshotContentsKeyAsync = async (snapshotDir, funds) => {
  * Record a strict deep-validation failure for `snapshotDir` and evict its
  * cached listing entries so subsequent lightweight listings drop snapshots
  * with missing files and mark in-place corrupted snapshots as `'invalid'`.
+ * When `failedFund` is provided, records fund-scoped failure evidence while
+ * preserving any existing snapshot-wide or sibling-fund evidence for the same
+ * `baseKey`; otherwise records snapshot-wide failure evidence that persists
+ * until a full snapshot validation succeeds.
  * @param {string} snapshotDir
  * @param {string} error
  * @param {string} [inspectedAt]
+ * @param {{failedFund?: string | null}} [options]
  */
-const recordInvalidSnapshotEvidenceAsync = async (snapshotDir, error, inspectedAt = new Date().toISOString()) => {
+const recordInvalidSnapshotEvidenceAsync = async (
+  snapshotDir,
+  error,
+  inspectedAt = new Date().toISOString(),
+  { failedFund = null } = {},
+) => {
   snapshotListingCache.delete(snapshotDir);
   manifestSnapshotListingCache.delete(snapshotDir);
   try {
     const key = await snapshotBaseKeyAsync(snapshotDir);
-    invalidSnapshotEvidence.set(snapshotDir, { key, error, inspectedAt });
+    const existing = invalidSnapshotEvidence.get(snapshotDir);
+    const entry = existing && existing.key === key
+      ? existing
+      : { key, snapshotError: null, failedFunds: new Map() };
+    if (failedFund) {
+      entry.failedFunds.set(failedFund, { error, inspectedAt });
+    } else {
+      entry.snapshotError = { error, inspectedAt };
+    }
+    invalidSnapshotEvidence.set(snapshotDir, entry);
   } catch (_error) {
     invalidSnapshotEvidence.delete(snapshotDir);
   }
 };
 
 /**
- * Clear any recorded invalid-validation evidence for `snapshotDir`.
+ * Clear all recorded invalid-validation evidence for `snapshotDir`.
  * @param {string} snapshotDir
  */
 const clearInvalidSnapshotEvidence = (snapshotDir) => {
   invalidSnapshotEvidence.delete(snapshotDir);
+};
+
+/**
+ * Clear fund-scoped invalid-validation evidence for `fundIdentity` without
+ * disturbing snapshot-wide failures or sibling-fund failures on the same
+ * snapshot.
+ * @param {string} snapshotDir
+ * @param {string} fundIdentity
+ */
+const clearFundInvalidSnapshotEvidence = (snapshotDir, fundIdentity) => {
+  const evidence = invalidSnapshotEvidence.get(snapshotDir);
+  if (!evidence) return;
+  evidence.failedFunds.delete(fundIdentity);
+  if (!evidence.snapshotError && evidence.failedFunds.size === 0) {
+    invalidSnapshotEvidence.delete(snapshotDir);
+  }
+};
+
+/**
+ * Return the active invalid-validation detail for `snapshotDir` matching
+ * `baseKey`, pruning stale evidence when `baseKey` no longer matches.
+ * @param {string} snapshotDir
+ * @param {string} baseKey
+ * @returns {{error: string, inspectedAt: string} | null}
+ */
+const getActiveInvalidSnapshotDetail = (snapshotDir, baseKey) => {
+  const evidence = invalidSnapshotEvidence.get(snapshotDir);
+  if (!evidence) return null;
+  if (evidence.key !== baseKey) {
+    invalidSnapshotEvidence.delete(snapshotDir);
+    return null;
+  }
+  if (evidence.snapshotError) return evidence.snapshotError;
+  const firstFundError = evidence.failedFunds.values().next().value;
+  if (firstFundError) return firstFundError;
+  invalidSnapshotEvidence.delete(snapshotDir);
+  return null;
 };
 
 /**
@@ -624,16 +689,15 @@ const clearInvalidSnapshotEvidence = (snapshotDir) => {
  * @returns {SnapshotListingEntry}
  */
 const withManifestVerificationStatus = (snapshotDir, baseKey, entry) => {
-  const evidence = invalidSnapshotEvidence.get(snapshotDir);
-  if (evidence && evidence.key === baseKey) {
+  const detail = getActiveInvalidSnapshotDetail(snapshotDir, baseKey);
+  if (detail) {
     return {
       ...entry,
       verificationStatus: 'invalid',
-      verificationError: evidence.error,
-      verifiedAt: evidence.inspectedAt,
+      verificationError: detail.error,
+      verifiedAt: detail.inspectedAt,
     };
   }
-  if (evidence) invalidSnapshotEvidence.delete(snapshotDir);
   return entry;
 };
 
@@ -1258,15 +1322,22 @@ const resolveFundStateSnapshotAsync = async (snapshotId, exchange, pair, paths, 
     targetFund: { exchange, pair },
     collectPayloads,
   });
+  const targetIdentity = `${exchange}/${pair}`;
   if (!parsed.ok) {
-    await recordInvalidSnapshotEvidenceAsync(snapshotDir, parsed.error);
+    await recordInvalidSnapshotEvidenceAsync(snapshotDir, parsed.error, undefined, {
+      failedFund: parsed.failedFund === targetIdentity ? targetIdentity : null,
+    });
     return { ok: false, error: parsed.error };
   }
   const fund = parsed.manifest.funds.find((entry) => entry.exchange === exchange && entry.pair === pair);
   if (!fund) {
     return { ok: false, error: `Snapshot does not contain state for ${exchange}/${pair}` };
   }
-  clearInvalidSnapshotEvidence(snapshotDir);
+  if (parsed.manifest.funds.length === 1) {
+    clearInvalidSnapshotEvidence(snapshotDir);
+  } else {
+    clearFundInvalidSnapshotEvidence(snapshotDir, targetIdentity);
+  }
   return collectPayloads
     ? { ok: true, snapshotDir, files: fund.files, manifest: parsed.manifest, targetPayloads: parsed.targetPayloads }
     : { ok: true, snapshotDir, files: fund.files, manifest: parsed.manifest };
@@ -1652,6 +1723,7 @@ const inspectFundStateSnapshotDiffAsync = async (snapshotId, exchange, pair, { p
         inspectedAt,
         restorable: false,
         blocked: { code: 'snapshot-invalid', error: 'Fund-state snapshot is invalid' },
+        snapshotVerificationStatus: /** @type {const} */ ('invalid'),
         placementIntentsCaptured: null,
         warnings: [],
         live: null,
@@ -1681,6 +1753,7 @@ const inspectFundStateSnapshotDiffAsync = async (snapshotId, exchange, pair, { p
       inspectedAt,
       restorable: false,
       blocked: { code: 'snapshot-invalid', error: resolved.error },
+      snapshotVerificationStatus: /** @type {const} */ ('invalid'),
       placementIntentsCaptured: null,
       warnings: [],
       live: null,
@@ -1820,6 +1893,19 @@ const inspectFundStateSnapshotDiffAsync = async (snapshotId, exchange, pair, { p
     }
   }
 
+  /** @type {'manifest-only' | 'invalid'} */
+  let snapshotVerificationStatus = 'manifest-only';
+  if (invalidSnapshotEvidence.has(snapshotDir)) {
+    try {
+      const baseKey = await snapshotBaseKeyAsync(snapshotDir);
+      if (getActiveInvalidSnapshotDetail(snapshotDir, baseKey)) {
+        snapshotVerificationStatus = 'invalid';
+      }
+    } catch (_error) {
+      // Snapshot disappeared or became unreadable after resolution.
+    }
+  }
+
   return {
     success: true,
     snapshotId,
@@ -1829,6 +1915,7 @@ const inspectFundStateSnapshotDiffAsync = async (snapshotId, exchange, pair, { p
     inspectedAt,
     restorable: blocked === null,
     blocked,
+    snapshotVerificationStatus,
     placementIntentsCaptured: resolved.manifest.placementIntentsCaptured === true,
     warnings,
     live: liveStats.summary,
