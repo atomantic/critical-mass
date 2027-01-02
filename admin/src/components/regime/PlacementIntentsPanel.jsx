@@ -57,21 +57,11 @@ function PlacementIntentsPanel({ placementIntents, asset, exchange, pairQuery, a
         } else {
           const message = describeMutationFailure(result, describeActionFailure(result.status, data), { exchange })
           setIntentError(message)
-          addToast({
-            type: 'error',
-            title: 'Reconcile failed',
-            message,
-          })
           if (data.status) fetchStatus()
         }
       } catch (err) {
         const message = formatOperatorErrorText(err?.message || 'Network error', { exchange })
         setIntentError(message)
-        addToast({
-          type: 'error',
-          title: 'Reconcile failed',
-          message,
-        })
       }
     })
   }

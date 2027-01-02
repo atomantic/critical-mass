@@ -1000,50 +1000,50 @@ describe('ReconcileLedgerDrawer inline feedback banner', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Reconcile Ledger' })
     expect(dialog.className).toContain('ml-auto')
     expect(dialog.className).toContain('h-dvh')
+    const toastStack = within(dialog).getByTestId('toast-stack')
 
-    // 1. Preview error appears inline in the pinned drawer banner, not in global toast stack
+    // 1. Preview error appears in the portaled toast stack inside the drawer, with no pinned banner
     fireEvent.click(within(dialog).getByRole('button', { name: 'Recalculate from Fills' }))
-    const previewAlert = await within(dialog).findByTestId('reconcile-drawer-feedback')
-    expect(previewAlert.getAttribute('role')).toBe('alert')
-    expect(previewAlert.textContent).toContain('Recalculate failed:')
+    const previewAlert = await within(toastStack).findByRole('alert')
+    expect(previewAlert.textContent).toContain('Recalculate failed')
     expect(previewAlert.textContent).toContain('Exchange API rate limit exceeded')
-    expect(screen.getByTestId('toast-stack').children).toHaveLength(0)
-
-    // Dismissing the banner via click removes it without closing the drawer
-    fireEvent.click(within(previewAlert).getByRole('button', { name: 'Dismiss error' }))
     expect(within(dialog).queryByTestId('reconcile-drawer-feedback')).toBeNull()
+
+    // Dismissing the toast via click removes it without closing the drawer
+    fireEvent.click(within(previewAlert).getByRole('button', { name: 'Dismiss notification' }))
+    expect(within(toastStack).queryByRole('alert')).toBeNull()
     expect(onClose).not.toHaveBeenCalled()
     expect(screen.getByRole('dialog', { name: 'Reconcile Ledger' })).toBe(dialog)
 
-    // 2. Preview succeeds, then Apply fails -> inline error banner
+    // 2. Preview succeeds, then Apply fails -> portaled error toast, no pinned banner
     fireEvent.click(within(dialog).getByRole('button', { name: 'Recalculate from Fills' }))
     const applyBtn = await within(dialog).findByRole('button', { name: 'Apply Changes' })
     fireEvent.click(applyBtn)
-    const applyAlert = await within(dialog).findByTestId('reconcile-drawer-feedback')
-    expect(applyAlert.getAttribute('role')).toBe('alert')
+    const applyAlert = await within(toastStack).findByRole('alert')
+    expect(applyAlert.textContent).toContain('Recalculate failed')
     expect(applyAlert.textContent).toContain('Ledger write conflict')
-    expect(screen.getByTestId('toast-stack').children).toHaveLength(0)
+    expect(within(dialog).queryByTestId('reconcile-drawer-feedback')).toBeNull()
+    fireEvent.click(within(applyAlert).getByRole('button', { name: 'Dismiss notification' }))
 
-    // 3. Re-trying Apply clears the error and shows inline success confirmation after closing preview
+    // 3. Re-trying Apply closes preview and emits a portaled success toast
     fireEvent.click(within(dialog).getByRole('button', { name: 'Apply Changes' }))
     await waitFor(() => {
       expect(within(dialog).queryByRole('button', { name: 'Apply Changes' })).toBeNull()
     })
-    const successBanner = await within(dialog).findByTestId('reconcile-drawer-feedback')
-    expect(successBanner.getAttribute('role')).toBe('status')
-    expect(successBanner.textContent).toContain('Ledger updated from recalculated fills.')
-    expect(screen.getByTestId('toast-stack').children).toHaveLength(0)
+    const successToast = await within(toastStack).findByRole('alert')
+    expect(successToast.textContent).toContain('Ledger updated from recalculated fills.')
+    expect(within(dialog).queryByTestId('reconcile-drawer-feedback')).toBeNull()
 
-    // Dismissing via keyboard-focused button removes the banner without closing the drawer
-    const dismissBtn = within(successBanner).getByRole('button', { name: 'Dismiss notification' })
+    // Dismissing via keyboard-focused button removes the toast without closing the drawer
+    const dismissBtn = within(successToast).getByRole('button', { name: 'Dismiss notification' })
     dismissBtn.focus()
     expect(document.activeElement).toBe(dismissBtn)
     fireEvent.click(dismissBtn)
-    expect(within(dialog).queryByTestId('reconcile-drawer-feedback')).toBeNull()
+    expect(within(toastStack).queryByRole('alert')).toBeNull()
     expect(onClose).not.toHaveBeenCalled()
   })
 
-  it('routes dismiss errors, import failures, and restore warnings/confirmations to the inline drawer banner', async () => {
+  it('routes dismiss errors, import failures, and restore warnings/confirmations to portaled toasts inside the drawer', async () => {
     let restoreCalls = 0
     mockApi([
       'GET /api/coinbase/regime/manual-trades?pair=BTC-USDC',
@@ -1090,49 +1090,44 @@ describe('ReconcileLedgerDrawer inline feedback banner', () => {
     )
 
     const dialog = await screen.findByRole('dialog', { name: 'Reconcile Ledger' })
+    const toastStack = within(dialog).getByTestId('toast-stack')
     await waitFor(() => expect(within(dialog).getByLabelText('Start Date').value).toBe('2026-12-01'))
 
     // Fetch unaccounted fills
     fireEvent.click(within(dialog).getByRole('button', { name: 'Fetch' }))
     const dismissBtn = await within(dialog).findByRole('button', { name: /^Dismiss(ing)? (SELL|BUY) order / })
 
-    // 1. Dismiss error -> inline red alert, no global toast
+    // 1. Dismiss error -> portaled toast, no pinned drawer banner
     fireEvent.click(dismissBtn)
-    let banner = await within(dialog).findByTestId('reconcile-drawer-feedback')
-    expect(banner.getAttribute('role')).toBe('alert')
-    expect(banner.textContent).toContain('Could not dismiss order order-bu...')
-    expect(banner.textContent).toContain('Dismiss rejected by engine')
-    expect(screen.getByTestId('toast-stack').children).toHaveLength(0)
+    await waitFor(() => {
+      expect(toastStack.textContent).toContain('Could not dismiss order order-bu...')
+      expect(toastStack.textContent).toContain('Dismiss rejected by engine')
+    })
+    expect(within(dialog).queryByTestId('reconcile-drawer-feedback')).toBeNull()
 
-    // 2. Import error -> replaces manual error in inline banner, no global toast
+    // 2. Import error -> portaled toast, no pinned drawer banner
     fireEvent.click(within(dialog).getByRole('button', { name: /^Import (SELL|BUY) order / }))
     const submitImportBtn = await within(dialog).findByRole('button', { name: 'Import & Create Body' })
     fireEvent.click(submitImportBtn)
     await waitFor(() => {
-      banner = within(dialog).getByTestId('reconcile-drawer-feedback')
-      expect(banner.getAttribute('role')).toBe('alert')
-      expect(banner.textContent).toContain('Order already accounted for')
+      expect(toastStack.textContent).toContain('Order already accounted for')
     })
-    expect(screen.getByTestId('toast-stack').children).toHaveLength(0)
+    expect(within(dialog).queryByTestId('reconcile-drawer-feedback')).toBeNull()
 
-    // 3. Restore warning (restored === 0) -> inline warning banner, no global toast
+    // 3. Restore warning (restored === 0) -> portaled toast, no pinned drawer banner
     fireEvent.click(within(dialog).getByRole('button', { name: 'Dismissed (1)' }))
     fireEvent.click(within(dialog).getByRole('button', { name: 'Restore order order-dismissed-1111' }))
     await waitFor(() => {
-      banner = within(dialog).getByTestId('reconcile-drawer-feedback')
-      expect(banner.getAttribute('role')).toBe('alert')
-      expect(banner.textContent).toContain('belongs to a tracked trade and was not restored')
+      expect(toastStack.textContent).toContain('belongs to a tracked trade and was not restored')
     })
-    expect(screen.getByTestId('toast-stack').children).toHaveLength(0)
+    expect(within(dialog).queryByTestId('reconcile-drawer-feedback')).toBeNull()
 
-    // 4. Restore confirmation (restored === 1) -> inline success banner, no global toast
+    // 4. Restore confirmation (restored === 1) -> portaled toast, no pinned drawer banner
     fireEvent.click(within(dialog).getByRole('button', { name: 'Restore order order-dismissed-1111' }))
     await waitFor(() => {
-      banner = within(dialog).getByTestId('reconcile-drawer-feedback')
-      expect(banner.getAttribute('role')).toBe('status')
-      expect(banner.textContent).toContain('Restored order order-di...')
+      expect(toastStack.textContent).toContain('Restored order order-di...')
     })
-    expect(screen.getByTestId('toast-stack').children).toHaveLength(0)
+    expect(within(dialog).queryByTestId('reconcile-drawer-feedback')).toBeNull()
   })
 
   it('preserves global useNotify() toasts when ManualTrades renders standalone outside the drawer', async () => {

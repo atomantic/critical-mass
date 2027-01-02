@@ -33,19 +33,14 @@ const newImportDraft = (order) => ({
  * an import still in flight keeps the submit button disabled when the
  * operator opens another order.
  */
-export function useImportPanel({ exchange, pairQuery, unaccountedOrders, onImported, onImportFailed, disabled = false, operationLock, onFeedback }) {
+export function useImportPanel({ exchange, pairQuery, unaccountedOrders, onImported, onImportFailed, disabled = false, operationLock }) {
   const notify = useNotify()
   const [importDraft, setImportDraft] = useState(null) // the order being imported and its fields, or null
   const [importing, setImporting] = useState(false)
   const importingRef = useRef(false)
   const { acquire: acquireManualLock } = useOperationLock(operationLock, 'manual')
-  const onFeedbackRef = useRef(onFeedback)
   // Form validation stays inline in the panel; import results are toasts.
   const [importError, setImportError] = useState(null)
-
-  useEffect(() => {
-    onFeedbackRef.current = onFeedback
-  }, [onFeedback])
 
   const order = importDraft?.order ?? null
   const updateDraft = (changes) => setImportDraft(draft => ({ ...draft, ...changes }))
@@ -86,7 +81,6 @@ export function useImportPanel({ exchange, pairQuery, unaccountedOrders, onImpor
     const release = acquireManualLock()
     if (!release) return
     importingRef.current = true
-    onFeedbackRef.current?.(null)
     setImporting(true)
     try {
       const result = await apiPost(`/api/${exchange}/regime/${path}${pairQuery}`, body)
@@ -102,11 +96,7 @@ export function useImportPanel({ exchange, pairQuery, unaccountedOrders, onImpor
         onImported(importedIds)
       } else {
         const message = mutationError(result, 'Import failed', { exchange })
-        if (onFeedbackRef.current) {
-          onFeedbackRef.current({ tone: 'error', message })
-        } else {
-          notify('error', message)
-        }
+        notify('error', message)
         // The server may have saved a tracked trade before failing.
         onImportFailed()
       }

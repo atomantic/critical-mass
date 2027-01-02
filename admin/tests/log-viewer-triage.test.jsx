@@ -779,7 +779,7 @@ describe('LogViewer triage toolbar, export, scroll-pause pill, and plain labels'
     expect(afterSwitchPx).toBeLessThan(300)
   })
 
-  it('shows inline Copy and Flush feedback inside fullscreen dialog with 5s success auto-dismiss and persistent errors', async () => {
+  it('shows Copy and Flush feedback via portaled toasts inside fullscreen dialog without an inline top banner', async () => {
     vi.useFakeTimers()
     try {
       const writeText = vi.fn().mockResolvedValue(undefined)
@@ -791,60 +791,62 @@ describe('LogViewer triage toolbar, export, scroll-pause pill, and plain labels'
       const { rerender } = renderViewer()
       fireEvent.click(screen.getByRole('button', { name: 'Fullscreen' }))
       const dialog = screen.getByRole('dialog', { name: 'Coinbase Exchange Engine Logs' })
+      const toastStack = within(dialog).getByTestId('toast-stack')
 
-      // Copy success renders inline status banner inside dialog, not a global toast
+      // Copy success renders in the portaled toast stack inside dialog, with no inline banner
       await act(async () => {
         fireEvent.click(within(dialog).getByRole('button', { name: 'Copy' }))
         await Promise.resolve()
       })
-      const statusBanner = within(dialog)
-        .getAllByRole('status')
-        .find((el) => el.textContent.includes('Logs Copied'))
-      expect(statusBanner).toBeTruthy()
-      expect(statusBanner.textContent).toContain('Logs Copied — Copied 4 lines from Coinbase exchange engine')
-      expect(document.querySelector('.toast-stack')?.textContent ?? '').not.toContain('Logs Copied')
+      const copiedToast = within(toastStack).getByRole('alert')
+      expect(copiedToast.textContent).toContain('Logs Copied')
+      expect(copiedToast.textContent).toContain('Copied 4 lines from Coinbase exchange engine')
+      expect(within(dialog).queryByText(/Logs Copied —/)).toBeNull()
 
       // Auto-dismisses after 5 seconds
       act(() => {
         vi.advanceTimersByTime(4999)
       })
-      expect(within(dialog).getByText(/Logs Copied — Copied 4 lines/)).toBeTruthy()
+      expect(within(toastStack).getByText('Logs Copied')).toBeTruthy()
       act(() => {
         vi.advanceTimersByTime(1)
       })
-      expect(within(dialog).queryByText(/Logs Copied — Copied 4 lines/)).toBeNull()
+      expect(within(toastStack).queryByText('Logs Copied')).toBeNull()
 
-      // Copy failure renders inline alert banner that persists past 5s until dismissed
+      // Copy failure renders a portaled error toast that persists past 5s until dismissed
       writeText.mockRejectedValueOnce(new Error('Clipboard denied'))
       await act(async () => {
         fireEvent.click(within(dialog).getByRole('button', { name: 'Copy' }))
         await Promise.resolve()
       })
-      const alertBanner = within(dialog).getByRole('alert')
-      expect(alertBanner.textContent).toContain('Copy Failed — Clipboard denied')
+      const errorToast = within(toastStack).getByRole('alert')
+      expect(errorToast.textContent).toContain('Copy Failed')
+      expect(errorToast.textContent).toContain('Clipboard denied')
 
       act(() => {
         vi.advanceTimersByTime(10000)
       })
-      expect(within(dialog).getByRole('alert')).toBeTruthy()
+      expect(within(toastStack).getByRole('alert')).toBeTruthy()
 
-      fireEvent.click(within(alertBanner).getByRole('button', { name: 'Dismiss notification' }))
-      expect(within(dialog).queryByRole('alert')).toBeNull()
+      fireEvent.click(within(errorToast).getByRole('button', { name: 'Dismiss notification' }))
+      expect(within(toastStack).queryByRole('alert')).toBeNull()
 
-      // Delete saved logs error renders inline alert inside fullscreen and clears when fullscreen closes
+      // Delete saved logs error renders a portaled toast inside fullscreen
       stream.flushResult = { success: false, reason: 'disk full' }
       rerender(
         <ToastProvider>
           <LogViewer processName="critical-mass-coinbase" exchange="coinbase" />
         </ToastProvider>,
       )
-      expect(within(dialog).getByRole('alert').textContent).toContain('Delete Failed — Failed to delete saved logs for Coinbase exchange engine: disk full')
-      expect(document.querySelector('.toast-stack')?.textContent ?? '').not.toContain('Delete Failed')
+      const deleteErrorToast = within(toastStack).getByRole('alert')
+      expect(deleteErrorToast.textContent).toContain('Delete Failed')
+      expect(deleteErrorToast.textContent).toContain('Failed to delete saved logs for Coinbase exchange engine: disk full')
+      fireEvent.click(within(deleteErrorToast).getByRole('button', { name: 'Dismiss notification' }))
 
-      // Closing fullscreen clears inline feedback and does not re-fire flushResult as a toast
+      // Closing fullscreen returns to inline view without re-firing flushResult
       fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }))
       expect(screen.queryByRole('dialog')).toBeNull()
-      expect(screen.queryByText(/Delete Failed/)).toBeNull()
+      expect(screen.queryByText('Delete Failed')).toBeNull()
 
       // Delete saved logs success in inline (non-fullscreen) mode still uses standard toast
       stream.flushResult = { success: true }

@@ -35,7 +35,6 @@ function ManualTrades({
   onBusyChange,
   onDataChange,
   onReconciled,
-  onFeedback,
 }) {
   const unaccountedHeadingId = useId()
   const [expanded, setExpanded] = useState(defaultExpanded || embedded)
@@ -54,17 +53,6 @@ function ManualTrades({
   // Scan failures stay inline in the panel; import/dismiss results are toasts.
   const [error, setError] = useState(null)
   const notify = useNotify()
-  const onFeedbackRef = useRef(onFeedback)
-  useEffect(() => {
-    onFeedbackRef.current = onFeedback
-  }, [onFeedback])
-  const reportFeedback = useCallback((tone, message) => {
-    if (onFeedbackRef.current) {
-      onFeedbackRef.current({ tone, message })
-    } else {
-      notify(tone, message)
-    }
-  }, [notify])
   const { shellBannerActive } = useFundConnectivity()
 
   // Keyboard focus after the operator's own action: to the import form, to one
@@ -238,7 +226,6 @@ function ManualTrades({
     unaccountedOrders,
     disabled,
     operationLock,
-    onFeedback,
     onImported: (orderIds) => {
       moveFocusPastRemoved(orderIds)
       fetchManualTrades()
@@ -280,7 +267,6 @@ function ManualTrades({
     const release = acquireManualLock()
     if (!release) return
     dismissingRef.current.add(orderId)
-    onFeedbackRef.current?.(null)
     setDismissing(current => ({ ...current, [orderId]: true }))
     try {
       const result = await apiPost(`/api/${exchange}/regime/dismiss-fills${pairQuery}`, { orderIds: [orderId] })
@@ -289,7 +275,7 @@ function ManualTrades({
         setUnaccountedOrders(prev => prev.filter(o => o.orderId !== orderId))
         fetchManualTrades()
       } else {
-        reportFeedback('error', `Could not dismiss order ${truncId(orderId)}: ${mutationError(result, 'request failed', { exchange })}`)
+        notify('error', `Could not dismiss order ${truncId(orderId)}: ${mutationError(result, 'request failed', { exchange })}`)
       }
     } finally {
       dismissingRef.current.delete(orderId)
@@ -311,7 +297,6 @@ function ManualTrades({
     if (disabled) return
     const release = acquireManualLock()
     if (!release) return
-    onFeedbackRef.current?.(null)
     setRestoring(orderId)
     let shouldRefetch = false
     try {
@@ -322,19 +307,19 @@ function ManualTrades({
         pendingRestoreRef.current = { orderId, index: dismissedOrderIds.indexOf(orderId), fund: tradesUrl }
         // Zero means a tracked trade owns the order now; the re-read drops it.
         if (result.data.restored === 0) {
-          reportFeedback('warning', `Order ${truncId(orderId)} belongs to a tracked trade and was not restored.`)
+          notify('warning', `Order ${truncId(orderId)} belongs to a tracked trade and was not restored.`)
           fetchManualTrades()
         } else {
           fetchManualTrades()
           if (startDate) {
-            reportFeedback('success', `Restored order ${truncId(orderId)}.`)
+            notify('success', `Restored order ${truncId(orderId)}.`)
             shouldRefetch = true
           } else {
-            reportFeedback('success', `Restored order ${truncId(orderId)}. Set a Start Date and fetch to list it.`)
+            notify('success', `Restored order ${truncId(orderId)}. Set a Start Date and fetch to list it.`)
           }
         }
       } else {
-        reportFeedback('error', `Could not restore order ${truncId(orderId)}: ${mutationError(result, 'request failed', { exchange })}`)
+        notify('error', `Could not restore order ${truncId(orderId)}: ${mutationError(result, 'request failed', { exchange })}`)
       }
     } finally {
       setRestoring(null)

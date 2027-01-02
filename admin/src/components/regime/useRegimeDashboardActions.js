@@ -47,7 +47,7 @@ export default function useRegimeDashboardActions({ exchange, pairQuery, addToas
   const resettingCycle = isBusy('reset-cycle')
   const [tpEditModal, setTpEditModalState] = useState(null) // { bodyId, currentTpPct, currentPrice, avgPrice, bodyLabel, inputValue, priceValue, mode: 'pct'|'price' }
   const settingTp = isBusy('tp')
-  // Inline failure text for the TP dialog (toasts sit behind the native <dialog> backdrop).
+  // Inline failure text keeps error context next to the open TP dialog's controls.
   const [tpError, setTpError] = useState('')
   // Opening or closing the dialog (a value, not a functional field update) drops the previous inline error.
   const setTpEditModal = useCallback((next) => {
@@ -55,7 +55,7 @@ export default function useRegimeDashboardActions({ exchange, pairQuery, addToas
     setTpEditModalState(next)
   }, [])
   // Split-TP dialog: { bodyId, bodyLabel } while open, with its own busy flag
-  // and inline error (toasts sit behind the native <dialog>).
+  // and inline error so failure context stays next to the dialog controls.
   const [splitTp, setSplitTpState] = useState(null)
   const splittingTp = isBusy('split-tp')
   const [splitTpError, setSplitTpError] = useState('')
@@ -82,7 +82,7 @@ export default function useRegimeDashboardActions({ exchange, pairQuery, addToas
         } else {
           // Keep the modal open and surface the engine's actual reason inline
           // (e.g. "Fund equity is depleted ($0.00) — cannot re-base the drawdown peak")
-          // instead of firing a hidden toast behind the native <dialog>.
+          // so failure context stays next to the open dialog controls.
           setDrawdownResumeError(failureMessage(result, result.data, exchange))
         }
       } catch (err) {
@@ -183,7 +183,7 @@ export default function useRegimeDashboardActions({ exchange, pairQuery, addToas
       },
       // Keep the modal open on failure so the operator can retry — the old TP
       // is still resting on the exchange, so silently closing misled them.
-      // Surface the failure inline inside the dialog (toasts sit behind <dialog>).
+      // Surface the failure inline so error context stays next to the dialog controls.
       onError: setTpError,
     })
   }, [runLocked, post, exchange, fetchStatus, fetchFills, setTpEditModal, addToast])

@@ -80,6 +80,16 @@ describe('recommendation panel', () => {
     expect(screen.getByRole('alert').textContent).toBe('Auto-follow problem: could not save Conservative, level unchanged: disk full')
   })
 
+  it('scrubs raw backend error text in lastError through formatOperatorErrorText', () => {
+    render(<LongTermBiasPanel {...baseProps()} aggressiveness={aggressivenessStatus({
+      lastError: 'Engine unavailable: IPC not connected (coinbase)',
+    })} />)
+    const text = screen.getByRole('alert').textContent
+    expect(text).toContain('Auto-follow problem:')
+    expect(text).not.toContain('IPC not connected')
+    expect(text).toContain('Coinbase engine is offline')
+  })
+
   it('applies the recommended level through the fund config', async () => {
     const props = baseProps()
     const fetchMock = stubSave().fetch
@@ -150,13 +160,18 @@ describe('the two switches', () => {
     expect(screen.getByRole('switch', { name: 'Cash Pacing' }).getAttribute('aria-checked')).toBe('true')
   })
 
-  it('shows a refused save and leaves the switch where the config says', async () => {
+  it('shows a refused save via toast only and leaves the switch where the config says', async () => {
     const props = baseProps()
     stubSave(400, { error: 'Apply an aggressiveness level before turning on Auto-follow.' })
     render(<LongTermBiasPanel {...props} />)
     fireEvent.click(screen.getByRole('switch', { name: 'Auto-follow Recommendation' }))
-    await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('Apply an aggressiveness level'))
-    expect(props.addToast).toHaveBeenCalledWith(expect.objectContaining({ type: 'error' }))
+    await waitFor(() => expect(props.addToast).toHaveBeenCalledWith(expect.objectContaining({
+      type: 'error',
+      title: 'Could not change Auto-follow',
+      message: expect.stringContaining('Apply an aggressiveness level'),
+    })))
+    expect(props.addToast).toHaveBeenCalledTimes(1)
+    expect(screen.queryByRole('alert')).toBeNull()
     expect(props.onConfigUpdate).not.toHaveBeenCalled()
     expect(screen.getByRole('switch', { name: 'Auto-follow Recommendation' }).getAttribute('aria-checked')).toBe('false')
   })
@@ -196,16 +211,6 @@ describe('the two switches', () => {
     expect(screen.queryByText('The recommendation shows while the fund is running.')).toBeNull()
     view.rerender(<LongTermBiasPanel {...baseProps()} aggressiveness={null} isRunning config={{ macroEnabled: true }} />)
     expect(screen.queryByText('The recommendation shows while the fund is running.')).toBeNull()
-  })
-
-  it('clears a switch error when the fund config changes', async () => {
-    const props = baseProps()
-    stubSave(400, { error: 'Nope.' })
-    const view = render(<LongTermBiasPanel {...props} />)
-    fireEvent.click(screen.getByRole('switch', { name: 'Cash Pacing' }))
-    await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('Nope.'))
-    view.rerender(<LongTermBiasPanel {...props} config={{ ...props.config, cashPacingEnabled: true }} />)
-    expect(screen.queryByRole('alert')).toBeNull()
   })
 
   it('names the fund in switch save toasts', async () => {

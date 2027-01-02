@@ -4,10 +4,8 @@ import Button from './ui/Button'
 import ClearableFilterInput from './ui/ClearableFilterInput'
 import ConfirmDialog from './ui/ConfirmDialog'
 import { FormSelect } from './ui/FormControls'
-import IconButton from './ui/IconButton'
 import ModalDialog from './ui/ModalDialog'
 import SegmentedControl from './ui/SegmentedControl'
-import StatusAlert from './ui/StatusAlert'
 import { memo, useState, useEffect, useLayoutEffect, useRef, useId, useMemo, useCallback, useDeferredValue } from 'react'
 import { useLogStream } from '../hooks/useLogStream'
 import useMinWidth from '../hooks/useMinWidth'
@@ -47,7 +45,6 @@ const CONTAINER_VERTICAL_PADDING = 24
 const MONO_CHAR_WIDTH_PX = 7.5
 const TIMESTAMP_CHARS = 12
 const ROW_HORIZONTAL_ALLOWANCE_PX = 32
-const INLINE_FEEDBACK_AUTO_DISMISS_MS = 5000
 
 const findLogIndexById = (logs, targetId) => {
   if (typeof targetId !== 'number') {
@@ -193,9 +190,6 @@ export default function LogViewer({ processName, exchange, pair, engineOffline }
   const [scrollAnchor, setScrollAnchor] = useState(null)
   const [viewportHeight, setViewportHeight] = useState(DEFAULT_VIEWPORT_HEIGHT)
   const [wrapMeasureVersion, setWrapMeasureVersion] = useState(0)
-  // Inline confirmation/error banner shown inside fullscreen ModalDialog because
-  // global ToastProvider renders behind the native <dialog> top-layer backdrop.
-  const [inlineFeedback, setInlineFeedback] = useState(null)
   const {
     logs,
     errorCount: streamErrorCount,
@@ -251,8 +245,6 @@ export default function LogViewer({ processName, exchange, pair, engineOffline }
     endIndex: 0,
     promotedPendingAnchor: null,
   })
-  const fullscreenRef = useRef(fullscreen)
-  const feedbackIdRef = useRef(0)
   const fullscreenButtonRef = useRef(null)
   const controlsToggleRef = useRef(null)
   const moreMenuContainerRef = useRef(null)
@@ -495,11 +487,7 @@ export default function LogViewer({ processName, exchange, pair, engineOffline }
   }
   const contentMinWidth = highWaterRef.current.width
 
-  useLayoutEffect(() => {
-    fullscreenRef.current = fullscreen
-  }, [fullscreen])
-
-  // Reset paused anchor, wrapped height cache, and inline feedback when switching processes.
+  // Reset paused anchor and wrapped height cache when switching processes.
   useEffect(() => {
     if (prevProcessNameRef.current === processName) return
     prevProcessNameRef.current = processName
@@ -515,7 +503,6 @@ export default function LogViewer({ processName, exchange, pair, engineOffline }
     setAnchorEvicted(false)
     setScrollTop(0)
     setScrollAnchor(null)
-    setInlineFeedback(null)
     setMoreMenuOpen(false)
   }, [processName])
 
@@ -651,32 +638,6 @@ export default function LogViewer({ processName, exchange, pair, engineOffline }
     }
   }, [getRowResizeObserver])
 
-  // Clear inline fullscreen feedback when closing fullscreen mode.
-  useEffect(() => {
-    if (wasFullscreenRef.current && !fullscreen) {
-      setInlineFeedback(null)
-    }
-  }, [fullscreen])
-
-  // Auto-dismiss inline success feedback after 5 seconds; keep errors until
-  // explicitly dismissed or fullscreen closes.
-  useEffect(() => {
-    if (!inlineFeedback || inlineFeedback.type !== 'success') return undefined
-    const timer = setTimeout(() => {
-      setInlineFeedback((current) => (current?.id === inlineFeedback.id ? null : current))
-    }, INLINE_FEEDBACK_AUTO_DISMISS_MS)
-    return () => clearTimeout(timer)
-  }, [inlineFeedback])
-
-  const emitFeedback = useCallback((payload) => {
-    if (fullscreenRef.current) {
-      feedbackIdRef.current += 1
-      setInlineFeedback({ ...payload, id: feedbackIdRef.current })
-    } else {
-      addToast(payload)
-    }
-  }, [addToast])
-
   // Track viewport height and container width of the active scroll container
   // (inline or fullscreen), falling back to 512px when clientHeight is 0
   // (e.g. before layout or in jsdom). Invalidate cached wrapped row heights when
@@ -723,12 +684,12 @@ export default function LogViewer({ processName, exchange, pair, engineOffline }
     return () => observer.disconnect()
   }, [fullscreen, promotePendingAnchorIfValid])
 
-  // Fire exactly one toast (or inline banner in fullscreen) per completed flush —
-  // success or failure — and never for a duplicate/stale/disconnect-abandoned response (#451).
+  // Fire exactly one toast per completed flush — success or failure — and never
+  // for a duplicate/stale/disconnect-abandoned response (#451).
   useEffect(() => {
     if (!flushResult) return
-    emitFeedback(flushResultToast(flushResult, processName, exchange))
-  }, [flushResult, processName, exchange, emitFeedback])
+    addToast(flushResultToast(flushResult, processName, exchange))
+  }, [flushResult, processName, exchange, addToast])
 
   // Auto-scroll to bottom on new visible lines or fullscreen toggle (unless user scrolled up).
   // While paused, anchor the viewport to the topmost visible entry ID and sub-row offset so
@@ -1242,19 +1203,19 @@ export default function LogViewer({ processName, exchange, pair, engineOffline }
         throw new Error('Clipboard access is unavailable in this browser')
       }
       await navigator.clipboard.writeText(text)
-      emitFeedback({
+      addToast({
         type: 'success',
         title: 'Logs Copied',
         message: `Copied ${plural(visibleLogs.length, 'line')} from ${serviceLabel}`,
       })
     } catch (err) {
-      emitFeedback({
+      addToast({
         type: 'error',
         title: 'Copy Failed',
         message: formatOperatorErrorText(err?.message) || `Failed to copy logs from ${serviceLabel}`,
       })
     }
-  }, [visibleLogs, serviceLabel, emitFeedback])
+  }, [visibleLogs, serviceLabel, addToast])
 
   const handleDownload = useCallback(() => {
     if (visibleLogs.length === 0) return
@@ -1562,31 +1523,6 @@ export default function LogViewer({ processName, exchange, pair, engineOffline }
           </>
         )}
       </div>
-
-      {/* Inline fullscreen feedback banner (toasts sit behind native <dialog>) */}
-      {fullscreen && inlineFeedback && (
-        <StatusAlert
-          tone={inlineFeedback.type === 'error' ? 'error' : 'success'}
-          size="compact"
-          className="w-full rounded-none border-x-0 border-t-0 px-4 py-1.5 shrink-0"
-          action={(
-            <IconButton
-              label="Dismiss notification"
-              title="Dismiss notification"
-              variant="quiet"
-              size="xs"
-              onClick={() => setInlineFeedback(null)}
-              className={inlineFeedback.type === 'error'
-                ? 'text-red-300 hover:text-red-100 shrink-0'
-                : 'text-green-300 hover:text-green-100 shrink-0'}
-            >
-              ✕
-            </IconButton>
-          )}
-        >
-          {inlineFeedback.title} — {inlineFeedback.message}
-        </StatusAlert>
-      )}
 
       {/* Log container */}
       <div className={fullscreen ? 'relative flex-1 min-h-0 flex flex-col' : 'relative'}>

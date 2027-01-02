@@ -4,10 +4,11 @@ import StatusAlert from '../ui/StatusAlert'
 import StatusBadge from '../ui/StatusBadge'
 import ToggleSwitch from '../ui/ToggleSwitch'
 import { describeConfigSaveError } from '../../utils/configSaveError.mjs'
+import { formatOperatorErrorText } from '../../utils/formatOperatorError.mjs'
 import { saveFundConfig } from '../../utils/fundConfigSave.mjs'
 import { REGIME_FIELDS } from '../../../../shared/regime-fields.mjs'
 import LongTermBiasDetails from './LongTermBiasDetails'
-import { memo, useEffect, useState } from 'react'
+import { memo, useState } from 'react'
 import { detectAggressivenessLevel, computeAggressivenessParams, AGGRESSIVENESS_LEVEL_META } from './aggressiveness'
 import { useAggressivenessAdvisoryToast } from './useAggressivenessAdvisoryToast'
 import { SUGGESTED_LEVEL_STYLES, CACHE_HEALTH_STYLES } from './regimeStyles'
@@ -67,8 +68,6 @@ function pacingText({ multiplier, ladderShare }) {
 function LongTermBiasPanel({ aggressiveness, isRunning, bias, config, presets, presetsError, onRetryPresets, exchange, pairQuery, onConfigUpdate, addToast }) {
   const [applying, setApplying] = useState(false)
   const [saving, setSaving] = useState(null)
-  const [switchError, setSwitchError] = useState(null)
-  useEffect(() => { setSwitchError(null) }, [config?.aggressivenessAutoFollow, config?.cashPacingEnabled, exchange, pairQuery])
   const recommendation = aggressiveness?.recommendation
   const recommended = recommendation?.level || null
   useAggressivenessAdvisoryToast({ aggressiveness, config, presets, exchange, pairQuery, addToast })
@@ -123,7 +122,6 @@ function LongTermBiasPanel({ aggressiveness, isRunning, bias, config, presets, p
   const handleSwitch = async (key, label, next) => {
     if (saving) return
     setSaving(key)
-    setSwitchError(null)
     try {
       const { kind, message } = await saveFundConfig(exchange, pairQuery || '', { regime: { [key]: next } })
       if (kind === 'applied') {
@@ -132,12 +130,10 @@ function LongTermBiasPanel({ aggressiveness, isRunning, bias, config, presets, p
         addToast?.({ type: 'warning', title: `${label} saved, not applied`, message: `${fund}: ${message}` })
         onConfigUpdate?.()
       } else {
-        setSwitchError(`${label} was not changed. ${message}`)
         addToast?.({ type: 'error', title: `Could not change ${label}`, message: `${fund}: ${message}` })
       }
     } catch (err) {
       const { message } = describeConfigSaveError(null, err)
-      setSwitchError(`${label} was not changed. ${message}`)
       addToast?.({ type: 'error', title: `Could not change ${label}`, message: `${fund}: ${message}` })
     } finally {
       setSaving(null)
@@ -250,7 +246,7 @@ function LongTermBiasPanel({ aggressiveness, isRunning, bias, config, presets, p
 
       {aggressiveness?.lastError && (
         <StatusAlert tone="error" size="compact" className="mb-2 text-2xs">
-          Auto-follow problem: {aggressiveness.lastError}
+          Auto-follow problem: {formatOperatorErrorText(aggressiveness.lastError, { exchange })}
         </StatusAlert>
       )}
 
@@ -278,7 +274,6 @@ function LongTermBiasPanel({ aggressiveness, isRunning, bias, config, presets, p
         {!inactiveReason && following !== (config?.cashPacingEnabled === true) && (
           <div className="text-2xs text-gray-400">Auto-follow and Cash Pacing work best together.</div>
         )}
-        {switchError && <StatusAlert tone="error" variant="inline" className="text-2xs">{switchError}</StatusAlert>}
       </div>
 
       <LongTermBiasDetails bias={bias} />
