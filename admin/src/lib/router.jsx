@@ -2,8 +2,8 @@
 // history-backed provider, flat <Routes>/<Route> matching, <Navigate>, <Link>,
 // useNavigate and useLocation. Export names match react-router-dom so call
 // sites only change their import path.
-import { Children, Fragment, isValidElement, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { RouterContext, useRouter, useNavigate, useLocation } from './routerContext'
+import { Children, Fragment, isValidElement, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { RouterContext, useRouter, useNavigate, useLocation, scrollToRouteTarget } from './routerContext'
 import { matchPath, rankRoutes } from './routeMatching'
 import ConfirmDialog from '../components/ui/ConfirmDialog'
 
@@ -19,10 +19,12 @@ export function BrowserRouter({ children }) {
   const [routeAnnouncement, setRouteAnnouncement] = useState('')
 
   const blockers = useRef(new Set())
+  const scrollCoordinators = useRef(new Set())
   const historyIndex = useRef(null)
   const restoreHistory = useRef(null)
   const acceptedHistoryIndex = useRef(null)
   const currentPathname = useRef(location.pathname)
+  const previousLocation = useRef(location)
   const awaitingAnnouncement = useRef(false)
   const announcementFrame = useRef(null)
   const [pendingNavigation, setPendingNavigation] = useState(null)
@@ -30,6 +32,11 @@ export function BrowserRouter({ children }) {
     const token = {}
     blockers.current.add(token)
     return () => blockers.current.delete(token)
+  }, [])
+  const registerScrollCoordinator = useCallback(() => {
+    const token = {}
+    scrollCoordinators.current.add(token)
+    return () => scrollCoordinators.current.delete(token)
   }, [])
 
   const cancelPendingAnnouncement = useCallback(() => {
@@ -62,6 +69,19 @@ export function BrowserRouter({ children }) {
   }, [cancelPendingAnnouncement])
 
   useEffect(() => cancelPendingAnnouncement, [cancelPendingAnnouncement])
+
+  useLayoutEffect(() => {
+    const prev = previousLocation.current
+    previousLocation.current = location
+    if (scrollCoordinators.current.size > 0) return
+    const pathnameChanged = location.pathname !== prev.pathname
+    const hashChanged = location.hash !== prev.hash
+    if (pathnameChanged) {
+      scrollToRouteTarget(location.hash, { resetToTop: true })
+    } else if (hashChanged && location.hash) {
+      scrollToRouteTarget(location.hash, { resetToTop: false })
+    }
+  }, [location])
 
   useEffect(() => {
     const history = window.history
@@ -115,8 +135,8 @@ export function BrowserRouter({ children }) {
   }, [commitLocation])
 
   const value = useMemo(
-    () => ({ location, navigate, registerUnsavedChanges, announceRoute }),
-    [location, navigate, registerUnsavedChanges, announceRoute],
+    () => ({ location, navigate, registerUnsavedChanges, registerScrollCoordinator, announceRoute }),
+    [location, navigate, registerUnsavedChanges, registerScrollCoordinator, announceRoute],
   )
   return (
     <RouterContext value={value}>

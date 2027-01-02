@@ -1,7 +1,7 @@
 import LoadingState from './components/ui/LoadingState'
 import { Component, Fragment, useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef, Suspense } from 'react'
 import { Routes, Route, Link, Navigate } from './lib/router'
-import { useLocation, useNavigate } from './lib/routerContext'
+import { useLocation, useNavigate, useRouter, scrollToRouteTarget } from './lib/routerContext'
 import { matchPath } from './lib/routeMatching'
 import { getRealtimeClient } from './lib/realtime'
 import AppHeader from './components/shell/AppHeader'
@@ -409,8 +409,11 @@ function AppContent() {
   const dismissBackgroundWarning = useCallback(() => setBackgroundWarning(null), [])
   const mainContentRef = useRef(null)
   const mobileDestinationRef = useRef(null)
-  const previousPathnameRef = useRef(location.pathname)
+  const previousLocationRef = useRef(location)
   const pendingFocusRef = useRef(false)
+  const pendingScrollRef = useRef(null)
+  const { registerScrollCoordinator } = useRouter('AppContent')
+  useLayoutEffect(() => registerScrollCoordinator?.(), [registerScrollCoordinator])
   const retryHandlersRef = useRef(new Set())
   const registerRetry = useCallback((handler) => {
     retryHandlersRef.current.add(handler)
@@ -443,13 +446,25 @@ function AppContent() {
   }
 
   useLayoutEffect(() => {
-    const pathnameChanged = location.pathname !== previousPathnameRef.current
+    const prev = previousLocationRef.current
+    const pathnameChanged = location.pathname !== prev.pathname
+    const hashChanged = location.hash !== prev.hash
+    previousLocationRef.current = location
+
     if (pathnameChanged) {
-      previousPathnameRef.current = location.pathname
       pendingFocusRef.current = true
+      pendingScrollRef.current = 'pathname'
+    } else if (hashChanged && location.hash && pendingScrollRef.current !== 'pathname') {
+      pendingScrollRef.current = 'hash'
     }
 
     if (mobileMenuOpen) return
+
+    const pendingScroll = pendingScrollRef.current
+    if (pendingScroll) {
+      pendingScrollRef.current = null
+      scrollToRouteTarget(location.hash, { resetToTop: pendingScroll === 'pathname' })
+    }
 
     let shouldFocus = pendingFocusRef.current
     if (mobileDestinationRef.current !== null) {
@@ -464,8 +479,9 @@ function AppContent() {
       pendingFocusRef.current = false
       // The destination's content or Suspense loading region has committed.
       // Focus the persistent landmark once; lazy completion and polls must
-      // leave the operator's subsequent focus choices alone.
-      mainContentRef.current?.focus({ preventScroll: false })
+      // leave the operator's subsequent focus choices alone. Use preventScroll
+      // after explicit scroll positioning so focus never overrides hash or top alignment.
+      mainContentRef.current?.focus({ preventScroll: true })
     }
   }, [location, mobileMenuOpen])
   return (

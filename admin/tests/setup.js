@@ -24,3 +24,9 @@ if (typeof HTMLDialogElement !== 'undefined') {
     this.dispatchEvent(new Event('close'))
   }
 }
+
+// jsdom does not implement window.scrollTo; install a no-op so route scroll
+// resets stay quiet across tests while allowing vi.spyOn(window, 'scrollTo').
+if (typeof window !== 'undefined') {
+  window.scrollTo = () => {}
+}

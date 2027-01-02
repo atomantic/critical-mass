@@ -338,4 +338,124 @@ describe('admin router', () => {
       await waitFor(() => expect(announcer.textContent).toBe('Gateway access'))
     })
   })
+
+  describe('scroll restoration on route changes', () => {
+    it('resets window scroll instantly on committed pathname changes and skips initial mount and query-only updates', () => {
+      const scrollTo = vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
+      function Controls() {
+        const navigate = useNavigate()
+        return (
+          <>
+            <Link to="/gateway">Gateway</Link>
+            <button type="button" onClick={() => navigate('/gateway?tab=keys', { replace: true })}>Query replace</button>
+            <button type="button" onClick={() => navigate('/updown', { replace: true })}>Replace pathname</button>
+          </>
+        )
+      }
+      renderAt('/', <><AppRoutes /><Controls /></>)
+      expect(scrollTo).not.toHaveBeenCalled()
+
+      fireEvent.click(screen.getByText('Gateway'))
+      expect(screen.getByText('gateway')).toBeTruthy()
+      expect(scrollTo).toHaveBeenCalledTimes(1)
+      expect(scrollTo).toHaveBeenLastCalledWith({ top: 0, left: 0, behavior: 'instant' })
+
+      // Same-pathname query update via replace: true preserves scroll.
+      fireEvent.click(screen.getByText('Query replace'))
+      expect(window.location.search).toBe('?tab=keys')
+      expect(scrollTo).toHaveBeenCalledTimes(1)
+
+      // Pathname change via replace: true resets scroll to top left.
+      fireEvent.click(screen.getByText('Replace pathname'))
+      expect(screen.getByText('updown')).toBeTruthy()
+      expect(scrollTo).toHaveBeenCalledTimes(2)
+      expect(scrollTo).toHaveBeenLastCalledWith({ top: 0, left: 0, behavior: 'instant' })
+    })
+
+    it('scrolls matching hash targets into view instead of scrolling to (0, 0), and falls back on missing targets', () => {
+      const scrollTo = vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
+      const scrollIntoView = vi.fn()
+      const originalScrollIntoView = Element.prototype.scrollIntoView
+      Element.prototype.scrollIntoView = scrollIntoView
+
+      try {
+        function HashRoutes() {
+          const navigate = useNavigate()
+          return (
+            <>
+              <Routes>
+                <Route path="/" element={<div>home</div>} />
+                <Route path="/docs" element={<div><section id="section-two">Section Two</section><section id="encoded section">Encoded</section></div>} />
+              </Routes>
+              <Link to="/docs#section-two">Docs Section</Link>
+              <button type="button" onClick={() => navigate('/docs#encoded%20section')}>Same path hash</button>
+              <button type="button" onClick={() => navigate('/docs#missing-same-path')}>Same path missing hash</button>
+              <button type="button" onClick={() => navigate('/#missing-other-path')}>Other path missing hash</button>
+            </>
+          )
+        }
+        renderAt('/', <HashRoutes />)
+
+        fireEvent.click(screen.getByText('Docs Section'))
+        const target = document.getElementById('section-two')
+        expect(target).toBeTruthy()
+        expect(scrollIntoView).toHaveBeenCalledTimes(1)
+        expect(scrollIntoView.mock.instances[0]).toBe(target)
+        expect(scrollIntoView).toHaveBeenLastCalledWith({ behavior: 'instant', block: 'start' })
+        expect(scrollTo).not.toHaveBeenCalled()
+
+        // Same-pathname hash update scrolls the decoded element into view without window.scrollTo.
+        fireEvent.click(screen.getByText('Same path hash'))
+        const encodedTarget = document.getElementById('encoded section')
+        expect(scrollIntoView).toHaveBeenCalledTimes(2)
+        expect(scrollIntoView.mock.instances[1]).toBe(encodedTarget)
+        expect(scrollTo).not.toHaveBeenCalled()
+
+        // Same-pathname missing hash does not jump to top.
+        fireEvent.click(screen.getByText('Same path missing hash'))
+        expect(scrollIntoView).toHaveBeenCalledTimes(2)
+        expect(scrollTo).not.toHaveBeenCalled()
+
+        // Different-pathname missing hash falls back to instant top-left scroll.
+        fireEvent.click(screen.getByText('Other path missing hash'))
+        expect(scrollTo).toHaveBeenCalledTimes(1)
+        expect(scrollTo).toHaveBeenLastCalledWith({ top: 0, left: 0, behavior: 'instant' })
+      } finally {
+        Element.prototype.scrollIntoView = originalScrollIntoView
+      }
+    })
+
+    it('skips scroll changes when unsaved-changes confirmation blocks or cancels navigation, and resets after confirmation', async () => {
+      const scrollTo = vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
+      function Guarded() {
+        useUnsavedChanges(useLocation().pathname === '/fund/config')
+        return (
+          <>
+            <AppRoutes />
+            <Link to="/gateway">Leave</Link>
+          </>
+        )
+      }
+      renderAt('/fund/config', <Guarded />)
+      expect(scrollTo).not.toHaveBeenCalled()
+
+      // Blocked click -> dialog appears, no scroll.
+      fireEvent.click(screen.getByText('Leave'))
+      await screen.findByRole('dialog', { name: 'Discard Unsaved Changes?' })
+      expect(scrollTo).not.toHaveBeenCalled()
+
+      // Cancel -> stays on page, no scroll.
+      fireEvent.click(screen.getByRole('button', { name: 'Keep Editing' }))
+      expect(currentPath()).toBe('/fund/config')
+      expect(scrollTo).not.toHaveBeenCalled()
+
+      // Confirm -> commits navigation and resets scroll once.
+      fireEvent.click(screen.getByText('Leave'))
+      await screen.findByRole('dialog', { name: 'Discard Unsaved Changes?' })
+      fireEvent.click(screen.getByRole('button', { name: 'Discard Changes' }))
+      await waitFor(() => expect(currentPath()).toBe('/gateway'))
+      expect(scrollTo).toHaveBeenCalledTimes(1)
+      expect(scrollTo).toHaveBeenLastCalledWith({ top: 0, left: 0, behavior: 'instant' })
+    })
+  })
 })

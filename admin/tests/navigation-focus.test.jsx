@@ -6,7 +6,7 @@ import ExchangeSelector from '../src/components/ExchangeSelector'
 import ModalDialog from '../src/components/ui/ModalDialog'
 import PageHeader from '../src/components/ui/PageHeader'
 import { BrowserRouter } from '../src/lib/router'
-import { useNavigate } from '../src/lib/routerContext'
+import { useNavigate, useUnsavedChanges } from '../src/lib/routerContext'
 import { mockApi } from './fixtures/vitestApi'
 import { fakeRealtime } from './fixtures/fakeRealtime'
 
@@ -33,7 +33,12 @@ vi.mock('../src/components/NotificationsConfig', async () => {
   }
 })
 vi.mock('../src/components/BackupRestore', () => ({
-  default: () => <PageHeader title="Backups" />,
+  default: () => (
+    <>
+      <PageHeader title="Backups" />
+      <section id="backup-section">Backup details</section>
+    </>
+  ),
 }))
 vi.mock('../src/components/AggressivenessPresets', () => ({
   default: () => <PageHeader title="Aggressiveness Presets" />,
@@ -239,4 +244,99 @@ it('preserves modified links and focuses main on desktop, sub-nav, programmatic,
   })
   expect(document.activeElement).toBe(main)
   await waitFor(() => expect(announcer.textContent).toBe('Backups'))
+})
+
+it('positions scroll before focusing #main-content with preventScroll, handles hash targets, preserves query-only scroll, and defers while mobile menu is open', async () => {
+  const events = []
+  const scrollTo = vi.spyOn(window, 'scrollTo').mockImplementation((options) => {
+    events.push({ type: 'scrollTo', options })
+  })
+  const scrollIntoView = vi.fn(function onScrollIntoView(options) {
+    if (this?.id) events.push({ type: 'scrollIntoView', id: this.id, options })
+  })
+  const originalScrollIntoView = Element.prototype.scrollIntoView
+  Element.prototype.scrollIntoView = scrollIntoView
+
+  let routerNavigate
+  function CaptureNavigate() {
+    routerNavigate = useNavigate()
+    return null
+  }
+
+  try {
+    render(<BrowserRouter><CaptureNavigate /><App /></BrowserRouter>)
+    const main = screen.getByRole('main')
+    const originalFocus = main.focus.bind(main)
+    const focusSpy = vi.spyOn(main, 'focus').mockImplementation((options) => {
+      events.push({ type: 'focus', options })
+      return originalFocus(options)
+    })
+
+    // Initial mount does not scroll or focus main.
+    expect(scrollTo).not.toHaveBeenCalled()
+    expect(focusSpy).not.toHaveBeenCalled()
+
+    // 1. Pathname transition scrolls to (0, 0) instantly BEFORE focusing main with preventScroll: true.
+    act(() => { routerNavigate('/presets') })
+    await waitFor(() => expect(window.location.pathname).toBe('/presets'))
+    expect(events).toEqual([
+      { type: 'scrollTo', options: { top: 0, left: 0, behavior: 'instant' } },
+      { type: 'focus', options: { preventScroll: true } },
+    ])
+
+    // 2. Query-only update via replace: true does not scroll or move focus.
+    events.length = 0
+    const desktop = screen.getAllByRole('navigation', { name: 'Sections' })[0]
+    const backupsLink = within(desktop).getByRole('link', { name: 'Backups' })
+    backupsLink.focus()
+    act(() => { routerNavigate('/presets?filter=active', { replace: true }) })
+    expect(window.location.search).toBe('?filter=active')
+    expect(events).toEqual([])
+    expect(document.activeElement).toBe(backupsLink)
+
+    // 3. Pathname transition with a valid hash scrolls target into view instead of window.scrollTo,
+    //    then focuses main with preventScroll: true.
+    act(() => { routerNavigate('/backups#backup-section') })
+    await waitFor(() => expect(window.location.pathname).toBe('/backups'))
+    expect(events).toEqual([
+      { type: 'scrollIntoView', id: 'backup-section', options: { behavior: 'instant', block: 'start' } },
+      { type: 'focus', options: { preventScroll: true } },
+    ])
+
+    // 4. Route transition while mobile menu is open defers BOTH scroll and focus until drawer closes.
+    events.length = 0
+    const toggle = screen.getByRole('button', { name: 'Toggle menu' })
+    fireEvent.click(toggle)
+    act(() => { routerNavigate('/coinbase/BTC-USDC/transactions') })
+    await waitFor(() => expect(window.location.pathname).toBe('/coinbase/BTC-USDC/transactions'))
+    expect(events).toEqual([])
+
+    // Closing the mobile drawer finalizes scroll before focus with preventScroll: true.
+    fireEvent.click(toggle)
+    expect(events).toEqual([
+      { type: 'scrollTo', options: { top: 0, left: 0, behavior: 'instant' } },
+      { type: 'focus', options: { preventScroll: true } },
+    ])
+  } finally {
+    Element.prototype.scrollIntoView = originalScrollIntoView
+  }
+})
+
+it('does not reset scroll when unsaved changes block and cancel navigation in App', async () => {
+  const scrollTo = vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
+  function UnsavedBlocker() {
+    useUnsavedChanges(true)
+    return null
+  }
+  render(<BrowserRouter><UnsavedBlocker /><App /></BrowserRouter>)
+
+  const desktop = screen.getAllByRole('navigation', { name: 'Sections' })[0]
+  const backupsLink = within(desktop).getByRole('link', { name: 'Backups' })
+  fireEvent.click(backupsLink)
+  await screen.findByRole('dialog', { name: 'Discard Unsaved Changes?' })
+  expect(scrollTo).not.toHaveBeenCalled()
+
+  fireEvent.click(screen.getByRole('button', { name: 'Keep Editing' }))
+  expect(window.location.pathname).toBe('/coinbase/BTC-USDC/config')
+  expect(scrollTo).not.toHaveBeenCalled()
 })
