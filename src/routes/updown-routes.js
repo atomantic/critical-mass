@@ -115,7 +115,7 @@ const validateTradeDescription = (body) => {
  * exceeded instead of buffering an unbounded amount of attacker-controlled
  * data into memory (issue #215-B: unbounded body read -> memory-exhaustion
  * DoS on the process that also runs the trade scheduler).
- * @param {AsyncIterable<Buffer|Uint8Array> & Pick<import('http').IncomingMessage, 'headers'>} req
+ * @param {AsyncIterable<Buffer|Uint8Array> & Pick<import('node:http').IncomingMessage, 'headers'>} req
  * @param {number} maxBytes
  * @returns {Promise<Buffer>}
  */

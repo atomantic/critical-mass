@@ -1,11 +1,11 @@
 // All files are synthetic; no engine, exchange, or live configuration is used.
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('fs');
-const os = require('os');
-const path = require('path');
-const { spawn } = require('child_process');
-const { randomUUID } = require('crypto');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { spawn } = require('node:child_process');
+const { randomUUID } = require('node:crypto');
 const pathsModule = require('../../../src/config/paths');
 const {
   initializeConfig, CONFIG_LOCK_DIR, withConfigWriteLock, loadConfig, mutateConfig, updateFundConfigAsync, invalidateConfigCache,

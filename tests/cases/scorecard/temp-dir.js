@@ -1,7 +1,7 @@
 // @ts-check
-const fs = require('fs');
-const os = require('os');
-const path = require('path');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 
 /**
  * A temp directory whose removal hook can never throw. A throwing `t.after` hook skips the

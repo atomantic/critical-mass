@@ -211,7 +211,7 @@ describe('CapitalAdjust mid-flight guards', () => {
     )
 
     fireEvent.click(screen.getByTitle('Click to adjust available capital (updates deposited & max)'))
-    const input = screen.getByLabelText('Available: $')
+    const input = screen.getByLabelText('Available ($)')
     fireEvent.change(input, { target: { value: '750' } })
 
     // Rapid double-Enter fires only one PUT
@@ -224,7 +224,7 @@ describe('CapitalAdjust mid-flight guards', () => {
     expect(cancelBtn.disabled).toBe(true)
     fireEvent.keyDown(input, { key: 'Escape' })
     fireEvent.click(cancelBtn)
-    expect(screen.getByLabelText('Available: $')).toBeTruthy()
+    expect(screen.getByLabelText('Available ($)')).toBeTruthy()
 
     await act(async () => {
       saveDeferred.resolve(jsonReply({
@@ -234,7 +234,7 @@ describe('CapitalAdjust mid-flight guards', () => {
       }))
     })
 
-    await waitFor(() => expect(screen.queryByLabelText('Available: $')).toBeNull())
+    await waitFor(() => expect(screen.queryByLabelText('Available ($)')).toBeNull())
     expect(putMock).toHaveBeenCalledTimes(1)
     expect(document.activeElement).toBe(screen.getByTitle('Click to adjust available capital (updates deposited & max)'))
   })

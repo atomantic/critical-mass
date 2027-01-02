@@ -33,8 +33,8 @@
  * trades — only `decision` fills.
  */
 
-const fs = require('fs');
-const path = require('path');
+const fs = require('node:fs');
+const path = require('node:path');
 const { UP_DIP_PARAMS, computeUpDipFeatures, decideUpDip, markPosition, pickContract } = require('./up-dip-setup');
 const { settlementProceeds } = require('./app-order-history');
 const { entryCost, exitProceeds, effectiveHalfSpread } = require('./app-pricing');

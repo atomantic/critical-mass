@@ -37,6 +37,16 @@ describe('flush result handling (issue #451)', () => {
     assert.equal(shouldAcceptFlushResult(pending, { processName: 'critical-mass', success: true }, 'other-app'), false)
   })
 
+  it('enforces requestId matching when present while staying backward-compatible when omitted', async () => {
+    const { shouldAcceptFlushResult } = await loadFlushResult()
+    const pending = { processName: 'critical-mass', requestId: 4 }
+
+    assert.equal(shouldAcceptFlushResult(pending, { processName: 'critical-mass', requestId: 4, success: true }, 'critical-mass'), true)
+    assert.equal(shouldAcceptFlushResult(pending, { processName: 'critical-mass', requestId: 3, success: true }, 'critical-mass'), false)
+    assert.equal(shouldAcceptFlushResult(pending, { processName: 'critical-mass', success: true }, 'critical-mass'), true)
+    assert.equal(shouldAcceptFlushResult({ processName: 'critical-mass' }, { processName: 'critical-mass', requestId: 4, success: true }, 'critical-mass'), false)
+  })
+
   it('builds a success toast only for success:true using plain service labels', async () => {
     const { flushResultToast } = await loadFlushResult()
 

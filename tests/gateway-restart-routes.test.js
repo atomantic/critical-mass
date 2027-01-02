@@ -60,7 +60,7 @@ describe('POST /api/gateway/restart validates PM2 process (issue #534)', () => {
     // would call through to the host's pm2 and the assertion would only hold
     // on a machine that happens to have it installed. Assign a plain stub,
     // which has no custom symbol, so promisify wraps the stub itself.
-    const childProcess = require('child_process');
+    const childProcess = require('node:child_process');
     const realExecFile = childProcess.execFile;
     const commands = [];
     Object.defineProperty(childProcess, 'execFile', { value: (cmd, args, options, done) => {
@@ -88,7 +88,7 @@ describe('POST /api/gateway/restart validates PM2 process (issue #534)', () => {
   });
 
   it('answers 503 naming an unresponsive PM2 daemon when the pre-flight check times out', async () => {
-    const childProcess = require('child_process');
+    const childProcess = require('node:child_process');
     const realExecFile = childProcess.execFile;
     const seenOptions = [];
     Object.defineProperty(childProcess, 'execFile', { value: (cmd, args, options, done) => {
@@ -138,7 +138,7 @@ describe('POST /api/gateway/restart validates PM2 process (issue #534)', () => {
   });
 
   it('rejects an invalid PM2_PROCESS_NAME without spawning anything (issue #1586)', async () => {
-    const childProcess = require('child_process');
+    const childProcess = require('node:child_process');
     const realExecFile = childProcess.execFile;
     const oldEnv = process.env.PM2_PROCESS_NAME;
     let spawned = 0;

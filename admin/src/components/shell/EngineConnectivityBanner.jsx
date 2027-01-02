@@ -1,9 +1,13 @@
 import { useId, useState } from 'react'
 import Button from '../ui/Button'
+import SafeLink from '../ui/SafeLink'
+import { TOUCH_TARGET_RESET } from '../ui/touchTarget'
 import { formatOperatorError } from '../../utils/formatOperatorError.mjs'
+import { resolveRemediationTarget } from '../../utils/resolveRemediationTarget.mjs'
 
 export default function EngineConnectivityBanner({
   exchange,
+  pair,
   error,
   statusSilent = false,
   hasStatus = false,
@@ -19,6 +23,13 @@ export default function EngineConnectivityBanner({
     statusSilent,
     hasStatus,
     marketStale,
+  })
+  const logsTarget = resolveRemediationTarget({
+    kind: 'health',
+    healthMode: 'ENGINE_DOWN',
+    exchange,
+    pair,
+    label: headline,
   })
 
   return (
@@ -46,31 +57,43 @@ export default function EngineConnectivityBanner({
             <span className="text-gray-300">{summary}</span>
           </div>
         </div>
-        <div className="flex items-center gap-3 shrink-0">
-          {technicalDetail && (
-            <Button
-              variant="quiet-muted"
-              size="sm"
-              aria-expanded={showDetails}
-              aria-controls={detailsId}
-              onClick={() => setShowDetails(open => !open)}
-            >
-              {showDetails ? 'Hide details' : 'Show details'}
-            </Button>
-          )}
-          {onRetry && (
-            <Button
-              variant="outline"
-              size="compact"
-              onClick={onRetry}
-              loading={retrying}
-              loadingLabel="Retrying..."
-              className="border border-amber-500/70 text-amber-300 hover:bg-amber-500/10 font-medium"
-            >
-              Retry connection
-            </Button>
-          )}
-        </div>
+        {(technicalDetail || logsTarget || onRetry) && (
+          <div className="flex flex-wrap items-center gap-2 sm:gap-3 max-w-full sm:shrink-0">
+            {technicalDetail && (
+              <Button
+                variant="quiet-muted"
+                size="sm"
+                aria-expanded={showDetails}
+                aria-controls={detailsId}
+                onClick={() => setShowDetails(open => !open)}
+              >
+                {showDetails ? 'Hide details' : 'Show details'}
+              </Button>
+            )}
+            {logsTarget && (
+              <SafeLink
+                to={logsTarget.to}
+                title={logsTarget.hint}
+                className={`min-h-11 min-w-11 ${TOUCH_TARGET_RESET} inline-flex items-center justify-center gap-1.5 rounded-sm border border-amber-600/60 bg-amber-950/80 hover:bg-amber-900/60 text-amber-200 hover:text-white text-sm font-medium px-3 py-1.5 whitespace-nowrap transition-colors`}
+              >
+                <span>Engine logs</span>
+                <span aria-hidden="true" className="leading-none">→</span>
+              </SafeLink>
+            )}
+            {onRetry && (
+              <Button
+                variant="outline"
+                size="compact"
+                onClick={onRetry}
+                loading={retrying}
+                loadingLabel="Retrying..."
+                className="border border-amber-500/70 text-amber-300 hover:bg-amber-500/10 font-medium"
+              >
+                Retry connection
+              </Button>
+            )}
+          </div>
+        )}
       </div>
       {technicalDetail && showDetails && (
         <div

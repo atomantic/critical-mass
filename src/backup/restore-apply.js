@@ -36,8 +36,8 @@
  * trading resume on a half-restored ledger.
  */
 
-const fs = require('fs');
-const path = require('path');
+const fs = require('node:fs');
+const path = require('node:path');
 const { Worker } = require('node:worker_threads');
 const { acquireLock, acquireLockAsync } = require('../storage/file-lock');
 const { DATA_DIR } = require('../config/paths');

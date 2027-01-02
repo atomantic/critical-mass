@@ -1,6 +1,6 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const os = require('os');
+const os = require('node:os');
 
 const setup = ({ appQuotes, io, cryptocomCandles } = {}) => {
   const handlers = {};

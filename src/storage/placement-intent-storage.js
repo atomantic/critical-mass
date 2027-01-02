@@ -1,9 +1,9 @@
 // @ts-check
 // One process-local owner for intent identity, retention and deferred removals.
 // Callers require this module directly; no facade re-exports it.
-const fs = require('fs');
-const path = require('path');
-const { randomUUID } = require('crypto');
+const fs = require('node:fs');
+const path = require('node:path');
+const { randomUUID } = require('node:crypto');
 const { resolveFundDataDir } = require('../config/fund-paths');
 const { atomicWrite, atomicWriteSync } = require('./durable-write');
 const { acquireLock, acquireLockAsync } = require('./file-lock');

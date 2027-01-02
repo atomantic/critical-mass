@@ -1,6 +1,6 @@
 // @ts-check
 /** Read-only inventory helpers for layouts predating exchange namespaces. */
-const fs = require('fs');
+const fs = require('node:fs');
 
 /** The single exchange that existed before namespacing. */
 const LEGACY_EXCHANGE = 'coinbase';

@@ -18,8 +18,8 @@
 // deleted in after().
 const { describe, it, after } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('fs');
-const path = require('path');
+const fs = require('node:fs');
+const path = require('node:path');
 
 // recordCycleForSizeOptimizer() is invoked fire-and-forget (not awaited) by
 // its callers as of issue #694 review round 2, so its own async work

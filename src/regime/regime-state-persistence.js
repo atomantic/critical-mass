@@ -16,7 +16,7 @@
  * call time.
  */
 
-const fs = require('fs');
+const fs = require('node:fs');
 const dryRunState = require('../engine/dry-run-state');
 const { getRegimeConfig } = require('../config/config-utils');
 const { PRESET_KEYS } = require('../config/regime-preset-contract');

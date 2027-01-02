@@ -5,8 +5,8 @@
  * @typedef {{fresh?: boolean, onReloadFailed?: ReloadFailureHandler}} ReadOptions
  */
 
-const fs = require('fs');
-const path = require('path');
+const fs = require('node:fs');
+const path = require('node:path');
 const pathsModule = require('./paths');
 const { jsonReadError } = require('../storage/json-diagnostics');
 const { CONFIG_FORMAT_KEY, CONFIG_FORMAT_VERSION, deepMerge, materializeLegacyConfig, normalizeToMultiExchange } = require('./config-schema');

@@ -1,8 +1,8 @@
 // @ts-check
 // Leaf owner of durable file publication. Keep project imports limited to fsync-dir.
-const fs = require('fs');
-const path = require('path');
-const { randomUUID } = require('crypto');
+const fs = require('node:fs');
+const path = require('node:path');
+const { randomUUID } = require('node:crypto');
 const { fsyncDir, fsyncDirAsync } = require('./fsync-dir');
 
 /** Flush existing file bytes without changing its contents or permissions.

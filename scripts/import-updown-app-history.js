@@ -18,8 +18,8 @@
  */
 // First: a data directory set only in .env must apply before any module resolves paths.
 require('../src/runtime-env').loadRuntimeEnv()
-const fs = require('fs')
-const path = require('path')
+const fs = require('node:fs')
+const path = require('node:path')
 const { DATA_DIR } = require('../src/config/paths')
 const { parseOrderHistory, deriveCycles } = require('../src/updown/app-order-history')
 const { reconcile, validateLedger } = require('../src/updown/offline/app-history-import')

@@ -1,10 +1,10 @@
 const { describe, it, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const express = require('express');
-const fs = require('fs');
-const http = require('http');
-const os = require('os');
-const path = require('path');
+const fs = require('node:fs');
+const http = require('node:http');
+const os = require('node:os');
+const path = require('node:path');
 
 const { quarantineIfUnreadable } = require('../src/storage/state-file-quarantine');
 const { createUpDownService } = require('../src/updown/updown-service');

@@ -1,8 +1,8 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('fs');
-const os = require('os');
-const path = require('path');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 
 const { UP_DIP_PARAMS, nextExpiryMs, pickContract, decideUpDip, computeUpDipFeatures } = require('../src/updown/up-dip-setup');
 const { createUpDipPaper } = require('../src/updown/up-dip-paper');

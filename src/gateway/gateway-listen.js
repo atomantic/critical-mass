@@ -7,7 +7,7 @@
  * publishing on LAN/WAN. HOST=0.0.0.0 still binds every interface.
  */
 
-const os = require('os')
+const os = require('node:os')
 
 /** @param {string} addr */
 const isTailscaleIpv4 = (addr) => {
@@ -124,8 +124,8 @@ const createCorsMiddleware = (allowlist = []) => (req, res, next) => {
  * resolution: a port already owned by another gateway must stop this one
  * before it touches any state (see src/gateway/gateway-app.js).
  *
- * @param {{hosts: string[], port: number|string, server: import('http').Server, createServer: () => import('http').Server, onExtra?: (server: import('http').Server) => void, log?: (level: string, message: string) => void}} options
- * @returns {Promise<import('http').Server[]>} the extra servers (hosts after the first), in host order
+ * @param {{hosts: string[], port: number|string, server: import('node:http').Server, createServer: () => import('node:http').Server, onExtra?: (server: import('node:http').Server) => void, log?: (level: string, message: string) => void}} options
+ * @returns {Promise<import('node:http').Server[]>} the extra servers (hosts after the first), in host order
  */
 const bindGatewayListeners = ({ hosts, port, server, createServer, onExtra = () => {}, log = () => {} }) => {
   const listeners = hosts.map((host, i) => {
@@ -165,7 +165,7 @@ const bindGatewayListeners = ({ hosts, port, server, createServer, onExtra = () 
  * shutdown path closes it. Addresses that disappear are not unbound (the OS
  * closes those sockets). A failed bind is retried on the next scan.
  *
- * @param {{bound: string[], port: number|string, createServer: () => import('http').Server, onExtra?: (server: import('http').Server) => void, onExtraFailed?: (server: import('http').Server) => void, isStopping?: () => boolean, scan?: () => string[], intervalMs?: number, log?: (level: string, message: string) => void}} options
+ * @param {{bound: string[], port: number|string, createServer: () => import('node:http').Server, onExtra?: (server: import('node:http').Server) => void, onExtraFailed?: (server: import('node:http').Server) => void, isStopping?: () => boolean, scan?: () => string[], intervalMs?: number, log?: (level: string, message: string) => void}} options
  * @returns {{scan: () => Promise<string[]>, stop: () => void}} `scan` runs one pass and resolves the newly bound addresses
  */
 const watchTailscaleListeners = ({

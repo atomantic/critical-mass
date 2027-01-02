@@ -11,7 +11,7 @@
  * pins a token that library minted), so operator sessions issued before the swap
  * keep verifying after it. Cryptography stays in node:crypto.
  */
-const crypto = require('crypto');
+const crypto = require('node:crypto');
 
 const BASE64URL = /^[A-Za-z0-9_-]+$/;
 const P256_CURVE = 'prime256v1';
@@ -30,8 +30,8 @@ const SIGNERS = {
  * Parse and validate a P-256 EC private key for ES256 signing.
  * Accepts an already-parsed `KeyObject` directly to avoid repeated PEM/ASN.1
  * parsing on hot signing paths.
- * @param {string | Buffer | import('crypto').KeyObject} pemOrKey
- * @returns {import('crypto').KeyObject}
+ * @param {string | Buffer | import('node:crypto').KeyObject} pemOrKey
+ * @returns {import('node:crypto').KeyObject}
  */
 const toEs256Key = (pemOrKey) => {
   let key;
@@ -59,7 +59,7 @@ const toEs256Key = (pemOrKey) => {
  * (seconds) sets `exp` relative to `iat`; `audience`/`issuer` become `aud`/`iss`.
  * Extra `header` fields (kid, nonce) follow alg/typ.
  * @param {Record<string, unknown>} claims
- * @param {string | Buffer | import('crypto').KeyObject} key - HS256 secret, or the ES256 private key as PEM text
+ * @param {string | Buffer | import('node:crypto').KeyObject} key - HS256 secret, or the ES256 private key as PEM text
  * @param {{ algorithm?: 'HS256' | 'ES256', header?: Record<string, unknown>, expiresIn?: number, audience?: string, issuer?: string }} [options]
  * @returns {string} compact JWS
  */
@@ -103,7 +103,7 @@ const decodeClaims = (part) => {
  * while nbf <= now < exp. `exp` is mandatory because every token this codebase
  * issues carries one; an unexpiring session is never legitimate here.
  * @param {unknown} token
- * @param {string | Buffer | import('crypto').KeyObject} secret
+ * @param {string | Buffer | import('node:crypto').KeyObject} secret
  * @param {{ audience?: string, issuer?: string, now?: number }} [options] - `now` in seconds, for tests
  * @returns {Record<string, any> | null}
  */

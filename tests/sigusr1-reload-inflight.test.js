@@ -13,8 +13,8 @@
 // Disk safety: throwaway pairs '__test1407<x>__' under a disposable temp root.
 const { describe, it, after } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('fs');
-const path = require('path');
+const fs = require('node:fs');
+const path = require('node:path');
 
 const { createIsolatedDataDir } = require('./test-data-dir');
 const isolatedData = createIsolatedDataDir('cm-sigusr1-reload-inflight-test');

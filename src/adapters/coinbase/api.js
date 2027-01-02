@@ -1,7 +1,7 @@
 // @ts-check
-const path = require('path');
+const path = require('node:path');
 const { ORDER_STATUS, normalizeOrderStatus, hasOrderExecution } = require('../../engine/order-status');
-const crypto = require('crypto');
+const crypto = require('node:crypto');
 const { getAuthHeaders, clearSigningKeyCache } = require('./auth');
 const { paginateCursor } = require('./paginate');
 const { createBaseAdapter, isUsableOrderId, createPriceUnavailableError, markIncomplete } = require('../base-adapter');

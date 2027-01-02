@@ -20,7 +20,7 @@
  * Requiring this module only loads dependencies; `runEngine` starts everything.
  */
 
-const fs = require('fs');
+const fs = require('node:fs');
 const { IPC_CHANNELS } = require('../ipc/ipc-protocol');
 const { statusDemandFor } = require('../ipc/status-demand');
 const { isBtcFeedTick } = require('../btc-tick-filter');

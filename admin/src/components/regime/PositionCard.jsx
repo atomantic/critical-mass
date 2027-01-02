@@ -113,14 +113,14 @@ function PositionCard({ position, apy, market, celestial, config, asset, isDryRu
       {/* APY & Returns Section */}
       {apy.engineStartTime && (
         <div className="mt-2 pt-2 border-t border-gray-700 text-xs">
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-gray-400 mb-2">
-            <span>Deposited: {formatMoney(capitalBasis)}</span>
-            <span className="text-green-400">Max: {formatMoney(apy.maxUsdcDeployed)}</span>
-            <CapitalAdjust quoteCurrency={quoteCurrency} apy={apy} exchange={exchange} pairQuery={pairQuery} fetchConfig={fetchConfig} fetchStatus={fetchStatus} addToast={addToast} />
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-gray-400 mb-2">
+            <span>Deposited: <span className="font-mono text-gray-200">{formatMoney(capitalBasis)}</span></span>
+            <span className="text-green-400">Max: <span className="font-mono">{formatMoney(apy.maxUsdcDeployed)}</span></span>
             <span>{apyLabel(apy.apyBasis, apy.elapsedDays)}: {priceUnknown ? 'Price unavailable' : projectionReady
               ? `${(apy.estimatedApy || 0).toFixed(1)}%${apy.isApyClamped ? ' (capped)' : ''}` : 'Awaiting 24h'}</span>
             <span>Running: {Number.isFinite(apy.elapsedDays) ? `${apy.elapsedDays.toFixed(1)}d` : '—'}</span>
             <span>{Number.isFinite(apy.cyclesPerDay) ? `${apy.cyclesPerDay.toFixed(1)} cycles/day` : '—'}</span>
+            <CapitalAdjust quoteCurrency={quoteCurrency} apy={apy} exchange={exchange} pairQuery={pairQuery} fetchConfig={fetchConfig} fetchStatus={fetchStatus} addToast={addToast} />
           </div>
           {projectionReady && !priceUnknown && (() => {
             const dailyUsdc = apy.estimatedDailyUsdc || 0

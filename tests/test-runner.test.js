@@ -6,11 +6,11 @@
  */
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const { spawn } = require('child_process');
+const { spawn } = require('node:child_process');
 const { setTimeout: delay } = require('node:timers/promises');
-const fs = require('fs');
-const os = require('os');
-const path = require('path');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 
 const { defaultChildArgs, parseSelection, ROOT_PREFIX } = require('../scripts/test');
 const { isProcessRunning } = require('../scripts/lib/process-group');
@@ -116,7 +116,7 @@ describe('scripts/test.js runner lifecycle', { concurrency: 2 }, () => {
   function setup(t) {
     const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'runner-test-parent-'));
     const control = fs.mkdtempSync(path.join(os.tmpdir(), 'runner-test-control-'));
-    /** @type {Set<import('child_process').ChildProcess>} */
+    /** @type {Set<import('node:child_process').ChildProcess>} */
     const spawned = new Set();
     fs.writeFileSync(path.join(control, 'fixture.js'), FIXTURE);
     const launcher = path.join(control, 'launch.js');
@@ -227,8 +227,8 @@ describe('scripts/test.js runner lifecycle', { concurrency: 2 }, () => {
       assert.equal(isProcessRunning(child.pid), false, 'owned descendant must already be stopped');
       assert.equal(fs.existsSync(child.root), false, 'descendant cannot recreate its deleted fixture root');
       assert.deepEqual(ownedRoots(), []);
-      const socket = require('net').connect(child.port, '127.0.0.1');
-      await assert.rejects(require('events').once(socket, 'connect'), { code: 'ECONNREFUSED' });
+      const socket = require('node:net').connect(child.port, '127.0.0.1');
+      await assert.rejects(require('node:events').once(socket, 'connect'), { code: 'ECONNREFUSED' });
     });
   }
 
@@ -473,7 +473,7 @@ describe('scripts/test.js runner lifecycle', { concurrency: 2 }, () => {
     spawned.add(proc);
     let output = '';
     for (const stream of [proc.stdout, proc.stderr]) stream.on('data', chunk => { output += chunk; });
-    const [code] = await require('events').once(proc, 'close');
+    const [code] = await require('node:events').once(proc, 'close');
     assert.equal(code, 0, output);
     assert.match(output, /✔ chosen/);
     assert.doesNotMatch(output, /not ok|filter was ignored/);

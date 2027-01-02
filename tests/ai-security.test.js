@@ -1,6 +1,6 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const http = require('http');
+const http = require('node:http');
 
 const {
   AiEndpointError, MAX_RESPONSE_BYTES, REDACTED, createProviderFetch, extractJsonObject,

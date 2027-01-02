@@ -459,3 +459,37 @@ it.each([
   const dialog = within(screen.getByRole('dialog', { name: `Delete provider "${target}"?` }))
   expect(dialog.getByText(expected)).toBeTruthy()
 })
+
+it('renders ProviderModal with sticky header and footer slots and binds the submit button to the form', async () => {
+  const api = stubProviders({ 'POST /api/providers': {} })
+  render(<Providers />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Add Provider' }))
+  const dialogEl = screen.getByRole('dialog', { name: 'Add Provider' })
+  const dialog = within(dialogEl)
+
+  // ModalDialog slotted layout: m-auto + overflow-hidden flex-col with sticky header, scrollable body, sticky footer
+  expect(dialogEl.className).toContain('m-auto')
+  expect(dialogEl.className).toContain('overflow-hidden')
+  const wrapper = dialogEl.firstElementChild
+  expect(wrapper.children).toHaveLength(3)
+  expect(wrapper.children[0].className).toContain('shrink-0')
+  expect(wrapper.children[1].className).toContain('overflow-y-auto')
+  expect(wrapper.children[2].className).toContain('shrink-0')
+
+  const form = dialogEl.querySelector('form')
+  expect(form?.id).toBeTruthy()
+  const createBtn = dialog.getByRole('button', { name: 'Create' })
+  expect(createBtn.getAttribute('form')).toBe(form.id)
+  expect(wrapper.children[2].contains(createBtn)).toBe(true)
+
+  // Direct form submit (Enter key path) works identically to clicking Create
+  change(dialog, 'Name *', 'Enter Provider')
+  change(dialog, 'Endpoint *', 'https://enter.example.test/v1')
+  fireEvent.submit(form)
+  await expectApiWrite(api, 'POST', '/api/providers', {
+    name: 'Enter Provider',
+    endpoint: 'https://enter.example.test/v1',
+  })
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+})
+

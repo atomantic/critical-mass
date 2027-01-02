@@ -14,8 +14,8 @@
  * or write the real data/ tree. tests/fund-paths.test.js guards it.
  */
 
-const fs = require('fs');
-const path = require('path');
+const fs = require('node:fs');
+const path = require('node:path');
 const { DATA_DIR } = require('./paths');
 const configReader = require('./config-reader');
 const { reportReloadFailure } = configReader;

@@ -2,10 +2,10 @@
 const { describe, it, beforeEach, afterEach, mock } = require('node:test');
 const assert = require('node:assert/strict');
 const { validateRegimeConfig } = require('../src/config/config-validator');
-const fs = require('fs');
+const fs = require('node:fs');
 const { supportConfigDescriptors } = require('./helpers/config-fs-descriptors');
-const path = require('path');
-const os = require('os');
+const path = require('node:path');
+const os = require('node:os');
 const pathsModule = require('../src/config/paths');
 const { getRegimeRunningFlagPath } = require('../src/shared-utils');
 // Keep native functions before transformation/failure cases install fs mocks.
@@ -1534,7 +1534,7 @@ describe('config.example.json regime blocks stay inside validator bounds', () =>
   beforeEach(() => {
     if (!exampleConfig) {
       mock.restoreAll();
-      exampleConfig = JSON.parse(require('fs').readFileSync(exampleConfigPath, 'utf-8'));
+      exampleConfig = JSON.parse(require('node:fs').readFileSync(exampleConfigPath, 'utf-8'));
     }
   });
 

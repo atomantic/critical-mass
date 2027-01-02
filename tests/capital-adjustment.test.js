@@ -121,3 +121,54 @@ test('requires a server capital basis before producing a write', async () => {
   assert.equal(result.ok, false);
   assert.match(result.error, /Deposited capital is unavailable/);
 });
+
+test('fails closed when max deployed or available baseline is missing or nonfinite', async () => {
+  const { computeCapitalAdjustment } = await load();
+
+  const missingMax = computeCapitalAdjustment({ availableCapital: 20, capitalBasis: 100 }, 30);
+  assert.equal(missingMax.ok, false);
+  assert.match(missingMax.error, /Max deployed capital is unavailable/);
+
+  const nonFiniteMax = computeCapitalAdjustment({ availableCapital: 20, capitalBasis: 100, maxUsdcDeployed: Infinity }, 30);
+  assert.equal(nonFiniteMax.ok, false);
+  assert.match(nonFiniteMax.error, /Max deployed capital is unavailable/);
+
+  const missingAvailable = computeCapitalAdjustment({ capitalBasis: 100, maxUsdcDeployed: 100 }, 30);
+  assert.equal(missingAvailable.ok, false);
+  assert.match(missingAvailable.error, /Available capital is unavailable/);
+});
+
+test('rejects nonfinite targets and overflowed totals', async () => {
+  const { computeCapitalAdjustment } = await load();
+  const apy = { availableCapital: 500, capitalBasis: 1000, maxUsdcDeployed: 1000 };
+
+  assert.deepEqual(computeCapitalAdjustment(apy, Infinity), { ok: false, error: 'Enter a valid positive number' });
+  assert.deepEqual(computeCapitalAdjustment(apy, -Infinity), { ok: false, error: 'Enter a valid positive number' });
+
+  const hugeApy = { availableCapital: 0, capitalBasis: 1e308, maxUsdcDeployed: 1e308 };
+  assert.deepEqual(computeCapitalAdjustment(hugeApy, 1e308), { ok: false, error: 'Enter a valid positive number' });
+});
+
+test('formats bound validation errors using non-USD quoteCurrency without dollar signs', async () => {
+  const { computeCapitalAdjustment } = await load();
+
+  const belowZeroDeposited = computeCapitalAdjustment(
+    { availableCapital: 1000, capitalBasis: 500, maxUsdcDeployed: 2000 },
+    0,
+    { quoteCurrency: 'EUR' },
+  );
+  assert.equal(belowZeroDeposited.ok, false);
+  assert.match(belowZeroDeposited.error, /-500\.00 EUR/);
+  assert.match(belowZeroDeposited.error, /0 EUR/);
+  assert.doesNotMatch(belowZeroDeposited.error, /\$/);
+
+  const zeroMax = computeCapitalAdjustment(
+    { availableCapital: 500, capitalBasis: 1000, maxUsdcDeployed: 500 },
+    0,
+    { quoteCurrency: 'EUR' },
+  );
+  assert.equal(zeroMax.ok, false);
+  assert.match(zeroMax.error, /0\.00 EUR/);
+  assert.match(zeroMax.error, /0 EUR/);
+  assert.doesNotMatch(zeroMax.error, /\$/);
+});

@@ -7,8 +7,8 @@
  * that full archive restore shares with them.
  */
 
-const fs = require('fs');
-const path = require('path');
+const fs = require('node:fs');
+const path = require('node:path');
 const { fsyncDirAsync } = require('../storage/fsync-dir');
 const { fsyncFileAsync } = require('../storage/durable-write');
 const { validatePersistedPayload, classifyPayloadPath } = require('../storage/persisted-payload-validation');

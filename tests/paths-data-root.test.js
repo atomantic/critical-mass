@@ -1,9 +1,9 @@
 // @ts-check
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const os = require('os');
-const path = require('path');
-const { spawnSync } = require('child_process');
+const os = require('node:os');
+const path = require('node:path');
+const { spawnSync } = require('node:child_process');
 
 const { resolveDataDir, APP_ROOT, DATA_DIR } = require('../src/config/paths');
 

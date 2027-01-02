@@ -19,7 +19,7 @@
  * which is exactly the situation a repair script is called for.
  */
 
-const net = require('net');
+const net = require('node:net');
 
 const { resolveListenHosts } = require('../gateway/gateway-listen');
 const { PORTS } = require('../../ecosystem.config.cjs');

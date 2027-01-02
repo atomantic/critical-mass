@@ -8,8 +8,8 @@
 // deleted in after().
 const { describe, it, after } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('fs');
-const path = require('path');
+const fs = require('node:fs');
+const path = require('node:path');
 
 const { createRegimeEngine } = require('../src/regime/regime-engine');
 const { planBodyGrowthFromRecoveredBuyRows } = require('../src/regime/regime-fill-annotations');

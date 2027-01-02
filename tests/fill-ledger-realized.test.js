@@ -14,9 +14,9 @@
 // untrackedSell flag on only one row of its order, and an uncovered sell.
 const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('fs');
-const os = require('os');
-const path = require('path');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 
 const fundPaths = require('../src/config/fund-paths');
 const realized = require('../src/ledger/fill-ledger-realized');

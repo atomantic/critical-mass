@@ -19,10 +19,10 @@
  */
 const { describe, it, beforeEach, afterEach, mock } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('fs');
-const os = require('os');
-const path = require('path');
-const { execFileSync } = require('child_process');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { execFileSync } = require('node:child_process');
 
 const { createBackup, inspectBackup, stageRestore } = require('../src/backup/backup-service');
 const { restoreBackup } = require('./helpers/restore-backup');
@@ -251,7 +251,7 @@ describe('restoreBackup translates a pre-multi-pair archive (issue #541)', () =>
     });
     // Strip the manifest to reproduce a pre-v2.24.1 archive.
     const zipPath = path.join(source.dataDir, 'backups', filename);
-    require('child_process').spawnSync('zip', ['-q', '-d', zipPath, 'backup-manifest.json']);
+    require('node:child_process').spawnSync('zip', ['-q', '-d', zipPath, 'backup-manifest.json']);
 
     const dest = makeInstall('dest', configWith({ coinbase: 'BTC-USDC' }));
     write(path.join(dest.dataDir, 'coinbase', 'BTC-USDC', 'state.json'), '{"generation":"corrupt"}');
@@ -412,7 +412,7 @@ describe('restoreBackup keeps a saved .exchange-level copy (issue #3444)', () =>
 
 /** Strip the manifest to reproduce a pre-v2.24.1 archive. */
 const stripManifest = (source, filename) => {
-  require('child_process').spawnSync('zip', ['-q', '-d', path.join(source.dataDir, 'backups', filename), 'backup-manifest.json']);
+  require('node:child_process').spawnSync('zip', ['-q', '-d', path.join(source.dataDir, 'backups', filename), 'backup-manifest.json']);
 };
 
 describe('restoreBackup translates the pre-exchange-namespace root layout (issue #1795)', () => {
@@ -424,7 +424,7 @@ describe('restoreBackup translates the pre-exchange-namespace root layout (issue
     const staging = path.join(root, `extras-${roots.length}-${filename}`);
     for (const [name, text] of Object.entries(extras)) {
       write(path.join(staging, name), text);
-      require('child_process').spawnSync('zip', ['-q', '-g', path.join(source.dataDir, 'backups', filename), name], { cwd: staging });
+      require('node:child_process').spawnSync('zip', ['-q', '-g', path.join(source.dataDir, 'backups', filename), name], { cwd: staging });
     }
     return { source, filename };
   };

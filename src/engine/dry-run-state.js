@@ -14,8 +14,8 @@
  * funds it owns, so no cross-process merge and no lock is needed.
  */
 
-const fs = require('fs');
-const path = require('path');
+const fs = require('node:fs');
+const path = require('node:path');
 const { resolveFundDataDir, getFundDataDir } = require('../config/fund-paths');
 const { atomicWriteSync } = require('../storage/durable-write');
 const { statSignature, statSignatureAsync } = require('../storage/fund-state-storage');

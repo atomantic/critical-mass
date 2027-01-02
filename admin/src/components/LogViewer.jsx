@@ -6,7 +6,13 @@ import ConfirmDialog from './ui/ConfirmDialog'
 import { FormSelect } from './ui/FormControls'
 import ModalDialog from './ui/ModalDialog'
 import SegmentedControl from './ui/SegmentedControl'
-import { memo, useState, useEffect, useLayoutEffect, useRef, useId, useMemo, useCallback, useDeferredValue } from 'react'
+import { memo, useState, useEffect, useLayoutEffect, useRef, useId, useMemo, useCallback, useDeferredValue, useContext } from 'react'
+import { RouterContext } from '../lib/routerContext'
+import {
+  MAX_FILTER_QUERY_LENGTH,
+  clampFilterQueryInput,
+  normalizeFilterQueryValue,
+} from '../utils/fundLinks.mjs'
 import { useLogStream } from '../hooks/useLogStream'
 import { useActionMenu } from '../hooks/useActionMenu'
 import useMinWidth from '../hooks/useMinWidth'
@@ -46,6 +52,31 @@ const CONTAINER_VERTICAL_PADDING = 24
 const MONO_CHAR_WIDTH_PX = 7.5
 const TIMESTAMP_CHARS = 12
 const ROW_HORIZONTAL_ALLOWANCE_PX = 32
+
+function readLogFiltersFromSearch(searchStr, hasPair) {
+  const params = new URLSearchParams(searchStr || '')
+  const q = normalizeFilterQueryValue(params.get('q') || '')
+  const rawErrors = (params.get('errors') || '').trim().toLowerCase()
+  const errors = rawErrors === '1' || rawErrors === 'true'
+  const rawScope = (params.get('scope') || '').trim().toLowerCase()
+  const scope = hasPair
+    ? (rawScope === 'all' ? 'all' : 'pair')
+    : 'all'
+  return { q, errors, scope }
+}
+
+function buildLogSearchFromFilters(currentSearch, { q, errors, scope }, hasPair) {
+  const params = new URLSearchParams(currentSearch || '')
+  const cleanQ = normalizeFilterQueryValue(q)
+  if (cleanQ) params.set('q', cleanQ)
+  else params.delete('q')
+  if (errors) params.set('errors', '1')
+  else params.delete('errors')
+  if (hasPair && scope === 'all') params.set('scope', 'all')
+  else params.delete('scope')
+  const serialized = params.toString()
+  return serialized ? `?${serialized}` : ''
+}
 
 const findLogIndexById = (logs, targetId) => {
   if (typeof targetId !== 'number') {
@@ -160,6 +191,7 @@ const LogRow = memo(function LogRow({ entry, wrap = false, rowRef }) {
 })
 
 export default function LogViewer({ processName, exchange, pair, engineOffline }) {
+  const router = useContext(RouterContext)
   const { shellBannerActive } = useFundConnectivity()
   const isEngineOffline = Boolean(engineOffline ?? (exchange && shellBannerActive))
   const isDesktop = useMinWidth(768)
@@ -170,16 +202,71 @@ export default function LogViewer({ processName, exchange, pair, engineOffline }
   const moreMenuButtonId = useId()
   const [defaultWrapLines] = useState(() => !isDesktop)
   const normalizedPair = typeof pair === 'string' ? pair.trim().toLowerCase() : ''
+  const hasPair = Boolean(normalizedPair)
+  const initialSearchStr = router ? router.location.search : ''
+  const initialFilters = useMemo(
+    () => readLogFiltersFromSearch(initialSearchStr, hasPair),
+    [initialSearchStr, hasPair],
+  )
   const [tailLines, setTailLines] = useState(500)
-  const [scopeMode, setScopeMode] = useState(normalizedPair ? 'pair' : 'all')
+  const [scopeMode, setScopeMode] = useState(() => initialFilters.scope)
   const [prevPairProp, setPrevPairProp] = useState(normalizedPair)
   if (normalizedPair !== prevPairProp) {
     setPrevPairProp(normalizedPair)
-    setScopeMode(normalizedPair ? 'pair' : 'all')
+    setScopeMode(readLogFiltersFromSearch(router?.location.search ?? '', hasPair).scope)
   }
-  const pairScopeActive = Boolean(normalizedPair) && scopeMode === 'pair'
-  const [searchQuery, setSearchQuery] = useState('')
-  const [errorsOnly, setErrorsOnly] = useState(false)
+  const pairScopeActive = hasPair && scopeMode === 'pair'
+  const [searchQuery, setSearchQuery] = useState(() => initialFilters.q)
+  const [errorsOnly, setErrorsOnly] = useState(() => initialFilters.errors)
+  const lastSyncedSearchRef = useRef(initialSearchStr)
+  const pendingExternalFiltersRef = useRef(null)
+  const routerSearch = router?.location.search ?? null
+
+  // Apply external URL query changes (e.g. browser back/forward or deep links).
+  // Mark incoming filters pending until React commits the updated state so the
+  // URL-writing effect does not overwrite an external navigation with stale filters.
+  useEffect(() => {
+    if (routerSearch === null || routerSearch === lastSyncedSearchRef.current) return
+    lastSyncedSearchRef.current = routerSearch
+    const next = readLogFiltersFromSearch(routerSearch, hasPair)
+    const stateAlreadyMatches = (
+      searchQuery === next.q
+      && errorsOnly === next.errors
+      && scopeMode === next.scope
+    )
+    if (!stateAlreadyMatches) {
+      pendingExternalFiltersRef.current = next
+      setSearchQuery(next.q)
+      setErrorsOnly(next.errors)
+      setScopeMode(next.scope)
+    } else {
+      pendingExternalFiltersRef.current = null
+    }
+  }, [routerSearch, hasPair, searchQuery, errorsOnly, scopeMode])
+
+  // Mirror active filters into URL query parameters when mounted inside BrowserRouter.
+  useEffect(() => {
+    if (!router) return
+    const pending = pendingExternalFiltersRef.current
+    if (pending) {
+      if (
+        searchQuery !== pending.q
+        || errorsOnly !== pending.errors
+        || scopeMode !== pending.scope
+      ) {
+        return
+      }
+      pendingExternalFiltersRef.current = null
+    }
+    const nextSearch = buildLogSearchFromFilters(
+      router.location.search,
+      { q: searchQuery, errors: errorsOnly, scope: scopeMode },
+      hasPair,
+    )
+    if (nextSearch === router.location.search) return
+    lastSyncedSearchRef.current = nextSearch
+    router.navigate(`${router.location.pathname}${nextSearch}${router.location.hash}`, { replace: true })
+  }, [router, searchQuery, errorsOnly, scopeMode, hasPair])
   const [wrapLines, setWrapLines] = useState(defaultWrapLines)
   const [mobileControlsOpen, setMobileControlsOpen] = useState(false)
   const [scrollPaused, setScrollPaused] = useState(false)
@@ -260,7 +347,7 @@ export default function LogViewer({ processName, exchange, pair, engineOffline }
   const wasFullscreenRef = useRef(false)
 
   const deferredSearchQuery = useDeferredValue(searchQuery)
-  const normalizedQuery = deferredSearchQuery.trim().toLowerCase()
+  const normalizedQuery = normalizeFilterQueryValue(deferredSearchQuery).toLowerCase()
   const hasActiveFilter = pairScopeActive || Boolean(normalizedQuery) || errorsOnly
   const filterKey = `${pairScopeActive ? normalizedPair : '*'}:${errorsOnly ? '1' : '0'}:${normalizedQuery}`
 
@@ -1072,7 +1159,23 @@ export default function LogViewer({ processName, exchange, pair, engineOffline }
     setScrollTop((prev) => (prev === targetBottom ? prev : targetBottom))
   }, [maxScrollTop, wrapLines])
 
+  const handleSearchChange = useCallback((nextValue) => {
+    pendingExternalFiltersRef.current = null
+    setSearchQuery(clampFilterQueryInput(nextValue))
+  }, [])
+
+  const handleScopeChange = useCallback((nextScope) => {
+    pendingExternalFiltersRef.current = null
+    setScopeMode(nextScope)
+  }, [])
+
+  const handleToggleErrorsOnly = useCallback(() => {
+    pendingExternalFiltersRef.current = null
+    setErrorsOnly((prev) => !prev)
+  }, [])
+
   const resetFilters = useCallback(() => {
+    pendingExternalFiltersRef.current = null
     if (pairScopeActive && !searchQuery && !errorsOnly) {
       setScopeMode('all')
       return
@@ -1193,7 +1296,7 @@ export default function LogViewer({ processName, exchange, pair, engineOffline }
     <SegmentedControl
       label="Log scope"
       value={scopeMode}
-      onChange={setScopeMode}
+      onChange={handleScopeChange}
       size="xs"
       activeVariant="primary"
       inactiveVariant="ghost"
@@ -1210,7 +1313,8 @@ export default function LogViewer({ processName, exchange, pair, engineOffline }
       id={searchInputId}
       aria-label="Search logs"
       value={searchQuery}
-      onChange={setSearchQuery}
+      onChange={handleSearchChange}
+      maxLength={MAX_FILTER_QUERY_LENGTH}
       placeholder="Search logs..."
       clearLabel="Clear search"
       clearTitle="Clear search"
@@ -1221,7 +1325,7 @@ export default function LogViewer({ processName, exchange, pair, engineOffline }
 
   const errorsButton = (
     <Button
-      onClick={() => setErrorsOnly((prev) => !prev)}
+      onClick={handleToggleErrorsOnly}
       aria-pressed={errorsOnly}
       variant={errorsOnly ? 'soft-danger' : 'secondary'}
       size="xs"
