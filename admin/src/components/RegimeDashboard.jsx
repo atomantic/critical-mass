@@ -503,6 +503,8 @@ function RegimeDashboard({ exchange = 'coinbase', pair, onStart, starting = fals
         />
       )}
       <OpenOrdersTable
+        exchange={exchange}
+        pair={pair || config?.productId}
         bodyBuys={bodyBuysRead.data?.bodyBuys}
         quoteCurrency={quoteCurrency}
         fillsLoading={fillsLoading}
@@ -530,6 +532,8 @@ function RegimeDashboard({ exchange = 'coinbase', pair, onStart, starting = fals
   const filledOrdersPanel = (
     <PanelErrorBoundary title="Filled orders">
       <FilledOrdersSection
+        exchange={exchange}
+        pair={pair || config?.productId}
         quoteCurrency={quoteCurrency}
         fillsLoading={fillsLoading}
         fillsUnavailable={fillsUnavailable}
@@ -712,7 +716,7 @@ function RegimeDashboard({ exchange = 'coinbase', pair, onStart, starting = fals
               {openOrdersCard}
 
               <PanelErrorBoundary title="Placement intents">
-                <PlacementIntentsPanel quoteCurrency={quoteCurrency} placementIntents={placementIntents} asset={asset} exchange={exchange} pairQuery={pairQuery} addToast={addToast} fetchStatus={fetchStatus} fetchFills={fetchFills} />
+                <PlacementIntentsPanel quoteCurrency={quoteCurrency} placementIntents={placementIntents} asset={asset} exchange={exchange} pair={pair || config?.productId} pairQuery={pairQuery} addToast={addToast} fetchStatus={fetchStatus} fetchFills={fetchFills} />
               </PanelErrorBoundary>
 
               {filledOrdersPanel}

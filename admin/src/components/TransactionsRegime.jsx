@@ -4,7 +4,7 @@ import LoadingState from './ui/LoadingState'
 import EmptyState from './ui/EmptyState'
 import Card from './ui/Card'
 import StatusAlert from './ui/StatusAlert'
-import StatusBadge from './ui/StatusBadge'
+import SafeLink from './ui/SafeLink'
 import BannerStack from './ui/BannerStack'
 import { useRegisterBanners } from './ui/bannerStackStore'
 import ScrollableTableRegion from './ui/ScrollableTableRegion'
@@ -28,6 +28,7 @@ import { useRegisterFillsRefresh } from './shell/FundLedgerHealthContext'
 import { formatHttpStatusError, formatOperatorErrorText } from '../utils/formatOperatorError.mjs'
 import { BANNER_PRIORITY } from '../utils/bannerPriority.mjs'
 import { RouterContext } from '../lib/routerContext'
+import { buildFundLogsHref } from '../utils/fundLinks.mjs'
 import { useToast } from './useToast'
 
 const EMPTY_SUMMARY = { totalBuys: 0, totalSells: 0, totalAssetBought: 0, totalBtcSold: 0, totalFees: 0, totalPnL: 0, totalHoldbackBtc: 0, totalHoldbackValue: 0 }
@@ -769,6 +770,9 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
                       ? `Order: ${fill.orderId}\nTrade: ${fill.tradeId}`
                       : displayId
                     const isCopied = copiedKey === rowKey
+                    const logsHref = displayId ? buildFundLogsHref(exchange, pair || productId, { q: displayId }) : null
+                    const cycleValue = fill.cycleId || 'current'
+                    const isCycleActive = cycleFilter === cycleValue
                     return (
                     <tr key={rowKey} className="border-t border-gray-700 hover:bg-gray-700/50">
                       <td className="px-4 py-3 text-gray-400 whitespace-nowrap font-mono text-xs">
@@ -776,7 +780,7 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
                       </td>
                       <td className="px-4 py-3 whitespace-nowrap">
                         {displayId ? (
-                          <div className="inline-flex items-center gap-1">
+                          <div className="inline-flex items-center gap-1.5">
                             <span className="font-mono text-xs text-gray-200" title={idTooltip}>
                               {formatCompactId(displayId)}
                             </span>
@@ -790,18 +794,51 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
                             >
                               {isCopied ? '✓' : '⧉'}
                             </IconButton>
+                            {logsHref && (
+                              <SafeLink
+                                to={logsHref}
+                                aria-label={`View engine logs for ${displayId}`}
+                                title={`View engine logs for ${displayId}`}
+                                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-sm text-xs font-medium text-blue-400 hover:text-blue-300 hover:bg-blue-500/15 hover:underline whitespace-nowrap transition-colors"
+                              >
+                                <span>Logs</span>
+                                <svg aria-hidden="true" className="w-3 h-3 shrink-0" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+                                  <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
+                                  <polyline points="15 3 21 3 21 9" />
+                                  <line x1="10" x2="21" y1="14" y2="3" />
+                                </svg>
+                              </SafeLink>
+                            )}
                           </div>
                         ) : (
                           <span className="text-gray-400">—</span>
                         )}
                       </td>
-                      <td className="px-4 py-3">
-                        <StatusBadge
-                          tone={!fill.cycleId || fill.cycleId === 'current' ? 'info' : 'muted'}
-                          appearance="soft"
+                      <td className="px-4 py-3 whitespace-nowrap">
+                        <Button
+                          type="button"
+                          variant={isCycleActive ? 'soft-primary' : 'secondary'}
+                          size="pill"
+                          aria-pressed={isCycleActive}
+                          aria-label={isCycleActive ? `Clear cycle filter ${cycleValue}` : `Filter by cycle ${cycleValue}`}
+                          title={isCycleActive ? `Clear cycle filter (${cycleValue})` : `Filter by cycle ${cycleValue}`}
+                          onClick={() => {
+                            if (isCycleActive) {
+                              setCycleFilter('all')
+                              setCycleSearch('')
+                            } else {
+                              setCycleFilter(cycleValue)
+                              setCycleSearch(cycleValue)
+                            }
+                            setPage(0)
+                          }}
+                          className={isCycleActive
+                            ? 'rounded-full! px-2.5 font-mono gap-1.5 bg-blue-500/15 text-blue-300 hover:bg-blue-500/25 border border-blue-500/80'
+                            : 'rounded-full! px-2.5 font-mono gap-1.5 bg-gray-800 text-gray-300 hover:text-white border border-gray-700 hover:border-gray-500'}
                         >
-                          {fill.cycleId || 'current'}
-                        </StatusBadge>
+                          <span>{cycleValue}</span>
+                          {isCycleActive && <span aria-hidden="true" className="text-blue-300 font-sans text-xs leading-none">×</span>}
+                        </Button>
                       </td>
                       <td className={`px-4 py-3 font-medium ${
                         fill.side === 'buy' ? 'text-green-400' : 'text-red-400'

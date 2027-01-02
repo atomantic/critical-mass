@@ -8,7 +8,9 @@ import IconButton from './ui/IconButton'
 import ModalDialog from './ui/ModalDialog'
 import SegmentedControl from './ui/SegmentedControl'
 import StatusAlert from './ui/StatusAlert'
-import { memo, useState, useEffect, useLayoutEffect, useRef, useId, useMemo, useCallback, useDeferredValue } from 'react'
+import { memo, useState, useEffect, useLayoutEffect, useRef, useId, useMemo, useCallback, useDeferredValue, useContext } from 'react'
+import { RouterContext } from '../lib/routerContext'
+import { MAX_FILTER_QUERY_LENGTH } from '../utils/fundLinks.mjs'
 import { useLogStream } from '../hooks/useLogStream'
 import useMinWidth from '../hooks/useMinWidth'
 import { useToast } from './useToast'
@@ -48,6 +50,32 @@ const MONO_CHAR_WIDTH_PX = 7.5
 const TIMESTAMP_CHARS = 12
 const ROW_HORIZONTAL_ALLOWANCE_PX = 32
 const INLINE_FEEDBACK_AUTO_DISMISS_MS = 5000
+
+function readLogFiltersFromSearch(searchStr, hasPair) {
+  const params = new URLSearchParams(searchStr || '')
+  const rawQ = (params.get('q') || '').trim()
+  const q = rawQ.length <= MAX_FILTER_QUERY_LENGTH ? rawQ : rawQ.slice(0, MAX_FILTER_QUERY_LENGTH)
+  const rawErrors = (params.get('errors') || '').trim().toLowerCase()
+  const errors = rawErrors === '1' || rawErrors === 'true'
+  const rawScope = (params.get('scope') || '').trim().toLowerCase()
+  const scope = hasPair
+    ? (rawScope === 'all' ? 'all' : 'pair')
+    : 'all'
+  return { q, errors, scope }
+}
+
+function buildLogSearchFromFilters(currentSearch, { q, errors, scope }, hasPair) {
+  const params = new URLSearchParams(currentSearch || '')
+  const cleanQ = typeof q === 'string' ? q.trim().slice(0, MAX_FILTER_QUERY_LENGTH) : ''
+  if (cleanQ) params.set('q', cleanQ)
+  else params.delete('q')
+  if (errors) params.set('errors', '1')
+  else params.delete('errors')
+  if (hasPair && scope === 'all') params.set('scope', 'all')
+  else params.delete('scope')
+  const serialized = params.toString()
+  return serialized ? `?${serialized}` : ''
+}
 
 const findLogIndexById = (logs, targetId) => {
   if (typeof targetId !== 'number') {
@@ -162,6 +190,7 @@ const LogRow = memo(function LogRow({ entry, wrap = false, rowRef }) {
 })
 
 export default function LogViewer({ processName, exchange, pair, engineOffline }) {
+  const router = useContext(RouterContext)
   const { shellBannerActive } = useFundConnectivity()
   const isEngineOffline = Boolean(engineOffline ?? (exchange && shellBannerActive))
   const isDesktop = useMinWidth(768)
@@ -172,16 +201,47 @@ export default function LogViewer({ processName, exchange, pair, engineOffline }
   const moreMenuButtonId = useId()
   const [defaultWrapLines] = useState(() => !isDesktop)
   const normalizedPair = typeof pair === 'string' ? pair.trim().toLowerCase() : ''
+  const hasPair = Boolean(normalizedPair)
+  const initialSearchStr = router ? router.location.search : ''
+  const initialFilters = useMemo(
+    () => readLogFiltersFromSearch(initialSearchStr, hasPair),
+    [initialSearchStr, hasPair],
+  )
   const [tailLines, setTailLines] = useState(500)
-  const [scopeMode, setScopeMode] = useState(normalizedPair ? 'pair' : 'all')
+  const [scopeMode, setScopeMode] = useState(() => initialFilters.scope)
   const [prevPairProp, setPrevPairProp] = useState(normalizedPair)
   if (normalizedPair !== prevPairProp) {
     setPrevPairProp(normalizedPair)
-    setScopeMode(normalizedPair ? 'pair' : 'all')
+    setScopeMode(readLogFiltersFromSearch(router?.location.search ?? '', hasPair).scope)
   }
-  const pairScopeActive = Boolean(normalizedPair) && scopeMode === 'pair'
-  const [searchQuery, setSearchQuery] = useState('')
-  const [errorsOnly, setErrorsOnly] = useState(false)
+  const pairScopeActive = hasPair && scopeMode === 'pair'
+  const [searchQuery, setSearchQuery] = useState(() => initialFilters.q)
+  const [errorsOnly, setErrorsOnly] = useState(() => initialFilters.errors)
+  const lastSyncedSearchRef = useRef(initialSearchStr)
+  const routerSearch = router?.location.search ?? null
+
+  // Apply external URL query changes (e.g. browser back/forward or deep links).
+  useEffect(() => {
+    if (routerSearch === null || routerSearch === lastSyncedSearchRef.current) return
+    lastSyncedSearchRef.current = routerSearch
+    const next = readLogFiltersFromSearch(routerSearch, hasPair)
+    setSearchQuery(next.q)
+    setErrorsOnly(next.errors)
+    setScopeMode(next.scope)
+  }, [routerSearch, hasPair])
+
+  // Mirror active filters into URL query parameters when mounted inside BrowserRouter.
+  useEffect(() => {
+    if (!router) return
+    const nextSearch = buildLogSearchFromFilters(
+      router.location.search,
+      { q: searchQuery, errors: errorsOnly, scope: scopeMode },
+      hasPair,
+    )
+    if (nextSearch === router.location.search) return
+    lastSyncedSearchRef.current = nextSearch
+    router.navigate(`${router.location.pathname}${nextSearch}${router.location.hash}`, { replace: true })
+  }, [router, searchQuery, errorsOnly, scopeMode, hasPair])
   const [wrapLines, setWrapLines] = useState(defaultWrapLines)
   const [mobileControlsOpen, setMobileControlsOpen] = useState(false)
   const [scrollPaused, setScrollPaused] = useState(false)

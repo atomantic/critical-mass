@@ -5,9 +5,11 @@ import { plural } from '../../utils/plural.mjs'
 import { quoteFormatters, formatAsset, formatDuration } from '../../utils/format.mjs'
 import IconButton from '../ui/IconButton'
 import InfoTooltip from '../ui/InfoTooltip'
+import SafeLink from '../ui/SafeLink'
 import ScrollableTableRegion from '../ui/ScrollableTableRegion'
 import { Chevron } from '../ui/CollapsibleSection'
 import { Fragment, memo, useId, useMemo, useState } from 'react'
+import { buildFundLogsHref, buildFundTransactionsHref } from '../../utils/fundLinks.mjs'
 import { buildOpenOrderRelationIndex, deriveOpenOrderRows, isEntryOrderType, isTpOrderType, isUncoveredBodyRow } from '../../utils/openOrderRelations.mjs'
 import { TIERS as CELESTIAL_TIERS, formatTierTooltip } from '../../../../shared/celestial-tiers.mjs'
 import { formatTimestamp } from './regimeFormat'
@@ -48,8 +50,35 @@ function OpenOrdersTable({
   setRollUpConfirm,
   setSplitTp,
   quoteCurrency = 'USD',
+  exchange,
+  pair,
 }) {
   const { formatMoney, formatPrice } = quoteFormatters(quoteCurrency)
+  const renderOrderIdLinks = (orderId) => {
+    if (!orderId) return null
+    const txHref = buildFundTransactionsHref(exchange, pair, { search: orderId })
+    const logsHref = buildFundLogsHref(exchange, pair, { q: orderId })
+    if (!txHref || !logsHref) return orderId
+    return (
+      <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+        <SafeLink
+          to={txHref}
+          title={`View transactions for ${orderId}`}
+          className="text-blue-400 hover:text-blue-300 hover:underline"
+        >
+          {orderId}
+        </SafeLink>
+        <SafeLink
+          to={logsHref}
+          aria-label={`View engine logs for ${orderId}`}
+          title={`View engine logs for ${orderId}`}
+          className="inline-flex items-center px-1 py-0.5 rounded-sm text-2xs font-sans font-medium text-blue-400 hover:text-blue-300 hover:bg-blue-500/15 hover:underline whitespace-nowrap transition-colors"
+        >
+          Logs
+        </SafeLink>
+      </span>
+    )
+  }
   const disclosureId = useId()
   const [expandedOrders, setExpandedOrders] = useState(new Set())
   // Historical fill scans depend only on the fill snapshot, never on the ~1s status tick.
@@ -229,8 +258,8 @@ function OpenOrdersTable({
                       </button>
                     ) : null}
                   </td>
-                  <td className="py-2 pr-2 font-mono text-gray-400 text-xs">
-                    {isUncovered(order) ? `Body ${order.orderId.slice(-8)}` : order.orderId}
+                  <td className="py-2 pr-2 font-mono text-gray-400 text-xs whitespace-nowrap">
+                    {isUncovered(order) ? `Body ${order.orderId.slice(-8)}` : renderOrderIdLinks(order.orderId)}
                     {hasBuys && <span className="text-gray-400 ml-1">({plural(order.buyCount, 'buy')})</span>}
                   </td>
                   <td className="py-2 pr-2">
@@ -402,9 +431,9 @@ function OpenOrdersTable({
                 {isExpanded && order.relatedBuys.map((buy, idx) => (
                   <tr key={`${order.orderId}-buy-${buy.orderId}-${idx}`} className="border-b border-gray-700/30 bg-gray-700/20">
                     <td className="py-1 pr-1"></td>
-                    <td className="py-1 pr-2 font-mono text-xs text-gray-400 pl-4">
+                    <td className="py-1 pr-2 font-mono text-xs text-gray-400 pl-4 whitespace-nowrap">
                       <span className={`${DARK_TEXT_TOKENS.greenAccent} mr-1`}>BUY</span>
-                      {buy.orderId}
+                      {renderOrderIdLinks(buy.orderId)}
                     </td>
                     <td className="py-1 pr-2"></td>
                     <td className="py-1 pr-2"></td>
@@ -496,7 +525,7 @@ function OpenOrdersTable({
         <tbody>
           {entryOrders.map((order) => (
             <tr key={order.orderId} className="border-b border-gray-700/50 hover:bg-gray-700/30">
-              <td className="py-2 pr-2 font-mono text-gray-400 text-xs">{order.orderId}</td>
+              <td className="py-2 pr-2 font-mono text-gray-400 text-xs whitespace-nowrap">{renderOrderIdLinks(order.orderId)}</td>
               <td className="text-right py-2 pr-2 font-mono text-white">{formatAsset(order.size)}</td>
               <td className="text-right py-2 pr-2 font-mono text-white">
                 {formatPrice(order.price)}

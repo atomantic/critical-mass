@@ -1,7 +1,9 @@
 import { quoteFormatters, formatAsset } from '../../utils/format.mjs'
 import Button from '../ui/Button'
 import Card from '../ui/Card'
+import SafeLink from '../ui/SafeLink'
 import { memo, useState } from 'react'
+import { buildFundLogsHref, buildFundTransactionsHref, resolvePairFromQuery } from '../../utils/fundLinks.mjs'
 import { formatTimestamp } from './regimeFormat'
 import ConfirmDialog from '../ui/ConfirmDialog'
 import { useMutationLocks } from '../../hooks/useMutationLocks'
@@ -12,8 +14,9 @@ import { LEGACY_DCA_CHANGED_EVENT } from '../../utils/legacyDca.mjs'
 
 const canReconcile = intent => intent.id !== 'unreadable-intent-file' && intent.needsAttention !== false
 
-function PlacementIntentsPanel({ placementIntents, asset, exchange, pairQuery, addToast, fetchStatus, fetchFills, quoteCurrency }) {
+function PlacementIntentsPanel({ placementIntents, asset, exchange, pair, pairQuery, addToast, fetchStatus, fetchFills, quoteCurrency }) {
   const { formatPrice } = quoteFormatters(quoteCurrency)
+  const resolvedPair = pair || resolvePairFromQuery(pairQuery)
   // { intent, action: 'adopt'|'discard' } — operator reconcile of an unresolved placement intent
   const [intentConfirm, setIntentConfirm] = useState(null)
   const [intentError, setIntentError] = useState('')
@@ -124,10 +127,30 @@ function PlacementIntentsPanel({ placementIntents, asset, exchange, pairQuery, a
                     ? 'Waiting for exchange response before manual reconciliation is available.'
                     : intent.recoveryHint}
                 </div>
-                <div className="mt-1 text-gray-400 font-mono">
-                  {intent.clientOrderId ? `client order ${intent.clientOrderId} · ` : ''}
-                  {formatTimestamp(intent.createdAt)}
-                  {intent.reason ? ` · ${formatOperatorReason(intent.reason, { exchange })}` : ''}
+                <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-gray-400 font-mono">
+                  <span>
+                    {intent.clientOrderId ? `client order ${intent.clientOrderId} · ` : ''}
+                    {formatTimestamp(intent.createdAt)}
+                    {intent.reason ? ` · ${formatOperatorReason(intent.reason, { exchange })}` : ''}
+                  </span>
+                  {intent.clientOrderId && resolvedPair && exchange && (
+                    <span className="inline-flex items-center gap-2 font-sans">
+                      <SafeLink
+                        to={buildFundLogsHref(exchange, resolvedPair, { q: intent.clientOrderId })}
+                        aria-label={`View engine logs for ${intent.clientOrderId}`}
+                        className="text-blue-400 hover:text-blue-300 hover:underline whitespace-nowrap"
+                      >
+                        Engine Logs
+                      </SafeLink>
+                      <SafeLink
+                        to={buildFundTransactionsHref(exchange, resolvedPair, { search: intent.clientOrderId })}
+                        aria-label={`View transactions for ${intent.clientOrderId}`}
+                        className="text-blue-400 hover:text-blue-300 hover:underline whitespace-nowrap"
+                      >
+                        Transactions
+                      </SafeLink>
+                    </span>
+                  )}
                 </div>
               </div>
             ))}
