@@ -159,6 +159,13 @@ const buildAlertSizes = (sizeGridUsd, minAlertNotionalUsd) => (
     : sizeGridUsd
 );
 
+const isNonDecreasing = (sizes) => {
+  for (let i = 1; i < sizes.length; i += 1) {
+    if (!(sizes[i] >= sizes[i - 1])) return false;
+  }
+  return true;
+};
+
 /**
  * Evaluate one buy-via-A / sell-via-B loop on a venue.
  *
@@ -218,6 +225,7 @@ const evaluateRoute = ({
   if (!atNotional || !gross) return null;
 
   const alertSizes = buildAlertSizes(sizeGridUsd, minAlertNotionalUsd);
+  const canBreakEarly = isNonDecreasing(alertSizes);
   let best = null;
   let alertBest = null;
   let largestProfitableUsd = null;
@@ -225,10 +233,12 @@ const evaluateRoute = ({
     const result = simulateLegs(size, legs, books, feeBps);
     if (!result || !(result.out > 0) || result.exhausted) break;
     const q = formatQuote(size, result);
-    // Normalized books with flat proportional fees make result.out / size
-    // non-increasing in size, so once netBps misses minEdgeBps or unrounded
-    // output is non-profitable, no larger tier can recover.
-    if (q.netBps < minEdgeBps || result.out <= size) break;
+    if (q.netBps < minEdgeBps || result.out <= size) {
+      // Normalized books with flat proportional fees make result.out / size
+      // non-increasing in size, so on a non-decreasing grid no larger tier can recover.
+      if (canBreakEarly) break;
+      continue;
+    }
     if (q.profitUsd <= 0) continue;
     largestProfitableUsd = size;
     if (!best || q.profitUsd > best.profitUsd) best = q;

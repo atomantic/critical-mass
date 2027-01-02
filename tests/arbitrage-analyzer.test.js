@@ -393,4 +393,35 @@ describe('evaluateRoute', () => {
     // 2 walks for atNotional/gross + 4 grid tiers ($100, $250, $500, $1000 break) + 1 for alertBest grossBps.
     assert.equal(getSlippingWalks(), 7);
   });
+
+  it('preserves scanning smaller profitable tiers on non-ascending custom sizeGridUsd when minAlertNotionalUsd is 0', () => {
+    const parityPlan = planVenue({
+      markets: [market('BTC-USD', 'BTC', 'USD'), market('BTC-USDC', 'BTC', 'USDC')],
+      quoteCurrencies: ['USD', 'USDC'],
+      parity: [['USDC', 'USD']],
+    });
+    /** @type {Record<string, import('../src/arbitrage/book-math').Book>} */
+    const books = {
+      // Profitable at $500, unprofitable after slippage at $1,000.
+      'BTC-USDC': { bids: [[97_990, 100]], asks: [[98_000, 0.0055], [105_000, 100]] },
+      'BTC-USD': { bids: [[100_000, 100]], asks: [[100_010, 100]] },
+    };
+    const opts = {
+      plan: parityPlan,
+      books,
+      feeBps: 40,
+      notionalUsd: 1000,
+      sizeGridUsd: [1000, 500],
+      minAlertNotionalUsd: 0,
+    };
+
+    const route = evaluateRoute({ ...opts, buy: 'BTC-USDC', sell: 'BTC-USD' });
+    assert.equal(route.best.notionalUsd, 500);
+    assert.equal(route.alertBest.notionalUsd, 500);
+    assert.equal(route.largestProfitableUsd, 500);
+
+    const analysis = analyzeVenue({ venue: 'test', ...opts });
+    const venueRoute = analysis.routes.find((r) => r.buy === 'BTC-USDC' && r.sell === 'BTC-USD');
+    assert.deepEqual(venueRoute, route);
+  });
 });
