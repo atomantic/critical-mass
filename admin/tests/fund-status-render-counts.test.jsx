@@ -1,6 +1,5 @@
 // One render per status push (#2490): the admin shell follows the compact
 // `regime:state` event, and a fund tab renders once per full `regime:status` push.
-import React from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, renderHook, screen } from '@testing-library/react'
 import App from '../src/App'

@@ -1,4 +1,3 @@
-import React from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import LogViewer from '../src/components/LogViewer'
@@ -109,7 +108,7 @@ describe('LogViewer error recovery and flush confirmation', () => {
     fireEvent.click(within(reopened).getByRole('button', { name: 'Delete saved logs' }))
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(flushFrames()).toHaveLength(1)
-    expect(flushFrames()[0].p).toEqual({ processName: 'critical-mass' })
+    expect(flushFrames()[0].p).toEqual({ processName: 'critical-mass', requestId: expect.any(Number) })
   })
 
   it('disables Delete saved logs with a clear reason while disconnected and blocks confirm if socket drops mid-dialog', () => {

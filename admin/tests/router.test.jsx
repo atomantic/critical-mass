@@ -1,8 +1,8 @@
-import React from 'react'
+import { useContext, useEffect } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen, waitFor, cleanup as unmountRendered } from '@testing-library/react'
 import { BrowserRouter, Link, NavLink, Navigate, Route, Routes } from '../src/lib/router'
-import { RouterContext, useLocation, useNavigate, useUnsavedChanges } from '../src/lib/routerContext'
+import { RouterContext, useLocation, useNavigate, useUnsavedChanges, DEFAULT_HASH_TARGET_TIMEOUT_MS } from '../src/lib/routerContext'
 
 // Mirrors the shape of admin/src/App.jsx's route table, including its
 // declaration order: param routes are declared BEFORE the static
@@ -250,8 +250,8 @@ describe('admin router', () => {
     function AnnouncingApp() {
       const navigate = useNavigate()
       const { pathname } = useLocation()
-      const announceRoute = React.useContext(RouterContext)?.announceRoute
-      React.useEffect(() => {
+      const announceRoute = useContext(RouterContext)?.announceRoute
+      useEffect(() => {
         if (pathname === '/loading-step') {
           announceRoute?.('Loading...')
           return
@@ -314,9 +314,9 @@ describe('admin router', () => {
     it('does not announce until a blocked unsaved-changes navigation is confirmed', async () => {
       function Guarded() {
         const { pathname } = useLocation()
-        const announceRoute = React.useContext(RouterContext)?.announceRoute
+        const announceRoute = useContext(RouterContext)?.announceRoute
         useUnsavedChanges(pathname === '/fund/config')
-        React.useEffect(() => {
+        useEffect(() => {
           announceRoute?.(pathname === '/fund/config' ? 'Configuration' : 'Gateway access')
         }, [announceRoute, pathname])
         return <Link to="/gateway">Leave</Link>
@@ -336,6 +336,236 @@ describe('admin router', () => {
       await screen.findByRole('dialog', { name: 'Discard Unsaved Changes?' })
       fireEvent.click(screen.getByRole('button', { name: 'Discard Changes' }))
       await waitFor(() => expect(announcer.textContent).toBe('Gateway access'))
+    })
+  })
+
+  describe('scroll restoration on route changes', () => {
+    it('resets window scroll instantly on committed pathname changes and skips initial mount and query-only updates', () => {
+      const scrollTo = vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
+      function Controls() {
+        const navigate = useNavigate()
+        return (
+          <>
+            <Link to="/gateway">Gateway</Link>
+            <button type="button" onClick={() => navigate('/gateway?tab=keys', { replace: true })}>Query replace</button>
+            <button type="button" onClick={() => navigate('/updown', { replace: true })}>Replace pathname</button>
+          </>
+        )
+      }
+      renderAt('/', <><AppRoutes /><Controls /></>)
+      expect(scrollTo).not.toHaveBeenCalled()
+
+      fireEvent.click(screen.getByText('Gateway'))
+      expect(screen.getByText('gateway')).toBeTruthy()
+      expect(scrollTo).toHaveBeenCalledTimes(1)
+      expect(scrollTo).toHaveBeenLastCalledWith({ top: 0, left: 0, behavior: 'instant' })
+
+      // Same-pathname query update via replace: true preserves scroll.
+      fireEvent.click(screen.getByText('Query replace'))
+      expect(window.location.search).toBe('?tab=keys')
+      expect(scrollTo).toHaveBeenCalledTimes(1)
+
+      // Pathname change via replace: true resets scroll to top left.
+      fireEvent.click(screen.getByText('Replace pathname'))
+      expect(screen.getByText('updown')).toBeTruthy()
+      expect(scrollTo).toHaveBeenCalledTimes(2)
+      expect(scrollTo).toHaveBeenLastCalledWith({ top: 0, left: 0, behavior: 'instant' })
+    })
+
+    it('scrolls matching hash targets into view instead of scrolling to (0, 0), and falls back on missing targets', () => {
+      const scrollTo = vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
+      const scrollIntoView = vi.fn()
+      const originalScrollIntoView = Element.prototype.scrollIntoView
+      Element.prototype.scrollIntoView = scrollIntoView
+
+      try {
+        function HashRoutes() {
+          const navigate = useNavigate()
+          return (
+            <>
+              <Routes>
+                <Route path="/" element={<div>home</div>} />
+                <Route path="/docs" element={<div><section id="section-two">Section Two</section><section id="encoded section">Encoded</section></div>} />
+              </Routes>
+              <Link to="/docs#section-two">Docs Section</Link>
+              <button type="button" onClick={() => navigate('/docs#encoded%20section')}>Same path hash</button>
+              <button type="button" onClick={() => navigate('/docs#missing-same-path')}>Same path missing hash</button>
+              <button type="button" onClick={() => navigate('/#missing-other-path')}>Other path missing hash</button>
+            </>
+          )
+        }
+        renderAt('/', <HashRoutes />)
+
+        fireEvent.click(screen.getByText('Docs Section'))
+        const target = document.getElementById('section-two')
+        expect(target).toBeTruthy()
+        expect(scrollIntoView).toHaveBeenCalledTimes(1)
+        expect(scrollIntoView.mock.instances[0]).toBe(target)
+        expect(scrollIntoView).toHaveBeenLastCalledWith({ behavior: 'instant', block: 'start' })
+        expect(scrollTo).not.toHaveBeenCalled()
+
+        // Same-pathname hash update scrolls the decoded element into view without window.scrollTo.
+        fireEvent.click(screen.getByText('Same path hash'))
+        const encodedTarget = document.getElementById('encoded section')
+        expect(scrollIntoView).toHaveBeenCalledTimes(2)
+        expect(scrollIntoView.mock.instances[1]).toBe(encodedTarget)
+        expect(scrollTo).not.toHaveBeenCalled()
+
+        // Same-pathname missing hash does not jump to top.
+        fireEvent.click(screen.getByText('Same path missing hash'))
+        expect(scrollIntoView).toHaveBeenCalledTimes(2)
+        expect(scrollTo).not.toHaveBeenCalled()
+
+        // Different-pathname missing hash falls back to instant top-left scroll.
+        fireEvent.click(screen.getByText('Other path missing hash'))
+        expect(scrollTo).toHaveBeenCalledTimes(1)
+        expect(scrollTo).toHaveBeenLastCalledWith({ top: 0, left: 0, behavior: 'instant' })
+      } finally {
+        Element.prototype.scrollIntoView = originalScrollIntoView
+      }
+    })
+
+    it('skips scroll changes when unsaved-changes confirmation blocks or cancels navigation, and resets after confirmation', async () => {
+      const scrollTo = vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
+      function Guarded() {
+        useUnsavedChanges(useLocation().pathname === '/fund/config')
+        return (
+          <>
+            <AppRoutes />
+            <Link to="/gateway">Leave</Link>
+          </>
+        )
+      }
+      renderAt('/fund/config', <Guarded />)
+      expect(scrollTo).not.toHaveBeenCalled()
+
+      // Blocked click -> dialog appears, no scroll.
+      fireEvent.click(screen.getByText('Leave'))
+      await screen.findByRole('dialog', { name: 'Discard Unsaved Changes?' })
+      expect(scrollTo).not.toHaveBeenCalled()
+
+      // Cancel -> stays on page, no scroll.
+      fireEvent.click(screen.getByRole('button', { name: 'Keep Editing' }))
+      expect(currentPath()).toBe('/fund/config')
+      expect(scrollTo).not.toHaveBeenCalled()
+
+      // Confirm -> commits navigation and resets scroll once.
+      fireEvent.click(screen.getByText('Leave'))
+      await screen.findByRole('dialog', { name: 'Discard Unsaved Changes?' })
+      fireEvent.click(screen.getByRole('button', { name: 'Discard Changes' }))
+      await waitFor(() => expect(currentPath()).toBe('/gateway'))
+      expect(scrollTo).toHaveBeenCalledTimes(1)
+      expect(scrollTo).toHaveBeenLastCalledWith({ top: 0, left: 0, behavior: 'instant' })
+    })
+
+    it('scrolls a lazy Suspense hash target into view once it mounts in standalone BrowserRouter', async () => {
+      const scrollTo = vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
+      const scrollIntoView = vi.fn()
+      const originalScrollIntoView = Element.prototype.scrollIntoView
+      Element.prototype.scrollIntoView = scrollIntoView
+
+      try {
+        const deferred = Promise.withResolvers()
+        const LazyDocs = React.lazy(() => deferred.promise.then(() => ({
+          default: () => <section id="lazy-target">Lazy target content</section>,
+        })))
+
+        function LazyHashApp() {
+          const [tick, setTick] = React.useState(0)
+          return (
+            <>
+              <React.Suspense fallback={<div>Loading route...</div>}>
+                <Routes>
+                  <Route path="/" element={<div>home</div>} />
+                  <Route path="/lazy" element={<LazyDocs />} />
+                </Routes>
+              </React.Suspense>
+              <Link to="/lazy#lazy-target">Go lazy hash</Link>
+              <button type="button" onClick={() => setTick(t => t + 1)}>Rerender {tick}</button>
+            </>
+          )
+        }
+
+        renderAt('/', <LazyHashApp />)
+        fireEvent.click(screen.getByText('Go lazy hash'))
+        expect(screen.getByText('Loading route...')).toBeTruthy()
+        expect(scrollTo).toHaveBeenCalledTimes(1)
+        expect(scrollTo).toHaveBeenLastCalledWith({ top: 0, left: 0, behavior: 'instant' })
+        expect(scrollIntoView).not.toHaveBeenCalled()
+
+        await act(async () => deferred.resolve())
+        const target = await screen.findByText('Lazy target content')
+        await waitFor(() => expect(scrollIntoView).toHaveBeenCalledTimes(1))
+        expect(scrollIntoView.mock.instances[0]).toBe(target)
+        expect(scrollIntoView).toHaveBeenLastCalledWith({ behavior: 'instant', block: 'start' })
+        expect(scrollTo).toHaveBeenCalledTimes(1)
+
+        // Later unrelated rerenders do not re-trigger scrollIntoView.
+        fireEvent.click(screen.getByText('Rerender 0'))
+        expect(scrollIntoView).toHaveBeenCalledTimes(1)
+      } finally {
+        Element.prototype.scrollIntoView = originalScrollIntoView
+      }
+    })
+
+    it('invalidates pending hash observation on route change, fragment removal, and bounded timeout', async () => {
+      const scrollIntoView = vi.fn()
+      const originalScrollIntoView = Element.prototype.scrollIntoView
+      Element.prototype.scrollIntoView = scrollIntoView
+
+      try {
+        function DynamicTargetApp() {
+          const navigate = useNavigate()
+          const [showTarget, setShowTarget] = React.useState(false)
+          return (
+            <>
+              <Routes>
+                <Route path="/" element={<div>home</div>} />
+                <Route path="/page-a" element={<div>page a</div>} />
+                <Route path="/page-b" element={<div>page b</div>} />
+              </Routes>
+              {showTarget && <div id="late-target">Late target</div>}
+              <button type="button" onClick={() => navigate('/page-a#late-target')}>To A hash</button>
+              <button type="button" onClick={() => navigate('/page-b')}>To B</button>
+              <button type="button" onClick={() => navigate('/page-a', { replace: true })}>Clear hash</button>
+              <button type="button" onClick={() => setShowTarget(true)}>Mount target</button>
+              <button type="button" onClick={() => setShowTarget(false)}>Unmount target</button>
+            </>
+          )
+        }
+
+        renderAt('/', <DynamicTargetApp />)
+
+        // 1. Navigating to another route cancels the pending hash anchor.
+        fireEvent.click(screen.getByText('To A hash'))
+        fireEvent.click(screen.getByText('To B'))
+        fireEvent.click(screen.getByText('Mount target'))
+        await act(async () => { await Promise.resolve() })
+        expect(scrollIntoView).not.toHaveBeenCalled()
+
+        // Reset target before checking fragment removal.
+        fireEvent.click(screen.getByText('Unmount target'))
+        fireEvent.click(screen.getByText('To A hash'))
+        fireEvent.click(screen.getByText('Clear hash'))
+        fireEvent.click(screen.getByText('Mount target'))
+        await act(async () => { await Promise.resolve() })
+        expect(scrollIntoView).not.toHaveBeenCalled()
+
+        // 2. Bounded timeout cancels observation if the target never mounts in time.
+        fireEvent.click(screen.getByText('Unmount target'))
+        vi.useFakeTimers()
+        try {
+          fireEvent.click(screen.getByText('To A hash'))
+          vi.advanceTimersByTime(DEFAULT_HASH_TARGET_TIMEOUT_MS + 1)
+          fireEvent.click(screen.getByText('Mount target'))
+          await act(async () => { await Promise.resolve() })
+          expect(scrollIntoView).not.toHaveBeenCalled()
+        } finally {
+          vi.useRealTimers()
+        }
+      } finally {
+        Element.prototype.scrollIntoView = originalScrollIntoView
+      }
     })
   })
 })

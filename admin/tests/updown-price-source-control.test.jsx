@@ -1,4 +1,3 @@
-import React from 'react'
 import { expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import PriceSourceControl from '../src/components/updown/PriceSourceControl.jsx'

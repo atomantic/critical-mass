@@ -23,6 +23,7 @@ import useServiceAction from '../../hooks/useServiceAction'
 import { useQueryTab } from '../../hooks/useQueryTab'
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useOwnedResource } from '../../hooks/useOwnedResource'
+import { usePagedAlerts } from '../../hooks/usePagedAlerts'
 import { useRealtimeConnection } from '../../hooks/useRealtimeConnection'
 import { useDraftConfig } from '../../hooks/useDraftConfig'
 import { useMutationLocks } from '../../hooks/useMutationLocks'
@@ -511,10 +512,7 @@ export default function ArbitrageDashboard({ funds = [] } = {}) {
   const [historyStatusFilter, setHistoryStatusFilter] = useState('closed')
   const [historyTypeFilter, setHistoryTypeFilter] = useState('all')
   const [historySearch, setHistorySearch] = useState('')
-  const [historyServerLoadingMore, setHistoryServerLoadingMore] = useState(false)
-  const historyPagesRef = useRef({ key: '', pages: 1 })
   const historySearchRef = useRef(null)
-  const historyLoadMoreControllerRef = useRef(null)
   const [polling, setPolling] = useState(false)
   const [clearHistoryOpen, setClearHistoryOpen] = useState(false)
   const [clearHistoryError, setClearHistoryError] = useState('')
@@ -525,20 +523,7 @@ export default function ArbitrageDashboard({ funds = [] } = {}) {
   const [touched, setTouched] = useState(() => new Set())
   const [attemptedSave, setAttemptedSave] = useState(false)
 
-  const alertPagesRef = useRef(1)
   const loadedAlertRevisionRef = useRef(null)
-  const alertsReloadEpochRef = useRef(0)
-  const loadMoreControllerRef = useRef(null)
-  const [loadingMore, setLoadingMore] = useState(false)
-
-  const cancelLoadMore = () => {
-    alertsReloadEpochRef.current += 1
-    if (loadMoreControllerRef.current) {
-      loadMoreControllerRef.current.abort()
-      loadMoreControllerRef.current = null
-      setLoadingMore(false)
-    }
-  }
 
   const {
     data: monitorData,
@@ -559,35 +544,50 @@ export default function ArbitrageDashboard({ funds = [] } = {}) {
   )
   const { status, snapshot } = monitorData ?? {}
 
+  const formatLoadMoreError = useCallback((err, { isException }) => (
+    isException
+      ? formatOperatorErrorText(err?.message || 'Could not load more alerts')
+      : describeMutationFailure(err, 'Could not load more alerts')
+  ), [])
+
   const {
     data: alertsData,
     error: alertsError,
     loading: alertsLoading,
+    loadingMore,
     reload: reloadAlerts,
-    setData: setAlertsData,
-  } = useOwnedResource(
-    options => {
-      cancelLoadMore()
-      return readAlertPages(options, alertPagesRef.current)
+    loadMore: loadMoreAlerts,
+    resetPages: resetAlertPages,
+  } = usePagedAlerts({
+    readPages: (options, pages) => readAlertPages(options, pages),
+    pageUrl: alertPageUrl,
+    key: `${ROOM}:alerts`,
+    enabled: activeTab === 'monitor',
+    events: ALERT_EVENTS,
+    rooms: [ROOM],
+    filter: payload => (
+      !Number.isInteger(payload?.alertRevision) ||
+      loadedAlertRevisionRef.current === null ||
+      payload.alertRevision !== loadedAlertRevisionRef.current
+    ),
+    minIntervalMs: 2000,
+    errorMessage: 'Could not load arbitrage alerts.',
+    onData: result => {
+      loadedAlertRevisionRef.current = Number.isInteger(result?.alertRevision) ? result.alertRevision : null
     },
-    {
-      key: `${ROOM}:alerts`,
-      enabled: activeTab === 'monitor',
-      events: ALERT_EVENTS,
-      rooms: [ROOM],
-      filter: payload => (
-        !Number.isInteger(payload?.alertRevision) ||
-        loadedAlertRevisionRef.current === null ||
-        payload.alertRevision !== loadedAlertRevisionRef.current
-      ),
-      minIntervalMs: 2000,
-      errorMessage: 'Could not load arbitrage alerts.',
-      onData: result => {
-        if (result?.loadedPages) alertPagesRef.current = result.loadedPages
-        loadedAlertRevisionRef.current = Number.isInteger(result?.alertRevision) ? result.alertRevision : null
-      },
+    getItems: data => data?.alerts ?? null,
+    requestOptions: { throwIfAborted: true },
+    validatePage: result => Boolean(result?.ok),
+    mergePage: ({ pageData, nextItems }) => ({
+      alerts: nextItems,
+      alertTotal: pageData?.total ?? nextItems.length,
+    }),
+    onPageLoaded: pageData => {
+      loadedAlertRevisionRef.current = consistentRevision(loadedAlertRevisionRef.current, pageData?.alertRevision)
     },
-  )
+    formatError: formatLoadMoreError,
+    onLoadMoreError: message => notify('error', message),
+  })
   const { alerts, alertTotal } = alertsData ?? {}
 
   const hasServerHistoryFilter = historyStatusFilter !== 'closed' || historyTypeFilter !== 'all'
@@ -602,53 +602,48 @@ export default function ArbitrageDashboard({ funds = [] } = {}) {
   }, [historyStatusFilter, historyTypeFilter])
 
   const historyFilterKey = hasServerHistoryFilter ? buildHistoryAlertsUrl(0) : ''
-  const cancelHistoryLoadMore = useCallback(() => {
-    historyLoadMoreControllerRef.current?.abort()
-    historyLoadMoreControllerRef.current = null
-    setHistoryServerLoadingMore(false)
-  }, [])
-  useEffect(() => cancelHistoryLoadMore, [historyFilterKey, activeTab, cancelHistoryLoadMore])
 
   const {
     data: historyData,
     error: historyServerError,
     loading: historyServerLoading,
+    loadingMore: historyServerLoadingMore,
     reload: reloadHistory,
-    setData: setHistoryData,
-  } = useOwnedResource(
-    options => {
-      cancelHistoryLoadMore()
-      if (historyPagesRef.current.key !== historyFilterKey) historyPagesRef.current = { key: historyFilterKey, pages: 1 }
-      // A live re-read covers every page already added with Load more.
-      return readAlertPages(
-        options,
-        historyPagesRef.current.pages,
-        buildHistoryAlertsUrl,
-        result => (result.ok && Array.isArray(result.data?.items) ? result : { ...result, ok: false }),
-      )
-    },
-    {
-      key: historyFilterKey,
-      enabled: hasServerHistoryFilter && activeTab === 'monitor',
-      events: ALERT_EVENTS,
-      rooms: [ROOM],
-      filter: payload => !Number.isInteger(payload?.alertRevision)
-        || payload.alertRevision !== historyData?.alertRevision,
-      minIntervalMs: 2000,
-      errorMessage: 'Could not load filtered alerts.',
-      onData: result => { historyPagesRef.current.pages = result.loadedPages },
-    },
-  )
+    loadMore: loadMoreFilteredHistory,
+    resetPages: resetHistoryPages,
+  } = usePagedAlerts({
+    // A live re-read covers every page already added with Load more.
+    readPages: (options, pages) => readAlertPages(
+      options,
+      pages,
+      buildHistoryAlertsUrl,
+      result => (result.ok && Array.isArray(result.data?.items) ? result : { ...result, ok: false }),
+    ),
+    pageUrl: buildHistoryAlertsUrl,
+    key: historyFilterKey,
+    enabled: hasServerHistoryFilter && activeTab === 'monitor',
+    events: ALERT_EVENTS,
+    rooms: [ROOM],
+    filter: (payload, currentData) => !Number.isInteger(payload?.alertRevision)
+      || payload.alertRevision !== currentData?.alertRevision,
+    minIntervalMs: 2000,
+    errorMessage: 'Could not load filtered alerts.',
+    getItems: data => data?.alerts ?? null,
+    canLoadMore: ({ data, error, loading }) => Boolean(data && !error && !loading),
+    shouldReloadOnMismatch: (pageData, currentData) => (
+      (Number.isInteger(currentData?.alertRevision) || Number.isInteger(pageData.alertRevision))
+      && currentData?.alertRevision !== pageData.alertRevision
+    ),
+    mergePage: ({ prev, pageData, nextItems }) => ({
+      ...prev,
+      alerts: nextItems,
+      alertTotal: pageData.total ?? nextItems.length,
+    }),
+    formatError: formatLoadMoreError,
+    onLoadMoreError: message => notify('error', message),
+  })
   const historyServerAlerts = historyData?.alerts ?? null
   const historyServerTotal = historyData?.alertTotal ?? 0
-
-  useEffect(() => {
-    if (activeTab !== 'monitor') cancelLoadMore()
-  }, [activeTab])
-  useEffect(() => () => {
-    loadMoreControllerRef.current?.abort()
-    loadMoreControllerRef.current = null
-  }, [])
 
   const loadError = monitorError || (activeTab === 'monitor' ? alertsError : null)
   const refreshFilteredRef = useRef(reloadHistory)
@@ -663,80 +658,6 @@ export default function ArbitrageDashboard({ funds = [] } = {}) {
     monitorError ? reloadMonitor() : Promise.resolve(null),
     alertsError && activeTab === 'monitor' ? reloadAlerts() : Promise.resolve(null),
   ])
-
-  const loadMoreFilteredHistory = async () => {
-    if (historyMutationBlocked || historyServerLoading || historyLoadMoreControllerRef.current || !historyServerAlerts) return
-    const controller = new AbortController()
-    historyLoadMoreControllerRef.current = controller
-    setHistoryServerLoadingMore(true)
-    try {
-      const result = await apiGet(buildHistoryAlertsUrl(historyServerAlerts.length), { signal: controller.signal })
-      if (controller.signal.aborted || historyLoadMoreControllerRef.current !== controller) return
-      if (!result.ok || !Array.isArray(result.data?.items)) {
-        notify('error', describeMutationFailure(result, 'Could not load more alerts'))
-        return
-      }
-      if ((Number.isInteger(historyData.alertRevision) || Number.isInteger(result.data.alertRevision))
-        && historyData.alertRevision !== result.data.alertRevision) {
-        await reloadHistory()
-        return
-      }
-      const items = result.data.items
-      if (items.length > 0) historyPagesRef.current.pages += 1
-      setHistoryData(prev => {
-        const merged = new Map()
-        for (const alert of (prev?.alerts || [])) merged.set(alert.id, alert)
-        for (const alert of items) merged.set(alert.id, alert)
-        return { ...prev, alerts: [...merged.values()], alertTotal: result.data.total ?? merged.size }
-      })
-    } catch (error) {
-      if (error?.name !== 'AbortError' && !controller.signal.aborted && historyLoadMoreControllerRef.current === controller) {
-        notify('error', formatOperatorErrorText(error?.message || 'Could not load more alerts'))
-      }
-    } finally {
-      if (historyLoadMoreControllerRef.current === controller) {
-        historyLoadMoreControllerRef.current = null
-        setHistoryServerLoadingMore(false)
-      }
-    }
-  }
-
-  const loadMoreAlerts = async () => {
-    if (loadMoreControllerRef.current || !alerts) return
-    const controller = new AbortController()
-    loadMoreControllerRef.current = controller
-    const epoch = alertsReloadEpochRef.current
-    setLoadingMore(true)
-    try {
-      const result = await apiGet(alertPageUrl(alerts.length), { signal: controller.signal, throwIfAborted: true })
-      if (controller.signal.aborted || loadMoreControllerRef.current !== controller || alertsReloadEpochRef.current !== epoch) return
-      if (!result.ok) {
-        notify('error', describeMutationFailure(result, 'Could not load more alerts'))
-        return
-      }
-      const items = Array.isArray(result.data?.items) ? result.data.items : []
-      setAlertsData(prev => {
-        const merged = new Map()
-        for (const alert of (prev?.alerts || [])) merged.set(alert.id, alert)
-        for (const alert of items) merged.set(alert.id, alert)
-        return {
-          alerts: [...merged.values()],
-          alertTotal: result.data?.total ?? merged.size,
-        }
-      })
-      if (items.length > 0) alertPagesRef.current += 1
-      loadedAlertRevisionRef.current = consistentRevision(loadedAlertRevisionRef.current, result.data?.alertRevision)
-    } catch (error) {
-      if (error?.name !== 'AbortError') {
-        notify('error', formatOperatorErrorText(error?.message || 'Could not load more alerts'))
-      }
-    } finally {
-      if (loadMoreControllerRef.current === controller) {
-        loadMoreControllerRef.current = null
-        setLoadingMore(false)
-      }
-    }
-  }
 
   const config = status?.config
   const saveConfig = async updates => runLocked('config', async () => {
@@ -837,8 +758,8 @@ export default function ArbitrageDashboard({ funds = [] } = {}) {
       setClearHistoryError(message)
       return
     }
-    alertPagesRef.current = 1
-    historyPagesRef.current.pages = 1
+    resetAlertPages()
+    resetHistoryPages()
     setClearHistoryOpen(false)
     await refreshAll()
   })

@@ -1,4 +1,4 @@
-import React, { StrictMode, useEffect, useState } from 'react'
+import { StrictMode, useEffect, useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import PanelErrorBoundary from '../src/components/ui/PanelErrorBoundary'

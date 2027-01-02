@@ -1,4 +1,4 @@
-import React from 'react'
+import { useState } from 'react'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import App from '../src/App'
@@ -27,7 +27,7 @@ vi.mock('../src/components/RegimeDashboard', async () => {
 
   return {
     default: function RegimeDashboardFixture({ exchange, pair }) {
-      const [showStatus, setShowStatus] = React.useState(false)
+      const [showStatus, setShowStatus] = useState(false)
       return (
         <div>
           Regime dashboard

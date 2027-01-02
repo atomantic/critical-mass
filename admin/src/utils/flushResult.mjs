@@ -17,6 +17,7 @@ export const shouldAcceptFlushResult = (pending, data, currentProcessName) => {
   if (!pending || !data) return false
   if (data.processName !== pending.processName) return false
   if (data.processName !== currentProcessName) return false
+  if (data.requestId !== undefined && data.requestId !== pending.requestId) return false
   return true
 }
 

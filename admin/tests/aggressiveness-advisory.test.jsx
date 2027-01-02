@@ -1,4 +1,3 @@
-import React from 'react'
 import { render } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import LongTermBiasPanel from '../src/components/regime/LongTermBiasPanel'

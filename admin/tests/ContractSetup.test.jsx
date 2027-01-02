@@ -1,4 +1,3 @@
-import React from 'react'
 import { act, fireEvent, render as renderComponent, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import ContractSetup from '../src/components/updown/ContractSetup'

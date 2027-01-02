@@ -1,4 +1,3 @@
-import React from 'react'
 import * as THREE from 'three'
 import { act, createRoot, extend, flushSync } from '@react-three/fiber'
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js'

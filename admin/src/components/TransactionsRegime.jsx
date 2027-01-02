@@ -21,6 +21,7 @@ import { createTransactionsReader } from '../utils/transactionsRead.mjs'
 import { apiFetch } from '../utils/apiClient.js'
 import { pnlColorClass } from '../utils/pnlFormat.mjs'
 import useRealtimeRefresh from '../hooks/useRealtimeRefresh'
+import { useActionMenu } from '../hooks/useActionMenu'
 import { useFundHeaderStatus } from '../hooks/useFundStatus'
 import StoppedBanner from './regime/StoppedBanner'
 import { useFundConnectivity, useRegisterFundRetry } from './shell/FundConnectivityContext'
@@ -85,8 +86,6 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
   const idSearchRef = useRef(null)
   const fromDateId = useId()
   const toDateId = useId()
-  const exportMenuRef = useRef(null)
-  const exportButtonRef = useRef(null)
   const copyTimerRef = useRef(null)
   const fund = `${exchange}:${pair || ''}`
   const selection = useMemo(() => ({ fund }), [fund])
@@ -96,7 +95,6 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
   const [snapshot, setSnapshot] = useState({ fills: [], summary: EMPTY_SUMMARY, pageInfo: EMPTY_PAGE, cycleIds: [] })
   const [fillsError, setFillsError] = useState(null)
   const [exportError, setExportError] = useState(null)
-  const [exportOpen, setExportOpen] = useState(false)
   const [exportingFormat, setExportingFormat] = useState(null)
   const [copiedKey, setCopiedKey] = useState(null)
   const { header, reload } = useFundHeaderStatus(exchange, pair)
@@ -126,6 +124,19 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
   const lastSyncedSearch = useRef(initialSearchStr)
   const dateRangeInvalid = Boolean(fromDate && toDate && fromDate > toDate)
   const searchPending = idSearch.trim() !== settledIdSearch
+  const exportUnavailable = snapshot.pageInfo.total === 0 || dateRangeInvalid || Boolean(fillsError) || searchPending
+  // A live refresh only makes the open menu inert: closing it would drop keyboard focus to <body>.
+  const exportDisabled = exportUnavailable || reloading
+  const {
+    isOpen: exportMenuVisible,
+    close: closeExportMenu,
+    toggle: toggleExportMenu,
+    containerRef: exportMenuContainerRef,
+    triggerRef: exportButtonRef,
+    menuRef: exportMenuRef,
+    handleTriggerKeyDown: handleExportButtonKeyDown,
+    handleMenuKeyDown: handleExportMenuKeyDown,
+  } = useActionMenu({ enabled: !exportUnavailable })
 
   // Coalesce typing before reading the ledger; a new fund never inherits an
   // earlier fund's settled search or a pending search timer.
@@ -153,7 +164,7 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
     setSnapshot({ fills: [], summary: EMPTY_SUMMARY, pageInfo: EMPTY_PAGE, cycleIds: [] })
     setFillsError(null)
     setExportError(null)
-    setExportOpen(false)
+    closeExportMenu()
     setPage(0)
     setCycleSearch('')
     setCycleFilter('all')
@@ -162,7 +173,7 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
     setFromDate('')
     setToDate('')
     revision.current = null
-  }, [fund, selection])
+  }, [fund, selection, closeExportMenu])
 
   // Apply external URL query changes (e.g. browser back/forward or Dashboard handoff).
   const routerSearch = router?.location.search ?? null
@@ -198,27 +209,6 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
   useEffect(() => () => {
     if (copyTimerRef.current) clearTimeout(copyTimerRef.current)
   }, [])
-
-  useEffect(() => {
-    if (!exportOpen) return undefined
-    const onPointerDown = (event) => {
-      if (exportMenuRef.current && !exportMenuRef.current.contains(event.target)) {
-        setExportOpen(false)
-      }
-    }
-    const onKeyDown = (event) => {
-      if (event.key === 'Escape') {
-        setExportOpen(false)
-        exportButtonRef.current?.focus()
-      }
-    }
-    document.addEventListener('mousedown', onPointerDown)
-    document.addEventListener('keydown', onKeyDown)
-    return () => {
-      document.removeEventListener('mousedown', onPointerDown)
-      document.removeEventListener('keydown', onKeyDown)
-    }
-  }, [exportOpen])
 
   const fetchData = useCallback(async () => {
     if (dateRangeInvalid) {
@@ -270,19 +260,6 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
   const quoteCurrency = getQuoteCurrency(productId || pair)
   const { formatMoney, formatPrice } = quoteFormatters(quoteCurrency)
   const { fills: displayFills, cycleIds, pageInfo, summary } = snapshot
-  const exportUnavailable = pageInfo.total === 0 || dateRangeInvalid || Boolean(fillsError) || searchPending
-  // A live refresh only makes the open menu inert: closing it would drop keyboard focus to <body>.
-  const exportDisabled = exportUnavailable || reloading
-  const exportMenuVisible = exportOpen && !exportUnavailable
-
-  // Opening the menu moves focus into it, as the More menu in LogViewer does.
-  useEffect(() => {
-    if (exportMenuVisible) exportMenuRef.current?.querySelector('[role="menuitem"]')?.focus()
-  }, [exportMenuVisible])
-
-  useEffect(() => {
-    if (exportUnavailable) setExportOpen(false)
-  }, [exportUnavailable])
   const { totalBuys, totalSells, totalAssetBought, totalBtcSold, totalFees, totalPnL, totalHoldbackBtc, totalHoldbackValue } = summary
   const handleSort = (field) => {
     setPage(0)
@@ -316,33 +293,10 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
     }, 1500)
   }, [addToast])
 
-  const handleExportMenuKeyDown = (event) => {
-    if (event.key === 'Tab') {
-      setExportOpen(false)
-      return
-    }
-    const items = [...event.currentTarget.querySelectorAll('[role="menuitem"]')]
-    const currentIndex = items.indexOf(document.activeElement)
-    if (event.key === 'ArrowDown') {
-      event.preventDefault()
-      items[(currentIndex + 1) % items.length]?.focus()
-    } else if (event.key === 'ArrowUp') {
-      event.preventDefault()
-      items[(currentIndex - 1 + items.length) % items.length]?.focus()
-    } else if (event.key === 'Home') {
-      event.preventDefault()
-      items[0]?.focus()
-    } else if (event.key === 'End') {
-      event.preventDefault()
-      items[items.length - 1]?.focus()
-    }
-  }
-
   const handleExport = useCallback(async (format) => {
     if (exportDisabled || exportingFormat) return
-    setExportOpen(false)
     // The chosen item unmounts with the menu; the busy Export button keeps focus.
-    exportButtonRef.current?.focus()
+    closeExportMenu({ restoreFocus: true })
     setExportError(null)
     setExportingFormat(format)
     try {
@@ -383,7 +337,7 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
     } finally {
       setExportingFormat(null)
     }
-  }, [exportDisabled, exportingFormat, pair, filter, cycleFilter, sortField, sortDir, settledIdSearch, fromDate, toDate, exchange])
+  }, [exportDisabled, exportingFormat, pair, filter, cycleFilter, sortField, sortDir, settledIdSearch, fromDate, toDate, exchange, closeExportMenu])
 
   // The typed ID counts too, so Reset appears before the debounce settles.
   const hasActiveFilters = filter !== 'all' || cycleFilter !== 'all' || Boolean(idSearch.trim()) || Boolean(settledIdSearch) || Boolean(fromDate) || Boolean(toDate)
@@ -653,7 +607,7 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
             <LoadingState as="span" message="Updating..." className="text-xs" />
           )}
           <span className="tabular-nums whitespace-nowrap">{pageInfo.total} transactions</span>
-          <div ref={exportMenuRef} className="relative">
+          <div ref={exportMenuContainerRef} className="relative">
             <Button
               variant="secondary"
               size="compact-xs"
@@ -664,7 +618,8 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
               loadingLabel={exportingFormat ? `Exporting ${exportingFormat.toUpperCase()}…` : undefined}
               disabled={exportUnavailable}
               aria-disabled={reloading}
-              onClick={() => setExportOpen(open => !open)}
+              onClick={toggleExportMenu}
+              onKeyDown={handleExportButtonKeyDown}
               className="gap-1.5 border border-blue-500/40 text-blue-300"
             >
               <span>Export</span>
@@ -672,6 +627,7 @@ function TransactionsRegime({ exchange = 'coinbase', pair, productId }) {
             </Button>
             {exportMenuVisible && (
               <div
+                ref={exportMenuRef}
                 role="menu"
                 aria-label="Export transactions"
                 onKeyDown={handleExportMenuKeyDown}

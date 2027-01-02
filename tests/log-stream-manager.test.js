@@ -307,9 +307,71 @@ describe('log stream subscription', () => {
     assert.deepEqual(socket.lines(), ['old', 'new'], 'the first stream sends nothing');
     assert.equal([...registry.entries()].length, 1);
   });
+
+  it('echoes subscriptionId on subscribed, batch, terminal, and unsubscribed events', async (t) => {
+    const { socket, connect, outFile, until } = setup(t);
+    fs.writeFileSync(outFile, 'hello\n');
+    socket.trigger('logs:subscribe', { processName: NAME, lines: 10, subscriptionId: 7 });
+    assert.deepEqual(socket.payloads('logs:subscribed'), [{ processName: NAME, subscriptionId: 7 }]);
+    await until(() => socket.lines().length === 1);
+    const [batch] = socket.payloads('logs:batch');
+    assert.equal(batch.processName, NAME);
+    assert.equal(batch.subscriptionId, 7);
+
+    socket.trigger('logs:unsubscribe', { processName: NAME, subscriptionId: 7 });
+    assert.deepEqual(socket.payloads('logs:unsubscribed'), [{ processName: NAME, subscriptionId: 7 }]);
+
+    // Terminal error also echoes subscriptionId.
+    fs.rmSync(outFile);
+    fs.mkdirSync(outFile);
+    const errSocket = connect('s-err');
+    errSocket.trigger('logs:subscribe', { processName: NAME, subscriptionId: 'sub-9' });
+    await until(() => errSocket.payloads('logs:terminal').length === 1);
+    assert.deepEqual(errSocket.payloads('logs:terminal'), [
+      { processName: NAME, subscriptionId: 'sub-9', reason: 'error', message: 'cannot read the log files (EISDIR)' },
+    ]);
+  });
+
+  it('ignores a delayed logs:unsubscribe with an older subscriptionId and stops only on matching or omitted token', async (t) => {
+    const { socket, registry, outFile, until, morePolls } = setup(t);
+    fs.writeFileSync(outFile, 'first\n');
+    socket.trigger('logs:subscribe', { processName: NAME, subscriptionId: 1 });
+    socket.trigger('logs:subscribe', { processName: NAME, subscriptionId: 2 });
+    const active = registry.get('s1');
+    assert.equal(active?.subscriptionId, 2);
+
+    // Delayed unsubscribe for token 1 must not stop token 2.
+    socket.trigger('logs:unsubscribe', { processName: NAME, subscriptionId: 1 });
+    assert.equal(registry.get('s1'), active);
+    assert.deepEqual(socket.payloads('logs:unsubscribed'), []);
+
+    await until(() => socket.lines().length === 1);
+    fs.appendFileSync(outFile, 'still-alive\n');
+    await until(() => socket.lines().length === 2);
+    assert.deepEqual(socket.lines(), ['first', 'still-alive']);
+
+    // Matching subscriptionId stops the stream and echoes processName + subscriptionId.
+    socket.trigger('logs:unsubscribe', { processName: NAME, subscriptionId: 2 });
+    assert.equal(registry.get('s1'), undefined);
+    assert.deepEqual(socket.payloads('logs:unsubscribed'), [{ processName: NAME, subscriptionId: 2 }]);
+
+    // Legacy unsubscribe without subscriptionId still stops a tokenized stream.
+    socket.trigger('logs:subscribe', { processName: NAME, subscriptionId: 3 });
+    socket.trigger('logs:unsubscribe');
+    assert.equal(registry.get('s1'), undefined);
+    assert.deepEqual(socket.payloads('logs:unsubscribed').at(-1), { processName: NAME, subscriptionId: 3 });
+    await morePolls();
+  });
 });
 
 describe('log flush (#451)', () => {
+  it('echoes requestId on logs:flushed when provided', (t) => {
+    const { socket, outFile } = setup(t);
+    fs.writeFileSync(outFile, 'old\n');
+    socket.trigger('logs:flush', { processName: NAME, requestId: 42 });
+    assert.deepEqual(socket.payloads('logs:flushed'), [{ processName: NAME, requestId: 42, success: true }]);
+  });
+
   it('empties both files and reports one success; a missing file is fine', (t) => {
     const { socket, outFile, errorFile } = setup(t);
     fs.writeFileSync(outFile, 'old\n');
@@ -382,6 +444,62 @@ describe('log request validation', () => {
       assert.doesNotThrow(() => socket.trigger('logs:subscribe', { processName: NAME, lines }));
       assert.equal(registry.get('s1'), active);
       assert.equal(socket.emitted.at(-1).event, 'logs:error');
+    });
+  }
+
+  it('includes operation, processName, and correlation token on logs:error payloads', (t) => {
+    const { socket } = setup(t);
+    socket.trigger('logs:subscribe', { processName: 'not-allowed', subscriptionId: 11 });
+    socket.trigger('logs:subscribe', { processName: NAME, lines: null, subscriptionId: 12 });
+    socket.trigger('logs:flush', { processName: 'not-allowed', requestId: 21 });
+    socket.trigger('logs:flush', { processName: 123, requestId: 22 });
+
+    assert.deepEqual(socket.payloads('logs:error'), [
+      { error: 'Invalid process: not-allowed', operation: 'subscribe', processName: 'not-allowed', subscriptionId: 11 },
+      { error: 'Invalid log request: lines must be a number or string', operation: 'subscribe', processName: NAME, subscriptionId: 12 },
+      { error: 'Invalid process: not-allowed', operation: 'flush', processName: 'not-allowed', requestId: 21 },
+      { error: 'Invalid log request: processName must be a string', operation: 'flush', requestId: 22 },
+    ]);
+  });
+
+  for (const [label, badToken] of [
+    ['null', null],
+    ['{}', {}],
+    ['{toString:7}', { toString: 7 }],
+    ['[]', []],
+    ['true', true],
+    ['empty string', ''],
+    ['NaN', Number.NaN],
+    ['Infinity', Number.POSITIVE_INFINITY],
+  ]) {
+    it(`safely rejects untrusted token ${label} without throwing or stopping an active stream`, (t) => {
+      const { socket, registry } = setup(t);
+      socket.trigger('logs:subscribe', { processName: NAME, subscriptionId: 1 });
+      const active = registry.get('s1');
+
+      assert.doesNotThrow(() => socket.trigger('logs:subscribe', { processName: NAME, subscriptionId: badToken }));
+      assert.equal(registry.get('s1'), active);
+      assert.equal(socket.emitted.at(-1).event, 'logs:error');
+      assert.equal(socket.emitted.at(-1).payload.operation, 'subscribe');
+      assert.equal(socket.emitted.at(-1).payload.subscriptionId, undefined);
+
+      assert.doesNotThrow(() => socket.trigger('logs:flush', { processName: NAME, requestId: badToken }));
+      assert.equal(socket.emitted.at(-1).event, 'logs:error');
+      assert.equal(socket.emitted.at(-1).payload.operation, 'flush');
+      assert.equal(socket.emitted.at(-1).payload.requestId, undefined);
+
+      assert.doesNotThrow(() => socket.trigger('logs:unsubscribe', { subscriptionId: badToken }));
+      assert.equal(registry.get('s1'), active);
+    });
+  }
+
+  for (const badUnsub of [123, 'bad', true, []]) {
+    it(`safely ignores non-object logs:unsubscribe payload ${JSON.stringify(badUnsub)}`, (t) => {
+      const { socket, registry } = setup(t);
+      socket.trigger('logs:subscribe', { processName: NAME, subscriptionId: 1 });
+      const active = registry.get('s1');
+      assert.doesNotThrow(() => socket.trigger('logs:unsubscribe', badUnsub));
+      assert.equal(registry.get('s1'), active);
     });
   }
 });

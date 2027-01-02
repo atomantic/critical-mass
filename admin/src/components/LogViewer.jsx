@@ -10,6 +10,7 @@ import SegmentedControl from './ui/SegmentedControl'
 import StatusAlert from './ui/StatusAlert'
 import { memo, useState, useEffect, useLayoutEffect, useRef, useId, useMemo, useCallback, useDeferredValue } from 'react'
 import { useLogStream } from '../hooks/useLogStream'
+import { useActionMenu } from '../hooks/useActionMenu'
 import useMinWidth from '../hooks/useMinWidth'
 import { useToast } from './useToast'
 import { flushResultToast } from '../utils/flushResult.mjs'
@@ -187,7 +188,16 @@ export default function LogViewer({ processName, exchange, pair, engineOffline }
   const [scrollPaused, setScrollPaused] = useState(false)
   const [anchorEvicted, setAnchorEvicted] = useState(false)
   const [fullscreen, setFullscreen] = useState(false)
-  const [moreMenuOpen, setMoreMenuOpen] = useState(false)
+  const {
+    isOpen: moreMenuOpen,
+    close: closeMoreMenu,
+    toggle: toggleMoreMenu,
+    containerRef: moreMenuContainerRef,
+    triggerRef: moreMenuButtonRef,
+    menuRef: moreMenuRef,
+    handleTriggerKeyDown: handleMoreButtonKeyDown,
+    handleMenuKeyDown: handleMoreMenuKeyDown,
+  } = useActionMenu()
   const [confirmFlushProcess, setConfirmFlushProcess] = useState(null)
   const [scrollTop, setScrollTop] = useState(0)
   const [scrollAnchor, setScrollAnchor] = useState(null)
@@ -255,10 +265,6 @@ export default function LogViewer({ processName, exchange, pair, engineOffline }
   const feedbackIdRef = useRef(0)
   const fullscreenButtonRef = useRef(null)
   const controlsToggleRef = useRef(null)
-  const moreMenuContainerRef = useRef(null)
-  const moreMenuButtonRef = useRef(null)
-  const moreMenuRef = useRef(null)
-  const pendingMenuFocusRef = useRef(null)
   const wasFullscreenRef = useRef(false)
 
   const deferredSearchQuery = useDeferredValue(searchQuery)
@@ -516,42 +522,8 @@ export default function LogViewer({ processName, exchange, pair, engineOffline }
     setScrollTop(0)
     setScrollAnchor(null)
     setInlineFeedback(null)
-    setMoreMenuOpen(false)
-  }, [processName])
-
-  // Manage keyboard focus, Escape dismissal, and outside-click dismissal for the More overflow menu.
-  useEffect(() => {
-    if (!moreMenuOpen) return undefined
-    const focusTarget = pendingMenuFocusRef.current ?? 'first'
-    pendingMenuFocusRef.current = null
-    const items = moreMenuRef.current
-      ? [...moreMenuRef.current.querySelectorAll('[role="menuitem"]')]
-      : []
-    if (items.length > 0) {
-      const target = focusTarget === 'last' ? items[items.length - 1] : items[0]
-      target?.focus()
-    }
-
-    const handlePointerDown = (event) => {
-      if (moreMenuContainerRef.current && !moreMenuContainerRef.current.contains(event.target)) {
-        setMoreMenuOpen(false)
-      }
-    }
-    const handleKeyDown = (event) => {
-      if (event.key === 'Escape') {
-        event.preventDefault()
-        event.stopPropagation()
-        setMoreMenuOpen(false)
-        moreMenuButtonRef.current?.focus()
-      }
-    }
-    document.addEventListener('pointerdown', handlePointerDown)
-    document.addEventListener('keydown', handleKeyDown, true)
-    return () => {
-      document.removeEventListener('pointerdown', handlePointerDown)
-      document.removeEventListener('keydown', handleKeyDown, true)
-    }
-  }, [moreMenuOpen])
+    closeMoreMenu()
+  }, [processName, closeMoreMenu])
 
   // Cancel any pending scroll rAF and disconnect the wrapped-row ResizeObserver on unmount.
   useEffect(() => () => {
@@ -1190,41 +1162,9 @@ export default function LogViewer({ processName, exchange, pair, engineOffline }
     setConfirmFlushProcess(null)
     flush()
   }
-  const handleMoreButtonKeyDown = (event) => {
-    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-      event.preventDefault()
-      pendingMenuFocusRef.current = event.key === 'ArrowUp' ? 'last' : 'first'
-      setMoreMenuOpen(true)
-    }
-  }
-  const handleMoreMenuKeyDown = (event) => {
-    if (event.key === 'Tab') {
-      setMoreMenuOpen(false)
-      return
-    }
-    const items = moreMenuRef.current
-      ? [...moreMenuRef.current.querySelectorAll('[role="menuitem"]')]
-      : []
-    if (items.length === 0) return
-    const currentIndex = items.indexOf(document.activeElement)
-    if (event.key === 'ArrowDown') {
-      event.preventDefault()
-      items[(currentIndex + 1) % items.length]?.focus()
-    } else if (event.key === 'ArrowUp') {
-      event.preventDefault()
-      items[(currentIndex - 1 + items.length) % items.length]?.focus()
-    } else if (event.key === 'Home') {
-      event.preventDefault()
-      items[0]?.focus()
-    } else if (event.key === 'End') {
-      event.preventDefault()
-      items[items.length - 1]?.focus()
-    }
-  }
   const handleOpenDeleteLogs = () => {
     if (flushDisabled) return
-    moreMenuButtonRef.current?.focus()
-    setMoreMenuOpen(false)
+    closeMoreMenu({ restoreFocus: true })
     setConfirmFlushProcess(processName)
   }
   const logRegionLabel = exchangeLabel
@@ -1356,7 +1296,7 @@ export default function LogViewer({ processName, exchange, pair, engineOffline }
       ref={fullscreen ? undefined : fullscreenButtonRef}
       data-dialog-initial-focus={fullscreen ? '' : undefined}
       onClick={() => {
-        setMoreMenuOpen(false)
+        closeMoreMenu()
         setFullscreen(!fullscreen)
       }}
       variant="secondary"
@@ -1420,10 +1360,7 @@ export default function LogViewer({ processName, exchange, pair, engineOffline }
       <Button
         ref={moreMenuButtonRef}
         id={moreMenuButtonId}
-        onClick={() => {
-          pendingMenuFocusRef.current = 'first'
-          setMoreMenuOpen((prev) => !prev)
-        }}
+        onClick={toggleMoreMenu}
         onKeyDown={handleMoreButtonKeyDown}
         aria-haspopup="menu"
         aria-expanded={moreMenuOpen}
@@ -1510,7 +1447,7 @@ export default function LogViewer({ processName, exchange, pair, engineOffline }
                 <Button
                   ref={controlsToggleRef}
                   onClick={() => {
-                    setMoreMenuOpen(false)
+                    closeMoreMenu()
                     setMobileControlsOpen((prev) => !prev)
                   }}
                   aria-expanded={mobileControlsOpen}

@@ -30,7 +30,7 @@ export function interpolateRegimeFieldText(text, field, { baseCurrency, quoteCur
  * @param {{ type?: string, hint?: string, input?: string, min?: number, max?: number, exclusiveMin?: boolean, allowZero?: boolean }} field
  * @returns {string}
  */
-export function boundsHint(field) {
+function boundsHint(field) {
   if (field.type !== 'number') return ''
   if (field.hint?.includes('{min') && field.hint.includes('{max')) return ''
   // Duration boxes take seconds or minutes, so their bounds carry units. The
