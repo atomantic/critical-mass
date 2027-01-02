@@ -424,4 +424,154 @@ describe('evaluateRoute', () => {
     const venueRoute = analysis.routes.find((r) => r.buy === 'BTC-USDC' && r.sell === 'BTC-USD');
     assert.deepEqual(venueRoute, route);
   });
+
+  it('falls back to full size scan when a leg book is unsorted (violates monotonicity)', () => {
+    const parityPlan = planVenue({
+      markets: [market('BTC-USD', 'BTC', 'USD'), market('BTC-USDC', 'BTC', 'USDC')],
+      quoteCurrencies: ['USD', 'USDC'],
+      parity: [['USDC', 'USD']],
+    });
+
+    // Unsorted asks: tiny expensive level ($525) hides a deep cheap level behind it.
+    // $100 and $250 are unprofitable; larger tiers eat into the 95,000 level and profit.
+    const unsortedAsksRoute = evaluateRoute({
+      plan: parityPlan,
+      buy: 'BTC-USDC',
+      sell: 'BTC-USD',
+      books: {
+        'BTC-USDC': { bids: [[94_000, 10]], asks: [[105_000, 0.005], [95_000, 100]] },
+        'BTC-USD': { bids: [[100_000, 100]], asks: [[100_010, 100]] },
+      },
+      feeBps: 40,
+      notionalUsd: 1000,
+    });
+    assert.ok(unsortedAsksRoute.best !== null && unsortedAsksRoute.best.profitUsd > 0);
+    assert.equal(unsortedAsksRoute.largestProfitableUsd, 1_000_000);
+
+    // Unsorted bids: tiny cheap top bid hides a deep high bid behind it.
+    const unsortedBidsRoute = evaluateRoute({
+      plan: parityPlan,
+      buy: 'BTC-USDC',
+      sell: 'BTC-USD',
+      books: {
+        'BTC-USDC': { bids: [[99_990, 100]], asks: [[100_000, 100]] },
+        'BTC-USD': { bids: [[95_000, 0.005], [105_000, 100]], asks: [[106_000, 100]] },
+      },
+      feeBps: 40,
+      notionalUsd: 1000,
+    });
+    assert.ok(unsortedBidsRoute.best !== null && unsortedBidsRoute.best.profitUsd > 0);
+    assert.equal(unsortedBidsRoute.largestProfitableUsd, 1_000_000);
+  });
+
+  it('matches full-scan semantics and preserves rate monotonicity across randomized staircase and duplicate-level books', () => {
+    let seed = 0x5eed1234;
+    const rand = () => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      return seed / 0x100000000;
+    };
+    const makeLevels = (basePrice, side, count, baseSize) => {
+      /** @type {import('../src/arbitrage/book-math').BookLevel[]} */
+      const levels = [];
+      let price = basePrice;
+      for (let i = 0; i < count; i += 1) {
+        // Mix staircase jumps and duplicate price levels.
+        const step = i === 0 || rand() < 0.3 ? 0 : (0.0005 + rand() * 0.04) * basePrice;
+        price = side === 'bids' ? Math.max(0.01, price - step) : price + step;
+        const size = baseSize * (0.02 + rand() * 4);
+        levels.push([Number(price.toFixed(6)), Number(size.toFixed(6))]);
+      }
+      return levels;
+    };
+    const round2 = (v) => Number(v.toFixed(2));
+    const round1 = (v) => Number(v.toFixed(1));
+    const sizeGrid = [100, 250, 500, 1_000, 2_500, 5_000, 10_000, 25_000, 50_000, 100_000];
+    const buyMarket = plan.assetMarkets.find((m) => m.symbol === 'XXBTZCAD');
+    const sellMarket = plan.assetMarkets.find((m) => m.symbol === 'XXBTZUSD');
+    const legs = [
+      ...plan.paths[buyMarket.quote],
+      { market: buyMarket, from: buyMarket.quote, to: plan.asset },
+      { market: sellMarket, from: plan.asset, to: sellMarket.quote },
+    ];
+
+    for (let trial = 0; trial < 60; trial += 1) {
+      const fxBid = 1.35 + rand() * 0.1;
+      const cadAsk = 80_000 + rand() * 65_000;
+      const usdBid = 85_000 + rand() * 20_000;
+      /** @type {Record<string, import('../src/arbitrage/book-math').Book>} */
+      const books = {
+        ZUSDZCAD: {
+          bids: makeLevels(fxBid, 'bids', 5, 50_000),
+          asks: makeLevels(fxBid * 1.001, 'asks', 5, 50_000),
+        },
+        XXBTZCAD: {
+          bids: makeLevels(cadAsk * 0.998, 'bids', 6, 0.4),
+          asks: makeLevels(cadAsk, 'asks', 6, 0.4),
+        },
+        XXBTZUSD: {
+          bids: makeLevels(usdBid, 'bids', 6, 0.4),
+          asks: makeLevels(usdBid * 1.002, 'asks', 6, 0.4),
+        },
+        XBTUSDT: deep(96_000, 0.001, 5),
+        USDTZUSD: deep(1, 0.0001, 10_000_000),
+      };
+      const feeBps = [0, 10, 40][trial % 3];
+      const minEdgeBps = [0, 5, 50][trial % 3];
+      const minAlertNotionalUsd = [0, 750, 5_000][trial % 3];
+      const sizes = minAlertNotionalUsd > 0
+        ? [...new Set([...sizeGrid, minAlertNotionalUsd])].sort((a, b) => a - b)
+        : sizeGrid;
+
+      // Reference full scan without early break on unprofitability; also verifies monotonicity.
+      let refBest = null;
+      let refAlertBest = null;
+      let refLargest = null;
+      let prevRate = Infinity;
+      let prevNetBps = Infinity;
+      for (const size of sizes) {
+        let cur = size;
+        let exhausted = false;
+        for (const leg of legs) {
+          const r = convertThroughBook(cur, leg.from, leg.market, books[leg.market.symbol], leg.market.synthetic ? 0 : feeBps);
+          if (!r) { cur = 0; break; }
+          if (r.exhausted) exhausted = true;
+          cur = r.out;
+        }
+        if (!(cur > 0) || exhausted) break;
+        const rate = cur / size;
+        const netBps = round1(((cur - size) / size) * 10_000);
+        const profitUsd = round2(cur - size);
+        assert.ok(rate <= prevRate + 1e-12, `trial ${trial} size ${size}: rate ${rate} > ${prevRate}`);
+        assert.ok(netBps <= prevNetBps, `trial ${trial} size ${size}: netBps ${netBps} > ${prevNetBps}`);
+        prevRate = rate;
+        prevNetBps = netBps;
+        if (netBps < minEdgeBps || profitUsd <= 0) continue;
+        const q = { notionalUsd: size, netBps, profitUsd, exhausted: false };
+        refLargest = size;
+        if (!refBest || q.profitUsd > refBest.profitUsd) refBest = q;
+        if (size >= minAlertNotionalUsd && (!refAlertBest || q.profitUsd > refAlertBest.profitUsd)) refAlertBest = q;
+      }
+
+      const route = evaluateRoute({
+        plan,
+        buy: 'XXBTZCAD',
+        sell: 'XXBTZUSD',
+        books,
+        feeBps,
+        notionalUsd: 1000,
+        sizeGridUsd: sizeGrid,
+        minEdgeBps,
+        minAlertNotionalUsd,
+      });
+      assert.deepEqual(route.best, refBest, `trial ${trial} best mismatch`);
+      assert.equal(route.largestProfitableUsd, refLargest, `trial ${trial} largestProfitableUsd mismatch`);
+      if (refAlertBest === null) {
+        assert.equal(route.alertBest, null, `trial ${trial} alertBest should be null`);
+      } else {
+        assert.equal(route.alertBest.notionalUsd, refAlertBest.notionalUsd, `trial ${trial} alertBest notional mismatch`);
+        assert.equal(route.alertBest.profitUsd, refAlertBest.profitUsd, `trial ${trial} alertBest profit mismatch`);
+        assert.equal(route.alertBest.netBps, refAlertBest.netBps, `trial ${trial} alertBest netBps mismatch`);
+      }
+    }
+  });
 });
