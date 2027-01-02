@@ -263,6 +263,52 @@ const setBoundedPeekCache = (stateFile, entry) => {
 };
 
 /**
+ * Check `peekCache` for a matching stat signature. Refreshes LRU order on a
+ * hit (including cleared `state: null` entries) and evicts missing or stale
+ * entries.
+ * @param {string} stateFile
+ * @param {string|null} signature
+ * @returns {{hit: true, state: ExchangeDryRunState|null} | {hit: false, state: null}}
+ */
+const lookupPeekCache = (stateFile, signature) => {
+  if (signature === null) {
+    peekCache.delete(stateFile);
+    return { hit: true, state: null };
+  }
+  const cached = peekCache.get(stateFile);
+  if (cached && cached.signature === signature) {
+    setBoundedPeekCache(stateFile, cached);
+    return { hit: true, state: cached.state };
+  }
+  peekCache.delete(stateFile);
+  return { hit: false, state: null };
+};
+
+/**
+ * Parse raw dry-run state JSON for `peekState` / `peekStateAsync`, validate
+ * `STATE_VERSION`, and cache valid envelopes (including cleared `state: null`).
+ * Corrupt JSON or version mismatches return `null` without caching, logging,
+ * or quarantining.
+ * @param {string} stateFile
+ * @param {string} signature
+ * @param {string} text
+ * @returns {ExchangeDryRunState|null}
+ */
+const parseAndCachePeekState = (stateFile, signature, text) => {
+  /** @type {FundStateFile} */
+  let payload;
+  try {
+    payload = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  if (payload?.version !== STATE_VERSION) return null;
+  const state = payload.state ?? null;
+  setBoundedPeekCache(stateFile, { signature, state });
+  return state;
+};
+
+/**
  * Read-only view of a fund's saved state for status display (#2648). Unlike
  * `loadState` it never quarantines or logs, and re-parses only when the file
  * changed, so the once-a-second stopped status stream stays cheap. The returned
@@ -274,26 +320,15 @@ const setBoundedPeekCache = (stateFile, entry) => {
 const peekState = (exchange, pair) => {
   const stateFile = getStateFile(exchange, pair);
   const signature = statSignature(stateFile);
-  if (signature === null) {
-    peekCache.delete(stateFile);
-    return null;
-  }
-  const cached = peekCache.get(stateFile);
-  if (cached && cached.signature === signature) {
-    setBoundedPeekCache(stateFile, cached);
-    return cached.state;
-  }
-  peekCache.delete(stateFile);
-  let payload;
+  const cached = lookupPeekCache(stateFile, signature);
+  if (cached.hit || signature === null) return cached.state;
+  let text;
   try {
-    payload = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
+    text = fs.readFileSync(stateFile, 'utf8');
   } catch {
     return null;
   }
-  if (payload?.version !== STATE_VERSION) return null;
-  const state = payload.state ?? null;
-  setBoundedPeekCache(stateFile, { signature, state });
-  return state;
+  return parseAndCachePeekState(stateFile, signature, text);
 };
 
 /**
@@ -307,26 +342,15 @@ const peekState = (exchange, pair) => {
 const peekStateAsync = async (exchange, pair) => {
   const stateFile = getStateFile(exchange, pair);
   const signature = await statSignatureAsync(stateFile);
-  if (signature === null) {
-    peekCache.delete(stateFile);
-    return null;
-  }
-  const cached = peekCache.get(stateFile);
-  if (cached && cached.signature === signature) {
-    setBoundedPeekCache(stateFile, cached);
-    return cached.state;
-  }
-  peekCache.delete(stateFile);
-  let payload;
+  const cached = lookupPeekCache(stateFile, signature);
+  if (cached.hit || signature === null) return cached.state;
+  let text;
   try {
-    payload = JSON.parse(await fs.promises.readFile(stateFile, 'utf8'));
+    text = await fs.promises.readFile(stateFile, 'utf8');
   } catch {
     return null;
   }
-  if (payload?.version !== STATE_VERSION) return null;
-  const state = payload.state ?? null;
-  setBoundedPeekCache(stateFile, { signature, state });
-  return state;
+  return parseAndCachePeekState(stateFile, signature, text);
 };
 
 /**
