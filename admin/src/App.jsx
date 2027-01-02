@@ -26,7 +26,7 @@ import {
   routePaths, ConfigEditor, TransactionsRegime,
   Overview, ExchangeKeysPage, KeysConfig, NotificationsConfig, AggressivenessPresets,
   BackupRestore, RegimeDashboard, Systems, AIProviders, LogViewer, GatewayAccess, UpDownDashboard,
-  ScorecardAnalysis, SentinelDashboard, ArbitrageDashboard,
+  SentinelDashboard, ArbitrageDashboard,
 } from './routeChunks'
 import { buildExchangeKeysPath, RESUME_ADD_FUND } from './utils/setupReturn.mjs'
 import { clearAddFundDraft, consumeAddFundDraft } from './utils/addFundDraft.mjs'
@@ -53,6 +53,15 @@ const fundPageTitles = [
   [routePaths.logs, 'Engine Logs'],
 ]
 
+function UpDownAnalysisRedirect() {
+  const { search } = useLocation()
+  const incoming = new URLSearchParams(search)
+  const next = new URLSearchParams({ tab: 'analysis' })
+  const range = incoming.get('range')
+  if (range && range !== '7d') next.set('range', range)
+  return <Navigate to={`${routePaths.updown}?${next.toString()}`} replace />
+}
+
 const globalRoutes = [
   { path: routePaths.overview, render: props => <Overview {...props} /> },
   { path: routePaths.globalKeys, render: props => <ExchangeKeysPage funds={props.funds} onSave={props.refreshFunds} /> },
@@ -62,7 +71,7 @@ const globalRoutes = [
   { path: routePaths.backups, Page: BackupRestore },
   { path: routePaths.systems, Page: Systems },
   { path: routePaths.ai, Page: AIProviders },
-  { path: routePaths.updownAnalysis, Page: ScorecardAnalysis },
+  { path: routePaths.updownAnalysis, Page: UpDownAnalysisRedirect },
   { path: routePaths.updown, Page: UpDownDashboard },
   { path: routePaths.sentinel, render: props => <SentinelDashboard funds={props.funds} /> },
   { path: routePaths.arbitrage, render: props => <ArbitrageDashboard funds={props.funds} /> },

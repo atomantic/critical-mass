@@ -10,9 +10,9 @@ import ServiceStatusBar from '../ui/ServiceStatusBar'
 import WorkspaceTabs from '../ui/WorkspaceTabs'
 import useServiceAction from '../../hooks/useServiceAction'
 import { useQueryTab } from '../../hooks/useQueryTab'
-import { memo, useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback, useSyncExternalStore } from 'react'
-import { Link } from '../../lib/router'
-import { Play, Square, Volume2, VolumeX, BarChart3 } from '../icons'
+import { memo, Suspense, useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback, useSyncExternalStore } from 'react'
+import { Play, Square, Volume2, VolumeX } from '../icons'
+import { lazyRetry } from '../../lib/lazyRetry'
 import { useUpDownSocket } from '../../hooks/useUpDownSocket'
 import { useIndicatorSelector } from '../../hooks/useIndicatorSelector'
 import { shareStructure } from '../../utils/structuralShare.mjs'
@@ -136,7 +136,8 @@ const MarketStatus = memo(function MarketStatus({ connected, status, subscribe, 
   )
 })
 
-const UPDOWN_TAB_IDS = ['manual', 'signals']
+const UPDOWN_TAB_IDS = ['manual', 'analysis', 'signals']
+const ScorecardAnalysis = lazyRetry(() => import('./ScorecardAnalysis'))
 
 export default function UpDownDashboard() {
   const { connected, subscribeTicks, subscribeIndicators, getIndicators, signal, clearLive } = useUpDownSocket()
@@ -292,6 +293,7 @@ export default function UpDownDashboard() {
   const chartSource = Object.hasOwn(PRICE_SOURCE_LABELS, status?.priceSource ?? '') ? status.priceSource : null
   const updownTabs = useMemo(() => [
     { id: 'manual', label: 'Manual Trading' },
+    { id: 'analysis', label: 'Analysis' },
     {
       id: 'signals',
       label: 'Experimental Signals',
@@ -437,6 +439,20 @@ export default function UpDownDashboard() {
         </div>
       </div>
 
+      {activeTab === 'analysis' && (
+        <div
+          id="updown-tab-panel-analysis"
+          role="tabpanel"
+          aria-labelledby="updown-tab-analysis"
+        >
+          <PanelErrorBoundary title="Scorecard analysis" resetKeys={[status?.stateSource]} onRetry={fetchStatus}>
+            <Suspense fallback={<LoadingState message="Loading analysis..." className="flex items-center justify-center h-48" />}>
+              <ScorecardAnalysis embedded />
+            </Suspense>
+          </PanelErrorBoundary>
+        </div>
+      )}
+
       {activeTab === 'signals' && (
         <div
           id="updown-tab-panel-signals"
@@ -457,14 +473,6 @@ export default function UpDownDashboard() {
               {audioEnabled ? <Volume2 size={14} aria-hidden="true" /> : <VolumeX size={14} aria-hidden="true" />}
               <span>Paper-fill audio</span>
             </Button>
-            <Link
-              to="/updown/analysis"
-              className="flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-1.5 px-3 py-1.5 bg-gray-700 hover:bg-gray-600 rounded-sm text-xs font-medium text-gray-200 hover:text-white transition-colors"
-              title="Scorecard Analysis"
-            >
-              <BarChart3 size={14} aria-hidden="true" />
-              <span>Analysis</span>
-            </Link>
           </div>
 
           <p role="note" className="rounded-lg border border-amber-600/40 bg-amber-900/20 p-3 text-sm text-amber-200">

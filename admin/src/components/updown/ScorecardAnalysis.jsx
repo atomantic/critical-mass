@@ -5,9 +5,10 @@ import LoadingState from '../ui/LoadingState'
 import PageHeader from '../ui/PageHeader'
 import Button from '../ui/Button'
 import Card from '../ui/Card'
-import { useState, useId, useMemo } from 'react'
+import { useId, useMemo } from 'react'
 import { Link } from '../../lib/router'
 import { ArrowLeft, RefreshCw } from '../icons'
+import { useQueryTab } from '../../hooks/useQueryTab'
 import { CartesianChart } from '../charts/primitives/CartesianChart'
 import { BTC_TOOLTIP_STYLE } from '../charts/chartStyles'
 import { AXIS_TICK, GRID } from '../charts/chartUtils'
@@ -27,6 +28,8 @@ const RANGES = [
   { label: '7d', days: 7 },
   { label: '30d', days: 30 },
 ]
+const RANGE_IDS = RANGES.map(r => r.label)
+const DEFAULT_RANGE = '7d'
 const INDICATOR_COLORS = {
   rsi: '#fdba74', stochastic: '#67e8f9', macd: '#d8b4fe',
   bollinger: '#fde047', vwap: '#86efac', momentum: '#f9a8d4',
@@ -56,12 +59,13 @@ function formatHour(hour) {
   return `${parts[0].slice(5)} ${parts[1]}:00 UTC`
 }
 
-export default function ScorecardAnalysis() {
+export default function ScorecardAnalysis({ embedded = false } = {}) {
   const heatmapHeadingId = useId()
   const failurePatternsHeadingId = useId()
   const setupHeadingId = useId()
   const rangeId = useId()
-  const [range, setRange] = useState(7)
+  const [rangeKey, setRangeKey] = useQueryTab(RANGE_IDS, DEFAULT_RANGE, 'range')
+  const range = RANGES.find(r => r.label === rangeKey)?.days ?? 7
   const { data, loading, error, reload: fetchData } = useOwnedResource(options => {
     const to = new Date()
     const from = new Date(to.getTime() - range * 86400000)
@@ -164,48 +168,58 @@ export default function ScorecardAnalysis() {
     }
   }, [indicatorTrendRows, indicators, indicatorLabels])
 
+  const toolbarControls = (
+    <>
+      <div role="group" aria-labelledby={rangeId} className="flex items-center gap-2">
+        <span id={rangeId} className="sr-only">Analysis date range</span>
+        {RANGES.map(r => (
+          <Button
+            key={r.days}
+            onClick={() => setRangeKey(r.label)}
+            aria-pressed={range === r.days}
+            variant={range === r.days ? 'primary' : 'secondary'} size="compact-xs" className="font-medium"
+          >
+            {r.label}
+          </Button>
+        ))}
+      </div>
+      <Button
+        onClick={fetchData}
+        disabled={loading}
+        aria-label="Refresh scorecard analysis"
+        variant="secondary" size="icon"
+      >
+        <RefreshCw size={14} aria-hidden="true" className={loading ? 'animate-spin' : ''} />
+      </Button>
+    </>
+  )
+
   return (
     <div className="space-y-4">
-      {/* Header */}
-      <Card>
-        <div className="flex items-start gap-3">
-          <Link
-            to="/updown?tab=signals"
-            aria-label="Back to Experimental Signals"
-            className="flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-sm text-gray-400 hover:text-white focus-visible:outline-2 focus-visible:outline-blue-400 transition-colors"
-          >
-            <ArrowLeft size={18} />
-          </Link>
-          <PageHeader
-            className="flex-1"
-            title="Scorecard Analysis"
-            description={`Perp-long paper book + directional accuracy${priceSourceLabel ? ` · Price source: ${priceSourceLabel}` : ''}`}
-            actions={<>
-              <div role="group" aria-labelledby={rangeId} className="flex items-center gap-2">
-                <span id={rangeId} className="sr-only">Analysis date range</span>
-                {RANGES.map(r => (
-                  <Button
-                    key={r.days}
-                    onClick={() => setRange(r.days)}
-                    aria-pressed={range === r.days}
-                    variant={range === r.days ? 'primary' : 'secondary'} size="compact-xs" className="font-medium"
-                  >
-                    {r.label}
-                  </Button>
-                ))}
-              </div>
-              <Button
-                onClick={fetchData}
-                disabled={loading}
-                aria-label="Refresh scorecard analysis"
-                variant="secondary" size="icon"
-              >
-                <RefreshCw size={14} aria-hidden="true" className={loading ? 'animate-spin' : ''} />
-              </Button>
-            </>}
-          />
+      {/* Header / Toolbar */}
+      {embedded ? (
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          {toolbarControls}
         </div>
-      </Card>
+      ) : (
+        <Card>
+          <div className="flex items-start gap-3">
+            <Link
+              to="/updown?tab=signals"
+              aria-label="Back to Experimental Signals"
+              className="flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-sm text-gray-400 hover:text-white focus-visible:outline-2 focus-visible:outline-blue-400 transition-colors"
+            >
+              <ArrowLeft size={18} />
+            </Link>
+            <PageHeader
+              className="flex-1"
+              title="Scorecard Analysis"
+              description={`Perp-long paper book + directional accuracy${priceSourceLabel ? ` · Price source: ${priceSourceLabel}` : ''}`}
+              actions={toolbarControls}
+            />
+          </div>
+        </Card>
+      )}
 
       {error && data && (
         <RetryBanner
