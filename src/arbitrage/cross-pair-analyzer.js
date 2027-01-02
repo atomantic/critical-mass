@@ -202,15 +202,16 @@ const evaluateRoute = ({
     { market: sellMarket, from: asset, to: sellMarket.quote },
     ...reversePath(sellPath),
   ];
+  const formatQuote = (size, result) => ({
+    notionalUsd: size,
+    netBps: result.exhausted ? null : round(((result.out - size) / size) * 10_000, 1),
+    profitUsd: result.exhausted ? null : round(result.out - size),
+    exhausted: result.exhausted,
+  });
   const quote = (size, fee) => {
     const result = simulateLegs(size, legs, books, fee);
     if (!result || !(result.out > 0)) return null;
-    return {
-      notionalUsd: size,
-      netBps: result.exhausted ? null : round(((result.out - size) / size) * 10_000, 1),
-      profitUsd: result.exhausted ? null : round(result.out - size),
-      exhausted: result.exhausted,
-    };
+    return formatQuote(size, result);
   };
   const atNotional = quote(notionalUsd, feeBps);
   const gross = quote(notionalUsd, 0);
@@ -221,9 +222,14 @@ const evaluateRoute = ({
   let alertBest = null;
   let largestProfitableUsd = null;
   for (const size of alertSizes) {
-    const q = quote(size, feeBps);
-    if (!q || q.exhausted) break;
-    if (q.netBps < minEdgeBps || q.profitUsd <= 0) continue;
+    const result = simulateLegs(size, legs, books, feeBps);
+    if (!result || !(result.out > 0) || result.exhausted) break;
+    const q = formatQuote(size, result);
+    // Normalized books with flat proportional fees make result.out / size
+    // non-increasing in size, so once netBps misses minEdgeBps or unrounded
+    // output is non-profitable, no larger tier can recover.
+    if (q.netBps < minEdgeBps || result.out <= size) break;
+    if (q.profitUsd <= 0) continue;
     largestProfitableUsd = size;
     if (!best || q.profitUsd > best.profitUsd) best = q;
     if (size >= minAlertNotionalUsd && (!alertBest || q.profitUsd > alertBest.profitUsd)) alertBest = q;

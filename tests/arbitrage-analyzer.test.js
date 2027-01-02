@@ -273,4 +273,124 @@ describe('evaluateRoute', () => {
     assert.equal(evaluateRoute({ plan, buy: 'XXBTZCAD', sell: 'XXBTZUSD', books: { ...books, XXBTZCAD: { bids: [], asks: [] } } }), null);
     assert.equal(evaluateRoute({ plan, buy: 'XXBTZCAD', sell: 'XXBTZUSD', books: { ...books, ZUSDZCAD: { bids: [], asks: [] } } }), null);
   });
+
+  it('continues scanning larger tiers when tiny positive profit rounds to $0.00 at $100', () => {
+    const parityPlan = planVenue({
+      markets: [market('BTC-USD', 'BTC', 'USD'), market('BTC-USDC', 'BTC', 'USDC')],
+      quoteCurrencies: ['USD', 'USDC'],
+      parity: [['USDC', 'USD']],
+    });
+    /** @type {Record<string, import('../src/arbitrage/book-math').Book>} */
+    const books = {
+      // +0.4 bps gross/net: at $100 unrounded profit is $0.004 (rounds to $0.00),
+      // while at $1,000,000 profit is $40.00.
+      'BTC-USDC': { bids: [[99_999, 100]], asks: [[100_000, 100]] },
+      'BTC-USD': { bids: [[100_004, 100]], asks: [[100_005, 100]] },
+    };
+    const route = evaluateRoute({
+      plan: parityPlan,
+      buy: 'BTC-USDC',
+      sell: 'BTC-USD',
+      books,
+      feeBps: 0,
+      minEdgeBps: 0,
+    });
+    assert.deepEqual(route.best, { notionalUsd: 1_000_000, netBps: 0.4, profitUsd: 40, exhausted: false });
+    assert.equal(route.largestProfitableUsd, 1_000_000);
+  });
+
+  it('breaks early on thin-book exhaustion mid-grid and preserves the best executable tier', () => {
+    const parityPlan = planVenue({
+      markets: [market('BTC-USD', 'BTC', 'USD'), market('BTC-USDC', 'BTC', 'USDC')],
+      quoteCurrencies: ['USD', 'USDC'],
+      parity: [['USDC', 'USD']],
+    });
+    let askWalks = 0;
+    /** @type {import('../src/arbitrage/book-math').BookLevel[]} */
+    const thinAsks = [[100_000, 0.006]]; // $600 depth: fills $100, $250, $500; exhausts at $1,000
+    const origIter = thinAsks[Symbol.iterator].bind(thinAsks);
+    Object.defineProperty(thinAsks, Symbol.iterator, {
+      value() {
+        askWalks += 1;
+        return origIter();
+      },
+    });
+    /** @type {Record<string, import('../src/arbitrage/book-math').Book>} */
+    const books = {
+      'BTC-USDC': { bids: [[99_999, 10]], asks: thinAsks },
+      'BTC-USD': { bids: [[101_000, 10]], asks: [[101_010, 10]] },
+    };
+    const route = evaluateRoute({
+      plan: parityPlan,
+      buy: 'BTC-USDC',
+      sell: 'BTC-USD',
+      books,
+      feeBps: 0,
+      notionalUsd: 1000,
+    });
+    assert.equal(route.atNotional.exhausted, true);
+    assert.equal(route.best.notionalUsd, 500);
+    assert.equal(route.largestProfitableUsd, 500);
+    // 2 walks for atNotional/gross + 4 grid tiers ($100, $250, $500, $1000 exhausted) + 1 for alertBest grossBps
+    assert.equal(askWalks, 7);
+  });
+
+  it('breaks early on unprofitable routes instead of walking remaining size tiers', () => {
+    const parityPlan = planVenue({
+      markets: [market('BTC-USD', 'BTC', 'USD'), market('BTC-USDC', 'BTC', 'USDC')],
+      quoteCurrencies: ['USD', 'USDC'],
+      parity: [['USDC', 'USD']],
+    });
+    const countWalks = (/** @type {import('../src/arbitrage/book-math').BookLevel[]} */ levels) => {
+      let walks = 0;
+      const origIter = levels[Symbol.iterator].bind(levels);
+      Object.defineProperty(levels, Symbol.iterator, {
+        value() {
+          walks += 1;
+          return origIter();
+        },
+      });
+      return () => walks;
+    };
+
+    // Deep unprofitable books: without early break this would walk all 13 tiers (15 total walks).
+    /** @type {import('../src/arbitrage/book-math').BookLevel[]} */
+    const unprofitableAsks = [[100_000, 100]];
+    const getUnprofitableWalks = countWalks(unprofitableAsks);
+    const unprofitable = evaluateRoute({
+      plan: parityPlan,
+      buy: 'BTC-USDC',
+      sell: 'BTC-USD',
+      books: {
+        'BTC-USDC': { bids: [[99_990, 100]], asks: unprofitableAsks },
+        'BTC-USD': { bids: [[99_995, 100]], asks: [[100_005, 100]] },
+      },
+      feeBps: 40,
+      notionalUsd: 1000,
+    });
+    assert.equal(unprofitable.best, null);
+    assert.equal(unprofitable.largestProfitableUsd, null);
+    // 2 walks for atNotional/gross + 1 walk for the first size tier ($100) before breaking.
+    assert.equal(getUnprofitableWalks(), 3);
+
+    // Profitable at small sizes ($100, $250, $500) then slips below profitability at $1,000.
+    /** @type {import('../src/arbitrage/book-math').BookLevel[]} */
+    const slippingAsks = [[98_000, 0.0055], [105_000, 100]];
+    const getSlippingWalks = countWalks(slippingAsks);
+    const slipping = evaluateRoute({
+      plan: parityPlan,
+      buy: 'BTC-USDC',
+      sell: 'BTC-USD',
+      books: {
+        'BTC-USDC': { bids: [[97_990, 100]], asks: slippingAsks },
+        'BTC-USD': { bids: [[100_000, 100]], asks: [[100_010, 100]] },
+      },
+      feeBps: 40,
+      notionalUsd: 1000,
+    });
+    assert.equal(slipping.best.notionalUsd, 500);
+    assert.equal(slipping.largestProfitableUsd, 500);
+    // 2 walks for atNotional/gross + 4 grid tiers ($100, $250, $500, $1000 break) + 1 for alertBest grossBps.
+    assert.equal(getSlippingWalks(), 7);
+  });
 });
