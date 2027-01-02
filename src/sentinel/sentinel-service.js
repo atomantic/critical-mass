@@ -9,7 +9,7 @@
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { fetchAllFeeds, sanitizeLink, MAX_TITLE_LENGTH } = require('./feed-poller');
-const { classifyByKeywords, classifyByAI, resolveSeverity, sanitizeForTelegram } = require('./classifier');
+const { compileKeywordMatchers, classifyByKeywords, classifyByAI, resolveSeverity, sanitizeForTelegram } = require('./classifier');
 const { createContextLogger } = require('../logger');
 const { createPollMonitor } = require('../gateway/poll-monitor');
 const { tradeEvents } = require('../trade-events');
@@ -273,6 +273,7 @@ const createSentinelService = (io, deps) => {
     /** @type {Array<{item: Object, seenKey: string, keywordResult: Object, aiResult: Object|null}>} */
     const candidates = [];
     const pendingGuids = new Set();
+    let compiledKeywords = null;
     for (const item of items) {
       const seenKey = seenGuidKey(item.guid);
       if (seenGuids.has(seenKey) || pendingGuids.has(seenKey)) {
@@ -291,7 +292,8 @@ const createSentinelService = (io, deps) => {
       }
 
       pendingGuids.add(seenKey);
-      candidates.push({ item, seenKey, keywordResult: classifyByKeywords(item, config.keywords), aiResult: null });
+      compiledKeywords ??= compileKeywordMatchers(config.keywords);
+      candidates.push({ item, seenKey, keywordResult: classifyByKeywords(item, compiledKeywords), aiResult: null });
     }
 
     // Pass 2: classify all keyword matches concurrently under ONE deadline. Quota

@@ -85,31 +85,88 @@ const sanitizeForTelegram = (text, maxLen = 200) => {
     .slice(0, maxLen);
 };
 
+const COMPILED_KEYWORD_MATCHERS = Symbol('compiledKeywordMatchers');
+const KEYWORD_SEVERITIES = /** @type {const} */ (['critical', 'warning', 'info']);
+
 /**
- * Classify an item using keyword matching
- * @param {Object} item - Normalized feed item
- * @param {Object} [keywords] - Keyword config (critical/warning/info arrays)
- * @returns {{ severity: string, matchedKeywords: string[] } | null}
+ * @typedef {{ pattern: string, expression: RegExp }} CompiledKeywordMatcher
+ * @typedef {{ critical?: unknown[], warning?: unknown[], info?: unknown[], [severity: string]: unknown }} KeywordConfig
+ * @typedef {{
+ *   [COMPILED_KEYWORD_MATCHERS]: true,
+ *   critical: CompiledKeywordMatcher[],
+ *   warning: CompiledKeywordMatcher[],
+ *   info: CompiledKeywordMatcher[],
+ * }} CompiledKeywordMatchers
  */
-const classifyByKeywords = (item, keywords = SENTINEL_DEFAULTS.keywords) => {
-  const text = `${item.title} ${item.description}`.toLowerCase();
-  const matched = { critical: [], warning: [], info: [] };
+
+/**
+ * Check whether a value is a precompiled keyword matcher table created by compileKeywordMatchers.
+ * @param {unknown} value
+ * @returns {value is CompiledKeywordMatchers}
+ */
+const isCompiledKeywordMatchers = (value) => Boolean(
+  value && typeof value === 'object' && /** @type {Record<symbol, unknown>} */ (value)[COMPILED_KEYWORD_MATCHERS] === true,
+);
+
+/**
+ * Precompile keyword regex matchers grouped by severity so a poll batch can
+ * reuse them across all feed items without re-compiling per item.
+ * @param {KeywordConfig | CompiledKeywordMatchers | null} [keywords]
+ * @returns {CompiledKeywordMatchers}
+ */
+const compileKeywordMatchers = (keywords = SENTINEL_DEFAULTS.keywords) => {
+  if (isCompiledKeywordMatchers(keywords)) return keywords;
+
+  /** @type {CompiledKeywordMatchers} */
+  const compiled = {
+    [COMPILED_KEYWORD_MATCHERS]: true,
+    critical: [],
+    warning: [],
+    info: [],
+  };
+  if (!keywords || typeof keywords !== 'object') return compiled;
 
   for (const [severity, patterns] of Object.entries(keywords)) {
-    if (!Object.hasOwn(matched, severity) || !Array.isArray(patterns)) continue;
+    if (!Object.hasOwn(compiled, severity) || !Array.isArray(patterns)) continue;
     for (const pattern of patterns) {
       if (typeof pattern !== 'string' || !pattern.trim()) continue;
       const escaped = pattern.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       const expression = new RegExp(`${/^[a-z0-9]/i.test(pattern) ? '\\b' : ''}${escaped}${/[a-z0-9]$/i.test(pattern) ? '\\b' : ''}`, 'i');
-      if (expression.test(text)) {
-        matched[severity].push(pattern);
-      }
+      compiled[severity].push({ pattern, expression });
     }
   }
 
-  if (matched.critical.length > 0) return { severity: 'critical', matchedKeywords: matched.critical };
-  if (matched.warning.length > 0) return { severity: 'warning', matchedKeywords: matched.warning };
-  if (matched.info.length > 0) return { severity: 'info', matchedKeywords: matched.info };
+  return compiled;
+};
+
+const DEFAULT_COMPILED_KEYWORDS = compileKeywordMatchers(SENTINEL_DEFAULTS.keywords);
+
+/**
+ * Classify an item using keyword matching
+ * @param {{ title?: string, description?: string, [key: string]: unknown }} item - Normalized feed item
+ * @param {KeywordConfig | CompiledKeywordMatchers | null} [keywordsOrCompiled] - Keyword config or precompiled matchers
+ * @returns {{ severity: string, matchedKeywords: string[] } | null}
+ */
+const classifyByKeywords = (item, keywordsOrCompiled = SENTINEL_DEFAULTS.keywords) => {
+  const compiled = isCompiledKeywordMatchers(keywordsOrCompiled)
+    ? keywordsOrCompiled
+    : keywordsOrCompiled === SENTINEL_DEFAULTS.keywords
+      ? DEFAULT_COMPILED_KEYWORDS
+      : compileKeywordMatchers(keywordsOrCompiled);
+  const text = `${item.title} ${item.description}`.toLowerCase();
+
+  for (const severity of KEYWORD_SEVERITIES) {
+    /** @type {string[]} */
+    const matchedKeywords = [];
+    for (const { pattern, expression } of compiled[severity]) {
+      if (expression.test(text)) {
+        matchedKeywords.push(pattern);
+      }
+    }
+    if (matchedKeywords.length > 0) {
+      return { severity, matchedKeywords };
+    }
+  }
 
   return null;
 };
@@ -259,4 +316,12 @@ Return:
   }
 };
 
-module.exports = { classifyByKeywords, classifyByAI, resolveSeverity, sanitizeForTelegram, VALID_SEVERITIES, SEVERITY_RANK };
+module.exports = {
+  compileKeywordMatchers,
+  classifyByKeywords,
+  classifyByAI,
+  resolveSeverity,
+  sanitizeForTelegram,
+  VALID_SEVERITIES,
+  SEVERITY_RANK,
+};
