@@ -13,7 +13,8 @@ const VolumeRenderer = ({ data }) => {
   const { points, yScale } = usePriceChartCoordinates(data)
   if (!yScale || points.length < 2) return null
 
-  const width = Math.max(1, Math.abs(points[1].x - points[0].x) * 0.7)
+  const xGap = Math.abs(points[1].x - points[0].x)
+  const width = Math.min(Math.max(1, xGap * 0.7), xGap)
   const halfWidth = width / 2
   const usePattern = width >= 3
   const sellFill = usePattern ? `url(#${patternIds.sellVolume})` : colors.red
