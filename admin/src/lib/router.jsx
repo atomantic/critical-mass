@@ -3,7 +3,7 @@
 // useNavigate and useLocation. Export names match react-router-dom so call
 // sites only change their import path.
 import { Children, Fragment, isValidElement, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { RouterContext, useRouter, useNavigate, useLocation, scrollToRouteTarget } from './routerContext'
+import { RouterContext, useRouter, useNavigate, useLocation, scrollToRouteTarget, waitForRouteHashTarget } from './routerContext'
 import { matchPath, rankRoutes } from './routeMatching'
 import ConfirmDialog from '../components/ui/ConfirmDialog'
 
@@ -25,9 +25,14 @@ export function BrowserRouter({ children }) {
   const acceptedHistoryIndex = useRef(null)
   const currentPathname = useRef(location.pathname)
   const previousLocation = useRef(location)
+  const pendingHashCancel = useRef(null)
   const awaitingAnnouncement = useRef(false)
   const announcementFrame = useRef(null)
   const [pendingNavigation, setPendingNavigation] = useState(null)
+  const cancelPendingHash = useCallback(() => {
+    pendingHashCancel.current?.()
+    pendingHashCancel.current = null
+  }, [])
   const registerUnsavedChanges = useCallback(() => {
     const token = {}
     blockers.current.add(token)
@@ -68,20 +73,35 @@ export function BrowserRouter({ children }) {
     })
   }, [cancelPendingAnnouncement])
 
-  useEffect(() => cancelPendingAnnouncement, [cancelPendingAnnouncement])
+  useEffect(() => () => {
+    cancelPendingAnnouncement()
+    cancelPendingHash()
+  }, [cancelPendingAnnouncement, cancelPendingHash])
 
   useLayoutEffect(() => {
     const prev = previousLocation.current
     previousLocation.current = location
-    if (scrollCoordinators.current.size > 0) return
+    if (scrollCoordinators.current.size > 0) {
+      cancelPendingHash()
+      return
+    }
     const pathnameChanged = location.pathname !== prev.pathname
     const hashChanged = location.hash !== prev.hash
-    if (pathnameChanged) {
-      scrollToRouteTarget(location.hash, { resetToTop: true })
-    } else if (hashChanged && location.hash) {
-      scrollToRouteTarget(location.hash, { resetToTop: false })
+    if (pathnameChanged || hashChanged) {
+      cancelPendingHash()
     }
-  }, [location])
+    if (pathnameChanged) {
+      const scrolled = scrollToRouteTarget(location.hash, { resetToTop: true })
+      if (!scrolled && location.hash.length > 1) {
+        pendingHashCancel.current = waitForRouteHashTarget(location.hash)
+      }
+    } else if (hashChanged && location.hash) {
+      const scrolled = scrollToRouteTarget(location.hash, { resetToTop: false })
+      if (!scrolled && location.hash.length > 1) {
+        pendingHashCancel.current = waitForRouteHashTarget(location.hash)
+      }
+    }
+  }, [location, cancelPendingHash])
 
   useEffect(() => {
     const history = window.history

@@ -2,7 +2,7 @@ import React from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen, waitFor, cleanup as unmountRendered } from '@testing-library/react'
 import { BrowserRouter, Link, NavLink, Navigate, Route, Routes } from '../src/lib/router'
-import { RouterContext, useLocation, useNavigate, useUnsavedChanges } from '../src/lib/routerContext'
+import { RouterContext, useLocation, useNavigate, useUnsavedChanges, DEFAULT_HASH_TARGET_TIMEOUT_MS } from '../src/lib/routerContext'
 
 // Mirrors the shape of admin/src/App.jsx's route table, including its
 // declaration order: param routes are declared BEFORE the static
@@ -456,6 +456,116 @@ describe('admin router', () => {
       await waitFor(() => expect(currentPath()).toBe('/gateway'))
       expect(scrollTo).toHaveBeenCalledTimes(1)
       expect(scrollTo).toHaveBeenLastCalledWith({ top: 0, left: 0, behavior: 'instant' })
+    })
+
+    it('scrolls a lazy Suspense hash target into view once it mounts in standalone BrowserRouter', async () => {
+      const scrollTo = vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
+      const scrollIntoView = vi.fn()
+      const originalScrollIntoView = Element.prototype.scrollIntoView
+      Element.prototype.scrollIntoView = scrollIntoView
+
+      try {
+        const deferred = Promise.withResolvers()
+        const LazyDocs = React.lazy(() => deferred.promise.then(() => ({
+          default: () => <section id="lazy-target">Lazy target content</section>,
+        })))
+
+        function LazyHashApp() {
+          const [tick, setTick] = React.useState(0)
+          return (
+            <>
+              <React.Suspense fallback={<div>Loading route...</div>}>
+                <Routes>
+                  <Route path="/" element={<div>home</div>} />
+                  <Route path="/lazy" element={<LazyDocs />} />
+                </Routes>
+              </React.Suspense>
+              <Link to="/lazy#lazy-target">Go lazy hash</Link>
+              <button type="button" onClick={() => setTick(t => t + 1)}>Rerender {tick}</button>
+            </>
+          )
+        }
+
+        renderAt('/', <LazyHashApp />)
+        fireEvent.click(screen.getByText('Go lazy hash'))
+        expect(screen.getByText('Loading route...')).toBeTruthy()
+        expect(scrollTo).toHaveBeenCalledTimes(1)
+        expect(scrollTo).toHaveBeenLastCalledWith({ top: 0, left: 0, behavior: 'instant' })
+        expect(scrollIntoView).not.toHaveBeenCalled()
+
+        await act(async () => deferred.resolve())
+        const target = await screen.findByText('Lazy target content')
+        await waitFor(() => expect(scrollIntoView).toHaveBeenCalledTimes(1))
+        expect(scrollIntoView.mock.instances[0]).toBe(target)
+        expect(scrollIntoView).toHaveBeenLastCalledWith({ behavior: 'instant', block: 'start' })
+        expect(scrollTo).toHaveBeenCalledTimes(1)
+
+        // Later unrelated rerenders do not re-trigger scrollIntoView.
+        fireEvent.click(screen.getByText('Rerender 0'))
+        expect(scrollIntoView).toHaveBeenCalledTimes(1)
+      } finally {
+        Element.prototype.scrollIntoView = originalScrollIntoView
+      }
+    })
+
+    it('invalidates pending hash observation on route change, fragment removal, and bounded timeout', async () => {
+      const scrollIntoView = vi.fn()
+      const originalScrollIntoView = Element.prototype.scrollIntoView
+      Element.prototype.scrollIntoView = scrollIntoView
+
+      try {
+        function DynamicTargetApp() {
+          const navigate = useNavigate()
+          const [showTarget, setShowTarget] = React.useState(false)
+          return (
+            <>
+              <Routes>
+                <Route path="/" element={<div>home</div>} />
+                <Route path="/page-a" element={<div>page a</div>} />
+                <Route path="/page-b" element={<div>page b</div>} />
+              </Routes>
+              {showTarget && <div id="late-target">Late target</div>}
+              <button type="button" onClick={() => navigate('/page-a#late-target')}>To A hash</button>
+              <button type="button" onClick={() => navigate('/page-b')}>To B</button>
+              <button type="button" onClick={() => navigate('/page-a', { replace: true })}>Clear hash</button>
+              <button type="button" onClick={() => setShowTarget(true)}>Mount target</button>
+              <button type="button" onClick={() => setShowTarget(false)}>Unmount target</button>
+            </>
+          )
+        }
+
+        renderAt('/', <DynamicTargetApp />)
+
+        // 1. Navigating to another route cancels the pending hash anchor.
+        fireEvent.click(screen.getByText('To A hash'))
+        fireEvent.click(screen.getByText('To B'))
+        fireEvent.click(screen.getByText('Mount target'))
+        await act(async () => { await Promise.resolve() })
+        expect(scrollIntoView).not.toHaveBeenCalled()
+
+        // Reset target before checking fragment removal.
+        fireEvent.click(screen.getByText('Unmount target'))
+        fireEvent.click(screen.getByText('To A hash'))
+        fireEvent.click(screen.getByText('Clear hash'))
+        fireEvent.click(screen.getByText('Mount target'))
+        await act(async () => { await Promise.resolve() })
+        expect(scrollIntoView).not.toHaveBeenCalled()
+
+        // 2. Bounded timeout cancels observation if the target never mounts in time.
+        fireEvent.click(screen.getByText('Unmount target'))
+        vi.useFakeTimers()
+        try {
+          fireEvent.click(screen.getByText('To A hash'))
+          vi.advanceTimersByTime(DEFAULT_HASH_TARGET_TIMEOUT_MS + 1)
+          fireEvent.click(screen.getByText('Mount target'))
+          await act(async () => { await Promise.resolve() })
+          expect(scrollIntoView).not.toHaveBeenCalled()
+        } finally {
+          vi.useRealTimers()
+        }
+      } finally {
+        Element.prototype.scrollIntoView = originalScrollIntoView
+      }
     })
   })
 })

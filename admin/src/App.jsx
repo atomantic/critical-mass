@@ -1,7 +1,7 @@
 import LoadingState from './components/ui/LoadingState'
 import { Component, Fragment, useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef, Suspense } from 'react'
 import { Routes, Route, Link, Navigate } from './lib/router'
-import { useLocation, useNavigate, useRouter, scrollToRouteTarget } from './lib/routerContext'
+import { useLocation, useNavigate, useRouter, scrollToRouteTarget, waitForRouteHashTarget } from './lib/routerContext'
 import { matchPath } from './lib/routeMatching'
 import { getRealtimeClient } from './lib/realtime'
 import AppHeader from './components/shell/AppHeader'
@@ -412,8 +412,14 @@ function AppContent() {
   const previousLocationRef = useRef(location)
   const pendingFocusRef = useRef(false)
   const pendingScrollRef = useRef(null)
+  const pendingHashCancelRef = useRef(null)
+  const cancelPendingHash = useCallback(() => {
+    pendingHashCancelRef.current?.()
+    pendingHashCancelRef.current = null
+  }, [])
   const { registerScrollCoordinator } = useRouter('AppContent')
   useLayoutEffect(() => registerScrollCoordinator?.(), [registerScrollCoordinator])
+  useEffect(() => cancelPendingHash, [cancelPendingHash])
   const retryHandlersRef = useRef(new Set())
   const registerRetry = useCallback((handler) => {
     retryHandlersRef.current.add(handler)
@@ -451,11 +457,19 @@ function AppContent() {
     const hashChanged = location.hash !== prev.hash
     previousLocationRef.current = location
 
+    if (pathnameChanged || hashChanged) {
+      cancelPendingHash()
+    }
+
     if (pathnameChanged) {
       pendingFocusRef.current = true
       pendingScrollRef.current = 'pathname'
-    } else if (hashChanged && location.hash && pendingScrollRef.current !== 'pathname') {
-      pendingScrollRef.current = 'hash'
+    } else if (hashChanged) {
+      if (location.hash && pendingScrollRef.current !== 'pathname') {
+        pendingScrollRef.current = 'hash'
+      } else if (!location.hash && pendingScrollRef.current === 'hash') {
+        pendingScrollRef.current = null
+      }
     }
 
     if (mobileMenuOpen) return
@@ -463,7 +477,10 @@ function AppContent() {
     const pendingScroll = pendingScrollRef.current
     if (pendingScroll) {
       pendingScrollRef.current = null
-      scrollToRouteTarget(location.hash, { resetToTop: pendingScroll === 'pathname' })
+      const scrolled = scrollToRouteTarget(location.hash, { resetToTop: pendingScroll === 'pathname' })
+      if (!scrolled && location.hash.length > 1) {
+        pendingHashCancelRef.current = waitForRouteHashTarget(location.hash, { root: mainContentRef.current })
+      }
     }
 
     let shouldFocus = pendingFocusRef.current
@@ -483,7 +500,7 @@ function AppContent() {
       // after explicit scroll positioning so focus never overrides hash or top alignment.
       mainContentRef.current?.focus({ preventScroll: true })
     }
-  }, [location, mobileMenuOpen])
+  }, [location, mobileMenuOpen, cancelPendingHash])
   return (
     <BannerStackProvider>
       <div className="min-h-dvh">
