@@ -1,5 +1,4 @@
 import { fakeRealtime } from './fixtures/fakeRealtime'
-import React from 'react'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { renderWithToasts as render } from './renderWithToasts'

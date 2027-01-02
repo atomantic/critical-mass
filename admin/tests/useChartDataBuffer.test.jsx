@@ -1,4 +1,4 @@
-import React from 'react'
+import { memo } from 'react'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { renderHook, render, act } from '@testing-library/react'
 import {
@@ -480,11 +480,11 @@ describe('useChartDataBuffer hook', () => {
 
     let timelineRenders = 0
     let volatilityRenders = 0
-    const MemoTimeline = React.memo(function MemoTimeline({ data }) {
+    const MemoTimeline = memo(function MemoTimeline({ data }) {
       timelineRenders += 1
       return <span>{data.length}</span>
     })
-    const MemoVolatility = React.memo(function MemoVolatility({ atrData, regimeData }) {
+    const MemoVolatility = memo(function MemoVolatility({ atrData, regimeData }) {
       volatilityRenders += 1
       return <span>{atrData.length}:{regimeData.length}</span>
     })

@@ -1,4 +1,3 @@
-import React from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import UpDipHeld from '../src/components/updown/UpDipHeld.jsx'

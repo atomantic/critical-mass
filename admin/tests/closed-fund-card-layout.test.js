@@ -1,6 +1,6 @@
 import { describe, it } from 'vitest'
 import assert from 'node:assert/strict'
-import React from 'react'
+import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import Card from '../src/components/ClosedFundCard.jsx'
 import { BrowserRouter } from '../src/lib/router.jsx'
@@ -8,7 +8,7 @@ import { BrowserRouter } from '../src/lib/router.jsx'
 describe('ClosedFundCard layout', () => {
   const longPair = 'VERYLONGSYNTHETICBASEASSET-VERYLONGSYNTHETICQUOTEASSET'
   const render = (card) => renderToStaticMarkup(
-    React.createElement(BrowserRouter, null, React.createElement(Card, { card, icon: 'G', iconClass: 'bg-blue-600' })))
+    createElement(BrowserRouter, null, createElement(Card, { card, icon: 'G', iconClass: 'bg-blue-600' })))
 
   it('wraps and shrinks identity and summary instead of overflowing', () => {
     const html = render({ exchange: 'gemini', pair: longPair, cyclesCompleted: 12, realizedPnL: 123.45 })

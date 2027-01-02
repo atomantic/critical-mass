@@ -1,6 +1,6 @@
 // Regime dashboard status freshness (#1388): a stopped emit replaces the running
 // snapshot, the newest snapshot wins across socket/HTTP, and silence is flagged.
-import React from 'react'
+import { StrictMode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import App from '../src/App'
@@ -426,7 +426,7 @@ describe('mutation/socket status ordering', () => {
 describe('shared per-fund status owner and freshness hook (#1816)', () => {
   it('keeps one status read and watchdog after Strict Mode replays effects', async () => {
     vi.useFakeTimers()
-    const wrapper = ({ children }) => <React.StrictMode>{children}</React.StrictMode>
+    const wrapper = ({ children }) => <StrictMode>{children}</StrictMode>
     const { result } = renderHook(() => useFundStatus('coinbase', 'BTC-USDC'), { wrapper })
     await act(async () => {})
     expect(statusReads()).toBe(1)

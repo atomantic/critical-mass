@@ -1,5 +1,4 @@
 import AggressivenessPresets from '../src/components/AggressivenessPresets'
-import React from 'react'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { act, fireEvent, renderHook, screen, waitFor } from '@testing-library/react'
 import { renderWithToasts as render } from './renderWithToasts'

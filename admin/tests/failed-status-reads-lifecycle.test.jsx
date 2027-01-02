@@ -1,4 +1,3 @@
-import React from 'react'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
 import useDcaConversion from '../src/components/regime/useDcaConversion'

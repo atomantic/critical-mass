@@ -1,7 +1,7 @@
 import { EXCHANGE_DISPLAY_NAMES } from '../components/exchangeStyles.js'
 import { getBaseCurrency, getQuoteCurrency } from './productId.mjs'
 
-export const MACRO_CATEGORIES = new Set([
+const MACRO_CATEGORIES = new Set([
   'monetary_policy',
   'economic_data',
   'geopolitical',
@@ -47,7 +47,7 @@ export function fundDashboardPath(fund) {
   return `/${exchange}/${pair}`
 }
 
-export function isActiveFund(fund) {
+function isActiveFund(fund) {
   if (!fund || fund.lifecycle === 'closed') return false
   return Boolean(getFundExchange(fund) && getFundPair(fund))
 }

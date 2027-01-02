@@ -70,10 +70,49 @@ describe('ESLint named React import guardrails', () => {
     expect(messages[0].message).toContain('realtime events instead of polling')
   })
 
-  it("allows default React import under tests/", async () => {
+  it("rejects default React import from 'react' under tests/", async () => {
     const messages = await lintRestrictedImports(
       eslint,
       "import React from 'react'\nexport const el = React.createElement('div')\n",
+      'tests/demo.test.jsx',
+    )
+    expect(messages).toHaveLength(1)
+    expect(messages[0].message).toContain("named imports from 'react'")
+  })
+
+  it("rejects mixed default and named imports from 'react' under tests/", async () => {
+    const messages = await lintRestrictedImports(
+      eslint,
+      "import React, { useState } from 'react'\nexport function Demo() { const [n] = useState(0); return React.createElement('div', null, n) }\n",
+      'tests/demo.test.jsx',
+    )
+    expect(messages).toHaveLength(1)
+    expect(messages[0].message).toContain("named imports from 'react'")
+  })
+
+  it("rejects default ReactDOM import from 'react-dom/client' under tests/", async () => {
+    const messages = await lintRestrictedImports(
+      eslint,
+      "import ReactDOM from 'react-dom/client'\nReactDOM.createRoot(document.getElementById('root'))\n",
+      'tests/demo.test.jsx',
+    )
+    expect(messages).toHaveLength(1)
+    expect(messages[0].message).toContain("named imports from 'react-dom/client'")
+  })
+
+  it("allows named imports from 'react' and 'react-dom/client' under tests/", async () => {
+    const messages = await lintRestrictedImports(
+      eslint,
+      "import { StrictMode, createElement } from 'react'\nimport { createRoot } from 'react-dom/client'\ncreateRoot(document.getElementById('root')).render(createElement(StrictMode))\n",
+      'tests/demo.test.jsx',
+    )
+    expect(messages).toHaveLength(0)
+  })
+
+  it("keeps usePolling import restriction scoped to src/", async () => {
+    const messages = await lintRestrictedImports(
+      eslint,
+      "import { usePolling } from '../src/hooks/usePolling'\nexport const fn = usePolling\n",
       'tests/demo.test.jsx',
     )
     expect(messages).toHaveLength(0)

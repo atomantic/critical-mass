@@ -1,4 +1,3 @@
-import React from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { act, render } from '@testing-library/react'
 import useRegimeStateEvents from '../src/hooks/useRegimeStateEvents'

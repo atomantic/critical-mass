@@ -1,4 +1,3 @@
-import React from 'react'
 import { render, screen } from '@testing-library/react'
 import { it, expect } from 'vitest'
 import PositionCard from '../src/components/regime/PositionCard'

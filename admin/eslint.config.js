@@ -144,6 +144,19 @@ const RAW_PRIMITIVE_SELECTORS = [
   },
 ];
 
+const REACT_DEFAULT_IMPORT_PATHS = [
+  {
+    name: 'react',
+    importNames: ['default'],
+    message: "Use direct named imports from 'react' (e.g. import { memo, useState } from 'react') instead of default React import.",
+  },
+  {
+    name: 'react-dom/client',
+    importNames: ['default'],
+    message: "Use direct named imports from 'react-dom/client' (e.g. import { createRoot } from 'react-dom/client') instead of default ReactDOM import.",
+  },
+];
+
 export default [
   { ignores: ['dist/**', 'node_modules/**'] },
   js.configs.recommended,
@@ -174,18 +187,7 @@ export default [
     rules: {
       'no-alert': 'error',
       'no-restricted-imports': ['error', {
-        paths: [
-          {
-            name: 'react',
-            importNames: ['default'],
-            message: "Use direct named imports from 'react' (e.g. import { memo, useState } from 'react') instead of default React import.",
-          },
-          {
-            name: 'react-dom/client',
-            importNames: ['default'],
-            message: "Use direct named imports from 'react-dom/client' (e.g. import { createRoot } from 'react-dom/client') instead of default ReactDOM import.",
-          },
-        ],
+        paths: REACT_DEFAULT_IMPORT_PATHS,
         patterns: [{
           group: ['**/usePolling', '**/usePolling.js'],
           message: 'Refresh from realtime events instead of polling',
@@ -217,7 +219,7 @@ export default [
     files: ['tests/**/*.{js,jsx,mjs}'],
     languageOptions: { globals: { ...globals.browser, ...globals.node, ...globals.vitest } },
     rules: {
-      'no-unused-vars': ['error', { varsIgnorePattern: '^(_|React$)', args: 'none', ignoreRestSiblings: true, caughtErrorsIgnorePattern: '^_' }],
+      'no-restricted-imports': ['error', { paths: REACT_DEFAULT_IMPORT_PATHS }],
     },
   },
   {
