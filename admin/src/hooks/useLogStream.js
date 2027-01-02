@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { getRealtimeClient } from '../lib/realtime'
 import { shouldAcceptFlushResult } from '../utils/flushResult.mjs'
+import { classifyLogError, matchesActiveSubscription } from '../utils/logStreamEvent.mjs'
 import { formatDateTime } from '../utils/format.mjs'
 
 const MAX_LINES = 2000
@@ -36,7 +37,12 @@ export function useLogStream(processName, { lines = 500 } = {}) {
   const pendingRef = useRef([])
   const flushTimerRef = useRef(null)
   const nextIdRef = useRef(0)
-  // The in-flight flush request (if any): { processName }. Cleared the
+  // Monotonic client tokens correlate stream lifecycle events and flush
+  // completions with the exact generation that issued them.
+  const subscriptionSeqRef = useRef(0)
+  const activeSubscriptionRef = useRef(null)
+  const flushSeqRef = useRef(0)
+  // The in-flight flush request (if any): { processName, requestId }. Cleared the
   // instant it settles — success, failure, disconnect, or a process switch —
   // so a duplicate or stale 'logs:flushed' can never be double-applied or
   // applied to the wrong process.
@@ -96,6 +102,15 @@ export function useLogStream(processName, { lines = 500 } = {}) {
     setLogs(logsRef.current)
   }, [])
 
+  const issueSubscribe = useCallback((socket, targetProcessName, targetLines) => {
+    subscriptionSeqRef.current += 1
+    const subscriptionId = subscriptionSeqRef.current
+    activeSubscriptionRef.current = { processName: targetProcessName, subscriptionId }
+    resetLogs()
+    socket.emit('logs:subscribe', { processName: targetProcessName, lines: targetLines, subscriptionId })
+    return subscriptionId
+  }, [resetLogs])
+
   useEffect(() => {
     if (!processName) return
 
@@ -129,39 +144,46 @@ export function useLogStream(processName, { lines = 500 } = {}) {
     }
 
     const handleLine = (data) => {
-      if (!data || data.processName !== processName) return
+      if (!matchesActiveSubscription(activeSubscriptionRef.current, data)) return
       enqueueLines([data.line], data.type, data.timestamp)
     }
 
     const handleBatch = (data) => {
-      if (!data || data.processName !== processName || !Array.isArray(data.lines) || data.lines.length === 0) return
+      if (!matchesActiveSubscription(activeSubscriptionRef.current, data) || !Array.isArray(data.lines) || data.lines.length === 0) return
       enqueueLines(data.lines, data.type, data.timestamp)
     }
 
-    const handleSubscribed = () => {
+    const handleSubscribed = (data) => {
+      if (!matchesActiveSubscription(activeSubscriptionRef.current, data)) return
       setSubscribed(true)
       setError(null)
       setTerminal(null)
     }
-    const handleUnsubscribed = () => setSubscribed(false)
+    const handleUnsubscribed = (data) => {
+      if (!matchesActiveSubscription(activeSubscriptionRef.current, data)) return
+      setSubscribed(false)
+    }
     const handleError = (data) => {
+      const target = classifyLogError(activeSubscriptionRef.current, pendingFlushRef.current, data, processName)
+      if (target === 'ignore') return
       const message = typeof data?.error === 'string' && data.error.trim()
         ? data.error.trim()
         : 'Log stream request failed'
       console.error('Log stream error:', message)
-      setSubscribed(false)
-      setError({ message })
-      if (pendingFlushRef.current) {
+      if (target === 'flush') {
         pendingFlushRef.current = null
         setFlushing(false)
         setFlushResult({ success: false, reason: message })
+        return
       }
+      setSubscribed(false)
+      setError({ message })
     }
     // The log stream for the currently-selected process ended on its
     // own — the socket is still connected, so stop claiming "Streaming" and
     // surface why instead of leaving the UI looking healthy indefinitely.
     const handleTerminal = (data) => {
-      if (data.processName !== processName) return
+      if (!matchesActiveSubscription(activeSubscriptionRef.current, data)) return
       setSubscribed(false)
       setError(null)
       setTerminal({ reason: data.reason, message: data.message, code: data.code, signal: data.signal })
@@ -180,10 +202,10 @@ export function useLogStream(processName, { lines = 500 } = {}) {
       setConnected(true)
       setError(null)
       setTerminal(null)
-      resetLogs()
-      socket.emit('logs:subscribe', { processName, lines })
+      issueSubscribe(socket, processName, lines)
     }
     const handleDisconnect = () => {
+      activeSubscriptionRef.current = null
       setConnected(false)
       setSubscribed(false)
       setError(null)
@@ -210,8 +232,9 @@ export function useLogStream(processName, { lines = 500 } = {}) {
 
     setConnected(socket.connected)
     if (socket.connected) {
-      resetLogs()
-      socket.emit('logs:subscribe', { processName, lines })
+      issueSubscribe(socket, processName, lines)
+    } else {
+      activeSubscriptionRef.current = null
     }
 
     return () => {
@@ -220,7 +243,11 @@ export function useLogStream(processName, { lines = 500 } = {}) {
         flushTimerRef.current = null
       }
       pendingRef.current = []
-      socket.emit('logs:unsubscribe')
+      const previous = activeSubscriptionRef.current
+      activeSubscriptionRef.current = null
+      if (previous) {
+        socket.emit('logs:unsubscribe', { processName: previous.processName, subscriptionId: previous.subscriptionId })
+      }
       socket.off('logs:batch', handleBatch)
       socket.off('logs:line', handleLine)
       socket.off('logs:subscribed', handleSubscribed)
@@ -244,7 +271,7 @@ export function useLogStream(processName, { lines = 500 } = {}) {
       // so switching processes never re-fires the previous toast.
       setFlushResult(null)
     }
-  }, [processName, lines, resetLogs, flushPending])
+  }, [processName, lines, issueSubscribe, flushPending])
 
   const clear = useCallback(() => {
     resetLogs()
@@ -256,10 +283,12 @@ export function useLogStream(processName, { lines = 500 } = {}) {
     // Disconnected: no 'logs:flushed' reply can arrive, so don't start a flush
     // that would leave the button stuck on "Flushing...".
     if (!socket.connected) return
-    pendingFlushRef.current = { processName }
+    flushSeqRef.current += 1
+    const requestId = flushSeqRef.current
+    pendingFlushRef.current = { processName, requestId }
     setFlushing(true)
     setFlushResult(null)
-    socket.emit('logs:flush', { processName })
+    socket.emit('logs:flush', { processName, requestId })
   }, [processName])
 
   // Explicit retry (no auto-respawn loop): re-issues the same subscription,
@@ -269,9 +298,8 @@ export function useLogStream(processName, { lines = 500 } = {}) {
     setError(null)
     setTerminal(null)
     const socket = getRealtimeClient()
-    resetLogs()
-    socket.emit('logs:subscribe', { processName, lines })
-  }, [processName, lines, resetLogs])
+    issueSubscribe(socket, processName, lines)
+  }, [processName, lines, issueSubscribe])
 
   return { logs, errorCount, evictedCount, maxLineChars, subscribed, connected, error, clear, flush, flushing, flushResult, terminal, retry }
 }

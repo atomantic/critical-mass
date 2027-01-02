@@ -506,3 +506,168 @@ describe('useLogStream logs:batch events', () => {
     expect(result.current.errorCount).toBe(2)
   })
 })
+
+describe('useLogStream subscription and flush token scoping', () => {
+  const framesByEvent = (event) => socket.frames.filter((f) => f.t === 'event' && f.e === event)
+
+  it('keeps stream healthy across rapid A -> B -> A switches when delayed events arrive from prior tokens', () => {
+    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const { result, rerender } = renderHook(
+        ({ processName }) => useLogStream(processName, { lines: 500 }),
+        { initialProps: { processName: 'proc-a' } },
+      )
+
+      const subA1 = framesByEvent('logs:subscribe')[0].p.subscriptionId
+      expect(typeof subA1).toBe('number')
+      act(() => fire('logs:subscribed', { processName: 'proc-a', subscriptionId: subA1 }))
+      expect(result.current.subscribed).toBe(true)
+
+      // Switch A -> B
+      rerender({ processName: 'proc-b' })
+      const unsubA1 = framesByEvent('logs:unsubscribe')[0].p
+      expect(unsubA1).toEqual({ processName: 'proc-a', subscriptionId: subA1 })
+      const subB = framesByEvent('logs:subscribe')[1].p.subscriptionId
+      expect(subB).toBeGreaterThan(subA1)
+
+      // Confirm B, then deliver delayed events from A1 — B must stay Streaming with zero stale lines/errors.
+      act(() => {
+        fire('logs:subscribed', { processName: 'proc-b', subscriptionId: subB })
+        fire('logs:unsubscribed', { processName: 'proc-a', subscriptionId: subA1 })
+        fire('logs:error', { operation: 'subscribe', processName: 'proc-a', subscriptionId: subA1, error: 'stale A error' })
+        fire('logs:terminal', { processName: 'proc-a', subscriptionId: subA1, reason: 'error', message: 'stale terminal' })
+        fire('logs:batch', { processName: 'proc-a', subscriptionId: subA1, type: 'stdout', timestamp: 1, lines: ['stale-a'] })
+        vi.advanceTimersByTime(100)
+      })
+      expect(result.current.subscribed).toBe(true)
+      expect(result.current.error).toBeNull()
+      expect(result.current.terminal).toBeNull()
+      expect(result.current.logs).toEqual([])
+
+      // Switch B -> A (second generation of proc-a)
+      rerender({ processName: 'proc-a' })
+      const subA2 = framesByEvent('logs:subscribe')[2].p.subscriptionId
+      expect(subA2).toBeGreaterThan(subB)
+
+      act(() => {
+        fire('logs:subscribed', { processName: 'proc-a', subscriptionId: subA2 })
+        // Delayed events from the first proc-a generation (subA1) must be ignored.
+        fire('logs:unsubscribed', { processName: 'proc-a', subscriptionId: subA1 })
+        fire('logs:error', { operation: 'subscribe', processName: 'proc-a', subscriptionId: subA1, error: 'late A1 error' })
+        fire('logs:batch', { processName: 'proc-a', subscriptionId: subA1, type: 'stdout', timestamp: 2, lines: ['from-a1'] })
+        fire('logs:batch', { processName: 'proc-a', subscriptionId: subA2, type: 'stdout', timestamp: 3, lines: ['from-a2'] })
+        vi.advanceTimersByTime(100)
+      })
+
+      expect(result.current.subscribed).toBe(true)
+      expect(result.current.error).toBeNull()
+      expect(result.current.logs.map((entry) => entry.line)).toEqual(['from-a2'])
+    } finally {
+      consoleErrorSpy.mockRestore()
+    }
+  })
+
+  it('ignores delayed events from earlier tokens after changing lines or calling retry()', () => {
+    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const { result, rerender } = renderHook(
+        ({ lines }) => useLogStream('gateway', { lines }),
+        { initialProps: { lines: 500 } },
+      )
+      const sub1 = framesByEvent('logs:subscribe')[0].p.subscriptionId
+      act(() => fire('logs:subscribed', { processName: 'gateway', subscriptionId: sub1 }))
+      expect(result.current.subscribed).toBe(true)
+
+      // Change tail length 500 -> 1000
+      rerender({ lines: 1000 })
+      const sub2 = framesByEvent('logs:subscribe')[1].p.subscriptionId
+      expect(sub2).toBeGreaterThan(sub1)
+
+      act(() => {
+        fire('logs:subscribed', { processName: 'gateway', subscriptionId: sub2 })
+        fire('logs:unsubscribed', { processName: 'gateway', subscriptionId: sub1 })
+        fire('logs:error', { operation: 'subscribe', processName: 'gateway', subscriptionId: sub1, error: 'old tail error' })
+        fire('logs:batch', { processName: 'gateway', subscriptionId: sub1, type: 'stdout', timestamp: 1, lines: ['stale-500'] })
+        vi.advanceTimersByTime(100)
+      })
+      expect(result.current.subscribed).toBe(true)
+      expect(result.current.error).toBeNull()
+      expect(result.current.logs).toEqual([])
+
+      // Retry advances token again
+      act(() => result.current.retry())
+      const sub3 = framesByEvent('logs:subscribe')[2].p.subscriptionId
+      expect(sub3).toBeGreaterThan(sub2)
+
+      act(() => {
+        fire('logs:subscribed', { processName: 'gateway', subscriptionId: sub3 })
+        fire('logs:unsubscribed', { processName: 'gateway', subscriptionId: sub2 })
+        fire('logs:error', { operation: 'subscribe', processName: 'gateway', subscriptionId: sub2, error: 'pre-retry error' })
+        fire('logs:batch', { processName: 'gateway', subscriptionId: sub2, type: 'stdout', timestamp: 2, lines: ['stale-retry'] })
+        fire('logs:batch', { processName: 'gateway', subscriptionId: sub3, type: 'stdout', timestamp: 3, lines: ['fresh-retry'] })
+        vi.advanceTimersByTime(100)
+      })
+      expect(result.current.subscribed).toBe(true)
+      expect(result.current.error).toBeNull()
+      expect(result.current.logs.map((entry) => entry.line)).toEqual(['fresh-retry'])
+    } finally {
+      consoleErrorSpy.mockRestore()
+    }
+  })
+
+  it('isolates flush errors from stream status and ignores stale requestId completions', () => {
+    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const { result } = renderHook(() => useLogStream('gateway', { lines: 500 }))
+      const sub1 = framesByEvent('logs:subscribe')[0].p.subscriptionId
+      act(() => fire('logs:subscribed', { processName: 'gateway', subscriptionId: sub1 }))
+      expect(result.current.subscribed).toBe(true)
+
+      // Start first flush
+      act(() => result.current.flush())
+      const req1 = framesByEvent('logs:flush')[0].p.requestId
+      expect(typeof req1).toBe('number')
+      expect(result.current.flushing).toBe(true)
+
+      // A stale subscribe error from an earlier token must not abort the pending flush.
+      act(() => {
+        fire('logs:error', { operation: 'subscribe', processName: 'gateway', subscriptionId: sub1 - 1, error: 'stale sub error' })
+      })
+      expect(result.current.flushing).toBe(true)
+      expect(result.current.subscribed).toBe(true)
+
+      // A flush error for a mismatched requestId must be ignored.
+      act(() => {
+        fire('logs:error', { operation: 'flush', processName: 'gateway', requestId: req1 + 99, error: 'wrong req' })
+      })
+      expect(result.current.flushing).toBe(true)
+
+      // Matching flush error settles only the flush and keeps stream subscribed with no stream error.
+      act(() => {
+        fire('logs:error', { operation: 'flush', processName: 'gateway', requestId: req1, error: 'Invalid process: gateway' })
+      })
+      expect(result.current.flushing).toBe(false)
+      expect(result.current.flushResult).toEqual({ success: false, reason: 'Invalid process: gateway' })
+      expect(result.current.subscribed).toBe(true)
+      expect(result.current.error).toBeNull()
+
+      // Start a second flush; a stale logs:flushed carrying req1 must be ignored.
+      act(() => result.current.flush())
+      const req2 = framesByEvent('logs:flush')[1].p.requestId
+      expect(req2).toBeGreaterThan(req1)
+
+      act(() => {
+        fire('logs:flushed', { processName: 'gateway', requestId: req1, success: true })
+      })
+      expect(result.current.flushing).toBe(true)
+
+      act(() => {
+        fire('logs:flushed', { processName: 'gateway', requestId: req2, success: true })
+      })
+      expect(result.current.flushing).toBe(false)
+      expect(result.current.flushResult).toEqual({ success: true, reason: undefined })
+    } finally {
+      consoleErrorSpy.mockRestore()
+    }
+  })
+})
