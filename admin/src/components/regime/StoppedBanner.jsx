@@ -40,6 +40,7 @@ function StoppedBanner({
   statusSilent = status?.statusSilent,
   marketStale = status?.market?.stale,
   hasPriceOrPosition = Boolean(status?.market?.lastPrice > 0 || status?.position?.totalAsset > 0),
+  lifecycle = status?.lifecycle?.lifecycle,
   unreachable,
   startup = null,
   showStopped = false,
@@ -124,6 +125,12 @@ function StoppedBanner({
     )
   }
   if (!showStopped || !hasStatus || isRunning || !hasPriceOrPosition) return null
+  const canStart = Boolean(onStart)
+    && !unreachable
+    && !statusSilent
+    && !status?.engineDown
+    && isRunning === false
+    && lifecycle !== 'closed'
   const logsTarget = resolveRemediationTarget({
     kind: 'logs',
     exchange,
@@ -147,7 +154,7 @@ function StoppedBanner({
           </span>
         </div>
       </div>
-      {(logsTarget || onStart) && (
+      {(logsTarget || canStart) && (
         <div className="flex flex-wrap items-center gap-2 max-w-full sm:shrink-0 self-start sm:self-auto">
           {logsTarget && (
             <SafeLink
@@ -158,7 +165,7 @@ function StoppedBanner({
               Engine logs
             </SafeLink>
           )}
-          {onStart && (
+          {canStart && (
             <Button
               onClick={onStart}
               loading={starting}

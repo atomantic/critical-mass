@@ -1,10 +1,28 @@
 import React from 'react'
-import { describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import App from '../src/App'
+import { BrowserRouter } from '../src/lib/router'
 import AuthDeniedBanner from '../src/components/regime/AuthDeniedBanner'
 import StoppedBanner from '../src/components/regime/StoppedBanner'
 import BuysPausedBanner from '../src/components/regime/BuysPausedBanner'
 import EngineConnectivityBanner from '../src/components/shell/EngineConnectivityBanner'
+import { jsonReply, mockApi } from './fixtures/vitestApi'
+import { fakeRealtime } from './fixtures/fakeRealtime'
+
+vi.mock('../src/components/LegacyDcaBanner', () => ({ default: () => null }))
+vi.mock('../src/hooks/useTradeEvents', () => ({ useTradeEvents: () => {} }))
+vi.mock('../src/hooks/useRealtimeConnection', () => ({ useRealtimeConnection: () => true }))
+vi.mock('../src/components/charts/RegimePriceChart', () => ({ default: () => <div>Price chart</div> }))
+vi.mock('../src/components/charts/VolatilityChart', () => ({ default: () => <div>Volatility chart</div> }))
+vi.mock('../src/components/charts/RegimeTimeline', () => ({ default: () => <div>Regime timeline</div> }))
+vi.mock('../src/components/celestial/CelestialVisualization', () => ({ default: () => <div>Celestial visualization</div> }))
+
+beforeEach(() => {
+  fakeRealtime({ shared: true, startConnected: true })
+  document.documentElement.style.removeProperty('--alert-banner-height')
+  document.body.style.paddingBottom = ''
+})
 
 describe('AuthDeniedBanner inline remediation links', () => {
   it('renders Exchange keys link to /keys/:exchange for API key denials beside Resume', () => {
@@ -176,6 +194,56 @@ describe('StoppedBanner inline remediation links and Start engine button', () =>
     expect(screen.queryByRole('link')).toBeNull()
     expect(screen.queryByRole('button', { name: 'Start engine' })).toBeNull()
   })
+
+  it('hides Start engine for closed or silent/engine-down funds while retaining Engine logs link', () => {
+    const onStart = vi.fn()
+    const { rerender } = render(
+      <StoppedBanner
+        hasStatus
+        isRunning={false}
+        hasPriceOrPosition
+        lifecycle="closed"
+        unreachable={false}
+        showStopped
+        exchange="coinbase"
+        pair="BTC-USDC"
+        onStart={onStart}
+      />,
+    )
+
+    expect(screen.getByRole('link', { name: 'Engine logs' }).getAttribute('href')).toBe('/coinbase/BTC-USDC/logs')
+    expect(screen.queryByRole('button', { name: 'Start engine' })).toBeNull()
+
+    rerender(
+      <StoppedBanner
+        status={{ isRunning: false, lifecycle: { lifecycle: 'closed' }, market: { lastPrice: 64000 } }}
+        unreachable={false}
+        showStopped
+        exchange="coinbase"
+        pair="BTC-USDC"
+        onStart={onStart}
+      />,
+    )
+    expect(screen.getByRole('link', { name: 'Engine logs' }).getAttribute('href')).toBe('/coinbase/BTC-USDC/logs')
+    expect(screen.queryByRole('button', { name: 'Start engine' })).toBeNull()
+
+    rerender(
+      <StoppedBanner
+        hasStatus
+        isRunning={false}
+        statusSilent
+        hasPriceOrPosition
+        lifecycle="active"
+        unreachable={false}
+        showStopped
+        exchange="coinbase"
+        pair="BTC-USDC"
+        onStart={onStart}
+      />,
+    )
+    expect(screen.getByRole('link', { name: 'Engine logs' }).getAttribute('href')).toBe('/coinbase/BTC-USDC/logs')
+    expect(screen.queryByRole('button', { name: 'Start engine' })).toBeNull()
+  })
 })
 
 describe('EngineConnectivityBanner inline Engine logs link', () => {
@@ -268,5 +336,122 @@ describe('BuysPausedBanner inline Limits settings link', () => {
     )
     expect(screen.queryByRole('link')).toBeNull()
     expect(screen.getByRole('button', { name: 'Reset cycle & resume buying' })).toBeTruthy()
+  })
+})
+
+describe('routed fund dashboard StoppedBanner lifecycle gating', () => {
+  function setupFundDashboardApi(statusPayload, { fundMeta = {}, onStartPost } = {}) {
+    mockApi([
+      'GET /api/exchanges',
+      'GET /api/sentinel/status',
+      'GET /api/presets/aggressiveness',
+      'GET /api/coinbase/keys',
+      'GET /api/coinbase/regime/status?pair=BTC-USDC',
+      'GET /api/coinbase/regime/config?pair=BTC-USDC',
+      'GET /api/coinbase/regime/fills/cycles?pair=BTC-USDC',
+      'GET /api/coinbase/regime/chart-data?pair=BTC-USDC',
+      'GET /api/coinbase/candles?pair=BTC-USDC&granularity=ONE_MINUTE&limit=60',
+      'GET /api/coinbase/regime/fills?pair=BTC-USDC&paged=true&page=0&pageSize=100&side=all&cycle=all&sortField=timestamp&sortDir=desc&cycleOptionsPaged=true&cycleSearch=&cycleLimit=100',
+      'GET /api/coinbase/regime/manual-trades?pair=BTC-USDC',
+      'GET /api/coinbase/state?pair=BTC-USDC',
+      'POST /api/coinbase/regime/start?pair=BTC-USDC',
+    ], async (url, options) => {
+      if (url === '/api/exchanges') {
+        return jsonReply({
+          exchanges: [{
+            name: 'coinbase',
+            pair: 'BTC-USDC',
+            productId: 'BTC-USDC',
+            regimeRunning: false,
+            ...fundMeta,
+          }],
+        })
+      }
+      if (url === '/api/sentinel/status') return jsonReply({ criticalAlerts: 0, warningAlerts: 0 })
+      if (url.includes('/presets/aggressiveness')) return jsonReply({ presets: {} })
+      if (url === '/api/coinbase/keys') return jsonReply({ configured: true })
+      if (url.includes('/regime/status')) return jsonReply({ status: statusPayload })
+      if (url.includes('/regime/config')) return jsonReply({ config: { productId: 'BTC-USDC', maxCycleBuys: 3 } })
+      if (url.includes('/regime/fills/cycles')) return jsonReply({ detailFills: [], fillCount: 0, fillCycleGroups: [] })
+      if (url.includes('/regime/manual-trades')) return jsonReply({ success: true, trades: [] })
+      if (url.includes('/regime/start') && options?.method === 'POST') {
+        onStartPost?.()
+        return jsonReply({ success: true })
+      }
+      return jsonReply({})
+    })
+  }
+
+  it('shows Reopen in the header and omits inline Start engine for closed funds while retaining Engine logs', async () => {
+    setupFundDashboardApi(
+      {
+        isRunning: false,
+        lifecycle: { lifecycle: 'closed' },
+        market: { lastPrice: 64000 },
+      },
+      { fundMeta: { lifecycle: 'closed' } },
+    )
+
+    window.history.replaceState({}, '', '/coinbase/BTC-USDC')
+    render(<BrowserRouter><App /></BrowserRouter>)
+
+    await screen.findByRole('button', { name: 'Reopen' })
+    const main = screen.getByRole('main')
+    await within(main).findByText('Engine Stopped')
+
+    const logsLink = within(main).getByRole('link', { name: 'Engine logs' })
+    expect(logsLink.getAttribute('href')).toBe('/coinbase/BTC-USDC/logs')
+    expect(screen.queryByRole('button', { name: 'Start' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Start engine' })).toBeNull()
+  })
+
+  it('exposes inline Start engine alongside Engine logs for eligible stopped funds and posts start on click', async () => {
+    const onStartPost = vi.fn()
+    setupFundDashboardApi(
+      {
+        isRunning: false,
+        lifecycle: { lifecycle: 'active' },
+        market: { lastPrice: 64000 },
+      },
+      { fundMeta: { lifecycle: 'active' }, onStartPost },
+    )
+
+    window.history.replaceState({}, '', '/coinbase/BTC-USDC')
+    render(<BrowserRouter><App /></BrowserRouter>)
+
+    await screen.findByRole('button', { name: 'Start' })
+    const main = screen.getByRole('main')
+    await within(main).findByText('Engine Stopped')
+
+    const logsLink = within(main).getByRole('link', { name: 'Engine logs' })
+    expect(logsLink.getAttribute('href')).toBe('/coinbase/BTC-USDC/logs')
+
+    const startEngineButton = within(main).getByRole('button', { name: 'Start engine' })
+    expect(startEngineButton.disabled).toBe(false)
+    fireEvent.click(startEngineButton)
+    await waitFor(() => expect(onStartPost).toHaveBeenCalledTimes(1))
+  })
+
+  it('omits Start engine when engine status is unavailable (engineDown) while retaining Engine logs', async () => {
+    setupFundDashboardApi(
+      {
+        isRunning: false,
+        engineDown: true,
+        lifecycle: { lifecycle: 'active' },
+        market: { lastPrice: 64000 },
+      },
+      { fundMeta: { lifecycle: 'active', engineDown: true } },
+    )
+
+    window.history.replaceState({}, '', '/coinbase/BTC-USDC')
+    render(<BrowserRouter><App /></BrowserRouter>)
+
+    const main = screen.getByRole('main')
+    await within(main).findByText('Coinbase engine is offline')
+
+    const logsLinks = within(main).getAllByRole('link', { name: /Engine logs/ })
+    expect(logsLinks.some(link => link.getAttribute('href') === '/coinbase/BTC-USDC/logs')).toBe(true)
+    expect(screen.queryByRole('button', { name: 'Start' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Start engine' })).toBeNull()
   })
 })
