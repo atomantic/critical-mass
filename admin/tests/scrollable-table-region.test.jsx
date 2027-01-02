@@ -444,6 +444,145 @@ describe('ScrollableTableRegion two-axis keyboard scrolling and overflow detecti
     expect(wrapper.getAttribute('tabindex')).toBe('0')
     expect(wrapper.getAttribute('role')).toBe('region')
   })
+
+  it('skips ResizeObserver creation and layout reads while hidden, then attaches and updates indicators when shown', () => {
+    let resizeCallback = null
+    let observerConstructions = 0
+    const observe = vi.fn()
+    const disconnect = vi.fn()
+    vi.stubGlobal('ResizeObserver', class MockResizeObserver {
+      constructor(cb) {
+        observerConstructions += 1
+        resizeCallback = cb
+      }
+      observe(...args) { observe(...args) }
+      disconnect() { disconnect() }
+    })
+
+    let layoutReads = 0
+    const metrics = { clientWidth: 400, scrollWidth: 800, clientHeight: 200, scrollHeight: 200, scrollLeft: 50 }
+    let spiedNode = null
+    const attachMetricsSpy = (node) => {
+      if (!node || node === spiedNode) return
+      spiedNode = node
+      for (const prop of ['clientWidth', 'scrollWidth', 'clientHeight', 'scrollHeight', 'scrollLeft']) {
+        Object.defineProperty(node, prop, {
+          configurable: true,
+          get() {
+            layoutReads += 1
+            return metrics[prop]
+          },
+        })
+      }
+    }
+
+    const { container, rerender } = render(
+      <ScrollableTableRegion hidden ref={attachMetricsSpy} aria-label="Hidden cycle table">
+        {null}
+      </ScrollableTableRegion>
+    )
+    const wrapper = container.firstElementChild
+    expect(observerConstructions).toBe(0)
+    expect(layoutReads).toBe(0)
+    expect(container.querySelector('[data-scroll-cue="true"]')).toBeNull()
+
+    // Updating children while still hidden must not construct an observer or read layout
+    rerender(
+      <ScrollableTableRegion hidden ref={attachMetricsSpy} aria-label="Hidden cycle table">
+        <table><tbody><tr><td>Row 1</td></tr></tbody></table>
+      </ScrollableTableRegion>
+    )
+    expect(observerConstructions).toBe(0)
+    expect(layoutReads).toBe(0)
+
+    // Showing the region attaches ResizeObserver to container and child and updates overflow indicators
+    rerender(
+      <ScrollableTableRegion hidden={false} ref={attachMetricsSpy} aria-label="Hidden cycle table">
+        <table><tbody><tr><td>Row 1</td></tr></tbody></table>
+      </ScrollableTableRegion>
+    )
+    expect(observerConstructions).toBe(1)
+    expect(observe).toHaveBeenCalledWith(wrapper)
+    expect(observe).toHaveBeenCalledWith(wrapper.firstElementChild)
+    expect(layoutReads).toBeGreaterThan(0)
+    expect(wrapper.getAttribute('tabindex')).toBe('0')
+    expect(wrapper.getAttribute('role')).toBe('region')
+    expect(wrapper.getAttribute('data-scroll-left')).toBe('true')
+    expect(wrapper.getAttribute('data-scroll-right')).toBe('true')
+    expect(container.querySelector('[data-scroll-cue="true"]')).toBeTruthy()
+
+    // Resize updates overflow state while visible
+    metrics.clientWidth = 800
+    metrics.scrollLeft = 0
+    act(() => { resizeCallback([]) })
+    expect(wrapper.getAttribute('tabindex')).toBeNull()
+    expect(wrapper.getAttribute('role')).toBeNull()
+    expect(wrapper.getAttribute('data-scroll-left')).toBeNull()
+    expect(wrapper.getAttribute('data-scroll-right')).toBeNull()
+    expect(container.querySelector('[data-scroll-cue="true"]')).toBeNull()
+
+    // Re-hiding disconnects the observer and avoids further layout reads
+    layoutReads = 0
+    rerender(
+      <ScrollableTableRegion hidden ref={attachMetricsSpy} aria-label="Hidden cycle table">
+        {null}
+      </ScrollableTableRegion>
+    )
+    expect(disconnect).toHaveBeenCalledOnce()
+    expect(layoutReads).toBe(0)
+
+    // Re-expanding attaches a fresh observer and measures horizontal overflow cleanly
+    metrics.clientWidth = 400
+    metrics.scrollLeft = 0
+    rerender(
+      <ScrollableTableRegion hidden={false} ref={attachMetricsSpy} aria-label="Hidden cycle table">
+        <table><tbody><tr><td>Row 2</td></tr></tbody></table>
+      </ScrollableTableRegion>
+    )
+    expect(observerConstructions).toBe(2)
+    expect(wrapper.getAttribute('tabindex')).toBe('0')
+    expect(wrapper.getAttribute('role')).toBe('region')
+    expect(wrapper.getAttribute('data-scroll-left')).toBeNull()
+    expect(wrapper.getAttribute('data-scroll-right')).toBe('true')
+    expect(container.querySelector('[data-scroll-cue="true"]')).toBeTruthy()
+  })
+
+  it('skips layout reads while hidden and measures when shown when ResizeObserver is absent', () => {
+    vi.stubGlobal('ResizeObserver', undefined)
+    let layoutReads = 0
+    const metrics = { clientWidth: 800, scrollWidth: 800, clientHeight: 200, scrollHeight: 200, scrollLeft: 0 }
+    let spiedNode = null
+    const attachMetricsSpy = (node) => {
+      if (!node || node === spiedNode) return
+      spiedNode = node
+      for (const prop of ['clientWidth', 'scrollWidth', 'clientHeight', 'scrollHeight', 'scrollLeft']) {
+        Object.defineProperty(node, prop, {
+          configurable: true,
+          get() {
+            layoutReads += 1
+            return metrics[prop]
+          },
+        })
+      }
+    }
+
+    const { container, rerender } = render(
+      <ScrollableTableRegion hidden ref={attachMetricsSpy} aria-label="Hidden fallback table">
+        <table><tbody><tr><td>Row 1</td></tr></tbody></table>
+      </ScrollableTableRegion>
+    )
+    const wrapper = container.firstElementChild
+    expect(layoutReads).toBe(0)
+
+    rerender(
+      <ScrollableTableRegion hidden={false} ref={attachMetricsSpy} aria-label="Hidden fallback table">
+        <table><tbody><tr><td>Row 1</td></tr></tbody></table>
+      </ScrollableTableRegion>
+    )
+    expect(layoutReads).toBeGreaterThan(0)
+    expect(wrapper.getAttribute('tabindex')).toBeNull()
+    expect(wrapper.getAttribute('role')).toBeNull()
+  })
 })
 
 describe('Retrofitted table views and semantic table markup', () => {

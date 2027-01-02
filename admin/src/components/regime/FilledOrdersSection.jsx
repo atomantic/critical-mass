@@ -208,12 +208,22 @@ function FilledOrdersSection({ fillsLoading = false, fillsUnavailable = false, e
   const historicalFillGroups = useMemo(() => {
     const recent = deriveRegimeFillGroups(filteredFills, asset)
     if (!fillAggregates) return recent
+    const sellsByCycleId = new Map()
+    for (const group of recent.sellGroups) {
+      const cycleId = group.sell.cycleId || 'unknown'
+      let cycleSells = sellsByCycleId.get(cycleId)
+      if (!cycleSells) {
+        cycleSells = []
+        sellsByCycleId.set(cycleId, cycleSells)
+      }
+      cycleSells.push(group)
+    }
     const summaries = showAllCycles ? fillAggregates.fillCycleGroups : fillAggregates.fillCycleGroups?.filter(c => c.cycleId === fillAggregates.latestCycleId)
     const cycleGroups = (summaries || []).map(cycle => ({
       ...cycle,
       minTs: cycle.minTs ?? Infinity,
       maxTs: cycle.maxTs ?? 0,
-      sells: recent.sellGroups.filter(group => (group.sell.cycleId || 'unknown') === cycle.cycleId),
+      sells: sellsByCycleId.get(cycle.cycleId) || [],
     })).sort(compareCycleGroupsByRecency)
     return {
       ...recent,
