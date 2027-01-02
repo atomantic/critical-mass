@@ -232,29 +232,6 @@ const createTailEventsMonitor = (exchange, config, callbacks = {}) => {
   });
 
   /**
-   * Get status summary for logging
-   * @returns {string}
-   */
-  const getSummary = () => {
-    const parts = [];
-
-    if (pauseState.spreadPaused) {
-      const remaining = Math.max(0, pauseState.spreadPausedUntil - Date.now());
-      parts.push(`spread_paused:${Math.round(remaining / 1000)}s`);
-    }
-
-    if (scalingDisabled) {
-      parts.push(`scaling_disabled:${scalingDisabledReason}`);
-    }
-
-    if (pauseState.lastSpreadBps > 0) {
-      parts.push(`spread:${pauseState.lastSpreadBps.toFixed(1)}bps`);
-    }
-
-    return parts.length > 0 ? parts.join(' ') : 'healthy';
-  };
-
-  /**
    * Clear the flash-move price anchor (call on WS disconnect). The next tick
    * after a feed gap would otherwise be compared against an arbitrarily-old
    * price, firing a spurious flash-move + scaling lockout on reconnect
@@ -263,20 +240,6 @@ const createTailEventsMonitor = (exchange, config, callbacks = {}) => {
    */
   const resetLastPrice = () => {
     lastPrice = 0;
-  };
-
-  /**
-   * Reset all pause states (for testing or manual reset)
-   */
-  const reset = () => {
-    pauseState = createInitialPauseState();
-    scalingDisabled = false;
-    scalingDisabledReason = null;
-
-    if (scalingReenableTimeout) {
-      clearTimeout(scalingReenableTimeout);
-      scalingReenableTimeout = null;
-    }
   };
 
   /**
@@ -295,9 +258,7 @@ const createTailEventsMonitor = (exchange, config, callbacks = {}) => {
     processTicker,
     getPauseState,
     isScalingDisabled,
-    getSummary,
     resetLastPrice,
-    reset,
     cleanup,
   };
 };

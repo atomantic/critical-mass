@@ -4,7 +4,7 @@ import PanelErrorBoundary from './ui/PanelErrorBoundary'
 import PageHeader from './ui/PageHeader'
 import Card from './ui/Card'
 import StatusBadge from './ui/StatusBadge'
-import { getEngineStatusBadge, HEALTH_BADGE_TONES, REGIME_BADGE_TONES } from './ui/statusBadgeTones.mjs'
+import { getEngineStatusBadge } from './ui/statusBadgeTones.mjs'
 import { DARK_TEXT_TOKENS } from './ui/contrastTokens.mjs'
 import { plural } from '../utils/plural.mjs'
 import { formatQuote, formatAsset, quoteFormatters } from '../utils/format.mjs'
@@ -28,14 +28,13 @@ import FleetBulkActionBar from './FleetBulkActionBar'
 import FleetEngineActions from './FleetEngineActions'
 import FleetTriageToolbar from './FleetTriageToolbar'
 import FleetComparisonTable from './FleetComparisonTable'
+import { FleetTriageBadges, FleetUnavailableBadge } from './FleetTriageBadges'
 import { useToast } from './useToast'
 import { pairQuery as buildPairQuery } from '../utils/api'
 import { apiPost, describeMutationFailure } from '../utils/apiClient'
 import { EXCHANGE_ICONS, EXCHANGE_COLORS, formatExchangeName } from './exchangeStyles'
-import { REGIME_COLORS, HEALTH_COLORS } from './regime/regimeStyles'
 import { apyLabel, pnlColorClass, signedPrefix } from '../utils/pnlFormat.mjs'
 import { deriveEntryBlock } from '../utils/deriveEntryBlock.mjs'
-import { resolveRemediationTarget } from '../utils/resolveRemediationTarget.mjs'
 import { START_LABELS } from '../utils/startState.mjs'
 import { formatOperatorErrorText } from '../utils/formatOperatorError.mjs'
 import {
@@ -1426,30 +1425,9 @@ function Overview({ funds: exchanges, fundsLoaded, fundsError, refreshFunds, onA
                   </p>
                 )}
                 <div className="flex flex-wrap items-center gap-2 mt-2">
-                  {card.statusUnavailable ? (() => {
-                    const unavailableLabel = card.startup ? START_LABELS[card.startup.state] : 'Status unavailable'
-                    const unavailableTarget = resolveRemediationTarget({
-                      kind: 'unavailable',
-                      startup: card.startup,
-                      exchange: card.exchange,
-                      pair: card.pair,
-                      label: unavailableLabel,
-                    })
-                    return (
-                      <StatusBadge
-                        tone={card.startup ? getEngineStatusBadge(card).tone : 'warning'}
-                        appearance="soft"
-                        size="pill"
-                        className="whitespace-nowrap shrink-0"
-                        to={unavailableTarget?.to}
-                        title={unavailableTarget?.hint}
-                        aria-label={unavailableTarget?.ariaLabel}
-                        role={unavailableTarget ? undefined : 'status'}
-                      >
-                        {unavailableLabel}
-                      </StatusBadge>
-                    )
-                  })() : (
+                  {card.statusUnavailable ? (
+                    <FleetUnavailableBadge card={card} className="whitespace-nowrap shrink-0" />
+                  ) : (
                     <LoadingState as="span" message="Loading status…" className="text-xs shrink-0" />
                   )}
                 </div>
@@ -1717,34 +1695,6 @@ const FundCard = memo(function FundCard({
     { isRunning: card.isRunning, isDryRun: card.isDryRun, lifecycle: card.lifecycle, engineDown: card.engineDown, startup: card.startup },
     { closedFirst: true, closedTone: 'muted', stoppedLabel: 'Stopped' },
   )
-  const regimeColor = REGIME_COLORS[card.regimeMode] || {}
-  const healthStyle = HEALTH_COLORS[card.healthMode] || {}
-  const healthLabel = healthStyle.label || card.healthMode
-  const healthTone = HEALTH_BADGE_TONES[card.healthMode] || 'muted'
-  const regimeLabel = regimeColor.label || card.regimeMode
-  const regimeTone = REGIME_BADGE_TONES[card.regimeMode] || 'muted'
-  const healthTarget = resolveRemediationTarget({
-    kind: 'health',
-    healthMode: card.healthMode,
-    exchange: card.exchange,
-    pair: card.pair,
-    label: healthLabel,
-  })
-  const entryBlockTarget = card.entryBlock
-    ? resolveRemediationTarget({
-        kind: 'entryBlock',
-        entryBlock: card.entryBlock,
-        exchange: card.exchange,
-        pair: card.pair,
-      })
-    : null
-  const ledgerGapTarget = card.hasLedgerGap
-    ? resolveRemediationTarget({
-        kind: 'ledgerGap',
-        exchange: card.exchange,
-        pair: card.pair,
-      })
-    : null
   const { formatMoney, formatPrice, quoteLabel } = quoteFormatters(card.quoteCurrency)
   // Price ticks brighten bodies near their take-profit without re-rendering the scene.
   const celestialPrice = useLivePrice(card.lastPrice)
@@ -1812,42 +1762,7 @@ const FundCard = memo(function FundCard({
 
       {/* Status pills */}
       <div className="flex flex-wrap items-center gap-2 mb-3">
-        <StatusBadge
-          tone={healthTone}
-          appearance="soft"
-          to={healthTarget?.to}
-          title={healthTarget?.hint}
-          aria-label={healthTarget?.ariaLabel}
-        >
-          {healthLabel}
-        </StatusBadge>
-        {card.regimeMode && (
-          <StatusBadge tone={regimeTone} appearance="soft">
-            {regimeLabel}
-          </StatusBadge>
-        )}
-        {card.entryBlock && (
-          <StatusBadge
-            tone="warning"
-            appearance="soft"
-            to={entryBlockTarget?.to}
-            title={entryBlockTarget?.hint}
-            aria-label={entryBlockTarget?.ariaLabel}
-          >
-            Buys blocked: {card.entryBlock}
-          </StatusBadge>
-        )}
-        {card.hasLedgerGap && (
-          <StatusBadge
-            tone="warning"
-            appearance="soft"
-            to={ledgerGapTarget?.to}
-            title={ledgerGapTarget?.hint}
-            aria-label={ledgerGapTarget?.ariaLabel}
-          >
-            Ledger gap
-          </StatusBadge>
-        )}
+        <FleetTriageBadges card={card} />
       </div>
 
       {card.celestial?.bodies?.length > 0 && (
