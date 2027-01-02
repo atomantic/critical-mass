@@ -1,4 +1,3 @@
-import React from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, render, screen, cleanup as unmountRendered } from '@testing-library/react'
 import EntryStatusCard from '../src/components/regime/EntryStatusCard'

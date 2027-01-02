@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import { useState } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import App from '../src/App'
@@ -6,7 +6,7 @@ import ExchangeSelector from '../src/components/ExchangeSelector'
 import ModalDialog from '../src/components/ui/ModalDialog'
 import PageHeader from '../src/components/ui/PageHeader'
 import { BrowserRouter } from '../src/lib/router'
-import { useNavigate } from '../src/lib/routerContext'
+import { useNavigate, useUnsavedChanges } from '../src/lib/routerContext'
 import { mockApi } from './fixtures/vitestApi'
 import { fakeRealtime } from './fixtures/fakeRealtime'
 
@@ -21,19 +21,70 @@ const lazyRoute = vi.hoisted(() => {
   const { promise: ready, resolve } = Promise.withResolvers()
   return { ready, resolve }
 })
+const coldHashRoute = vi.hoisted(() => {
+  const { promise: ready, resolve } = Promise.withResolvers()
+  return { ready, resolve }
+})
+const coldRemovedHashRoute = vi.hoisted(() => {
+  const { promise: ready, resolve } = Promise.withResolvers()
+  return { ready, resolve }
+})
+const coldChangedHashRoute = vi.hoisted(() => {
+  const { promise: ready, resolve } = Promise.withResolvers()
+  return { ready, resolve }
+})
 vi.mock('../src/components/NotificationsConfig', async () => {
   await lazyRoute.ready
   return {
     default: () => (
       <>
         <PageHeader title="Telegram Notifications" />
-        <button>Destination settings</button>
+        <button id="destination-settings">Destination settings</button>
+      </>
+    ),
+  }
+})
+vi.mock('../src/components/Systems', async () => {
+  await coldHashRoute.ready
+  return {
+    default: () => (
+      <>
+        <PageHeader title="Systems" />
+        <button id="systems-target">Systems settings</button>
+      </>
+    ),
+  }
+})
+vi.mock('../src/components/GatewayAccess', async () => {
+  await coldRemovedHashRoute.ready
+  return {
+    default: () => (
+      <>
+        <PageHeader title="Gateway" />
+        <section id="gateway-token">Gateway token</section>
+      </>
+    ),
+  }
+})
+vi.mock('../src/components/ai/Providers', async () => {
+  await coldChangedHashRoute.ready
+  return {
+    default: () => (
+      <>
+        <PageHeader title="AI Providers" />
+        <section id="first-anchor">First anchor</section>
+        <section id="second-anchor">Second anchor</section>
       </>
     ),
   }
 })
 vi.mock('../src/components/BackupRestore', () => ({
-  default: () => <PageHeader title="Backups" />,
+  default: () => (
+    <>
+      <PageHeader title="Backups" />
+      <section id="backup-section">Backup details</section>
+    </>
+  ),
 }))
 vi.mock('../src/components/AggressivenessPresets', () => ({
   default: () => <PageHeader title="Aggressiveness Presets" />,
@@ -239,4 +290,209 @@ it('preserves modified links and focuses main on desktop, sub-nav, programmatic,
   })
   expect(document.activeElement).toBe(main)
   await waitFor(() => expect(announcer.textContent).toBe('Backups'))
+})
+
+it('positions scroll before focusing #main-content with preventScroll, handles hash targets, preserves query-only scroll, and defers while mobile menu is open', async () => {
+  const events = []
+  const scrollTo = vi.spyOn(window, 'scrollTo').mockImplementation((options) => {
+    events.push({ type: 'scrollTo', options })
+  })
+  const scrollIntoView = vi.fn(function onScrollIntoView(options) {
+    if (this?.id) events.push({ type: 'scrollIntoView', id: this.id, options })
+  })
+  const originalScrollIntoView = Element.prototype.scrollIntoView
+  Element.prototype.scrollIntoView = scrollIntoView
+
+  let routerNavigate
+  function CaptureNavigate() {
+    routerNavigate = useNavigate()
+    return null
+  }
+
+  try {
+    render(<BrowserRouter><CaptureNavigate /><App /></BrowserRouter>)
+    const main = screen.getByRole('main')
+    const originalFocus = main.focus.bind(main)
+    const focusSpy = vi.spyOn(main, 'focus').mockImplementation((options) => {
+      events.push({ type: 'focus', options })
+      return originalFocus(options)
+    })
+
+    // Initial mount does not scroll or focus main.
+    expect(scrollTo).not.toHaveBeenCalled()
+    expect(focusSpy).not.toHaveBeenCalled()
+
+    // 1. Pathname transition scrolls to (0, 0) instantly BEFORE focusing main with preventScroll: true.
+    act(() => { routerNavigate('/presets') })
+    await waitFor(() => expect(window.location.pathname).toBe('/presets'))
+    expect(events).toEqual([
+      { type: 'scrollTo', options: { top: 0, left: 0, behavior: 'instant' } },
+      { type: 'focus', options: { preventScroll: true } },
+    ])
+
+    // 2. Query-only update via replace: true does not scroll or move focus.
+    events.length = 0
+    const desktop = screen.getAllByRole('navigation', { name: 'Sections' })[0]
+    const backupsLink = within(desktop).getByRole('link', { name: 'Backups' })
+    backupsLink.focus()
+    act(() => { routerNavigate('/presets?filter=active', { replace: true }) })
+    expect(window.location.search).toBe('?filter=active')
+    expect(events).toEqual([])
+    expect(document.activeElement).toBe(backupsLink)
+
+    // 3. Pathname transition with a valid hash scrolls target into view instead of window.scrollTo,
+    //    then focuses main with preventScroll: true.
+    act(() => { routerNavigate('/backups#backup-section') })
+    await waitFor(() => expect(window.location.pathname).toBe('/backups'))
+    expect(events).toEqual([
+      { type: 'scrollIntoView', id: 'backup-section', options: { behavior: 'instant', block: 'start' } },
+      { type: 'focus', options: { preventScroll: true } },
+    ])
+
+    // 4. Route transition while mobile menu is open defers BOTH scroll and focus until drawer closes.
+    events.length = 0
+    const toggle = screen.getByRole('button', { name: 'Toggle menu' })
+    fireEvent.click(toggle)
+    act(() => { routerNavigate('/coinbase/BTC-USDC/transactions') })
+    await waitFor(() => expect(window.location.pathname).toBe('/coinbase/BTC-USDC/transactions'))
+    expect(events).toEqual([])
+
+    // Closing the mobile drawer finalizes scroll before focus with preventScroll: true.
+    fireEvent.click(toggle)
+    expect(events).toEqual([
+      { type: 'scrollTo', options: { top: 0, left: 0, behavior: 'instant' } },
+      { type: 'focus', options: { preventScroll: true } },
+    ])
+  } finally {
+    Element.prototype.scrollIntoView = originalScrollIntoView
+  }
+})
+
+it('does not reset scroll when unsaved changes block and cancel navigation in App', async () => {
+  const scrollTo = vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
+  function UnsavedBlocker() {
+    useUnsavedChanges(true)
+    return null
+  }
+  render(<BrowserRouter><UnsavedBlocker /><App /></BrowserRouter>)
+
+  const desktop = screen.getAllByRole('navigation', { name: 'Sections' })[0]
+  const backupsLink = within(desktop).getByRole('link', { name: 'Backups' })
+  fireEvent.click(backupsLink)
+  await screen.findByRole('dialog', { name: 'Discard Unsaved Changes?' })
+  expect(scrollTo).not.toHaveBeenCalled()
+
+  fireEvent.click(screen.getByRole('button', { name: 'Keep Editing' }))
+  expect(window.location.pathname).toBe('/coinbase/BTC-USDC/config')
+  expect(scrollTo).not.toHaveBeenCalled()
+})
+
+it('scrolls a cold lazy-route hash target into view once it mounts without stealing focus', async () => {
+  const events = []
+  const hashScrolls = []
+  const scrollTo = vi.spyOn(window, 'scrollTo').mockImplementation((options) => {
+    events.push({ type: 'scrollTo', options })
+  })
+  const originalScrollIntoView = Element.prototype.scrollIntoView
+  Element.prototype.scrollIntoView = vi.fn(function onScrollIntoView(options) {
+    if (this?.id) {
+      events.push({ type: 'scrollIntoView', id: this.id, options })
+      hashScrolls.push({ target: this, options })
+    }
+  })
+
+  let routerNavigate
+  function CaptureNavigate() {
+    routerNavigate = useNavigate()
+    return null
+  }
+
+  try {
+    render(<BrowserRouter><CaptureNavigate /><App /></BrowserRouter>)
+    const main = screen.getByRole('main')
+    const originalFocus = main.focus.bind(main)
+    const focusSpy = vi.spyOn(main, 'focus').mockImplementation((options) => {
+      events.push({ type: 'focus', options })
+      return originalFocus(options)
+    })
+
+    // Cold navigation to a suspended lazy route with a hash fragment.
+    act(() => { routerNavigate('/systems#systems-target') })
+    expect(window.location.pathname).toBe('/systems')
+    expect(window.location.hash).toBe('#systems-target')
+    expect(within(main).getByText('Loading...')).toBeTruthy()
+    expect(events).toEqual([
+      { type: 'scrollTo', options: { top: 0, left: 0, behavior: 'instant' } },
+      { type: 'focus', options: { preventScroll: true } },
+    ])
+    expect(hashScrolls).toHaveLength(0)
+
+    // User moves focus elsewhere while the lazy route is loading; later mount must not steal focus.
+    const toggle = screen.getByRole('button', { name: 'Toggle menu' })
+    toggle.focus()
+    expect(document.activeElement).toBe(toggle)
+
+    // Resolve the lazy route: target mounts and is scrolled into view once, with no extra scrollTo or focus.
+    await act(async () => coldHashRoute.resolve())
+    const target = await screen.findByRole('button', { name: 'Systems settings' })
+    await waitFor(() => expect(hashScrolls).toHaveLength(1))
+    expect(hashScrolls[0]).toEqual({
+      target,
+      options: { behavior: 'instant', block: 'start' },
+    })
+    expect(scrollTo).toHaveBeenCalledTimes(1)
+    expect(focusSpy).toHaveBeenCalledTimes(1)
+    expect(document.activeElement).toBe(toggle)
+
+    // Subsequent unrelated rerenders do not re-scroll or steal focus.
+    await act(async () => socket.emit('regime:state', { exchange: 'coinbase', pair: 'BTC-USDC', isRunning: true, isDryRun: false, lifecycle: 'active' }))
+    expect(hashScrolls).toHaveLength(1)
+    expect(focusSpy).toHaveBeenCalledTimes(1)
+    expect(document.activeElement).toBe(toggle)
+  } finally {
+    Element.prototype.scrollIntoView = originalScrollIntoView
+  }
+})
+
+it('invalidates a pending lazy-route hash anchor when the fragment is removed or changed before mount', async () => {
+  const hashScrolls = []
+  const originalScrollIntoView = Element.prototype.scrollIntoView
+  Element.prototype.scrollIntoView = vi.fn(function onScrollIntoView(options) {
+    if (this?.id) hashScrolls.push({ target: this, options })
+  })
+
+  let routerNavigate
+  function CaptureNavigate() {
+    routerNavigate = useNavigate()
+    return null
+  }
+
+  try {
+    render(<BrowserRouter><CaptureNavigate /><App /></BrowserRouter>)
+
+    // 1. Removing the fragment before the lazy route resolves cancels the pending anchor.
+    act(() => { routerNavigate('/gateway#gateway-token') })
+    expect(window.location.hash).toBe('#gateway-token')
+    act(() => { routerNavigate('/gateway', { replace: true }) })
+    expect(window.location.hash).toBe('')
+
+    await act(async () => coldRemovedHashRoute.resolve())
+    await screen.findByText('Gateway token')
+    await act(async () => { await Promise.resolve() })
+    expect(hashScrolls).toHaveLength(0)
+
+    // 2. Changing the fragment before the lazy route resolves honors only the latest fragment.
+    act(() => { routerNavigate('/ai#first-anchor') })
+    act(() => { routerNavigate('/ai#second-anchor', { replace: true }) })
+
+    await act(async () => coldChangedHashRoute.resolve())
+    const secondTarget = await screen.findByText('Second anchor')
+    await waitFor(() => expect(hashScrolls).toHaveLength(1))
+    expect(hashScrolls[0]).toEqual({
+      target: secondTarget,
+      options: { behavior: 'instant', block: 'start' },
+    })
+  } finally {
+    Element.prototype.scrollIntoView = originalScrollIntoView
+  }
 })

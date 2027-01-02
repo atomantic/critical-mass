@@ -1,4 +1,3 @@
-import React from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, renderHook, screen, waitFor, within, cleanup as unmountRendered } from '@testing-library/react'
 import RegimeDashboard from '../src/components/RegimeDashboard'

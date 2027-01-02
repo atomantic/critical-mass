@@ -1,4 +1,3 @@
-import React from 'react'
 import { beforeEach, expect, it } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import TransactionsRegime from '../src/components/TransactionsRegime'

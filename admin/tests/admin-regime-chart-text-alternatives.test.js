@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, it } from 'vitest'
 import assert from 'node:assert/strict'
-import React from 'react'
+import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import * as text from '../src/components/charts/chartDataText.js'
 import Price from '../src/components/charts/RegimePriceChart.jsx'
@@ -10,7 +10,7 @@ import Timeline from '../src/components/charts/RegimeTimeline.jsx'
 import Alt from '../src/components/charts/ChartDataAlternative.jsx'
 
 const MIN = 60 * 1000
-const render = (Comp, props) => renderToStaticMarkup(React.createElement(Comp, props))
+const render = (Comp, props) => renderToStaticMarkup(createElement(Comp, props))
 const svgTag = (html) => html.match(/<svg[^>]*aria-labelledby[^>]*>/)[0]
 
 describe('chartDataText helpers', () => {

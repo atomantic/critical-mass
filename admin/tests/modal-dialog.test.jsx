@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import { useState, StrictMode } from 'react'
 import { expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import ModalDialog from '../src/components/ui/ModalDialog'
@@ -54,7 +54,7 @@ it('restores focus to the invoking control when closed via Cancel or Escape (#43
 })
 
 it('keeps the original focus target when Strict Mode replays the open effect', () => {
-  render(<React.StrictMode><Host /></React.StrictMode>)
+  render(<StrictMode><Host /></StrictMode>)
   const invoker = screen.getByRole('button', { name: 'Invoke' })
   const focus = invoker.focus.bind(invoker)
   vi.spyOn(invoker, 'focus').mockImplementation(() => {

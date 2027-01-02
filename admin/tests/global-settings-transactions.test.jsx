@@ -1,4 +1,3 @@
-import React from 'react'
 import { TransformStream } from 'node:stream/web'
 import { describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, screen, waitFor } from '@testing-library/react'

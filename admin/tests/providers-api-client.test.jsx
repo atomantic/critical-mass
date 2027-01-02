@@ -1,4 +1,3 @@
-import React from 'react'
 import { expect, it, vi } from 'vitest'
 import { fireEvent, screen } from '@testing-library/react'
 import { renderWithToasts as render } from './renderWithToasts'

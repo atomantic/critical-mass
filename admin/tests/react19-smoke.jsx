@@ -1,5 +1,5 @@
 // Synthetic-only fixture: no gateway, exchanges, operator data or credentials.
-import React, { StrictMode, useState } from 'react'
+import { StrictMode, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { CartesianChart } from '../src/components/charts/primitives/CartesianChart'
 import BTCPriceChart from '../src/components/charts/BTCPriceChart'

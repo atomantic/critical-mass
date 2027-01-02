@@ -1,4 +1,4 @@
-import React from 'react'
+import { Profiler } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import LogViewer from '../src/components/LogViewer'
@@ -880,9 +880,9 @@ describe('LogViewer triage toolbar, export, scroll-pause pill, and plain labels'
     const onRender = () => { renderCount += 1 }
     const { rerender } = render(
       <ToastProvider>
-        <React.Profiler id="log-viewer-auto" onRender={onRender}>
+        <Profiler id="log-viewer-auto" onRender={onRender}>
           <LogViewer processName="critical-mass-coinbase" exchange="coinbase" />
-        </React.Profiler>
+        </Profiler>
       </ToastProvider>,
     )
 
@@ -905,9 +905,9 @@ describe('LogViewer triage toolbar, export, scroll-pause pill, and plain labels'
       stream.logs = Array.from({ length: count }, (_, i) => makeEntry(i + 1))
       rerender(
         <ToastProvider>
-          <React.Profiler id="log-viewer-auto" onRender={onRender}>
+          <Profiler id="log-viewer-auto" onRender={onRender}>
             <LogViewer processName="critical-mass-coinbase" exchange="coinbase" />
-          </React.Profiler>
+          </Profiler>
         </ToastProvider>,
       )
     }
@@ -936,9 +936,9 @@ describe('LogViewer triage toolbar, export, scroll-pause pill, and plain labels'
     const onRender = () => { renderCount += 1 }
     const { rerender } = render(
       <ToastProvider>
-        <React.Profiler id="log-viewer-paused" onRender={onRender}>
+        <Profiler id="log-viewer-paused" onRender={onRender}>
           <LogViewer processName="critical-mass-coinbase" exchange="coinbase" />
-        </React.Profiler>
+        </Profiler>
       </ToastProvider>,
     )
 
@@ -980,9 +980,9 @@ describe('LogViewer triage toolbar, export, scroll-pause pill, and plain labels'
       stream.evictedCount = flush * 20
       rerender(
         <ToastProvider>
-          <React.Profiler id="log-viewer-paused" onRender={onRender}>
+          <Profiler id="log-viewer-paused" onRender={onRender}>
             <LogViewer processName="critical-mass-coinbase" exchange="coinbase" />
-          </React.Profiler>
+          </Profiler>
         </ToastProvider>,
       )
     }
@@ -1068,9 +1068,9 @@ describe('LogViewer triage toolbar, export, scroll-pause pill, and plain labels'
     const onRender = () => { renderCount += 1 }
     const { unmount } = render(
       <ToastProvider>
-        <React.Profiler id="log-viewer-wrap-scroll" onRender={onRender}>
+        <Profiler id="log-viewer-wrap-scroll" onRender={onRender}>
           <LogViewer processName="critical-mass-coinbase" exchange="coinbase" />
-        </React.Profiler>
+        </Profiler>
       </ToastProvider>,
     )
 
@@ -1149,9 +1149,9 @@ describe('LogViewer triage toolbar, export, scroll-pause pill, and plain labels'
     const onRender = () => { renderCount += 1 }
     const { rerender } = render(
       <ToastProvider>
-        <React.Profiler id="log-viewer-wrap-evict" onRender={onRender}>
+        <Profiler id="log-viewer-wrap-evict" onRender={onRender}>
           <LogViewer processName="critical-mass-coinbase" exchange="coinbase" />
-        </React.Profiler>
+        </Profiler>
       </ToastProvider>,
     )
 
@@ -1174,9 +1174,9 @@ describe('LogViewer triage toolbar, export, scroll-pause pill, and plain labels'
       stream.evictedCount = flush * 20
       rerender(
         <ToastProvider>
-          <React.Profiler id="log-viewer-wrap-evict" onRender={onRender}>
+          <Profiler id="log-viewer-wrap-evict" onRender={onRender}>
             <LogViewer processName="critical-mass-coinbase" exchange="coinbase" />
-          </React.Profiler>
+          </Profiler>
         </ToastProvider>,
       )
     }

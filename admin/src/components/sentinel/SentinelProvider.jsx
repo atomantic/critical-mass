@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { isActiveSentinelAlert, SENTINEL_ACTIVE_WINDOW_MS } from '../../../../shared/sentinel-alert-window.mjs'
 import { useOwnedResource } from '../../hooks/useOwnedResource'
+import { usePagedAlerts } from '../../hooks/usePagedAlerts'
 import { getRealtimeClient } from '../../lib/realtime'
 import { apiGet } from '../../utils/apiClient'
 import { fetchAlertPages } from './fetchAlertPages'
@@ -102,25 +103,6 @@ export default function SentinelProvider({ isSentinelRoute = false, children }) 
   const reloadAlertsRef = useRef(null)
   const statusDataListenersRef = useRef(new Set())
   const bannerDataListenersRef = useRef(new Set())
-
-  const alertPagesRef = useRef(1)
-  const alertsReloadEpochRef = useRef(0)
-  const loadMoreControllerRef = useRef(null)
-  const [loadingMore, setLoadingMore] = useState(false)
-
-  const cancelLoadMore = useCallback(() => {
-    alertsReloadEpochRef.current += 1
-    if (loadMoreControllerRef.current) {
-      loadMoreControllerRef.current.abort()
-      loadMoreControllerRef.current = null
-      setLoadingMore(false)
-    }
-  }, [])
-
-  useEffect(() => () => {
-    loadMoreControllerRef.current?.abort()
-    loadMoreControllerRef.current = null
-  }, [])
 
   useEffect(() => {
     if (!hasConsumer) return undefined
@@ -327,15 +309,9 @@ export default function SentinelProvider({ isSentinelRoute = false, children }) 
     onData: onStatusResourceData,
   })
 
-  const readAlertPages = useCallback(async (options = {}) => {
-    cancelLoadMore()
-    return fetchAlertPages(options, alertPagesRef.current)
-  }, [cancelLoadMore])
-
   const onAllAlertsData = useCallback((payload) => {
     if (!payload) return
     const items = payload.items
-    if (payload.loadedPages) alertPagesRef.current = payload.loadedPages
     allAlertsRef.current = items
     bannerSnapshotRef.current = null
     setBannerSnapshot(null)
@@ -354,9 +330,16 @@ export default function SentinelProvider({ isSentinelRoute = false, children }) 
     data: alertsPayload,
     error: alertsError,
     loading: alertsLoading,
+    loadingMore,
     reload: reloadAlerts,
     setData: setAlertsData,
-  } = useOwnedResource(readAlertPages, {
+    loadMore: loadMoreAlerts,
+    cancelLoadMore,
+    resetPages: resetAlertPages,
+    getPages: getAlertPages,
+  } = usePagedAlerts({
+    readPages: (options, pages) => fetchAlertPages(options, pages),
+    pageUrl: alertPageUrl,
     key: ALERTS_URL,
     enabled: fullAlertsActive,
     events: SENTINEL_ALERT_EVENTS,
@@ -365,6 +348,24 @@ export default function SentinelProvider({ isSentinelRoute = false, children }) 
     refreshOnFocus: false,
     errorMessage: 'Could not load alerts.',
     onData: onAllAlertsData,
+    getNextOffset: () => allAlertsRef.current?.length ?? null,
+    mergePage: ({ prev, pageData, nextItems, nextPages }) => {
+      allAlertsRef.current = nextItems
+      const validTotal = Number.isSafeInteger(pageData.total) && pageData.total >= nextItems.length
+      const nextTotal = validTotal ? pageData.total : Math.max(prev?.total ?? 0, nextItems.length)
+      const revision = Number.isSafeInteger(pageData.alertRevision) ? pageData.alertRevision : null
+      const epoch = typeof pageData.alertEpoch === 'string' ? pageData.alertEpoch : null
+      const sameRevision = revision === (prev?.snapshotRevision ?? null) && epoch === (prev?.snapshotEpoch ?? null)
+      const totalKnown = validTotal && prev?.totalKnown === true && pageData.total === prev.total && sameRevision
+      return {
+        items: nextItems,
+        total: nextTotal,
+        totalKnown,
+        snapshotRevision: sameRevision ? revision : null,
+        snapshotEpoch: sameRevision ? epoch : null,
+        loadedPages: nextPages,
+      }
+    },
   })
   reloadAlertsRef.current = reloadAlerts
 
@@ -373,59 +374,6 @@ export default function SentinelProvider({ isSentinelRoute = false, children }) 
   const alertTotalKnown = alertsPayload?.totalKnown === true
   const alertSnapshotRevision = alertsPayload?.snapshotRevision ?? null
   const alertSnapshotEpoch = alertsPayload?.snapshotEpoch ?? null
-
-  const loadMoreAlerts = useCallback(async () => {
-    if (loadMoreControllerRef.current || !allAlertsRef.current) return { ok: true }
-    const controller = new AbortController()
-    loadMoreControllerRef.current = controller
-    const epoch = alertsReloadEpochRef.current
-    setLoadingMore(true)
-    try {
-      const result = await apiGet(alertPageUrl(allAlertsRef.current.length), { signal: controller.signal })
-      if (
-        controller.signal.aborted
-        || loadMoreControllerRef.current !== controller
-        || alertsReloadEpochRef.current !== epoch
-      ) {
-        return { ok: true }
-      }
-      if (!result.ok || !Array.isArray(result.data?.items)) {
-        return { ok: false, error: result.error || 'Could not load more alerts.' }
-      }
-      const items = result.data.items
-      setAlertsData(prev => {
-        const merged = new Map()
-        for (const alert of (prev?.items || [])) merged.set(alert.id, alert)
-        for (const alert of items) merged.set(alert.id, alert)
-        const nextItems = [...merged.values()]
-        allAlertsRef.current = nextItems
-        const validTotal = Number.isSafeInteger(result.data.total) && result.data.total >= nextItems.length
-        const nextTotal = validTotal ? result.data.total : Math.max(prev?.total ?? 0, nextItems.length)
-        const revision = Number.isSafeInteger(result.data.alertRevision) ? result.data.alertRevision : null
-        const epoch = typeof result.data.alertEpoch === 'string' ? result.data.alertEpoch : null
-        const sameRevision = revision === (prev?.snapshotRevision ?? null) && epoch === (prev?.snapshotEpoch ?? null)
-        const totalKnown = validTotal && prev?.totalKnown === true && result.data.total === prev.total && sameRevision
-        return {
-          items: nextItems,
-          total: nextTotal,
-          totalKnown,
-          snapshotRevision: sameRevision ? revision : null,
-          snapshotEpoch: sameRevision ? epoch : null,
-          loadedPages: items.length > 0 ? alertPagesRef.current + 1 : alertPagesRef.current,
-        }
-      })
-      if (items.length > 0) alertPagesRef.current += 1
-      return { ok: true }
-    } catch (error) {
-      if (error?.name === 'AbortError') return { ok: true }
-      return { ok: false, error: error?.message || 'Could not load more alerts.' }
-    } finally {
-      if (loadMoreControllerRef.current === controller) {
-        loadMoreControllerRef.current = null
-        setLoadingMore(false)
-      }
-    }
-  }, [setAlertsData])
 
   const setStatus = useCallback((update) => {
     if (fullAlertsActiveRef.current && allAlertsRef.current !== null) {
@@ -455,7 +403,7 @@ export default function SentinelProvider({ isSentinelRoute = false, children }) 
       }
       if (!Array.isArray(nextItems)) return null
       if (nextItems.length === 0) {
-        alertPagesRef.current = 1
+        resetAlertPages()
         return { items: nextItems, total: 0, totalKnown: true, snapshotRevision: null, snapshotEpoch: null, loadedPages: 1 }
       }
       return {
@@ -464,10 +412,10 @@ export default function SentinelProvider({ isSentinelRoute = false, children }) 
         totalKnown: prev?.totalKnown === true,
         snapshotRevision: null,
         snapshotEpoch: null,
-        loadedPages: prev?.loadedPages ?? alertPagesRef.current,
+        loadedPages: prev?.loadedPages ?? getAlertPages(),
       }
     })
-  }, [setAlertsData])
+  }, [setAlertsData, resetAlertPages, getAlertPages])
 
   const reloadBanner = useCallback(async () => {
     lastBannerSigRef.current = null
@@ -491,7 +439,7 @@ export default function SentinelProvider({ isSentinelRoute = false, children }) 
     if (!wasFullAlertsActive && fullAlertsActive) {
       lastAlertsStatusSigRef.current = alertStateSignature(statusRef.current)
     } else if (wasFullAlertsActive && !fullAlertsActive) {
-      alertPagesRef.current = 1
+      resetAlertPages()
       cancelLoadMore()
       lastAlertsStatusSigRef.current = null
     }
@@ -521,7 +469,7 @@ export default function SentinelProvider({ isSentinelRoute = false, children }) 
       lastBannerSigRef.current = null
       reloadStatus()
     }
-  }, [hasConsumer, fullAlertsActive, statusLoading, statusError, alertsError, status, reloadStatus, cancelLoadMore])
+  }, [hasConsumer, fullAlertsActive, statusLoading, statusError, alertsError, status, reloadStatus, cancelLoadMore, resetAlertPages])
 
   const derivedBannerAlerts = useMemo(
     () => (allAlerts !== null && status !== null ? filterBannerAlerts(allAlerts, status) : null),

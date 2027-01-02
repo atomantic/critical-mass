@@ -403,3 +403,141 @@ describe('unchanged periodic saves are not rewritten (#3632)', () => {
     assert.ok(savedAt(file) > afterFailure, 'a failed write is retried');
   });
 });
+
+describe('peekState and peekStateAsync cache and parsing behavior', () => {
+  const PAIR = 'BTC-USD';
+
+  /** @param {string} file */
+  const bumpMtime = (file) => {
+    const stat = fs.statSync(file);
+    const next = new Date(stat.mtimeMs + 2000);
+    fs.utimesSync(file, next, next);
+  };
+
+  const readers = [
+    {
+      name: 'peekState',
+      read: (mod, exchange, pair) => mod.peekState(exchange, pair),
+      spyRead: (t) => t.mock.method(fs, 'readFileSync'),
+    },
+    {
+      name: 'peekStateAsync',
+      read: (mod, exchange, pair) => mod.peekStateAsync(exchange, pair),
+      spyRead: (t) => t.mock.method(fs.promises, 'readFile'),
+    },
+  ];
+
+  for (const { name, read, spyRead } of readers) {
+    it(`${name} caches unchanged files and invalidates when modified or removed`, async (t) => {
+      const mod = setup(t);
+      const file = mod.fileFor('coinbase', PAIR);
+      mod.saveState('coinbase', mkState('v1'), PAIR);
+
+      const readSpy = spyRead(t);
+      const first = await read(mod, 'coinbase', PAIR);
+      assert.equal(first?.position.activeCycleId, 'v1');
+      assert.equal(readSpy.mock.callCount(), 1);
+
+      const second = await read(mod, 'coinbase', PAIR);
+      assert.equal(second, first, 'warm read returns cached state');
+      assert.equal(readSpy.mock.callCount(), 1, 'warm read skips disk read');
+
+      // External file edit invalidates the cache
+      fs.writeFileSync(file, JSON.stringify({ version: 1, state: mkState('v2') }));
+      bumpMtime(file);
+      const updated = await read(mod, 'coinbase', PAIR);
+      assert.equal(updated?.position.activeCycleId, 'v2');
+      assert.equal(readSpy.mock.callCount(), 2, 'modified file re-reads disk');
+
+      // File removal evicts cached entry and returns null without reading
+      fs.rmSync(file);
+      const missing = await read(mod, 'coinbase', PAIR);
+      assert.equal(missing, null);
+      assert.equal(readSpy.mock.callCount(), 2, 'missing file does not call readFile');
+    });
+
+    it(`${name} caches cleared state: null entries as a hit`, async (t) => {
+      const mod = setup(t);
+      mod.clearState('coinbase', PAIR);
+
+      const readSpy = spyRead(t);
+      assert.equal(await read(mod, 'coinbase', PAIR), null);
+      assert.equal(readSpy.mock.callCount(), 1);
+
+      assert.equal(await read(mod, 'coinbase', PAIR), null);
+      assert.equal(readSpy.mock.callCount(), 1, 'cleared state: null must remain a cache hit');
+    });
+
+    it(`${name} returns null without caching, logging, or quarantining corrupt JSON or version mismatches`, async (t) => {
+      const mod = setup(t);
+      const file = mod.fileFor('coinbase', PAIR);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+
+      const readSpy = spyRead(t);
+
+      // Corrupt JSON
+      fs.writeFileSync(file, '{ corrupt');
+      const corruptLines = [];
+      const orig = { log: console.log, warn: console.warn, error: console.error };
+      console.log = line => corruptLines.push(line);
+      console.warn = line => corruptLines.push(line);
+      console.error = line => corruptLines.push(line);
+      try {
+        assert.equal(await read(mod, 'coinbase', PAIR), null);
+        assert.equal(await read(mod, 'coinbase', PAIR), null);
+      } finally {
+        console.log = orig.log;
+        console.warn = orig.warn;
+        console.error = orig.error;
+      }
+      assert.equal(readSpy.mock.callCount(), 2, 'corrupt JSON must not be cached');
+      assert.deepEqual(corruptLines, [], 'corrupt JSON must not log');
+      assert.equal(fs.existsSync(file), true, 'corrupt file must not be quarantined');
+      assert.deepEqual(fs.readdirSync(path.dirname(file)).filter(f => f.includes('.corrupt-')), []);
+
+      // Version mismatch
+      readSpy.mock.resetCalls();
+      fs.writeFileSync(file, JSON.stringify({ version: 99, state: mkState('future') }));
+      bumpMtime(file);
+      assert.equal(await read(mod, 'coinbase', PAIR), null);
+      assert.equal(await read(mod, 'coinbase', PAIR), null);
+      assert.equal(readSpy.mock.callCount(), 2, 'version mismatch must not be cached');
+      assert.equal(fs.existsSync(file), true, 'version-mismatched file must not be quarantined');
+    });
+
+    it(`${name} returns null without caching when file read fails after stat`, async (t) => {
+      const mod = setup(t);
+      mod.saveState('coinbase', mkState('ok'), PAIR);
+
+      let failRead = true;
+      const failSpy = name === 'peekState'
+        ? t.mock.method(fs, 'readFileSync', (...args) => {
+          if (failRead) throw Object.assign(new Error('EACCES'), { code: 'EACCES' });
+          return fs.readFileSync.call(fs, ...args);
+        })
+        : t.mock.method(fs.promises, 'readFile', (...args) => {
+          if (failRead) return Promise.reject(Object.assign(new Error('EACCES'), { code: 'EACCES' }));
+          return fs.promises.readFile.call(fs.promises, ...args);
+        });
+
+      assert.equal(await read(mod, 'coinbase', PAIR), null);
+      failSpy.mock.restore();
+
+      const recovered = await read(mod, 'coinbase', PAIR);
+      assert.equal(recovered?.position.activeCycleId, 'ok', 'transient read failure was not cached');
+    });
+  }
+
+  it('shares peekCache between peekState and peekStateAsync', async (t) => {
+    const mod = setup(t);
+    mod.saveState('coinbase', mkState('shared'), PAIR);
+
+    const asyncSpy = t.mock.method(fs.promises, 'readFile');
+    const syncState = mod.peekState('coinbase', PAIR);
+    assert.equal(syncState?.position.activeCycleId, 'shared');
+
+    const asyncState = await mod.peekStateAsync('coinbase', PAIR);
+    assert.equal(asyncState, syncState);
+    assert.equal(asyncSpy.mock.callCount(), 0, 'peekStateAsync reuses cache populated by peekState');
+  });
+});

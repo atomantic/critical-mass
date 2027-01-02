@@ -1,4 +1,4 @@
-import React from 'react'
+import { memo } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { BrowserRouter } from '../src/lib/router'
@@ -29,7 +29,7 @@ function wrapMemoComponent(Real, key, { passthrough = true } = {}) {
     counters[key] += 1
     return passthrough ? Inner(props) : null
   }
-  return Real.type ? React.memo(Counted, Real.compare) : Counted
+  return Real.type ? memo(Counted, Real.compare) : Counted
 }
 
 async function counted(path, key, options) {

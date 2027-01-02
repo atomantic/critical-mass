@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, it } from 'vitest'
 import assert from 'node:assert/strict'
-import React from 'react'
+import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import * as G from '../src/components/charts/cumulativePnlGeometry.js'
 import Chart from '../src/components/charts/CumulativePnlChart.jsx'
@@ -36,12 +36,12 @@ describe('cumulative P&L chart', () => {
   })
 
   it('renders svg, range control and selected value; no per-point bars', () => {
-    const html = renderToStaticMarkup(React.createElement(Chart, { points: series([1, -2, 3.5]) }))
+    const html = renderToStaticMarkup(createElement(Chart, { points: series([1, -2, 3.5]) }))
     assert.match(html, /<svg[^>]*viewBox="0 0 600 160"/)
     assert.match(html, /type="range"[^>]*max="2"/)
     assert.match(html, /\$3\.50/)
     assert.doesNotMatch(html, /gap-1/)
-    assert.equal(renderToStaticMarkup(React.createElement(Chart, { points: [] })), '')
-    assert.doesNotMatch(renderToStaticMarkup(React.createElement(Chart, { points: series([4]) })), /type="range"/)
+    assert.equal(renderToStaticMarkup(createElement(Chart, { points: [] })), '')
+    assert.doesNotMatch(renderToStaticMarkup(createElement(Chart, { points: series([4]) })), /type="range"/)
   })
 })
