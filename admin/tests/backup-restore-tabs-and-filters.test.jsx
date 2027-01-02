@@ -86,6 +86,62 @@ describe('BackupRestore tabs, fund filter, grouping, pagination, and URL params'
     expect(screen.getByText('Scheduled backups are failing')).toBeTruthy()
   })
 
+  it('scrubs credentials in SchedulerFailuresAlert technical details when expanded', async () => {
+    const syntheticCredential = 'SYNTHETIC-REVIEW-CREDENTIAL'
+    mountPage('/backups', {
+      ...DEFAULT_PAYLOAD,
+      schedulerStatus: {
+        fundState: {
+          lastFailure: {
+            at: Date.UTC(2026, 11, 28, 12),
+            error: `Coinbase API 401: Unauthorized Authorization: Bearer ${syntheticCredential}`,
+          },
+          consecutiveFailures: 3,
+        },
+      },
+    })
+
+    const alert = (await screen.findByText('Scheduled backups are failing')).closest('[role="alert"]')
+    expect(alert).toBeTruthy()
+    expect(alert.textContent).not.toContain(syntheticCredential)
+
+    const toggle = within(alert).getByRole('button', { name: 'Technical details' })
+    const controlsId = toggle.getAttribute('aria-controls')
+    expect(controlsId).toBeTruthy()
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+
+    fireEvent.click(toggle)
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    const panel = document.getElementById(controlsId)
+    expect(panel).toBeTruthy()
+    expect(panel.textContent).toContain('Coinbase API 401: Unauthorized Authorization: Bearer [REDACTED]')
+    expect(panel.textContent).toContain('attempt 3')
+    expect(panel.textContent).not.toContain(syntheticCredential)
+    expect(alert.textContent).not.toContain(syntheticCredential)
+  })
+
+  it('omits Technical details toggle in SchedulerFailuresAlert when formatted summary matches scrubbed diagnostic', async () => {
+    const syntheticCredential = 'SYNTHETIC-REVIEW-CREDENTIAL'
+    mountPage('/backups', {
+      ...DEFAULT_PAYLOAD,
+      schedulerStatus: {
+        fundState: {
+          lastFailure: {
+            at: Date.UTC(2026, 11, 28, 12),
+            error: `Upload failed with Authorization: Bearer ${syntheticCredential}`,
+          },
+          consecutiveFailures: 2,
+        },
+      },
+    })
+
+    const alert = (await screen.findByText('Scheduled backups are failing')).closest('[role="alert"]')
+    expect(alert).toBeTruthy()
+    expect(alert.textContent).toContain('Upload failed with Authorization: Bearer [REDACTED]')
+    expect(alert.textContent).not.toContain(syntheticCredential)
+    expect(within(alert).queryByRole('button', { name: /technical details/i })).toBeNull()
+  })
+
   it('renders snapshot rows collapsed by default with summary metadata and filters by fund', async () => {
     mountPage()
     const firstRowToggle = await screen.findByRole('button', { name: /2026-12-28T24-00-00Z/ })

@@ -176,18 +176,19 @@ function mergeStillStopped(previous = [], data) {
 function SchedulerFailuresAlert({ failures }) {
   const rows = failures.map(([kind, { lastFailure, consecutiveFailures }]) => {
     const rawError = lastFailure?.error || ''
-    const formattedError = formatOperatorErrorText(rawError) || rawError
-    const hasTechnicalDetail = Boolean(rawError && formattedError !== rawError)
-    return { kind, lastFailure, consecutiveFailures, rawError, formattedError, hasTechnicalDetail }
+    const scrubbedRaw = scrubOperatorErrorText(rawError)
+    const formattedError = formatOperatorErrorText(rawError) || scrubbedRaw
+    const hasTechnicalDetail = Boolean(scrubbedRaw && formattedError !== scrubbedRaw)
+    return { kind, lastFailure, consecutiveFailures, scrubbedRaw, formattedError, hasTechnicalDetail }
   })
   const technicalRows = rows.filter(row => row.hasTechnicalDetail)
 
   return (
     <StatusAlert
       tone="error"
-      technicalDetails={technicalRows.length > 0 && technicalRows.map(({ kind, rawError, consecutiveFailures }) => (
+      technicalDetails={technicalRows.length > 0 && technicalRows.map(({ kind, scrubbedRaw, consecutiveFailures }) => (
         <div key={kind}>
-          {rawError} · attempt {consecutiveFailures}
+          {scrubbedRaw} · attempt {consecutiveFailures}
         </div>
       ))}
     >
