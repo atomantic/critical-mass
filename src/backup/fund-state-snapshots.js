@@ -255,30 +255,51 @@ const listStagedPayloadPathsAsync = async (root) => {
  * Validate a complete recovery point without mutating it. Restore stages use
  * the selected fund's manifest in memory so it is never applied as live state.
  * Preserves per-component lstat and O_NOFOLLOW/O_NONBLOCK file checks without
- * blocking the event loop.
+ * blocking the event loop. When `targetFund` is specified, validates the full
+ * manifest and verifies every sibling fund directory and file via `lstat`
+ * (regular non-symlink entry with `size > 0`) while opening and parsing only
+ * `targetFund`. When `collectPayloads` is true, returns a `targetPayloads` map
+ * of `{ raw, parsed }` entries for reuse by callers.
  * @param {string} snapshotDir
  * @param {string} snapshotId
- * @param {Object} [stagedManifest]
- * @returns {Promise<{ok: true, manifest: Object, error?: undefined} | {ok: false, manifest?: undefined, error: string}>}
+ * @param {Object | null} [stagedManifest]
+ * @param {{targetFund?: {exchange: string, pair: string} | null, collectPayloads?: boolean}} [options]
+ * @returns {Promise<{ok: true, manifest: Object, sizeBytes: number, targetPayloads?: Map<string, {raw: string, parsed?: any}>, error?: undefined} | {ok: false, manifest?: undefined, error: string}>}
  */
-const validateFundStateSnapshotAsync = async (snapshotDir, snapshotId, stagedManifest) => {
+const validateFundStateSnapshotAsync = async (
+  snapshotDir,
+  snapshotId,
+  stagedManifest = null,
+  { targetFund = null, collectPayloads = false } = {},
+) => {
+  const verifiedDirs = new Set();
+  let sizeBytes = 0;
+  /** @type {Map<string, {raw: string, parsed?: any}> | null} */
+  const targetPayloads = collectPayloads ? new Map() : null;
   const checkPath = async (segments, directory = false) => {
     let current = snapshotDir;
+    /** @type {fs.Stats | null} */
+    let lastStat = null;
     for (let i = -1; i < segments.length; i++) {
       if (i >= 0) current = path.join(current, segments[i]);
-      const stat = await fs.promises.lstat(current);
       const expectDirectory = i < segments.length - 1 || directory;
+      if (expectDirectory && verifiedDirs.has(current)) continue;
+      const stat = await fs.promises.lstat(current);
       if (expectDirectory ? !stat.isDirectory() : !stat.isFile()) {
         throw new Error(`${segments.join('/') || 'snapshot directory'} must be a regular ${expectDirectory ? 'directory' : 'file'} (symlinks are not supported)`);
       }
+      if (expectDirectory) verifiedDirs.add(current);
+      lastStat = stat;
     }
-    return current;
+    return { path: current, stat: lastStat };
   };
   const openCheckedFile = async (segments, readContents = false) => {
-    const current = await checkPath(segments, false);
+    const { path: current } = await checkPath(segments, false);
     const handle = await fs.promises.open(current, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
     try {
-      if (!(await handle.stat()).isFile()) throw new Error(`${segments.join('/')} must be a regular file`);
+      const stat = await handle.stat();
+      if (!stat.isFile()) throw new Error(`${segments.join('/')} must be a regular file`);
+      sizeBytes += stat.size;
       if (readContents) return await handle.readFile({ encoding: 'utf8' });
       const { bytesRead } = await handle.read(Buffer.alloc(1), 0, 1, 0);
       if (bytesRead === 0) throw new Error(`${segments.join('/')} is empty`);
@@ -311,6 +332,7 @@ const validateFundStateSnapshotAsync = async (snapshotDir, snapshotId, stagedMan
       const identity = `${fund.exchange}/${fund.pair}`;
       if (identities.has(identity)) throw new Error(`Snapshot contains duplicate fund identity: ${identity}`);
       identities.add(identity);
+      const isTargetFund = !targetFund || (fund.exchange === targetFund.exchange && fund.pair === targetFund.pair);
       const filenames = new Set();
       for (const name of fund.files) {
         if (!(FUND_STATE_CAPTURED_FILENAMES.includes(name) || RETIRED_FUND_STATE_FILENAMES.includes(name)) || filenames.has(name)) {
@@ -318,16 +340,30 @@ const validateFundStateSnapshotAsync = async (snapshotDir, snapshotId, stagedMan
         }
         filenames.add(name);
         const file = `${identity}/${name}`;
+        if (!isTargetFund) {
+          const { stat } = await checkPath([fund.exchange, fund.pair, name], false);
+          if (!stat || stat.size === 0) throw new Error(`${file} is empty`);
+          sizeBytes += stat.size;
+          continue;
+        }
         const kind = classifyPayloadPath(file) ?? (name === PLACEMENT_INTENTS_FILENAME ? 'placement-intents' : null);
         if (kind) {
-          const checked = validatePersistedPayload(file, await openCheckedFile([fund.exchange, fund.pair, name], true), kind);
+          const raw = await openCheckedFile([fund.exchange, fund.pair, name], true);
+          const checked = validatePersistedPayload(file, raw, kind);
           if (!checked.ok) throw new Error(checked.error);
+          if (targetPayloads) targetPayloads.set(name, { raw, parsed: checked.parsed });
+        } else if (targetPayloads) {
+          const raw = await openCheckedFile([fund.exchange, fund.pair, name], true);
+          if (raw.length === 0) throw new Error(`${file} is empty`);
+          targetPayloads.set(name, { raw });
         } else {
           await openCheckedFile([fund.exchange, fund.pair, name]);
         }
       }
     }
-    return { ok: true, manifest };
+    return targetPayloads
+      ? { ok: true, manifest, sizeBytes, targetPayloads }
+      : { ok: true, manifest, sizeBytes };
   } catch (error) {
     return { ok: false, error: `Fund-state snapshot is incomplete or invalid: ${error.message}` };
   }
@@ -833,6 +869,7 @@ const finalizeFundStateBackupAsync = async (snapshot) => {
   const scope = snapshotScopeOf(snapshot);
   const publishedPath = path.join(paths.fundStateBackupsDir, snapshotId);
   let published = false;
+  let sizeBytes = 0;
   try {
     const manifestPath = path.join(stageDir, FUND_STATE_MANIFEST_FILENAME);
     await fs.promises.writeFile(manifestPath, JSON.stringify({
@@ -855,11 +892,7 @@ const finalizeFundStateBackupAsync = async (snapshot) => {
 
     const validated = await validateFundStateSnapshotAsync(stageDir, snapshotId);
     if (!validated.ok) throw new Error(validated.error);
-    const compatible = await checkPersistedPayloadsAsync(
-      stageDir,
-      funds.flatMap(({ exchange, pair, files: names }) => names.map((name) => `${exchange}/${pair}/${name}`)),
-    );
-    if (!compatible.ok) throw new Error(compatible.error);
+    sizeBytes = validated.sizeBytes;
 
     await fs.promises.mkdir(paths.fundStateBackupsDir, { recursive: true });
     await fs.promises.rename(stageDir, publishedPath);
@@ -873,7 +906,6 @@ const finalizeFundStateBackupAsync = async (snapshot) => {
     return { success: false, error: `Fund-state snapshot failed: ${error.message}` };
   }
 
-  const sizeBytes = await directorySizeBytesAsync(publishedPath);
   const entry = {
     snapshotId,
     createdAt,
@@ -908,9 +940,10 @@ const finalizeFundStateBackupAsync = async (snapshot) => {
  * @param {string} exchange
  * @param {string} pair
  * @param {{fundStateBackupsDir: string}} paths - Resolved paths
- * @returns {Promise<{ok: true, snapshotDir: string, files: Array<string>, manifest: Object} | {ok: false, error: string}>}
+ * @param {{collectPayloads?: boolean}} [options]
+ * @returns {Promise<{ok: true, snapshotDir: string, files: Array<string>, manifest: Object, targetPayloads?: Map<string, {raw: string, parsed?: any}>} | {ok: false, error: string}>}
  */
-const resolveFundStateSnapshotAsync = async (snapshotId, exchange, pair, paths) => {
+const resolveFundStateSnapshotAsync = async (snapshotId, exchange, pair, paths, { collectPayloads = false } = {}) => {
   if (!isSafeFundStateSegment(snapshotId) || !isSafeFundStateSegment(exchange) || !isSafeFundStateSegment(pair)) {
     return { ok: false, error: 'Invalid fund-state snapshot or fund identity' };
   }
@@ -923,15 +956,18 @@ const resolveFundStateSnapshotAsync = async (snapshotId, exchange, pair, paths) 
   }
   if (!stat.isDirectory()) return { ok: false, error: 'Fund-state snapshot is invalid' };
 
-  const parsed = await validateFundStateSnapshotAsync(snapshotDir, snapshotId);
+  const parsed = await validateFundStateSnapshotAsync(snapshotDir, snapshotId, null, {
+    targetFund: { exchange, pair },
+    collectPayloads,
+  });
   if (!parsed.ok) return { ok: false, error: parsed.error };
   const fund = parsed.manifest.funds.find((entry) => entry.exchange === exchange && entry.pair === pair);
   if (!fund) {
     return { ok: false, error: `Snapshot does not contain state for ${exchange}/${pair}` };
   }
-  const compatible = await checkPersistedPayloadsAsync(snapshotDir, fund.files.map((name) => `${exchange}/${pair}/${name}`));
-  if (!compatible.ok) return { ok: false, error: `Fund-state snapshot is not restorable: ${compatible.error}. No files were changed.` };
-  return { ok: true, snapshotDir, files: fund.files, manifest: parsed.manifest };
+  return collectPayloads
+    ? { ok: true, snapshotDir, files: fund.files, manifest: parsed.manifest, targetPayloads: parsed.targetPayloads }
+    : { ok: true, snapshotDir, files: fund.files, manifest: parsed.manifest };
 };
 
 /**
@@ -953,6 +989,27 @@ const checkPlacementIntentEvidence = (manifest, acceptMissingPlacementIntents) =
     }
 );
 
+/**
+ * Check pending DCA imports and placement-intent evidence against an already
+ * resolved snapshot so preview and preflight share the exact same checks
+ * without re-validating the snapshot on disk.
+ * @param {{manifest: Object}} resolved
+ * @param {string} exchange
+ * @param {string} pair
+ * @param {string} dataDir
+ * @param {boolean} [acceptMissingPlacementIntents]
+ * @returns {Promise<{ok: true} | {ok: false, code: string, error: string}>}
+ */
+const checkResolvedRestorePreconditionsAsync = async (resolved, exchange, pair, dataDir, acceptMissingPlacementIntents = false) => {
+  // The destination journal would otherwise roll its import forward over the
+  // restored generation (#1809).
+  const pending = await fundsWithPendingDcaImportAsync(dataDir, [{ exchange, pair }]);
+  if (pending.length > 0) return { ok: /** @type {const} */ (false), ...pendingDcaImportRefusal(pending, 'No files were changed.') };
+  const evidence = checkPlacementIntentEvidence(resolved.manifest, acceptMissingPlacementIntents);
+  if (evidence.ok === false) return evidence;
+  return { ok: /** @type {const} */ (true) };
+};
+
 /** @typedef {{paths?: {dataDir?: string, baseConfigFile?: string}, acceptMissingPlacementIntents?: boolean}} FundStateRestoreOptions */
 
 /**
@@ -966,12 +1023,8 @@ const prepareFundStateRestoreAsync = async (snapshotId, exchange, pair, { paths:
   const paths = resolvePaths(pathOverrides);
   const resolved = await resolveFundStateSnapshotAsync(snapshotId, exchange, pair, paths);
   if (resolved.ok === false) return resolved;
-  // The destination journal would otherwise roll its import forward over the
-  // restored generation (#1809).
-  const pending = await fundsWithPendingDcaImportAsync(paths.dataDir, [{ exchange, pair }]);
-  if (pending.length > 0) return { ok: false, ...pendingDcaImportRefusal(pending, 'No files were changed.') };
-  const evidence = checkPlacementIntentEvidence(resolved.manifest, acceptMissingPlacementIntents);
-  if (evidence.ok === false) return evidence;
+  const preconditions = await checkResolvedRestorePreconditionsAsync(resolved, exchange, pair, paths.dataDir, acceptMissingPlacementIntents);
+  if (preconditions.ok === false) return preconditions;
   return { ok: true, paths, resolved };
 };
 
@@ -1064,9 +1117,6 @@ const stageFundStateRestoreAsync = async (snapshotId, exchange, pair, options) =
       funds: [{ exchange, pair, files: resolved.files }],
     });
     if (!validated.ok) throw new Error(validated.error);
-    // The source may have changed since preflight: re-check what will be applied.
-    const compatible = await checkPersistedPayloadsAsync(stageDir, resolved.files.map((name) => `${exchange}/${pair}/${name}`));
-    if (!compatible.ok) throw new Error(compatible.error);
     const absent = await planAbsentFundStateAsync(stageDir, [{ exchange, pair }]);
     absent.push(...planStoppedFunds(stageDir, [{ exchange, pair }]));
     return { ok: /** @type {const} */ (true), paths, resolved, stageDir, absent };
@@ -1253,6 +1303,25 @@ const summarizeAccountingSide = (filesByName) => {
 };
 
 /**
+ * Parse an unclassified snapshot file (such as dry-run-state.json) from already
+ * read raw text into the same shape returned by `readAccountingFileSafeAsync`.
+ * @param {string} raw
+ * @param {string} filename
+ * @returns {{present: true, available: false, error: string, raw: string} | {present: true, available: true, raw: string, parsed: any}}
+ */
+const parseUnclassifiedSnapshotPayload = (raw, filename) => {
+  try {
+    const parsed = JSON.parse(raw);
+    if (!isPlainObject(parsed)) {
+      return { present: true, available: false, raw, error: `${filename} did not parse to an object` };
+    }
+    return { present: true, available: true, raw, parsed };
+  } catch (error) {
+    return { present: true, available: false, raw, error: error?.message || 'Invalid JSON' };
+  }
+};
+
+/**
  * Strictly read-only pre-restore inspection of a per-fund snapshot compared
  * against the live fund files on disk. Never stops engines, acquires the backup
  * mutation lock, or writes to disk.
@@ -1295,7 +1364,7 @@ const inspectFundStateSnapshotDiffAsync = async (snapshotId, exchange, pair, { p
     return { success: false, code: 'snapshot-unreadable', error: error.message };
   }
 
-  const resolved = await resolveFundStateSnapshotAsync(snapshotId, exchange, pair, paths);
+  const resolved = await resolveFundStateSnapshotAsync(snapshotId, exchange, pair, paths, { collectPayloads: true });
   if (resolved.ok === false) {
     return {
       success: true,
@@ -1319,10 +1388,7 @@ const inspectFundStateSnapshotDiffAsync = async (snapshotId, exchange, pair, { p
   let blocked = null;
   /** @type {string[]} */
   const warnings = [];
-  const preconditions = await checkFundStateRestorePreconditionsAsync(snapshotId, exchange, pair, {
-    paths: pathOverrides,
-    acceptMissingPlacementIntents: false,
-  });
+  const preconditions = await checkResolvedRestorePreconditionsAsync(resolved, exchange, pair, paths.dataDir, false);
   if (preconditions.ok === false) {
     if (preconditions.code === 'placement-intents-not-captured') {
       warnings.push(preconditions.error);
@@ -1331,8 +1397,7 @@ const inspectFundStateSnapshotDiffAsync = async (snapshotId, exchange, pair, { p
     }
   }
 
-  const snapshotFileSet = new Set(resolved.files);
-  const snapshotFundDir = path.join(resolved.snapshotDir, exchange, pair);
+  const targetPayloads = resolved.targetPayloads ?? new Map();
   const liveFundDir = path.join(paths.dataDir, exchange, pair);
 
   /** @type {Map<string, Awaited<ReturnType<typeof readAccountingFileSafeAsync>>>} */
@@ -1340,15 +1405,19 @@ const inspectFundStateSnapshotDiffAsync = async (snapshotId, exchange, pair, { p
   /** @type {Map<string, Awaited<ReturnType<typeof readAccountingFileSafeAsync>>>} */
   const liveFiles = new Map();
 
+  for (const filename of FUND_STATE_CAPTURED_FILENAMES) {
+    const payload = targetPayloads.get(filename);
+    if (!payload) {
+      snapshotFiles.set(filename, { present: false });
+    } else if (payload.parsed !== undefined) {
+      snapshotFiles.set(filename, { present: true, available: true, raw: payload.raw, parsed: payload.parsed });
+    } else {
+      snapshotFiles.set(filename, parseUnclassifiedSnapshotPayload(payload.raw, filename));
+    }
+  }
+
   await Promise.all(FUND_STATE_CAPTURED_FILENAMES.map(async (filename) => {
-    const [snapEntry, liveEntry] = await Promise.all([
-      snapshotFileSet.has(filename)
-        ? readAccountingFileSafeAsync(path.join(snapshotFundDir, filename), filename)
-        : Promise.resolve(/** @type {const} */ ({ present: false })),
-      readAccountingFileSafeAsync(path.join(liveFundDir, filename), filename),
-    ]);
-    snapshotFiles.set(filename, snapEntry);
-    liveFiles.set(filename, liveEntry);
+    liveFiles.set(filename, await readAccountingFileSafeAsync(path.join(liveFundDir, filename), filename));
   }));
 
   const snapStats = summarizeAccountingSide(snapshotFiles);

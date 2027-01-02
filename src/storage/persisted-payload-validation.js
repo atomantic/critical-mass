@@ -243,11 +243,24 @@ const findIncompatiblePayloadReason = (kind, data) => {
 };
 
 /**
+ * Attach the parsed payload as a non-enumerable property on `{ ok: true }` so
+ * callers can reuse the parsed object without changing `{ ok: true }`
+ * deep-equality semantics for existing tests.
+ * @param {any} parsed
+ * @returns {{ok: true, parsed: any, error?: undefined}}
+ */
+const okWithParsed = (parsed) => Object.defineProperty(
+  /** @type {{ok: true, parsed: any, error?: undefined}} */ ({ ok: true }),
+  'parsed',
+  { value: parsed, enumerable: false, configurable: true },
+);
+
+/**
  * Validate one persisted accounting file's text for restore/publication.
  * @param {string} relPath - forward-slash path relative to the data root (or snapshot root)
  * @param {string | Buffer} content - raw file bytes
  * @param {PayloadKind | null} [kind] - classification when the caller already knows the payload kind
- * @returns {{ok: true, error?: undefined} | {ok: false, error: string}} ok:true also for unclassified files
+ * @returns {{ok: true, parsed?: any, error?: undefined} | {ok: false, error: string}} ok:true also for unclassified files
  */
 const validatePersistedPayload = (relPath, content, kind = classifyPayloadPath(relPath)) => {
   if (!kind) return { ok: true };
@@ -255,8 +268,8 @@ const validatePersistedPayload = (relPath, content, kind = classifyPayloadPath(r
     // The live store throws on a corrupt or malformed document at startup, so a
     // restore must refuse the same shapes rather than apply them.
     try {
-      assertPlacementIntentRows(parsePlacementIntentsDocument(content.toString(), relPath), relPath);
-      return { ok: true };
+      const parsed = assertPlacementIntentRows(parsePlacementIntentsDocument(content.toString(), relPath), relPath);
+      return okWithParsed(parsed);
     } catch (err) {
       return { ok: false, error: err.message };
     }
@@ -270,7 +283,7 @@ const validatePersistedPayload = (relPath, content, kind = classifyPayloadPath(r
     return { ok: false, error: `${relPath} is corrupted or unreadable: ${err.message}` };
   }
   const reason = findIncompatiblePayloadReason(kind, data);
-  return reason ? { ok: false, error: `${relPath} ${reason}` } : { ok: true };
+  return reason ? { ok: false, error: `${relPath} ${reason}` } : okWithParsed(data);
 };
 
 module.exports = {

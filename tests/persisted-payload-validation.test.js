@@ -87,6 +87,30 @@ describe('validatePersistedPayload', () => {
     assert.match(bad.error, /^coinbase\/BTC-USDC\/fill-ledger.json is corrupted or unreadable/);
     assert.equal(validatePersistedPayload('coinbase/BTC-USDC/fill-ledger.json', Buffer.from('{}')).ok, false);
   });
+
+  it('exposes the parsed object for JSON and placement-intent payloads without breaking ok deep-equality', () => {
+    const ledger = [row()];
+    const ledgerResult = validatePersistedPayload('coinbase/BTC-USDC/fill-ledger.json', JSON.stringify(ledger));
+    assert.equal(ledgerResult.ok, true);
+    assert.deepEqual(ledgerResult.parsed, ledger);
+
+    const state = { regime: { mode: 'HARVEST' } };
+    const stateResult = validatePersistedPayload('coinbase/BTC-USDC/regime-state.json', JSON.stringify(state));
+    assert.equal(stateResult.ok, true);
+    assert.deepEqual(stateResult.parsed, state);
+
+    const intents = [{ id: 'intent-1', status: 'unresolved' }];
+    const intentsResult = validatePersistedPayload(
+      'coinbase/BTC-USDC/placement-intents.json',
+      JSON.stringify({ version: 1, intents }),
+    );
+    assert.equal(intentsResult.ok, true);
+    assert.deepEqual(intentsResult.parsed, intents);
+
+    const unclassified = validatePersistedPayload('coinbase/BTC-USDC/closed-trades.json', 'not json');
+    assert.equal(unclassified.ok, true);
+    assert.equal(unclassified.parsed, undefined);
+  });
 });
 
 describe('recovery-buy sidecars (#1893)', () => {
