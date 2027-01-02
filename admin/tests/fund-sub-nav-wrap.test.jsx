@@ -1,4 +1,3 @@
-import React from 'react'
 import { expect, it, vi } from 'vitest'
 import { render, screen, within } from '@testing-library/react'
 import FundSubNav from '../src/components/shell/FundSubNav'

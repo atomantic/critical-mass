@@ -1,4 +1,3 @@
-import React from 'react'
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it } from 'vitest'
 import ExchangeKeysPage from '../src/components/ExchangeKeysPage'

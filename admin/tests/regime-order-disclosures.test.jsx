@@ -1,4 +1,3 @@
-import React from 'react'
 import { expect, test, vi } from 'vitest'
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import FilledOrdersSection from '../src/components/regime/FilledOrdersSection'

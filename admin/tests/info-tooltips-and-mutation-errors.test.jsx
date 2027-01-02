@@ -1,4 +1,3 @@
-import React from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, renderHook, act, screen, within } from '@testing-library/react'
 import SignalBanner from '../src/components/updown/SignalBanner'

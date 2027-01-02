@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import { useState, memo, useEffect } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { renderWithToasts as render } from './renderWithToasts'
@@ -11,7 +11,7 @@ import { fakeRealtime } from './fixtures/fakeRealtime'
 function wrapMemoComponent(MemoComp, onRender) {
   const Inner = MemoComp.type
   expect(MemoComp.$$typeof).toBe(Symbol.for('react.memo'))
-  return React.memo((props) => {
+  return memo((props) => {
     onRender()
     return Inner(props)
   }, MemoComp.compare)
@@ -523,7 +523,7 @@ describe('VirtualizedList primitive edge cases', () => {
   it('preserves surviving focused row DOM identity and focus without remounting when crossing below virtualizeThreshold', () => {
     const mountCounts = new Map()
     function TrackedRow({ item, onRemove }) {
-      React.useEffect(() => {
+      useEffect(() => {
         mountCounts.set(item.id, (mountCounts.get(item.id) ?? 0) + 1)
       }, [item.id])
       return (

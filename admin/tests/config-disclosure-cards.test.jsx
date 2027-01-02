@@ -1,4 +1,3 @@
-import React from 'react'
 import { fireEvent, screen, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { REGIME_FIELDS } from '../../shared/regime-fields.mjs'

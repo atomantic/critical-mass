@@ -1,4 +1,3 @@
-import React from 'react'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import AlertBanner from '../src/components/sentinel/AlertBanner'
