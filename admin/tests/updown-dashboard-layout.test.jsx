@@ -418,3 +418,127 @@ it('preserves Start and Stop labels with aria-busy while service actions are pen
   pendingStart.resolve(Response.json({ running: true }))
   await waitFor(() => expect(startButton.getAttribute('aria-disabled')).toBeNull())
 })
+
+it('keeps historical Analysis and tab navigation usable during a live status 503 outage without mounting manual controls', async () => {
+  window.history.replaceState(null, '', '/updown?tab=analysis')
+  let statusAvailable = false
+  mockApi([
+    'GET /api/updown/config',
+    'GET /api/updown/status',
+    'GET /api/updown/up-dip',
+    scorecardRoute(7),
+  ], async url => {
+    if (url === '/api/updown/status') {
+      if (!statusAvailable) {
+        return Response.json({ error: 'UpDown engine offline' }, { status: 503 })
+      }
+      return Response.json({ running: false, priceSource: 'coinbase', stateSource: 'coinbase' })
+    }
+    if (url.startsWith('/api/updown/scorecard-analysis')) {
+      return Response.json({
+        priceSource: 'coinbase',
+        summary: { perpRealizedPnl: 184, perpRounds: 18, perpWinRate: 61, perpDirectionalAccuracy: 58, perpDirectionalOutcomes: 142, predictions: 142 },
+        perpAnalysis: { wins: 11, losses: 7, bySource: {} },
+      })
+    }
+    return Response.json({})
+  })
+
+  render(<BrowserRouter><UpDownDashboard /></BrowserRouter>)
+
+  const analysisTab = await screen.findByRole('tab', { name: 'Analysis' })
+  expect(analysisTab.getAttribute('aria-selected')).toBe('true')
+  const analysisPanel = screen.getByRole('tabpanel')
+  expect(analysisPanel.getAttribute('aria-labelledby')).toBe('updown-tab-analysis')
+
+  // Historical scorecard loads independently even while live status returns 503.
+  expect(await within(analysisPanel).findByText('$184')).toBeTruthy()
+  expect(within(analysisPanel).getByText('Perp-long paper book + directional accuracy · Price source: Coinbase')).toBeTruthy()
+  expect(await screen.findByText(/Live controls are unavailable, but historical scorecard analysis remains available below\./)).toBeTruthy()
+
+  // Live and manual controls must not mount while status is missing.
+  expect(screen.queryByRole('button', { name: 'Start' })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull()
+  expect(screen.queryByText('ContractSetup')).toBeNull()
+  expect(screen.queryByText('PositionTracker')).toBeNull()
+  expect(screen.queryByText('TradeHistory')).toBeNull()
+  expect(screen.queryByText('PriceChart')).toBeNull()
+  expect(screen.queryByText('SecondChart')).toBeNull()
+
+  // Tab navigation stays usable during the outage, and Manual Trading / Signals show retry cards without mounting controls.
+  fireEvent.click(screen.getByRole('tab', { name: 'Manual Trading' }))
+  expect(screen.getByRole('tab', { name: 'Manual Trading' }).getAttribute('aria-selected')).toBe('true')
+  expect(screen.getByRole('tabpanel').getAttribute('aria-labelledby')).toBe('updown-tab-manual')
+  expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy()
+  expect(screen.queryByText('ContractSetup')).toBeNull()
+  expect(screen.queryByText('PositionTracker')).toBeNull()
+
+  fireEvent.click(screen.getByRole('tab', { name: /Experimental Signals/ }))
+  expect(screen.getByRole('tabpanel').getAttribute('aria-labelledby')).toBe('updown-tab-signals')
+  expect(screen.queryByText('SignalBanner')).toBeNull()
+
+  // Returning to Analysis keeps historical analysis usable, and retrying recovers live controls.
+  fireEvent.click(screen.getByRole('tab', { name: 'Analysis' }))
+  expect(await within(screen.getByRole('tabpanel')).findByText('$184')).toBeTruthy()
+
+  statusAvailable = true
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+  expect(await screen.findByRole('button', { name: 'Start' })).toBeTruthy()
+  expect(document.getElementById('updown-tab-panel-manual')).toBeTruthy()
+})
+
+it('shows explicit paper-book context and the scorecard response venue in embedded Analysis across mismatched live status, refetch, and stale error states', async () => {
+  window.history.replaceState(null, '', '/updown?tab=analysis')
+  let scorecardCalls = 0
+  let pendingRefetch = null
+  mockApi([
+    'GET /api/updown/config',
+    'GET /api/updown/status',
+    'GET /api/updown/up-dip',
+    scorecardRoute(7),
+  ], async url => {
+    if (url === '/api/updown/status') {
+      return Response.json({
+        running: true,
+        priceSource: 'cryptocom',
+        stateSource: 'cryptocom',
+        lastPrice: 92000,
+        lastTickAt: Date.now(),
+        priceFresh: true,
+      })
+    }
+    if (url.startsWith('/api/updown/scorecard-analysis')) {
+      scorecardCalls++
+      if (scorecardCalls === 1) {
+        return Response.json({
+          priceSource: 'coinbase',
+          summary: { perpRealizedPnl: 184, perpRounds: 18, perpWinRate: 61, perpDirectionalAccuracy: 58, perpDirectionalOutcomes: 142, predictions: 142 },
+          perpAnalysis: { wins: 11, losses: 7, bySource: {} },
+        })
+      }
+      pendingRefetch = Promise.withResolvers()
+      return pendingRefetch.promise
+    }
+    return Response.json({})
+  })
+
+  render(<BrowserRouter><UpDownDashboard /></BrowserRouter>)
+
+  // Live header shows Crypto.com index, while embedded scorecard explicitly names paper book + its own Coinbase source.
+  expect(await screen.findByText('BTC $92,000.00 · Crypto.com index')).toBeTruthy()
+  const analysisPanel = screen.getByRole('tabpanel')
+  expect(await within(analysisPanel).findByText('$184')).toBeTruthy()
+  expect(within(analysisPanel).getByText('Perp-long paper book + directional accuracy · Price source: Coinbase')).toBeTruthy()
+
+  // During an in-flight refetch, retained historical P&L still displays explicit paper context and its Coinbase source.
+  fireEvent.click(within(analysisPanel).getByRole('button', { name: 'Refresh scorecard analysis' }))
+  await waitFor(() => expect(pendingRefetch).not.toBeNull())
+  expect(within(analysisPanel).getByText('$184')).toBeTruthy()
+  expect(within(analysisPanel).getByText('Perp-long paper book + directional accuracy · Price source: Coinbase')).toBeTruthy()
+
+  // After refetch fails with 503, retained stale data keeps both the caption and the response venue in the stale banner.
+  pendingRefetch.resolve(Response.json({ error: 'Scorecard store busy' }, { status: 503 }))
+  expect(await within(analysisPanel).findByText(/Showing the last loaded analysis \(Coinbase\)\./)).toBeTruthy()
+  expect(within(analysisPanel).getByText('Perp-long paper book + directional accuracy · Price source: Coinbase')).toBeTruthy()
+  expect(within(analysisPanel).getByText('$184')).toBeTruthy()
+})

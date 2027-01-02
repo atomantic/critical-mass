@@ -83,7 +83,8 @@ export default function ScorecardAnalysis({ embedded = false } = {}) {
     errorMessage: 'Could not load scorecard analysis.',
   })
   const s = data?.summary
-  const priceSourceLabel = PRICE_SOURCE_LABELS[data?.priceSource]
+  const priceSourceLabel = data?.priceSource ? (PRICE_SOURCE_LABELS[data.priceSource] ?? data.priceSource) : null
+  const analysisCaption = `Perp-long paper book + directional accuracy${priceSourceLabel ? ` · Price source: ${priceSourceLabel}` : ''}`
   const setupRows = Object.entries(data?.perpAnalysis?.bySource ?? {})
   const indicatorCatalog = data?.catalog?.indicators
   const indicators = useMemo(
@@ -198,8 +199,13 @@ export default function ScorecardAnalysis({ embedded = false } = {}) {
     <div className="space-y-4">
       {/* Header / Toolbar */}
       {embedded ? (
-        <div className="flex flex-wrap items-center justify-end gap-2">
-          {toolbarControls}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-sm text-gray-400">
+            {analysisCaption}
+          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            {toolbarControls}
+          </div>
         </div>
       ) : (
         <Card>
@@ -214,7 +220,7 @@ export default function ScorecardAnalysis({ embedded = false } = {}) {
             <PageHeader
               className="flex-1"
               title="Scorecard Analysis"
-              description={`Perp-long paper book + directional accuracy${priceSourceLabel ? ` · Price source: ${priceSourceLabel}` : ''}`}
+              description={analysisCaption}
               actions={toolbarControls}
             />
           </div>
@@ -225,7 +231,7 @@ export default function ScorecardAnalysis({ embedded = false } = {}) {
         <RetryBanner
           variant="inline"
           className="justify-between"
-          message={<>{error} Showing the last loaded analysis.</>}
+          message={<>{error} Showing the last loaded analysis{priceSourceLabel ? ` (${priceSourceLabel})` : ''}.</>}
           onRetry={fetchData}
           disabled={loading}
           size="compact-xs"
