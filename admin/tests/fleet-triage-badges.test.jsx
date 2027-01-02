@@ -1,4 +1,3 @@
-import React from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, render, within } from '@testing-library/react'
 import { buildActiveTriageBadges, buildUnavailableBadge } from '../src/utils/fleetTriageBadges.mjs'
