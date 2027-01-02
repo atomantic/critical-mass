@@ -41,7 +41,7 @@ export function getTopDialog() {
   return topDialog
 }
 
-export function subscribeTopDialog(listener) {
+function subscribeTopDialog(listener) {
   listeners.add(listener)
   return () => {
     listeners.delete(listener)
