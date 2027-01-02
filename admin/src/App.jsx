@@ -250,6 +250,7 @@ function EngineConnectivityRegistrar({
       <EngineConnectivityBanner
         key={`${exchange}:${pair}`}
         exchange={exchange}
+        pair={pair}
         error={error}
         statusSilent={statusSilent}
         hasStatus={hasStatus}

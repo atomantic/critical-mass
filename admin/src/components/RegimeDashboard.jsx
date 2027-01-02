@@ -207,6 +207,8 @@ function RegimeDashboard({ exchange = 'coinbase', pair, onStart, starting = fals
               statusSilent={statusSilent}
               marketStale={marketStale}
               unreachable={unreachable}
+              exchange={exchange}
+              pair={drawdownPair}
             />
           ),
         })
@@ -246,6 +248,8 @@ function RegimeDashboard({ exchange = 'coinbase', pair, onStart, starting = fals
             hasPriceOrPosition={hasPriceOrPosition}
             unreachable
             showStopped
+            exchange={exchange}
+            pair={drawdownPair}
           />
         ),
       })
@@ -254,7 +258,7 @@ function RegimeDashboard({ exchange = 'coinbase', pair, onStart, starting = fals
         id: 'engine-start',
         priority: BANNER_PRIORITY.ENGINE_STOPPED,
         label: START_LABELS[startup.state],
-        element: <StoppedBanner startup={startup} unreachable={false} />,
+        element: <StoppedBanner startup={startup} unreachable={false} exchange={exchange} pair={drawdownPair} />,
       })
     } else if (hasStatus && !isRunning && hasPriceOrPosition) {
       banners.push({
@@ -270,6 +274,10 @@ function RegimeDashboard({ exchange = 'coinbase', pair, onStart, starting = fals
             hasPriceOrPosition={hasPriceOrPosition}
             unreachable={false}
             showStopped
+            exchange={exchange}
+            pair={drawdownPair}
+            onStart={onStart}
+            starting={starting}
           />
         ),
       })
@@ -283,6 +291,8 @@ function RegimeDashboard({ exchange = 'coinbase', pair, onStart, starting = fals
         element: (
           <AuthDeniedBanner
             health={health}
+            exchange={exchange}
+            pair={drawdownPair}
             handleResumeFromAuthDenied={handleResumeFromAuthDenied}
             resumingAuth={resumingAuth}
           />
@@ -305,6 +315,8 @@ function RegimeDashboard({ exchange = 'coinbase', pair, onStart, starting = fals
             onResetCycle={handleResetCycle}
             resettingCycle={resettingCycle}
             cycleResetHours={cycleResetHours}
+            exchange={exchange}
+            pair={drawdownPair}
           />
         ),
       })
@@ -365,6 +377,8 @@ function RegimeDashboard({ exchange = 'coinbase', pair, onStart, starting = fals
     startup,
     isRunning,
     hasPriceOrPosition,
+    onStart,
+    starting,
     health,
     handleResumeFromAuthDenied,
     resumingAuth,

@@ -151,10 +151,13 @@ function resolveEntryBlockTarget(entryBlock, exchange, pair, label) {
   return null
 }
 
-function resolveHealthTarget(healthMode, exchange, pair, label) {
+function resolveHealthTarget(healthMode, exchange, pair, label, denialScope) {
   if (typeof healthMode !== 'string') return null
   const mode = healthMode.trim()
   if (mode === 'AUTH_DENIED') {
+    if (denialScope === 'orders') {
+      return buildLogsTarget(exchange, pair, label || 'Exchange refusing new orders')
+    }
     return buildKeysTarget(exchange, label || 'API access denied')
   }
   if (mode === 'ENGINE_DOWN') {
@@ -184,11 +187,12 @@ function resolveUnavailableTarget(startup, exchange, pair, label) {
  * `ACTIVE`, `STOPPED`, `fund draining`, or missing route identifiers).
  *
  * @param {{
- *   kind: 'entryBlock' | 'health' | 'ledgerGap' | 'dailyBuyLimit' | 'unavailable',
+ *   kind: 'entryBlock' | 'health' | 'ledgerGap' | 'dailyBuyLimit' | 'unavailable' | 'logs',
  *   exchange?: string | null,
  *   pair?: string | null,
  *   entryBlock?: string | null,
  *   healthMode?: string | null,
+ *   denialScope?: string | null,
  *   startup?: { state?: string } | null,
  *   label?: string | null,
  * }} input
@@ -200,6 +204,7 @@ export function resolveRemediationTarget({
   pair,
   entryBlock,
   healthMode,
+  denialScope,
   startup,
   label,
 } = {}) {
@@ -207,13 +212,15 @@ export function resolveRemediationTarget({
     case 'entryBlock':
       return resolveEntryBlockTarget(entryBlock, exchange, pair, label)
     case 'health':
-      return resolveHealthTarget(healthMode, exchange, pair, label)
+      return resolveHealthTarget(healthMode, exchange, pair, label, denialScope)
     case 'unavailable':
       return resolveUnavailableTarget(startup, exchange, pair, label)
     case 'ledgerGap':
       return buildReconcileTarget(exchange, pair, label || 'Ledger gap')
     case 'dailyBuyLimit':
       return buildConfigTargetForField(exchange, pair, 'dailyBuyLimitUsdc', label || 'Daily buy limit reached')
+    case 'logs':
+      return buildLogsTarget(exchange, pair, label || 'Engine logs')
     default:
       return null
   }

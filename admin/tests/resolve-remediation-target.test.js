@@ -97,6 +97,10 @@ describe('resolveRemediationTarget', () => {
       to: '/keys/coinbase',
       hint: 'Open Exchange Keys',
     })
+    expect(resolveRemediationTarget({ kind: 'health', healthMode: 'AUTH_DENIED', denialScope: 'orders', exchange: EXCHANGE, pair: PAIR })).toMatchObject({
+      to: '/coinbase/BTC-USDC/logs',
+      hint: 'Open Engine Logs',
+    })
     expect(resolveRemediationTarget({ kind: 'health', healthMode: 'ENGINE_DOWN', exchange: EXCHANGE, pair: PAIR })).toMatchObject({
       to: '/coinbase/BTC-USDC/logs',
       hint: 'Open Engine Logs',
@@ -109,7 +113,7 @@ describe('resolveRemediationTarget', () => {
     expect(resolveRemediationTarget({ kind: 'health', healthMode: 'STOPPED', exchange: EXCHANGE, pair: PAIR })).toBeNull()
   })
 
-  it('maps ledgerGap, dailyBuyLimit, and unavailable states', () => {
+  it('maps ledgerGap, dailyBuyLimit, unavailable, and logs states', () => {
     const ledger = resolveRemediationTarget({ kind: 'ledgerGap', exchange: EXCHANGE, pair: PAIR })
     expect(ledger).toEqual({
       to: '/coinbase/BTC-USDC?reconcile=1',
@@ -137,6 +141,11 @@ describe('resolveRemediationTarget', () => {
       to: '/coinbase/BTC-USDC/logs',
     })
     expect(resolveRemediationTarget({ kind: 'unavailable', startup: { state: 'starting' }, exchange: EXCHANGE, pair: PAIR })).toBeNull()
+    expect(resolveRemediationTarget({ kind: 'logs', exchange: EXCHANGE, pair: PAIR, label: 'Engine stopped' })).toEqual({
+      to: '/coinbase/BTC-USDC/logs',
+      hint: 'Open Engine Logs',
+      ariaLabel: 'Engine stopped — Open Engine Logs',
+    })
   })
 
   it('returns null when required route identifiers are missing', () => {
@@ -144,5 +153,7 @@ describe('resolveRemediationTarget', () => {
     expect(resolveRemediationTarget({ kind: 'entryBlock', entryBlock: 'drawdown pause', exchange: EXCHANGE, pair: null })).toBeNull()
     expect(resolveRemediationTarget({ kind: 'ledgerGap', exchange: EXCHANGE, pair: null })).toBeNull()
     expect(resolveRemediationTarget({ kind: 'health', healthMode: 'AUTH_DENIED', exchange: null, pair: null })).toBeNull()
+    expect(resolveRemediationTarget({ kind: 'health', healthMode: 'AUTH_DENIED', denialScope: 'orders', exchange: EXCHANGE, pair: null })).toBeNull()
+    expect(resolveRemediationTarget({ kind: 'logs', exchange: EXCHANGE, pair: null })).toBeNull()
   })
 })

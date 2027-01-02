@@ -1,15 +1,25 @@
 import Button from '../ui/Button'
+import SafeLink from '../ui/SafeLink'
 import StatusAlert from '../ui/StatusAlert'
+import { TOUCH_TARGET_RESET } from '../ui/touchTarget'
 import { DARK_TEXT_TOKENS } from '../ui/contrastTokens.mjs'
+import { resolveRemediationTarget } from '../../utils/resolveRemediationTarget.mjs'
 import { memo, useId, useState } from 'react'
 
-function AuthDeniedBanner({ health, handleResumeFromAuthDenied, resumingAuth }) {
+function AuthDeniedBanner({ health, exchange, pair, handleResumeFromAuthDenied, resumingAuth }) {
   const [showDetails, setShowDetails] = useState(false)
   const detailsId = useId()
 
   if (health.mode !== 'AUTH_DENIED') return null
 
   const ordersRefused = health.denialScope === 'orders'
+  const remediationTarget = resolveRemediationTarget({
+    kind: 'health',
+    healthMode: health.mode,
+    denialScope: health.denialScope,
+    exchange,
+    pair,
+  })
 
   return (
     <StatusAlert
@@ -30,7 +40,7 @@ function AuthDeniedBanner({ health, handleResumeFromAuthDenied, resumingAuth }) 
             </div>
           </div>
         </div>
-        <div className="flex items-center gap-3 shrink-0 self-start sm:self-center">
+        <div className="flex flex-wrap items-center gap-2 sm:gap-3 max-w-full sm:shrink-0 self-start sm:self-center">
           {health.reason && !ordersRefused && (
             <Button
               variant="quiet-muted"
@@ -41,6 +51,15 @@ function AuthDeniedBanner({ health, handleResumeFromAuthDenied, resumingAuth }) 
             >
               {showDetails ? 'Hide technical details' : 'Show technical details'}
             </Button>
+          )}
+          {remediationTarget && (
+            <SafeLink
+              to={remediationTarget.to}
+              title={remediationTarget.hint}
+              className={`min-h-11 min-w-11 ${TOUCH_TARGET_RESET} inline-flex items-center justify-center rounded-sm border border-red-500/40 bg-red-950/40 hover:bg-red-900/50 text-red-200 hover:text-white text-xs font-medium px-3 py-1.5 whitespace-nowrap transition-colors`}
+            >
+              {ordersRefused ? 'Engine logs' : 'Exchange keys'}
+            </SafeLink>
           )}
           <Button
             onClick={handleResumeFromAuthDenied}
