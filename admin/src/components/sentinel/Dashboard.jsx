@@ -24,8 +24,8 @@ import { useDraftConfig } from '../../hooks/useDraftConfig'
 import { useMutationLocks } from '../../hooks/useMutationLocks'
 import DestructiveConfirmation from '../ui/DestructiveConfirmation'
 import { useRealtimeConnection } from '../../hooks/useRealtimeConnection'
-import { useOwnedResource } from '../../hooks/useOwnedResource'
-import { apiGet, apiPost, apiPut, apiDelete, describeMutationFailure } from '../../utils/apiClient'
+import { usePagedAlerts } from '../../hooks/usePagedAlerts'
+import { apiPost, apiPut, apiDelete, describeMutationFailure } from '../../utils/apiClient'
 import { formatOperatorErrorText } from '../../utils/formatOperatorError.mjs'
 import { useNotify } from '../useToast'
 import { Link } from '../../lib/router'
@@ -256,13 +256,10 @@ function SentinelDashboardContent({ funds = EMPTY_FUNDS }) {
   const [searchQuery, setSearchQuery] = useState('')
   const [sourceFilter, setSourceFilter] = useState('')
   const [categoryFilter, setCategoryFilter] = useState('')
-  const [serverLoadingMore, setServerLoadingMore] = useState(false)
   const [focusedFeedName, setFocusedFeedName] = useState(null)
   const feedRowRefs = useRef(new Map())
-  const serverPagesRef = useRef({ key: '', pages: 1 })
   // Set by the Feed settings shortcut until its row has been focused.
   const pendingFeedFocusRef = useRef(false)
-  const serverLoadMoreControllerRef = useRef(null)
   const [polling, setPolling] = useState(false)
   const [pollIntervalError, setPollIntervalError] = useState('')
   const notify = useNotify()
@@ -320,42 +317,55 @@ function SentinelDashboardContent({ funds = EMPTY_FUNDS }) {
 
   const serverFilterKey = hasServerFilter ? buildFilteredAlertsUrl(0) : ''
 
-  const cancelServerLoadMore = useCallback(() => {
-    serverLoadMoreControllerRef.current?.abort()
-    serverLoadMoreControllerRef.current = null
-    setServerLoadingMore(false)
-  }, [])
-  useEffect(() => cancelServerLoadMore, [serverFilterKey, cancelServerLoadMore])
-
   const {
     data: serverData,
     error: serverError,
     loading: serverLoading,
+    loadingMore: serverLoadingMore,
     reload: reloadFilteredAlerts,
     setData: setServerData,
-  } = useOwnedResource(
-    options => {
-      cancelServerLoadMore()
-      if (serverPagesRef.current.key !== serverFilterKey) serverPagesRef.current = { key: serverFilterKey, pages: 1 }
-      // A live re-read covers every page already added with Load more.
-      return fetchAlertPages(options, serverPagesRef.current.pages, buildFilteredAlertsUrl)
+    loadMore: loadMoreFilteredAlerts,
+    cancelLoadMore: cancelServerLoadMore,
+    resetPages: resetServerPages,
+  } = usePagedAlerts({
+    // A live re-read covers every page already added with Load more.
+    readPages: (options, pages) => fetchAlertPages(options, pages, buildFilteredAlertsUrl),
+    pageUrl: buildFilteredAlertsUrl,
+    key: serverFilterKey,
+    enabled: hasServerFilter,
+    // A dismiss or clear elsewhere reports only `sentinel:status`, so follow
+    // it too when it names a revision this list has not read.
+    events: SENTINEL_EVENTS,
+    rooms: ['sentinel'],
+    filter: (payload, currentData) => !Number.isInteger(payload?.alertRevision)
+      || payload.alertRevision !== currentData?.snapshotRevision
+      || payload.alertEpoch !== currentData?.snapshotEpoch,
+    minIntervalMs: 2000,
+    refreshOnFocus: false,
+    errorMessage: 'Could not load alerts.',
+    canLoadMore: ({ data, error, loading }) => (
+      searchInput.trim() === searchQuery && Boolean(data) && !error && !loading
+    ),
+    shouldReloadOnMismatch: (pageData, currentData) => (
+      ((Number.isInteger(currentData?.snapshotRevision) || Number.isInteger(pageData.alertRevision))
+        && currentData?.snapshotRevision !== pageData.alertRevision)
+      || ((typeof currentData?.snapshotEpoch === 'string' || typeof pageData.alertEpoch === 'string')
+        && currentData?.snapshotEpoch !== pageData.alertEpoch)
+    ),
+    mergePage: ({ prev, pageData, nextItems }) => {
+      const validTotal = Number.isSafeInteger(pageData.total) && pageData.total >= nextItems.length
+      return {
+        ...prev,
+        items: nextItems,
+        total: validTotal ? pageData.total : Math.max(prev?.total ?? 0, nextItems.length),
+        totalKnown: validTotal,
+      }
     },
-    {
-      key: serverFilterKey,
-      enabled: hasServerFilter,
-      // A dismiss or clear elsewhere reports only `sentinel:status`, so follow
-      // it too when it names a revision this list has not read.
-      events: SENTINEL_EVENTS,
-      rooms: ['sentinel'],
-      filter: payload => !Number.isInteger(payload?.alertRevision)
-        || payload.alertRevision !== serverData?.snapshotRevision
-        || payload.alertEpoch !== serverData?.snapshotEpoch,
-      minIntervalMs: 2000,
-      refreshOnFocus: false,
-      errorMessage: 'Could not load alerts.',
-      onData: result => { serverPagesRef.current.pages = result.loadedPages },
-    },
-  )
+    formatError: (err, { isException }) => (
+      `Could not load more alerts: ${(isException ? err?.message : err?.error) || 'Request failed'}`
+    ),
+    onLoadMoreError: message => notify('error', message),
+  })
   const serverAlerts = serverData?.items ?? null
   const serverTotal = serverData?.total ?? 0
   const serverTotalKnown = serverData?.totalKnown === true
@@ -500,7 +510,7 @@ function SentinelDashboardContent({ funds = EMPTY_FUNDS }) {
       ...(ids && { expectedIds: ids }),
     } }), { throwOnError: true })
     cancelServerLoadMore()
-    serverPagesRef.current.pages = 1
+    resetServerPages()
     setAlerts([])
     updateServerAlertsRef.current(prev => ({ ...prev, items: [], total: 0 }))
     fetchStatus()
@@ -690,49 +700,7 @@ function SentinelDashboardContent({ funds = EMPTY_FUNDS }) {
         await reloadFilteredAlerts()
         return
       }
-      if (filterMutationBlocked || serverLoading || serverLoadMoreControllerRef.current || !serverAlerts) return
-      const controller = new AbortController()
-      serverLoadMoreControllerRef.current = controller
-      setServerLoadingMore(true)
-      try {
-        const result = await apiGet(buildFilteredAlertsUrl(serverAlerts.length), { signal: controller.signal })
-        if (controller.signal.aborted || serverLoadMoreControllerRef.current !== controller) return
-        if (!result.ok || !Array.isArray(result.data?.items)) {
-          notify('error', `Could not load more alerts: ${result.error || 'Request failed'}`)
-          return
-        }
-        if ((Number.isInteger(serverData.snapshotRevision) || Number.isInteger(result.data.alertRevision))
-          && serverData.snapshotRevision !== result.data.alertRevision
-          || (typeof serverData.snapshotEpoch === 'string' || typeof result.data.alertEpoch === 'string')
-          && serverData.snapshotEpoch !== result.data.alertEpoch) {
-          await reloadFilteredAlerts()
-          return
-        }
-        const items = result.data.items
-        if (items.length > 0) serverPagesRef.current.pages += 1
-        setServerData(prev => {
-          const merged = new Map()
-          for (const alert of (prev?.items || [])) merged.set(alert.id, alert)
-          for (const alert of items) merged.set(alert.id, alert)
-          const next = [...merged.values()]
-          const validTotal = Number.isSafeInteger(result.data.total) && result.data.total >= next.length
-          return {
-            ...prev,
-            items: next,
-            total: validTotal ? result.data.total : Math.max(prev?.total ?? 0, next.length),
-            totalKnown: validTotal,
-          }
-        })
-      } catch (error) {
-        if (error?.name !== 'AbortError' && !controller.signal.aborted && serverLoadMoreControllerRef.current === controller) {
-          notify('error', `Could not load more alerts: ${error?.message || 'Request failed'}`)
-        }
-      } finally {
-        if (serverLoadMoreControllerRef.current === controller) {
-          serverLoadMoreControllerRef.current = null
-          setServerLoadingMore(false)
-        }
-      }
+      await loadMoreFilteredAlerts()
       return
     }
     if (alertsError) {
