@@ -108,6 +108,7 @@ export default function ScrollableTableRegion({
   }, [canScrollX])
 
   const updateOverflow = useCallback(({ allowBlurDrop = false } = {}) => {
+    if (hidden) return
     const el = containerRef.current
     if (!el) return
     const next = measureOverflow(el, normalizedOverflow)
@@ -117,9 +118,14 @@ export default function ScrollableTableRegion({
       return
     }
     setIsScrollable((prev) => (prev === next ? prev : next))
-  }, [normalizedOverflow, updateScrollEdges])
+  }, [hidden, normalizedOverflow, updateScrollEdges])
 
   useEffect(() => {
+    if (hidden) {
+      observerRef.current = null
+      observedChildRef.current = null
+      return undefined
+    }
     const el = containerRef.current
     if (!el) return undefined
     updateOverflow()
@@ -146,6 +152,7 @@ export default function ScrollableTableRegion({
   }, [updateOverflow, hidden])
 
   useEffect(() => {
+    if (hidden) return
     const el = containerRef.current
     if (!el) return
     const observer = observerRef.current
@@ -163,7 +170,7 @@ export default function ScrollableTableRegion({
       return
     }
     updateOverflow()
-  }, [updateOverflow, children])
+  }, [updateOverflow, children, hidden])
 
   const setRefs = useCallback((node) => {
     containerRef.current = node
