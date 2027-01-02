@@ -1,14 +1,30 @@
-import { render } from '@testing-library/react'
-import { afterEach, expect, it, vi } from 'vitest'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 // Issue #539: the scene stops auto-rotating under reduced motion, and the
 // starfield layers are static (no per-frame animation hook).
-const fiber = vi.hoisted(() => ({ controls: [], controlProps: [], bloomSamples: [], useFrame: null, invalidate: null }))
+const fiber = vi.hoisted(() => ({
+  controls: [],
+  controlProps: [],
+  bloomSamples: [],
+  useFrame: null,
+  invalidate: null,
+  canvas: { active: true, nearView: true },
+  reducedMotion: false,
+}))
 fiber.useFrame = vi.fn()
 fiber.invalidate = vi.fn()
 vi.mock('@react-three/fiber', () => ({
   useFrame: (...args) => fiber.useFrame(...args),
-  useThree: (selector) => selector({ camera: { fov: 45 }, size: { width: 800, height: 500 }, invalidate: fiber.invalidate }),
+  useThree: (selector) => selector({ camera: { fov: 45, position: { set() {} }, lookAt() {}, updateProjectionMatrix() {} }, size: { width: 800, height: 500 }, invalidate: fiber.invalidate }),
+  Canvas: ({ children, frameloop }) => <div data-testid="canvas-host" data-frameloop={frameloop}>{children}</div>,
+}))
+vi.mock('../src/hooks/useCanvasActive', () => ({
+  default: () => fiber.canvas,
+  useCanvasActive: () => fiber.canvas,
+}))
+vi.mock('../src/hooks/useReducedMotion', () => ({
+  default: () => fiber.reducedMotion,
 }))
 vi.mock('../src/components/celestial/OrbitControlsLite', () => ({
   default: (props) => {
@@ -24,10 +40,32 @@ vi.mock('../src/components/celestial/HierarchicalOrbit', () => ({ default: () =>
 vi.mock('../src/components/celestial/IncomingOrder', () => ({ default: () => null }))
 
 import CelestialScene from '../src/components/celestial/CelestialScene'
+import CelestialVisualization from '../src/components/celestial/CelestialVisualization'
 import Starfield from '../src/components/celestial/Starfield'
 import { createLivePrice } from '../src/components/celestial/livePrice'
+import { setMotionPaused } from '../src/hooks/useMotionPaused'
 
-afterEach(() => { fiber.controls.length = 0; fiber.controlProps.length = 0; fiber.bloomSamples.length = 0; vi.restoreAllMocks() })
+const SAMPLE_CELESTIAL = {
+  enabled: true,
+  bodies: [{ id: 'a', tier: 'sun', costBasis: 1000, avgPrice: 50000, tpPrice: 55000 }],
+}
+
+beforeEach(() => {
+  fiber.canvas = { active: true, nearView: true }
+  fiber.reducedMotion = false
+  window.localStorage.clear()
+  setMotionPaused(false)
+  window.localStorage.clear()
+})
+
+afterEach(() => {
+  cleanup()
+  fiber.controls.length = 0
+  fiber.controlProps.length = 0
+  fiber.bloomSamples.length = 0
+  fiber.invalidate.mockClear()
+  vi.restoreAllMocks()
+})
 
 it('auto-rotates only when motion is not reduced', () => {
   vi.spyOn(console, 'error').mockImplementation(() => {})
@@ -138,4 +176,78 @@ it('disables OrbitControlsLite pointer interaction in compact mode and stops aut
     enabled: false,
     autoRotate: false,
   })
+})
+
+it('demand-renders compact CelestialVisualization while idle, promotes on hover or focus, and respects motionPaused', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  const live = createLivePrice(50000)
+  const { container, rerender } = render(
+    <CelestialVisualization celestial={SAMPLE_CELESTIAL} maxUsdcDeployed={10000} livePrice={live} compact />,
+  )
+
+  const host = await screen.findByTestId('canvas-host')
+  const card = container.firstElementChild
+  expect(host.dataset.frameloop).toBe('demand')
+  expect(fiber.controlProps.at(-1).autoRotate).toBe(false)
+
+  // Price ticks still invalidate an idle visible compact card without starting a 60 FPS loop.
+  fiber.invalidate.mockClear()
+  live.set(50500)
+  expect(fiber.invalidate).toHaveBeenCalledTimes(1)
+  expect(host.dataset.frameloop).toBe('demand')
+
+  // Hovering promotes to frameloop="always" and enables autoRotate.
+  fireEvent.pointerEnter(card)
+  expect(host.dataset.frameloop).toBe('always')
+  expect(fiber.controlProps.at(-1).autoRotate).toBe(true)
+
+  // Pointer leave returns immediately to demand and disables autoRotate.
+  fireEvent.pointerLeave(card)
+  expect(host.dataset.frameloop).toBe('demand')
+  expect(fiber.controlProps.at(-1).autoRotate).toBe(false)
+
+  // Focus promotes to frameloop="always"; internal blur keeps it engaged; external blur returns to demand.
+  fireEvent.focus(card)
+  expect(host.dataset.frameloop).toBe('always')
+  expect(fiber.controlProps.at(-1).autoRotate).toBe(true)
+
+  fireEvent.blur(card, { relatedTarget: host })
+  expect(host.dataset.frameloop).toBe('always')
+
+  fireEvent.blur(card, { relatedTarget: document.body })
+  expect(host.dataset.frameloop).toBe('demand')
+  expect(fiber.controlProps.at(-1).autoRotate).toBe(false)
+
+  // motionPaused overrides hover and focus promotion.
+  fiber.reducedMotion = true
+  rerender(<CelestialVisualization celestial={{ ...SAMPLE_CELESTIAL }} maxUsdcDeployed={10000} livePrice={live} compact />)
+  fireEvent.pointerEnter(card)
+  fireEvent.focus(card)
+  expect(host.dataset.frameloop).toBe('demand')
+  expect(fiber.controlProps.at(-1).autoRotate).toBe(false)
+})
+
+it('resets compact engagement when canvas becomes inactive and leaves non-compact CelestialVisualization animating', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  const { container, rerender } = render(
+    <CelestialVisualization celestial={SAMPLE_CELESTIAL} maxUsdcDeployed={10000} compact />,
+  )
+  const host = await screen.findByTestId('canvas-host')
+  fireEvent.pointerEnter(container.firstElementChild)
+  expect(host.dataset.frameloop).toBe('always')
+
+  fiber.canvas = { active: false, nearView: true }
+  rerender(<CelestialVisualization celestial={{ ...SAMPLE_CELESTIAL }} maxUsdcDeployed={10000} compact />)
+  expect(host.dataset.frameloop).toBe('demand')
+
+  fiber.canvas = { active: true, nearView: true }
+  rerender(<CelestialVisualization celestial={{ ...SAMPLE_CELESTIAL }} maxUsdcDeployed={10000} compact />)
+  expect(host.dataset.frameloop).toBe('demand')
+  expect(fiber.controlProps.at(-1).autoRotate).toBe(false)
+
+  // Full-size (non-compact) CelestialVisualization remains continuously animated when visible and unpaused.
+  cleanup()
+  render(<CelestialVisualization celestial={SAMPLE_CELESTIAL} maxUsdcDeployed={10000} />)
+  expect((await screen.findByTestId('canvas-host')).dataset.frameloop).toBe('always')
+  expect(fiber.controlProps.at(-1).autoRotate).toBe(true)
 })

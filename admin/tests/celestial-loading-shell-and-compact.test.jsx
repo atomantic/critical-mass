@@ -318,7 +318,7 @@ describe('Systems loading indicators', () => {
 })
 
 describe('Compact preview motion accessibility', () => {
-  it('pauses and resumes compact CelestialVisualization frameloop and scene motion via shared MotionPauseButton', async () => {
+  it('stays demand-rendered while idle and pauses/resumes engaged compact CelestialVisualization via shared MotionPauseButton', async () => {
     render(
       <div>
         <MotionPauseButton />
@@ -328,9 +328,14 @@ describe('Compact preview motion accessibility', () => {
 
     const canvasHost = await screen.findByTestId('canvas-host')
     const scene = screen.getByTestId('mock-celestial-scene')
-    expect(canvasHost.dataset.frameloop).toBe('always')
+    const compactCard = canvasHost.closest('.bg-gray-800')
+    expect(canvasHost.dataset.frameloop).toBe('demand')
     expect(scene.dataset.compact).toBe('true')
-    expect(scene.dataset.reducedMotion).toBe('false')
+    expect(scene.dataset.reducedMotion).toBe('true')
+
+    fireEvent.pointerEnter(compactCard)
+    expect(screen.getByTestId('canvas-host').dataset.frameloop).toBe('always')
+    expect(screen.getByTestId('mock-celestial-scene').dataset.reducedMotion).toBe('false')
 
     fireEvent.click(screen.getByRole('button', { name: 'Pause motion' }))
     expect(screen.getByTestId('canvas-host').dataset.frameloop).toBe('demand')
@@ -339,6 +344,10 @@ describe('Compact preview motion accessibility', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Paused' }))
     expect(screen.getByTestId('canvas-host').dataset.frameloop).toBe('always')
     expect(screen.getByTestId('mock-celestial-scene').dataset.reducedMotion).toBe('false')
+
+    fireEvent.pointerLeave(compactCard)
+    expect(screen.getByTestId('canvas-host').dataset.frameloop).toBe('demand')
+    expect(screen.getByTestId('mock-celestial-scene').dataset.reducedMotion).toBe('true')
   })
 
   it('starts compact preview paused on demand when OS prefers-reduced-motion is enabled', async () => {

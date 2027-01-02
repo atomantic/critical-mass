@@ -1,10 +1,11 @@
 import Card from '../ui/Card'
 import LoadingState from '../ui/LoadingState'
-import { memo, useId, useMemo, useRef, useState, Suspense } from 'react'
+import { memo, useEffect, useId, useMemo, useRef, useState, Suspense } from 'react'
 import { lazyRetry } from '../../lib/lazyRetry'
 import { TIER_COLORS, TIER_EMOJIS, TIER_ORDER, RECOVERY_RING_COLOR, MANUAL_MARKER_COLOR } from './celestialConstants'
 import useMotionPaused from '../../hooks/useMotionPaused'
 import useCanvasActive from '../../hooks/useCanvasActive'
+import usePreviewEngagement from '../../hooks/usePreviewEngagement'
 import { plural } from '../../utils/plural.mjs'
 import { quoteFormatters } from '../../utils/format.mjs'
 import { FormSelect } from '../ui/FormControls'
@@ -24,7 +25,7 @@ const EMPTY_ORDERS = []
  * makes bodies clickable (and adds a body picker for the keyboard); it toggles
  * the filter, whose current value is `selectedTpOrderId`.
  */
-const CelestialCard = ({ celestial, pendingOrders = EMPTY_ORDERS, maxUsdcDeployed, baseCurrency = 'BTC', quoteCurrency, livePrice, onBodySelect, selectedTpOrderId, compact = false }) => {
+const CelestialCard = ({ celestial, pendingOrders = EMPTY_ORDERS, maxUsdcDeployed, baseCurrency = 'BTC', quoteCurrency, livePrice, onBodySelect, selectedTpOrderId, compact = false, engaged: externalEngaged = false, onInactive }) => {
   const bodies = celestial?.bodies ?? EMPTY_BODIES
 
   // Shared across every mounted card, so pausing one pauses them all.
@@ -32,13 +33,21 @@ const CelestialCard = ({ celestial, pendingOrders = EMPTY_ORDERS, maxUsdcDeploye
 
   // Mount the WebGL canvas only while the card is near the viewport (releasing
   // its context once scrolled far away), and stop rendering frames while it is
-  // off-screen or the tab is hidden. The motion toggle / reduced-motion still
-  // win: they never resume motion.
+  // off-screen or the tab is hidden. Compact previews stay demand-rendered
+  // while idle and animate only on hover or focus. The motion toggle /
+  // reduced-motion still win: they never resume motion.
   const canvasBoxRef = useRef(null)
   const controlsRef = useRef(null)
   const summaryId = useId()
   const { active: canvasActive, nearView } = useCanvasActive(canvasBoxRef)
-  const frameloop = motionPaused || !canvasActive ? 'demand' : 'always'
+  const { engaged: selfEngaged, engagementProps } = usePreviewEngagement(compact && canvasActive)
+  const previewEngaged = selfEngaged || externalEngaged
+  const animating = canvasActive && !motionPaused && (!compact || previewEngaged)
+  const frameloop = animating ? 'always' : 'demand'
+
+  useEffect(() => {
+    if (!canvasActive) onInactive?.()
+  }, [canvasActive, onInactive])
   const [activeBodyId, setActiveBodyId] = useState(null)
   const resolvedActiveBodyId = bodies.some(b => b.id === activeBodyId) ? activeBodyId : null
 
@@ -92,7 +101,7 @@ const CelestialCard = ({ celestial, pendingOrders = EMPTY_ORDERS, maxUsdcDeploye
   const hasSceneContent = bodies.length > 0 || buyOrders.length > 0
 
   return (
-    <Card>
+    <Card {...engagementProps}>
       <div className="flex items-center justify-between gap-2 mb-2">
         <h2 className="text-sm font-medium text-gray-400">Celestial System</h2>
         <div className="flex items-center gap-2 text-xs">

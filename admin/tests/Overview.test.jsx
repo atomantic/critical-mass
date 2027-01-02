@@ -77,7 +77,7 @@ vi.mock('../src/components/FleetComparisonTable', async (importOriginal) => {
 })
 vi.mock('../src/components/icons', () => ({ ExternalLink: () => null, Pause: () => null, Play: () => null }))
 vi.mock('../src/components/celestial/CelestialVisualization', () => ({
-  default: ({ celestial, pendingOrders, livePrice, compact }) => {
+  default: ({ celestial, pendingOrders, livePrice, compact, engaged }) => {
     if (renderCounts.suspendCelestial) {
       throw renderCounts.suspendCelestial
     }
@@ -86,7 +86,7 @@ vi.mock('../src/components/celestial/CelestialVisualization', () => ({
     }
     return <div data-testid="celestial-visualization" data-bodies={celestial.bodies.length}
       data-orders={pendingOrders?.length ?? 0} data-price={livePrice?.current ?? ''}
-      data-compact={String(Boolean(compact))} />
+      data-compact={String(Boolean(compact))} data-engaged={String(Boolean(engaged))} />
   },
 }))
 
@@ -1425,4 +1425,35 @@ it('stacks unavailable and pending card status badges below the identity link wi
   expect(pendingLabel.closest('div').className).toContain('flex-wrap')
 
   pendingStatus.resolve(Response.json({ status: status(100, 0) }))
+})
+
+it('engages only the hovered or keyboard-focused FundCard compact celestial preview', async () => {
+  const withBody = {
+    ...status(1000, 50),
+    celestial: { enabled: true, bodies: [{ id: 'b-sun', tier: 'sun', costBasis: 1000 }] },
+  }
+  replyToApi.mockImplementation(async () => Response.json({ status: withBody }))
+
+  renderOverview([
+    { name: 'coinbase', pair: 'BTC-USDC' },
+    { name: 'gemini', pair: 'ETH-USDC' },
+  ])
+
+  const previews = await screen.findAllByTestId('celestial-visualization')
+  expect(previews).toHaveLength(2)
+  expect(previews.map(p => p.dataset.engaged)).toEqual(['false', 'false'])
+
+  const firstLink = screen.getByRole('link', { name: /Coinbase.*BTC-USDC/ })
+  const firstCard = firstLink.closest('.bg-gray-800')
+  fireEvent.pointerEnter(firstCard)
+  expect(previews.map(p => p.dataset.engaged)).toEqual(['true', 'false'])
+
+  fireEvent.pointerLeave(firstCard)
+  expect(previews.map(p => p.dataset.engaged)).toEqual(['false', 'false'])
+
+  fireEvent.focus(firstLink)
+  expect(previews.map(p => p.dataset.engaged)).toEqual(['true', 'false'])
+
+  fireEvent.blur(firstLink, { relatedTarget: document.body })
+  expect(previews.map(p => p.dataset.engaged)).toEqual(['false', 'false'])
 })
